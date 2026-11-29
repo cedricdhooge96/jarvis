@@ -6,7 +6,7 @@ name: docs
 # its names, the glossary), so a broken link must still fail a push that changes only docs. The
 # tests are Node's own and need no build and no `npm ci` (checked: all of them pass on a bare
 # checkout, in about 25 s). `paths` is the list app.yml ignores and no other: a push that changes
-# both documentation and code starts both workflows, and app.yml's `ubuntu` runs `npm test` too.
+# both documentation and code starts both workflows, and app.yml's `ui` runs `npm test` too.
 # The list is app.yml's `paths-ignore`, word for word (ci/workflows.test.mjs checks they are equal).
 on:
   push:

@@ -2,6 +2,13 @@
 # crafted recording. Older versions refuse to run this workspace.
 nextest-version = "0.9.150"
 
+# Most tests wait on a fake (a poll floor, a fake `claude` turn) rather than compute: 16 at once
+# on a 4-core runner takes the workspace from about 780 s to about 280 s (CI speed Task 5). A
+# fixed number, not one per core, so a race in a test shows the same way here and in CI. No
+# `retries`: a test that fails under load is fixed, not run again.
+[profile.default]
+test-threads = 16
+
 # `a_start_at_launch_waits_out_a_slow_scan_and_reads` holds a real 10 s limit (SCAN_WAIT) and
 # `a_login_shell_that_outlasts_10_s…` another (login_env::TIMEOUT); neither can be made shorter
 # without a release-build seam: start them first, so they overlap the other tests instead of

@@ -69,6 +69,13 @@ impl Class {
     pub(crate) fn follows_a_pr(self) -> bool {
         matches!(self, Self::InReview | Self::CherryPick)
     }
+
+    /// Whether an Item of this Class is rated (`carry::to_rate`): `todo`, `resume` or
+    /// `in-review`. One may be rating now, so a probe reads its text hash (Ruling B-F1).
+    #[must_use]
+    pub(crate) fn takes_a_rating(self) -> bool {
+        matches!(self, Self::Todo | Self::Resume | Self::InReview)
+    }
 }
 
 /// How an Item is numbered: an issue number, or `req-<k>` for a request-born Item.

@@ -61,7 +61,10 @@ The whole set; a change runs only what it touches (CLAUDE.md, Scoped retesting).
 
 - `cargo fmt --check`
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
-- `cargo nextest run --workspace --all-features` (about 35 s; `cargo test` takes about 85 s). The
+- `cargo nextest run --workspace --all-features` (about 35 s; `cargo test` takes about 85 s). It
+  runs 16 tests at once on any machine (`.config/nextest.toml`, `test-threads`: most tests wait on a
+  fake, so 16 fit on 4 cores), with no `retries`: a test that fails under load has a timing
+  assumption to fix (CI speed Task 6). The
   repository has no doctests today (checked 2026-11-29: `cargo test --doc` runs 0), so nextest misses
   nothing; CI runs nextest too, and `cargo test --doc --workspace --all-features --locked` beside it,
   because nextest never runs doctests and a later one must not be lost.
@@ -126,7 +129,7 @@ npm --prefix ui run e2e:gateway   # its global setup runs `npm run build` first;
 ```
 
 One engine and one Run for the whole file, so the cases run in order. `JARVIS_E2E_KEEP=1` keeps
-the temp folder (the engine's stderr is its `engine.log`). CI runs it in the `ubuntu` job.
+the temp folder (the engine's stderr is its `engine.log`). CI runs it in the `rust` job.
 
 ## The desktop at home
 
@@ -444,13 +447,13 @@ Each older schema is one migration, as the `SCHEMA_*` docs in `store/mod.rs` say
 
 ## The Windows CI job
 
-`windows` (in `app.yml`) runs on a push to main and on dispatch only, after `ubuntu` and `e2e-app`
+`windows` (in `app.yml`) runs on a push to main and on dispatch only, after `rust`, `ui` and `e2e-app`
 and even when they fail (`!cancelled()`). It never runs beside them: the Windows runner and both
 Docker runners share one 12-CPU PC, and beside them the gateway tests miss their 5 s first frame.
 Alone it takes 11-20 min.
 
 The user chose this on 2026-11-29 (CI speed plan, Task 1). It replaced the decision of 2026-11-16
-(phase 4, Task 7), "kept on every push", whose test was that `windows` was shorter than `ubuntu`.
+(phase 4, Task 7), "kept on every push", whose test was that `windows` was shorter than the old `ubuntu` job (now `rust` and `ui`).
 The cost: a break that only Windows shows is found at the merge to main, not on the branch. Do not
 put it back on every push without asking the user.
 
@@ -463,11 +466,18 @@ put it back on every push without asking the user.
   new Markdown file in a code folder runs everything too. `ci/workflows.test.mjs` fails when the list
   covers a file a Rust source embeds with `include_str!` or `include_bytes!`, or any Markdown in a code
   folder. Add a plain new document to the list on purpose.
-- A push to `main` or `feat/*` that changes any file outside that list: `app.yml` (`ubuntu`,
+- A push to `main` or `feat/*` that changes any file outside that list: `app.yml` (`rust`, `ui`,
   `e2e-app`, then on main `windows`, `helpers-release` and `helpers`).
+- `rust` and `ui` are the two halves of the old `ubuntu` job (CI speed, Task 7, 2026-11-29). They run
+  side by side and wait for no job; every job that waited for `ubuntu` waits for both. `rust` reads
+  the cargo build: fmt, clippy, nextest, doctests, the gateway e2e (it runs the engine and the fakes
+  this job builds, and installs its own packages and Chromium), "Generated TypeScript is committed"
+  (nextest writes the ts-rs exports) and the musl check. `ui` has no Rust toolchain and no cargo cache:
+  the UI build, the root `npm test`, UI checks, UI e2e and `check:dist`. A push waits for the longer
+  one. `ci/workflows.test.mjs` fails when a check is in neither job or in both.
 - A push that changes only files in that list: `docs.yml` alone, the root `npm test` (it reads the
   documentation: links and names). It needs no build.
-- `ubuntu` checks the musl engine with `cargo check -p jarvis-engine --release --locked --target
+- `rust` checks the musl engine with `cargo check -p jarvis-engine --release --locked --target
   x86_64-unknown-linux-musl` (the C build scripts run) and builds none: nothing read the build's
   output, and `helpers.yml` builds the helper that ships, on main.
 

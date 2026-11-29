@@ -567,7 +567,14 @@ mod tests {
             .expect("it ends")
             .expect("it ended on its own, not aborted");
 
-        TcpListener::bind(("127.0.0.1", port)).expect("the port is free");
+        // Nothing listens there now. Not a bind: another test process's outgoing connection may
+        // take the freed port as its local port (both draw from the kernel's ephemeral range),
+        // and a bind then fails beside it with or without SO_REUSEADDR (CI run 46312888624, under
+        // 16 nextest threads). Such a socket never listens, so a connect is still refused.
+        assert!(
+            TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "port {port} is free"
+        );
         assert!(failed.try_recv().is_err(), "an ended tunnel is no failure");
     }
 

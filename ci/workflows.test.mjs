@@ -207,7 +207,116 @@ test("windows_runs_on_a_push_to_main_and_on_dispatch_only", () => {
   assert.equal(runs("push", "refs/heads/feat/ci-speed"), false);
   assert.equal(runs("push", "refs/heads/feat/main"), false);
   assert.match(expression, /!cancelled\(\)/, "a red Linux job still leaves the Windows result");
-  assert.match(APP_JOBS.get("windows"), /^ {4}needs: \[ubuntu, e2e-app\]$/m, "after the Linux jobs, never beside them");
+  assert.match(APP_JOBS.get("windows"), /^ {4}needs: \[rust, ui, e2e-app\]$/m, "after the Linux jobs, never beside them");
+});
+
+// CI speed, Task 7 (2026-11-29): the old `ubuntu` job's Rust half and UI half run as two jobs side by
+// side, so the push waits for the longer one and not for their sum.
+
+test("needs_reads_the_inline_and_the_block_forms_and_refuses_the_rest", () => {
+  assert.deepEqual(needsIn("    needs: a\n    runs-on: x"), ["a"]);
+  assert.deepEqual(needsIn("    needs: [a, b]\n    runs-on: x"), ["a", "b"]);
+  assert.deepEqual(needsIn("    needs:\n      - rust\n      - ui\n    runs-on: x"), ["rust", "ui"], "a block list is read, not taken for no needs");
+  assert.deepEqual(needsIn("    runs-on: x"), []);
+  assert.throws(() => needsIn("    needs: ${{ fromJSON(x) }}\n"), /needs/, "a form it cannot read is an error, not an empty list");
+});
+
+/** The jobs a job block names in `needs:`: `needs: a`, `needs: [a, b]` or a block list. Any other form throws, so no `needs` is read as none. */
+function needsIn(block) {
+  const lines = block.split("\n");
+  const at = lines.findIndex((line) => /^ {4}needs:/.test(line));
+  if (at < 0) return [];
+  const rest = /^ {4}needs:\s*(.*)$/.exec(lines[at])[1];
+  const inline = /^(?:\[([\w, -]+)\]|([\w-]+))$/.exec(rest);
+  if (inline) return (inline[1] ?? inline[2]).split(",").map((name) => name.trim());
+  if (rest === "") {
+    const items = [];
+    for (const line of lines.slice(at + 1)) {
+      const item = /^ {6}- ([\w-]+)$/.exec(line);
+      if (!item) break;
+      items.push(item[1]);
+    }
+    if (items.length > 0) return items;
+  }
+  throw new Error(`a needs form the test cannot read: ${lines[at]}`);
+}
+
+/** The jobs a job of app.yml names in `needs:`. */
+function needsOf(job) {
+  return needsIn(APP_JOBS.get(job));
+}
+
+test("the_rust_gates_and_the_ui_steps_are_two_jobs_that_run_beside_each_other", () => {
+  assert.ok(APP_JOBS.has("rust") && APP_JOBS.has("ui"), "a rust job and a ui job");
+  assert.ok(!APP_JOBS.has("ubuntu"), "the one long job is gone: nothing runs after a name that no longer exists");
+  assert.deepEqual(needsOf("rust"), [], "the rust job waits for no job");
+  assert.deepEqual(needsOf("ui"), [], "the ui job waits for no job");
+  assert.ok(!/^ {4}if: /m.test(APP_JOBS.get("rust")) && !/^ {4}if: /m.test(APP_JOBS.get("ui")), "both run on every push that app.yml runs for");
+});
+
+test("every_job_that_waited_for_ubuntu_waits_for_rust_and_ui", () => {
+  for (const job of ["release", "windows", "bundle-windows", "bundle-macos", "helpers-release"]) {
+    const needs = needsOf(job);
+    assert.ok(needs.includes("rust") && needs.includes("ui"), `${job} needs both halves of the old ubuntu job (${needs})`);
+  }
+  for (const job of APP_JOBS.keys()) {
+    for (const needed of needsOf(job)) assert.ok(APP_JOBS.has(needed), `${job} needs ${needed}, a job that exists`);
+  }
+});
+
+// Each check of the old `ubuntu` job, once, in the job that has what it reads. A check in neither job
+// is a dropped gate; one in both is a minute spent twice.
+const CHECKS = [
+  ["rustfmt", /cargo fmt --check/, "rust"],
+  ["clippy", /cargo clippy --workspace --all-targets --all-features --locked -- -D warnings/, "rust"],
+  ["nextest", /cargo nextest run --workspace --all-features --locked --no-fail-fast/, "rust"],
+  ["doctests", /cargo test --doc --workspace --all-features --locked/, "rust"],
+  ["staging the engine", /node shell\/scripts\/stage-engine\.mjs/, "rust"],
+  ["the generated TypeScript is committed", /git diff --exit-code ui\/src\/protocol\/generated/, "rust"],
+  ["the musl engine", /cargo check -p jarvis-engine --release --locked --target x86_64-unknown-linux-musl/, "rust"],
+  ["the engine and the fakes the gateway e2e runs", /cargo build -p jarvis-engine -p testkit --bins --locked/, "rust"],
+  ["the gateway e2e", /npm --prefix ui run e2e:gateway$/m, "rust"],
+  ["the UI build", /npm --prefix ui run build$/m, "ui"],
+  ["the repository tests", /^ {8}run: npm test$/m, "ui"],
+  ["the UI checks", /npm --prefix ui run check$/m, "ui"],
+  ["the UI e2e", /npm --prefix ui run e2e$/m, "ui"],
+  ["no dev seam in the release UI", /npm --prefix ui run check:dist$/m, "ui"],
+];
+
+test("each_check_of_the_old_ubuntu_job_runs_in_exactly_one_of_the_two", () => {
+  for (const [what, pattern, home] of CHECKS) {
+    const where = ["rust", "ui"].filter((job) => pattern.test(APP_JOBS.get(job)));
+    assert.deepEqual(where, [home], `${what} runs in ${home} only`);
+    const count = APP_JOBS.get(home).split("\n").filter((line) => new RegExp(pattern.source, pattern.flags.replace("m", "")).test(line)).length;
+    assert.equal(count, 1, `${what} runs once in ${home}`);
+  }
+});
+
+test("the_rust_job_reads_the_cargo_build_and_the_ui_job_needs_no_rust", () => {
+  const rust = APP_JOBS.get("rust");
+  const ui = APP_JOBS.get("ui");
+  // The tests write the ts-rs exports, so the diff comes after them, in the job that runs them.
+  assert.ok(rust.indexOf("cargo nextest run") < rust.indexOf("git diff --exit-code ui/src/protocol/generated"), "the exports are written before they are compared");
+  // The gateway e2e is the one UI-side run that needs a cargo build: its engine and fakes are this job's own builds.
+  // It also needs the UI's packages and Chromium, which only this job installs for it.
+  const rustSteps = steps("rust");
+  const at = (pattern) => rustSteps.findIndex((step) => pattern.test(step));
+  const gateway = at(/e2e:gateway/);
+  assert.ok(gateway >= 0, "the gateway e2e is a step of the rust job");
+  assert.ok(at(/npm --prefix ui ci/) >= 0 && at(/npm --prefix ui ci/) < gateway, "the UI's packages are installed before the gateway e2e");
+  assert.ok(at(/playwright install --with-deps chromium/) >= 0 && at(/playwright install --with-deps chromium/) < gateway, "Chromium is installed before the gateway e2e");
+  // The Rust gates need no UI build (stage-engine gives tauri-build an empty web root), and the gateway e2e builds its own.
+  assert.ok(!/npm --prefix ui run (?:build|check|e2e)$/m.test(rust), "the rust job runs no UI check of its own");
+  // The UI half reads no cargo build: no toolchain, no cache of target/, no Tauri or musl system packages.
+  for (const word of [/rustup/, /cargo/, /rust-cache/, /Keep target\//, /musl/, /libwebkit2gtk/, /stage-engine/, /CARGO_/]) {
+    assert.ok(!word.test(ui), `the ui job has no ${word}`);
+  }
+  assert.match(ui, /node-version-file: \.nvmrc/, "the ui job sets up Node");
+  const all = steps("ui");
+  const install = all.findIndex((step) => /playwright install --with-deps chromium/.test(step));
+  const check = all.findIndex((step) => /npm --prefix ui run check$/m.test(step));
+  const e2e = all.findIndex((step) => /npm --prefix ui run e2e$/m.test(step));
+  assert.ok(install >= 0 && install <= check && install < e2e, "Chromium is installed before the checks and the e2e that use it");
 });
 
 /** The `- "glob"` items under `key:` in a workflow (`paths-ignore` or `paths`), comments and blank lines skipped. */
@@ -255,7 +364,7 @@ test("a_docs_only_push_skips_app_yml_and_docs_yml_runs_the_root_tests_for_it", (
   assert.ok(branches(APP) && branches(APP) === branches(DOCS_DOCS), "the same branches, so no docs-only push on a branch escapes both");
   const job = [...jobs(DOCS_DOCS).values()];
   assert.equal(job.length, 1, "one small job");
-  assert.match(job[0], /run: npm test$/m, "the root test, as the ubuntu job runs it");
+  assert.match(job[0], /run: npm test$/m, "the root test, as the ui job runs it");
   assert.ok(!/cargo|npm --prefix|npm ci/.test(job[0]), "it needs no build: the root tests read the repository, not a build");
 });
 
@@ -293,9 +402,9 @@ test("the_rust_tests_run_by_nextest_and_doctests_run_beside_them", () => {
   const pin = /^ {6}- uses: taiki-e\/install-action@([0-9a-f]{40}) # v\d+\.\d+\.\d+\n {8}with:\n {10}tool: nextest@(\d+\.\d+\.\d+)\n {10}fallback: none$/m;
   const required = /^nextest-version = "(\d+\.\d+\.\d+)"$/m.exec(readFileSync(join(ROOT, ".config", "nextest.toml"), "utf8"))?.[1];
   assert.ok(required, ".config/nextest.toml names the nextest version it needs");
-  for (const job of ["ubuntu", "windows"]) {
+  for (const job of ["rust", "windows"]) {
     const block = APP_JOBS.get(job);
-    if (job === "ubuntu") {
+    if (job === "rust") {
       const installed = pin.exec(block);
       assert.ok(installed, `${job} installs nextest through install-action, by full SHA, one version, no fallback to a compile`);
       assert.equal(installed[2], required, `${job}: the pinned nextest is the version .config/nextest.toml requires (older ones are refused)`);
@@ -329,8 +438,8 @@ test("windows_installs_nextest_from_its_release_in_windows_powershell", () => {
 });
 
 test("the_musl_engine_is_only_checked_on_a_push_and_helpers_builds_it", () => {
-  const ubuntu = APP_JOBS.get("ubuntu");
-  assert.match(ubuntu, /^ {8}run: cargo check -p jarvis-engine --release --locked --target x86_64-unknown-linux-musl$/m);
+  const rust = APP_JOBS.get("rust");
+  assert.match(rust, /^ {8}run: cargo check -p jarvis-engine --release --locked --target x86_64-unknown-linux-musl$/m);
   assert.ok(!/cargo build[^\n]*musl/.test(APP), "app.yml builds no musl engine: nothing reads its output");
   const helpers = WORKFLOWS.find((workflow) => workflow.name === "helpers.yml").text;
   assert.match(helpers, /cargo build -p jarvis-engine --bin jarvis-engine --release --locked --target x86_64-unknown-linux-musl/, "the helper build that ships is helpers.yml's");
@@ -356,7 +465,7 @@ function steps(job) {
 }
 
 test("the_linux_jobs_cache_rust_only_on_a_hosted_runner", () => {
-  for (const job of ["ubuntu", "e2e-app"]) {
+  for (const job of ["rust", "e2e-app"]) {
     const block = APP_JOBS.get(job);
     assert.match(block, RUST_CACHE, `${job}: rust-cache by full SHA, read and written only where RUNS_ON_LINUX is unset, bin cache off, saved from main only`);
     const all = steps(job);
@@ -370,7 +479,7 @@ test("the_linux_jobs_cache_rust_only_on_a_hosted_runner", () => {
 });
 
 test("the_private_runners_keep_their_warm_target_and_never_read_the_cache", () => {
-  for (const job of ["ubuntu", "e2e-app"]) {
+  for (const job of ["rust", "e2e-app"]) {
     const keep = steps(job).find((step) => /name: Keep target\/ on the runner/.test(step));
     assert.ok(keep, `${job}: the step that links target/ to the runner's own folder`);
     assert.match(keep, /^ {8}if: vars\.RUNS_ON_LINUX != ''$/m, `${job}: only where a runner is named; on a hosted runner target/ stays a folder, which rust-cache can save (a link would store no build)`);
@@ -379,7 +488,8 @@ test("the_private_runners_keep_their_warm_target_and_never_read_the_cache", () =
 
 test("playwright_runs_four_workers_on_a_hosted_runner_and_two_on_the_others", () => {
   const env = /^ {6}JARVIS_PW_WORKERS: \$\{\{ vars\.RUNS_ON_LINUX == '' && '4' \|\| '2' \}\}$/m;
-  assert.match(APP_JOBS.get("ubuntu"), env, "the ubuntu job's env, where `npm --prefix ui run e2e` runs");
+  assert.match(APP_JOBS.get("ui"), env, "the ui job's env, where `npm --prefix ui run e2e` runs");
+  assert.ok(!/JARVIS_PW_WORKERS/.test(APP_JOBS.get("rust")), "the rust job runs the gateway config, which keeps one worker");
   const config = readFileSync(join(ROOT, "ui", "playwright.config.ts"), "utf8");
   // Run the config's own expression (types stripped) against environments, not its text.
   const body = /function workerCount\([^)]*\)[^{]*\{\s*return ([^;]+);/.exec(config)?.[1];

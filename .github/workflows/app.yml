@@ -4,7 +4,7 @@ name: app
 # `RUNS_ON_WINDOWS`, each a JSON label list), and GitHub's own runner when it is unset (plan P5,
 # D20): one workflow set for both repositories. The private repository sets its own runners'
 # labels (their notes are not in this repository): a Docker image, a Windows PC and an Apple
-# silicon Mac. The public repository sets none. `ubuntu` and `e2e-app` run on every push that
+# silicon Mac. The public repository sets none. `rust`, `ui` and `e2e-app` run on every push that
 # changes more than documentation (`paths-ignore` below; docs.yml runs the root tests for the
 # push this file skips); `windows`, `helpers-release` and `helpers` (helpers.yml) run on a push to
 # main only (`windows` on dispatch too); `macos`, `bundle-macos`, `bundle-windows` and `release`
@@ -67,22 +67,29 @@ defaults:
     shell: bash
 
 jobs:
-  ubuntu:
+  # The old `ubuntu` job, split in two jobs that run side by side (CI speed, Task 7, 2026-11-29):
+  # its Rust half (about 17 min on a hosted runner) and its UI half (about 15 min) ran one after the
+  # other, 36 min. Now a push waits for the longer one. Each job installs only what it uses. Neither
+  # waits for the other, and every job that waited for `ubuntu` waits for both. The costs: the
+  # checkout, Node and the UI's packages are set up in each job, and a failure in one half no longer
+  # stops the other, so one push can show a Rust and a UI failure together.
+  #
+  # The Rust half: every step that reads the cargo build. It also holds the gateway e2e: that run
+  # needs the engine and the fakes, which this job builds, so moving it to `ui` would build them a
+  # second time (a cold compile) or need the artifacts store, which the private runners lack.
+  rust:
     runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
-    # 60, not 40 (P5): the steps took 38 minutes cold (Rust gates 17, UI e2e 12), and the musl
-    # release build of the engine a few more, so 40 cut it off. 60 leaves room for growth. The
-    # musl step is a `cargo check` since CI speed (2026-11-29), no longer a build: nothing read
-    # its output, and helpers.yml builds the helper that ships.
-    timeout-minutes: 60
+    # 45: the Rust half took 17 min on a hosted runner, cold, and the musl check and the gateway e2e
+    # a few more. (60 was for the whole of the old `ubuntu` job: 38 min cold.) The musl step is a
+    # `cargo check` since CI speed (2026-11-29), no longer a build: nothing read its output, and
+    # helpers.yml builds the helper that ships.
+    timeout-minutes: 45
     # Ruling C2: with debug info, target/ filled the runner's disk and the rust-cache post step
     # failed ("No space left on device"). Builds without it; the step after the last build shows
     # what target/ takes. Rejected: deleting the runner's preinstalled toolchains to make room.
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      # `ui/playwright.config.ts` reads it: 4 workers on a hosted runner; the shared
-      # private runner keeps 2 (its runner notes, "CPU").
-      JARVIS_PW_WORKERS: ${{ vars.RUNS_ON_LINUX == '' && '4' || '2' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,6 +110,7 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
+      # For stage-engine.mjs below and for the gateway e2e.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -138,12 +146,10 @@ jobs:
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # tauri-build fails unless shell/binaries/jarvis-engine-<triple> exists.
-      - name: Build the UI and stage the engine
-        run: |
-          npm --prefix ui ci
-          npm --prefix ui run build
-          node shell/scripts/stage-engine.mjs
+      # tauri-build fails unless shell/binaries/jarvis-engine-<triple> exists. It needs no UI build:
+      # with none, stage-engine leaves an empty `ui/dist`, which tauri-build skips.
+      - name: Stage the engine
+        run: node shell/scripts/stage-engine.mjs
 
       # The runner images have no nextest (.config/nextest.toml names the version it needs: older
       # ones are refused, GHSA-vc25-qg58-w57c). install-action checks the download against the
@@ -162,17 +168,12 @@ jobs:
           cargo nextest run --workspace --all-features --locked --no-fail-fast
           cargo test --doc --workspace --all-features --locked
 
-      - name: Repository tests
-        run: npm test
-
-      - name: UI checks
+      # The gateway e2e runs on the Chromium and the UI's packages that this job installs for it
+      # (the `ui` job's own are not here).
+      - name: Install the UI's packages and Chromium
         run: |
+          npm --prefix ui ci
           npx --prefix ui playwright install --with-deps chromium
-          npm --prefix ui run check
-
-      # The HUD over every fixture in a browser (Vite dev, `?fixture=`), on the Chromium above.
-      - name: UI e2e
-        run: npm --prefix ui run e2e
 
       # The remote HUD end to end (Ruling RB-14): a real engine's gateway on the fakes, serving the
       # production UI (its global setup builds ui/dist), with the Chromium above as the paired
@@ -182,11 +183,6 @@ jobs:
         run: |
           cargo build -p jarvis-engine -p testkit --bins --locked
           npm --prefix ui run e2e:gateway
-
-      # The dev hook and the fixtures are behind `import.meta.env.DEV`: the release build of the
-      # first step must carry none of them.
-      - name: The release UI carries no dev seam
-        run: npm --prefix ui run check:dist
 
       # ts-rs exports the wire types during `cargo test`. Intent-to-add makes a new, untracked
       # file show up in the diff too.
@@ -207,6 +203,50 @@ jobs:
           du -sh target/
           df -h .
 
+  # The UI half of the old `ubuntu` job: no Rust toolchain, no cargo cache and no Tauri or musl
+  # system packages, because no step of it reads a cargo build. The root `npm test` runs with no
+  # `cargo` on the PATH (checked 2026-11-29). Playwright's `--with-deps` installs the libraries
+  # Chromium needs.
+  ui:
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    # 30: this half took 15 min on a hosted runner (UI e2e 11, UI checks 4).
+    timeout-minutes: 30
+    env:
+      # `ui/playwright.config.ts` reads it: 4 workers on a hosted runner; the shared
+      # private runner keeps 2 (its runner notes, "CPU").
+      JARVIS_PW_WORKERS: ${{ vars.RUNS_ON_LINUX == '' && '4' || '2' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # Also what `check:dist` below reads.
+      - name: Build the UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+
+      - name: Repository tests
+        run: npm test
+
+      - name: UI checks
+        run: |
+          npx --prefix ui playwright install --with-deps chromium
+          npm --prefix ui run check
+
+      # The HUD over every fixture in a browser (Vite dev, `?fixture=`), on the Chromium above.
+      - name: UI e2e
+        run: npm --prefix ui run e2e
+
+      # The dev hook and the fixtures are behind `import.meta.env.DEV`: the release build of the
+      # first step must carry none of them.
+      - name: The release UI carries no dev seam
+        run: npm --prefix ui run check:dist
+
   # The real app end to end (e2e-app/): the debug shell and its engine, driven over WebDriver by
   # tauri-driver and WebKitWebDriver under a virtual display. Linux only, for now: on Windows a
   # first launch has no saved mode (Setup, no engine), the app data folder comes from the known-
@@ -215,7 +255,7 @@ jobs:
   e2e-app:
     runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
     timeout-minutes: 40
-    # As in `ubuntu` (Ruling C2): no debug info, so target/ and its cache fit the runner's disk.
+    # As in `rust` (Ruling C2): no debug info, so target/ and its cache fit the runner's disk.
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -224,7 +264,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Tauri's prerequisites (as in `ubuntu`), xvfb, D-Bus (each app of the two specs at a time gets
+      # Tauri's prerequisites (as in `rust`), xvfb, D-Bus (each app of the two specs at a time gets
       # its own session bus, `startSessionBus`) and WebKitGTK's WebDriver. Its package is
       # `webkitgtk-webdriver` on Ubuntu 26.04 and `webkit2gtk-driver` on 24.04, the runner image's
       # release. The image has all of these, so on it this step only checks.
@@ -310,7 +350,7 @@ jobs:
   # needs only the repository name.
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: ubuntu
+    needs: [rust, ui]
     runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     permissions:
@@ -336,7 +376,7 @@ jobs:
   # missed its 5 s (runs 43777530107, 43780058298, 43790928759); run alone it passed (43767618329
   # attempts 2-3). `!cancelled()`: a red Linux job still leaves the Windows result.
   windows:
-    needs: [ubuntu, e2e-app]
+    needs: [rust, ui, e2e-app]
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
     timeout-minutes: 90
@@ -381,7 +421,7 @@ jobs:
           npm --prefix ui run build
           node shell/scripts/stage-engine.mjs
 
-      # nextest, as in `ubuntu` (.config/nextest.toml: older versions are refused), but without
+      # nextest, as in `rust` (.config/nextest.toml: older versions are refused), but without
       # install-action: its Windows steps need PowerShell 7, and the private runner has Windows
       # PowerShell 5.1 only (run 46255550315). So this step takes nextest's own release zip and
       # checks its SHA-256 (GitHub shows the same hash as the asset's digest). The folder is kept
@@ -421,7 +461,7 @@ jobs:
           cargo nextest run --workspace --all-features --locked --no-fail-fast
           cargo test --doc --workspace --all-features --locked
 
-      # The check's browser project runs on Playwright's Chromium, as the ubuntu job's does.
+      # The check's browser project runs on Playwright's Chromium, as the ui job's does.
       - name: UI checks
         run: |
           npx --prefix ui playwright install chromium
@@ -434,7 +474,7 @@ jobs:
   # Windows jobs on 2026-11-02 (it blocked unsigned build outputs), is off on the runner PC.
   bundle-windows:
     if: github.event_name == 'workflow_dispatch'
-    needs: [ubuntu, release]
+    needs: [rust, ui, release]
     runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
     timeout-minutes: 60
     permissions:
@@ -508,7 +548,7 @@ jobs:
 
   bundle-macos:
     if: github.event_name == 'workflow_dispatch'
-    needs: [ubuntu, release]
+    needs: [rust, ui, release]
     # The Mac is Apple silicon (arm64): the bundle is aarch64-apple-darwin.
     runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
     timeout-minutes: 60
@@ -646,7 +686,7 @@ jobs:
   # `v<app version>` draft (design call 1).
   helpers-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: ubuntu
+    needs: [rust, ui]
     runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     permissions:

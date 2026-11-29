@@ -885,6 +885,13 @@ impl FakeGithub {
             .next_status_on(operation.to_owned(), status, body.into());
     }
 
+    /// The next request of the GraphQL `operation` whose `number` variable is `number` is
+    /// answered only after `delay` (a slow read); other requests are answered meanwhile.
+    pub fn delay_next_on(&self, operation: &str, number: u64, delay: std::time::Duration) {
+        self.lock()
+            .delay_next_on(operation.to_owned(), number, delay);
+    }
+
     /// Every request of this GraphQL operation answers this status and raw body, until
     /// [`Self::stop_failing_on`]: an outage of that read.
     pub fn fail_on(&self, operation: &str, status: u16, body: impl Into<String>) {
@@ -985,6 +992,11 @@ async fn handle(State(state): State<Shared>, request: Request) -> Response {
         return lock(&state).too_large(parts.uri.path()).into_response();
     };
     let incoming = Incoming::new(&parts, body);
+    let delay = lock(&state).delay_of(&incoming);
+    if let Some(delay) = delay {
+        // On the blocking pool: the other requests are answered while this one waits.
+        let _ = tokio::task::spawn_blocking(move || std::thread::sleep(delay)).await;
+    }
     let answer = lock(&state).answer(&incoming);
     answer.into_response()
 }

@@ -770,7 +770,7 @@ pub(crate) fn to_rate(state: &HudState, parked: &BTreeSet<ItemId>) -> Vec<Work> 
 /// Whether `item` is one [`to_rate`] rates, the parked set aside: `todo`, `resume` or
 /// `in-review`, with no `tier`, no live Worker, and not waiting for its clone (P5-R38).
 fn wants_a_rating(item: &Item) -> bool {
-    matches!(item.class, Class::Todo | Class::Resume | Class::InReview)
+    item.class.takes_a_rating()
         && item.tier.is_none()
         && !has_live_worker(item)
         // P5-R38: a rating needs the clone; the Item waits for it first.

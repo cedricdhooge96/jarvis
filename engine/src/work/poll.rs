@@ -7,7 +7,8 @@
 //! A probe that sees no change is one [`WorkOutcome::Probed`]. One that sees a change reads
 //! only what changed: the issues of the changed, gone and added keys, the scope once when
 //! keys were added (for their board fields), and the rating facts of each changed Item the
-//! Run holds a rating for (not a parked one), whose hash decides whether its text changed;
+//! Run holds a rating for or whose row is of a rated Class (its rating may be running; not a
+//! parked one), whose hash decides whether its text changed;
 //! then it classifies every entry again, runs the On Hold step for the Items it now holds
 //! (not a parked one), and sends one [`WorkOutcome::Changed`]. Its baseline is that probe,
 //! with the moves the Run made and the blockers of each Item it now holds, so its own writes
@@ -2227,8 +2228,8 @@ impl Poll {
     ) -> Result<BoardChange, ReadError> {
         let (mut items, board) = self.scope_items(diff, probe).await?;
         let (issues, gone) = self.issues_after(diff).await?;
-        let hashes = self.hashes(&diff.changed, board.as_ref()).await?;
         let rows = self.rows(&entries_of(&items, &issues));
+        let hashes = self.hashes(&diff.changed, &rows, board.as_ref()).await?;
         // A guarded card the board shows with another Status now is forgotten.
         let mut guarded = self.guarded.clone();
         guarded.retain(|key, status| {
@@ -2353,12 +2354,16 @@ impl Poll {
         Ok((issues, gone))
     }
 
-    /// The text hash of each `changed` Item the Run holds a rating for and the user did not
-    /// park. A read that fails for good leaves the Item out, which keeps its rating (as the
-    /// start step does, Ruling B-T4d).
+    /// The text hash of each `changed` Item the user did not park and that the Run holds a
+    /// rating for, or whose row (of `rows`) is of a Class that is rated: its rating may be
+    /// running, and end while this probe still reads, so the rating of the old text lands
+    /// before this change and only the hash un-carries it (Ruling B-F1; the copy of `rated`
+    /// is taken before the reads, CI speed Task 6 review). A read that fails for good leaves
+    /// the Item out, which keeps its rating (as the start step does, Ruling B-T4d).
     async fn hashes(
         &self,
         changed: &[IssueKey],
+        rows: &[Row],
         board: Option<&BoardIds>,
     ) -> Result<BTreeMap<ItemId, TextHash>, ReadError> {
         let rated = self
@@ -2371,7 +2376,11 @@ impl Poll {
         let mut hashes = BTreeMap::new();
         for key in changed {
             let id = ItemId::of_issue(&key.repo, key.number);
-            if !rated.contains(&id) || parked.contains(&id) {
+            let may_rate = || {
+                rows.iter()
+                    .any(|row| row.id == id && row.class.takes_a_rating())
+            };
+            if parked.contains(&id) || !(rated.contains(&id) || may_rate()) {
                 continue;
             }
             let fields = rating_fields(

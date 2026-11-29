@@ -76,3 +76,24 @@
 ## Order
 
 Task 1 first (it changes the graph the others are measured in). Tasks 2 and 4 are file-disjoint and may run in parallel. Task 3 after Task 2 (both touch e2e timing). Task 5 last, after one green run of each repository.
+
+## The user's choices after Task 5 (2026-11-29)
+
+Task 5's report (more nextest threads beat a matrix; the slow tests wait on timers and child processes) and the adviser's review led to these choices: more threads, and the Rust and UI halves of `ubuntu` as two parallel jobs. No matrix. The private repository will be deprecated: tune for GitHub's hosted runners only, and do not measure the self-hosted ones.
+
+### Task 6: More nextest threads, with the run_poll races fixed first
+
+**Files:** `.config/nextest.toml`, `engine/tests/run_poll.rs`, `engine/tests/common/` (only as the fix needs), `docs/dev-env.md` (the nextest lines).
+
+- [ ] Red: on 4 pinned cores (`taskset -c 0-3`) at `--test-threads 32`, loop `binary(run_poll)` until `a_fresh_board_commit_reads_each_followed_pr_at_once` and `a_gates_yes_at_the_reserve_reads_its_prs_at_once` fail; keep each panic text and the engine stderr.
+- [ ] The first test asserts that the PR reads came before the second probe, against a 250 ms test poll floor: make a second probe impossible (the fake at the reserve, as the second test does, through a variant of `prs_settled`), then assert one facts read per followed PR. The second test only waits on 60 s bounds: find from its panic whether it is starvation or a real stall; a real engine fault is fixed in the engine with its own red test. Look for the same wall-clock pattern in other `two_probes_later` / `after_probes` tests and fix the ones that fail under load.
+- [ ] `test-threads = 16` in `[profile.default]` (a fixed number, so a race reproduces the same way locally and in CI; no `retries`).
+- [ ] Proof: `binary(run_poll)` 10 times at 16 and 10 times at 32 threads on 4 pinned cores, then the whole workspace 5 times at 16 on 4 pinned cores, all green. Report the wall-clock. Commit.
+
+### Task 7: The `ubuntu` job's Rust and UI halves as two parallel jobs
+
+**Files:** `.github/workflows/app.yml`, `ci/workflows.test.mjs`, `docs/dev-env.md` (the CI section), `CLAUDE.md` only if a line there names the job.
+
+- [ ] Red: tests in `ci/workflows.test.mjs` that the Rust gates and the UI steps run in two jobs with no `needs` between them; that every job that needed `ubuntu` needs both; that each step of today's `ubuntu` job is in exactly one of them (no check dropped).
+- [ ] The Rust job keeps what reads the cargo build: fmt, clippy, nextest, doctests, "Generated TypeScript is committed", the musl check, and the Gateway e2e (it builds the engine and the fakes). The UI job: the UI build, the root `npm test`, UI checks, UI e2e, "The release UI carries no dev seam". Each job sets up only what it uses (no Rust toolchain in the UI job unless a step needs it). Keep the Rust cache and Playwright worker gates of Task 4.
+- [ ] `node --test ci/workflows.test.mjs` green. Commit. CI on the `feat/*` branch proves it (the public repository after the sync).

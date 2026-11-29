@@ -1849,6 +1849,35 @@ fn prs_settled_with(site: &Site, dir: &std::path::Path, write_guard: bool) -> (E
     (engine, fake)
 }
 
+/// A Run over the `fixtures/github-prs/` board whose GraphQL budget is at the reserve from
+/// before the engine starts, its reset past this test's wait: the client sends no probe, so
+/// each facts read is a user read (`Work::ReadPr`), with no probe after it to race.
+/// Returns once it settled at its gate and each followed PR was read once.
+fn prs_settled_at_the_reserve(site: &Site) -> (Engine, FakeGithub) {
+    let fake = prs_fake_on(&testkit::github::prs_fixtures_dir());
+    // The reserve of 5,000 is 1,000.
+    fake.set_reset(FakeResource::Graphql, now_secs() + 300)
+        .unwrap();
+    fake.set_remaining(FakeResource::Graphql, 1000);
+    let mut engine = in_process::serve_with(site, &fake, false);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    until_fake(&fake, |fake| {
+        FOLLOWED
+            .iter()
+            .all(|number| facts_reads(fake, *number) >= 1)
+    });
+    (engine, fake)
+}
+
+/// The `ProbePulls` the fake served: one per probe that read the followed PRs' lines.
+fn pulls_probes(fake: &FakeGithub) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|request| operation(request).as_deref() == Some("ProbePulls"))
+        .count()
+}
+
 impl Engine {
     /// Reads up to the snapshot of the second probe after now.
     fn two_probes_later(&mut self) -> Value {
@@ -1858,29 +1887,24 @@ impl Engine {
     }
 }
 
-/// Final review I1: the Board commit reads each followed PR at once (`Work::ReadPr`), so
-/// every followed PR's first facts read comes before the second board probe: the baseline
-/// probe of a fresh Run follows no PR yet, and its PR lines are only the next probe's.
+/// Final review I1: the Board commit reads each followed PR at once (`Work::ReadPr`), not a
+/// later probe: the baseline probe of a fresh Run follows no PR yet, and its PR lines are only
+/// the next probe's. At the reserve no probe goes out, so each read is the Board commit's.
+/// (CI speed Task 6: the test read before the second probe once, which a 250 ms test floor
+/// let a loaded machine reorder; the reads all came, only later than that probe.)
 #[test]
 fn a_fresh_board_commit_reads_each_followed_pr_at_once() {
     let site = Site::new();
-    let (mut engine, fake) = prs_settled(&site);
+    let (_engine, fake) = prs_settled_at_the_reserve(&site);
 
-    engine.two_probes_later();
-
-    let requests = fake.requests();
-    let ops: Vec<String> = requests.iter().filter_map(operation).collect();
-    let second_probe = requests
-        .iter()
-        .enumerate()
-        .filter(|(_, request)| operation(request).as_deref() == Some("ProbeProject"))
-        .nth(1)
-        .map_or_else(|| panic!("no second probe: {ops:?}"), |(at, _)| at);
+    let ops: Vec<String> = fake.requests().iter().filter_map(operation).collect();
+    assert_eq!(
+        pulls_probes(&fake),
+        0,
+        "no probe read the PR lines: {ops:?}"
+    );
     for number in FOLLOWED {
-        assert!(
-            facts_in(&requests[..second_probe], number) >= 1,
-            "PR #{number} read only after the second probe: {ops:?}"
-        );
+        assert_eq!(facts_reads(&fake, number), 1, "PR #{number}: {ops:?}");
     }
 }
 
@@ -3018,6 +3042,7 @@ fn starts_of(site: &Site, name: &str) -> usize {
 #[test]
 fn a_run_with_every_item_done_keeps_polling_and_starts_a_new_item() {
     let site = Site::new();
+    gh_17_waits_on_a_question(&site);
     let board = Board::new(&site);
     let mut engine = every_item_done(&site, &board);
     assert_eq!(site.bg_calls(), Vec::<Value>::new());
@@ -3058,7 +3083,18 @@ fn assign_17(board: &Board) {
 
 /// A Run of `board` (with the board Setup when `on_board`) past its baseline probe and its
 /// gate's Yes, up to the snapshot whose acme-demo-17 holds a claim line: that snapshot.
+/// Worker gh-17's turn ends on a Question, which waits for the user, so nothing follows its
+/// start: the default turn has no result line, and its one CONTINUE resume (a `--bg` call that
+/// names gh-17) would count in [`starts_of`] once a loaded test reads on after it.
+fn gh_17_waits_on_a_question(site: &Site) {
+    site.worker_as(
+        "gh-17",
+        Some(&json!({"turns": [{"delayMs": 200, "text": "QUESTION: Which schema?"}]})),
+    );
+}
+
 fn claimed_17(site: &Site, board: &Board, on_board: bool) -> (Engine, Value) {
+    gh_17_waits_on_a_question(site);
     let mut engine = in_process::serve(site, &board.fake);
     if on_board {
         engine.set_up_board();
@@ -3437,6 +3473,7 @@ fn a_body_change_rates_the_item_again_keeping_its_answered_questions() {
 #[test]
 fn under_new_items_gate_the_new_item_asks_a_later_gate() {
     let site = Site::new();
+    gh_17_waits_on_a_question(&site);
     let board = Board::new(&site);
     let mut engine = every_item_done(&site, &board);
     new_items(&mut engine, "1793534400011-settings-g", "gate");
@@ -3569,7 +3606,15 @@ fn a_body_change_during_the_items_own_rating_rates_it_again() {
             body_edit("Store each audit entry, and its user's name."),
         )
         .unwrap();
-    let settled = engine.settled(START_ID);
+    // The second rating's result: its Questions are numbered after the first's. Under load the
+    // first rating can end before the probe sees the edit, and the batch then settles once
+    // before the second rating (its text hash differs, so it is rated again all the same).
+    let settled = engine.until(|frame| {
+        batch(frame)["state"] == "open"
+            && gate(frame).is_some()
+            && common::started(frame, START_ID)
+            && questions_of(frame, ASKING).contains(&format!("{ASKING}-3"))
+    });
 
     let calls: Vec<Value> = site
         .calls()
@@ -3587,6 +3632,88 @@ fn a_body_change_during_the_items_own_rating_rates_it_again() {
         questions_of(&settled, ASKING).len(),
         2,
         "the second rating's Questions only"
+    );
+}
+
+/// Ruling B-F1, the race the Task 6 review traced: the probe that sees #17's edit reads the
+/// text of #20 (rated, edited too) slowly, and #17's own rating ends meanwhile. Its change
+/// lands after that rating, so it must carry #17's new text hash: else the rating of the old
+/// text is kept, and nothing rates #17 again until a later edit.
+#[test]
+fn a_rating_that_ends_while_the_probe_reads_another_text_is_rated_again() {
+    const OTHER: &str = "acme-demo-20";
+    let site = asking_site();
+    let mut slow = question_fixture();
+    slow["delayMs"] = json!(3000);
+    site.rate_as(ASKING, Some(&slow));
+    let board = Board::new(&site);
+    let mut engine = in_process::serve(&site, &board.fake);
+    engine.start(START_ID);
+    // #20 rated (the poll holds its rating), #17's rating running.
+    engine.until(|frame| {
+        item(frame, OTHER)["tier"].is_string()
+            && site.calls().iter().any(|call| item_of(call) == ASKING)
+    });
+    site.rate_as(ASKING, Some(&question_fixture()));
+    let woke = engine.current();
+    engine.probed_after(&woke);
+
+    // Longer than what is left of #17's rating: it ends while the probe waits on #20's text.
+    board
+        .fake
+        .delay_next_on("ReadRatingFacts", 20, Duration::from_secs(6));
+    for (number, body) in [
+        (17, "Store each audit entry, and its user's name."),
+        (20, "A new body for #20."),
+    ] {
+        board
+            .fake
+            .edit_issue(&format!("acme/demo#{number}"), body_edit(body))
+            .unwrap();
+    }
+    let ratings_of = |id: &str| -> Vec<Value> {
+        site.calls()
+            .into_iter()
+            .filter(|call| item_of(call) == id)
+            .collect()
+    };
+    // The probe's slow read of #20's text is answered (the fake records a request as it
+    // answers it); #17's rating ended before that. Then its change lands, and #17 is rated
+    // again on the new text, or never.
+    until_fake(&board.fake, |fake| {
+        fake.requests()
+            .iter()
+            .filter(|request| {
+                operation(request).as_deref() == Some("ReadRatingFacts")
+                    && request.body.as_ref().is_some_and(|body| {
+                        body["variables"]["name"] == "demo" && body["variables"]["number"] == 20
+                    })
+            })
+            .count()
+            >= 2
+    });
+    let first = &ratings_of(ASKING)[0]["pid"];
+    assert!(
+        site.log()
+            .iter()
+            .any(|line| line["end"].is_number() && line["pid"] == *first),
+        "#17's first rating ended before the change landed"
+    );
+    let deadline = Instant::now() + WAIT;
+    while ratings_of(ASKING).len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "#17 is not rated again: it keeps the rating of its old text"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    let calls = ratings_of(ASKING);
+    assert!(
+        calls[1]["stdin"]
+            .as_str()
+            .unwrap()
+            .contains("and its user's name")
     );
 }
 
@@ -3775,23 +3902,19 @@ fn the_reaction_is_held_back_at_the_reserve_while_a_user_read_goes_out() {
 /// The Task 5 review: the gate's Yes is the user's action, and the reserve is kept for the
 /// user's actions. At the reserve (the probes wait for the reset) its `Work::ReadPr`s read
 /// each followed PR at once, so the batch settles without waiting for the reset. (User-flow P3:
-/// the hold is read one probe after the reserve, not on a wake.)
+/// the hold is read one probe after the reserve, not on a wake. CI speed Task 6: the budget
+/// is at the reserve from the start, as a wait for "the probe that saw the reserve" never
+/// ended when another GraphQL answer saw it first: the client then sends no probe.)
 #[test]
 fn a_gates_yes_at_the_reserve_reads_its_prs_at_once() {
     let site = Site::new();
-    let (mut engine, fake) = prs_settled(&site);
-    // The reserve of 5,000 is 1,000; the reset is past this test's wait.
-    let reset = now_secs() + 300;
-    fake.set_reset(FakeResource::Graphql, reset).unwrap();
-    fake.set_remaining(FakeResource::Graphql, 1000);
-    // A probe that saw the reserve: the next ones wait for the reset.
-    let held = engine.after_probes(1);
+    let (mut engine, fake) = prs_settled_at_the_reserve(&site);
+    let held = engine.current();
 
     engine.yes(&held, "1793534400005-answer-g");
 
     until_fake(&fake, |fake| {
-        FOLLOWED
-            .iter()
-            .all(|number| facts_reads(fake, *number) > BASELINE_READS)
+        FOLLOWED.iter().all(|number| facts_reads(fake, *number) > 1)
     });
+    assert_eq!(pulls_probes(&fake), 0, "no probe went out");
 }

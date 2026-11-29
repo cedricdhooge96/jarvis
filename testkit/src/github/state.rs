@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes};
 use axum::http::request::Parts;
@@ -422,6 +422,9 @@ pub(super) struct FakeState {
     /// The viewer's permission on a repository as a control set it (`null`: none), over the
     /// served repositories' `ADMIN`: what `RepoCheck` and `ViewerRepositories` answer.
     permissions: BTreeMap<String, Option<String>>,
+    /// Delays armed for the next request of one GraphQL operation whose `number` variable is
+    /// this ([`super::FakeGithub::delay_next_on`]), in order.
+    delays_on: Vec<(String, u64, Duration)>,
 }
 
 /// An issue a `createIssue` made: its repository, number, body and `createdAt` (Unix seconds).
@@ -454,6 +457,7 @@ impl FakeState {
             created: Vec::new(),
             viewer_repos: None,
             permissions: BTreeMap::new(),
+            delays_on: Vec::new(),
         }
     }
 
@@ -638,6 +642,26 @@ impl FakeState {
     pub(super) fn next_status_on(&mut self, operation: String, status: u16, body: String) {
         self.overrides_on
             .push_back((operation, Override::Status(status, body)));
+    }
+
+    pub(super) fn delay_next_on(&mut self, operation: String, number: u64, delay: Duration) {
+        self.delays_on.push((operation, number, delay));
+    }
+
+    /// The delay armed for this request (its GraphQL operation and its `number` variable),
+    /// taken.
+    pub(super) fn delay_of(&mut self, incoming: &Incoming) -> Option<Duration> {
+        if incoming.path != "/graphql" || self.delays_on.is_empty() {
+            return None;
+        }
+        let request = serde_json::from_slice::<Value>(&incoming.body).ok()?;
+        let operation = request.get("operationName")?.as_str()?;
+        let number = request.get("variables")?.get("number")?.as_u64()?;
+        let at = self
+            .delays_on
+            .iter()
+            .position(|(armed, on, _)| armed == operation && *on == number)?;
+        Some(self.delays_on.remove(at).2)
     }
 
     /// The answer armed for this request's GraphQL operation, taken.

@@ -49,7 +49,7 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
-      # As in app.yml's `ubuntu`: target/ links to one folder per runner beside the checkout.
+      # As in app.yml's `rust`: target/ links to one folder per runner beside the checkout.
       - name: Keep target/ on the runner
         run: |
           dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
