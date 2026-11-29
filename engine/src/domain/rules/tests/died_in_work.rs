@@ -67,6 +67,8 @@ fn a_resume_the_engine_died_in_is_handed_out_again() {
             since: u64::try_from(now().epoch_millis()).ok(),
             rule: None,
             docs: Vec::new(),
+            // A relaunch hands it out again (Ruling P5-R53).
+            orphan: true,
         })
     );
 

@@ -316,7 +316,7 @@ test("windows_installs_nextest_from_its_release_in_windows_powershell", () => {
   assert.ok(!/install-action|\bpwsh\b|shell: pwsh/.test(block), "the Windows job needs no PowerShell 7");
   const step = steps("windows").find((text) => /^ {6}- name: Install nextest$/m.test(text));
   assert.ok(step, "a step `Install nextest` in the windows job");
-  assert.match(step, /^ {8}shell: powershell$/m, "Windows PowerShell 5.1, the one every Windows has");
+  assert.match(step, /^ {8}shell: powershell -NoProfile -ExecutionPolicy Bypass -Command "\. '\{0\}'"$/m, "Windows PowerShell 5.1, the one every Windows has, with the script policy bypassed for this step");
   assert.equal(/^ {10}NEXTEST_VERSION: (\d+\.\d+\.\d+)$/m.exec(step)?.[1], required, "the version .config/nextest.toml requires (older ones are refused)");
   assert.match(step, /^ {10}NEXTEST_ZIP_SHA256: [0-9a-f]{64}$/m, "the release zip's SHA-256, pinned");
   assert.match(step, /github\.com\/nextest-rs\/nextest\/releases\/download\/cargo-nextest-\$env:NEXTEST_VERSION\/cargo-nextest-\$env:NEXTEST_VERSION-x86_64-pc-windows-msvc\.zip/, "nextest's own x86_64 release zip");

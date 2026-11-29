@@ -235,8 +235,9 @@ pub(super) fn on_port(item: &mut Item, port: Option<u16>) {
 /// The work `worker`'s [`PendingWork`] stands for, as Item `id`'s: a restart's start (its
 /// `stored` the replaced job id, which the one rule never adopts), after the stop of that
 /// Worker when one ran; the resume once, after the stop of its live row when it lived.
-/// `orphan`: the start is handed out again by a resumed Run, so a row the one rule adopts
-/// is the paid start's own. None without pending work.
+/// `orphan`: the start or the resume is handed out again by a resumed Run, so a row the one
+/// rule adopts is the paid start's (or the resume's) own (Ruling P5-R53). None without
+/// pending work.
 pub(super) fn pending_work(id: &ItemId, worker: &Worker, orphan: bool) -> Option<Work> {
     let (stop, then) = match worker.pending.as_ref()? {
         PendingWork::Restart { stop, start } => (
@@ -265,6 +266,7 @@ pub(super) fn pending_work(id: &ItemId, worker: &Worker, orphan: bool) -> Option
                 since: *since,
                 rule: rule.clone(),
                 docs: docs.clone(),
+                orphan,
             },
         ),
     };

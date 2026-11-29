@@ -284,18 +284,16 @@ fn continue_yes(engine: &mut Engine) -> &'static str {
     id
 }
 
-/// What the engine does today (review of 254cb50c, a lost message, not a double resume): a
-/// live copy of gh-17 that started less than `agents::CLOCK_SKEW` before the continue's Yes
-/// (the row a `--resume` killed with its engine leaves, its call never logged) is adopted as
-/// that Yes's own resume. No `--resume` runs, so the Yes's text ("The blockers are closed:
-/// continue your work on this branch.") and any docs queued with it never reach the Worker.
-/// The Yes comes after the host's first reads, as a user's does: the executor's one rule
-/// (`work::workers::resume_worker`, `agents::adoptable` over `started_since`) adopts the copy.
-/// A Yes before the relaunch's reconcile has `rules::reconciled` adopt it ("adopted <id>"),
-/// with the same outcome. The 4-CPU failure of 2026-11-29 came to this. If the engine comes
-/// to deliver the text, this test changes with it.
+/// Ruling P5-R53 (the lost message of the review of 254cb50c): a live copy of gh-17 that
+/// started less than `agents::CLOCK_SKEW` before the continue's Yes (the row a `--resume`
+/// killed with its engine leaves, its call never logged) is no resume of that Yes: on its first
+/// hand-out the Yes's resume has made no call. So it stops the copy and runs its own `--resume`
+/// on the copy's session, with its text and the message queued while the Worker was held. The
+/// Yes comes after the host's first reads, as a user's does (the executor's path,
+/// `work::workers::resume_worker`); a Yes before the relaunch's reconcile is the domain's
+/// `rules::reconciled`, which leaves a Worker with a pending resume to that resume.
 #[test]
-fn a_continue_yes_adopts_a_recent_copy_and_sends_its_text_nowhere() {
+fn a_continue_yes_stops_a_recent_copy_and_resumes_it_with_its_text() {
     let site = Site::new();
     let fake = fake();
     let file = held_on_99(&site, &fake);
@@ -306,19 +304,88 @@ fn a_continue_yes_adopts_a_recent_copy_and_sends_its_text_nowhere() {
     let mut engine = in_process::serve(&site, &fake);
     after_agents_reads(&site, 2);
     engine.after_probes(2);
+    let message = "1793534400013-message-m";
+    engine.send(
+        &json!({"type": "inbox.add", "req": message, "id": message, "doc": {
+        "kind": "message", "item": "acme-demo-17", "text": "Mind the flaky login test.",
+        "attachments": [], "at": "2026-11-01T12:06:00.000Z", "doneAt": null, "note": null}}),
+    );
+    engine.current_once(|frame| {
+        frame["inbox"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|doc| doc["id"] == message)
+    });
     let id = continue_yes(&mut engine);
-    let adopted = engine.current_once(|frame| {
+    let resumed = engine.current_once(|frame| {
         taken(frame, id) && item(frame, "acme-demo-17")["worker"]["pending"].is_null()
     });
     engine.after_probes(2);
 
-    assert_eq!(item(&adopted, "acme-demo-17")["worker"]["id"], copy);
-    assert_eq!(resumes(&site), 0, "no --resume: {:#?}", site.bg_calls());
+    let stops: Vec<Value> = site
+        .log()
+        .into_iter()
+        .filter(|call| call["argv"][1] == "stop" && call["argv"][2] == copy)
+        .collect();
+    assert_eq!(stops.len(), 1, "one stop of the copy: {:#?}", site.log());
+    let calls: Vec<Value> = site
+        .bg_calls()
+        .into_iter()
+        .filter(|call| argv_has(call, "--resume") && named(call, "gh-17"))
+        .collect();
+    assert_eq!(calls.len(), 1, "one --resume: {calls:#?}");
     assert!(
-        !site.bg_calls().iter().any(|call| call["stdin"]
-            .as_str()
-            .is_some_and(|text| text.contains("blockers are closed"))),
-        "the Yes's text went nowhere"
+        argv_has(&calls[0], "fake-lostcopy-session"),
+        "on the copy's session: {:#?}",
+        calls[0]
+    );
+    let stdin = calls[0]["stdin"].as_str().unwrap();
+    assert!(
+        stdin.contains("blockers are closed"),
+        "the Yes's text: {stdin}"
+    );
+    assert!(
+        stdin.contains("Mind the flaky login test."),
+        "the message: {stdin}"
+    );
+    let worker = &item(&resumed, "acme-demo-17")["worker"];
+    assert_ne!(worker["id"], copy, "the new row, not the copy");
+    assert!(worker["id"].is_string());
+    assert!(worker["pending"].is_null());
+}
+
+/// Ruling P5-R53: on its first hand-out the continue Yes's resume stops a recent copy of gh-17
+/// before its own `--resume`. A copy whose stop does not take fails the resume loudly and runs
+/// no call: two sessions never run in one worktree.
+#[test]
+fn a_continue_yes_whose_recent_copy_does_not_stop_fails_and_runs_no_resume() {
+    let site = Site::new();
+    let fake = fake();
+    let file = held_on_99(&site, &fake);
+    store(&site, &file);
+    plant_copy(&site, "fake-hungcopy");
+    testkit::workers::update_rows(site.claude_config(), |rows| {
+        for row in rows.iter_mut().filter(|row| row["id"] == "fake-hungcopy") {
+            row["_unstoppable"] = json!(true);
+        }
+    })
+    .unwrap();
+
+    let mut engine = in_process::serve(&site, &fake);
+    after_agents_reads(&site, 2);
+    engine.after_probes(2);
+    continue_yes(&mut engine);
+    let failed = engine.current_once(|frame| {
+        history(frame, "acme-demo-17")
+            .iter()
+            .any(|line| line.contains("did not stop"))
+    });
+
+    assert_eq!(resumes(&site), 0, "no --resume: {:#?}", site.bg_calls());
+    assert_ne!(
+        item(&failed, "acme-demo-17")["worker"]["id"],
+        "fake-hungcopy"
     );
 }
 

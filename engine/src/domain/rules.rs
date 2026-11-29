@@ -470,6 +470,13 @@ pub enum Work {
         rule: Option<Grant>,
         /// The queued inbox docs the resume delivers (Plan 2B Task 6); empty until then.
         docs: Vec<InboxId>,
+        /// Whether a relaunch hands it out again ([`resuming`], Ruling P5-R53): its call may
+        /// have run, so a recent copy of the Worker is its own and is adopted. On its first
+        /// hand-out (false) it has made no call: a recent copy is a stray, which the executor
+        /// stops before it runs its own `--resume`. Stored only when true; a store without it
+        /// reads false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        orphan: bool,
     },
     /// Read a Worker's row and transcript tail for the user's `approval` of its `permission`
     /// Question (spec §4 step 2, Ruling 2B-P1): the Run answers with
@@ -7643,7 +7650,8 @@ fn qa_landed(
 /// What the reconcile of `host`'s `rows` commits (Task 14, D7): each Item whose live Worker
 /// runs on `host` is reconciled against its repository's clone there (`agents::reconcile`):
 /// an adopted row's id and sessionId go on the Worker, with the line "adopted <id>"
-/// (`lastResult` kept: a copy's tail starts with the original's). Each such Worker's tail is
+/// (`lastResult` kept: a copy's tail starts with the original's), but never for a Worker whose
+/// resume is pending: that resume's executor decides (Ruling P5-R53). Each such Worker's tail is
 /// read now ([`Work::Tail`]), as a poll's, so a result that landed while the engine was down
 /// goes through the result rules at once; a gone row's is the resume once. Rows no Item
 /// names are left alone. None when no Item's Worker runs on `host`.
@@ -7681,20 +7689,20 @@ fn reconciled(
         let Some(clone) = item.repo_name().and_then(|repo| clones.get(&repo)) else {
             continue;
         };
-        if let Reconciled::Adopt {
-            id: job,
-            session_id,
-        } = reconcile(item, rows, clone, on)
+        // A Worker whose resume is pending is left to that resume (Ruling P5-R53): its own
+        // executor tells its copy (handed out again) from a stray (first hand-out), which a
+        // newer row here cannot.
+        let resume_pending = matches!(worker.pending, Some(PendingWork::Resume { .. }));
+        if !resume_pending
+            && let Reconciled::Adopt {
+                id: job,
+                session_id,
+            } = reconcile(item, rows, clone, on)
             && let Some(live) = next.items.get_mut(id)
             && let Some(worker) = live.worker.as_mut()
         {
             worker.id = Some(job.clone());
             worker.session_id = Some(session_id);
-            // A newer row of the Worker is the resume it waited on (a relay's copy, or the
-            // resume once's): the resume landed.
-            if matches!(worker.pending, Some(PendingWork::Resume { .. })) {
-                worker.pending = None;
-            }
             live.add_line(now, format!("adopted {job}"));
             adopted = true;
         }

@@ -222,6 +222,7 @@ fn none_is_relayed_as_a_delivery() {
         since: Some(u64::try_from(now().epoch_millis()).unwrap()),
         rule: None,
         docs: vec![id("1793534400500-message-m")],
+        orphan: false,
     };
     assert_eq!(
         patch.work,
@@ -871,6 +872,7 @@ fn relayed(text: &str, docs: Vec<InboxId>) -> Vec<Work> {
             since: Some(u64::try_from(now().epoch_millis()).unwrap()),
             rule: None,
             docs,
+            orphan: false,
         })),
     }]
 }

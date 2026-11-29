@@ -1057,22 +1057,22 @@ async fn on_worker_host<F, Fut>(
     failed: impl Fn(String) -> WorkerEvent,
 ) -> WorkOutcome
 where
-    F: Fn(crate::host::HostClient, std::path::PathBuf, Option<String>, SessionLock) -> Fut,
+    F: Fn(crate::host::HostClient, std::path::PathBuf, workers::Retry, SessionLock) -> Fut,
     Fut: Future<Output = workers::Stage>,
 {
     let mut losses = 0;
-    // The id a resume's `--bg --resume` printed before its host went: the retry adopts that
-    // row exactly (the 2A carry, as a start's `Started::HostLost.id`).
-    let mut known: Option<String> = None;
+    // What the lost attempts left: the id a resume's `--bg --resume` printed (the 2A carry, as
+    // a start's `Started::HostLost.id`) and whether that call ran (Ruling P5-R53).
+    let mut retry = workers::Retry::default();
     let event = loop {
         let ready = match workers::ready_item_host(&hosts, &repo, host.as_ref()).await {
             Ok(ready) => ready,
             Err(reason) => break failed(reason),
         };
-        match call(ready.client, ready.clone, known.clone(), ready.lock).await {
+        match call(ready.client, ready.clone, retry.clone(), ready.lock).await {
             workers::Stage::Done(event) => break *event,
-            workers::Stage::Lost { id } => {
-                known = id.or(known);
+            workers::Stage::Lost(lost) => {
+                retry.after(lost);
                 losses += 1;
                 if losses >= START_LOSSES {
                     break failed(format!("the host of {repo} was lost {losses} times"));
@@ -1092,7 +1092,7 @@ async fn stop(hosts: HostTokens, order: StopOrder) -> WorkOutcome {
     };
     let call = |client: crate::host::HostClient,
                 clone: std::path::PathBuf,
-                _: Option<String>,
+                _: workers::Retry,
                 _: SessionLock| {
         let order = order.clone();
         async move { workers::stop_worker(&client, &clone, &order).await }
@@ -1189,10 +1189,10 @@ async fn resume(hosts: HostTokens, order: ResumeOrder) -> WorkOutcome {
     };
     let call = |client: crate::host::HostClient,
                 clone: std::path::PathBuf,
-                known: Option<String>,
+                retry: workers::Retry,
                 lock: SessionLock| {
         let order = order.clone();
-        async move { workers::resume_worker(&client, &clone, &order, known.as_deref(), &lock).await }
+        async move { workers::resume_worker(&client, &clone, &order, &retry, &lock).await }
     };
     on_worker_host(
         hosts,

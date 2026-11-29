@@ -6,7 +6,8 @@
 //! start and resume carries the [`SessionLock`] of its host ([`ready_item_host`]) and the
 //! repository's [`SessionPermissions`] (a start's from the Setup its fill read, a resume's from
 //! its [`ResumeOrder`]; P2 Task 5); every resume, a relay's too, is the named copy in the
-//! worktree (P1 Task 8, F1).
+//! worktree (P1 Task 8, F1). Only a resume handed out again adopts a recent copy of its
+//! Worker; on its first hand-out it stops one first (Ruling P5-R53, [`resume_worker`]).
 //!
 //! Beside it, the clean up after a merge or a Research Item's Done ([`clean_up_worktree`], spec §5.6):
 //! each session row stopped, the worktree's own branch and its two reads (the pushed head
@@ -1565,6 +1566,9 @@ pub struct ResumeOrder {
     /// The queued docs the resume delivers (Plan 2B Task 6), in order: [`fill_resume`]
     /// stages their attachments and quotes them after `text`.
     pub docs: Vec<QueuedDoc>,
+    /// Whether a relaunch hands the resume out again (`Work::Resume.orphan`, Ruling P5-R53):
+    /// its call may have run, so [`resume_worker`] adopts a recent copy as its own.
+    pub again: bool,
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
@@ -1665,22 +1669,46 @@ impl fmt::Debug for ResumeOrder {
                 "docs",
                 &self.docs.iter().map(|doc| &doc.inbox).collect::<Vec<_>>(),
             )
+            .field("again", &self.again)
             .finish_non_exhaustive()
     }
 }
 
 /// What a stop or a resume on a host came to; [`Stage::Lost`] when the host went (the
-/// caller runs it again).
+/// caller runs it again, with what the lost attempt left).
 pub(super) enum Stage {
     /// What to send.
     Done(Box<WorkerEvent>),
-    /// The host went; `id` is the job id a resume's `--bg --resume` printed before it went
-    /// (as `Started::HostLost.id`): the retry adopts that row exactly, never a second
-    /// `--resume`.
-    Lost {
-        /// The printed id, when there was one.
-        id: Option<String>,
-    },
+    /// The host went: what the attempt left for the retry.
+    Lost(Retry),
+}
+
+/// What the earlier attempts of a resume on a lost host left for the next one (a stop leaves
+/// nothing).
+#[derive(Debug, Clone, Default)]
+pub(super) struct Retry {
+    /// The job id the resume's `--bg --resume` printed before its host went (as
+    /// `Started::HostLost.id`): the retry adopts that row exactly, never a second `--resume`
+    /// (the 2A carry).
+    pub(super) known: Option<String>,
+    /// Whether its `--resume` ran before its host went (Ruling P5-R53): the call may have
+    /// made a copy, so the retry counts as handed out again. A loss before the call (an agents
+    /// read, a stray's stop) leaves it a first hand-out.
+    pub(super) ran: bool,
+}
+
+impl Retry {
+    /// A lost attempt that made no call.
+    const BEFORE_THE_CALL: Self = Self {
+        known: None,
+        ran: false,
+    };
+
+    /// `self` with what the attempt `lost` left added: its printed id, else the one before.
+    pub(super) fn after(&mut self, lost: Self) {
+        self.known = lost.known.or(self.known.take());
+        self.ran |= lost.ran;
+    }
 }
 
 /// The stop of `order` in `clone` (I5): `claude stop <id>` (a non-zero exit is fine: a row
@@ -1700,8 +1728,36 @@ pub(super) async fn stop_worker(
             then: order.then.clone(),
         }))
     };
-    let Some(argv) = stop_argv(&order.id) else {
-        return failed("its id may not go on a command line".to_owned());
+    match stop_row(client, clone, &order.item, &order.id).await {
+        Ok(()) => Stage::Done(Box::new(WorkerEvent::Stopped {
+            then: order.then.clone(),
+        })),
+        Err(Unstopped::Lost) => Stage::Lost(Retry::BEFORE_THE_CALL),
+        Err(Unstopped::Failed(reason)) => failed(reason),
+    }
+}
+
+/// Why [`stop_row`] did not stop its row.
+enum Unstopped {
+    /// The host went: the caller runs it again.
+    Lost,
+    /// Why the row still lives, or its id may not go on a command line.
+    Failed(String),
+}
+
+/// `claude stop <id>` of the row `id` of Item `item` in `clone` (a non-zero exit is fine: a
+/// row that is gone or stopped already is no failure), then the agents list read every second
+/// for up to [`ROW_WAIT`] until the row shows no live process (or is gone).
+async fn stop_row(
+    client: &HostClient,
+    clone: &std::path::Path,
+    item: &ItemId,
+    id: &str,
+) -> Result<(), Unstopped> {
+    let Some(argv) = stop_argv(id) else {
+        return Err(Unstopped::Failed(
+            "its id may not go on a command line".to_owned(),
+        ));
     };
     // No row is taken for a resume that ran already: every resume passes flags, so it runs a
     // copy under a new id (P2 Task 5), and the stored row is never the resumed turn. A copy
@@ -1710,53 +1766,71 @@ pub(super) async fn stop_worker(
     // ended (claude 2.1.328, the P2 try 2): the stop is what the rules asked for.
     match run(client, Exec::fixed(argv, clone, AGENTS_TIMEOUT)).await {
         Ok(out) if out.code != Some(0) => {
-            tracing::info!(item = %order.item, why = out.why("claude stop"), "the stop exited non-zero: its row is read");
+            tracing::info!(%item, why = out.why("claude stop"), "the stop exited non-zero: its row is read");
         }
         Ok(_) => {}
-        Err(Ran::Lost) => return Stage::Lost { id: None },
+        Err(Ran::Lost) => return Err(Unstopped::Lost),
         Err(Ran::Failed(reason)) => {
-            tracing::warn!(item = %order.item, reason, "the stop did not run: its row is read");
+            tracing::warn!(%item, reason, "the stop did not run: its row is read");
         }
     }
     let deadline = Instant::now() + ROW_WAIT;
     loop {
         let why = match agents(client, clone).await {
-            Ok(rows) => match rows.iter().find(|row| row.id == order.id) {
+            Ok(rows) => match rows.iter().find(|row| row.id == id) {
                 Some(row) if row.pid.is_some() || row.is_live() => {
                     "its row still shows a live process".to_owned()
                 }
-                _ => {
-                    return Stage::Done(Box::new(WorkerEvent::Stopped {
-                        then: order.then.clone(),
-                    }));
-                }
+                _ => return Ok(()),
             },
-            Err(Ran::Lost) => return Stage::Lost { id: None },
+            Err(Ran::Lost) => return Err(Unstopped::Lost),
             Err(Ran::Failed(reason)) => format!("the agents list did not read: {reason}"),
         };
         if Instant::now() + ROW_POLL > deadline {
-            return failed(format!("{why} after {} s", ROW_WAIT.as_secs()));
+            return Err(Unstopped::Failed(format!(
+                "{why} after {} s",
+                ROW_WAIT.as_secs()
+            )));
         }
         sleep(ROW_POLL).await;
     }
 }
 
 /// The resume of `order` in `clone` (the resume once, a relay's Allow or Deny, a delivery):
-/// with `known`, the id this resume's `--bg --resume` printed before its host went, that row
+/// with `retry.known`, the id this resume's `--bg --resume` printed before its host went, that row
 /// is adopted exactly, before any rule, and while it is not listed the list is read again
 /// until [`ROW_WAIT`], then the resume fails: never a second `--resume` (the 2A carry). Else
-/// the one rule first (a live row of the Worker's name under the clone whose id is not the
-/// stored one, started at or after the resume's `since` less `agents::CLOCK_SKEW`, is adopted,
-/// no call made: the copy a resume the engine died in left); then the named copy in the
-/// Worker's worktree with `lock` (P1 Task 8, F9: a copy keeps none of the first start's env):
-/// `relay::relay_argv` with an Allow's rule, else `resume_argv`. The text goes on stdin; the
-/// printed id's row is waited for as a start's, and its sessionId taken from it:
-/// [`WorkerEvent::Resumed`], else [`WorkerEvent::StartFailed`] with why.
+/// the one rule first: a live row of the Worker's name under the clone whose id is not the
+/// stored one, started at or after the resume's `since` less `agents::CLOCK_SKEW`. Ruling
+/// P5-R53 splits it by hand-out:
+///
+/// - Handed out again (`order.again`, a relaunch's, or `retry.ran`, a `--resume` of this
+///   order that ran before its host went): the row is adopted, no call made (the copy a
+///   resume the engine died in left).
+/// - First hand-out: no call ran, so the row is a stray, a copy an earlier order left. Once
+///   its sessionId shows, the stray is stopped (as a [`StopOrder`]'s row is), and the resume
+///   goes on its session with this order's text and docs. A stop that fails, or a row whose ids may not go
+///   on a command line, is [`WorkerEvent::StartFailed`] and no call runs.
+///
+/// The named copy then runs in the Worker's worktree with `lock` (P1 Task 8, F9: a copy keeps
+/// none of the first start's env): `relay::relay_argv` with an Allow's rule, else
+/// `resume_argv`. The text goes on stdin; the printed id's row is waited for as a start's,
+/// and its sessionId taken from it: [`WorkerEvent::Resumed`], else
+/// [`WorkerEvent::StartFailed`] with why.
+///
+/// Accepted (P5-R53): a resume handed out again that finds an earlier order's copy inside the
+/// clock margin still adopts it, and its text is lost. Two cases lead there: two faults in a
+/// row (a kill mid-resume, then a relaunch and this order within 60 s), and a resume that the
+/// pause, the usage hold or an Ask me card held when the engine restarted (`resuming` hands
+/// it out again with `orphan` true and the router holds it again, so at its release it may
+/// adopt a stray that started within its `since` less 60 s, though no call of it ran). The
+/// complete answer would adopt only a copy whose transcript holds this order's text (option
+/// c2 of the double-resume report), kept for P6 should the case ever be seen.
 pub(super) async fn resume_worker(
     client: &HostClient,
     clone: &std::path::Path,
     order: &ResumeOrder,
-    known: Option<&str>,
+    retry: &Retry,
     lock: &SessionLock,
 ) -> Stage {
     let failed = |reason: String| {
@@ -1767,40 +1841,15 @@ pub(super) async fn resume_worker(
     let resumed = |(id, session_id): (String, String)| {
         Stage::Done(Box::new(WorkerEvent::Resumed { id, session_id }))
     };
-    let deadline = Instant::now() + ROW_WAIT;
-    if let Some(known) = known {
-        // The printed id names a session that may be running: its row, else no resume.
-        loop {
-            match agents(client, clone).await {
-                Ok(rows) => {
-                    if let Some(ids) = rows.iter().find(|row| row.id == known).and_then(row_ids) {
-                        return resumed(ids);
-                    }
-                }
-                Err(Ran::Lost) => {
-                    return Stage::Lost {
-                        id: Some(known.to_owned()),
-                    };
-                }
-                Err(Ran::Failed(reason)) => {
-                    tracing::warn!(item = %order.item, reason, "the agents list did not read for the resume's printed id");
-                }
-            }
-            if Instant::now() + ROW_POLL > deadline {
-                return failed(format!(
-                    "the row {known} that the resume of {} printed did not show within {} s",
-                    order.name,
-                    ROW_WAIT.as_secs()
-                ));
-            }
-            sleep(ROW_POLL).await;
-        }
+    if let Some(known) = retry.known.as_deref() {
+        return known_row(client, clone, order, known).await;
     }
+    let deadline = Instant::now() + ROW_WAIT;
     // The list is kept beside its rows since the resume, which borrow it.
     let (_rows, since) = loop {
         let rows = match rows_within(client, clone, ROW_WAIT).await {
             Ok(rows) => rows,
-            Err(Ran::Lost) => return Stage::Lost { id: None },
+            Err(Ran::Lost) => return Stage::Lost(Retry::BEFORE_THE_CALL),
             Err(Ran::Failed(reason)) => return failed(reason),
         };
         // Only a row that started since the resume was committed is its own: the Worker's
@@ -1814,23 +1863,49 @@ pub(super) async fn resume_worker(
         }
         sleep(ROW_POLL).await;
     };
+    // The session the call resumes: the order's, or a stopped stray's.
+    let mut session_id = order.session_id.clone();
     if let Some(row) = adoptable(&since, order.name.as_str(), clone, order.id.as_deref()) {
-        return match row_ids(row) {
-            Some(ids) => resumed(ids),
-            None if row.session_id.is_none() => failed(format!(
-                "the live row of {} showed no sessionId within {} s",
-                order.name,
-                ROW_WAIT.as_secs()
-            )),
-            None => failed(format!(
-                "the live row of {} holds an id that may not go on a command line",
-                order.name
-            )),
+        let ids = match row_ids(row) {
+            Some(ids) => ids,
+            None if row.session_id.is_none() => {
+                return failed(format!(
+                    "the live row of {} showed no sessionId within {} s",
+                    order.name,
+                    ROW_WAIT.as_secs()
+                ));
+            }
+            None => {
+                return failed(format!(
+                    "the live row of {} holds an id that may not go on a command line",
+                    order.name
+                ));
+            }
         };
+        if order.again || retry.ran {
+            return resumed(ids);
+        }
+        match stop_row(client, clone, &order.item, &ids.0).await {
+            Ok(()) => {}
+            Err(Unstopped::Lost) => return Stage::Lost(Retry::BEFORE_THE_CALL),
+            Err(Unstopped::Failed(reason)) => {
+                return failed(format!(
+                    "the copy {} of {} that it did not make did not stop: {reason}",
+                    ids.0, order.name
+                ));
+            }
+        }
+        tracing::info!(
+            item = %order.item,
+            stopped = ids.0,
+            "a recent copy of {} that this resume did not make was stopped: its session is resumed",
+            order.name
+        );
+        session_id = ids.1;
     }
     let argv = match &order.rule {
         Some(grant) => relay_argv(
-            &order.session_id,
+            &session_id,
             &order.name,
             order.tier,
             CliAgent::Claude,
@@ -1839,7 +1914,7 @@ pub(super) async fn resume_worker(
             grant,
         ),
         None => resume_argv(
-            &order.session_id,
+            &session_id,
             &order.name,
             order.tier,
             CliAgent::Claude,
@@ -1852,6 +1927,48 @@ pub(super) async fn resume_worker(
     };
     let cwd = worktree_of(clone, &order.name);
     resume_call(client, clone, order, argv, &cwd).await
+}
+
+/// The row `known` that `order`'s `--bg --resume` printed before its host went (the 2A
+/// carry): it names a session that may be running, so its row is adopted exactly, read again
+/// until [`ROW_WAIT`], else the resume fails: never a second `--resume`.
+async fn known_row(
+    client: &HostClient,
+    clone: &std::path::Path,
+    order: &ResumeOrder,
+    known: &str,
+) -> Stage {
+    let deadline = Instant::now() + ROW_WAIT;
+    loop {
+        match agents(client, clone).await {
+            Ok(rows) => {
+                if let Some((id, session_id)) =
+                    rows.iter().find(|row| row.id == known).and_then(row_ids)
+                {
+                    return Stage::Done(Box::new(WorkerEvent::Resumed { id, session_id }));
+                }
+            }
+            Err(Ran::Lost) => {
+                return Stage::Lost(Retry {
+                    known: Some(known.to_owned()),
+                    ran: true,
+                });
+            }
+            Err(Ran::Failed(reason)) => {
+                tracing::warn!(item = %order.item, reason, "the agents list did not read for the resume's printed id");
+            }
+        }
+        if Instant::now() + ROW_POLL > deadline {
+            return Stage::Done(Box::new(WorkerEvent::StartFailed {
+                reason: format!(
+                    "the resume failed: the row {known} that the resume of {} printed did not show within {} s",
+                    order.name,
+                    ROW_WAIT.as_secs()
+                ),
+            }));
+        }
+        sleep(ROW_POLL).await;
+    }
 }
 
 /// The `--resume` call of `order` (`argv` in `cwd`): the queued docs' attachments staged and
@@ -1877,11 +1994,20 @@ async fn resume_call(
         Bg::Id(id) => id,
         Bg::Untrusted => return failed("Workspace not trusted".to_owned()),
         Bg::Failed(reason) => return failed(reason),
-        Bg::Lost => return Stage::Lost { id: None },
+        // The call went out: it may have run.
+        Bg::Lost => {
+            return Stage::Lost(Retry {
+                known: None,
+                ran: true,
+            });
+        }
     };
     match row_shows(client, clone, &id).await {
         Ok((id, session_id)) => Stage::Done(Box::new(WorkerEvent::Resumed { id, session_id })),
-        Err(Ran::Lost) => Stage::Lost { id: Some(id) },
+        Err(Ran::Lost) => Stage::Lost(Retry {
+            known: Some(id),
+            ran: true,
+        }),
         Err(Ran::Failed(reason)) => failed(reason),
     }
 }

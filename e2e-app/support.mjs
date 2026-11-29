@@ -1821,6 +1821,36 @@ export async function answerGate(action = "start", { batch, leaveOut = [], timeo
 }
 
 /**
+ * Presses Open on the start card `id` and waits until its wide card is open. A card landing or leaving above it (a new
+ * start card, an answered one) reflows the right column, which scrolls as one, so a click can land beside Open (CI
+ * runs 46259925988 and 46274750992). Opening is idempotent: with the wide card still shut after a few seconds, Open is
+ * pressed again, once, at rest, as answer() presses its option again.
+ */
+async function openWide(id, { timeout = 20_000 } = {}) {
+  const card = `[data-testid='question-${id}']`;
+  const wide = `[data-part='start-card-wide'][data-question='${id}']`;
+  const open = await $(`${card} [data-action='open-start-card']`);
+  await open.click();
+  const pressedAt = Date.now();
+  let pressedAgain = false;
+  await waitUntil(
+    async () => {
+      if (await browser.execute((selector) => document.querySelector(selector)?.open === true, wide)) {
+        return true;
+      }
+      if (!pressedAgain && Date.now() - pressedAt > 3_000) {
+        pressedAgain = true;
+        await waitAtRest(card);
+        await open.scrollIntoView();
+        await open.click();
+      }
+      return false;
+    },
+    { timeout, message: `${id} held wide` },
+  );
+}
+
+/**
  * The rows the start card `id` shows (opened wide on a desktop window, then closed again): each row's Item, whether
  * it carries the plan-first mark, whether it is left out, and its text.
  */
@@ -1830,8 +1860,7 @@ export async function shownStartRows(id) {
   await waitAtRest(card);
   const opens = await $(`${card} [data-action='open-start-card']`).isExisting();
   if (opens) {
-    await $(`${card} [data-action='open-start-card']`).click();
-    await waitInPage((selector) => document.querySelector(selector)?.open === true, [wide], { message: `${id} held wide` });
+    await openWide(id);
   }
   const rows = await browser.execute(
     (selector) =>
@@ -1879,8 +1908,7 @@ export async function pressStart(id, action = "start", { leaveOut = [], timeout 
   await waitAtRest(card);
   let scope = card;
   if ((action !== "not-now" || leaveOut.length > 0) && (await $(`${card} [data-action='open-start-card']`).isExisting())) {
-    await $(`${card} [data-action='open-start-card']`).click();
-    await waitInPage((selector) => document.querySelector(selector)?.open === true, [wide], { message: `${id} held wide` });
+    await openWide(id, { timeout });
     scope = wide;
   }
   for (const item of leaveOut) {
@@ -1902,7 +1930,8 @@ export async function pressStart(id, action = "start", { leaveOut = [], timeout 
 
 /**
  * Answers the open Question `id` with `option` (one of its options, as written): clicks that
- * option's button on its card, and waits until the engine took the answer (within `timeout`).
+ * option's button on its card, waits until the engine took the answer, then until the HUD shows it
+ * ({@link waitForCardClosed}), all within `timeout`.
  */
 export async function answer(id, option, { timeout = 20_000 } = {}) {
   const question = readStore().hud.questions?.[id];
@@ -1920,7 +1949,7 @@ export async function answer(id, option, { timeout = 20_000 } = {}) {
   const docOf = () => Object.values(readStore().inbox).find((doc) => doc.kind === "answer" && doc.question === id);
   const pressedAt = Date.now();
   let pressedAgain = false;
-  return waitUntil(
+  const taken = await waitUntil(
     async () => {
       const doc = docOf();
       if (!doc && !pressedAgain && Date.now() - pressedAt > 5_000 && readStore().hud.questions?.[id]) {
@@ -1931,6 +1960,36 @@ export async function answer(id, option, { timeout = 20_000 } = {}) {
       return doc?.doneAt ? doc : false;
     },
     { timeout, message: `the answer ${JSON.stringify(option)} to ${id} taken` },
+  );
+  // A refused answer (its note says why) leaves the card open.
+  if (taken.note == null) {
+    await waitForCardClosed(id, taken, { timeout: Math.max(pressedAt + timeout - Date.now(), 1) });
+  }
+  return taken;
+}
+
+/**
+ * Waits until the HUD shows the answer `taken` to Question `id`: its card is out of the Questions column, and its
+ * closed row, if the column shows one, has folded in. The spec reads the store's file, which the engine writes before
+ * the HUD has the snapshot: until the HUD shows it, the open card still stands in the column, and its going (and the
+ * row's fold-in, 250 ms) moves what lies under it. The right column scrolls as one, and a press scrolls it to reach
+ * its button: when the card goes, the column is shorter and its scroll is clamped, so the next press lands beside
+ * its button (CI run 46259925988: the start card's Open, pressed under the rating cards workers.e2e.mjs had just
+ * answered, missed, and its wide card never opened). A Question asked again since the answer (a new `askedAt`)
+ * has its open card again: that card is the HUD's, so nothing waits.
+ */
+function waitForCardClosed(id, taken, { timeout = 20_000 } = {}) {
+  const shown = (question) => {
+    const column = document.querySelector("[data-part='question']");
+    if (!column || [...column.children].some((child) => child.getAttribute("data-testid") === `question-${question}`)) {
+      return false;
+    }
+    const row = document.querySelector(`[data-testid='row-${question}']`);
+    return !row || row.getAnimations({ subtree: true }).every((animation) => animation.effect?.getComputedTiming().iterations === Infinity);
+  };
+  return waitUntil(
+    async () => readStore().hud.questions?.[id]?.askedAt !== taken.questionAskedAt || (await browser.execute(shown, id)),
+    { timeout, message: `the HUD to show the answer to ${id}: its card out of the column, its row folded in` },
   );
 }
 

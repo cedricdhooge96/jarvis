@@ -1835,6 +1835,7 @@ mod worker_blocked {
                 since: Some(u64::try_from(now().epoch_millis()).unwrap()),
                 rule: None,
                 docs: Vec::new(),
+                orphan: false,
             }]
         );
         let next = patch.state.unwrap();

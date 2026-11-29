@@ -40,6 +40,7 @@ fn resume_with(text: &str) -> Work {
         since: None,
         rule: None,
         docs: Vec::new(),
+        orphan: false,
     }
 }
 
@@ -1591,4 +1592,38 @@ fn a_retry_while_a_fix_round_waits_sends_the_escalation_at_resume() {
         "the escalation: {:?}",
         resumed.work
     );
+}
+
+/// Ruling P5-R53: a stored `Work::Resume` (the pause, the usage hold and the cards hold one)
+/// reads with `orphan` false when the field is missing, as every store written before it does,
+/// and writes the field only when true, so a held resume handed out again stays so across a
+/// restart and a first hand-out keeps the stored shape it had.
+#[test]
+fn a_stored_resume_reads_orphan_false_without_the_field_and_keeps_it_when_true() {
+    let stored = json!({"work": "resume", "item": "acme-demo-15",
+        "sessionId": "session-acme-demo-15", "text": "fix: the review", "since": null,
+        "rule": null, "docs": []});
+    let read: Work = serde_json::from_value(stored.clone()).unwrap();
+    assert!(
+        matches!(read, Work::Resume { orphan: false, .. }),
+        "{read:?}"
+    );
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        stored,
+        "false writes no field"
+    );
+
+    let again = Work::Resume {
+        item: item_id("acme-demo-15"),
+        session_id: "session-acme-demo-15".to_owned(),
+        text: "continue".to_owned(),
+        since: Some(1_793_534_400_000),
+        rule: None,
+        docs: Vec::new(),
+        orphan: true,
+    };
+    let written = serde_json::to_value(&again).unwrap();
+    assert_eq!(written["orphan"], true);
+    assert_eq!(serde_json::from_value::<Work>(written).unwrap(), again);
 }

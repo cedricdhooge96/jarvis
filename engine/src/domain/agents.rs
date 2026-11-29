@@ -271,7 +271,8 @@ pub(crate) fn followed<'a>(
 /// The live background row named `name` under `clone`, the newest first, whose id is not the
 /// Item's stored `worker.id`: the one rule adopts it instead of a start (review 1, I5: the
 /// Item's own stored row is no reason to skip a start the rules asked for). A stopped row is
-/// never adopted.
+/// never adopted. A resume adopts it only when handed out again; on its first hand-out the row
+/// is a stray that `work::workers::resume_worker` stops before its own call (Ruling P5-R53).
 #[must_use]
 pub(crate) fn adoptable<'a>(
     rows: &'a [AgentRow],

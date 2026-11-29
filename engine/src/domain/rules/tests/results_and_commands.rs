@@ -516,6 +516,7 @@ fn a_chatty_turn_is_resumed_once_and_the_second_fails_the_worker() {
             since: u64::try_from(now().epoch_millis()).ok(),
             rule: None,
             docs: Vec::new(),
+            orphan: false,
         })
     );
     let next = patch.state.unwrap();

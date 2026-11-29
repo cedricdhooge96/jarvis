@@ -1379,7 +1379,8 @@ mod draft {
 ///   (for at most [`LIFETIME`]) until `stop`. `mode`: `ok` (the default); `no-id`: a line on stderr, exit 1, no row, no Worker;
 ///   `late-row`: the row shows 15 s after the start; `slow-row` (a start's and a resume
 ///   copy's): the row shows at once
-///   without its `sessionId`, which comes 5 s later. A fixture's `starts: [..]`: the k-th
+///   without its `sessionId`, which comes 5 s later; `slow-id` (a resume copy's): the row shows
+///   at once and the id is printed 3 s later. A fixture's `starts: [..]`: the k-th
 ///   `--bg` start of that name plays the k-th entry's keys over the fixture's, the last entry
 ///   again after that.
 /// - Every resume form plays the turns of the fixture's `replies: [{startsWith, turns}]`
@@ -1405,7 +1406,8 @@ mod draft {
 ///   one interactive row with no `id` (2.1.318's shape).
 /// - `stop <id>` kills the Worker and leaves the row `pid: null`, `status: null`, its `cwd`
 ///   the clone again, and `state: done` when its turn had ended (the `_ended` mark), else
-///   `state: stopped`;
+///   `state: stopped` (a row a test marked `_unstoppable` stays as it is: exit 1; one marked
+///   `_slowstop` does so on its first stop only, which hangs 5 s first);
 ///   `agents` without `--all` hides it. `rm <id>` kills it and drops the row, its worktree
 ///   and the worktree's branch when the worktree is clean, and keeps all of it, exit 1, with
 ///   the real tool's words (fact F11, user-flow P2): a commit on no remote is "kept … claude rm
@@ -1660,7 +1662,7 @@ mod worker_forms {
                 spec["fillSession"] = json!(true);
                 insert(config, row)?;
             }
-            "ok" => insert(config, row)?,
+            "ok" | "slow-id" => insert(config, row)?,
             other => return Err(format!("workers/{name}.json: unknown mode {other:?}")),
         }
         let worker = spawn(&spec, &live)?;
@@ -1784,6 +1786,10 @@ mod worker_forms {
         }
         insert(config, copy_row)?;
         let worker = spawn(&spec, cwd)?;
+        // `slow-id` holds a copy's printed id back: its row is listed before the call ends.
+        if fixture(&played, prompt)?["mode"] == "slow-id" {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
         let old_id = old
             .as_ref()
             .and_then(|row| row["id"].as_str())
@@ -1855,6 +1861,17 @@ mod worker_forms {
         })
     }
 
+    /// What `stop` did to its row.
+    #[derive(PartialEq, Eq)]
+    enum Stop {
+        /// Stopped.
+        Stopped,
+        /// Left as it was (`_unstoppable`).
+        Refused,
+        /// Left as it was after a 5 s hang (`_slowstop`, its first stop).
+        Hung,
+    }
+
     /// `stop <id>`: no pid, the clone as `cwd`, `status: null`; a row whose turn had ended
     /// shows `state: done`, one stopped mid-turn shows `state: stopped` (claim 7, and the
     /// real tool's rows of 2026-11-04).
@@ -1862,6 +1879,16 @@ mod worker_forms {
         let id = args.get(1).ok_or("stop without an id")?;
         let found = workers::update_rows(config, |rows| {
             let row = rows.iter_mut().find(|row| row["id"] == json!(id))?;
+            // A test's marks: a row whose stop does not take, as a hung session's; a row
+            // whose first stop hangs 5 s and does not take (the mark goes), so a host can be
+            // lost during it.
+            if row["_unstoppable"] == true {
+                return Some(Stop::Refused);
+            }
+            if row["_slowstop"] == true {
+                row["_slowstop"] = json!(false);
+                return Some(Stop::Hung);
+            }
             if let Some(pid) = row["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()) {
                 workers::kill(pid);
             }
@@ -1876,11 +1903,15 @@ mod worker_forms {
             }
             row["cwd"] = row["_home"].clone();
             row["_stopped"] = json!(true);
-            Some(())
+            Some(Stop::Stopped)
         })
         .map_err(|error| error.to_string())?;
+        if found == Some(Stop::Hung) {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
         Ok(match found {
-            Some(()) => Answer {
+            Some(Stop::Refused | Stop::Hung) => Answer::failed(format!("could not stop {id}\n")),
+            Some(Stop::Stopped) => Answer {
                 stdout: format!("stopped {id}\n"),
                 stderr: String::new(),
                 code: 0,

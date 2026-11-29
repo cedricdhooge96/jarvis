@@ -1130,6 +1130,125 @@ fn a_kill_after_the_copy_printed_its_id_adopts_it() {
     assert_eq!(item(&done, "acme-demo-17")["worker"]["id"], copies[0]["id"]);
 }
 
+/// Ruling P5-R53: a host lost right after a first hand-out's `--resume` ran, before the
+/// engine read the printed id, makes the retry a hand-out again: the call may have run, so
+/// the copy it made is adopted as its own, never stopped as a stray and resumed a second
+/// time.
+#[test]
+fn a_host_lost_after_a_first_resume_ran_adopts_its_copy_on_the_retry() {
+    let site = Site::new();
+    let fake = fake();
+    // `slow-id`: the copy's row is listed 3 s before its id is printed.
+    let mut engine = allowed(&site, &fake, Some("slow-id"));
+    let stored = engine.until(|frame| item(frame, "acme-demo-17")["worker"]["pending"].is_object());
+    let stored = item(&stored, "acme-demo-17")["worker"]["id"].clone();
+    let deadline = Instant::now() + WAIT;
+    let copy = loop {
+        let rows = testkit::workers::read_rows(site.claude_config()).unwrap();
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row["name"] == "gh-17" && row["id"] != stored)
+        {
+            break row["id"].clone();
+        }
+        assert!(Instant::now() < deadline, "no copy row in time");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // The host goes before the call printed its id.
+    let helper = helper_of(&engine);
+    signal(helper, "STOP");
+    signal(helper, "KILL");
+
+    let done = engine.until(at_publish);
+
+    assert_eq!(
+        resumes(&site).len(),
+        1,
+        "one --resume: {:#?}",
+        resumes(&site)
+    );
+    assert_eq!(item(&done, "acme-demo-17")["worker"]["id"], copy);
+    let rows = testkit::workers::read_rows(site.claude_config()).unwrap();
+    let row = rows.iter().find(|row| row["id"] == copy).unwrap();
+    assert_ne!(
+        row["_stopped"], true,
+        "the copy is adopted, not stopped: {rows:#?}"
+    );
+}
+
+/// Review of 09b944b9, M1: a host lost before a first hand-out's `--resume` ran (here during
+/// the stop of a stray copy) leaves the retry a first hand-out: no call of it ran, so the
+/// retry stops the stray again and resumes its session with the Allow's text, never adopts it.
+#[test]
+fn a_host_lost_during_a_strays_stop_keeps_the_retry_a_first_hand_out() {
+    let site = Site::new();
+    let fake = fake();
+    site.worker_as("gh-17", Some(&holding(None)));
+    let mut engine = past_the_gate(&site, &fake, 1, &[]);
+    let asked = engine.until(|frame| {
+        frame["state"]["questions"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|q| q["kind"] == "permission")
+    });
+    let (question, q) = asked["state"]["questions"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, q)| q["kind"] == "permission")
+        .unwrap();
+    // A stray of gh-17 whose first stop hangs: the host goes during it.
+    plant_copy(&site, "fake-straycopy", "gh-17", &site.clone_path("demo"));
+    testkit::workers::update_rows(site.claude_config(), |rows| {
+        for row in rows.iter_mut().filter(|row| row["id"] == "fake-straycopy") {
+            row["_slowstop"] = json!(true);
+        }
+    })
+    .unwrap();
+    let id = "1793534400007-approval-p";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "approval", "question": question, "questionAskedAt": q["askedAt"],
+        "decision": "allow", "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}));
+    let deadline = Instant::now() + WAIT;
+    while testkit::workers::read_rows(site.claude_config())
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == "fake-straycopy" && row["_slowstop"] == true)
+    {
+        assert!(Instant::now() < deadline, "the stray's stop did not begin");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let helper = helper_of(&engine);
+    signal(helper, "STOP");
+    signal(helper, "KILL");
+
+    let done = engine.until(at_publish);
+
+    let calls = resumes(&site);
+    assert_eq!(calls.len(), 1, "one --resume: {calls:#?}");
+    assert!(
+        calls[0]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "fake-straycopy-session"),
+        "on the stray's session: {:#?}",
+        calls[0]
+    );
+    assert!(
+        calls[0]["stdin"]
+            .as_str()
+            .is_some_and(|text| text.contains("approved")),
+        "{:#?}",
+        calls[0]
+    );
+    assert_ne!(
+        item(&done, "acme-demo-17")["worker"]["id"],
+        "fake-straycopy"
+    );
+}
+
 /// The carry from 2A: a relay copy's `--bg --resume` printed its id, then the host went; the
 /// retry adopts that row exactly, before any time rule (here a host clock far behind the
 /// engine's, which would hide the copy from the one rule and run a second `--resume`).

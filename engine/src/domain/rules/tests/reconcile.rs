@@ -270,3 +270,42 @@ fn a_dev_server_that_did_not_start_holds_the_repositorys_items_with_the_reason()
     let patch = apply_at(&next, &inbox, &up).unwrap();
     assert_eq!(dispatches(&patch), ["acme-demo-15", "acme-demo-16"]);
 }
+
+/// Ruling P5-R53: a reconcile never adopts for a Worker whose resume is pending. A newer live
+/// row of its name is a copy its pending resume did not make on that resume's first hand-out
+/// (an earlier order's, left by an engine that died), so adopting it here would drop the
+/// resume's text and docs. The Worker keeps its id and its `pending`, with no "adopted" line,
+/// and its tail is still read: the resume's own executor decides.
+#[test]
+fn a_reconcile_leaves_a_worker_with_a_pending_resume_to_that_resume() {
+    let (mut state, inbox) = running();
+    let pending = PendingWork::Resume {
+        stop: None,
+        session_id: "session-acme-demo-15".to_owned(),
+        text: "The blockers are closed: continue your work on this branch.".to_owned(),
+        since: Some(state.workspace.last().unwrap().began_at),
+        rule: None,
+        docs: Vec::new(),
+    };
+    let worker = state
+        .items
+        .get_mut(&item_id("acme-demo-15"))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.pending = Some(pending.clone());
+    let began = state.workspace.last().unwrap().began_at;
+
+    let patch = apply_at(&state, &inbox, &reconcile_of(reconnect_rows(began), false)).unwrap();
+
+    assert_eq!(
+        adopted_by(&state, &patch),
+        (Some("fake-acme-demo-15".to_owned()), false)
+    );
+    let next = patch.state.as_ref().unwrap_or(&state);
+    assert_eq!(worker_of(next, "acme-demo-15").pending, Some(pending));
+    assert!(patch.work.contains(&Work::Tail {
+        item: item_id("acme-demo-15")
+    }));
+}

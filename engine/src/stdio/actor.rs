@@ -882,7 +882,8 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
             since,
             rule,
             docs,
-        } => resume_order(store, &item, session_id, text, since, rule, &docs)
+            orphan,
+        } => resume_order(store, &item, session_id, text, since, rule, &docs, orphan)
             .map(|order| WorkCommand::Resume(Box::new(order))),
         Work::Relay {
             item,
@@ -1238,9 +1239,14 @@ fn stop_order(
 }
 
 /// The [`ResumeOrder`] of Item `item`'s Worker: its repository, name, Tier and stored id,
-/// the resume's `since`, and each of `docs` with its words and its attachments' bytes from
-/// the store (a doc the store no longer holds, or whose Question is gone, is left out,
-/// logged; an asset the store cannot read is left out, and the fill says so).
+/// the resume's `since`, whether it is handed out `again` (`Work::Resume.orphan`), and each
+/// of `docs` with its words and its attachments' bytes from the store (a doc the store no
+/// longer holds, or whose Question is gone, is left out, logged; an asset the store cannot
+/// read is left out, and the fill says so).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the fields of `Work::Resume`, unpacked once by `worker_order`"
+)]
 fn resume_order(
     store: &Store,
     item: &ItemId,
@@ -1249,6 +1255,7 @@ fn resume_order(
     since: Option<u64>,
     rule: Option<Grant>,
     docs: &[InboxId],
+    again: bool,
 ) -> Option<ResumeOrder> {
     let it = store.state().items.get(item)?;
     let worker = it.worker.as_ref()?;
@@ -1284,6 +1291,7 @@ fn resume_order(
         since,
         rule,
         docs,
+        again,
         // Every resume passes the repository's mode and allow rules (P2 Task 5, F10), and its
         // role's deny rules (a Brainstorm session's, D7: a resume keeps them).
         permissions: SessionPermissions::of_session(
@@ -3742,6 +3750,7 @@ mod tests {
             since: None,
             rule: None,
             docs: vec![doc.clone()],
+            orphan: false,
         };
         let deliveries = vec![
             Work::Tail { item: item.clone() },
@@ -3833,6 +3842,7 @@ mod tests {
                 since: None,
                 rule: None,
                 docs: Vec::new(),
+                orphan: false,
             },
             Work::Relay {
                 item: id.clone(),
@@ -3930,6 +3940,7 @@ mod tests {
             None,
             None,
             &[],
+            false,
         )
         .unwrap();
 
@@ -4013,6 +4024,7 @@ mod tests {
             None,
             None,
             &[],
+            false,
         )
         .unwrap();
 

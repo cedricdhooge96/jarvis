@@ -215,6 +215,7 @@ fn allow_stops_then_resumes_a_copy_with_the_rule_and_the_approved_text() {
                 since,
                 rule: Some(Grant::Rules(vec![format!("Bash({INSTALL})")])),
                 docs: Vec::new(),
+                orphan: false,
             })),
         }]
     );
