@@ -252,7 +252,7 @@ describe("the orbit", () => {
       // The ring still says the state.
       expect(getComputedStyle(orbit().previousElementSibling!).stroke).toBe(CYAN);
     } finally {
-      await session.send("Emulation.setEmulatedMedia", { features: [] });
+      await session.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
     }
   });
 });

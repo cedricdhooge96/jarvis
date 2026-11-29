@@ -27,7 +27,12 @@ export default mergeConfig(
             include: ["src/components/**/*.test.{ts,tsx}", "src/hooks/**/*.test.{ts,tsx}"],
             browser: {
               enabled: true,
-              provider: playwright(),
+              // The HUD's loops and arrivals sit in `prefers-reduced-motion: no-preference` (index.css),
+              // and a browser takes the machine's choice: GitHub's Windows Server runner turns
+              // animations off, so Chromium there said "reduce" and GateRing's crawl and PlanCard's
+              // glow read `none`. The motion preference is fixed here, so no host decides it; a test
+              // of reduced motion emulates it (HexCell, StepStrip) and puts this value back.
+              provider: playwright({ contextOptions: { reducedMotion: "no-preference" } }),
               headless: true,
               instances: [{ browser: "chromium" }],
             },

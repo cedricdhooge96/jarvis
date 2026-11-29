@@ -236,7 +236,7 @@ describe("motion (board 0.1)", () => {
       expect(getComputedStyle(screen.getByTestId("MERGED").querySelector(".cell-check path")!).strokeDashoffset).toBe("0px");
       expect(getComputedStyle(screen.getByTestId("BLOCKED").querySelector(".word")!).color).toBe(RED);
     } finally {
-      await session.send("Emulation.setEmulatedMedia", { features: [] });
+      await session.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
     }
   });
 });

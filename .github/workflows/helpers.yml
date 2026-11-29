@@ -32,8 +32,9 @@ defaults:
 
 jobs:
   # The Linux pair: x86_64 with musl-tools, aarch64 with cargo-zigbuild and zig (`ring` and `cc`
-  # need a C cross compiler). Both come with the private repository's runner image; a
-  # container on an older image has neither, and the job says so rather than skip the target.
+  # need a C cross compiler). The private repository's runner image bakes all three in; GitHub's
+  # own runner has none, so ci/install-linux-tools.sh installs what is missing, at the image's
+  # pins and with a SHA-256 check, and does nothing where the tools are there.
   helpers-linux:
     runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
     timeout-minutes: 40
@@ -42,15 +43,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: zig and cargo-zigbuild are on the runner
-        run: |
-          for tool in zig cargo-zigbuild; do
-            if ! command -v "$tool" > /dev/null; then
-              echo "::error::$tool is not on this runner: install it, or rebuild the runner's image"
-              exit 1
-            fi
-          done
-          zig version
+      - name: musl-tools, zig and cargo-zigbuild
+        run: bash ci/install-linux-tools.sh
 
       - name: Install the Rust toolchain
         run: rustup toolchain install

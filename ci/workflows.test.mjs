@@ -3,12 +3,14 @@
 // runner as the default, so a repository that sets nothing never reaches a self-hosted runner;
 // no file names one, and no workflow runs a fork's code with this repository's secrets.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const DIR = join(dirname(fileURLToPath(import.meta.url)), "..", ".github", "workflows");
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const DIR = join(ROOT, ".github", "workflows");
 const WORKFLOWS = readdirSync(DIR)
   .filter((name) => /\.ya?ml$/.test(name))
   .map((name) => ({ name, text: readFileSync(join(DIR, name), "utf8") }));
@@ -153,5 +155,27 @@ test("the_release_checks_its_update_repository_with_no_token_before_it_builds", 
   assert.match(step, /repo="\$JARVIS_UPDATE_REPO"/);
   for (const token of [/-H\b|--header/, /[Aa]uthorization/, /GH_TOKEN|GITHUB_TOKEN|github\.token|secrets\./, /\bgh /, /-u\b|--user\b|--netrc/]) {
     assert.ok(!token.test(step), `the step sends no token (${token})`);
+  }
+});
+
+// A hosted ubuntu runner has no zig, cargo-zigbuild or musl-tools; the private runner image bakes
+// them in. The `helpers-linux` job installs what is missing from one script, at the image's pins.
+test("helpers_linux_installs_its_tools_where_the_runner_has_none", () => {
+  const text = WORKFLOWS.find((workflow) => workflow.name === "helpers.yml").text;
+  const job = jobs(text).get("helpers-linux");
+  assert.match(job, /run: bash ci\/install-linux-tools\.sh$/m);
+  assert.ok(!/is not on this runner/.test(job), "a missing tool is installed, not reported");
+  assert.ok(existsSync(join(ROOT, "ci", "install-linux-tools.sh")), "the script is in the public tree too");
+});
+
+test("the_tool_script_pins_what_the_runner_image_pins", () => {
+  const dockerfile = join(ROOT, "ci", "runners", "linux", "Dockerfile");
+  if (!existsSync(dockerfile)) return; // the public tree leaves ci/runners out
+  const image = readFileSync(dockerfile, "utf8");
+  const printed = execFileSync("bash", [join(ROOT, "ci", "install-linux-tools.sh"), "--print-pins"], { encoding: "utf8" });
+  const pins = Object.fromEntries(printed.trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
+  assert.equal(Object.keys(pins).length, 5);
+  for (const [name, value] of Object.entries(pins)) {
+    assert.ok(image.includes(`ARG ${name}=${value}\n`), `the Dockerfile pins ${name}=${value}`);
   }
 });
