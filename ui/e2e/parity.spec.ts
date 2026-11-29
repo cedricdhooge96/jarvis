@@ -693,6 +693,9 @@ test.describe("the cards of board 0.2 (c) at wide (1440x900)", () => {
     test.use({ reducedMotion: "no-preference" });
 
     test("each card wears its kind's frame and ground, and glows in its colour", async ({ page, hud }) => {
+      // One look, one glow at its peak and one screenshot per card of the fixture: its time grows with the cards.
+      // It took 24 s of the 30 s on GitHub's runner with 4 workers, and 34.5 s once (public run 46283541002).
+      test.slow();
       await openParity(page, hud, false);
       const shots = fileURLToPath(new URL("../test-results/parity/wide-motion/", import.meta.url));
       mkdirSync(shots, { recursive: true });
