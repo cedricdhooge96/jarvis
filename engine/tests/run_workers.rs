@@ -5044,9 +5044,12 @@ fn pr_31s_head_is_checked_and_passes_on_the_fake() {
     fake.push_head("acme/demo", 31, "3535353535353535353535353535353535353535")
         .unwrap();
 
+    // The fake claude writes its start before the engine commits the "fix sent" line: wait for
+    // the line too, or the frame can be the one before it (public run 46319128017).
     let differs = engine.until(|frame| {
         history(frame, "acme-demo-21").contains(&"design check: differs @ 353535353535".to_owned())
             && bg_of(&site, "gh-21").len() == 1
+            && !lines_led_by(frame, "acme-demo-21", "fix sent: design").is_empty()
     });
     assert_eq!(item(&differs, "acme-demo-21")["pr"]["gates"][3], "differs");
     let stdin = bg_of(&site, "gh-21")[0]["stdin"]

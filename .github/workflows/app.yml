@@ -455,7 +455,13 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_PATH -Value $dir
 
+      # One test per core here, not .config/nextest.toml's 16: Windows' slow tests start processes,
+      # which is CPU work there, not a wait, and 16 at once on GitHub's 4 cores made three gateway
+      # tests miss their engine's first frame within 5 s (public run 46319128017). The whole run
+      # took 54 s, so more threads buy nothing on Windows.
       - name: Rust gates
+        env:
+          NEXTEST_TEST_THREADS: num-cpus
         run: |
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
           cargo nextest run --workspace --all-features --locked --no-fail-fast
