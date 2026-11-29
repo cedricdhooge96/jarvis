@@ -98,4 +98,6 @@ shell after it, and after any engine change, before an e2e run.
 - One workflow set serves the private and the public repository. Each job's runner is a repository
   variable (`RUNS_ON_LINUX`, `RUNS_ON_MAC`, `RUNS_ON_WINDOWS`), GitHub's own runner when it is unset;
   the private repository sets its self-hosted labels (its runner notes are not in this repository), and no workflow names
-  them. CI runs every e2e spec on each push.
+  them. CI runs every e2e spec on each push that changes more than documentation (a push of only
+  documentation, the list in `app.yml`'s `paths-ignore`, runs the root `npm test` alone, `docs.yml`); the `windows` job runs on a push
+  to main and on dispatch, not on a feature branch (the user, 2026-11-29).

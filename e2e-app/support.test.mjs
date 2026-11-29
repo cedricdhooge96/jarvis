@@ -9,6 +9,9 @@ import { test } from "node:test";
 import {
   appEnv,
   displayRefusal,
+  e2eWorkers,
+  freePort,
+  startSessionBus,
   approveSignIn,
   builtInStep,
   clonesOf,
@@ -395,4 +398,44 @@ test("a tool row reads signed in on its glued text, and never on not signed in, 
   for (const text of ["!needs youGitHub 2.106.0not signed inSign in", "GitHub 2.106.0signing in…Cancel", "GitHubsign-in failed: context deadline exceededTry again", "", null, undefined]) {
     assert.equal(rowSignedIn(text), false, String(text));
   }
+});
+
+test("the app specs run one at a time locally and two at a time in CI, unless JARVIS_E2E_WORKERS says how many", () => {
+  assert.equal(e2eWorkers({}), 1);
+  assert.equal(e2eWorkers({ CI: "true" }), 2);
+  assert.equal(e2eWorkers({ CI: "false" }), 1);
+  assert.equal(e2eWorkers({ CI: "0" }), 1);
+  assert.equal(e2eWorkers({ CI: "" }), 1);
+  assert.equal(e2eWorkers({ CI: "true", JARVIS_E2E_WORKERS: "1" }), 1);
+  assert.equal(e2eWorkers({ JARVIS_E2E_WORKERS: "3" }), 3);
+  for (const bad of ["0", "-1", "two", "1.5", ""]) {
+    assert.throws(() => e2eWorkers({ JARVIS_E2E_WORKERS: bad }), /JARVIS_E2E_WORKERS/);
+  }
+});
+
+test("freePort gives a port nothing listens on, a different one each call while the first is held", async () => {
+  const first = await freePort();
+  const held = createServer().listen(first, "127.0.0.1");
+  await new Promise((done) => held.once("listening", done));
+  const second = await freePort();
+  held.close();
+  assert.ok(first > 0 && second > 0);
+  assert.notEqual(first, second);
+});
+
+test("startSessionBus starts a private D-Bus session bus, not the desktop's, which ends with its process", async (t) => {
+  if (spawnSync("dbus-daemon", ["--version"]).status !== 0) {
+    t.skip("no dbus-daemon on this machine");
+    return;
+  }
+  const runtimeDir = mkdtempSync(join(tmpdir(), "jarvis-bus-test-"));
+  t.after(() => rmSync(runtimeDir, { recursive: true, force: true }));
+  const bus = await startSessionBus({ runtimeDir });
+  try {
+    assert.match(bus.address, /^unix:/);
+    assert.notEqual(bus.address, process.env.DBUS_SESSION_BUS_ADDRESS);
+  } finally {
+    bus.child.kill();
+  }
+  await new Promise((done) => (bus.child.exitCode !== null ? done() : bus.child.once("exit", done)));
 });

@@ -55,10 +55,27 @@ fn argv_has(call: &Value, word: &str) -> bool {
         .any(|arg| arg == word)
 }
 
+fn named(call: &Value, name: &str) -> bool {
+    call["argv"]
+        .as_array()
+        .unwrap()
+        .windows(2)
+        .any(|pair| pair[0] == "--name" && pair[1] == name)
+}
+
+/// The `--resume` calls of gh-17, the Worker each test follows. Another Worker's resume is no
+/// resume of it: acme-api-5's default fake turn ends with no result line, and its resume once
+/// (`continue`) is its own (the 4-CPU failure of
+/// `one_resume_and_one_start_across_the_outage_and_its_landing` counted it as gh-17's second).
 fn resumes(site: &Site) -> usize {
+    resumes_of(site, "gh-17")
+}
+
+/// The `--resume` calls of Worker `name`.
+fn resumes_of(site: &Site, name: &str) -> usize {
     site.bg_calls()
         .iter()
-        .filter(|call| argv_has(call, "--resume"))
+        .filter(|call| argv_has(call, "--resume") && named(call, name))
         .count()
 }
 
@@ -66,14 +83,7 @@ fn resumes(site: &Site) -> usize {
 fn starts_of(site: &Site, name: &str) -> usize {
     site.bg_calls()
         .iter()
-        .filter(|call| !argv_has(call, "--resume"))
-        .filter(|call| {
-            call["argv"]
-                .as_array()
-                .unwrap()
-                .windows(2)
-                .any(|pair| pair[0] == "--name" && pair[1] == name)
-        })
+        .filter(|call| !argv_has(call, "--resume") && named(call, name))
         .count()
 }
 
@@ -128,7 +138,7 @@ fn resumed_in_an_outage(site: &Site, fake: &FakeGithub) -> Engine {
     engine
 }
 
-/// Waits for the fake's log to hold a `--resume`: a doc's commit comes before its call.
+/// Waits for the fake's log to hold a `--resume` of gh-17: a doc's commit comes before its call.
 fn until_a_resume(site: &Site) {
     let bound = std::time::Instant::now() + common::WAIT;
     while resumes(site) == 0 {
@@ -156,9 +166,12 @@ fn a_permission_wait_asks_and_an_allow_relays_through_the_outage() {
         serde_json::from_str(include_str!("../../fixtures/claude/workers/gh-20.json")).unwrap();
     site.worker_as("gh-17", Some(&holding));
     left_by_an_engine(&site, &fake);
+    // The relaunch's reconcile then reads the held call at once, so the Question can land in
+    // the snapshot the outage check reads (hosted CI, run 46241010973).
+    until_it_waits(&site);
 
     let mut engine = resumed_in_an_outage(&site, &fake);
-    let asked = engine.until(|frame| first_permission(frame).is_some());
+    let asked = engine.current_once(|frame| first_permission(frame).is_some());
     assert!(board_error(&asked), "still in the outage");
     let (question, q) = first_permission(&asked).unwrap();
     let id = "1793534400007-approval-p";
@@ -189,37 +202,12 @@ fn a_permission_wait_asks_and_an_allow_relays_through_the_outage() {
 fn one_resume_and_one_start_across_the_outage_and_its_landing() {
     let site = Site::new();
     let fake = fake();
-    site.worker_as(
-        "gh-17",
-        Some(&json!({
-            "turns": [{"delayMs": 100, "text": "Blocked on #99."}],
-            "onResume": [{"delayMs": 100, "text": "Went on.\nREADY: 5f06c59"}]
-        })),
-    );
-    left_by_an_engine(&site, &fake);
-    until_its_turn_ended(&site);
-    let question = "acme-demo-17-9";
-    let asked = continue_question(
-        &ItemId::new("acme-demo-17").unwrap(),
-        "17",
-        &Timestamp::new(ASKED).unwrap(),
-    );
-    let mut file = stored(&site);
-    let held = &mut file["hud"]["items"]["acme-demo-17"];
-    held["class"] = json!("blocked");
-    held["next"] = json!("On Hold until #99");
-    held["classBeforeHold"] = json!("todo");
-    held["worker"]["state"] = json!("done");
-    held["worker"]["held"] = json!(true);
-    file["hud"]["questions"][question] = serde_json::to_value(&asked).unwrap();
+    let mut file = held_on_99(&site, &fake);
     file["hud"]["items"]["acme-api-5"]["worker"] = json!({"state": "working", "port": null});
     store(&site, &file);
 
     let mut engine = resumed_in_an_outage(&site, &fake);
-    let id = "1793534400012-answer-c";
-    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
-        "kind": "answer", "question": question, "questionAskedAt": ASKED, "answer": "Yes",
-        "attachments": [], "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}));
+    let id = continue_yes(&mut engine);
     let answered = engine.until(|frame| taken(frame, id));
     assert!(
         board_error(&answered),
@@ -236,30 +224,181 @@ fn one_resume_and_one_start_across_the_outage_and_its_landing() {
     let landed = engine
         .until(|frame| board_read(frame) && item(frame, "acme-api-5")["worker"]["id"].is_string());
 
-    // Its `Resumed` lands past the landing, or before it; a second call is logged by then.
-    engine.until(|frame| item(frame, "acme-demo-17")["worker"]["pending"].is_null());
+    // Its `Resumed` lands past the landing, or before it: in `landed` itself, so the current
+    // snapshot is read, not a next one (that waits for acme-api-5's next step). Two polls more
+    // settle it: a second hand-out would be logged by then.
+    engine.current_once(|frame| item(frame, "acme-demo-17")["worker"]["pending"].is_null());
+    engine.after_probes(2);
     assert_eq!(resumes(&site), 1, "exactly one --resume");
     assert_eq!(
         starts_of(&site, "gh-5"),
         1,
         "exactly one --bg of the orphan"
     );
+    // acme-api-5's default turn ends with no result line: its resume once, if it ran yet.
+    assert!(resumes_of(&site, "gh-5") <= 1, "{:#?}", site.bg_calls());
     assert_eq!(starts_of(&site, "gh-17"), 1, "no second start");
     assert_eq!(batch(&landed)["state"], "open");
+}
+
+/// gh-17 past its first turn ("Blocked on #99.", no result line), its engine gone, and the
+/// store it left edited to the hold's: the Item `blocked` "On Hold until #99", the Worker
+/// `done` and `held`, the continue `confirm` asked. Returns the store to write (the caller may
+/// add to it).
+fn held_on_99(site: &Site, fake: &FakeGithub) -> Value {
+    site.worker_as(
+        "gh-17",
+        Some(&json!({
+            "turns": [{"delayMs": FIRST_TURN_MS, "text": "Blocked on #99."}],
+            "onResume": [{"delayMs": 100, "text": "Went on.\nREADY: 5f06c59"}]
+        })),
+    );
+    left_by_an_engine(site, fake);
+    gone_before_its_turn_ended(site);
+    until_its_turn_ended(site);
+    let asked = continue_question(
+        &ItemId::new("acme-demo-17").unwrap(),
+        "17",
+        &Timestamp::new(ASKED).unwrap(),
+    );
+    let mut file = stored(site);
+    let held = &mut file["hud"]["items"]["acme-demo-17"];
+    held["class"] = json!("blocked");
+    held["next"] = json!("On Hold until #99");
+    held["classBeforeHold"] = json!("todo");
+    held["worker"]["state"] = json!("done");
+    held["worker"]["held"] = json!(true);
+    file["hud"]["questions"][CONTINUE] = serde_json::to_value(&asked).unwrap();
+    file
+}
+
+/// The continue `confirm` of [`held_on_99`].
+const CONTINUE: &str = "acme-demo-17-9";
+
+/// Sends the Yes to [`CONTINUE`]; returns its doc's id.
+fn continue_yes(engine: &mut Engine) -> &'static str {
+    let id = "1793534400012-answer-c";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "answer", "question": CONTINUE, "questionAskedAt": ASKED, "answer": "Yes",
+        "attachments": [], "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}));
+    id
+}
+
+/// What the engine does today (review of 254cb50c, a lost message, not a double resume): a
+/// live copy of gh-17 that started less than `agents::CLOCK_SKEW` before the continue's Yes
+/// (the row a `--resume` killed with its engine leaves, its call never logged) is adopted as
+/// that Yes's own resume. No `--resume` runs, so the Yes's text ("The blockers are closed:
+/// continue your work on this branch.") and any docs queued with it never reach the Worker.
+/// The Yes comes after the host's first reads, as a user's does: the executor's one rule
+/// (`work::workers::resume_worker`, `agents::adoptable` over `started_since`) adopts the copy.
+/// A Yes before the relaunch's reconcile has `rules::reconciled` adopt it ("adopted <id>"),
+/// with the same outcome. The 4-CPU failure of 2026-11-29 came to this. If the engine comes
+/// to deliver the text, this test changes with it.
+#[test]
+fn a_continue_yes_adopts_a_recent_copy_and_sends_its_text_nowhere() {
+    let site = Site::new();
+    let fake = fake();
+    let file = held_on_99(&site, &fake);
+    store(&site, &file);
+    let copy = "fake-lostcopy";
+    plant_copy(&site, copy);
+
+    let mut engine = in_process::serve(&site, &fake);
+    after_agents_reads(&site, 2);
+    engine.after_probes(2);
+    let id = continue_yes(&mut engine);
+    let adopted = engine.current_once(|frame| {
+        taken(frame, id) && item(frame, "acme-demo-17")["worker"]["pending"].is_null()
+    });
+    engine.after_probes(2);
+
+    assert_eq!(item(&adopted, "acme-demo-17")["worker"]["id"], copy);
+    assert_eq!(resumes(&site), 0, "no --resume: {:#?}", site.bg_calls());
+    assert!(
+        !site.bg_calls().iter().any(|call| call["stdin"]
+            .as_str()
+            .is_some_and(|text| text.contains("blockers are closed"))),
+        "the Yes's text went nowhere"
+    );
+}
+
+/// Waits for `count` more `claude agents` calls in the fake's log than now.
+fn after_agents_reads(site: &Site, count: usize) {
+    let reads = |site: &Site| {
+        site.log()
+            .iter()
+            .filter(|call| call["argv"][1] == "agents")
+            .count()
+    };
+    let target = reads(site) + count;
+    let bound = std::time::Instant::now() + common::WAIT;
+    while reads(site) < target {
+        assert!(std::time::Instant::now() < bound, "no agents read");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A live row of gh-17 under the demo clone, `id`, started now: the copy a `--resume` the engine
+/// died in leaves behind, its call never logged.
+fn plant_copy(site: &Site, id: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    testkit::workers::update_rows(site.claude_config(), |rows| {
+        rows.push(json!({
+            "id": id, "sessionId": format!("{id}-session"), "name": "gh-17",
+            "cwd": site.clone_path("demo"), "kind": "background", "pid": null,
+            "startedAt": u64::try_from(now).unwrap(), "status": "busy", "state": "working"}));
+    })
+    .unwrap();
+}
+
+/// Waits for gh-17's fake row to show its turn held on a call (`waitingFor`), as the store
+/// left it: the held call is there before the relaunch.
+fn until_it_waits(site: &Site) {
+    until_gh17_row(site, "the turn did not wait", |row| {
+        row["waitingFor"].is_string()
+    });
+}
+
+/// How long gh-17's first turn runs when a test edits the store after it ended: past the end
+/// of the engine that started it. That engine resumes a turn that ends with no result line
+/// (the resume once), and a drop kills the `--resume` after the fake made its row but before
+/// it logged the call: the relaunch then adopts that row as the resume it waits on and sends
+/// none (4-CPU runs, 2026-11-29). A second is many times what the start's commit takes.
+const FIRST_TURN_MS: u64 = 1000;
+
+/// Asserts that gh-17's first turn still runs now that the engine that started it is gone, so
+/// that engine did not act on its end ([`FIRST_TURN_MS`]).
+fn gone_before_its_turn_ended(site: &Site) {
+    let ended = testkit::workers::read_rows(site.claude_config())
+        .unwrap()
+        .iter()
+        .any(|row| row["name"] == "gh-17" && row["_ended"] == true);
+    assert!(
+        !ended,
+        "gh-17's first turn ended before its engine was gone: raise FIRST_TURN_MS"
+    );
 }
 
 /// Waits for gh-17's fake row to show an ended turn, as the store left it: its first turn
 /// over before the relaunch's resume.
 fn until_its_turn_ended(site: &Site) {
-    let ended = || {
+    until_gh17_row(site, "the turn did not end", |row| row["_ended"] == true);
+}
+
+/// Waits for gh-17's fake row to hold `matches`; panics with `why` past [`common::WAIT`].
+fn until_gh17_row(site: &Site, why: &str, matches: impl Fn(&Value) -> bool) {
+    let holds = || {
         testkit::workers::read_rows(site.claude_config())
             .unwrap()
             .iter()
-            .any(|row| row["name"] == "gh-17" && row["_ended"] == true)
+            .any(|row| row["name"] == "gh-17" && matches(row))
     };
     let bound = std::time::Instant::now() + common::WAIT;
-    while !ended() {
-        assert!(std::time::Instant::now() < bound, "the turn did not end");
+    while !holds() {
+        assert!(std::time::Instant::now() < bound, "{why}");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
@@ -279,7 +418,7 @@ fn a_pending_resume_left_with(
     agents_at_once: u8,
 ) {
     let mut worker = json!({
-        "turns": [{"delayMs": 100, "text": "Looked at it."}],
+        "turns": [{"delayMs": FIRST_TURN_MS, "text": "Looked at it."}],
         "onResume": [{"delayMs": 100, "text": "Did it.\nREADY: 5f06c59"}]
     });
     worker
@@ -288,6 +427,7 @@ fn a_pending_resume_left_with(
         .extend(extra.as_object().unwrap().clone());
     site.worker_as("gh-17", Some(&worker));
     left_by_an_engine_with(site, fake, agents_at_once);
+    gone_before_its_turn_ended(site);
     until_its_turn_ended(site);
     let mut file = stored(site);
     let stored = &mut file["hud"]["items"]["acme-demo-17"]["worker"];
@@ -499,8 +639,9 @@ fn no_new_start_until_the_board_reads() {
 
     let mut engine = resumed_in_an_outage(&site, &fake);
     // A result's commit dispatches nothing: the agents poll reads gh-17's `PR:` line, which
-    // frees the one slot.
-    let read = engine.until(|frame| {
+    // frees the one slot. The line can land in the frame the outage check read, and the outage
+    // publishes nothing more until the minute's poll: the current snapshot is read.
+    let read = engine.current_once(|frame| {
         history(frame, "acme-demo-17")
             .iter()
             .any(|line| line.starts_with("PR #"))

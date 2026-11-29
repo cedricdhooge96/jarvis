@@ -13,6 +13,11 @@ function freePort(): Promise<number> {
   });
 }
 
+/** The worker count `text` names, or undefined when it is not a positive whole number (`4` only: no `0`, `-1`, `2.5`, `4x`, ` `). */
+function workerCount(text: string | undefined): number | undefined {
+  return text !== undefined && /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
+}
+
 // Playwright loads this file again in every worker process; the workers inherit the runner's
 // environment, so the port is chosen once and every worker reaches the one Vite server.
 process.env.JARVIS_E2E_PORT ??= String(await freePort());
@@ -27,8 +32,10 @@ export default defineConfig({
   // Empties the parity spec's shot folders once per run that takes it (`e2e/global-setup.ts`).
   globalSetup: "./e2e/global-setup.ts",
   fullyParallel: true,
-  // Two on the shared self-hosted runner (the private repository's runner notes, "CPU"); local runs keep the default.
-  workers: process.env.CI ? 2 : undefined,
+  // The workflow sets JARVIS_PW_WORKERS: 4 on a hosted runner, 2 on the shared self-hosted one (the
+  // private repository's runner notes, "CPU"). Unset, or not a positive whole number: 2 in CI;
+  // local runs keep the default.
+  workers: workerCount(process.env.JARVIS_PW_WORKERS) ?? (process.env.CI ? 2 : undefined),
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",

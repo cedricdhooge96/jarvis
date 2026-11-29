@@ -69,7 +69,11 @@ pub struct GithubOptions {
     /// for tests (a build that fails); no flag reaches it.
     pub http: fn() -> Result<reqwest::Client, String>,
     /// The poll interval's floor: [`MIN_POLL`], never more than one probe a minute. A seam
-    /// for tests (Ruling B-T10b), so a probe follows another in a moment; no flag reaches it.
+    /// for tests (Ruling B-T10b), so a probe follows another in a moment, and for the debug
+    /// engine's `--github-poll-floor`, which `serve` lets through only with `--dev` and a
+    /// loopback `--github-url` (B-T10b amended 2026-11-29). That is a debug engine and a local
+    /// server, not proof of the fake: a loopback proxy to the real GitHub passes it, so the
+    /// e2e harness pairs the flag with the fake's own URL only.
     pub min_poll: Duration,
 }
 
@@ -1245,8 +1249,8 @@ mod tests {
         client
     }
 
-    /// Ruling B-T10b: the poll's floor is a minute; only a test lowers it (no flag reaches
-    /// `min_poll`), with or without a budget.
+    /// Ruling B-T10b: the poll's floor is a minute; only a test lowers it here (the one flag,
+    /// `--github-poll-floor`, is gated in `serve`), with or without a budget.
     #[test]
     fn the_poll_floor_is_min_poll_unless_a_test_lowers_it() {
         assert_eq!(GithubOptions::default().min_poll, MIN_POLL);

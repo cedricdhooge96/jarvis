@@ -1,6 +1,6 @@
-import { connect, createServer } from "node:net";
+import { connect } from "node:net";
 import { LOCAL_HOST } from "../scenarios.mjs";
-import { closeSettings, flowLayer, openSection, openSettings, readStore as store, sendFlows, typeOver, waitInPage, waitUntil, withStep } from "../support.mjs";
+import { closeSettings, flowLayer, freePort, openSection, openSettings, readStore as store, sendFlows, typeOver, waitInPage, waitUntil, withStep } from "../support.mjs";
 
 // Settings' draft against the real engine in the built app (Settings plan): a staged value goes out
 // only on Apply and the Apply bar settles on the engine's snapshot. Limits and usage (user-flow P3
@@ -59,18 +59,6 @@ function usageRules() {
 /** This machine's agents at once as the engine stores it (2, the local default, when the store names none). */
 function machineAgents() {
   return store().hosts.find((host) => host.name === LOCAL_HOST)?.settings.agentsAtOnce ?? 2;
-}
-
-/** A port the OS has free now (`ui/e2e-gateway/engine.ts`'s `freePort`). */
-function freePort() {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => done(port));
-    });
-  });
 }
 
 /** Whether something accepts a TCP connection on `127.0.0.1:<port>`. */

@@ -2,6 +2,7 @@
 // and the machine a scenario builds for it: the fake GitHub, a stub `gh` and temp clones.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -1302,6 +1303,165 @@ export function appEnv(env) {
 /** Why a run under `env` may not start (no X display: the app would need the user's screen); null when it may (P5-R39). */
 export function displayRefusal(env) {
   return env.DISPLAY ? null : "no DISPLAY: run the specs under `xvfb-run --auto-servernum npm --prefix e2e-app test -- --spec specs/<name>.e2e.mjs`";
+}
+
+/**
+ * How many app specs run at once (`wdio.conf.mjs`'s `maxInstances`): `JARVIS_E2E_WORKERS` when set (a whole number
+ * from 1), else 2 in CI (GitHub's runners set `CI=true`; `false`, `0` or empty is not CI) and 1 locally, so a local run keeps the machine for the user.
+ */
+export function e2eWorkers(env) {
+  const set = env.JARVIS_E2E_WORKERS;
+  if (set === undefined) {
+    return env.CI && env.CI !== "false" && env.CI !== "0" ? 2 : 1;
+  }
+  if (!/^[1-9][0-9]*$/.test(set)) {
+    throw new Error(`JARVIS_E2E_WORKERS is ${JSON.stringify(set)}: it must be a whole number from 1`);
+  }
+  return Number(set);
+}
+
+/** A TCP port on `127.0.0.1` that the OS has free now: a session's tauri-driver and WebKitWebDriver ports. */
+export function freePort() {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => done(port));
+    });
+  });
+}
+
+/**
+ * Starts a private D-Bus session bus (`dbus-daemon --session`, its socket a fresh one under `/tmp`); resolves with the
+ * process and its `address` once it printed it. A session's app gets it as `DBUS_SESSION_BUS_ADDRESS`: the Tauri
+ * single-instance plugin finds a running app by its name on the session bus and hands a second launch to it, so two
+ * apps at once (two wdio workers), or an app beside the user's own Jarvis, each need a bus of their own. The services
+ * the bus starts (the accessibility bus, the desktop portal) get `runtimeDir` as their `XDG_RUNTIME_DIR` and no
+ * `DISPLAY`: the accessibility bus's launcher would otherwise put its socket at `$XDG_RUNTIME_DIR/at-spi/bus_<display>`
+ * and its address on the X display's root window, both shared by every worker under one `xvfb-run`, so one session's
+ * app would reach the other's accessibility bus, and lose it when that session ends.
+ */
+export function startSessionBus({ runtimeDir, binary = "dbus-daemon", timeout = 10_000 }) {
+  // The app's own env rules (no WAYLAND_DISPLAY, GDK_BACKEND=x11), and no X display at all: a portal it starts can
+  // never draw on the user's screen.
+  const env = { ...appEnv(process.env), XDG_RUNTIME_DIR: runtimeDir };
+  delete env.DISPLAY;
+  delete env.DBUS_SESSION_BUS_ADDRESS;
+  // Its log (each service it starts) is noise in the spec's output; a failed start shows as its exit.
+  const child = spawn(binary, ["--session", "--nofork", "--print-address=1"], { env, stdio: [null, "pipe", "ignore"] });
+  // It serves until killed: it must not outlive the worker, whatever fails after this line.
+  process.once("exit", () => child.kill());
+  return new Promise((done, fail) => {
+    const refuse = (error) => {
+      clearTimeout(timer);
+      child.kill();
+      fail(error);
+    };
+    const timer = setTimeout(() => refuse(new Error(`dbus-daemon printed no address within ${timeout} ms`)), timeout);
+    child.once("error", refuse);
+    child.once("exit", (code) => refuse(new Error(`dbus-daemon exited (${code}) before it printed its address`)));
+    createInterface({ input: child.stdout }).once("line", (address) => {
+      child.removeAllListeners("exit");
+      if (address.startsWith("unix:")) {
+        clearTimeout(timer);
+        done({ child, address });
+      } else {
+        refuse(new Error(`dbus-daemon said ${JSON.stringify(address)}, not a unix: address`));
+      }
+    });
+  });
+}
+
+/** Whether something accepts a TCP connection on `127.0.0.1:<port>`. */
+function portTaken(port) {
+  return new Promise((done) => {
+    const socket = connect(port, "127.0.0.1");
+    socket.once("connect", () => {
+      socket.destroy();
+      done(true);
+    });
+    socket.once("error", () => done(false));
+  });
+}
+
+/**
+ * The live WebKitWebDrivers on `nativePort` that carry `marker` (the session's `XDG_DATA_HOME=…`): this session's
+ * only, never the other worker's, whatever their parent (a driver that died leaves its child to init).
+ */
+function ownNativeDrivers(marker, nativePort) {
+  return processesWithEnv(marker).filter((pid) => {
+    const argv = argvOf(pid);
+    return (argv[0] ?? "").endsWith("WebKitWebDriver") && argv.includes(`--port=${nativePort}`);
+  });
+}
+
+/** What `GET <url>` answers as JSON, or null when nothing answers JSON there within a second. */
+async function jsonAt(url) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(1_000) });
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Starts `tauri-driver` on two ports the OS has free (its own and its WebKitWebDriver's) with the app's `env`; resolves
+ * with the process and its `port` once WebKitWebDriver answers through it. A port is free when picked but is only bound
+ * when the driver starts, and the other worker's servers (its fake GitHub, its drivers) take free ports too: when
+ * either bind is lost (tauri-driver exits while one of its ports is taken, or its WebKitWebDriver is gone) it kills
+ * what that try started and tries two new ports, up to 5 times. Any other failure (no binary, an exit with both ports
+ * free: no WebKitWebDriver, say) throws at once.
+ */
+export async function startTauriDriver(binary, { env, nativeDriver }) {
+  if (!env.XDG_DATA_HOME) {
+    throw new Error("startTauriDriver needs the session's XDG_DATA_HOME in env: it finds its own WebKitWebDriver by it");
+  }
+  const marker = `XDG_DATA_HOME=${env.XDG_DATA_HOME}`;
+  let lost = "";
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const [port, nativePort] = [await freePort(), await freePort()];
+    const args = ["--port", String(port), "--native-port", String(nativePort), ...(nativeDriver ? ["--native-driver", nativeDriver] : [])];
+    const child = spawn(binary, args, { env, stdio: [null, process.stdout, process.stderr] });
+    const ended = new Promise((done) => {
+      child.once("error", (error) => done({ error }));
+      child.once("exit", (code) => done({ code }));
+    });
+    const ready = waitUntil(async () => (await jsonAt(`http://127.0.0.1:${port}/status`))?.value?.ready === true, {
+      timeout: 10_000,
+      message: "tauri-driver to answer",
+    }).then(
+      () => ({ ready: true }),
+      (error) => ({ timedOut: error.message }),
+    );
+    const outcome = await Promise.race([ended, ready]);
+    const natives = ownNativeDrivers(marker, nativePort);
+    // Its WebKitWebDriver, not the other worker's, must hold the native port.
+    if (outcome.ready && natives.length > 0) {
+      child.removeAllListeners("exit");
+      return { child, port };
+    }
+    for (const pid of natives) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    child.kill();
+    if (outcome.error) {
+      throw new Error(`tauri-driver did not start (${binary}): ${outcome.error.message}`);
+    }
+    if (outcome.code !== undefined) {
+      const taken = (await portTaken(port)) || (await portTaken(nativePort));
+      if (!taken) {
+        throw new Error(`tauri-driver exited (${outcome.code}) with both its ports free: see its output above (is WebKitWebDriver installed?)`);
+      }
+      lost = `it exited (${outcome.code}): port ${port} or ${nativePort} was taken`;
+    } else {
+      lost = outcome.timedOut ?? `its WebKitWebDriver lost port ${nativePort}`;
+    }
+  }
+  throw new Error(`tauri-driver did not start on free ports after 5 tries: ${lost}`);
 }
 
 /** The fake GitHub's URL for this spec's app. */

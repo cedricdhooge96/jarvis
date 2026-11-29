@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use jarvis_engine::github::Url;
 use jarvis_engine::host::HelpersDir;
@@ -11,7 +12,7 @@ use jarvis_engine::serve::{ServeError, ServeOptions, default_data_dir, serve};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
-const USAGE: &str = "usage: jarvis-engine --version\n       jarvis-engine serve [--data-dir <dir>] [--helpers-dir <dir>] [--web-root <dir>] [--seed <fixture>] [--dev] [--protocol <n>] [--github-url <url>] [--write-guard] [--wsl-program <path>] [--install-base <url>]\n       jarvis-engine host [--login-env]";
+const USAGE: &str = "usage: jarvis-engine --version\n       jarvis-engine serve [--data-dir <dir>] [--helpers-dir <dir>] [--web-root <dir>] [--seed <fixture>] [--dev] [--protocol <n>] [--github-url <url>] [--github-poll-floor <seconds>] [--write-guard] [--wsl-program <path>] [--install-base <url>]\n       jarvis-engine host [--login-env]";
 
 /// What the command line asks for.
 enum Command {
@@ -182,6 +183,7 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<ServeOptions,
     let mut dev = false;
     let mut protocol_override = None;
     let mut github_url = None;
+    let mut github_poll_floor = None;
     let mut wsl_program = None;
     let mut write_guard = false;
     let mut install_base = None;
@@ -215,6 +217,20 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<ServeOptions,
                         usage(format!("--github-url takes a URL, not {}", text.display()))
                     })?;
                 github_url = Some(url);
+            }
+            Some("--github-poll-floor") => {
+                let text = value(&mut args, "--github-poll-floor")?;
+                let seconds = text
+                    .to_str()
+                    .and_then(|text| text.parse::<u64>().ok())
+                    .filter(|seconds| (1..60).contains(seconds))
+                    .ok_or_else(|| {
+                        usage(format!(
+                            "--github-poll-floor takes whole seconds from 1 to 59, not {}",
+                            text.display()
+                        ))
+                    })?;
+                github_poll_floor = Some(Duration::from_secs(seconds));
             }
             Some("--wsl-program") => {
                 wsl_program = Some(PathBuf::from(value(&mut args, "--wsl-program")?));
@@ -251,6 +267,7 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<ServeOptions,
         protocol_override,
         wsl_program,
         github_url,
+        github_poll_floor,
         write_guard,
         install_base,
     })

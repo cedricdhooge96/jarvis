@@ -1,0 +1,46 @@
+name: docs
+
+# The root `npm test` for a push that changes documentation. app.yml ignores such a push (its
+# `paths-ignore`: `docs/**`, the root Markdown files, `.claude/**` and two plain READMEs; never `**/*.md`, which
+# would also take the engine's prompts), and the root tests read the documentation (its links,
+# its names, the glossary), so a broken link must still fail a push that changes only docs. The
+# tests are Node's own and need no build and no `npm ci` (checked: all of them pass on a bare
+# checkout, in about 25 s). `paths` is the list app.yml ignores and no other: a push that changes
+# both documentation and code starts both workflows, and app.yml's `ubuntu` runs `npm test` too.
+# The list is app.yml's `paths-ignore`, word for word (ci/workflows.test.mjs checks they are equal).
+on:
+  push:
+    branches: [main, "feat/*"]
+    paths:
+      - "docs/**"
+      - "*.md"
+      - ".claude/**"
+      - "ci/runners/README.md"
+      - "ui/src/components/ui/README.md"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repository-tests:
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Repository tests
+        run: npm test

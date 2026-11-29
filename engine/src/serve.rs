@@ -6,9 +6,11 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fd_lock::RwLock;
 use thiserror::Error;
+use url::Host;
 
 use crate::gateway::{self, GatewayOptions};
 use crate::github::{GITHUB_API, GithubClient, GithubOptions, Url};
@@ -47,6 +49,13 @@ pub struct ServeOptions {
     pub wsl_program: Option<PathBuf>,
     /// The GitHub API to call instead of [`GITHUB_API`] (a fake's). Only with `dev`.
     pub github_url: Option<Url>,
+    /// The floor of the GitHub poll in place of [`crate::domain::MIN_POLL`] (`--github-poll-floor`,
+    /// whole seconds): a probe follows another sooner, so an e2e spec does not wait a minute for
+    /// one. Only with `dev` and a loopback `github_url` (Ruling B-T10b, amended 2026-11-29). The
+    /// engine takes a loopback address to be the fake GitHub, but a loopback proxy to the real
+    /// one (the merge try's reviewer proxy) passes the same check: the e2e harness is what
+    /// pairs the flag with the fake's own URL only (`withShortPoll`).
+    pub github_poll_floor: Option<Duration>,
     /// Log GitHub mutations instead of sending them (D14). Only with `dev`.
     pub write_guard: bool,
     /// The download base an install from Jarvis takes in place of the official installers'
@@ -136,6 +145,8 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
             return Err(ServeError::Usage("--install-base needs --dev".to_owned()));
         }
     }
+    // Refused before the data folder is touched, like the seams above.
+    let github_options = github_options(&opts)?;
     let dir = &opts.data_dir;
     fs::create_dir_all(dir)?;
 
@@ -176,7 +187,7 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
             ..defaults
         }
     });
-    let github = github_client(&opts, &hosts)?;
+    let github = github_client(&opts, &hosts, github_options)?;
     let sources = Sources {
         github: github.state(),
         runner: Arc::new(BoardRunner::new(github, hosts.tokens())),
@@ -203,7 +214,11 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
 
 /// The one GitHub client, with its token from the hosts. It sends nothing until called, and
 /// one that cannot start is the state `unreachable`, not a stop.
-fn github_client(opts: &ServeOptions, hosts: &Hosts) -> Result<GithubClient, ServeError> {
+fn github_client(
+    opts: &ServeOptions,
+    hosts: &Hosts,
+    options: GithubOptions,
+) -> Result<GithubClient, ServeError> {
     let base = match &opts.github_url {
         Some(url) => url.clone(),
         None => Url::parse(GITHUB_API).map_err(io::Error::other)?,
@@ -215,11 +230,43 @@ fn github_client(opts: &ServeOptions, hosts: &Hosts) -> Result<GithubClient, Ser
         base,
         Arc::new(hosts.tokens()),
         Arc::new(SystemClock),
-        GithubOptions {
-            write_guard: opts.write_guard,
-            ..GithubOptions::default()
-        },
+        options,
     ))
+}
+
+/// The client's options. The poll floor is lowered only for a debug engine (`--dev`) whose
+/// `--github-url` is a loopback address (Ruling B-T10b, amended 2026-11-29). That bounds the flag
+/// to a debug engine and a local server, not to the fake GitHub: a loopback proxy to the real
+/// GitHub would pass it, so the harness alone keeps the flag off such a run.
+fn github_options(opts: &ServeOptions) -> Result<GithubOptions, ServeError> {
+    let mut options = GithubOptions {
+        write_guard: opts.write_guard,
+        ..GithubOptions::default()
+    };
+    if let Some(floor) = opts.github_poll_floor {
+        if !opts.dev {
+            return Err(usage("--github-poll-floor needs --dev"));
+        }
+        if !opts.github_url.as_ref().is_some_and(is_loopback) {
+            return Err(usage("--github-poll-floor needs a loopback --github-url"));
+        }
+        options.min_poll = floor;
+    }
+    Ok(options)
+}
+
+/// Whether `url` names this machine: `localhost`, `127.0.0.0/8` or `[::1]`.
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
+fn usage(message: &str) -> ServeError {
+    ServeError::Usage(message.to_owned())
 }
 
 /// The folder the engine keeps its store in when `--data-dir` is not given:
@@ -269,8 +316,88 @@ mod tests {
     use std::path::PathBuf;
     use std::process::ExitCode;
 
-    use super::ServeError;
+    use std::time::Duration;
+
+    use super::{ServeError, ServeOptions, github_options};
+    use crate::domain::MIN_POLL;
+    use crate::github::Url;
+    use crate::host::HelpersDir;
     use crate::store::StoreError;
+
+    const FLOOR: Duration = Duration::from_secs(3);
+
+    fn options(dev: bool, github_url: Option<&str>, floor: Option<Duration>) -> ServeOptions {
+        ServeOptions {
+            data_dir: PathBuf::from("data"),
+            helpers_dir: HelpersDir::default(),
+            web_root: None,
+            seed: None,
+            dev,
+            protocol_override: None,
+            wsl_program: None,
+            github_url: github_url.map(|url| Url::parse(url).unwrap()),
+            github_poll_floor: floor,
+            write_guard: false,
+            install_base: None,
+        }
+    }
+
+    /// The release engine and a plain debug one poll at the real floor.
+    #[test]
+    fn the_poll_floor_is_a_minute_unless_the_flag_lowers_it() {
+        for dev in [false, true] {
+            let got = github_options(&options(dev, Some("http://127.0.0.1:9"), None)).unwrap();
+            assert_eq!(got.min_poll, MIN_POLL, "dev {dev}");
+        }
+    }
+
+    /// The flag needs `--dev`, even with a loopback fake.
+    #[test]
+    fn the_poll_floor_flag_is_refused_without_dev() {
+        let error =
+            github_options(&options(false, Some("http://127.0.0.1:9"), Some(FLOOR))).unwrap_err();
+        assert!(
+            matches!(&error, ServeError::Usage(text) if text.contains("--github-poll-floor needs --dev")),
+            "{error}"
+        );
+    }
+
+    /// The flag needs a `--github-url`, and one that is this machine's.
+    #[test]
+    fn the_poll_floor_flag_is_refused_unless_the_github_url_is_loopback() {
+        for url in [
+            None,
+            Some("https://api.github.com"),
+            Some("http://10.0.0.5:8080"),
+            Some("http://localhost.example.com:9"),
+            Some("http://127.0.0.1.example.com:9"),
+            // The host is what follows the `@`, and `::ffff:127.0.0.1` is not `::1`.
+            Some("http://localhost@evil.example:9"),
+            Some("http://127.0.0.1@evil.example:9"),
+            Some("http://[::ffff:127.0.0.1]:9"),
+        ] {
+            let error = github_options(&options(true, url, Some(FLOOR))).unwrap_err();
+            assert!(
+                matches!(&error, ServeError::Usage(text) if text.contains("loopback --github-url")),
+                "{url:?}: {error}"
+            );
+        }
+    }
+
+    /// `--dev` with a loopback fake takes the floor, whichever way the address is written.
+    #[test]
+    fn the_poll_floor_flag_lowers_min_poll_for_a_loopback_fake() {
+        for url in [
+            "http://127.0.0.1:9",
+            "http://127.1.2.3:9",
+            "http://localhost:9",
+            "http://LOCALHOST:9",
+            "http://[::1]:9",
+        ] {
+            let got = github_options(&options(true, Some(url), Some(FLOOR))).unwrap();
+            assert_eq!(got.min_poll, FLOOR, "{url}");
+        }
+    }
 
     #[test]
     fn each_serve_error_has_its_exit_code() {

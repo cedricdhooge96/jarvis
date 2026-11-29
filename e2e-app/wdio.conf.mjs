@@ -4,7 +4,16 @@
 //
 // Build the app first: `cargo tauri build --debug --no-bundle` in `shell/`.
 //
-// Each spec file gets its own `tauri-driver`, so its own app with its own environment:
+// Each spec file gets its own `tauri-driver`, so its own app with its own environment. Up to
+// `JARVIS_E2E_WORKERS` spec files run at once (`e2eWorkers`: 2 in CI, 1 locally), so nothing of a
+// session is fixed or shared: its tauri-driver and WebKitWebDriver take free ports as the driver
+// starts (`startTauriDriver`, which tries new ones when the other worker took one first), its fake
+// servers listen on free ports, and its app gets
+// - a private D-Bus session bus (`startSessionBus`): the single-instance plugin finds a running app
+//   by its name on the session bus and would hand a second app to the first (or to the user's own
+//   Jarvis); `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` under the temporary folder too. The one shared
+//   thing is xvfb-run's X display, which nothing of the app's reads state from but the
+//   accessibility bus, kept off it (`startSessionBus`);
 // - `XDG_DATA_HOME` and `XDG_CONFIG_HOME` under a fresh temporary folder. Tauri's app data and
 //   config folders follow them on Linux, so the store, `settings.json` and the logs start empty,
 //   with no seam in the shell; its `user-dirs.dirs` names a download folder under it (the specs
@@ -35,15 +44,14 @@
 //   dead port with `NO_PROXY` for 127.0.0.1 (no real service is reached), `BROWSER` and each browser opener name a stub
 //   that logs (`openedUrls`), and a PATH whose `claude` and `gh` are the fakes; the session refuses to start when a
 //   real `claude`, `gh` or opener still resolves.
-import { spawn } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { downOnce as sshHostDown } from "../ci/ssh-host/run.mjs";
-import { ACCEPTANCE, claudeFixtures, definedEnv, excludedSpecs, githubFixtures, SCENARIOS, sessionEnv, tearsDownSshHost, trustedRepos } from "./scenarios.mjs";
-import { appEnv, argvOf, displayRefusal, buildSite, ghStub, killFakeWorkers, processesWithEnv, startFakeGithub, startFakeInstaller, startReviewerProxy, sweepPlan, waitUntil } from "./support.mjs";
+import { ACCEPTANCE, claudeFixtures, definedEnv, excludedSpecs, githubFixtures, SCENARIOS, sessionEnv, tearsDownSshHost, trustedRepos, withShortPoll } from "./scenarios.mjs";
+import { appEnv, argvOf, displayRefusal, buildSite, e2eWorkers, startSessionBus, startTauriDriver, ghStub, killFakeWorkers, processesWithEnv, startFakeGithub, startFakeInstaller, startReviewerProxy, sweepPlan, waitUntil } from "./support.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const APP = process.env.JARVIS_APP ?? resolve(REPO, "target/debug/jarvis-shell");
@@ -59,25 +67,14 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER ?? join(homedir(), ".cargo", "bin"
 /** `WebKitWebDriver` when it is not on PATH (a local run from an unpacked package). */
 const NATIVE_DRIVER = process.env.JARVIS_NATIVE_DRIVER;
 const IDENTIFIER = "dev.jarvis.hud";
-const DRIVER_PORT = 4444;
 
 let driver;
+let bus;
 let fake;
 let proxy;
 let installer;
 let root;
 let claudeConfig;
-
-function portOpen(port) {
-  return new Promise((done) => {
-    const socket = connect(port, "127.0.0.1");
-    socket.once("connect", () => {
-      socket.end();
-      done(true);
-    });
-    socket.once("error", () => done(false));
-  });
-}
 
 /** The scenario name of the spec file `spec`: its name without `.e2e.mjs`. */
 function scenarioName(spec) {
@@ -104,13 +101,14 @@ if (NO_DISPLAY !== null) {
 export const config = {
   runner: "local",
   hostname: "127.0.0.1",
-  port: DRIVER_PORT,
+  // Each session's own tauri-driver port, set in beforeSession before wdio connects.
+  port: 4444,
   specs: ["./specs/*.e2e.mjs"],
   // On demand only (`JARVIS_ACCEPTANCE`, `scenarios.mjs`): the suite and CI never start them;
   // each acceptance spec runs only under its own `JARVIS_ACCEPTANCE` word (`excludedSpecs`).
   exclude: excludedSpecs(ACCEPTANCE),
-  // One app at a time: one driver port, and single-instance would hand a second app to the first.
-  maxInstances: 1,
+  // A spec file per worker process; each worker's app has its own ports, folders and session bus.
+  maxInstances: e2eWorkers(process.env),
   capabilities: [{ "tauri:options": { application: APP } }],
   logLevel: "warn",
   bail: 0,
@@ -128,6 +126,9 @@ export const config = {
     // which runs this too; onComplete runs it first on a normal end.
     if (tearsDownSshHost(ACCEPTANCE)) {
       process.once("exit", sshHostDown);
+    }
+    if (spawnSync("dbus-daemon", ["--version"]).status !== 0) {
+      throw new Error("no dbus-daemon: each app gets a private D-Bus session bus (install the `dbus` package)");
     }
     if (!existsSync(APP)) {
       throw new Error(`no app at ${APP}: run \`cargo tauri build --debug --no-bundle\` in shell/`);
@@ -152,9 +153,13 @@ export const config = {
     }
   },
 
-  async beforeSession(_config, _capabilities, specs) {
+  async beforeSession(config, _capabilities, specs) {
     const chosen = scenarioOf(specs[0]);
     root = mkdtempSync(join(tmpdir(), "jarvis-e2e-"));
+    const runtime = join(root, "runtime");
+    mkdirSync(runtime, { mode: 0o700 });
+    // It kills its bus on the worker's exit itself, from the moment it starts it.
+    bus = await startSessionBus({ runtimeDir: runtime });
     // Started before the app's environment exists: it carries no XDG_DATA_HOME of the spec's.
     fake = await startFakeGithub(FAKE_GITHUB, githubFixtures(chosen));
     // It serves until killed: it must not outlive a worker that ends without afterSession.
@@ -231,20 +236,24 @@ export const config = {
       ...appEnv(process.env),
       XDG_DATA_HOME: join(root, "data"),
       XDG_CONFIG_HOME: join(root, "config"),
-      JARVIS_ENGINE_ARGS: scenario.engineArgs,
+      XDG_CACHE_HOME: join(root, "cache"),
+      XDG_RUNTIME_DIR: runtime,
+      DBUS_SESSION_BUS_ADDRESS: bus.address,
+      // The fake GitHub's poll waits a few seconds, not a minute (every spec but `prs`, `withShortPoll`); never behind the reviewer proxy, which fronts the real GitHub.
+      JARVIS_ENGINE_ARGS: withShortPoll(scenarioName(specs[0]), scenario.engineArgs, fake.url, { behindProxy: Boolean(chosen.proxyUpstream) }),
       FAKE_CLAUDE_FIXTURES: claudeFixtures(scenario, join(root, "claude-fixtures")),
       FAKE_CLAUDE_LOG: process.env.JARVIS_E2E_CLAUDE_LOG,
       CLAUDE_CONFIG_DIR: claudeConfig,
       // The scenario's env; for a fake session also the network fence, an opener stub and a PATH with no real tool.
       ...sessionEnv(scenarioName(specs[0]), scenario, ctx),
     });
-    const args = NATIVE_DRIVER ? ["--native-driver", NATIVE_DRIVER] : [];
-    driver = spawn(TAURI_DRIVER, args, { env, stdio: [null, process.stdout, process.stderr] });
-    driver.on("error", (error) => {
-      console.error("tauri-driver failed to start:", error);
-      process.exit(1);
-    });
-    await waitUntil(() => portOpen(DRIVER_PORT), { timeout: 10_000, message: "tauri-driver to listen" });
+    // Last, so its ports are bound the moment they are picked (`startTauriDriver`).
+    const started = await startTauriDriver(TAURI_DRIVER, { env, nativeDriver: NATIVE_DRIVER });
+    driver = started.child;
+    // It serves until killed, and wdio runs no afterSession for a session it could not create.
+    process.once("exit", () => driver?.kill());
+    // wdio connects to `config.port` after this hook (the worker's runner reads this same object).
+    config.port = started.port;
   },
 
   async afterSession() {
@@ -281,6 +290,7 @@ export const config = {
     fake?.child.kill();
     proxy?.child.kill();
     installer?.child.kill();
+    bus?.child.kill();
     if (kept.length > 0) {
       // The data folder is still in use by a kept `claude`: removed with the temp folder later.
       console.error(`keeping ${root}: ${kept.map(({ pid }) => pid).join(", ")} still use it`);

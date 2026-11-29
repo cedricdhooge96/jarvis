@@ -179,3 +179,222 @@ test("the_tool_script_pins_what_the_runner_image_pins", () => {
     assert.ok(image.includes(`ARG ${name}=${value}\n`), `the Dockerfile pins ${name}=${value}`);
   }
 });
+
+// CI speed, Task 1 (the user's choices of 2026-11-29). The job graph of app.yml: what runs on which push.
+const APP = WORKFLOWS.find((workflow) => workflow.name === "app.yml").text;
+const APP_JOBS = jobs(APP);
+
+/** The `if:` of a job as one expression, without the `${{ }}`. */
+function condition(job) {
+  const match = /^ {4}if: (.+)$/m.exec(APP_JOBS.get(job));
+  assert.ok(match, `${job} has an if`);
+  return match[1].replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+}
+
+/** Evaluates the small subset of expression syntax the `if:`s here use (`==`, `&&`, `||`, `!`, parentheses, two contexts). */
+function evaluate(expression, { event, ref }) {
+  const js = expression.replace(/!cancelled\(\)/g, "true").replace(/github\.event_name/g, JSON.stringify(event)).replace(/github\.ref/g, JSON.stringify(ref)).replace(/==/g, "===");
+  assert.ok(/^(?:[\s()!]|&&|\|\||===|true|"[^"]*"|'[^']*')+$/.test(js), `only the known tokens are left: ${js}`);
+  return new Function(`return (${js});`)();
+}
+
+test("windows_runs_on_a_push_to_main_and_on_dispatch_only", () => {
+  const expression = condition("windows");
+  const runs = (event, ref) => evaluate(expression, { event, ref });
+  assert.equal(runs("push", "refs/heads/main"), true);
+  assert.equal(runs("workflow_dispatch", "refs/heads/main"), true);
+  assert.equal(runs("workflow_dispatch", "refs/heads/feat/x"), true, "a dispatch from a branch builds the bundles, and the Windows gates run first");
+  assert.equal(runs("push", "refs/heads/feat/ci-speed"), false);
+  assert.equal(runs("push", "refs/heads/feat/main"), false);
+  assert.match(expression, /!cancelled\(\)/, "a red Linux job still leaves the Windows result");
+  assert.match(APP_JOBS.get("windows"), /^ {4}needs: \[ubuntu, e2e-app\]$/m, "after the Linux jobs, never beside them");
+});
+
+/** The `- "glob"` items under `key:` in a workflow (`paths-ignore` or `paths`), comments and blank lines skipped. */
+function globList(text, key) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => new RegExp(`^\\s+${key}:\\s*$`).test(line));
+  assert.ok(start >= 0, `a ${key}: list`);
+  const globs = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(#.*)?$/.test(line)) continue;
+    const item = /^\s+- "([^"]+)"\s*(#.*)?$/.exec(line);
+    if (!item) break;
+    globs.push(item[1]);
+  }
+  return globs;
+}
+
+/** GitHub's filter patterns: `*` is any run of characters but `/`, `**` any run of characters. */
+function matches(glob, path) {
+  const source = glob.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*\*/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, ".*");
+  return new RegExp(`^${source}$`).test(path);
+}
+
+const DOCS_DOCS = WORKFLOWS.find((workflow) => workflow.name === "docs.yml")?.text;
+const IGNORED = globList(APP, "paths-ignore");
+
+/** Every file under `dir` (relative paths), without the folders no source lives in. */
+function walk(dir) {
+  const found = [];
+  for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+    if (["node_modules", "target", ".git", "dist"].includes(entry.name)) continue;
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) found.push(...walk(path));
+    else found.push(path);
+  }
+  return found;
+}
+
+test("a_docs_only_push_skips_app_yml_and_docs_yml_runs_the_root_tests_for_it", () => {
+  assert.ok(DOCS_DOCS, "docs.yml carries the root test for the push app.yml skips");
+  assert.deepEqual(childKeys(DOCS_DOCS, "on"), ["push"]);
+  assert.deepEqual(globList(DOCS_DOCS, "paths"), IGNORED, "docs.yml runs for exactly the paths app.yml ignores: Review Focus 1");
+  assert.ok(IGNORED.includes("docs/**"));
+  const branches = (text) => /^ {4}branches: (.+)$/m.exec(text)?.[1];
+  assert.ok(branches(APP) && branches(APP) === branches(DOCS_DOCS), "the same branches, so no docs-only push on a branch escapes both");
+  const job = [...jobs(DOCS_DOCS).values()];
+  assert.equal(job.length, 1, "one small job");
+  assert.match(job[0], /run: npm test$/m, "the root test, as the ubuntu job runs it");
+  assert.ok(!/cargo|npm --prefix|npm ci/.test(job[0]), "it needs no build: the root tests read the repository, not a build");
+});
+
+// The hole the first version had (`**/*.md`): the engine compiles `engine/prompts/*.md` into the
+// binary, so a push of only a prompt changed what the app does and ran no engine test. What the
+// ignore list covers must be documentation and nothing a build or a test reads.
+test("the_ignore_list_covers_no_file_a_build_or_a_test_reads", () => {
+  const covered = (path) => IGNORED.find((glob) => matches(glob, path));
+  for (const glob of IGNORED) assert.ok(!/^\*\*\//.test(glob), `${glob}: a pattern that reaches every folder reaches the code's Markdown`);
+  // 1. Every file a Rust source embeds.
+  const embedded = [];
+  for (const dir of ["engine", "shell", "testkit"]) {
+    for (const file of walk(dir).filter((path) => path.endsWith(".rs"))) {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      for (const [, target] of text.matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"/g)) {
+        embedded.push(join(dirname(file), target).split("\\").join("/"));
+      }
+    }
+  }
+  assert.ok(embedded.some((path) => path.startsWith("engine/prompts/")), `the scan finds the engine's prompts (${embedded.length} embedded files)`);
+  for (const path of embedded) assert.ok(!covered(path), `${path} is compiled in, but the ignore list covers it (${covered(path)})`);
+  // 2. Markdown that tests and builds take as input.
+  for (const dir of ["engine", "shell", "testkit", "fixtures", "e2e-app", "ui", "ci", "scripts", "site"]) {
+    for (const path of walk(dir).filter((file) => file.endsWith(".md"))) {
+      if (path === "ci/runners/README.md" || path === "ui/src/components/ui/README.md") continue; // the two plain documents
+      assert.ok(!covered(path), `${path} is not documentation: the ignore list covers it (${covered(path)})`);
+    }
+  }
+  // 3. The matcher is not vacuous: it covers the documents and not the prompts.
+  for (const path of ["docs/hud-contract.md", "CLAUDE.md", "README.md", "THIRD_PARTY.md", ".claude/rules/jarvis-app.md"]) assert.ok(covered(path), `${path} is documentation`);
+  for (const path of ["engine/prompts/worker.md", "engine/tests/rater_cases/judge.md", "fixtures/rater-cases/a/README.md", "ui/src/new/NOTES.md"]) assert.ok(!covered(path), `${path} runs the full set`);
+});
+
+test("the_rust_tests_run_by_nextest_and_doctests_run_beside_them", () => {
+  const pin = /^ {6}- uses: taiki-e\/install-action@([0-9a-f]{40}) # v\d+\.\d+\.\d+\n {8}with:\n {10}tool: nextest@(\d+\.\d+\.\d+)\n {10}fallback: none$/m;
+  const required = /^nextest-version = "(\d+\.\d+\.\d+)"$/m.exec(readFileSync(join(ROOT, ".config", "nextest.toml"), "utf8"))?.[1];
+  assert.ok(required, ".config/nextest.toml names the nextest version it needs");
+  for (const job of ["ubuntu", "windows"]) {
+    const block = APP_JOBS.get(job);
+    if (job === "ubuntu") {
+      const installed = pin.exec(block);
+      assert.ok(installed, `${job} installs nextest through install-action, by full SHA, one version, no fallback to a compile`);
+      assert.equal(installed[2], required, `${job}: the pinned nextest is the version .config/nextest.toml requires (older ones are refused)`);
+      assert.ok(block.indexOf("install-action") < block.indexOf("nextest run"), `${job}: nextest is installed before it runs`);
+    }
+    assert.match(block, /^ {10}cargo nextest run --workspace --all-features --locked --no-fail-fast$/m, `${job} runs the tests with nextest`);
+    assert.match(block, /^ {10}cargo test --doc --workspace --all-features --locked$/m, `${job}: nextest runs no doctests`);
+    assert.ok(!/cargo test --workspace/.test(block), `${job} no longer runs every test binary with cargo test`);
+  }
+});
+
+// install-action runs its steps in `pwsh` (PowerShell 7) on Windows. The private Windows runner has
+// Windows PowerShell 5.1 only (run 46255550315: `pwsh: command not found`), the hosted one has both.
+// So the Windows job installs nextest itself, from nextest's own release, in 5.1-compatible code.
+test("windows_installs_nextest_from_its_release_in_windows_powershell", () => {
+  const required = /^nextest-version = "(\d+\.\d+\.\d+)"$/m.exec(readFileSync(join(ROOT, ".config", "nextest.toml"), "utf8"))?.[1];
+  const block = APP_JOBS.get("windows");
+  assert.ok(!/install-action|\bpwsh\b|shell: pwsh/.test(block), "the Windows job needs no PowerShell 7");
+  const step = steps("windows").find((text) => /^ {6}- name: Install nextest$/m.test(text));
+  assert.ok(step, "a step `Install nextest` in the windows job");
+  assert.match(step, /^ {8}shell: powershell$/m, "Windows PowerShell 5.1, the one every Windows has");
+  assert.equal(/^ {10}NEXTEST_VERSION: (\d+\.\d+\.\d+)$/m.exec(step)?.[1], required, "the version .config/nextest.toml requires (older ones are refused)");
+  assert.match(step, /^ {10}NEXTEST_ZIP_SHA256: [0-9a-f]{64}$/m, "the release zip's SHA-256, pinned");
+  assert.match(step, /github\.com\/nextest-rs\/nextest\/releases\/download\/cargo-nextest-\$env:NEXTEST_VERSION\/cargo-nextest-\$env:NEXTEST_VERSION-x86_64-pc-windows-msvc\.zip/, "nextest's own x86_64 release zip");
+  for (const command of ["Invoke-WebRequest", "Get-FileHash", "Expand-Archive"]) assert.ok(step.includes(command), `${command} (in 5.1)`);
+  assert.match(step, /-ne \$env:NEXTEST_ZIP_SHA256|-eq \$env:NEXTEST_ZIP_SHA256/, "the download is compared with the pinned hash");
+  assert.ok(step.indexOf("Get-FileHash") < step.indexOf("Expand-Archive"), "the hash is checked before the archive is opened");
+  assert.match(step, /--version/, "skipped when this version is already there (the runner keeps its files)");
+  assert.match(step, /GITHUB_PATH/, "the folder goes on the PATH of the later steps");
+  assert.ok(block.indexOf("name: Install nextest") < block.indexOf("nextest run"), "nextest is installed before it runs");
+});
+
+test("the_musl_engine_is_only_checked_on_a_push_and_helpers_builds_it", () => {
+  const ubuntu = APP_JOBS.get("ubuntu");
+  assert.match(ubuntu, /^ {8}run: cargo check -p jarvis-engine --release --locked --target x86_64-unknown-linux-musl$/m);
+  assert.ok(!/cargo build[^\n]*musl/.test(APP), "app.yml builds no musl engine: nothing reads its output");
+  const helpers = WORKFLOWS.find((workflow) => workflow.name === "helpers.yml").text;
+  assert.match(helpers, /cargo build -p jarvis-engine --bin jarvis-engine --release --locked --target x86_64-unknown-linux-musl/, "the helper build that ships is helpers.yml's");
+});
+
+test("every_action_is_pinned_by_full_commit_sha", () => {
+  for (const { name, text } of WORKFLOWS) {
+    for (const [k, line] of text.split("\n").entries()) {
+      const match = /^\s*(?:- )?uses: (\S+)/.exec(line);
+      if (!match || match[1].startsWith("./")) continue;
+      assert.match(match[1], /^[\w.-]+\/[\w.-]+(?:\/[\w./-]+)?@[0-9a-f]{40}$/, `${name}:${k + 1}: ${match[1]}`);
+    }
+  }
+});
+
+// CI speed, Task 4 (the user's choices of 2026-11-29): the public runners' Rust cache and four
+// Playwright workers. The private runners' target/ is warm on disk, so they never touch the cache.
+const RUST_CACHE = /^ {6}- uses: Swatinem\/rust-cache@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}if: vars\.RUNS_ON_LINUX == ''\n {8}with:\n {10}cache-bin: "false"\n {10}save-if: \$\{\{ github\.ref == 'refs\/heads\/main' \}\}$/m;
+
+/** A job's steps, each as its own block (a step starts with `- ` at six spaces). */
+function steps(job) {
+  return APP_JOBS.get(job).split(/\n(?= {6}- )/);
+}
+
+test("the_linux_jobs_cache_rust_only_on_a_hosted_runner", () => {
+  for (const job of ["ubuntu", "e2e-app"]) {
+    const block = APP_JOBS.get(job);
+    assert.match(block, RUST_CACHE, `${job}: rust-cache by full SHA, read and written only where RUNS_ON_LINUX is unset, bin cache off, saved from main only`);
+    const all = steps(job);
+    const cache = all.findIndex((step) => /Swatinem\/rust-cache/.test(step));
+    const toolchain = all.findIndex((step) => /rustup toolchain install/.test(step));
+    const build = all.findIndex((step) => /cargo (?:clippy|nextest|install)|tauri build/.test(step));
+    assert.ok(toolchain >= 0 && toolchain < cache, `${job}: the cache key reads the installed toolchain, so the toolchain comes first`);
+    assert.ok(cache < build, `${job}: the cache is restored before the first cargo build`);
+    assert.equal(all.filter((step) => /Swatinem\/rust-cache/.test(step)).length, 1, `${job}: one cache step`);
+  }
+});
+
+test("the_private_runners_keep_their_warm_target_and_never_read_the_cache", () => {
+  for (const job of ["ubuntu", "e2e-app"]) {
+    const keep = steps(job).find((step) => /name: Keep target\/ on the runner/.test(step));
+    assert.ok(keep, `${job}: the step that links target/ to the runner's own folder`);
+    assert.match(keep, /^ {8}if: vars\.RUNS_ON_LINUX != ''$/m, `${job}: only where a runner is named; on a hosted runner target/ stays a folder, which rust-cache can save (a link would store no build)`);
+  }
+});
+
+test("playwright_runs_four_workers_on_a_hosted_runner_and_two_on_the_others", () => {
+  const env = /^ {6}JARVIS_PW_WORKERS: \$\{\{ vars\.RUNS_ON_LINUX == '' && '4' \|\| '2' \}\}$/m;
+  assert.match(APP_JOBS.get("ubuntu"), env, "the ubuntu job's env, where `npm --prefix ui run e2e` runs");
+  const config = readFileSync(join(ROOT, "ui", "playwright.config.ts"), "utf8");
+  // Run the config's own expression (types stripped) against environments, not its text.
+  const body = /function workerCount\([^)]*\)[^{]*\{\s*return ([^;]+);/.exec(config)?.[1];
+  const line = /^\s+workers: (.+),$/m.exec(config)?.[1];
+  assert.ok(body && line, "workerCount and the workers line are found");
+  const workerCount = new Function("text", `return ${body};`);
+  const workers = new Function("workerCount", "env", `return ${line.replace(/process\.env/g, "env")};`);
+  const of = (env) => workers(workerCount, env);
+  assert.equal(of({ JARVIS_PW_WORKERS: "4", CI: "true" }), 4);
+  assert.equal(of({ JARVIS_PW_WORKERS: "2", CI: "true" }), 2);
+  for (const bad of ["", "0", "-1", "2.5", "4x", " 4", "NaN", "1e3"]) {
+    assert.equal(of({ JARVIS_PW_WORKERS: bad, CI: "true" }), 2, `${JSON.stringify(bad)} is no worker count: two in CI`);
+    assert.equal(of({ JARVIS_PW_WORKERS: bad }), undefined, `${JSON.stringify(bad)} is no worker count: the default locally`);
+  }
+  assert.equal(of({ CI: "true" }), 2, "unset: two in CI");
+  assert.equal(of({}), undefined, "unset: the default on a developer's machine");
+  assert.match(readFileSync(join(ROOT, "ui", "playwright.gateway.config.ts"), "utf8"), /workers: 1,/, "the gateway run stays one worker: a pairing is shared state");
+});

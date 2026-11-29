@@ -73,7 +73,7 @@ const GREEN = {
   contexts: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" }] },
 };
 
-/** How long a change on GitHub may wait for the next probe (`MIN_POLL`, a minute), and its read. */
+/** How long a change on GitHub may wait for the next probe (`MIN_POLL`, a minute; the e2e app polls every 3 s), and its read. */
 const PROBE_WAIT = 150_000;
 
 /** acme/demo's clone (`buildSite`). */

@@ -18,6 +18,33 @@ const WORKING = fileURLToPath(new URL("../fixtures/working.json", import.meta.ur
  */
 const seededRun = (ctx) => ({ engineArgs: `--seed ${WORKING} --github-url ${ctx.githubUrl}` });
 
+/**
+ * The engine's GitHub poll floor in the e2e app, in seconds (`--github-poll-floor`): a spec that waits for "the next probe"
+ * waits this, not the minute of `MIN_POLL`. The engine bounds the flag to `--dev` and a loopback `--github-url` (Ruling
+ * B-T10b, amended 2026-11-29), but a loopback proxy to the real GitHub (the merge try's reviewer proxy) would pass that
+ * check too: this harness is what pairs the flag with the fake GitHub only ({@link withShortPoll} matches the fake's
+ * exact URL and refuses a scenario with a `proxyUpstream`).
+ */
+export const SHORT_POLL_SECONDS = 3;
+
+/** The one spec that keeps the real floor: it is the e2e app's proof that a probe is a minute apart (Review Focus 2). */
+const REAL_POLL_SPEC = "prs";
+
+/**
+ * `engineArgs` of the scenario `name` with the short poll floor added, when the engine is on the fake GitHub at
+ * `fakeUrl` (a whole `--github-url <fakeUrl>` word pair: another server or no URL take none), the spec is not
+ * {@link REAL_POLL_SPEC} and the scenario is not `behindProxy` (the reviewer proxy, loopback but fronting the real
+ * GitHub in the merge try: the engine's own loopback check would let the flag through, so only this refusal stops it).
+ */
+export function withShortPoll(name, engineArgs, fakeUrl, { behindProxy = false } = {}) {
+  if (typeof engineArgs !== "string" || name === REAL_POLL_SPEC || behindProxy) {
+    return engineArgs;
+  }
+  const words = engineArgs.split(/\s+/);
+  const onTheFake = words.some((word, at) => word === "--github-url" && words[at + 1] === fakeUrl);
+  return onTheFake ? `${engineArgs} --github-poll-floor ${SHORT_POLL_SECONDS}` : engineArgs;
+}
+
 /** The real tools no fake session may reach: the agent tool, the GitHub CLI and every browser opener. */
 const GUARDED_TOOLS = ["claude", "gh", ...OPENER_NAMES];
 

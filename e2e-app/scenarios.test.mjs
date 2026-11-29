@@ -77,6 +77,7 @@ import {
   sshTrySite,
   tearsDownSshHost,
   trustedRepos,
+  withShortPoll,
   workersConfig,
   workersRefusal,
   AGENTS_FLOWS,
@@ -1469,4 +1470,57 @@ test("the plan, review and permission spec's flows: a plan always and the Claude
     });
     assert.equal(steps.implement.instructions, "Keep it small.", flow);
   }
+});
+
+test("the e2e app polls the fake GitHub every few seconds (--github-poll-floor), except the prs spec, which keeps the real minute", () => {
+  const fake = "http://127.0.0.1:4321";
+  const args = `--seed /x/working.json --github-url ${fake}`;
+  assert.equal(withShortPoll("flows", args, fake), `${args} --github-poll-floor 3`);
+  assert.equal(withShortPoll("flows", `--write-guard --github-url ${fake}`, fake), `--write-guard --github-url ${fake} --github-poll-floor 3`);
+  assert.equal(withShortPoll("prs", args, fake), args, "prs keeps the real floor (Review Focus 2)");
+});
+
+test("the short poll floor reaches only an engine on the fake GitHub: no URL, the reviewer proxy or no args at all take none", () => {
+  const fake = "http://127.0.0.1:4321";
+  assert.equal(withShortPoll("seeded", "--protocol 1", fake), "--protocol 1");
+  assert.equal(withShortPoll("seeded", "", fake), "");
+  assert.equal(withShortPoll("seeded", undefined, fake), undefined);
+  const viaProxy = "--write-guard --github-url http://127.0.0.1:9999";
+  assert.equal(withShortPoll("acceptance-merge", viaProxy, fake), viaProxy, "the proxy fronts the real GitHub");
+  assert.equal(withShortPoll("seeded", `--github-url ${fake}0`, fake), `--github-url ${fake}0`, "another port is another server");
+});
+
+test("every scenario that names the fake GitHub gets the short floor except prs", () => {
+  const ctx = { githubUrl: "http://127.0.0.1:4321", proxyUrl: "http://127.0.0.1:9999", claudeConfig: "/c", dir: "/d", claudePath: "/claude", ghPath: "/gh", cloneRoots: [], repoRoots: {} };
+  const floored = [];
+  for (const [name, chosen] of Object.entries(SCENARIOS)) {
+    let made;
+    try {
+      made = typeof chosen === "function" ? chosen(ctx) : chosen;
+    } catch {
+      continue; // a scenario that needs a real session's files is covered by its own test
+    }
+    const args = made?.engineArgs;
+    if (typeof args === "string" && args.includes(`--github-url ${ctx.githubUrl}`)) {
+      const got = withShortPoll(name, args, ctx.githubUrl);
+      assert.equal(got.includes("--github-poll-floor 3"), name !== "prs", name);
+      floored.push(name);
+    }
+  }
+  assert.ok(floored.includes("flows") && floored.includes("agents") && floored.includes("prs-guard") && floored.includes("repo-settings"), floored.join(","));
+});
+
+test("a scenario behind the reviewer proxy never gets the short floor, whatever URL its args name", () => {
+  const ctx = { githubUrl: "http://127.0.0.1:4321", proxyUrl: "http://127.0.0.1:9999", claudeConfig: "/c", dir: "/d", claudePath: "/claude", ghPath: "/gh", cloneRoots: [], repoRoots: {} };
+  const proxied = Object.entries(SCENARIOS).filter(([, chosen]) => typeof chosen === "function" && chosen.proxyUpstream);
+  assert.ok(proxied.some(([name]) => name === "acceptance-merge"), "the merge try is the scenario behind the proxy");
+  // The args are written here, not built by the scenario: the merge try's scenario reads the untracked
+  // acceptance.local.json, which only the user's machine has (CI has none).
+  for (const [name] of proxied) {
+    for (const fakeUrl of [ctx.githubUrl, ctx.proxyUrl]) {
+      const args = `--dev --github-url ${fakeUrl}`;
+      assert.doesNotMatch(withShortPoll(name, args, fakeUrl, { behindProxy: true }), /--github-poll-floor/, `${name} at ${fakeUrl}`);
+    }
+  }
+  assert.doesNotMatch(withShortPoll("flows", `--github-url ${ctx.githubUrl}`, ctx.githubUrl, { behindProxy: true }), /--github-poll-floor/);
 });

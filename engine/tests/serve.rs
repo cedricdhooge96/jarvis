@@ -339,6 +339,36 @@ fn a_usage_error_exits_2() {
             Some("--github-url needs --dev"),
         ),
         (&["--write-guard"][..], Some("--write-guard needs --dev")),
+        (
+            &["--github-poll-floor", "3"][..],
+            Some("--github-poll-floor needs --dev"),
+        ),
+        (
+            &["--dev", "--github-poll-floor", "3"][..],
+            Some("needs a loopback --github-url"),
+        ),
+        (
+            &[
+                "--dev",
+                "--github-poll-floor",
+                "3",
+                "--github-url",
+                "https://api.github.com",
+            ][..],
+            Some("needs a loopback --github-url"),
+        ),
+        (
+            &["--dev", "--github-poll-floor", "0"][..],
+            Some("from 1 to 59"),
+        ),
+        (
+            &["--dev", "--github-poll-floor", "60"][..],
+            Some("from 1 to 59"),
+        ),
+        (
+            &["--dev", "--github-poll-floor", "soon"][..],
+            Some("from 1 to 59"),
+        ),
         (&["--dev", "--github-url", "not a url"][..], None),
     ] {
         let dir = TempDir::new().unwrap();
@@ -380,6 +410,27 @@ fn dev_takes_a_github_url_and_the_write_guard() {
     engine.close_stdin();
     assert_eq!(engine.wait().code(), Some(0));
     assert_eq!(fake.requests().len(), 0, "no call to GitHub at start");
+}
+
+/// A debug engine on a loopback fake takes the shorter poll floor, and starts as before.
+#[test]
+fn dev_takes_a_github_poll_floor_for_a_loopback_fake() {
+    let dir = TempDir::new().unwrap();
+    let fake = testkit::github::FakeGithub::start().unwrap();
+    let mut engine = Engine::serve(
+        dir.path(),
+        &[
+            "--dev",
+            "--github-url",
+            fake.url(),
+            "--github-poll-floor",
+            "3",
+        ],
+    );
+    let (_, reply) = engine.hello();
+    assert_eq!(reply["ok"], true, "{reply}");
+    engine.close_stdin();
+    assert_eq!(engine.wait().code(), Some(0));
 }
 
 #[test]

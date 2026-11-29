@@ -108,7 +108,7 @@ const GREEN = {
   contexts: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" }] },
 };
 
-/** A fake change past the Yes is seen at the next probe (`MIN_POLL`, a minute), and its read lands right after. */
+/** A fake change past the Yes is seen at the next probe (`MIN_POLL`, a minute; the e2e app polls every 3 s), and its read lands right after. */
 const PROBE_WAIT = 100_000;
 
 /** What the section's `acme/demo` page that shows (Setup or Models) holds: per setting, its checked option's words and its source. */

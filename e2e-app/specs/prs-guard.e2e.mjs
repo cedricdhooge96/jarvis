@@ -35,7 +35,7 @@ const HELD_BY_LINE = {
   "would merge ": ["MergePullRequest"],
 };
 
-/** A fake change past the Yes is seen at the next probe (`MIN_POLL`, a minute), and its read lands right after. */
+/** A fake change past the Yes is seen at the next probe (`MIN_POLL`, a minute; the e2e app polls every 3 s), and its read lands right after. */
 const PROBE_WAIT = 100_000;
 
 /** The "would …" lines of every Item, as `<Item>: <line>`. */

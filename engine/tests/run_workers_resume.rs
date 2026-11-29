@@ -359,9 +359,11 @@ fn loose_card<'a>(frame: &'a Value, item: &str) -> Option<(&'a String, &'a Value
 }
 
 /// Waits for the loose start card of `item`, checks its one row, and answers it Start with the
-/// answer doc `id`; returns the snapshot that asked it.
+/// answer doc `id`; returns the snapshot that asked it. It reads the current snapshot: the card
+/// can already be in a frame the caller read, and an engine with nothing else to change
+/// publishes no next one before its minute's poll (hosted CI, run 46241010973).
 fn start_loose(engine: &mut Engine, item: &str, id: &str) -> Value {
-    let asked = engine.until(|frame| loose_card(frame, item).is_some());
+    let asked = engine.current_once(|frame| loose_card(frame, item).is_some());
     let (card, question) = loose_card(&asked, item).unwrap();
     assert_eq!(question["batch"], Value::Null);
     assert_eq!(question["item"], item);
@@ -580,7 +582,7 @@ fn a_close_mid_start_then_the_loose_yes(restart: bool) {
     if restart {
         drop(engine);
         engine = Engine::serve(&site, &fake);
-        let restarted = engine.until(|frame| loose_card(frame, "acme-demo-17").is_some());
+        let restarted = engine.current_once(|frame| loose_card(frame, "acme-demo-17").is_some());
         assert_eq!(
             item(&restarted, "acme-demo-17")["worker"],
             Value::Null,
@@ -1221,7 +1223,8 @@ fn an_approval_read_on_a_host_lost_past_row_wait_relays_once_it_is_back() {
         .unwrap()
         .clone();
     assert_eq!(doc["note"], "allowed, gh-17 resumed", "{doc}");
-    engine.until(at_publish);
+    // The step can land in `relayed` itself: the current snapshot is read, not a next one.
+    engine.current_once(at_publish);
     assert_eq!(resumes(&site).len(), 1);
 }
 

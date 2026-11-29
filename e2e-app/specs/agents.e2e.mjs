@@ -217,7 +217,7 @@ describe("the Agents in the app: the research session and design Agents and the 
   });
 
   it("acme-api-8 stays done after the next probe of the board, which its own comment changed (Review Focus 2)", async function () {
-    // The poll probes at most once a minute (`MIN_POLL`), and the probe after the next one shows
+    // The poll probes at most once a minute (`MIN_POLL`; 3 s in the e2e app), and the probe after the next one shows
     // the first one's reaction landed (the poll does one thing at a time): up to two intervals.
     this.timeout(200_000);
     const probes = async () => (await fakeRecorded()).operations.filter((operation) => operation === "ProbeProject").length;

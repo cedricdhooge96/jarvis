@@ -4,10 +4,12 @@ name: app
 # `RUNS_ON_WINDOWS`, each a JSON label list), and GitHub's own runner when it is unset (plan P5,
 # D20): one workflow set for both repositories. The private repository sets its own runners'
 # labels (their notes are not in this repository): a Docker image, a Windows PC and an Apple
-# silicon Mac. The public repository sets none. `ubuntu` and `e2e-app` run on every push; `helpers-release`
-# and `helpers` (helpers.yml) on a push to main only; `macos`, `bundle-macos`, `bundle-windows` and
-# `release` are on demand; `windows` runs on every push during phase 4 (see there). The app's
-# releases (`v<version>` tags, the updater's `latest.json`) are release.yml's, not this file's.
+# silicon Mac. The public repository sets none. `ubuntu` and `e2e-app` run on every push that
+# changes more than documentation (`paths-ignore` below; docs.yml runs the root tests for the
+# push this file skips); `windows`, `helpers-release` and `helpers` (helpers.yml) run on a push to
+# main only (`windows` on dispatch too); `macos`, `bundle-macos`, `bundle-windows` and `release`
+# are on demand. The app's releases (`v<version>` tags, the updater's `latest.json`) are
+# release.yml's, not this file's.
 # No `cache: npm` on setup-node (removed 2026-11-04, the user): every runner is persistent, so
 # its own ~/.npm is already a warm cache. On the Mac the runner runs as the user, and the post
 # step tarred the user's whole ~/.npm (13 GB, 19 min per run), above the repository's 10 GB
@@ -16,6 +18,20 @@ on:
   push:
     # Every feature branch (`feat/<name>`, one per phase or plan from the latest main) and main.
     branches: [main, "feat/*"]
+    # A push that changes only documentation starts no run here: the whole run (about 50 minutes)
+    # would test nothing it changed. docs.yml runs the root `npm test` for exactly these paths,
+    # because that test reads the documentation (its links and names). A push that also changes
+    # any other file runs everything. It is GitHub's own filter, not a script.
+    # An explicit list, never `**/*.md`: the engine compiles `engine/prompts/*.md` into the
+    # binary, and tests read Markdown under `engine/tests/` and `fixtures/`, so a push of only
+    # those must run everything. A new Markdown file in a code folder runs everything too (the
+    # safe direction). ci/workflows.test.mjs fails when the list covers a file a build embeds.
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+      - ".claude/**"
+      - "ci/runners/README.md"
+      - "ui/src/components/ui/README.md"
   workflow_dispatch:
     inputs:
       # Ruling 47: an acceptance bundle is a debug build (devtools, `--dev` engine frames).
@@ -53,10 +69,10 @@ defaults:
 jobs:
   ubuntu:
     runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
-    # 60, not 40 (P5): the steps before the musl build took 38 minutes (Rust gates 17, UI e2e 12),
-    # and the musl release build of the engine a few more, so 40 cut it off. 60 leaves about 15
-    # minutes for growth. Rejected: the musl build in a job of its own, which needs a second runner
-    # and its own cold release target/ for one build.
+    # 60, not 40 (P5): the steps took 38 minutes cold (Rust gates 17, UI e2e 12), and the musl
+    # release build of the engine a few more, so 40 cut it off. 60 leaves room for growth. The
+    # musl step is a `cargo check` since CI speed (2026-11-29), no longer a build: nothing read
+    # its output, and helpers.yml builds the helper that ships.
     timeout-minutes: 60
     # Ruling C2: with debug info, target/ filled the runner's disk and the rust-cache post step
     # failed ("No space left on device"). Builds without it; the step after the last build shows
@@ -64,6 +80,9 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
+      # `ui/playwright.config.ts` reads it: 4 workers on a hosted runner; the shared
+      # private runner keeps 2 (its runner notes, "CPU").
+      JARVIS_PW_WORKERS: ${{ vars.RUNS_ON_LINUX == '' && '4' || '2' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,7 +112,10 @@ jobs:
       # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
       # restore took about 50 s every run and its save about 3 min on each dependency change. A
       # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      # Only where RUNS_ON_LINUX names a runner: a hosted runner is new each run, and there
+      # target/ must stay a folder, which the rust-cache step below saves (a link would save nothing).
       - name: Keep target/ on the runner
+        if: vars.RUNS_ON_LINUX != ''
         run: |
           dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
           echo "target/ -> $dir"
@@ -104,6 +126,18 @@ jobs:
           fi
           rm -rf target && ln -s "$dir" target
 
+      # The hosted runners (public repository) start empty each run, so the build cache comes from
+      # Actions' cache. Never read or written where RUNS_ON_LINUX names a runner: those keep a warm
+      # target/ on disk (the step above), and the cache's restore and save cost more than they gave
+      # (2026-11-04). Saved from main only: a branch restores main's cache and saves none, so the
+      # branches do not evict it from the repository's 10 GB allowance. cache-bin is off: its post
+      # step deletes from ${CARGO_HOME}/bin what it did not install, rustup included.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: vars.RUNS_ON_LINUX == ''
+        with:
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       # tauri-build fails unless shell/binaries/jarvis-engine-<triple> exists.
       - name: Build the UI and stage the engine
         run: |
@@ -111,11 +145,22 @@ jobs:
           npm --prefix ui run build
           node shell/scripts/stage-engine.mjs
 
+      # The runner images have no nextest (.config/nextest.toml names the version it needs: older
+      # ones are refused, GHSA-vc25-qg58-w57c). install-action checks the download against the
+      # checksums in its own manifest and, with no fallback, never compiles it instead.
+      - uses: taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21 # v2.90.4
+        with:
+          tool: nextest@0.9.150
+          fallback: none
+
+      # nextest runs every test of the workspace as one process each, beside each other; it runs no
+      # doctests, so `cargo test --doc` runs them.
       - name: Rust gates
         run: |
           cargo fmt --check
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-          cargo test --workspace --all-features --no-fail-fast
+          cargo nextest run --workspace --all-features --locked --no-fail-fast
+          cargo test --doc --workspace --all-features --locked
 
       - name: Repository tests
         run: npm test
@@ -150,8 +195,12 @@ jobs:
           git add --intent-to-add ui/src/protocol/generated
           git diff --exit-code ui/src/protocol/generated
 
-      - name: Build the musl engine
-        run: cargo build -p jarvis-engine --release --locked --target x86_64-unknown-linux-musl
+      # The musl target compiles in the release profile (its C build scripts run: `ring`). It is a
+      # check, not a build: the helper that ships is helpers.yml's own build on a push to main, and
+      # the bundles take it from the `helpers-v<version>` release. A link error of the musl target
+      # shows there, on main, and not on the branch.
+      - name: Check the musl engine
+        run: cargo check -p jarvis-engine --release --locked --target x86_64-unknown-linux-musl
 
       - name: Disk use of target
         run: |
@@ -175,14 +224,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # Tauri's prerequisites (as in `ubuntu`), xvfb, and WebKitGTK's WebDriver. Its package is
+      # Tauri's prerequisites (as in `ubuntu`), xvfb, D-Bus (each app of the two specs at a time gets
+      # its own session bus, `startSessionBus`) and WebKitGTK's WebDriver. Its package is
       # `webkitgtk-webdriver` on Ubuntu 26.04 and `webkit2gtk-driver` on 24.04, the runner image's
       # release. The image has all of these, so on it this step only checks.
       - name: Install apt prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential pkg-config xvfb \
+            build-essential pkg-config xvfb dbus \
             libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
           sudo apt-get install --yes --no-install-recommends webkitgtk-webdriver \
             || sudo apt-get install --yes --no-install-recommends webkit2gtk-driver
@@ -200,7 +250,10 @@ jobs:
       # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
       # restore took about 50 s every run and its save about 3 min on each dependency change. A
       # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      # Only where RUNS_ON_LINUX names a runner: a hosted runner is new each run, and there
+      # target/ must stay a folder, which the rust-cache step below saves (a link would save nothing).
       - name: Keep target/ on the runner
+        if: vars.RUNS_ON_LINUX != ''
         run: |
           dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
           echo "target/ -> $dir"
@@ -210,6 +263,18 @@ jobs:
             rm -rf "$dir" && mkdir -p "$dir"
           fi
           rm -rf target && ln -s "$dir" target
+
+      # The hosted runners (public repository) start empty each run, so the build cache comes from
+      # Actions' cache. Never read or written where RUNS_ON_LINUX names a runner: those keep a warm
+      # target/ on disk (the step above), and the cache's restore and save cost more than they gave
+      # (2026-11-04). Saved from main only: a branch restores main's cache and saves none, so the
+      # branches do not evict it from the repository's 10 GB allowance. cache-bin is off: its post
+      # step deletes from ${CARGO_HOME}/bin what it did not install, rustup included.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: vars.RUNS_ON_LINUX == ''
+        with:
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # tauri-driver has no prebuilt package. The Tauri CLI comes prebuilt from ui's
       # `@tauri-apps/cli` devDependency, so it is not compiled here.
@@ -261,16 +326,18 @@ jobs:
             --title "Bundles ${{ github.sha }} (${{ inputs.debug && 'debug' || 'release' }})" \
             --notes "On-demand installers from run ${{ github.run_id }}. Pruned automatically."
 
-  # Back in phase 4 (2026-11-15): the user turned Smart App Control off on the Windows runner's PC
-  # (it blocked every unsigned build output, os error 4551). Runs on every push while phase 4
-  # makes it green; its trigger is decided after (plan 2026-11-15, Task 7).
+  # The user turned Smart App Control off on the Windows runner's PC (2026-11-15; it blocked every
+  # unsigned build output, os error 4551). It ran on every push until 2026-11-29. Now (the user,
+  # CI speed plan, replacing the decision of 2026-11-16 "kept on every push") it runs on a push to
+  # main and on dispatch only. The cost: a break that only Windows shows is found at the merge to
+  # main, not on the branch. Do not put it back on every push without asking.
   # After the Linux jobs, never beside them: the Windows runner shares one 12-CPU PC with the two
   # Docker runners (5 CPUs each). Run beside them, the engine's first frame in the gateway tests
   # missed its 5 s (runs 43777530107, 43780058298, 43790928759); run alone it passed (43767618329
   # attempts 2-3). `!cancelled()`: a red Linux job still leaves the Windows result.
   windows:
     needs: [ubuntu, e2e-app]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
     timeout-minutes: 90
     steps:
@@ -314,10 +381,43 @@ jobs:
           npm --prefix ui run build
           node shell/scripts/stage-engine.mjs
 
+      # nextest, as in `ubuntu` (.config/nextest.toml: older versions are refused), but without
+      # install-action: its Windows steps need PowerShell 7, and the private runner has Windows
+      # PowerShell 5.1 only (run 46255550315). So this step takes nextest's own release zip and
+      # checks its SHA-256 (GitHub shows the same hash as the asset's digest). The folder is kept
+      # in the runner's tool cache, so a runner that keeps its files downloads once. Bump the
+      # version and the hash together; a test pins the version to .config/nextest.toml.
+      - name: Install nextest
+        shell: powershell
+        env:
+          NEXTEST_VERSION: 0.9.150
+          NEXTEST_ZIP_SHA256: 6fd8f9ba48c946a79a5bcdd35bf4f922447b149f7ca6c3ff7f39e12f32ef78db
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:RUNNER_TOOL_CACHE "nextest-$env:NEXTEST_VERSION"
+          $exe = Join-Path $dir 'cargo-nextest.exe'
+          $have = ''
+          if (Test-Path $exe) { $have = (& $exe nextest --version | Out-String) }
+          if ($have -notmatch "cargo-nextest $([regex]::Escape($env:NEXTEST_VERSION)) ") {
+            # Windows PowerShell 5.1 offers TLS 1.0 and 1.1 by default; GitHub accepts 1.2 and up.
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $zip = Join-Path $env:RUNNER_TEMP "nextest-$env:NEXTEST_VERSION.zip"
+            Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$env:NEXTEST_VERSION/cargo-nextest-$env:NEXTEST_VERSION-x86_64-pc-windows-msvc.zip"
+            $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+            if ($hash -ne $env:NEXTEST_ZIP_SHA256) { throw "nextest zip has SHA-256 $hash, not $env:NEXTEST_ZIP_SHA256" }
+            if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+            Expand-Archive -Path $zip -DestinationPath $dir
+            Remove-Item $zip
+            & $exe nextest --version
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $dir
+
       - name: Rust gates
         run: |
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-          cargo test --workspace --all-features --no-fail-fast
+          cargo nextest run --workspace --all-features --locked --no-fail-fast
+          cargo test --doc --workspace --all-features --locked
 
       # The check's browser project runs on Playwright's Chromium, as the ubuntu job's does.
       - name: UI checks
