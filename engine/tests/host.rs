@@ -2366,11 +2366,7 @@ fn logs_requests(log: &Path) -> String {
 async fn logged(log: &Path, count: usize) -> Vec<serde_json::Value> {
     tokio::time::timeout(WAIT, async {
         loop {
-            let text = fs::read_to_string(log).unwrap_or_default();
-            let lines: Vec<serde_json::Value> = text
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
+            let lines = testkit::claude::log_lines(log);
             if lines.len() >= count {
                 return lines;
             }

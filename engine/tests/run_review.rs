@@ -138,10 +138,8 @@ impl Site {
 
     /// The JSON lines of the log at `rest`, the calls' only (an end's line has no `argv`).
     fn calls(&self, rest: &str) -> Vec<Value> {
-        fs::read_to_string(self.path(rest))
-            .unwrap_or_default()
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        testkit::claude::log_lines(&self.path(rest))
+            .into_iter()
             .filter(|line| line.get("argv").is_some())
             .collect()
     }

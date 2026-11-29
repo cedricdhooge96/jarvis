@@ -322,15 +322,9 @@ impl Site {
         calls
     }
 
-    /// Every complete line of the fake's log. A fake may still be appending its line, so a last
-    /// segment without its newline is not read yet. A complete line that is not JSON panics.
+    /// Every complete line of the fake's log ([`testkit::claude::log_lines`]).
     pub fn log(&self) -> Vec<Value> {
-        let text = fs::read_to_string(self.path("claude.log")).unwrap_or_default();
-        let complete = text.rfind('\n').map_or("", |end| &text[..end]);
-        complete
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+        testkit::claude::log_lines(&self.path("claude.log"))
     }
 
     /// Every call the fake logged, as it started, but the `claude agents` lists: a new Run's

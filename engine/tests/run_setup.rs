@@ -129,10 +129,8 @@ impl Site {
 
     /// Every call the fake logged, as it started.
     fn calls(&self) -> Vec<Value> {
-        fs::read_to_string(self.log())
-            .unwrap_or_default()
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        testkit::claude::log_lines(&self.log())
+            .into_iter()
             .filter(|line| line.get("argv").is_some())
             .collect()
     }

@@ -119,10 +119,8 @@ impl Site {
 
     /// The fake's calls (an end's line has no `argv`).
     fn calls(&self) -> Vec<Value> {
-        fs::read_to_string(self.path("claude.log"))
-            .unwrap_or_default()
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        testkit::claude::log_lines(&self.path("claude.log"))
+            .into_iter()
             .filter(|line| line.get("argv").is_some())
             .collect()
     }

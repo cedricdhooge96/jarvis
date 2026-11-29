@@ -19,6 +19,24 @@ use tempfile::TempDir;
 
 use crate::workers;
 
+/// Every complete JSON line of a fake's log at `path` (none when it does not exist yet). A fake
+/// may still be appending its line: one `write_all` reaches the file in page-sized pieces, and
+/// the size grows after each, so a reader can see the start of a line that crosses a page
+/// (public run 46321765086, under 16 nextest threads). A last segment without its newline is
+/// therefore not read yet.
+///
+/// # Panics
+/// A complete line that is not JSON.
+#[must_use]
+pub fn log_lines(path: &Path) -> Vec<Value> {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let complete = text.rfind('\n').map_or("", |end| &text[..end]);
+    complete
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{line}: {error}")))
+        .collect()
+}
+
 /// The path of the built `fake-claude`.
 ///
 /// # Errors
