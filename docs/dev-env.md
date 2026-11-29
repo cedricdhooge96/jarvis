@@ -454,7 +454,10 @@ share one 12-CPU PC, and beside them the gateway tests miss their 5 s first fram
   key and its password live only in the Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and in the user's password manager; never in the repo, a
   scratchpad or a log. Losing it means no installed app accepts a new build: a new key, then one
-  manual reinstall on each machine. No two-key rotation is built. `bundle.createUpdaterArtifacts`
+  manual reinstall on each machine. No two-key rotation is built. The key was replaced once, on
+  2026-11-29, for the public repository: the private repository's last release (Task 19 Step 6) is
+  still signed with the old key, which its secrets keep, and carries the new public key, so an
+  installed app takes it and then accepts the public repository's releases. `bundle.createUpdaterArtifacts`
   is not in `tauri.conf.json`: it makes a `tauri build` need the secret, so only `release.yml`
   turns it on (`--config '{"bundle":{"createUpdaterArtifacts":true}}'`); `app.yml`'s on-demand
   bundles and a local `tauri build` need no key.

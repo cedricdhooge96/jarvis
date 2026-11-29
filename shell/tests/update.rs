@@ -29,7 +29,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 /// The app's own public key: a check reads no signature, a download fails on a fake one.
-const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCNTdEMUQ2RkIyNzlDN0IKUldSN25DZjcxdEZYcTRkSlM1dlQ1Vk80QkI5ZlVxd052Q2NnbDJQcGNYaHh5eDZhdXJ1QytqeHAK";
+const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA4MTdBMTg4OTU2NDJDQ0YKUldUUExHU1ZpS0VYQ0lqV29aUGxKbktZdlVJVTdzYm1IbDU5U2EzZjRObjBiR3NOSkZsR3g0dW8K";
 
 const REPO: &str = "acme/demo";
 const RELEASE_PATH: &str = "/repos/acme/demo/releases/latest";
