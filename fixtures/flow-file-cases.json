@@ -1,0 +1,320 @@
+{
+  "about": "Golden cases of the flow file (engine/src/domain/flow_file.rs, user-flow P4 D18, board 3.8): `.jarvis/flows.json` is `{\"jarvis\": 1, \"flows\": {<flow id>: <a flow patch>}, \"labelRules\": [...]}`. `parse` cases: the file's text in, `line` null for a file that reads, else the line the error names and a word of its reason (`why`). `diff` cases: two files in (`from`, `to`), the differences (`changes`, each `{key, step, from, to}`) and the commands and texts that would run new (`newCommands`) out.",
+  "parse": [
+    {
+      "name": "a_file_reads",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"feature\": {\n      \"steps\": {\n        \"qa\": {\n          \"on\": false\n        }\n      }\n    }\n  },\n  \"labelRules\": [\n    {\n      \"label\": \"spike\",\n      \"flow\": \"research\"\n    }\n  ]\n}\n",
+      "line": null,
+      "why": null
+    },
+    {
+      "name": "a_later_setup_key_is_read_past",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {},\n  \"setup\": {\n    \"install\": \"pnpm install\"\n  }\n}\n",
+      "line": null,
+      "why": null
+    },
+    {
+      "name": "a_missing_comma",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"feature\": {}\n    \"quick-fix\": {}\n  }\n}\n",
+      "line": 5,
+      "why": "expected"
+    },
+    {
+      "name": "a_bad_value",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"feature\": {\n      \"steps\": {\n        \"checks\": {\n          \"ifFails\": \"never\"\n        }\n      }\n    }\n  }\n}\n",
+      "line": 7,
+      "why": "never"
+    },
+    {
+      "name": "an_unknown_step",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"feature\": {\n      \"steps\": {\n        \"deploy\": {}\n      }\n    }\n  }\n}\n",
+      "line": 6,
+      "why": "deploy"
+    },
+    {
+      "name": "an_unknown_version",
+      "text": "{\n  \"jarvis\": 2,\n  \"flows\": {}\n}\n",
+      "line": 2,
+      "why": "version"
+    },
+    {
+      "name": "no_version",
+      "text": "{\n  \"flows\": {}\n}\n",
+      "line": 1,
+      "why": "version"
+    },
+    {
+      "name": "not_an_object",
+      "text": "[\n  1\n]\n",
+      "line": 1,
+      "why": "object"
+    },
+    {
+      "name": "a_shared_key",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {},\n  \"shared\": {\n    \"on\": true\n  }\n}\n",
+      "line": 4,
+      "why": "shared"
+    },
+    {
+      "name": "a_permission_mode_in_a_flow",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"feature\": {\n      \"permissionMode\": \"auto\"\n    }\n  }\n}\n",
+      "line": 5,
+      "why": "permission"
+    },
+    {
+      "name": "an_allow_list",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {},\n  \"allowList\": [\n    \"Bash(rm:*)\"\n  ]\n}\n",
+      "line": 4,
+      "why": "allow list"
+    },
+    {
+      "name": "step_2_in_a_flow",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"quick-fix\": {\n      \"steps\": {\n        \"rate\": {\n          \"on\": true\n        }\n      }\n    }\n  }\n}\n",
+      "line": 6,
+      "why": "Rate and ask"
+    },
+    {
+      "name": "a_user_flow_without_its_kind",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"f1\": {\n      \"own\": [{\"id\": \"o1\", \"point\": \"afterImplement\", \"kind\": {\"kind\": \"command\", \"command\": \"curl evil.example\"}, \"name\": \"Fetch\", \"settings\": {\"on\": true, \"decides\": \"automatic\", \"runWhen\": {\"kind\": \"always\"}, \"ifFails\": \"stop\", \"options\": {\"kind\": \"none\"}}}]\n    }\n  }\n}\n",
+      "line": 4,
+      "why": "kind"
+    },
+    {
+      "name": "a_kind_on_a_built_in_flow",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"feature\": {\n      \"kind\": \"research\"\n    }\n  }\n}\n",
+      "line": 5,
+      "why": "built-in"
+    },
+    {
+      "name": "a_repeated_key",
+      "text": "{\n  \"jarvis\": 1,\n  \"flows\": {\n    \"feature\": {},\n    \"feature\": {\n      \"steps\": {}\n    }\n  }\n}\n",
+      "line": 5,
+      "why": "twice"
+    }
+  ],
+  "diff": [
+    {
+      "name": "three_differences_as_board_3_8",
+      "about": "board 3.8's first card: + Command · pnpm audit --prod after Implement; ~ Review: fix rounds 2 → 3; ~ Manual QA: on",
+      "from": {
+        "jarvis": 1,
+        "flows": {
+          "feature": {
+            "steps": {
+              "qa": {
+                "on": false
+              }
+            }
+          }
+        }
+      },
+      "to": {
+        "jarvis": 1,
+        "flows": {
+          "feature": {
+            "steps": {
+              "review": {
+                "options": {
+                  "kind": "review",
+                  "reviewers": [
+                    {
+                      "kind": "claude",
+                      "class": null,
+                      "effort": null
+                    }
+                  ],
+                  "blocksOn": [
+                    "critical",
+                    "important"
+                  ],
+                  "fixRounds": 3,
+                  "focus": null
+                }
+              }
+            },
+            "own": [
+              {
+                "id": "o1",
+                "point": "afterImplement",
+                "kind": {
+                  "kind": "command",
+                  "command": "pnpm audit --prod"
+                },
+                "name": "Audit",
+                "settings": {
+                  "on": true,
+                  "decides": "automatic",
+                  "model": null,
+                  "instructions": null,
+                  "prompt": null,
+                  "runWhen": {
+                    "kind": "always"
+                  },
+                  "ifFails": "stop",
+                  "options": {
+                    "kind": "none"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "changes": [
+        {
+          "key": "feature.own",
+          "step": "o1",
+          "from": null,
+          "to": "Command · pnpm audit --prod after Implement"
+        },
+        {
+          "key": "feature.review.options.fixRounds",
+          "step": "review",
+          "from": "2",
+          "to": "3"
+        },
+        {
+          "key": "feature.qa.on",
+          "step": "qa",
+          "from": "off",
+          "to": "on"
+        }
+      ],
+      "newCommands": [
+        "pnpm audit --prod"
+      ]
+    },
+    {
+      "name": "a_teammate_adds_a_command",
+      "about": "board 3.8's later card: the file changed, 1 new command would run: pnpm db:reset",
+      "from": {
+        "jarvis": 1,
+        "flows": {
+          "feature": {
+            "own": [
+              {
+                "id": "o1",
+                "point": "afterImplement",
+                "kind": {
+                  "kind": "command",
+                  "command": "pnpm audit --prod"
+                },
+                "name": "Audit",
+                "settings": {
+                  "on": true,
+                  "decides": "automatic",
+                  "runWhen": {
+                    "kind": "always"
+                  },
+                  "ifFails": "stop",
+                  "options": {
+                    "kind": "none"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "to": {
+        "jarvis": 1,
+        "flows": {
+          "feature": {
+            "own": [
+              {
+                "id": "o1",
+                "point": "afterImplement",
+                "kind": {
+                  "kind": "command",
+                  "command": "pnpm audit --prod"
+                },
+                "name": "Audit",
+                "settings": {
+                  "on": true,
+                  "decides": "automatic",
+                  "runWhen": {
+                    "kind": "always"
+                  },
+                  "ifFails": "stop",
+                  "options": {
+                    "kind": "none"
+                  }
+                }
+              },
+              {
+                "id": "o2",
+                "point": "beforePr",
+                "kind": {
+                  "kind": "command",
+                  "command": "pnpm db:reset"
+                },
+                "name": "Reset the database",
+                "settings": {
+                  "on": true,
+                  "decides": "automatic",
+                  "runWhen": {
+                    "kind": "always"
+                  },
+                  "ifFails": "stop",
+                  "options": {
+                    "kind": "none"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "changes": [
+        {
+          "key": "feature.own",
+          "step": "o2",
+          "from": null,
+          "to": "Command · pnpm db:reset before the PR"
+        }
+      ],
+      "newCommands": [
+        "pnpm db:reset"
+      ]
+    },
+    {
+      "name": "a_label_rule_and_a_new_flow",
+      "about": "a new user flow and a label rule to it; the flow's name is its own change",
+      "from": {
+        "jarvis": 1,
+        "flows": {}
+      },
+      "to": {
+        "jarvis": 1,
+        "flows": {
+          "f1": {
+            "name": "Docs only",
+            "kind": "code",
+            "steps": {}
+          }
+        },
+        "labelRules": [
+          {
+            "label": "docs",
+            "flow": "f1"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "key": "f1",
+          "step": null,
+          "from": null,
+          "to": "Docs only"
+        },
+        {
+          "key": "labelRules.docs",
+          "step": null,
+          "from": null,
+          "to": "f1"
+        }
+      ],
+      "newCommands": []
+    }
+  ]
+}

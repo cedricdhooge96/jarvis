@@ -1,0 +1,19 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-21",
+  "question": "Which approach?",
+  "recommended": "Stream the rows",
+  "evidence": "asked by worker gh-21-brainstorm",
+  "options": [
+    "Stream the rows",
+    "Add an index, then stream",
+    "Export in the background"
+  ],
+  "notes": [
+    "Fast to build. The query stays slow for big lists.",
+    "Fastest export. Needs a migration.",
+    "No waiting at the screen. More parts to build."
+  ],
+  "draft": null,
+  "askedAt": "2026-11-22T09:10:00.000Z"
+}

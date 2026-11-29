@@ -1,0 +1,13 @@
+---
+source: engine/src/protocol/mod.rs
+expression: "serde_json::to_value(Event::Reply(reply))?"
+---
+ok: true
+req: r-7
+result:
+  contentType: image/png
+  id: a
+  name: é 🎉.png
+  sizeBytes: 3
+rev: 2
+type: reply

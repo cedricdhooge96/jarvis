@@ -1,0 +1,10 @@
+# One issue's newest 100 comments (GitHub lists them oldest first), each with its author's
+# login: what a new Run reads before a cause Agent, to find the hand-off comment (2C-U14).
+query IssueComments($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      comments(last: 100) { nodes { body author { login } } }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

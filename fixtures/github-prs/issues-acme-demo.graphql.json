@@ -1,0 +1,303 @@
+{
+  "graphql": "ReadIssues",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo"
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "i21": {
+              "number": 21,
+              "url": "https://github.com/acme/demo/issues/21",
+              "state": "OPEN",
+              "title": "Show the order total on the receipt",
+              "updatedAt": "2026-11-02T09:21:00Z",
+              "body": "The receipt lists the lines but not the total. Done when the receipt shows the order total.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/31",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "gh-21"
+                  }
+                ]
+              }
+            },
+            "i22": {
+              "number": 22,
+              "url": "https://github.com/acme/demo/issues/22",
+              "state": "OPEN",
+              "title": "Fix the login redirect",
+              "updatedAt": "2026-11-02T09:22:00Z",
+              "body": "After a login the app lands on the home page, not the page asked for. Done when a login returns to the asked page.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/32",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "reviewer-a/login-redirect"
+                  }
+                ]
+              }
+            },
+            "i23": {
+              "number": 23,
+              "url": "https://github.com/acme/demo/issues/23",
+              "state": "OPEN",
+              "title": "Checkout polish",
+              "updatedAt": "2026-11-02T09:23:00Z",
+              "body": "The small checkout fixes, one sub-issue each.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 2,
+                "completed": 2,
+                "percentCompleted": 100
+              },
+              "subIssues": {
+                "nodes": [
+                  {
+                    "number": 24,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  },
+                  {
+                    "number": 25,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i24": {
+              "number": 24,
+              "url": "https://github.com/acme/demo/issues/24",
+              "state": "CLOSED",
+              "title": "Round the tax line",
+              "updatedAt": "2026-11-02T09:24:00Z",
+              "body": "The tax line shows four decimals. Done when it shows two.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": {
+                "number": 23,
+                "url": "https://github.com/acme/demo/issues/23"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i25": {
+              "number": 25,
+              "url": "https://github.com/acme/demo/issues/25",
+              "state": "CLOSED",
+              "title": "Align the coupon field",
+              "updatedAt": "2026-11-02T09:25:00Z",
+              "body": "The coupon field sits lower than the button. Done when they line up.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": {
+                "number": 23,
+                "url": "https://github.com/acme/demo/issues/23"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i26": {
+              "number": 26,
+              "url": "https://github.com/acme/demo/issues/26",
+              "state": "OPEN",
+              "title": "Add a dark theme toggle",
+              "updatedAt": "2026-11-02T09:26:00Z",
+              "body": "Offer a dark theme in the settings. Done when the toggle switches the theme.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/36",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "gh-26"
+                  }
+                ]
+              }
+            },
+            "i27": {
+              "number": 27,
+              "url": "https://github.com/acme/demo/issues/27",
+              "state": "OPEN",
+              "title": "Back-port the receipt total to the release branch",
+              "updatedAt": "2026-11-02T09:27:00Z",
+              "body": "The receipt total fix also goes to release-1. Done when release-1 shows the total.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/37",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "gh-27"
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

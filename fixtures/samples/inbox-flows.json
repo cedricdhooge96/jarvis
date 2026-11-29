@@ -1,0 +1,101 @@
+{
+  "kind": "flows",
+  "repo": "acme/demo",
+  "layer": {
+    "shared": {
+      "on": null,
+      "decides": null,
+      "model": null,
+      "instructions": null,
+      "prompt": null,
+      "runWhen": null,
+      "ifFails": null,
+      "options": {
+        "kind": "rate",
+        "model": {
+          "class": "c3",
+          "effort": "high"
+        },
+        "access": "github",
+        "trusted": false
+      }
+    },
+    "flows": {
+      "feature": {
+        "name": null,
+        "kind": null,
+        "steps": {
+          "review": {
+            "on": false,
+            "decides": null,
+            "model": null,
+            "instructions": null,
+            "prompt": null,
+            "runWhen": null,
+            "ifFails": null,
+            "options": null
+          },
+          "implement": {
+            "on": null,
+            "decides": null,
+            "model": null,
+            "instructions": "Keep each change small.",
+            "prompt": null,
+            "runWhen": null,
+            "ifFails": "askMe",
+            "options": null
+          },
+          "publish": {
+            "on": null,
+            "decides": null,
+            "model": null,
+            "instructions": null,
+            "prompt": null,
+            "runWhen": null,
+            "ifFails": null,
+            "options": {
+              "kind": "openPr",
+              "linkedPr": "new"
+            }
+          }
+        },
+        "own": [
+          {
+            "id": "o1",
+            "point": "afterImplement",
+            "kind": {
+              "kind": "command",
+              "command": "npm run lint"
+            },
+            "name": "Lint",
+            "settings": {
+              "on": true,
+              "decides": "automatic",
+              "model": null,
+              "instructions": null,
+              "prompt": null,
+              "runWhen": {
+                "kind": "always"
+              },
+              "ifFails": "stop",
+              "options": {
+                "kind": "checks",
+                "fixRounds": 3
+              }
+            }
+          }
+        ]
+      }
+    },
+    "labelRules": [
+      {
+        "label": "spike",
+        "flow": "research"
+      }
+    ],
+    "deleted": []
+  },
+  "at": "2026-11-22T09:00:00.000Z",
+  "doneAt": "2026-11-22T09:00:01.000Z",
+  "note": null
+}

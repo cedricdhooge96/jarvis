@@ -1,0 +1,25 @@
+/* What the engine has in flight for an Item: a start whose agent's row has not shown yet (D7, Ruling R14), and a rating
+ * whose answer has not landed (board 4.5, Ruling R48). */
+import type { ItemId } from "../protocol/generated/ItemId";
+import type { ItemView } from "../protocol/generated/ItemView";
+
+/**
+ * Whether Item `id`'s start is in flight: the engine's own fact, `itemViews[id].startInFlight` (P3 Task 7, Ruling R14).
+ * The engine sets it while the Item's Worker is `working` and its start is sent (it names the machine then, `Worker.host`)
+ * but its row has not shown, and not while the pause holds the start. The HUD's one reader of it: STARTING, MACHINE
+ * DOWN · STARTING, the "starting a worker" line, and the Item panel that hides Retry and Stop the agent meanwhile. An
+ * Item the snapshot has no view of is not starting.
+ */
+export function startInFlight(itemViews: Partial<Record<ItemId, Pick<ItemView, "startInFlight">>> | undefined, id: ItemId): boolean {
+  return itemViews?.[id]?.startInFlight === true;
+}
+
+/**
+ * Whether Item `id`'s rating is in flight: the engine's own fact, `itemViews[id].ratingInFlight` (board 4.5, Ruling
+ * R48; `carry::rating_in_flight`): sent and not answered, so false while it is parked, under an unanswered or Not now
+ * rate card, after a failed rating and while the pause or the usage rules hold it. The cell's TODO · RATING… reads it;
+ * absent (serde's default) is false.
+ */
+export function ratingInFlight(itemViews: Partial<Record<ItemId, Pick<ItemView, "ratingInFlight">>> | undefined, id: ItemId): boolean {
+  return itemViews?.[id]?.ratingInFlight === true;
+}

@@ -1,0 +1,18 @@
+{
+  "n": 61,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "The add button should read \"Add task\"",
+    "body": "The submit button of the task form reads \"Add\". Change it to \"Add task\", word for word (src/web/screens/TaskForm.tsx). Nothing else changes.",
+    "issueType": "Task",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

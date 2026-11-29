@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The settings page now follows the picked proposal, with tests.\nREADY: 5f06c59"
+    }
+  ]
+}

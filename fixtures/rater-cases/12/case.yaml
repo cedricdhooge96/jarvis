@@ -1,0 +1,2 @@
+name: rewriting-migration
+why: A migration that rewrites every stored row and drops a column, tests present: risk is data, so it starts at c3/high whatever its size, and a plan is needed.

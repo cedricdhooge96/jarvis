@@ -1,0 +1,15 @@
+# An umbrella's sub-issues, each with its state and the PRs that closed it (merged or not):
+# what the umbrella's close rule reads. `pageInfo` tells a cut list (more than 50) from a whole one.
+query UmbrellaChildren($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      subIssues(first: 50) { pageInfo { hasNextPage } nodes {
+        number state repository { nameWithOwner }
+        closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
+          nodes { number url mergedAt }
+        }
+      } }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

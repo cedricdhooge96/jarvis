@@ -1,0 +1,59 @@
+{
+  "kind": "repoSetup",
+  "repo": "acme/demo",
+  "rows": {
+    "install": "npm ci",
+    "checks": [
+      "npm test",
+      "npm run lint"
+    ],
+    "parts": [
+      {
+        "path": "apps/web",
+        "checks": [
+          "npm run test --workspace apps/web"
+        ],
+        "devServer": {
+          "command": "npm run dev --workspace apps/web",
+          "port": 5173,
+          "workerPorts": 5180
+        }
+      }
+    ],
+    "devServer": null,
+    "filesToCopy": [
+      ".env.local"
+    ],
+    "prTemplate": ".github/pull_request_template.md",
+    "reviewers": {
+      "kind": "logins",
+      "logins": [
+        "reviewer-a"
+      ]
+    },
+    "board": {
+      "words": {
+        "done": "Done",
+        "progress": "Doing",
+        "review": "In Review",
+        "hold": "Paused"
+      },
+      "fields": [
+        "Size",
+        "Release"
+      ]
+    },
+    "permissionMode": "ask",
+    "allowList": [
+      {
+        "text": "npm run lint",
+        "match": "prefix",
+        "granted": true,
+        "source": "setHere"
+      }
+    ]
+  },
+  "at": "2026-11-18T09:50:00Z",
+  "doneAt": null,
+  "note": null
+}

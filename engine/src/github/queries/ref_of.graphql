@@ -1,0 +1,13 @@
+# A repository's "Automatically delete head branches", its default branch and one branch
+# (`refs/heads/<b>`): its node id (`deleteRef`'s `refId`), its head and when that commit was
+# made, and the open PRs based on it, which a delete would close (user-flow P2 Task 9, Ruling
+# R39). `ref` is null when the repository has no such branch.
+query RefOf($owner: String!, $name: String!, $qualifiedName: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    deleteBranchOnMerge
+    defaultBranchRef { name }
+    ref(qualifiedName: $qualifiedName) { id target { oid ... on Commit { committedDate } } }
+    pullRequests(baseRefName: $branch, states: OPEN, first: 1) { nodes { number } }
+  }
+  rateLimit { cost remaining resetAt }
+}

@@ -1,0 +1,27 @@
+{
+  "mode": "ok",
+  "windows": {
+    "five_hour": {
+      "utilization": 0.42,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    },
+    "seven_day": {
+      "utilization": 0.85,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    }
+  },
+  "rating": {
+    "signals": {
+      "size": "many",
+      "clarity": "named",
+      "novelty": "edit",
+      "risk": "none",
+      "tests": "present"
+    },
+    "tierReason": "a rename across the API, the UI and the jobs",
+    "tldr": "Rename the account fields across the API, the UI and the jobs. Done when no old name is left.",
+    "questions": []
+  }
+}

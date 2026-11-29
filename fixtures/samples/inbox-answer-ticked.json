@@ -1,0 +1,14 @@
+{
+  "kind": "answer",
+  "question": "acme-demo-15-report",
+  "questionAskedAt": "2026-11-22T09:10:00.000Z",
+  "answer": "Make issues",
+  "ticked": [
+    0,
+    1
+  ],
+  "attachments": [],
+  "at": "2026-11-22T09:12:00.000Z",
+  "doneAt": null,
+  "note": null
+}

@@ -1,0 +1,502 @@
+{
+  "allow": [
+    {
+      "rule": "secret",
+      "text": "gho_FAKEtokenForTheHelperTest0123456789",
+      "why": "a fake token: engine/tests/helper.rs checks that a tail drops a token line"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/me",
+      "why": "a made-up home folder in the tests and docs"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/u",
+      "why": "a made-up home folder in the tests"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/dev",
+      "why": "a made-up home folder in the tests and fixtures"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/acme",
+      "why": "a made-up home folder of a made-up remote machine"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/reviewer-a",
+      "why": "a made-up home folder in the tests"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/someone",
+      "why": "a made-up home folder in a test of shell/src/update/slug.rs"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/a.b",
+      "why": "a made-up home folder in a test of engine/src/helper/transcript.rs"
+    },
+    {
+      "rule": "home-path",
+      "text": "/Users/me",
+      "why": "a made-up macOS home folder in the tests"
+    },
+    {
+      "rule": "home-path",
+      "text": "/Users/reviewer-a",
+      "why": "a made-up macOS home folder in the tests"
+    },
+    {
+      "rule": "home-path",
+      "text": "C:\\\\Users\\\\me",
+      "why": "a made-up Windows home folder in ui/src/model/folder.test.ts"
+    },
+    {
+      "rule": "email",
+      "text": "noreply@anthropic.com",
+      "why": "the public address of the Co-Authored-By trailer"
+    },
+    {
+      "rule": "email",
+      "text": "git@github.com",
+      "why": "the user part of a GitHub ssh remote, in a sentence or a test"
+    },
+    {
+      "rule": "email",
+      "text": "user@github.com",
+      "why": "a made-up address in the install script tests"
+    },
+    {
+      "rule": "email",
+      "text": "reviewer-a@github.com",
+      "why": "a made-up address in a fixture"
+    },
+    {
+      "rule": "email",
+      "text": "someone@github.com",
+      "why": "a made-up address in a test of shell/src/update/slug.rs"
+    },
+    {
+      "rule": "email",
+      "text": "y@api.github.com",
+      "why": "a made-up userinfo in a URL test of shell/src/update.rs"
+    },
+    {
+      "rule": "email",
+      "text": "myself@email.com",
+      "why": "an example in a vendored skill (rust-best-practices, chapter 7)"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "10.0.0.7",
+      "why": "a made-up address in a test of engine/src/domain/design_check.rs"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "100.64.0.7",
+      "why": "a made-up tailnet address in a test of engine/src/domain/host.rs"
+    },
+    {
+      "rule": "ts-net",
+      "text": "acme-box.ts.net",
+      "why": "a made-up tailnet machine in the tests"
+    },
+    {
+      "rule": "ts-net",
+      "text": "acme-box.tailnet-1.ts.net",
+      "why": "a made-up tailnet machine in a test of engine/src/domain/host.rs"
+    },
+    {
+      "rule": "ts-net",
+      "text": "pc.example.ts.net",
+      "why": "a made-up tailnet machine in the gateway tests"
+    },
+    {
+      "rule": "ts-net",
+      "text": "desk.example.ts.net",
+      "why": "a made-up tailnet machine in ui/src/transport/web.test.ts"
+    },
+    {
+      "rule": "ts-net",
+      "text": "globex.ts.net",
+      "why": "a made-up tailnet in ui/src/components/HostsSection.test.tsx"
+    },
+    {
+      "rule": "claude-link",
+      "text": "claude.ai/artifact/abc",
+      "why": "a made-up artifact link in a test of engine/src/domain/design_check.rs"
+    },
+    {
+      "rule": "claude-link",
+      "text": "claude.ai/artifact/",
+      "why": "the link's shape with no id, in the plans' prose"
+    },
+    {
+      "rule": "claude-link",
+      "text": "claude.ai/artifact/HtbWVw2mDJQ2YcLZ8csKpV",
+      "files": [
+        "CLAUDE.md",
+        "docs/design/2026-11-16-user-flow-design.md",
+        "docs/plans/2026-11-16-user-flow-mvp-plan.md",
+        "docs/plans/2026-11-18-user-flow-p1-plan.md",
+        "docs/plans/2026-11-19-user-flow-p2-plan.md",
+        "docs/plans/2026-11-20-user-flow-p3-plan.md",
+        "docs/plans/2026-11-22-user-flow-p4-plan.md",
+        "docs/plans/2026-11-27-user-flow-p5-plan.md"
+      ],
+      "why": "the design canvas \"Jarvis user flow\", the author's private page (P5-R17)"
+    },
+    {
+      "rule": "claude-link",
+      "text": "claude.ai/artifact/DUDwaFB2fVgtKMG1siDokm",
+      "files": [
+        "docs/design/2026-10-28-jarvis-hud-design.md",
+        "docs/plans/2026-10-28-jarvis-hud-ledger.md",
+        "docs/plans/2026-10-28-jarvis-hud.md"
+      ],
+      "why": "an early HUD design page, the author's private page (P5-R17)"
+    },
+    {
+      "rule": "claude-link",
+      "text": "claude.ai/artifact/WJtW3ELRQ1gYMrRrfW3ke6",
+      "files": [
+        "docs/design/2026-10-28-jarvis-hud-design.md",
+        "docs/design/a3-triangle-hive.md",
+        "docs/plans/2026-10-28-jarvis-hud-ledger.md"
+      ],
+      "why": "the triangle hive design page, the author's private page (P5-R17)"
+    },
+    {
+      "rule": "claude-link",
+      "text": "claude.ai/artifact/EmkmfxGjhKNeTir8U4XxKe",
+      "files": [
+        "docs/design/2026-10-28-token-diet.md"
+      ],
+      "why": "the token diet page, the author's private page (P5-R17)"
+    },
+    {
+      "rule": "claude-link",
+      "text": "claude.ai/artifact/9S9rDxzBYNrVeGnVgL7bTN",
+      "files": [
+        "docs/plans/2026-11-01-native-app-improvements.md"
+      ],
+      "why": "a design page of the native app improvements, the author's private page (P5-R17)"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/runner",
+      "why": "the release runner image's own user in ci/clean-linux/run.mjs (a container path, not a person's)"
+    },
+    {
+      "rule": "home-path",
+      "text": "/Users/dev",
+      "why": "a made-up macOS home folder in engine/src/domain/host.rs and fixtures/clone-folder-cases.json"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/developer",
+      "why": "a made-up home folder in the remote-path and clone-folder tests (a name that starts like /home/dev)"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/a",
+      "why": "a made-up home folder in engine/src/host/protocol.rs's clone frame tests"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "10.0.0.2",
+      "why": "a made-up ssh HostName in engine/src/domain/machine_setup.rs's ssh config parse test"
+    },
+    {
+      "rule": "secret",
+      "text": "gho_0123456789abcdefghijABCD",
+      "why": "a fake token: engine/src/domain/tools.rs and engine/src/helper/exec.rs check that output drops it"
+    },
+    {
+      "rule": "secret",
+      "text": "ghp_0123456789abcdefghijABCD",
+      "why": "a fake token: engine/src/domain/tools.rs checks that output drops it"
+    },
+    {
+      "rule": "secret",
+      "text": "sk-ant-api03-xyz",
+      "why": "a fake API key: engine/src/domain/tools.rs checks that output drops it"
+    },
+    {
+      "rule": "secret",
+      "text": "sk-ant-FAKE0123456789",
+      "why": "a fake API key: engine/src/helper/shell_path.rs checks that the login shell's key is not read"
+    },
+    {
+      "rule": "secret",
+      "text": "sk-ant-api03-FAKEkeyOfTheProbeTest0123456789",
+      "why": "a fake API key: engine/tests/helper.rs checks that the probe never prints it"
+    },
+    {
+      "rule": "email",
+      "text": "user@claude.ai",
+      "why": "a URL user part in the sign-in address tests (engine/src/domain/tools.rs, engine/src/helper/login.rs): an address with a user part is refused"
+    },
+    {
+      "rule": "email",
+      "text": "evil@claude.ai",
+      "why": "a URL user part in shell/src/sign_in.rs's test: an address with a user part is refused"
+    },
+    {
+      "rule": "email",
+      "text": "pw@claude.ai",
+      "why": "a URL user:password part in shell/src/sign_in.rs's test: an address with credentials is refused"
+    },
+    {
+      "rule": "email",
+      "text": "demo@evil.com",
+      "why": "a made-up scp-style remote in engine/src/helper/clone.rs's test: a clone source that is not GitHub is refused"
+    }
+  ],
+  "binaries": [
+    {
+      "path": "engine/tests/fixtures/wsl-l-q-utf16le.txt",
+      "sha256": "6c20c107b48a09cc50bb3187a74f50ef35bbd7c05d3b41e9bf640ddda857f28d",
+      "why": "wsl.exe output in UTF-16LE, a test fixture made here"
+    },
+    {
+      "path": "fixtures/github-prs/settings.png",
+      "sha256": "52351778b9a7b8d81161e3f611c4108df8b5c12fd57e8aa08c07abadedea6473",
+      "why": "a 4x4 test image made here"
+    },
+    {
+      "path": "shell/icons/128x128.png",
+      "sha256": "701448b8bac3f213a355f719bf51f044617c93f69baf8c0ae94119cb25d6b0e5",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/128x128@2x.png",
+      "sha256": "2b60868e7d2af975f292807d29d444daf8d2bae9c98859ee34553243d2aca0c9",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/32x32.png",
+      "sha256": "1ca30a21f44fcd7e9e16504ec3f8425b7f9c263989c43aee76831d7585c76cf4",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/64x64.png",
+      "sha256": "5dcebac72deefc71c86ee5aacf1505d4680b472995c72146e48a83f3abdf34ae",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square107x107Logo.png",
+      "sha256": "b3dad263c30424e758cdda8ad09d398bb3b19fb49a7aa708a83c812c34fe54c4",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square142x142Logo.png",
+      "sha256": "f01dad3e25e481f0d82fd6987b2c2f7564f097b03b384a7a99b7faf04ac18f27",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square150x150Logo.png",
+      "sha256": "95da11d52a3b5e48cb210d6f365bde841a35f6889fd6c193f54ded3818c632af",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square284x284Logo.png",
+      "sha256": "6854d7a2c49d9c70b2f8d604eda1ee27ba61d2237a90da47742b35e942dc802a",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square30x30Logo.png",
+      "sha256": "8d693d6f647673f3c50430b1f7dbfbcd42c2f5be0cfc322115c044b79e031c32",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square310x310Logo.png",
+      "sha256": "b459019331d715657e7fd1068d0c3f0b9ff7eb9871b5bf4d7cab8c18548377aa",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square44x44Logo.png",
+      "sha256": "6760dff687052b16dd0181a1d5c9b71ffbb7b621487229f1ef2a06fdd36d9809",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square71x71Logo.png",
+      "sha256": "98e96c76da12d1b0894660dbb669de27fee17d17136432e3503743b1735c2d7a",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/Square89x89Logo.png",
+      "sha256": "b98911a3c7f1de816d0d5da198e05645bb3f48462309bbb48a15e76073a796c3",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/StoreLogo.png",
+      "sha256": "c5275a5e5277ceecdc1fe3dc46a0ac5c590d93e90c8549129b25b3ba022f74a2",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/icon.icns",
+      "sha256": "8fb8c7d2471bd5208bd22ecb535ff3fc4a9f4aebc4f4412e556f5f2aee0bb7db",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/icon.ico",
+      "sha256": "a1ffdb9d8ac692985d8e8d17627fd0f6dc3e09f905f7b2d94ca1d6e6c4367733",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/icon.png",
+      "sha256": "772e92cd04ad5073950ff22484de7fe910ef265353517527eaa6953e74fcf2a0",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "shell/icons/tray-template@2x.png",
+      "sha256": "547dad9c9561aba0bcdc7eb1e3be1711bf28ca4f75ad1cfefae8e9493bf58109",
+      "why": "the app and tray icons, made here from shell/icons/source/*.svg with tauri icon"
+    },
+    {
+      "path": "site/fonts/chakra-petch-latin-400-normal.woff2",
+      "sha256": "7d75be85dd1627e27ec151e9a3701e661bc4f8c2a93611bdd92f3a05d6bbd942",
+      "why": "a font file as its @fontsource package ships it (THIRD_PARTY.md)"
+    },
+    {
+      "path": "site/fonts/chakra-petch-latin-600-normal.woff2",
+      "sha256": "a5888696e9eb1b4bbbecc8eb3922b8369f49d4bddb72263e033cbd17f399be76",
+      "why": "a font file as its @fontsource package ships it (THIRD_PARTY.md)"
+    },
+    {
+      "path": "site/fonts/orbitron-latin-600-normal.woff2",
+      "sha256": "585062e775d70397653192777533f65f3afb707320fcc2a4bc510470e03762e6",
+      "why": "a font file as its @fontsource package ships it (THIRD_PARTY.md)"
+    },
+    {
+      "path": "site/fonts/share-tech-mono-latin-400-normal.woff2",
+      "sha256": "41e6b9f297f7d9a2df2aaa274092f76d2f72711a15ca455f7f4f4f92caf16b72",
+      "why": "a font file as its @fontsource package ships it (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/answer-sent.mp4",
+      "sha256": "d22641a3d0b2615e211e2f7f07b8d1ebe2f9508c54f129f8c2333bfdd6506a3a",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/engaged.mp4",
+      "sha256": "01d6323c898fdc1b1cfcd29e3424230a9989052a900f54705bec14e854ed2f9c",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/no-decisions.mp4",
+      "sha256": "e81742bc24411f23949683030185711e39f8a6973d8f8ff33b6c24305da24719",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/offline.mp4",
+      "sha256": "8ce41597a1d28c4f58e13d4682a5156ee6a46cfada852fd17d849fa7effc50be",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-1.mp4",
+      "sha256": "e5893a5307b853b328cd9c60a5415476cc9457e12200eba0280934482b57f12c",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-10.mp4",
+      "sha256": "1335c4f26064d83df5eeec3af00b7fc0891a28cb11139d875af000ab432205bc",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-11.mp4",
+      "sha256": "b260cd2d06b73ae39ac885ece3c8cafacc168184ff7ab4b56b30a88d8a5b74a5",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-12.mp4",
+      "sha256": "d9735fb29c5d9987caefd5dcf63fd93e9503228e03e484342203f4307f1d2f5d",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-13.mp4",
+      "sha256": "0a7da51b4672f846e9cad1d4bd38c8695fc314a0da0b91dfc881a4cb571a3c4a",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-14.mp4",
+      "sha256": "8e59243cbfdf3b2e65e3e0761c262a066c029a29cd27bcff47076f538a9c70e1",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-15.mp4",
+      "sha256": "2da55557be2b63a25b5cc0c1ef86a00a14dbaab83815b890b7cb65f7541b8518",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-16.mp4",
+      "sha256": "fe813206ef42ce463c3328c388389f4db4e6d17d99687b2bbe7a501d7a9cfd2b",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-17.mp4",
+      "sha256": "8bccf253a53a4399464e3f114c554bb517e86767ce020badfdffed441cf89f80",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-18.mp4",
+      "sha256": "a1672090fc48b6f3a5c62881b0d210bf9cbcd6183b4bebc76822f6df0e147655",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-19.mp4",
+      "sha256": "f9cafd71f4556724bd42e1914ffdc48f550728048a0101dc8f0ba39ae61d6de1",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-2.mp4",
+      "sha256": "9249ee70252cce33833382f8bc664206262467e5bc57e2f2a01850ae70d8b0f2",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-20.mp4",
+      "sha256": "320a9fabd2b143f9ac97de3ad35d4b639cf325261c56b816def135ab48caae3b",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-3.mp4",
+      "sha256": "11a8fb9c81f0de309f86337710b50e7b08836ad2ff0d35db3b3e703e20b5c9d9",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-4.mp4",
+      "sha256": "e68d187e91cad4c35f1b06edf4a362779fefc822b59e156fe96b1dfeeae253e7",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-5.mp4",
+      "sha256": "185af5e628e92d5db969349ab25f62d16edeceb1b8e035f4af1d77d36a016523",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-6.mp4",
+      "sha256": "4119fa863f5694d66f69c7eb01ff30e0820efcc8f020e8df4a39a768288cc57a",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-7.mp4",
+      "sha256": "33a41001933243f396b4eec0b076dd83abb9b92e8ee95cd81d0aa8e52030630c",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-8.mp4",
+      "sha256": "666d672c5096d863d69af20bfe2bc21a79c226e6a10bd7df326a6b25950cfceb",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    },
+    {
+      "path": "ui/public/clips/questions-9.mp4",
+      "sha256": "87d4325e71e6acbb0356a7fb80185da9c39ce7b9dfdf97a94e96d297669cb2a3",
+      "why": "a HUD voice clip, made here with the Kokoro-82M model (THIRD_PARTY.md)"
+    }
+  ]
+}

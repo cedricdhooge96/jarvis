@@ -1,0 +1,14 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "I read the request and looked at the handlers it touches. Starting on the change now."
+    }
+  ],
+  "onResume": [
+    {
+      "delayMs": 500,
+      "text": "Made the change and its tests.\nREADY: 5f06c59"
+    }
+  ]
+}

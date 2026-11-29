@@ -1,0 +1,9 @@
+{
+  "answers": [
+    {
+      "verdict": "doubt",
+      "findings": ["The plan never names the audit index's columns."],
+      "question": "Which columns does the audit index cover?"
+    }
+  ]
+}

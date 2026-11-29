@@ -1,0 +1,7 @@
+# Opens a PR, ready for review (fact F4). A second for the same head is `UNPROCESSABLE`, "A pull
+# request already exists for <owner>:<branch>.". A mutation has no `rateLimit`.
+mutation CreatePullRequest($repositoryId: ID!, $baseRefName: String!, $headRefName: String!, $title: String!, $body: String, $draft: Boolean) {
+  createPullRequest(input: { repositoryId: $repositoryId, baseRefName: $baseRefName, headRefName: $headRefName, title: $title, body: $body, draft: $draft }) {
+    pullRequest { id number url headRefOid isDraft }
+  }
+}

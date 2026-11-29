@@ -1,0 +1,207 @@
+import { render, screen, within } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+import "../../index.css";
+import { atWindow, DESKTOP_WINDOW, PHONE_WINDOW, unmountAll } from "../test-support";
+import { QaTest } from "./QaTest";
+
+afterEach(unmountAll);
+
+test("QaTest shuts each test to a line and opens one with its steps, the expected result, and Pass and Fail", () => {
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null} />
+      <QaTest.Shut testId="QA2" title="runs.csv holds the visible rows" verdict="fail" failNote="All 240 runs." />
+      <QaTest.Open testId="QA3" title="Columns keep the table's order" meta="A3 · admin" steps={["Press Export.", "Open runs.csv."]} expected="One header row.">
+        <QaTest.Verdicts>
+          <QaTest.Verdict verdict="pass" pressed={false} />
+          <QaTest.Verdict verdict="fail" pressed />
+        </QaTest.Verdicts>
+      </QaTest.Open>
+      <QaTest.Shut testId="QA4" title="No rows" verdict={null} failNote={null} />
+    </QaTest>,
+  );
+  const list = screen.getByRole("list", { name: "Tests" });
+  const [first, second, open, last] = within(list).getAllByRole("listitem").filter((item) => item.parentElement === list);
+  const shut = within(first as HTMLElement).getByRole("button");
+  expect(shut.getAttribute("type")).toBe("button");
+  expect(shut.getAttribute("aria-expanded")).toBe("false");
+  expect(shut.textContent).toBe("QA1Export sits above the tablePass");
+  // `.qa-row` sets `font: inherit`: the body's family and 1.5 leading, at 14px (Ruling 5d).
+  const look = getComputedStyle(shut);
+  expect([look.fontSize, look.lineHeight, look.minHeight]).toEqual(["14px", `${14 * 1.5}px`, "44px"]);
+  expect(look.borderTopColor).toBe("rgb(31, 90, 62)");
+  expect(within(second as HTMLElement).getByRole("button").textContent).toBe("QA2runs.csv holds the visible rowsAll 240 runs.Fail");
+  expect(within(last as HTMLElement).getByRole("button").textContent).toBe("QA4No rowsOpen");
+
+  expect(open?.getAttribute("aria-current")).toBe("step");
+  // The open test is in the QA colour, a QA plan's own (improvements item 1), no longer a Question's gold.
+  expect(getComputedStyle(open as HTMLElement).borderTopColor).toBe("rgb(255, 140, 66)");
+  expect(getComputedStyle(within(open as HTMLElement).getByText("QA3")).color).toBe("rgb(255, 140, 66)");
+  expect(open?.textContent).toContain("Columns keep the table's orderA3 · admin");
+  expect(within(open as HTMLElement).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Press Export.", "Open runs.csv."]);
+  expect(open?.textContent).toContain("ExpectedOne header row.");
+  const pass = within(open as HTMLElement).getByRole("button", { name: "Pass" });
+  const fail = within(open as HTMLElement).getByRole("button", { name: "Fail" });
+  expect([pass.getAttribute("aria-pressed"), fail.getAttribute("aria-pressed")]).toEqual(["false", "true"]);
+  // Pressed is filled: `.qa-v.fail.on`.
+  expect(getComputedStyle(fail).backgroundColor).toBe("rgb(255, 90, 102)");
+  expect(getComputedStyle(pass).color).toBe("rgb(91, 227, 154)");
+});
+
+test("QaTest.Result shows a test of an answered plan whole: its steps, the expected result and its verdict, nothing to press", () => {
+  render(
+    <QaTest>
+      <QaTest.Result testId="QA1" title="Export sits above the table" meta="A1 · admin" steps={["Open /runs."]} expected="An Export button." verdict="pass" failNote={null} />
+      <QaTest.Result testId="QA2" title="runs.csv holds the visible rows" meta="" steps={["Filter.", "Press Export."]} expected="One row per run." verdict="fail" failNote={"All 240 runs.\nThe filter is lost."} />
+      <QaTest.Result testId="QA3" title="Columns keep the table's order" meta="" steps={[]} expected="" verdict={null} failNote={null} />
+    </QaTest>,
+  );
+  const list = screen.getByRole("list", { name: "Tests" });
+  const [passed, failed, unmarked] = within(list).getAllByRole("listitem").filter((item) => item.parentElement === list) as HTMLElement[];
+
+  expect(list.querySelector("button")).toBeNull();
+  expect(list.querySelector('[aria-current]')).toBeNull();
+  expect(passed?.textContent).toBe("QA1Export sits above the tableA1 · adminPassOpen /runs.ExpectedAn Export button.");
+  expect(getComputedStyle(passed as HTMLElement).borderTopColor).toBe("rgb(31, 90, 62)");
+  expect(within(failed as HTMLElement).getAllByRole("listitem").map((step) => step.textContent)).toEqual(["Filter.", "Press Export."]);
+  const note = within(failed as HTMLElement).getByText(/All 240 runs\./);
+  expect(note.textContent).toBe("All 240 runs.\nThe filter is lost.");
+  expect(getComputedStyle(note).whiteSpace).toBe("pre-line");
+  expect(getComputedStyle(failed as HTMLElement).borderTopColor).toBe("rgb(255, 90, 102)");
+  expect(unmarked?.textContent).toBe("QA3Columns keep the table's orderNot tested");
+});
+
+/**
+ * Where an element's first line of text sits: a zero-size inline block put before its text sits on that line's
+ * baseline, so its bottom is the baseline (as `FactList.test.tsx` reads it). The id and the title differ in face
+ * and size, so their tops never say whether they share a line.
+ */
+function firstBaseline(element: Element): number {
+  const marker = document.createElement("span");
+  marker.style.cssText = "display:inline-block;width:0;height:0";
+  element.prepend(marker);
+  const baseline = marker.getBoundingClientRect().bottom;
+  marker.remove();
+  return baseline;
+}
+
+const left = (element: Element) => element.getBoundingClientRect().left;
+
+/** The status ring's middle sits on the title's first line, at the middle of its lower-case letters. */
+function ringOnTheLine(ring: Element, title: Element) {
+  const box = ring.getBoundingClientRect();
+  const xMiddle = firstBaseline(title) - Number.parseFloat(getComputedStyle(title).fontSize) / 4;
+  expect(Math.abs((box.top + box.bottom) / 2 - xMiddle)).toBeLessThanOrEqual(2);
+}
+
+// A failed test's note keeps its line breaks on its folded row as on an answered one, and a long URL in it wraps
+// inside the row on a phone instead of running past its edge.
+test("QaTest keeps a fail note's line breaks and wraps a long URL inside its row on a phone", async () => {
+  const url = "https://example.test/runs/export?filter=failed&columns=id,name,started,finished,duration,status";
+  const note = `The rows are not filtered.\n${url}`;
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="runs.csv holds the visible rows" verdict="fail" failNote={note} />
+      <QaTest.Result testId="QA2" title="Columns keep the table's order" meta="" steps={[]} expected="" verdict="fail" failNote={note} />
+    </QaTest>,
+  );
+  await atWindow(PHONE_WINDOW, () => {
+    for (const row of screen.getAllByRole("listitem")) {
+      const text = within(row).getByText((_content, element) => element?.textContent === note && element.children.length === 0);
+      const { right } = row.getBoundingClientRect();
+      expect(getComputedStyle(text).whiteSpace, row.textContent ?? "").toBe("pre-line");
+      expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(right);
+      expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
+    }
+  });
+});
+
+// Improvements item 2: a QA row is laid out on one grid. Its ring, its id and its title share one line, and what an
+// open test holds (its steps, the expected result, Pass and Fail, a failed test's note) starts at the title's left edge.
+test.each([
+  ["desktop", DESKTOP_WINDOW],
+  ["phone", PHONE_WINDOW],
+] as const)("QaTest rows share one grid on a %s: ring, id and title on one line, the open test's parts under the title", async (_size, size) => {
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null} />
+      <QaTest.Open testId="QA2" title="runs.csv holds the visible rows" meta="A2 · admin" steps={["Filter the runs.", "Press Export."]} expected="One row per visible run.">
+        <QaTest.Verdicts>
+          <QaTest.Verdict verdict="pass" pressed={false} />
+          <QaTest.Verdict verdict="fail" pressed />
+        </QaTest.Verdicts>
+        <p>The note of a failed test</p>
+      </QaTest.Open>
+      <QaTest.Result testId="QA3" title="Columns keep the table's order" meta="" steps={["Open runs.csv."]} expected="The table's order." verdict="fail" failNote="Swapped." />
+    </QaTest>,
+  );
+  await atWindow(size, () => {
+    const list = screen.getByRole("list", { name: "Tests" });
+    const [shut, open, result] = within(list).getAllByRole("listitem").filter((item) => item.parentElement === list) as HTMLElement[];
+    const shutTitle = within(shut as HTMLElement).getByText("Export sits above the table");
+    const openTitle = within(open as HTMLElement).getByText("runs.csv holds the visible rows");
+    const resultTitle = within(result as HTMLElement).getByText("Columns keep the table's order");
+
+    for (const [row, id, title] of [
+      [shut, "QA1", shutTitle],
+      [open, "QA2", openTitle],
+      [result, "QA3", resultTitle],
+    ] as const) {
+      expect(Math.abs(firstBaseline(within(row as HTMLElement).getByText(id)) - firstBaseline(title)), id).toBeLessThanOrEqual(1);
+      ringOnTheLine((row as HTMLElement).querySelector("[aria-hidden='true']") as Element, title);
+    }
+
+    // One left edge: the title's, in every row, and under it each part of the open test and of an answered one.
+    // A step is measured by its `li` box, which cannot see its number: the numbers hang outside it, in the id
+    // column (Ruling I-9), so this loop checks the step's text edge, not where its number sits.
+    const edge = left(openTitle);
+    expect(Math.abs(left(shutTitle) - edge)).toBeLessThanOrEqual(1);
+    expect(Math.abs(left(resultTitle) - edge)).toBeLessThanOrEqual(1);
+    for (const part of [
+      within(open as HTMLElement).getByText("Filter the runs."),
+      within(open as HTMLElement).getByText("Expected").parentElement as HTMLElement,
+      within(open as HTMLElement).getByRole("button", { name: "Pass" }),
+      within(open as HTMLElement).getByText("The note of a failed test"),
+      within(result as HTMLElement).getByText("Open runs.csv."),
+      within(result as HTMLElement).getByText("Expected").parentElement as HTMLElement,
+      within(result as HTMLElement).getByText("Swapped."),
+    ]) {
+      expect(Math.abs(left(part) - edge), part.textContent ?? "").toBeLessThanOrEqual(1);
+    }
+    // Nothing sticks out sideways on the phone.
+    expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+  });
+});
+
+/** The WCAG contrast of two computed `rgb(…)` colours. */
+function contrast(foreground: string, background: string): number {
+  const luminance = (colour: string) => {
+    const [r, g, b] = (colour.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map((part) => {
+      const channel = Number(part) / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const [light, dark] = [luminance(foreground), luminance(background)].toSorted((a, b) => b - a);
+  return (light! + 0.05) / (dark! + 0.05);
+}
+
+// The visual judge: only the open row was orange; the QA colour carries through the cell, the card
+// frame and every QA row (item 1). A shut row's id takes it; its verdict keeps green or red.
+test("a shut test's id is in the QA colour, readable on its row, and a marked one keeps its verdict's colour", () => {
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null} />
+      <QaTest.Shut testId="QA2" title="runs.csv holds the visible rows" verdict="fail" failNote={null} />
+      <QaTest.Shut testId="QA3" title="No rows" verdict={null} failNote={null} />
+    </QaTest>,
+  );
+  for (const id of ["QA1", "QA2", "QA3"]) {
+    const shown = screen.getByText(id);
+    const row = shown.closest("button")!;
+    expect(getComputedStyle(shown).color, id).toBe("rgb(255, 140, 66)");
+    expect(contrast(getComputedStyle(shown).color, getComputedStyle(row).backgroundColor), id).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(getComputedStyle(screen.getByText("Pass")).color).toBe("rgb(91, 227, 154)");
+  expect(getComputedStyle(screen.getByText("Fail")).color).toBe("rgb(255, 90, 102)");
+});

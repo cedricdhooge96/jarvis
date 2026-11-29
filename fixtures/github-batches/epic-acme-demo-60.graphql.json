@@ -1,0 +1,87 @@
+{
+  "graphql": "EpicTree",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 60
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 60,
+              "title": "Exports",
+              "state": "OPEN",
+              "updatedAt": "2026-11-02T10:00:00Z",
+              "repository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "subIssues": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "number": 61,
+                    "title": "Export as CSV",
+                    "state": "OPEN",
+                    "updatedAt": "2026-11-02T10:00:00Z",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 62,
+                    "title": "Export as JSON",
+                    "state": "OPEN",
+                    "updatedAt": "2026-11-02T10:00:00Z",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 63,
+                    "title": "Name the export file",
+                    "state": "OPEN",
+                    "updatedAt": "2026-11-02T10:00:00Z",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

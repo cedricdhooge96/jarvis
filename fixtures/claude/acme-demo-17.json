@@ -1,0 +1,22 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "few", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "a new table, its migration and the repository that writes it",
+    "tldr": "Store each audit entry in its own table, indexed on the user and the time. Entries are written once and never updated or deleted. Done when the table, its index and the writer exist with tests.",
+    "questions": [
+      {
+        "question": "Should the audit table keep entries of deleted users?",
+        "recommended": "Yes: an audit trail outlives the account.",
+        "evidence": "the body: entries are never updated or deleted",
+        "options": ["Keep them", "Delete them with the user"]
+      },
+      {
+        "question": "Which time zone do the entry times use?",
+        "recommended": "UTC, as the other tables store it.",
+        "evidence": "db/migrations/0004_runs.sql:12 stores created_at in UTC",
+        "options": ["UTC", "The user's time zone"]
+      }
+    ]
+  }
+}

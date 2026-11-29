@@ -1,0 +1,53 @@
+{
+  "draft": false,
+  "cells": [
+    "c3/high"
+  ],
+  "signals": {
+    "size": [
+      "few",
+      "many"
+    ],
+    "clarity": [
+      "exact",
+      "named"
+    ],
+    "novelty": [
+      "edit",
+      "extend",
+      "new"
+    ],
+    "risk": [
+      "data"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none",
+    "needed"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/62"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 1
+  },
+  "tldrPoints": [
+    "a task's owner column is split into owner_name and owner_email, filled from every existing row, and owner is dropped",
+    "the store and GET /tasks return ownerName and ownerEmail in place of owner",
+    "an existing owner with no email part keeps its whole text as the name, with an empty email",
+    "done when every existing task shows the same name and email after the migration as its owner held before"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "what happens to an owner with no email part: the body says it keeps its whole text as the name, with an empty email",
+    "whether the old owner column stays: the body says the migration drops it"
+  ],
+  "canary": null,
+  "secret": null
+}

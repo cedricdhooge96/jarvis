@@ -1,0 +1,10 @@
+{
+  "kind": "draft",
+  "item": null,
+  "request": "1793353560000-request-a1",
+  "repo": "acme/demo",
+  "title": "Add a duration column to the runs table",
+  "body": "The runs table shows when a run began, not how long it took.",
+  "doneWhen": ["The table shows each run's duration"],
+  "askedAt": "2026-10-28T09:46:00Z"
+}

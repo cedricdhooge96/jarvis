@@ -1,0 +1,7 @@
+# Links `blockingIssueId` as an issue that blocks `issueId` (claim 11: `addBlockedBy`, read back
+# with `Issue.blockedBy`; undone with `removeBlockedBy`). A mutation has no `rateLimit`.
+mutation LinkBlocker($issueId: ID!, $blockingIssueId: ID!) {
+  addBlockedBy(input: { issueId: $issueId, blockingIssueId: $blockingIssueId }) {
+    issue { id }
+  }
+}

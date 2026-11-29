@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "name": "every name has a value",
+      "template": "Implement #{n} in {repo} {how}.",
+      "values": { "n": "101", "repo": "acme/demo", "how": "with the fix-issue skill" },
+      "text": "Implement #101 in acme/demo with the fix-issue skill.",
+      "missing": []
+    },
+    {
+      "name": "a name twice gets its value twice",
+      "template": "Port {port}; check {port} again.",
+      "values": { "port": "5173" },
+      "text": "Port 5173; check 5173 again.",
+      "missing": []
+    },
+    {
+      "name": "a value holding braces is not filled again",
+      "template": "Answers:\n{answers}\nTrack: {track}.",
+      "values": { "answers": "- use {track} as {n}", "track": "standard" },
+      "text": "Answers:\n- use {track} as {n}\nTrack: standard.",
+      "missing": []
+    },
+    {
+      "name": "a name that is not a placeholder is left alone",
+      "template": "Keep {1bad}, { spaced }, {} and {a-b}; fill {ok_1}.",
+      "values": { "ok_1": "yes" },
+      "text": "Keep {1bad}, { spaced }, {} and {a-b}; fill yes.",
+      "missing": []
+    },
+    {
+      "name": "an unknown name is missing, once, in order",
+      "template": "{repo} {zeta} {alpha} {zeta}",
+      "values": { "repo": "acme/demo", "unused": "x" },
+      "text": "acme/demo {zeta} {alpha} {zeta}",
+      "missing": ["zeta", "alpha"]
+    },
+    {
+      "name": "an empty value is a value",
+      "template": "Request the reviewers {reviewers}{copilot}.",
+      "values": { "reviewers": "reviewer-a", "copilot": "" },
+      "text": "Request the reviewers reviewer-a.",
+      "missing": []
+    }
+  ]
+}

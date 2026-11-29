@@ -1,0 +1,37 @@
+{
+  "kind": "design",
+  "item": "acme-demo-21",
+  "fields": [
+    [
+      "Goal",
+      "An export of 10,000 orders takes under 5 seconds."
+    ],
+    [
+      "Approach",
+      "Add an index on created_at. Stream the rows to the file."
+    ],
+    [
+      "Parts",
+      "One migration\nThe export endpoint\nA progress line on the button"
+    ],
+    [
+      "Not doing",
+      "Background exports. New file formats."
+    ],
+    [
+      "Open points",
+      "The index on the live database: run it at night?"
+    ]
+  ],
+  "words": 46,
+  "next": [
+    "Make issues",
+    "Start a Feature flow"
+  ],
+  "made": [
+    41,
+    null,
+    null
+  ],
+  "askedAt": "2026-11-22T09:20:00.000Z"
+}

@@ -1,0 +1,228 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useSendLock } from "../hooks/useSendLock";
+import { AGENTS_AT_ONCE } from "../model/batches";
+import { inboxNewBatch } from "../model/inboxDocs";
+import { parseSource, sourceName, SOURCE_CARDS, type SourceKind } from "../model/sources";
+import type { Source } from "../protocol/generated/Source";
+import type { SourcePreview } from "../protocol/generated/SourcePreview";
+import { sourcePreviewOf } from "../transport/transport";
+import { errorText, replyError, sendDoc, type Send } from "./send";
+import { Button } from "./ui/Button";
+import { ChoiceCards } from "./ui/ChoiceCards";
+import { Dialog } from "./ui/Dialog";
+import { Stepper } from "./ui/Stepper";
+import { TextField } from "./ui/TextField";
+
+/** The dialog's one send: a second press in the same tick, before the locked render, writes nothing. */
+const CREATING = "create";
+
+/** How long the line rests before Jarvis is asked what it reads (one `source.preview` per pause, not per key). */
+const PREVIEW_AFTER_MS = 300;
+
+/** Board 4.3 opens on the epic card. */
+const FIRST_CARD: SourceKind = "epic";
+
+const CARDS = SOURCE_CARDS.map(({ kind, title, detail }) => ({ value: kind, title, detail }));
+
+export type NewBatchProps = {
+  open: boolean;
+  onClose(): void;
+  /** The header's + New batch, which takes the focus back on close. */
+  returnFocus: RefObject<HTMLElement | null>;
+  send: Send;
+  /** The clock the doc is stamped by. */
+  now(): number;
+  /** Shows a failed write in the banner, or clears it with null. */
+  onNotice(text: string | null): void;
+  /** The batch went through: the HUD says so. */
+  onSent(): void;
+};
+
+/**
+ * New batch (board 4.3, spec §5.4, D13): a source card, its one field, what Jarvis understood of it (`source.preview`,
+ * asked once the typing rests), the batch's name (the source's until the user names it), its agents at once, then
+ * Create batch, one `newBatch` doc. A line that names no source says what it needs, and so does a source Jarvis finds
+ * nothing behind; both keep Create off, and so does a preview not answered yet. A preview Jarvis cannot answer says
+ * why and leaves Create on: the engine reads the source again when it takes the doc. A failed write says why in the dialog and the banner and keeps what was
+ * typed; a sent one clears the form and closes the dialog. A remote tab may create a batch (the engine's gate allows
+ * `newBatch` and `source.preview` from a paired browser: a batch is work, spec §5.7).
+ */
+export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSent }: NewBatchProps) {
+  const [picked, setPicked] = useState<SourceKind>(FIRST_CARD);
+  const [line, setLine] = useState("");
+  // The name the user typed; null while it follows the source.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const [agentsAtOnce, setAgentsAtOnce] = useState<number>(AGENTS_AT_ONCE.initial);
+  const [error, setError] = useState<string | null>(null);
+  const lock = useSendLock();
+  const readId = useId();
+  const parsed = parseSource(line, picked);
+  const { source } = parsed;
+  // A keyword or a link wins over the card: the card of what the line reads as shows checked.
+  const kind = source?.type ?? picked;
+  const card = SOURCE_CARDS.find((each) => each.kind === kind) ?? SOURCE_CARDS[0]!;
+  const read = useSourcePreview(send, source);
+  const name = typedName ?? (source === null ? "" : sourceName(source));
+  // Create waits for Jarvis's answer: nothing shows a `newBatch` doc the engine refuses later. A preview Jarvis
+  // cannot answer leaves it on: the engine reads the source again when it takes the doc.
+  const canCreate = source !== null && ((read.state === "read" && read.preview.error === null) || read.state === "failed") && !lock.has(CREATING);
+
+  /** A card asks for its own field: the line empties. The focus stays on the card, so the arrow keys go on picking. */
+  function pick(next: SourceKind) {
+    setPicked(next);
+    setLine("");
+  }
+
+  function close() {
+    setError(null);
+    onClose();
+  }
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (source === null || !canCreate || !lock.start(CREATING)) {
+      return;
+    }
+    const doc = inboxNewBatch({ source, name, agentsAtOnce, now: now() });
+    const sent = await sendDoc(send, doc, "New batch", (notice) => {
+      setError(notice);
+      onNotice(notice);
+    });
+    lock.finish(CREATING);
+    if (!sent) {
+      return;
+    }
+    setPicked(FIRST_CARD);
+    setLine("");
+    setTypedName(null);
+    setAgentsAtOnce(AGENTS_AT_ONCE.initial);
+    close();
+    onSent();
+  }
+
+  return (
+    <Dialog open={open} onClose={close} returnFocus={returnFocus} size="wide" data-part="new-batch-dialog">
+      <Dialog.Form data-action="new-batch" onSubmit={(event) => void create(event)}>
+        <Dialog.Title tone="accent">New batch</Dialog.Title>
+        <ChoiceCards label="Source" value={kind} options={CARDS} onValueChange={pick} data-part="source-cards" />
+        <TextField
+          label={card.field}
+          name="source"
+          data-part="source-line"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          placeholder={card.placeholder}
+          aria-describedby={readId}
+          value={line}
+          onChange={(event) => setLine(event.target.value)}
+        />
+        <ReadBack id={readId} parsedError={parsed.error} hasSource={source !== null} read={read} />
+        <TextField label="Name" name="name" data-part="batch-name" autoComplete="off" value={name} onChange={(event) => setTypedName(event.target.value)} />
+        <Stepper value={agentsAtOnce} min={AGENTS_AT_ONCE.min} max={AGENTS_AT_ONCE.max} onChange={setAgentsAtOnce} label="Limits for this batch: agents at once" labelLook="row">
+          <Stepper.Minus data-action="step-agents-at-once" data-step="-1" aria-label="Fewer agents" />
+          <Stepper.Value name="agentsAtOnce" data-part="agents-at-once" />
+          <Stepper.Plus data-action="step-agents-at-once" data-step="1" aria-label="More agents" />
+        </Stepper>
+        <Dialog.Error data-part="new-batch-error">{error}</Dialog.Error>
+        <Dialog.Actions>
+          <Button variant="dim" data-action="close-dialog" data-dialog="new-batch" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" data-part="new-batch-submit" disabled={!canCreate}>
+            Create batch
+          </Button>
+        </Dialog.Actions>
+      </Dialog.Form>
+    </Dialog>
+  );
+}
+
+/** What Jarvis made of the source so far: nothing asked, being read, its answer, or why it could not answer. */
+type Read = { state: "none" } | { state: "reading" } | { state: "read"; preview: SourcePreview } | { state: "failed"; why: string };
+
+/**
+ * Jarvis's preview of `source` (`source.preview`, D13), asked once the line rests for `PREVIEW_AFTER_MS`. An answer
+ * shows only while the line still reads as the source it answers, and a reply to an older request is dropped, as Pick
+ * issues does: an old Understood line never stands under new text.
+ */
+function useSourcePreview(send: Send, source: Source | null): Read {
+  const key = source === null ? null : JSON.stringify(source);
+  const [answered, setAnswered] = useState<{ key: string; read: Read } | null>(null);
+  const asked = useRef(0);
+
+  useEffect(() => {
+    if (key === null) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      asked.current += 1;
+      const round = asked.current;
+      const show = (read: Read) => {
+        if (round === asked.current) {
+          setAnswered({ key, read });
+        }
+      };
+      send({ type: "source.preview", req: `preview-${round}`, source: JSON.parse(key) as Source }).then(
+        (reply) => {
+          if (!reply.ok) {
+            show({ state: "failed", why: replyError(reply) });
+            return;
+          }
+          try {
+            show({ state: "read", preview: sourcePreviewOf(reply.result) });
+          } catch (error) {
+            show({ state: "failed", why: errorText(error) });
+          }
+        },
+        (error: unknown) => show({ state: "failed", why: errorText(error) }),
+      );
+    }, PREVIEW_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [send, key]);
+
+  if (key === null) {
+    return { state: "none" };
+  }
+  return answered?.key === key ? answered.read : { state: "reading" };
+}
+
+type ReadBackProps = { id: string; parsedError: string | null; hasSource: boolean; read: Read };
+
+/** Board 4.3's line under the field: Understood and what Jarvis read, or (its FAILS) what it read and what it needs. */
+function ReadBack({ id, parsedError, hasSource, read }: ReadBackProps) {
+  if (!hasSource) {
+    return parsedError === null ? (
+      <Dialog.Status id={id} tone="reading" data-part="source-read" />
+    ) : (
+      <Dialog.Status id={id} tone="refused" data-part="source-read">
+        {parsedError}
+      </Dialog.Status>
+    );
+  }
+  switch (read.state) {
+    case "none":
+    case "reading":
+      return (
+        <Dialog.Status id={id} tone="reading" data-part="source-read">
+          Jarvis reads the source…
+        </Dialog.Status>
+      );
+    case "failed":
+      return (
+        <Dialog.Status id={id} tone="reading" data-part="source-read">
+          Jarvis could not read the source: {read.why}
+        </Dialog.Status>
+      );
+    case "read":
+      return read.preview.error === null ? (
+        <Dialog.Status id={id} tone="read" caption="Understood" data-part="source-read">
+          {read.preview.understood}
+        </Dialog.Status>
+      ) : (
+        <Dialog.Status id={id} tone="refused" data-part="source-read">
+          {read.preview.error}
+        </Dialog.Status>
+      );
+  }
+}

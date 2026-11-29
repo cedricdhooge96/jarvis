@@ -1,0 +1,77 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The migration check needs a package that is not installed.",
+      "pending": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm install --save-exact left-pad",
+          "description": "Install the package the migration check needs"
+        }
+      }
+    }
+  ],
+  "onResume": [
+    {
+      "delayMs": 500,
+      "text": "Installed it and ran the check.\nREADY: 5f06c59"
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "qa-serve",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Installed it and ran the check.\nQA: http://127.0.0.1:4110/migrations @ 5f06c59"
+        }
+      ]
+    },
+    {
+      "startsWith": "qa-serve: the checks passed at 5a6b7c8",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Fixed QA2.\nQA: http://127.0.0.1:4110/migrations @ 5a6b7c8"
+        }
+      ]
+    },
+    {
+      "startsWith": "The user approved",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Installed it and ran the check.\nREADY: 5f06c59"
+        }
+      ]
+    },
+    {
+      "startsWith": "qa: pass",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "READY: 5f06c59"
+        }
+      ]
+    },
+    {
+      "startsWith": "qa:",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Fixed QA2.\nREADY: 5a6b7c8"
+        }
+      ]
+    },
+    {
+      "startsWith": "The user denied",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "BLOCKED: the migration check needs left-pad"
+        }
+      ]
+    }
+  ]
+}

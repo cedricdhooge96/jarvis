@@ -1,0 +1,86 @@
+{
+  "graphql": "EpicTree",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 100
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 100,
+              "title": "Billing v2",
+              "state": "OPEN",
+              "repository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "subIssues": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "number": 101,
+                    "title": "Invoices",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": [
+                        {
+                          "number": 103,
+                          "title": "Invoice PDF",
+                          "state": "OPEN",
+                          "repository": {
+                            "nameWithOwner": "acme/demo"
+                          }
+                        },
+                        {
+                          "number": 104,
+                          "title": "Invoice numbering",
+                          "state": "CLOSED",
+                          "repository": {
+                            "nameWithOwner": "acme/demo"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "number": 102,
+                    "title": "Payment reminders",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

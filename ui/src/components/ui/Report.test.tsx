@@ -1,0 +1,52 @@
+import { render, screen, within } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+import "../../index.css";
+import { unmountAll } from "../test-support";
+import { Button } from "./Button";
+import { MonoChip } from "./MonoChip";
+import { Report } from "./Report";
+
+afterEach(unmountAll);
+
+test("Report is board 6.3's card: a region named by its head, green edge, counts in their tones, rows, a note and actions", () => {
+  render(
+    <Report>
+      <Report.Head title="BATCH epic #40 · DONE" time="2 days 3 h" />
+      <Report.Tallies>
+        <Report.Tally count={8} word="merged" tone="success" />
+        <Report.Tally count={1} word="skipped" tone="idle" />
+        <Report.Tally count={0} word="blocked" tone="danger" />
+      </Report.Tallies>
+      <Report.Rows label="Each Item">
+        <Report.Row name="#102" title="Add CSV export" link="PR #118" outcome={<MonoChip.Outcome outcome="merged" />} />
+        <Report.Row name="#33" title="Log slow queries" link="—" outcome={<MonoChip.Outcome outcome="blocked" />}>
+          <Report.Reason action={<Button>Retry</Button>}>the migration conflicts with #29</Report.Reason>
+        </Report.Row>
+      </Report.Rows>
+      <Report.Note tone="success">Left behind: nothing.</Report.Note>
+      <Report.Actions>
+        <Button>Copy as text</Button>
+      </Report.Actions>
+    </Report>,
+  );
+  const card = screen.getByRole("region", { name: "BATCH epic #40 · DONE" });
+  expect(getComputedStyle(card).borderTopColor).toBe("rgb(91, 227, 154)");
+  expect(getComputedStyle(card).backgroundColor).toBe("rgb(11, 22, 34)");
+  expect(getComputedStyle(within(card).getByRole("heading")).fontFamily).toMatch(/^Orbitron/);
+  const numbers = [...card.querySelectorAll("[data-tally] dd")].map((number) => [number.textContent, getComputedStyle(number).color]);
+  expect(numbers).toEqual([
+    ["8", "rgb(91, 227, 154)"],
+    ["1", "rgb(143, 166, 186)"],
+    ["0", "rgb(255, 90, 102)"],
+  ]);
+  const rows = within(within(card).getByRole("list", { name: "Each Item" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.querySelector("[data-outcome]")?.textContent)).toEqual(["merged", "blocked"]);
+  expect(getComputedStyle(rows[1]!.querySelector("[data-outcome]")!).color).toBe("rgb(255, 90, 102)");
+  expect(getComputedStyle(within(rows[1]!).getByText("the migration conflicts with #29")).color).toBe("rgb(255, 90, 102)");
+  expect(getComputedStyle(within(card).getByText("Left behind: nothing.")).color).toBe("rgb(91, 227, 154)");
+});
+
+test("Report.Note's idle tone is muted: a report with nothing to do", () => {
+  render(<Report.Note tone="idle">Nothing to do.</Report.Note>);
+  expect(getComputedStyle(screen.getByText("Nothing to do.")).color).toBe("rgb(143, 166, 186)");
+});

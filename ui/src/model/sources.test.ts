@@ -1,0 +1,94 @@
+import { describe, expect, test } from "vitest";
+import type { Source } from "../protocol/generated/Source";
+import { MY_ITERATION, SOURCE_CARDS, parseSource, sourceName } from "./sources";
+
+describe("parseSource", () => {
+  test("reads each card's own field", () => {
+    expect(parseSource("acme/6", "iteration").source).toEqual({ type: "iteration", project: "acme/6", query: MY_ITERATION });
+    expect(parseSource("acme/demo#40", "epic").source).toEqual({ type: "epic", ref: "acme/demo#40" });
+    expect(parseSource("label:bug in acme/demo", "label").source).toEqual({ type: "label", repo: "acme/demo", label: "bug" });
+    expect(parseSource('milestone "v2.0" in acme/demo', "label").source).toEqual({ type: "label", repo: "acme/demo", milestone: "v2.0" });
+    expect(parseSource("acme/demo#4 #7 other/sdk#12", "list").source).toEqual({ type: "list", refs: ["acme/demo#4", "acme/demo#7", "other/sdk#12"] });
+    expect(parseSource("acme/6 view 3 label:bug", "view").source).toEqual({ type: "view", project: "acme/6", view: 3, query: "label:bug" });
+  });
+
+  test("takes a keyword on any card, and it wins over the card", () => {
+    expect(parseSource("epic acme/demo#40", "list").source).toEqual({ type: "epic", ref: "acme/demo#40" });
+    expect(parseSource("my iteration acme/6", "epic").source).toEqual({ type: "iteration", project: "acme/6", query: MY_ITERATION });
+    // A bare board is my iteration on any card but the view card; words after it are its filter.
+    expect(parseSource("acme/6", "epic").source).toEqual({ type: "iteration", project: "acme/6", query: MY_ITERATION });
+    expect(parseSource("https://github.com/orgs/acme/projects/6", "list").source).toEqual({ type: "iteration", project: "acme/6", query: MY_ITERATION });
+    expect(parseSource("acme/6 assignee:@me", "iteration").source).toEqual({ type: "iteration", project: "acme/6", query: "assignee:@me" });
+    expect(parseSource("label:bug in acme/demo", "epic").source?.type).toBe("label");
+    expect(parseSource('acme/demo label:"good first issue"', "list").source).toEqual({ type: "label", repo: "acme/demo", label: "good first issue" });
+  });
+
+  test("reads a pasted GitHub link", () => {
+    expect(parseSource("https://github.com/acme/demo/issues/40", "epic").source).toEqual({ type: "epic", ref: "acme/demo#40" });
+    expect(parseSource("https://github.com/acme/demo/issues/40", "list").source).toEqual({ type: "list", refs: ["acme/demo#40"] });
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/3?filterQuery=label%3Abug", "iteration").source).toEqual({
+      type: "view",
+      project: "acme/6",
+      view: 3,
+      query: "label:bug",
+    });
+    expect(parseSource("https://github.com/orgs/acme/projects/6", "iteration").source).toEqual({ type: "iteration", project: "acme/6", query: MY_ITERATION });
+    expect(parseSource("https://github.com/acme/demo/issues?q=is%3Aopen+label%3Abug", "label").source).toEqual({
+      type: "label",
+      repo: "acme/demo",
+      search: "is:open label:bug",
+    });
+    expect(parseSource("https://github.com/acme/demo/issues/4 https://github.com/acme/demo/issues/7", "epic").source).toEqual({
+      type: "list",
+      refs: ["acme/demo#4", "acme/demo#7"],
+    });
+  });
+
+  test("a line that names no source says what Jarvis read and what it needs", () => {
+    expect(parseSource("", "epic")).toEqual({ source: null, error: null });
+    expect(parseSource("acme/demo", "label").error).toBe('Not a source: acme/demo. Add label:… or milestone "…" to the repository.');
+    expect(parseSource("acme/demo", "epic").error).toBe("Not a source: acme/demo. Add the issue number: owner/repo#n.");
+    expect(parseSource("label:bug", "label").error).toBe("Not a source: label:bug. Name the repository: … in owner/repo.");
+    expect(parseSource("epic acme/demo#1 #2", "epic").error).toBe("Not a source: epic acme/demo#1 #2. An epic is one issue: owner/repo#n.");
+    expect(parseSource("acme/6", "view").error).toBe("Not a source: acme/6. Add the view: owner/number view n.");
+    expect(parseSource("make it faster", "list").error).toBe("Not a source: make it faster. Give an issue, an epic, a board link or a label.");
+  });
+
+  test("a number loses its leading zeros", () => {
+    expect(parseSource("acme/6 view 03 label:bug", "view").source).toEqual({ type: "view", project: "acme/6", view: 3, query: "label:bug" });
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/03", "view").source).toEqual({ type: "view", project: "acme/6", view: 3 });
+    expect(parseSource("acme/demo#007", "list").source).toEqual({ type: "list", refs: ["acme/demo#7"] });
+  });
+});
+
+describe("sourceName", () => {
+  test("names a batch after its source in a few words, as board 4.3's epic #40", () => {
+    const cases: [Source, string][] = [
+      [{ type: "iteration", project: "acme/6", query: MY_ITERATION }, "my iteration"],
+      [{ type: "iteration", project: "acme/6", query: "label:bug" }, "board acme/6"],
+      [{ type: "epic", ref: "acme/demo#40" }, "epic #40"],
+      [{ type: "label", repo: "acme/demo", label: "bug" }, "label bug"],
+      [{ type: "label", repo: "acme/demo", milestone: "v2" }, "milestone v2"],
+      [{ type: "label", repo: "acme/demo", search: "export" }, '"export"'],
+      [{ type: "view", project: "acme/6", view: 3 }, "view 3"],
+      [{ type: "list", refs: ["acme/demo#4"] }, "issue #4"],
+      [{ type: "list", refs: ["acme/demo#4", "acme/demo#7"] }, "2 issues"],
+    ];
+    for (const [source, name] of cases) {
+      expect(sourceName(source)).toBe(name);
+    }
+  });
+});
+
+describe("SOURCE_CARDS", () => {
+  test("are board 4.3's five, in its order and words, one per source kind", () => {
+    expect(SOURCE_CARDS.map(({ kind, title, detail }) => [kind, title, detail])).toEqual([
+      ["iteration", "My iteration", "A board iteration, assigned to me"],
+      ["epic", "Epic, start to end", "Every sub-issue; the epic closes last"],
+      ["label", "Label or milestone", "Open issues with a label or milestone"],
+      ["view", "Board view", "A saved view, with a filter"],
+      ["list", "Hand-picked", "A list of issues"],
+    ]);
+    expect(SOURCE_CARDS.find((card) => card.kind === "epic")).toMatchObject({ field: "Epic", placeholder: "acme/demo#40 or a link" });
+  });
+});

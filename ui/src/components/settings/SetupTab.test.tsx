@@ -1,0 +1,232 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "vitest/browser";
+import { afterEach, expect, test } from "vitest";
+import "../../index.css";
+import type { HostView } from "../../protocol/generated/HostView";
+import type { InboxDoc } from "../../protocol/generated/InboxDoc";
+import type { InboxEntry } from "../../protocol/generated/InboxEntry";
+import type { Request } from "../../protocol/generated/Request";
+import { LOCAL_HOST } from "../../transport/localHost";
+import { mountApp, openSettings, SAMPLES, seeded, settingsDialog, unmountAll, type Mounted } from "../test-support";
+
+afterEach(unmountAll);
+
+const section = () => document.querySelector<HTMLElement>("[data-part=repositories]")!;
+const pageOf = (page: string) => section().querySelector<HTMLElement>(`[role=tabpanel][data-repo-page=${page}]`)!;
+const rowOf = (label: string) => within(pageOf("setup")).getByRole("group", { name: label });
+const bar = () => document.querySelector<HTMLElement>("[data-part=apply-bar]");
+
+/** acme/site confirmed with a proposal: the install and the checks found, the dev server proposed. */
+const SITE = {
+  "acme/site": {
+    state: "confirmed" as const,
+    connectedAt: "2026-11-18T09:00:00.000Z",
+    proposal: {
+      setup: {
+        install: "pnpm install",
+        checks: ["pnpm lint", "pnpm test"],
+        parts: null,
+        devServer: { command: "pnpm dev", port: 3000, workerPorts: 3010 },
+        filesToCopy: null,
+        prTemplate: null,
+        reviewers: null,
+        board: null,
+        permissionMode: null,
+        allowList: null,
+      },
+      sources: {
+        install: { kind: "found" as const, file: "pnpm-lock.yaml" },
+        checks: { kind: "found" as const, file: ".github/workflows/ci.yml" },
+        devServer: { kind: "proposed" as const },
+      },
+      noTests: false,
+    },
+  },
+};
+
+/** The repoSetup docs the HUD sent. */
+const setupDocs = (app: Mounted) =>
+  app.transport.sent.flatMap((request: Request) =>
+    request.type === "inbox.add" && request.doc.kind === "repoSetup" ? [request.doc as Extract<InboxDoc, { kind: "repoSetup" }>] : [],
+  );
+
+/** Mounts a Run on acme/site and opens Settings' Repositories on it. */
+async function openSite(): Promise<Mounted> {
+  const app = mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos: SITE }) });
+  await openSettings("repositories");
+  await waitFor(() => expect(pageOf("setup")).toBeTruthy());
+  return app;
+}
+
+test("every tab is live: Flows since user-flow P4, Machines since P5 Task 9", async () => {
+  await openSite();
+  const tabs = within(section().querySelector<HTMLElement>("[data-part=repo-page-tabs]")!).getAllByRole("tab");
+
+  // Board 3.11's five tabs: Permissions since P2, Flows since P4, Machines since P5 (Decision D2).
+  expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("aria-selected"), tab.hasAttribute("disabled")])).toEqual([
+    ["Setup", "true", false],
+    ["Machines", "false", false],
+    ["Flows", "false", false],
+    ["Permissions", "false", false],
+    ["Models", "false", false],
+  ]);
+});
+
+test("the_setup_tab_has_no_moved_rows", async () => {
+  await openSite();
+
+  // Board 3.12's Setup: install, checks, dev server, PR template, reviewers, board words (and parts, files to copy).
+  const labels = [...pageOf("setup").querySelectorAll<HTMLElement>("[data-part=setup-rows] > [role=group] [data-part=label]")].map((label) => label.textContent);
+  expect(labels).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "Board words"]);
+  for (const moved of ["Merge", "Plan", "Your instructions", "Cherry-pick", "Design check", "Hand-off", "Review · step 9", "Follow and merge"]) {
+    expect(within(pageOf("setup")).queryByRole("group", { name: moved }), moved).toBeNull();
+  }
+  // The moved rows link to the Flows tab, where their steps edit them.
+  await userEvent.click(within(pageOf("setup")).getByRole("button", { name: "Merge, plan, review and the other steps: open Flows" }));
+  await waitFor(() => expect(pageOf("flows").hidden).toBe(false));
+});
+
+test("every Setup row shows its value and its source chip; a check typed in reads SET HERE after Apply", async () => {
+  const app = await openSite();
+  const chipOf = (label: string) => rowOf(label).querySelector<HTMLElement>("[data-part=source]")!.textContent;
+
+  expect(chipOf("Install")).toBe("Found · lockfile");
+  expect(chipOf("Checks")).toBe("Found · CI file");
+  expect(chipOf("Dev server")).toBe("Proposed");
+  expect(chipOf("Reviewers")).toBe("Default");
+  expect(within(rowOf("Install")).getByRole("textbox", { name: "Install" })).toHaveProperty("value", "pnpm install");
+  expect(within(rowOf("Checks")).getAllByRole("textbox").map((field) => (field as HTMLInputElement).value)).toEqual(["pnpm lint", "pnpm test"]);
+  // User-flow P4: the step-shaped rows and the five rules moved into the flows (the Flows tab, Task 13).
+  expect(within(pageOf("setup")).queryByRole("group", { name: "Follow and merge" })).toBeNull();
+  for (const moved of ["Merge", "Plan", "Your instructions", "Cherry-pick", "Design check", "Hand-off", "Review · step 9"]) {
+    expect(within(pageOf("setup")).queryByRole("group", { name: moved }), moved).toBeNull();
+  }
+
+  await userEvent.click(within(rowOf("Checks")).getByRole("button", { name: "+ Add a check" }));
+  await userEvent.type(within(rowOf("Checks")).getAllByRole("textbox")[2]!, "pnpm build");
+  expect(rowOf("Checks").querySelector("[data-part=staged-mark]")?.textContent).toMatch(/^STAGED · was pnpm lint · pnpm test/);
+  expect(setupDocs(app)).toEqual([]);
+
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+
+  await waitFor(() => expect(chipOf("Checks")).toBe("Set here"));
+  expect(setupDocs(app).map((doc) => [doc.repo, doc.rows.checks])).toEqual([["acme/site", ["pnpm lint", "pnpm test", "pnpm build"]]]);
+  // Reset goes back one layer: to the checks found in the CI file.
+  await userEvent.click(within(rowOf("Checks")).getByRole("button", { name: "Reset Checks" }));
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+  await waitFor(() => expect(chipOf("Checks")).toBe("Found · CI file"));
+  expect(setupDocs(app).at(-1)?.rows.checks).toBeNull();
+});
+
+test("a check with a quote is refused before Apply, in the engine's words", async () => {
+  const app = await openSite();
+
+  await userEvent.type(within(rowOf("Install")).getByRole("textbox", { name: "Install" }), " 'x'");
+
+  expect(section().querySelector("[data-part=repo-reasons]")?.textContent).toContain("Install: the install: quotes are not supported");
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+  expect(setupDocs(app)).toEqual([]);
+});
+
+test("the_models_tab_holds_the_floor_and_the_ceiling", async () => {
+  await openSite();
+
+  await userEvent.click(within(section()).getByRole("tab", { name: "Models" }));
+
+  expect(pageOf("models").hidden).toBe(false);
+  expect(pageOf("setup").hidden).toBe(true);
+  // The rater's model, effort and access moved into step 2 in user-flow P4 (the Flows tab, Task 13).
+  expect([...pageOf("models").querySelectorAll<HTMLElement>("[role=radiogroup][data-setting]")].map((group) => group.dataset["setting"])).toEqual(["workerFloor", "workerCeiling"]);
+  expect([...pageOf("setup").querySelectorAll<HTMLElement>("[role=radiogroup][data-setting]")]).toEqual([]);
+});
+
+test("connect_lists_found_clones_with_set_up", async () => {
+  const app = await openSite();
+  const hosts: HostView[] = [
+    {
+      ...LOCAL_HOST,
+      clones: [
+        { repo: "acme/site", path: "/home/dev/site" },
+        { repo: "acme/web", path: "/home/dev/web" },
+      ],
+    },
+  ];
+  app.transport.setHosts(hosts);
+
+  await userEvent.click(within(section()).getByRole("button", { name: "+ Connect a repository" }));
+  const list = section().querySelector<HTMLElement>("[data-part=connect-list]")!;
+
+  // Only the clones that are not connected, each with Set up, which acts at once.
+  expect([...list.querySelectorAll<HTMLElement>("[data-clone]")].map((row) => row.dataset["clone"])).toEqual(["acme/web"]);
+  expect(list.textContent).toContain("act at once");
+  // The local host is "this machine".
+  expect(list.textContent).toContain("On this machine: /home/dev/web.");
+  await userEvent.click(within(list).getByRole("button", { name: "Set up acme/web" }));
+
+  await waitFor(() => expect(setupDocs(app).map((doc) => doc.repo)).toEqual(["acme/web"]));
+  expect(Object.values(setupDocs(app)[0]!.rows).every((row) => row === null)).toBe(true);
+  expect(bar()).toBeNull();
+  await waitFor(() => expect(section().querySelector("[data-repo-tab='acme/web']")).toBeTruthy());
+});
+
+test("profiles_are_not_in_the_rail", async () => {
+  mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos: SITE }) });
+  await openSettings();
+  await waitFor(() => expect(settingsDialog().querySelector("[data-action=open-section]")).toBeTruthy());
+  const rail = [...settingsDialog().querySelectorAll<HTMLElement>("[data-action=open-section]")].map((row) => row.dataset["section"]);
+
+  expect(rail).not.toContain("profiles");
+  expect(rail).toContain("repositories");
+  expect(settingsDialog().textContent).not.toMatch(/Profiles?\b/);
+});
+
+test("the setup card's Edit opens the Setup tab at its repository", async () => {
+  mountApp({ fixture: "parity" });
+  const card = await screen.findByTestId("question-setup-acme--api");
+
+  await userEvent.click(within(card).getByRole("button", { name: "Edit" }));
+
+  await waitFor(() => expect(settingsDialog().open).toBe(true));
+  expect(section().querySelector("[data-repo-tab='acme/api']")?.getAttribute("aria-selected")).toBe("true");
+  expect(within(section()).getByRole("tab", { name: "Setup" }).getAttribute("aria-selected")).toBe("true");
+  expect(pageOf("setup").hidden).toBe(false);
+});
+
+test("a space or a comma typed after a live value stays: a FOUND install, a check set here, a login set here", async () => {
+  const at = "2026-11-18T09:30:00.000Z";
+  const doc = {
+    id: `${Date.parse(at)}-repoSetup-site`,
+    kind: "repoSetup",
+    repo: "acme/site",
+    rows: { ...SITE["acme/site"].proposal.setup, install: null, devServer: null, checks: ["pnpm test"], reviewers: { kind: "logins", logins: ["alice"] } },
+    at,
+    doneAt: at,
+    note: null,
+  } as InboxEntry;
+  const app = mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos: SITE, inbox: [doc] }) });
+  await openSettings("repositories");
+  await waitFor(() => expect(rowOf("Checks").querySelector("[data-part=source]")?.textContent).toBe("Set here"));
+
+  const install = within(rowOf("Install")).getByRole("textbox", { name: "Install" });
+  await userEvent.type(install, " --x");
+  expect(install).toHaveProperty("value", "pnpm install --x");
+  const check = within(rowOf("Checks")).getByRole("textbox", { name: "Check 1" });
+  await userEvent.type(check, " --x");
+  expect(check).toHaveProperty("value", "pnpm test --x");
+  const logins = within(rowOf("Reviewers")).getByRole("textbox", { name: "Logins, between commas" });
+  await userEvent.type(logins, ", bob");
+  expect(logins).toHaveProperty("value", "alice, bob");
+
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+  await waitFor(() => expect(setupDocs(app).at(-1)?.rows).toMatchObject({ install: "pnpm install --x", checks: ["pnpm test --x"], reviewers: { kind: "logins", logins: ["alice", "bob"] } }));
+});
+
+test("the mode and the list are the Permissions tab's: no row of theirs in the Setup tab", async () => {
+  const app = await openSite();
+  expect(within(pageOf("setup")).queryByRole("group", { name: "Mode" })).toBeNull();
+  expect(within(pageOf("setup")).queryByRole("group", { name: "Allowed commands" })).toBeNull();
+
+  await userEvent.type(within(rowOf("Install")).getByRole("textbox", { name: "Install" }), " --x");
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+  await waitFor(() => expect(setupDocs(app).at(-1)?.rows.install).toBe("pnpm install --x"));
+});

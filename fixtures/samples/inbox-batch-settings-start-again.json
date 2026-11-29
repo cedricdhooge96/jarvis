@@ -1,0 +1,11 @@
+{
+  "kind": "batchSettings",
+  "batch": "b2",
+  "agentsAtOnce": null,
+  "newItems": null,
+  "close": false,
+  "startAgain": true,
+  "at": "2026-10-28T09:50:00Z",
+  "doneAt": null,
+  "note": null
+}

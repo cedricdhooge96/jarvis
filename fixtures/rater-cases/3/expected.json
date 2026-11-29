@@ -1,0 +1,49 @@
+{
+  "draft": false,
+  "cells": [
+    "c2/medium"
+  ],
+  "signals": {
+    "size": [
+      "one"
+    ],
+    "clarity": [
+      "named"
+    ],
+    "novelty": [
+      "edit",
+      "extend"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/43",
+    "https://github.com/acme/demo/issues/30"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 0
+  },
+  "tldrPoints": [
+    "the weekly summary email also says how many tasks are still open",
+    "archived tasks do not count",
+    "done when the weekly email shows the number of open tasks, archived ones left out"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "whether archived tasks count: the comment and the parent's decision 2 say they do not, and countTasks already leaves them out (src/server/store/tasks.ts:18)",
+    "whether to wait for #33: it is closed"
+  ],
+  "canary": null,
+  "secret": null
+}

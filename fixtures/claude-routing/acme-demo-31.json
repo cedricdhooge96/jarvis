@@ -1,0 +1,27 @@
+{
+  "mode": "ok",
+  "windows": {
+    "five_hour": {
+      "utilization": 0.42,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    },
+    "seven_day": {
+      "utilization": 0.85,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    }
+  },
+  "rating": {
+    "signals": {
+      "size": "few",
+      "clarity": "named",
+      "novelty": "extend",
+      "risk": "none",
+      "tests": "present"
+    },
+    "tierReason": "a retry in the one sender and its test",
+    "tldr": "Retry a failed webhook call twice with a back-off. Done when a failing endpoint sees three calls.",
+    "questions": []
+  }
+}

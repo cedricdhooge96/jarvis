@@ -1,0 +1,46 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The audit table needs a time zone for its entries.\nQUESTION: Which time zone do the audit entries use? | recommended: UTC"
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "qa-serve",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Added the audit table, its index and the writer, with tests.\nQA: http://127.0.0.1:4120/audit @ 5f06c59"
+        }
+      ]
+    },
+    {
+      "startsWith": "The user answered your question \"Which time zone",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Added the audit table, its index and the writer, with tests.\nREADY: 5f06c59"
+        }
+      ]
+    },
+    {
+      "startsWith": "qa: pass",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "The QA passed.\nQUESTION: Shall I check the audit list once more with the new index? | recommended: Yes"
+        }
+      ]
+    },
+    {
+      "startsWith": "The user answered your question \"Shall I check",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Checked the audit list once more.\nQA: http://127.0.0.1:4120/audit @ 5a6b7c8"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "about": "The golden step strip of a Quick task from Describe at step 7 Implement (board 5.8; user-flow P4 Task 6, Task 17's review I1): the marks engine/src/domain/step_strip.rs derives on the built-in quick-task flow, which the HUD's test and the parity spec read. No issue (1 skipped, \"no issue\"), no claim, plan, QA or after-the-merge (switched off), 4b off as in every built-in code flow; 13 Merge, which will ask the user, is `asks` (Ruling R46).",
+  "flow": "quick-task",
+  "marks": [
+    {
+      "key": "issue",
+      "number": "1",
+      "mark": "skipped"
+    },
+    {
+      "key": "rate",
+      "number": "2",
+      "mark": "done"
+    },
+    {
+      "key": "start",
+      "number": "3",
+      "mark": "done"
+    },
+    {
+      "key": "claim",
+      "number": "4",
+      "mark": "skipped"
+    },
+    {
+      "key": "design",
+      "number": "4b",
+      "mark": "skipped"
+    },
+    {
+      "key": "plan",
+      "number": "5",
+      "mark": "skipped"
+    },
+    {
+      "key": "workspace",
+      "number": "6",
+      "mark": "done"
+    },
+    {
+      "key": "implement",
+      "number": "7",
+      "mark": "current"
+    },
+    {
+      "key": "checks",
+      "number": "8",
+      "mark": "next"
+    },
+    {
+      "key": "review",
+      "number": "9",
+      "mark": "next"
+    },
+    {
+      "key": "qa",
+      "number": "10",
+      "mark": "skipped"
+    },
+    {
+      "key": "publish",
+      "number": "11",
+      "mark": "next"
+    },
+    {
+      "key": "follow",
+      "number": "12",
+      "mark": "next"
+    },
+    {
+      "key": "merge",
+      "number": "13",
+      "mark": "asks"
+    },
+    {
+      "key": "afterMerge",
+      "number": "14",
+      "mark": "skipped"
+    },
+    {
+      "key": "cleanUp",
+      "number": "15",
+      "mark": "next"
+    }
+  ]
+}

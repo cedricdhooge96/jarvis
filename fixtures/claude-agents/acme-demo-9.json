@@ -1,0 +1,11 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "few", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "one new view over the inbox's existing data",
+    "design": "needed",
+    "designRef": "",
+    "tldr": "Show what to do next on an empty inbox instead of a blank page. Done when the empty inbox shows the chosen design with tests.",
+    "questions": []
+  }
+}

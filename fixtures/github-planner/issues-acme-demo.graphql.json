@@ -1,0 +1,190 @@
+{
+  "graphql": "ReadIssues",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo"
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "i21": {
+              "number": 21,
+              "url": "https://github.com/acme/demo/issues/21",
+              "state": "OPEN",
+              "title": "Add the audit log writer",
+              "updatedAt": "2026-11-02T10:00:00Z",
+              "body": "Write each change of a setting to the audit log. Done when a change writes one entry with the user and the time.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i22": {
+              "number": 22,
+              "url": "https://github.com/acme/demo/issues/22",
+              "state": "OPEN",
+              "title": "Export the audit log as CSV",
+              "updatedAt": "2026-11-02T10:01:00Z",
+              "body": "Let an admin download the audit log as CSV. Done when the file holds every entry of the chosen month.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i23": {
+              "number": 23,
+              "url": "https://github.com/acme/demo/issues/23",
+              "state": "OPEN",
+              "title": "Move the sessions to the new store",
+              "updatedAt": "2026-11-02T10:02:00Z",
+              "body": "Move the login sessions from the file store to the database. Done when a session survives a restart.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i24": {
+              "number": 24,
+              "url": "https://github.com/acme/demo/issues/24",
+              "state": "OPEN",
+              "title": "Drop the legacy session table",
+              "updatedAt": "2026-11-02T10:03:00Z",
+              "body": "Remove the old session table once nothing reads it. Done when the table and its code are gone.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i25": {
+              "number": 25,
+              "url": "https://github.com/acme/demo/issues/25",
+              "state": "OPEN",
+              "title": "Show the last login on the profile",
+              "updatedAt": "2026-11-02T10:04:00Z",
+              "body": "Show when the user last signed in on the profile page. Done when the time shows after a login.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

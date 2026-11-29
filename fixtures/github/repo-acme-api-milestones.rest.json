@@ -1,0 +1,31 @@
+{
+  "rest": "GET /repos/acme/api/milestones",
+  "responses": [
+    {
+      "body": [
+        {
+          "url": "https://api.github.com/repos/acme/api/milestones/2",
+          "html_url": "https://github.com/acme/api/milestone/2",
+          "id": 8002,
+          "node_id": "MI_kwDOAcmeApi2",
+          "number": 2,
+          "title": "v1.1",
+          "state": "closed",
+          "open_issues": 0,
+          "closed_issues": 4
+        },
+        {
+          "url": "https://api.github.com/repos/acme/api/milestones/3",
+          "html_url": "https://github.com/acme/api/milestone/3",
+          "id": 8003,
+          "node_id": "MI_kwDOAcmeApi3",
+          "number": 3,
+          "title": "v1.2",
+          "state": "open",
+          "open_issues": 3,
+          "closed_issues": 0
+        }
+      ]
+    }
+  ]
+}

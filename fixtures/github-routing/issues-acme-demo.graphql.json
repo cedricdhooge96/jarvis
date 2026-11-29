@@ -1,0 +1,124 @@
+{
+  "graphql": "ReadIssues",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo"
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "i31": {
+              "number": 31,
+              "url": "https://github.com/acme/demo/issues/31",
+              "state": "OPEN",
+              "title": "Add a retry to the webhook sender",
+              "updatedAt": "2026-11-02T10:00:00Z",
+              "body": "Retry a failed webhook call twice with a back-off. Done when a failing endpoint sees three calls.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i32": {
+              "number": 32,
+              "url": "https://github.com/acme/demo/issues/32",
+              "state": "OPEN",
+              "title": "Guard the admin export behind a role",
+              "updatedAt": "2026-11-02T10:01:00Z",
+              "body": "Only an admin may download the export. Done when another user gets a 403.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i33": {
+              "number": 33,
+              "url": "https://github.com/acme/demo/issues/33",
+              "state": "OPEN",
+              "title": "Rename the account fields everywhere",
+              "updatedAt": "2026-11-02T10:02:00Z",
+              "body": "Rename the account fields across the API, the UI and the jobs. Done when no old name is left.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

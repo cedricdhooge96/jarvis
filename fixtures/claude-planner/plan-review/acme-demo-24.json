@@ -1,0 +1,11 @@
+{
+  "answers": [
+    {
+      "verdict": "doubt",
+      "findings": [
+        "The plan never checks that nothing reads the table before the drop."
+      ],
+      "question": "Is a drop with no read check acceptable?"
+    }
+  ]
+}

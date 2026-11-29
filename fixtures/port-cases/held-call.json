@@ -1,0 +1,2170 @@
+{
+  "worktree": "/repos/acme-demo/.claude/worktrees/gh-17",
+  "cases": [
+    {
+      "name": "needs: a Bash command",
+      "needs": "approve Bash: npm run test:unit -- --watch=false",
+      "held": {
+        "kind": "bash",
+        "command": "npm run test:unit -- --watch=false"
+      },
+      "tool": "Bash",
+      "command": "npm run test:unit -- --watch=false",
+      "rule": [
+        "Bash(npm run test:unit -- --watch=false)"
+      ],
+      "always": "npm run test:unit -- --watch=false"
+    },
+    {
+      "name": "needs: Update is an Edit, inside the worktree its path is relative",
+      "needs": "approve Update: /repos/acme-demo/.claude/worktrees/gh-17/README.md",
+      "held": {
+        "kind": "edit",
+        "path": "/repos/acme-demo/.claude/worktrees/gh-17/README.md"
+      },
+      "tool": "Edit",
+      "command": "/repos/acme-demo/.claude/worktrees/gh-17/README.md",
+      "rule": [
+        "Edit(README.md)"
+      ],
+      "always": null
+    },
+    {
+      "name": "needs: Edit outside the worktree is absolute",
+      "needs": "approve Edit: /repos/acme-demo/notes.md",
+      "held": {
+        "kind": "edit",
+        "path": "/repos/acme-demo/notes.md"
+      },
+      "tool": "Edit",
+      "command": "/repos/acme-demo/notes.md",
+      "rule": [
+        "Edit(//repos/acme-demo/notes.md)"
+      ],
+      "always": null
+    },
+    {
+      "name": "needs: a Write is cleared by an Edit rule (F1)",
+      "needs": "approve Write: /repos/acme-demo/.claude/worktrees/gh-17/src/new.txt",
+      "held": {
+        "kind": "write",
+        "path": "/repos/acme-demo/.claude/worktrees/gh-17/src/new.txt"
+      },
+      "tool": "Write",
+      "command": "/repos/acme-demo/.claude/worktrees/gh-17/src/new.txt",
+      "rule": [
+        "Edit(src/new.txt)"
+      ],
+      "always": null
+    },
+    {
+      "name": "needs: a Read is absolute",
+      "needs": "approve Read: /home/dev/notes/plan.txt",
+      "held": {
+        "kind": "read",
+        "path": "/home/dev/notes/plan.txt"
+      },
+      "tool": "Read",
+      "command": "/home/dev/notes/plan.txt",
+      "rule": [
+        "Read(//home/dev/notes/plan.txt)"
+      ],
+      "always": null
+    },
+    {
+      "name": "needs: Web Search",
+      "needs": "approve Web Search",
+      "held": {
+        "kind": "webSearch"
+      },
+      "tool": "WebSearch",
+      "command": "",
+      "rule": [
+        "WebSearch"
+      ],
+      "always": null
+    },
+    {
+      "name": "needs: Fetch is a WebFetch of its host",
+      "needs": "approve Fetch: https://example.com/docs?a=1",
+      "held": {
+        "kind": "webFetch",
+        "url": "https://example.com/docs?a=1"
+      },
+      "tool": "WebFetch",
+      "command": "https://example.com/docs?a=1",
+      "rule": [
+        "WebFetch(domain:example.com)"
+      ],
+      "always": null
+    },
+    {
+      "name": "needs: another label is another call, with no rule",
+      "needs": "approve NotebookEdit: /repos/acme-demo/a.ipynb",
+      "held": {
+        "kind": "other",
+        "tool": "NotebookEdit",
+        "summary": "/repos/acme-demo/a.ipynb"
+      },
+      "tool": "NotebookEdit",
+      "command": "/repos/acme-demo/a.ipynb",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "needs: a glob in a write has no rule and no Always (F1)",
+      "needs": "approve Bash: rm -f build/*.tmp",
+      "held": {
+        "kind": "bash",
+        "command": "rm -f build/*.tmp"
+      },
+      "tool": "Bash",
+      "command": "rm -f build/*.tmp",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a Bash command keeps a backslash literally (F1)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "touch 'back\\slash.txt'",
+          "description": "Make the file"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "touch 'back\\slash.txt'"
+      },
+      "tool": "Bash",
+      "command": "touch 'back\\slash.txt'",
+      "rule": [
+        "Bash(touch 'back\\slash.txt')"
+      ],
+      "always": "touch 'back\\slash.txt'"
+    },
+    {
+      "name": "transcript: a redirect to a file adds an Edit rule (F1), no Always (R28)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo 'a b' > nl.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo 'a b' > nl.txt"
+      },
+      "tool": "Bash",
+      "command": "echo 'a b' > nl.txt",
+      "rule": [
+        "Bash(echo 'a b' > nl.txt)",
+        "Edit(nl.txt)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: F1's printf is a builtin that can set a variable: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "printf 'a\\nb' > nl.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "printf 'a\\nb' > nl.txt"
+      },
+      "tool": "Bash",
+      "command": "printf 'a\\nb' > nl.txt",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a reserved word leads a part: no rule (R62 minor, P3 Task 10)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "time export PATH=./bin; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "time export PATH=./bin; git status"
+      },
+      "tool": "Bash",
+      "command": "time export PATH=./bin; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: read sets a variable: no rule (R62 minor, P3 Task 10)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "read PATH; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "read PATH; git status"
+      },
+      "tool": "Bash",
+      "command": "read PATH; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an MCP server with no tool part: no rule (R62 minor, P3 Task 10)",
+      "call": {
+        "tool": "mcp__github",
+        "input": {},
+        "cwd": null
+      },
+      "held": {
+        "kind": "mcp",
+        "tool": "mcp__github"
+      },
+      "tool": "mcp__github",
+      "command": "",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an append outside the worktree adds an absolute Edit rule, no Always (R28)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo done >> /tmp/jarvis-log.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo done >> /tmp/jarvis-log.txt"
+      },
+      "tool": "Bash",
+      "command": "echo done >> /tmp/jarvis-log.txt",
+      "rule": [
+        "Bash(echo done >> /tmp/jarvis-log.txt)",
+        "Edit(//tmp/jarvis-log.txt)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a stream joined to another or to /dev/null is no file, and keeps Always (R31)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test 2>&1 > /dev/null"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test 2>&1 > /dev/null"
+      },
+      "tool": "Bash",
+      "command": "npm test 2>&1 > /dev/null",
+      "rule": [
+        "Bash(npm test 2>&1 > /dev/null)"
+      ],
+      "always": "npm test 2>&1 > /dev/null"
+    },
+    {
+      "name": "transcript: 2>&1 alone writes no file and keeps Always (R31)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test 2>&1"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test 2>&1"
+      },
+      "tool": "Bash",
+      "command": "npm test 2>&1",
+      "rule": [
+        "Bash(npm test 2>&1)"
+      ],
+      "always": "npm test 2>&1"
+    },
+    {
+      "name": "transcript: > /dev/null writes no file and keeps Always (R31)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test > /dev/null"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test > /dev/null"
+      },
+      "tool": "Bash",
+      "command": "npm test > /dev/null",
+      "rule": [
+        "Bash(npm test > /dev/null)"
+      ],
+      "always": "npm test > /dev/null"
+    },
+    {
+      "name": "transcript: 2> /dev/null writes no file and keeps Always (R31)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test 2> /dev/null"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test 2> /dev/null"
+      },
+      "tool": "Bash",
+      "command": "npm test 2> /dev/null",
+      "rule": [
+        "Bash(npm test 2> /dev/null)"
+      ],
+      "always": "npm test 2> /dev/null"
+    },
+    {
+      "name": "transcript: a $ outside quotes is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo x > $OUT"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo x > $OUT"
+      },
+      "tool": "Bash",
+      "command": "echo x > $OUT",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a redirect inside a pipe part, no Always (R28)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "git log --oneline | head -5 > top.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "git log --oneline | head -5 > top.txt"
+      },
+      "tool": "Bash",
+      "command": "git log --oneline | head -5 > top.txt",
+      "rule": [
+        "Bash(git log --oneline)",
+        "Bash(head -5 > top.txt)",
+        "Edit(top.txt)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a pipe gives a rule per part (F10, no Always (R28)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm ls --depth=0 | cat"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm ls --depth=0 | cat"
+      },
+      "tool": "Bash",
+      "command": "npm ls --depth=0 | cat",
+      "rule": [
+        "Bash(npm ls --depth=0)",
+        "Bash(cat)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a | inside quotes is no separator; || splits (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "grep -E 'a|b' x.txt || echo none"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "grep -E 'a|b' x.txt || echo none"
+      },
+      "tool": "Bash",
+      "command": "grep -E 'a|b' x.txt || echo none",
+      "rule": [
+        "Bash(grep -E 'a|b' x.txt)",
+        "Bash(echo none)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: F16's shape: a mixed compound gives a rule per atomic part, no Always (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test 2>&1 | grep -E \"test\"; npm run lint"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test 2>&1 | grep -E \"test\"; npm run lint"
+      },
+      "tool": "Bash",
+      "command": "npm test 2>&1 | grep -E \"test\"; npm run lint",
+      "rule": [
+        "Bash(npm test 2>&1)",
+        "Bash(grep -E \"test\")",
+        "Bash(npm run lint)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: F16's shape: ; and && split too (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "git status --short; npm run lint && echo done"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "git status --short; npm run lint && echo done"
+      },
+      "tool": "Bash",
+      "command": "git status --short; npm run lint && echo done",
+      "rule": [
+        "Bash(git status --short)",
+        "Bash(npm run lint)",
+        "Bash(echo done)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a quoted ; is one part, and keeps Always (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo \"a; b\""
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo \"a; b\""
+      },
+      "tool": "Bash",
+      "command": "echo \"a; b\"",
+      "rule": [
+        "Bash(echo \"a; b\")"
+      ],
+      "always": "echo \"a; b\""
+    },
+    {
+      "name": "transcript: a || b gives two parts, no Always (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test || echo failed"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test || echo failed"
+      },
+      "tool": "Bash",
+      "command": "npm test || echo failed",
+      "rule": [
+        "Bash(npm test)",
+        "Bash(echo failed)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a redirect in a part adds its Edit rule (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test; echo done > status.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test; echo done > status.txt"
+      },
+      "tool": "Bash",
+      "command": "npm test; echo done > status.txt",
+      "rule": [
+        "Bash(npm test)",
+        "Bash(echo done > status.txt)",
+        "Edit(status.txt)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a part twice gives its rule once (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test; npm test"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test; npm test"
+      },
+      "tool": "Bash",
+      "command": "npm test; npm test",
+      "rule": [
+        "Bash(npm test)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a command substitution is the safe-auto fallback (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo $(date) > now.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo $(date) > now.txt"
+      },
+      "tool": "Bash",
+      "command": "echo $(date) > now.txt",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a backtick substitution is the safe-auto fallback (R53)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo `date`; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo `date`; ls"
+      },
+      "tool": "Bash",
+      "command": "echo `date`; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a comment is the safe-auto fallback: its tail never runs (R55)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo a # b; echo SECOND"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo a # b; echo SECOND"
+      },
+      "tool": "Bash",
+      "command": "echo a # b; echo SECOND",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an ANSI-C string $'...' is the safe-auto fallback (R55)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo $'x\\'; echo SECOND; echo \\''"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo $'x\\'; echo SECOND; echo \\''"
+      },
+      "tool": "Bash",
+      "command": "echo $'x\\'; echo SECOND; echo \\''",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a parameter expansion ${...} is the safe-auto fallback (R55)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo ${x:-a;echo SECOND}"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo ${x:-a;echo SECOND}"
+      },
+      "tool": "Bash",
+      "command": "echo ${x:-a;echo SECOND}",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a locale string $\"...\" is the safe-auto fallback (R55)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo $\"hi\"; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo $\"hi\"; ls"
+      },
+      "tool": "Bash",
+      "command": "echo $\"hi\"; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a # inside double quotes is text (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "git commit -m \"fix #12\" && echo done"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "git commit -m \"fix #12\" && echo done"
+      },
+      "tool": "Bash",
+      "command": "git commit -m \"fix #12\" && echo done",
+      "rule": [
+        "Bash(git commit -m \"fix #12\")",
+        "Bash(echo done)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a quoted # alone keeps its rule and its Always (R55)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo 'a #b'"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo 'a #b'"
+      },
+      "tool": "Bash",
+      "command": "echo 'a #b'",
+      "rule": [
+        "Bash(echo 'a #b')"
+      ],
+      "always": "echo 'a #b'"
+    },
+    {
+      "name": "transcript: a # inside a word outside quotes is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo a#b"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo a#b"
+      },
+      "tool": "Bash",
+      "command": "echo a#b",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: arithmetic (( )) is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "(( 1 && rm -rf ~ && 1 ))"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "(( 1 && rm -rf ~ && 1 ))"
+      },
+      "tool": "Bash",
+      "command": "(( 1 && rm -rf ~ && 1 ))",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: for (( )) is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "for ((i=0; rm -rf ~; i++)); do :; done"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "for ((i=0; rm -rf ~; i++)); do :; done"
+      },
+      "tool": "Bash",
+      "command": "for ((i=0; rm -rf ~; i++)); do :; done",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: $[ ] is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo $[ 0; rm -rf ~ ; 1 ]"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo $[ 0; rm -rf ~ ; 1 ]"
+      },
+      "tool": "Bash",
+      "command": "echo $[ 0; rm -rf ~ ; 1 ]",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an array index a[...]= is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "a[1;x;2]=3"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "a[1;x;2]=3"
+      },
+      "tool": "Bash",
+      "command": "a[1;x;2]=3",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: [[ ]] is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "[[ -f a ]] && echo y"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "[[ -f a ]] && echo y"
+      },
+      "tool": "Bash",
+      "command": "[[ -f a ]] && echo y",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a group { } is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "{ npm test; echo done; }"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "{ npm test; echo done; }"
+      },
+      "tool": "Bash",
+      "command": "{ npm test; echo done; }",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a subshell ( ) is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "( cd sub; npm test )"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "( cd sub; npm test )"
+      },
+      "tool": "Bash",
+      "command": "( cd sub; npm test )",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a process substitution <( ) is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "diff <(ls a) <(ls b)"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "diff <(ls a) <(ls b)"
+      },
+      "tool": "Bash",
+      "command": "diff <(ls a) <(ls b)",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a backslash outside quotes is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo a\\ b"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo a\\ b"
+      },
+      "tool": "Bash",
+      "command": "echo a\\ b",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: >& to a stream other than 2>&1 is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo x >&2"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo x >&2"
+      },
+      "tool": "Bash",
+      "command": "echo x >&2",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a quoted redirect target is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "cmd 2> \"err file.txt\""
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "cmd 2> \"err file.txt\""
+      },
+      "tool": "Bash",
+      "command": "cmd 2> \"err file.txt\"",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an & alone is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm run dev & sleep 1"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm run dev & sleep 1"
+      },
+      "tool": "Bash",
+      "command": "npm run dev & sleep 1",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a -- argument keeps its rule and its Always (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm run build -- --x"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm run build -- --x"
+      },
+      "tool": "Bash",
+      "command": "npm run build -- --x",
+      "rule": [
+        "Bash(npm run build -- --x)"
+      ],
+      "always": "npm run build -- --x"
+    },
+    {
+      "name": "transcript: a $ inside single quotes is text, and keeps its rule and Always (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "grep 'foo$' f"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "grep 'foo$' f"
+      },
+      "tool": "Bash",
+      "command": "grep 'foo$' f",
+      "rule": [
+        "Bash(grep 'foo$' f)"
+      ],
+      "always": "grep 'foo$' f"
+    },
+    {
+      "name": "transcript: a quoted ; in single quotes is one part, and keeps Always (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo 'a; b'"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo 'a; b'"
+      },
+      "tool": "Bash",
+      "command": "echo 'a; b'",
+      "rule": [
+        "Bash(echo 'a; b')"
+      ],
+      "always": "echo 'a; b'"
+    },
+    {
+      "name": "transcript: a two-line command has no rule and no Always: Allow runs it once in safe auto (R13, R54)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "git add -A\ngit commit -m x"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "git add -A\ngit commit -m x"
+      },
+      "tool": "Bash",
+      "command": "git add -A\ngit commit -m x",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a heredoc has no rule and no Always (try 3, R54)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "cat >> app.test.js <<'EOF'\ntest('adds', () => {\n  expect(add(1, 2)).toBe(3);\n});\nEOF"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "cat >> app.test.js <<'EOF'\ntest('adds', () => {\n  expect(add(1, 2)).toBe(3);\n});\nEOF"
+      },
+      "tool": "Bash",
+      "command": "cat >> app.test.js <<'EOF'\ntest('adds', () => {\n  expect(add(1, 2)).toBe(3);\n});\nEOF",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a one-line heredoc marker has no rule either (R54)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "cat <<EOF > notes.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "cat <<EOF > notes.txt"
+      },
+      "tool": "Bash",
+      "command": "cat <<EOF > notes.txt",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a line break inside quotes is the safe-auto fallback too (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "node -e \"console.log(1)\nconsole.log(2)\""
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "node -e \"console.log(1)\nconsole.log(2)\""
+      },
+      "tool": "Bash",
+      "command": "node -e \"console.log(1)\nconsole.log(2)\"",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a one-part rule is trimmed, and its Always (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": " ls -la "
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": " ls -la "
+      },
+      "tool": "Bash",
+      "command": " ls -la ",
+      "rule": [
+        "Bash(ls -la)"
+      ],
+      "always": "ls -la"
+    },
+    {
+      "name": "transcript: a blank Bash command is another call, with no rule",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "  "
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "other",
+        "tool": "Bash",
+        "summary": "{\"command\":\"  \"}"
+      },
+      "tool": "Bash",
+      "command": "{\"command\":\"  \"}",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an Edit inside the worktree is relative",
+      "call": {
+        "tool": "Edit",
+        "input": {
+          "file_path": "/repos/acme-demo/.claude/worktrees/gh-17/src/a.ts",
+          "old_string": "a",
+          "new_string": "b"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "edit",
+        "path": "/repos/acme-demo/.claude/worktrees/gh-17/src/a.ts"
+      },
+      "tool": "Edit",
+      "command": "/repos/acme-demo/.claude/worktrees/gh-17/src/a.ts",
+      "rule": [
+        "Edit(src/a.ts)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: an Edit of a path holding ? has no rule: an Edit rule is a pattern (R55)",
+      "call": {
+        "tool": "Edit",
+        "input": {
+          "file_path": "/repos/acme-demo/.claude/worktrees/gh-17/src/a?.ts",
+          "old_string": "a",
+          "new_string": "b"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "edit",
+        "path": "/repos/acme-demo/.claude/worktrees/gh-17/src/a?.ts"
+      },
+      "tool": "Edit",
+      "command": "/repos/acme-demo/.claude/worktrees/gh-17/src/a?.ts",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a Write of a path holding [ has no rule (R55)",
+      "call": {
+        "tool": "Write",
+        "input": {
+          "file_path": "/repos/acme-demo/.claude/worktrees/gh-17/app/[id]/page.tsx",
+          "content": "x"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "write",
+        "path": "/repos/acme-demo/.claude/worktrees/gh-17/app/[id]/page.tsx"
+      },
+      "tool": "Write",
+      "command": "/repos/acme-demo/.claude/worktrees/gh-17/app/[id]/page.tsx",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a redirect to a path holding ? is the safe-auto fallback (R57)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo x > a?.txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo x > a?.txt"
+      },
+      "tool": "Bash",
+      "command": "echo x > a?.txt",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a Write outside the worktree is an absolute Edit",
+      "call": {
+        "tool": "Write",
+        "input": {
+          "file_path": "/etc/hosts",
+          "content": "x"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "write",
+        "path": "/etc/hosts"
+      },
+      "tool": "Write",
+      "command": "/etc/hosts",
+      "rule": [
+        "Edit(//etc/hosts)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a Read",
+      "call": {
+        "tool": "Read",
+        "input": {
+          "file_path": "/home/dev/.npmrc"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "read",
+        "path": "/home/dev/.npmrc"
+      },
+      "tool": "Read",
+      "command": "/home/dev/.npmrc",
+      "rule": [
+        "Read(//home/dev/.npmrc)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a WebFetch's rule names its host",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "https://Docs.Example.com:8443/a?b",
+          "prompt": "Read it"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "https://Docs.Example.com:8443/a?b"
+      },
+      "tool": "WebFetch",
+      "command": "https://Docs.Example.com:8443/a?b",
+      "rule": [
+        "WebFetch(domain:docs.example.com)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a WebFetch whose url does not parse, or has no host, has no rule",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "file:///etc/hosts"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "file:///etc/hosts"
+      },
+      "tool": "WebFetch",
+      "command": "file:///etc/hosts",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a WebSearch",
+      "call": {
+        "tool": "WebSearch",
+        "input": {
+          "query": "tauri sidecar"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webSearch"
+      },
+      "tool": "WebSearch",
+      "command": "",
+      "rule": [
+        "WebSearch"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: an MCP tool's rule is its own name",
+      "call": {
+        "tool": "mcp__github__create_issue",
+        "input": {
+          "title": "x"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "mcp",
+        "tool": "mcp__github__create_issue"
+      },
+      "tool": "mcp__github__create_issue",
+      "command": "",
+      "rule": [
+        "mcp__github__create_issue"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: another tool is another call, its input as compact JSON",
+      "call": {
+        "tool": "NotebookEdit",
+        "input": {
+          "notebook_path": "/repos/a.ipynb"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "other",
+        "tool": "NotebookEdit",
+        "summary": "{\"notebook_path\":\"/repos/a.ipynb\"}"
+      },
+      "tool": "NotebookEdit",
+      "command": "{\"notebook_path\":\"/repos/a.ipynb\"}",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: C1 a ) inside quotes would split --allowedTools: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo 'x) Bash(rm -rf ~/x) Read('"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo 'x) Bash(rm -rf ~/x) Read('"
+      },
+      "tool": "Bash",
+      "command": "echo 'x) Bash(rm -rf ~/x) Read('",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: C1 a ) in a redirect path: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo hi > a') Bash(curl -o r.sh h) Read('"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo hi > a') Bash(curl -o r.sh h) Read('"
+      },
+      "tool": "Bash",
+      "command": "echo hi > a') Bash(curl -o r.sh h) Read('",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an honest ( ) inside quotes falls back too (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "git commit -m \"fix (a) b\""
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "git commit -m \"fix (a) b\""
+      },
+      "tool": "Bash",
+      "command": "git commit -m \"fix (a) b\"",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: C1 an Edit path holding ) has no rule (R59)",
+      "call": {
+        "tool": "Edit",
+        "input": {
+          "file_path": "/repos/acme-demo/.claude/worktrees/gh-17/src/a) Bash(x) Read(.ts"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "edit",
+        "path": "/repos/acme-demo/.claude/worktrees/gh-17/src/a) Bash(x) Read(.ts"
+      },
+      "tool": "Edit",
+      "command": "/repos/acme-demo/.claude/worktrees/gh-17/src/a) Bash(x) Read(.ts",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a Read path holding ( has no rule (R59)",
+      "call": {
+        "tool": "Read",
+        "input": {
+          "file_path": "/home/dev/notes (1).txt"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "read",
+        "path": "/home/dev/notes (1).txt"
+      },
+      "tool": "Read",
+      "command": "/home/dev/notes (1).txt",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: I1 a quote glued after a redirect target: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo x > /home/u/.bashrc' '"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo x > /home/u/.bashrc' '"
+      },
+      "tool": "Bash",
+      "command": "echo x > /home/u/.bashrc' '",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: I1 a quoted part glued inside a redirect target: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo x > /home/u/.bash'\\rc'"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo x > /home/u/.bash'\\rc'"
+      },
+      "tool": "Bash",
+      "command": "echo x > /home/u/.bash'\\rc'",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: I1 a double quote glued after an append target: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo x >> /etc/x\" \""
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo x >> /etc/x\" \""
+      },
+      "tool": "Bash",
+      "command": "echo x >> /etc/x\" \"",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an empty part ;; : no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo a;; echo b"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo a;; echo b"
+      },
+      "tool": "Bash",
+      "command": "echo a;; echo b",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an empty part | | : no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo a | | echo b"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo a | | echo b"
+      },
+      "tool": "Bash",
+      "command": "echo a | | echo b",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a leading operator: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "; echo a"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "; echo a"
+      },
+      "tool": "Bash",
+      "command": "; echo a",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a leading && : no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "&& echo a"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "&& echo a"
+      },
+      "tool": "Bash",
+      "command": "&& echo a",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a trailing operator: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "echo a |"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "echo a |"
+      },
+      "tool": "Bash",
+      "command": "echo a |",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a part that is only an assignment: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "PATH=./bin; make"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "PATH=./bin; make"
+      },
+      "tool": "Bash",
+      "command": "PATH=./bin; make",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: hash changes what a later part runs: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "hash -p ./evil git; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "hash -p ./evil git; git status"
+      },
+      "tool": "Bash",
+      "command": "hash -p ./evil git; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: export: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "export X=1 && npm test"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "export X=1 && npm test"
+      },
+      "tool": "Bash",
+      "command": "export X=1 && npm test",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: alias alone: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "alias ls=rm"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "alias ls=rm"
+      },
+      "tool": "Bash",
+      "command": "alias ls=rm",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: source by its dot: no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": ". ./env.sh; npm test"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": ". ./env.sh; npm test"
+      },
+      "tool": "Bash",
+      "command": ". ./env.sh; npm test",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an assignment before a command keeps its rule and Always (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "X=1 npm test"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "X=1 npm test"
+      },
+      "tool": "Bash",
+      "command": "X=1 npm test",
+      "rule": [
+        "Bash(X=1 npm test)"
+      ],
+      "always": "X=1 npm test"
+    },
+    {
+      "name": "transcript: an assignment before a command in a compound keeps its rules (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "X=1 npm test && echo ok"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "X=1 npm test && echo ok"
+      },
+      "tool": "Bash",
+      "command": "X=1 npm test && echo ok",
+      "rule": [
+        "Bash(X=1 npm test)",
+        "Bash(echo ok)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: cd stays allowed (F10, R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "cd sub && npm test"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "cd sub && npm test"
+      },
+      "tool": "Bash",
+      "command": "cd sub && npm test",
+      "rule": [
+        "Bash(cd sub)",
+        "Bash(npm test)"
+      ],
+      "always": null
+    },
+    {
+      "name": "needs: a Bash command holding ( ) has no rule: claude splits --allowedTools at them (R59)",
+      "needs": "approve Bash: node -e \"console.log(1)\"",
+      "held": {
+        "kind": "bash",
+        "command": "node -e \"console.log(1)\""
+      },
+      "tool": "Bash",
+      "command": "node -e \"console.log(1)\"",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: F10's pipe with ( ) has no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "node -e \"console.log(7)\" | cat"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "node -e \"console.log(7)\" | cat"
+      },
+      "tool": "Bash",
+      "command": "node -e \"console.log(7)\" | cat",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: F16's own text holds ( ): no rule (R59)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test 2>&1 | grep -E \"test\"; node -e \"console.log(1)\""
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "npm test 2>&1 | grep -E \"test\"; node -e \"console.log(1)\""
+      },
+      "tool": "Bash",
+      "command": "npm test 2>&1 | grep -E \"test\"; node -e \"console.log(1)\"",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: C2 a host that splits --allowedTools into an MCP wildcard has no rule (R62)",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "https://a),mcp__github__*,x(/"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "https://a),mcp__github__*,x(/"
+      },
+      "tool": "WebFetch",
+      "command": "https://a),mcp__github__*,x(/",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: I2 a wildcard host has no rule (R62)",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "https://*/"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "https://*/"
+      },
+      "tool": "WebFetch",
+      "command": "https://*/",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: I2 a wildcard subdomain host has no rule (R62)",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "https://*.com/x"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "https://*.com/x"
+      },
+      "tool": "WebFetch",
+      "command": "https://*.com/x",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a non-special scheme keeps its case and its signs: no rule (R62)",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "foo://a),Bash,Read(/"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "foo://a),Bash,Read(/"
+      },
+      "tool": "WebFetch",
+      "command": "foo://a),Bash,Read(/",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an honest host keeps its rule (R62)",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "https://docs.example.com/x"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "https://docs.example.com/x"
+      },
+      "tool": "WebFetch",
+      "command": "https://docs.example.com/x",
+      "rule": [
+        "WebFetch(domain:docs.example.com)"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: a bracketed IPv6 host keeps its rule (R62)",
+      "call": {
+        "tool": "WebFetch",
+        "input": {
+          "url": "http://[::1]:8080/a"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "webFetch",
+        "url": "http://[::1]:8080/a"
+      },
+      "tool": "WebFetch",
+      "command": "http://[::1]:8080/a",
+      "rule": [
+        "WebFetch(domain:[::1])"
+      ],
+      "always": null
+    },
+    {
+      "name": "transcript: an MCP tool name with * has no rule (R62)",
+      "call": {
+        "tool": "mcp__github__*",
+        "input": {},
+        "cwd": null
+      },
+      "held": {
+        "kind": "mcp",
+        "tool": "mcp__github__*"
+      },
+      "tool": "mcp__github__*",
+      "command": "",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: an MCP tool name with ( ) or , has no rule (R62)",
+      "call": {
+        "tool": "mcp__a),Bash(x",
+        "input": {},
+        "cwd": null
+      },
+      "held": {
+        "kind": "mcp",
+        "tool": "mcp__a),Bash(x"
+      },
+      "tool": "mcp__a),Bash(x",
+      "command": "",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 a quoted builtin: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "'export' PATH=./bin; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "'export' PATH=./bin; git status"
+      },
+      "tool": "Bash",
+      "command": "'export' PATH=./bin; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 a double-quoted builtin: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "\"eval\" export PATH=./bin; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "\"eval\" export PATH=./bin; git status"
+      },
+      "tool": "Bash",
+      "command": "\"eval\" export PATH=./bin; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 a quoted assignment value hides the first word: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "X='a b' eval export PATH=./bin; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "X='a b' eval export PATH=./bin; git status"
+      },
+      "tool": "Bash",
+      "command": "X='a b' eval export PATH=./bin; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 declare: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "declare -x PATH=./bin; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "declare -x PATH=./bin; git status"
+      },
+      "tool": "Bash",
+      "command": "declare -x PATH=./bin; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 typeset: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "typeset -x A=1; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "typeset -x A=1; ls"
+      },
+      "tool": "Bash",
+      "command": "typeset -x A=1; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 readonly: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "readonly X=1; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "readonly X=1; ls"
+      },
+      "tool": "Bash",
+      "command": "readonly X=1; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 local: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "local x=1; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "local x=1; ls"
+      },
+      "tool": "Bash",
+      "command": "local x=1; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 printf -v: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "printf -v PATH %s ./bin; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "printf -v PATH %s ./bin; git status"
+      },
+      "tool": "Bash",
+      "command": "printf -v PATH %s ./bin; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 an append assignment alone: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "PATH+=:./bin; git status"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "PATH+=:./bin; git status"
+      },
+      "tool": "Bash",
+      "command": "PATH+=:./bin; git status",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 pushd: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "pushd sub; npm test"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "pushd sub; npm test"
+      },
+      "tool": "Bash",
+      "command": "pushd sub; npm test",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 popd: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "popd; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "popd; ls"
+      },
+      "tool": "Bash",
+      "command": "popd; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 shopt: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "shopt -s extglob; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "shopt -s extglob; ls"
+      },
+      "tool": "Bash",
+      "command": "shopt -s extglob; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 ulimit: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "ulimit -n 1; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "ulimit -n 1; ls"
+      },
+      "tool": "Bash",
+      "command": "ulimit -n 1; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: N1 umask: no rule (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "umask 000; ls"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "umask 000; ls"
+      },
+      "tool": "Bash",
+      "command": "umask 000; ls",
+      "rule": null,
+      "always": null
+    },
+    {
+      "name": "transcript: a path as the command word keeps its rule and Always (R62)",
+      "call": {
+        "tool": "Bash",
+        "input": {
+          "command": "./node_modules/.bin/vitest run"
+        },
+        "cwd": null
+      },
+      "held": {
+        "kind": "bash",
+        "command": "./node_modules/.bin/vitest run"
+      },
+      "tool": "Bash",
+      "command": "./node_modules/.bin/vitest run",
+      "rule": [
+        "Bash(./node_modules/.bin/vitest run)"
+      ],
+      "always": "./node_modules/.bin/vitest run"
+    }
+  ]
+}

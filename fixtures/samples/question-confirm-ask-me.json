@@ -1,0 +1,14 @@
+{
+  "kind": "confirm",
+  "item": "acme-demo-15",
+  "question": "Run Checks for #15?",
+  "recommended": "Run it",
+  "evidence": "This step is set to Ask me. Run it runs it now; Stop blocks the Item, and RETRY runs it.",
+  "options": [
+    "Run it",
+    "Skip it",
+    "Stop"
+  ],
+  "draft": null,
+  "askedAt": "2026-11-01T12:00:00.000Z"
+}

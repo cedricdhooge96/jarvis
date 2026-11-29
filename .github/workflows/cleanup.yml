@@ -1,0 +1,76 @@
+name: cleanup
+
+# The account's Actions storage is a shared quota, so nothing here may pile up: the draft
+# prereleases that app.yml's on-demand bundles create, and any artifact that still appears.
+# Weekly, and by hand. Only `gh` is used, so there is no checkout. The `helpers-v*` drafts stay:
+# one per engine version, which `stage-engine.mjs` downloads from.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+# A second clean-up has nothing to add to a running one.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cleanup:
+    # The private repository's Docker runner has `gh`, `jq` and GNU `date`.
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # DRY_RUN=1 prints each deletion instead of doing it. This workflow never sets it; it is
+      # for running the script by hand. A failed deletion does not stop the others, but the
+      # job fails at the end. Every list is read into a variable first, so a failing `gh` stops
+      # the job instead of looking like "nothing to delete".
+      - name: Delete what piled up
+        run: |
+          set -euo pipefail
+          failed=0
+          dry() { [ -n "${DRY_RUN:-}" ]; }
+          # act <what> <command...>: run the command, or only print it.
+          act() {
+            local what=$1; shift
+            if dry; then
+              echo "DRY_RUN: would delete $what: $*"
+            elif "$@" > /dev/null; then
+              echo "deleted $what"
+            else
+              echo "::warning::could not delete $what"
+              failed=1
+            fi
+          }
+
+          echo "::group::Draft releases bundle-*, keeping the newest 2"
+          tags=$(gh release list --limit 1000 --json tagName,isDraft,createdAt --jq '
+            [.[] | select(.isDraft and (.tagName | startswith("bundle-")))]
+            | sort_by(.createdAt) | reverse | .[2:][] | .tagName')
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            act "release $tag" gh release delete "$tag" --yes
+          done <<< "$tags"
+          echo "::endgroup::"
+
+          echo "::group::Artifacts older than 1 day"
+          cutoff=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
+          artifacts=$(gh api "repos/$GH_REPO/actions/artifacts?per_page=100" --paginate --jq \
+            ".artifacts[] | select((.expired | not) and .created_at < \"$cutoff\") | \"\(.id) \(.name)\"")
+          while read -r id name; do
+            [ -n "$id" ] || continue
+            act "artifact $id ($name)" gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+          done <<< "$artifacts"
+          echo "::endgroup::"
+
+          exit "$failed"

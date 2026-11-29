@@ -1,0 +1,11 @@
+# A project view's saved filter. `ProjectV2Owner` covers an organization and a user.
+query ProjectView($owner: String!, $number: Int!, $view: Int!) {
+  repositoryOwner(login: $owner) {
+    ... on ProjectV2Owner {
+      projectV2(number: $number) {
+        view(number: $view) { number name filter }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

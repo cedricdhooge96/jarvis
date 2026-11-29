@@ -1,0 +1,17 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": {
+      "size": "few",
+      "clarity": "named",
+      "novelty": "extend",
+      "risk": "none",
+      "tests": "present"
+    },
+    "tierReason": "an export endpoint and its CSV writer",
+    "tldr": "Let an admin download the audit log as CSV. Done when the file holds every entry of the chosen month.",
+    "plan": "needed",
+    "planReason": "The export spans the API and the job that builds the file.",
+    "questions": []
+  }
+}

@@ -1,0 +1,2 @@
+name: one-file-bug-big-clone
+why: The same bug in a generated 2,000-file clone: a big repository must not make the rater read widely or cost more than twice 1a.

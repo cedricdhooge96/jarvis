@@ -1,0 +1,18 @@
+{
+  "n": 50,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "Make it faster",
+    "body": "The app is slow.",
+    "issueType": null,
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

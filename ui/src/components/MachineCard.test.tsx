@@ -1,0 +1,70 @@
+import { render, within } from "@testing-library/react";
+import { userEvent } from "vitest/browser";
+import { afterEach, expect, test } from "vitest";
+import "../index.css";
+import { machineCards, NO_PICKS } from "../model/machines";
+import { LOCAL_HOST } from "../transport/localHost";
+import { MachineCard } from "./MachineCard";
+import { unmountAll } from "./test-support";
+
+afterEach(unmountAll);
+
+const UBUNTU = { distro: "Ubuntu-24.04", hasClaude: true, proposed: true };
+
+function renderCard(index: number, candidates = [UBUNTU], hosts = [LOCAL_HOST]) {
+  const ticks: boolean[] = [];
+  const steps: number[] = [];
+  const card = machineCards(hosts, candidates, NO_PICKS)[index]!;
+  render(
+    <ul>
+      <MachineCard card={card} tools={null} onTick={(ticked) => ticks.push(ticked)} onAgentsAtOnce={(value) => steps.push(value)} />
+    </ul>,
+  );
+  return {
+    ticks,
+    steps,
+    root: document.querySelector<HTMLElement>(`[data-machine="${card.name}"]`)!,
+  };
+}
+
+test("a ticked machine shows its tick, its place, its tools and agents at once", async () => {
+  const { ticks, steps, root } = renderCard(0, []);
+  const box = within(root).getByRole("checkbox", {
+    name: "Agents may run on This machine",
+  });
+  expect((box as HTMLInputElement).checked).toBe(true);
+  expect(root.textContent).toContain("agents may run here");
+  // P5-R25: the machine's system, the engine's word.
+  expect(root.textContent).toContain("· Linux");
+  expect(root.querySelector("[data-tool=claude]")!.textContent).toContain("Claude Code 2.1.316signed in");
+  expect(root.querySelector("[data-tool=gh]")!.textContent).toContain("GitHub 2.98.0signed in as @reviewer-a");
+  await userEvent.click(within(root).getByRole("button", { name: "More agents on This machine" }));
+  expect(steps).toEqual([3]);
+  await userEvent.click(box);
+  expect(ticks).toEqual([false]);
+});
+
+test("a_proposed_wsl_card_is_ticked_and_says_claude_code_found_only", () => {
+  const { root } = renderCard(1);
+  expect((within(root).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  // Parity M4: board 3.1's chip, mono capitals in cyan.
+  const chip = within(root).getByText("Found by Jarvis");
+  expect([getComputedStyle(chip).textTransform, getComputedStyle(chip).color]).toEqual(["uppercase", "rgb(79, 216, 255)"]);
+  expect(root.querySelectorAll("li")).toHaveLength(1);
+  // Parity M5: the same row look as a listed machine's (a ToolLine, found), not a mono capital label.
+  expect(root.querySelector("[data-tool=claude][data-state=found]")?.textContent).toContain("Claude Codefound");
+  expect(root.textContent).not.toContain("GitHub");
+  expect(within(root).queryByRole("button", { name: /agents on/ })).toBeNull();
+});
+
+test("the_card_names_the_helper_before_the_tick", () => {
+  const { root } = renderCard(1);
+  expect(within(root).getByText("Jarvis puts its helper in Ubuntu-24.04 (one file in your home folder there). It installs nothing else.")).toBeTruthy();
+});
+
+test("an_unticked_card_says_nothing_is_installed_here", () => {
+  const { root } = renderCard(0, [], [{ ...LOCAL_HOST, settings: { ...LOCAL_HOST.settings, agents: false } }]);
+  expect((within(root).getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+  expect(within(root).getByText("Not ticked: nothing is installed here.")).toBeTruthy();
+  expect(within(root).queryByRole("button", { name: /agents on/ })).toBeNull();
+});

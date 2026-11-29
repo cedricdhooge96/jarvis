@@ -1,0 +1,7 @@
+{
+  "about": "The repository settings' defaults (spec §8.5): the Workers' lowest and highest model. The other values moved into the flows' steps in user-flow P4 (step 2 the rater's model and access, step 12 the conflict and other PRs, step 13 a missing approval, step 14 a cherry-pick PR's merge; prGate went). The engine's RepoSettings::defaults test and the HUD read this file.",
+  "defaults": {
+    "workerFloor": "c1/medium",
+    "workerCeiling": "c3/high"
+  }
+}

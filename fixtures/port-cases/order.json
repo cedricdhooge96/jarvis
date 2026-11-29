@@ -1,0 +1,1120 @@
+{
+  "me": "acme-demo",
+  "clones": [
+    "acme/demo",
+    "acme/api"
+  ],
+  "item": {
+    "repo": "acme/demo",
+    "title": "An issue",
+    "status": "Todo",
+    "priority": null,
+    "estimate": null
+  },
+  "issue": {
+    "state": "OPEN",
+    "title": "An issue",
+    "updatedAt": "2026-10-28T09:00:00Z",
+    "body": "",
+    "issueType": null,
+    "assignees": {
+      "nodes": [
+        {
+          "login": "acme-demo"
+        }
+      ]
+    },
+    "parent": null,
+    "blockedBy": {
+      "nodes": []
+    },
+    "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+    },
+    "subIssues": {
+      "nodes": []
+    },
+    "closedByPullRequestsReferences": {
+      "nodes": []
+    }
+  },
+  "cases": [
+    {
+      "name": "classes: in-review, resume, todo, then the rest by priority, estimate and number",
+      "entries": [
+        {
+          "item": {
+            "n": 1,
+            "priority": "P0",
+            "status": "Done"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 2,
+            "priority": "P2",
+            "estimate": null,
+            "title": "Item 2"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 3,
+            "priority": "P2",
+            "status": "In Progress"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 4,
+            "priority": "P1"
+          },
+          "issue": {
+            "closedByPullRequestsReferences": {
+              "nodes": [
+                {
+                  "url": "https://github.com/acme/demo/pull/60",
+                  "state": "OPEN",
+                  "isDraft": false,
+                  "headRefName": "acme-demo/60-work"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "n": 5,
+            "priority": "P1",
+            "status": "On Hold"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 6,
+            "priority": "P0",
+            "estimate": null,
+            "title": "Item 6"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 7,
+            "priority": "P0"
+          },
+          "issue": {
+            "closedByPullRequestsReferences": {
+              "nodes": [
+                {
+                  "url": "https://github.com/acme/demo/pull/61",
+                  "state": "OPEN",
+                  "isDraft": true,
+                  "headRefName": "acme-demo/61-work"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "repo": null,
+            "n": null,
+            "title": "Sketch the onboarding flow",
+            "priority": "P2"
+          },
+          "issue": null
+        },
+        {
+          "item": {
+            "n": 8,
+            "priority": "P3"
+          },
+          "issue": {
+            "closedByPullRequestsReferences": {
+              "nodes": [
+                {
+                  "url": "https://github.com/acme/demo/pull/62",
+                  "state": "OPEN",
+                  "isDraft": false,
+                  "headRefName": "acme-demo/62-work"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "repo": "globex/tool",
+            "n": 9,
+            "priority": "P0"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-4",
+        "acme-demo-8",
+        "acme-demo-7",
+        "acme-demo-3",
+        "acme-demo-6",
+        "globex-tool-9",
+        "acme-demo-2",
+        "acme-demo-1",
+        "acme-demo-5",
+        "draft-Sketch-the-onboardin"
+      ]
+    },
+    {
+      "name": "an item that blocks another of the scope comes first among its class",
+      "entries": [
+        {
+          "item": {
+            "n": 10,
+            "priority": "P0",
+            "estimate": "1",
+            "title": "Item 10"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 11,
+            "priority": "P3",
+            "estimate": "8",
+            "title": "Item 11"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 12,
+            "priority": "P0"
+          },
+          "issue": {
+            "blockedBy": {
+              "nodes": [
+                {
+                  "number": 11,
+                  "state": "OPEN",
+                  "url": "https://github.com/acme/demo/issues/11",
+                  "repository": {
+                    "nameWithOwner": "acme/demo"
+                  },
+                  "assignees": {
+                    "nodes": [
+                      {
+                        "login": "acme-demo"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "n": 13,
+            "priority": "P2",
+            "estimate": "5",
+            "title": "Item 13"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 14,
+            "priority": "P0"
+          },
+          "issue": {
+            "blockedBy": {
+              "nodes": [
+                {
+                  "number": 13,
+                  "state": "CLOSED",
+                  "url": "https://github.com/acme/demo/issues/13",
+                  "repository": {
+                    "nameWithOwner": "acme/demo"
+                  },
+                  "assignees": {
+                    "nodes": [
+                      {
+                        "login": "acme-demo"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "number": 77,
+                  "state": "OPEN",
+                  "url": "https://github.com/acme/demo/issues/77",
+                  "repository": {
+                    "nameWithOwner": "acme/demo"
+                  },
+                  "assignees": {
+                    "nodes": [
+                      {
+                        "login": "acme-demo"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "order": [
+        "acme-demo-11",
+        "acme-demo-10",
+        "acme-demo-13",
+        "acme-demo-12",
+        "acme-demo-14"
+      ]
+    },
+    {
+      "name": "priority compares as text, and no priority, a blank text too, comes after every priority",
+      "entries": [
+        {
+          "item": {
+            "n": 20,
+            "priority": "P1",
+            "estimate": null,
+            "title": "Item 20"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 21,
+            "priority": null,
+            "estimate": null,
+            "title": "Item 21"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 22,
+            "priority": "P0",
+            "estimate": null,
+            "title": "Item 22"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 23,
+            "priority": "P10",
+            "estimate": null,
+            "title": "Item 23"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 24,
+            "priority": "P2",
+            "estimate": null,
+            "title": "Item 24"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 25,
+            "priority": "p1",
+            "estimate": null,
+            "title": "Item 25"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 26,
+            "priority": "High",
+            "estimate": null,
+            "title": "Item 26"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 27,
+            "priority": "Low",
+            "estimate": null,
+            "title": "Item 27"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 28,
+            "priority": "",
+            "estimate": null,
+            "title": "Item 28"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 29,
+            "priority": "  ",
+            "estimate": null,
+            "title": "Item 29"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-26",
+        "acme-demo-27",
+        "acme-demo-22",
+        "acme-demo-25",
+        "acme-demo-20",
+        "acme-demo-23",
+        "acme-demo-24",
+        "acme-demo-21",
+        "acme-demo-28",
+        "acme-demo-29"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (🔥 Urgent / High / Medium / Low)",
+      "entries": [
+        {
+          "item": {
+            "n": 60,
+            "priority": "🔥 Urgent",
+            "estimate": null,
+            "title": "Item 60"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 61,
+            "priority": "High",
+            "estimate": null,
+            "title": "Item 61"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 62,
+            "priority": "Medium",
+            "estimate": null,
+            "title": "Item 62"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 63,
+            "priority": "Low",
+            "estimate": null,
+            "title": "Item 63"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-60",
+        "acme-demo-61",
+        "acme-demo-63",
+        "acme-demo-62"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (Élevée / Moyenne / Basse / Critique)",
+      "entries": [
+        {
+          "item": {
+            "n": 70,
+            "priority": "Élevée",
+            "estimate": null,
+            "title": "Item 70"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 71,
+            "priority": "Moyenne",
+            "estimate": null,
+            "title": "Item 71"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 72,
+            "priority": "Basse",
+            "estimate": null,
+            "title": "Item 72"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 73,
+            "priority": "Critique",
+            "estimate": null,
+            "title": "Item 73"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-72",
+        "acme-demo-73",
+        "acme-demo-70",
+        "acme-demo-71"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (🔥 High / P0), then no priority",
+      "entries": [
+        {
+          "item": {
+            "n": 80,
+            "priority": null,
+            "estimate": null,
+            "title": "Item 80"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 81,
+            "priority": "🔥 High",
+            "estimate": null,
+            "title": "Item 81"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 82,
+            "priority": "P0",
+            "estimate": null,
+            "title": "Item 82"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-81",
+        "acme-demo-82",
+        "acme-demo-80"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (Uber / Ünlü / Vamos)",
+      "entries": [
+        {
+          "item": {
+            "n": 90,
+            "priority": "Uber",
+            "estimate": null,
+            "title": "Item 90"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 91,
+            "priority": "Ünlü",
+            "estimate": null,
+            "title": "Item 91"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 92,
+            "priority": "Vamos",
+            "estimate": null,
+            "title": "Item 92"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-90",
+        "acme-demo-91",
+        "acme-demo-92"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (⭐ P1 / P0 / ~), a literal ~ in its place, then no priority by number",
+      "entries": [
+        {
+          "item": {
+            "n": 100,
+            "priority": "⭐ P1",
+            "estimate": null,
+            "title": "Item 100"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 101,
+            "priority": "P0",
+            "estimate": null,
+            "title": "Item 101"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 102,
+            "priority": "~",
+            "estimate": null,
+            "title": "Item 102"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 104,
+            "priority": null,
+            "estimate": null,
+            "title": "Item 104"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 103,
+            "priority": null,
+            "estimate": null,
+            "title": "Item 103"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-102",
+        "acme-demo-100",
+        "acme-demo-101",
+        "acme-demo-103",
+        "acme-demo-104"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (❗ Hoch / 🟡 Mittel / 🟢 Niedrig / 🔴 Kritisch)",
+      "entries": [
+        {
+          "item": {
+            "n": 110,
+            "priority": "❗ Hoch",
+            "estimate": null,
+            "title": "Item 110"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 111,
+            "priority": "🟡 Mittel",
+            "estimate": null,
+            "title": "Item 111"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 112,
+            "priority": "🟢 Niedrig",
+            "estimate": null,
+            "title": "Item 112"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 113,
+            "priority": "🔴 Kritisch",
+            "estimate": null,
+            "title": "Item 113"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-110",
+        "acme-demo-113",
+        "acme-demo-111",
+        "acme-demo-112"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (Ça presse / Cela attend / cote / côte / coté / côté)",
+      "entries": [
+        {
+          "item": {
+            "n": 120,
+            "priority": "Ça presse",
+            "estimate": null,
+            "title": "Item 120"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 121,
+            "priority": "Cela attend",
+            "estimate": null,
+            "title": "Item 121"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 122,
+            "priority": "cote",
+            "estimate": null,
+            "title": "Item 122"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 123,
+            "priority": "côte",
+            "estimate": null,
+            "title": "Item 123"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 124,
+            "priority": "coté",
+            "estimate": null,
+            "title": "Item 124"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 125,
+            "priority": "côté",
+            "estimate": null,
+            "title": "Item 125"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-120",
+        "acme-demo-121",
+        "acme-demo-122",
+        "acme-demo-124",
+        "acme-demo-123",
+        "acme-demo-125"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (P1 ⚡ / P1 / P1 🔥 / P0 ✅)",
+      "entries": [
+        {
+          "item": {
+            "n": 130,
+            "priority": "P1 ⚡",
+            "estimate": null,
+            "title": "Item 130"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 131,
+            "priority": "P1",
+            "estimate": null,
+            "title": "Item 131"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 132,
+            "priority": "P1 🔥",
+            "estimate": null,
+            "title": "Item 132"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 133,
+            "priority": "P0 ✅",
+            "estimate": null,
+            "title": "Item 133"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-133",
+        "acme-demo-131",
+        "acme-demo-130",
+        "acme-demo-132"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (Ärger / Apfel / Zebra / Öl / Ostern)",
+      "entries": [
+        {
+          "item": {
+            "n": 140,
+            "priority": "Ärger",
+            "estimate": null,
+            "title": "Item 140"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 141,
+            "priority": "Apfel",
+            "estimate": null,
+            "title": "Item 141"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 142,
+            "priority": "Zebra",
+            "estimate": null,
+            "title": "Item 142"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 143,
+            "priority": "Öl",
+            "estimate": null,
+            "title": "Item 143"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 144,
+            "priority": "Ostern",
+            "estimate": null,
+            "title": "Item 144"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-141",
+        "acme-demo-140",
+        "acme-demo-143",
+        "acme-demo-144",
+        "acme-demo-142"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (高 / 中 / 低 / High)",
+      "entries": [
+        {
+          "item": {
+            "n": 150,
+            "priority": "高",
+            "estimate": null,
+            "title": "Item 150"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 151,
+            "priority": "中",
+            "estimate": null,
+            "title": "Item 151"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 152,
+            "priority": "低",
+            "estimate": null,
+            "title": "Item 152"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 153,
+            "priority": "High",
+            "estimate": null,
+            "title": "Item 153"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-153",
+        "acme-demo-151",
+        "acme-demo-152",
+        "acme-demo-150"
+      ]
+    },
+    {
+      "name": "priorities beyond ASCII order as localeCompare orders them (Ｐ1 / P1 / P2)",
+      "entries": [
+        {
+          "item": {
+            "n": 160,
+            "priority": "Ｐ1",
+            "estimate": null,
+            "title": "Item 160"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 161,
+            "priority": "P1",
+            "estimate": null,
+            "title": "Item 161"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 162,
+            "priority": "P2",
+            "estimate": null,
+            "title": "Item 162"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-161",
+        "acme-demo-160",
+        "acme-demo-162"
+      ]
+    },
+    {
+      "name": "the smaller estimate first, read as a number with its unit; none last; then the number",
+      "entries": [
+        {
+          "item": {
+            "n": 39,
+            "priority": "P1",
+            "estimate": "10",
+            "title": "Item 39"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 31,
+            "priority": "P1",
+            "estimate": "2",
+            "title": "Item 31"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 32,
+            "priority": "P1",
+            "estimate": null,
+            "title": "Item 32"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 33,
+            "priority": "P1",
+            "estimate": "3 pts",
+            "title": "Item 33"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 34,
+            "priority": "P1",
+            "estimate": "1.5d",
+            "title": "Item 34"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 35,
+            "priority": "P1",
+            "estimate": "2h",
+            "title": "Item 35"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 36,
+            "priority": "P1",
+            "estimate": "big",
+            "title": "Item 36"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 30,
+            "priority": "P1",
+            "estimate": null,
+            "title": "Item 30"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 37,
+            "priority": "P1",
+            "estimate": "1.2.3",
+            "title": "Item 37"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 38,
+            "priority": "P1",
+            "estimate": 2,
+            "title": "Item 38"
+          },
+          "issue": {}
+        }
+      ],
+      "order": [
+        "acme-demo-37",
+        "acme-demo-34",
+        "acme-demo-31",
+        "acme-demo-35",
+        "acme-demo-38",
+        "acme-demo-33",
+        "acme-demo-39",
+        "acme-demo-30",
+        "acme-demo-32",
+        "acme-demo-36"
+      ]
+    }
+  ],
+  "priorities": [
+    "",
+    " ",
+    "_",
+    "-",
+    "--",
+    ",",
+    ";",
+    ":",
+    "!",
+    "?",
+    ".",
+    "'",
+    "\"",
+    "(P1)",
+    "[P1]",
+    "@",
+    "*P1",
+    "/",
+    "\\",
+    "&",
+    "#1",
+    "%",
+    "`",
+    "^",
+    "+",
+    "<",
+    "=",
+    ">",
+    "|",
+    "~",
+    "~~",
+    "❗",
+    "⭐",
+    "🔥",
+    "🔥 Urgent",
+    "$",
+    "1",
+    "1 - High",
+    "1_High",
+    "1-High",
+    "10",
+    "2",
+    "2 - Medium",
+    "a b",
+    "a-b",
+    "ab",
+    "aB",
+    "Ab",
+    "AB",
+    "ab1",
+    "ae",
+    "æ",
+    "critical",
+    "Critical",
+    "CRITICAL",
+    "Elevee",
+    "élevée",
+    "Élevée",
+    "fi",
+    "ﬁ",
+    "high",
+    "High",
+    "low",
+    "Low",
+    "Medium",
+    "n",
+    "ñ",
+    "o",
+    "Öl",
+    "Ostern",
+    "P 1",
+    "P_1",
+    "P-1",
+    "P.1",
+    "p0",
+    "P0",
+    "p1",
+    "P1",
+    "Ｐ1",
+    "P10",
+    "P2",
+    "ss",
+    "ß",
+    "Uber",
+    "über",
+    "Ünlü",
+    "Urgent",
+    "z",
+    "Z",
+    "ω",
+    "Ω",
+    "中",
+    "低",
+    "日本",
+    "高"
+  ]
+}

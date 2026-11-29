@@ -1,0 +1,16 @@
+# The probe's look at the followed PRs of one repository by alias, `p<n>: pullRequest(number:
+# $p<n>)`: what moves when a PR's facts may have changed. The read fills in the two marked
+# lines, one variable and one alias per PR (numbers only, never text), as `ReadIssues` does.
+query ProbePulls($owner: String!, $name: String!
+  # {variables}
+) {
+  repository(owner: $owner, name: $name) {
+    # {aliases}
+  }
+  rateLimit { cost remaining resetAt }
+}
+
+fragment PullLine on PullRequest {
+  state isDraft updatedAt headRefOid mergeable
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+}

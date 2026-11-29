@@ -1,0 +1,26 @@
+{
+  "turns": [
+    {
+      "delayMs": 25000,
+      "text": "The health check's test needs the test runner's watch mode off.",
+      "pending": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm test -- --run",
+          "description": "Run the tests once"
+        }
+      }
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "The user approved",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Added GET /health with its test.\nREADY: 5f06c59"
+        }
+      ]
+    }
+  ]
+}

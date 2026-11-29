@@ -1,0 +1,158 @@
+import { describe, expect, test } from "vitest";
+import type { HostView } from "../../protocol/generated/HostView";
+import { applySteps } from "./apply";
+import { stage, EMPTY_DRAFT, refusal } from "./draft";
+import { unsendable } from "./rows";
+import { agentsKey, holdRows, RATE_ASK_KEY, rateAskAboveOf, ruleAtKey, ruleOnKey, usageMeters, usageRulesOf } from "./limits";
+import { settingsOf } from "./settings";
+import { hostOf, itemOf, settingsDoc, viewOf } from "./test-support";
+
+const NOW = Date.parse("2026-11-10T09:00:00.000Z");
+const machine = (name: string, agentsAtOnce: number): HostView => ({ ...hostOf(name), settings: { ...hostOf(name).settings, agentsAtOnce } });
+
+describe("the usage rules", () => {
+  test("they are the newest settings doc's, else the defaults; null is a rule off", () => {
+    expect(usageRulesOf([])).toEqual({ askAbove: 80, holdAbove: 95 });
+    expect(usageRulesOf([settingsDoc({})])).toEqual({ askAbove: 80, holdAbove: 95 });
+    const older = settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 } }, "2026-11-10T08:00:00.000Z", "a");
+    const newer = settingsDoc({ usageRules: { askAbove: null, holdAbove: 90 } }, "2026-11-10T09:00:00.000Z", "b");
+    expect(usageRulesOf([newer, older])).toEqual({ askAbove: null, holdAbove: 90 });
+  });
+
+  test("a rule off shows its switch off and its default threshold, set here", () => {
+    const settings = settingsOf(viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: null, holdAbove: 95 } })] }));
+    const of = (key: string) => settings.find((each) => each.key === key);
+    expect([of(ruleOnKey("askAbove"))?.live, of(ruleOnKey("askAbove"))?.source]).toEqual([false, "set"]);
+    expect([of(ruleAtKey("askAbove"))?.live, of(ruleAtKey("askAbove"))?.source]).toEqual([80, "default"]);
+    expect([of(ruleAtKey("holdAbove"))?.live, of(ruleAtKey("holdAbove"))?.source]).toEqual([95, "default"]);
+  });
+
+  test("Apply writes one settings doc with both rules, the staged parts over what holds", () => {
+    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 } })] });
+    const settings = settingsOf(view);
+    const holdAt = settings.find((each) => each.key === ruleAtKey("holdAbove"))!;
+    const steps = applySteps(view, stage(EMPTY_DRAFT, holdAt, "90"), NOW);
+    expect(steps).toEqual([
+      { keys: [ruleAtKey("holdAbove")], send: { kind: "doc", doc: { kind: "settings", usageRules: { askAbove: 70, holdAbove: 90 }, at: new Date(NOW).toISOString(), doneAt: null, note: null } } },
+    ]);
+  });
+
+  test("a remote tab has no rule to set: the rules are limits, set at the desktop (Ruling R30)", () => {
+    expect(settingsOf(viewOf({ role: "remote" })).filter((each) => each.section === "limits")).toEqual([]);
+  });
+
+  test("a threshold out of its range holds the Apply back, as a number too", () => {
+    const view = viewOf();
+    const holdAt = settingsOf(view).find((each) => each.key === ruleAtKey("holdAbove"))!;
+    expect(unsendable(view, stage(EMPTY_DRAFT, holdAt, "120"))).toEqual([{ key: ruleAtKey("holdAbove"), label: "Hold all starts above", why: "A whole number from 1 to 100." }]);
+    expect(unsendable(view, stage(EMPTY_DRAFT, holdAt, "90"))).toEqual([]);
+  });
+
+  test("a threshold is a whole number from 1 to 100", () => {
+    const holdAt = settingsOf(viewOf()).find((each) => each.key === ruleAtKey("holdAbove"))!;
+    expect(refusal(holdAt, "90")).toBeNull();
+    expect(refusal(holdAt, "0")).toBe("A whole number from 1 to 100.");
+    expect(refusal(holdAt, "101")).toBe("A whole number from 1 to 100.");
+    expect(refusal(holdAt, "9 0")).toBe("A whole number from 1 to 100.");
+  });
+});
+
+describe("the rate card's threshold (spec §5.4: the number is a setting)", () => {
+  test("it is the newest settings doc's, else 10: the doc is a whole layer", () => {
+    expect(rateAskAboveOf([])).toBe(10);
+    const older = settingsDoc({ rateAskAbove: 25 }, "2026-11-10T08:00:00.000Z", "a");
+    expect(rateAskAboveOf([older])).toBe(25);
+    const newer = settingsDoc({ usageRules: { askAbove: 80, holdAbove: 95 } }, "2026-11-10T09:00:00.000Z", "b");
+    expect(rateAskAboveOf([newer, older])).toBe(10);
+  });
+
+  test("a desktop sets it; a remote tab has none (a usage limit, §10 rule 7)", () => {
+    const of = (role: "desktop" | "remote") => settingsOf(viewOf({ role, inbox: [settingsDoc({ rateAskAbove: 25 })] })).find((each) => each.key === RATE_ASK_KEY);
+    expect([of("desktop")?.live, of("desktop")?.source, of("desktop")?.label]).toEqual([25, "set", "Ask before rating more than"]);
+    expect(of("remote")).toBeUndefined();
+  });
+
+  test("Apply writes it with the rules that hold, and a rules change keeps it", () => {
+    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25 })] });
+    const settings = settingsOf(view);
+    const rate = settings.find((each) => each.key === RATE_ASK_KEY)!;
+    const doc = (fields: object) => ({ kind: "settings", ...fields, at: new Date(NOW).toISOString(), doneAt: null, note: null });
+    expect(applySteps(view, stage(EMPTY_DRAFT, rate, "40"), NOW)).toEqual([
+      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 40 }) } },
+    ]);
+    const holdAt = settings.find((each) => each.key === ruleAtKey("holdAbove"))!;
+    expect(applySteps(view, stage(EMPTY_DRAFT, holdAt, "90"), NOW)).toEqual([
+      { keys: [ruleAtKey("holdAbove")], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 90 }, rateAskAbove: 25 }) } },
+    ]);
+    // Back at the default it is left out: absent is 10.
+    expect(applySteps(view, stage(EMPTY_DRAFT, rate, "10"), NOW)).toEqual([
+      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 } }) } },
+    ]);
+  });
+
+  test("it is a whole number from 1 to 999", () => {
+    const rate = settingsOf(viewOf()).find((each) => each.key === RATE_ASK_KEY)!;
+    expect(refusal(rate, "999")).toBeNull();
+    expect(refusal(rate, "0")).toBe("A whole number from 1 to 999.");
+    expect(refusal(rate, "1000")).toBe("A whole number from 1 to 999.");
+  });
+});
+
+describe("agents at once per machine", () => {
+  test("a desktop has one setting per machine; a remote tab has none (§10 rule 7)", () => {
+    const hosts = [machine("local", 2), machine("build-box", 1)];
+    const keys = (role: "desktop" | "remote") => settingsOf(viewOf({ hosts, role })).filter((each) => each.section === "limits" && each.key.startsWith("agents:"));
+    expect(keys("desktop").map((each) => [each.key, each.live, each.source])).toEqual([
+      [agentsKey("local"), 2, "default"],
+      [agentsKey("build-box"), 1, "set"],
+    ]);
+    expect(keys("remote")).toEqual([]);
+  });
+
+  test("Apply sends one hosts.set with the whole list and the staged machine's number", () => {
+    const view = viewOf({ hosts: [machine("local", 2), machine("build-box", 1)] });
+    const box = settingsOf(view).find((each) => each.key === agentsKey("build-box"))!;
+    const [step] = applySteps(view, stage(EMPTY_DRAFT, box, 3), NOW);
+    expect(step?.keys).toEqual([agentsKey("build-box")]);
+    expect(step?.send.kind === "request" && step.send.request.type === "hosts.set" ? step.send.request.hosts.map((host) => [host.name, host.settings.agentsAtOnce]) : null).toEqual([
+      ["local", 2],
+      ["build-box", 3],
+    ]);
+    expect(refusal(box, 5)).toBe("From 1 to 4 agents at once.");
+  });
+});
+
+describe("the meters", () => {
+  test("each window's percent and its reset; unknown while it cannot be read; a passed reset reads 0", () => {
+    const usage = {
+      model: "Opus",
+      modelId: "opus",
+      effort: null,
+      fiveHour: { usedPercentage: 64, resetsAt: new Date(NOW + 60_000).toISOString() },
+      sevenDay: null,
+      at: new Date(NOW).toISOString(),
+    };
+    const [five, week] = usageMeters(usage, NOW);
+    expect([five.label, five.percent, five.resets.startsWith("resets today ")]).toEqual(["5 hours", 64, true]);
+    expect(week).toEqual({ label: "7 days", percent: null, resets: "The usage cannot be read: the rules hold nothing." });
+    expect(usageMeters(null, NOW).map((meter) => meter.percent)).toEqual([null, null]);
+    expect(usageMeters(usage, NOW + 120_000)[0]).toEqual({ label: "5 hours", percent: 0, resets: "reset" });
+  });
+});
+
+describe("what holds work now", () => {
+  test("each line's Item, its batch by name or loose, and the reason", () => {
+    const items = [itemOf("acme-demo-31", { n: 31, title: "Cache the token", batch: "run" } as never), itemOf("acme-demo-108", { n: 108, title: "Fix total rounding" })];
+    // Task 17 M1, Ruling R43: the engine's sentences, each with its reason; the row shows the board's word.
+    const holds = [
+      { item: "acme-demo-31", reason: "waits: iteration 12 runs 2 agents at once", wait: "batch" as const },
+      { item: "acme-demo-108", reason: "usage above 95 %: starts wait", wait: "usage" as const },
+      { item: "acme-demo-9", reason: "Build box is down", wait: "machineDown" as const },
+    ];
+    expect(holdRows(viewOf({ items, holds, batchNames: { run: "iteration 12" } }))).toEqual([
+      { item: "acme-demo-31", n: "#31", title: "Cache the token", batch: "iteration 12", word: "BATCH FULL", reason: "waits: iteration 12 runs 2 agents at once", repo: "acme/demo" },
+      { item: "acme-demo-108", n: "#108", title: "Fix total rounding", batch: "loose", word: "USAGE", reason: "usage above 95 %: starts wait", repo: "acme/demo" },
+      { item: "acme-demo-9", n: "acme-demo-9", title: "", batch: null, word: "NO FREE MACHINE", reason: "Build box is down", repo: null },
+    ]);
+  });
+});

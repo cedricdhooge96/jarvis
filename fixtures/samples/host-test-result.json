@@ -1,0 +1,13 @@
+{
+  "steps": [
+    { "step": "reach", "ok": true, "warn": false, "detail": "ssh connected" },
+    { "step": "platform", "ok": true, "warn": false, "detail": "Linux x86_64" },
+    { "step": "helper", "ok": true, "warn": false, "detail": "jarvis-engine 0.4.0 uploaded; it answers" },
+    { "step": "clock", "ok": true, "warn": false, "detail": "within 45 s of this machine's" },
+    { "step": "claude", "ok": true, "warn": false, "detail": "2.1.318 (Claude Code) at /home/reviewer-a/.local/bin/claude" },
+    { "step": "gh", "ok": false, "warn": true, "detail": "not found on the host's PATH" },
+    { "step": "logins", "ok": false, "warn": true, "detail": "claude is logged in; gh is not" },
+    { "step": "clones", "ok": true, "warn": false, "detail": "3 clones found" }
+  ],
+  "passed": true
+}

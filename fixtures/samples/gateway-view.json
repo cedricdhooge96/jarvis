@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "port": 18800,
+  "listening": false,
+  "error": "port 18800 is taken",
+  "devices": [
+    {
+      "id": "00000000000000a1",
+      "name": "Pixel 9",
+      "pairedAt": "2026-11-09T12:00:00.000Z",
+      "lastSeenAt": "2026-11-09T12:01:30.000Z",
+      "connected": false
+    }
+  ]
+}

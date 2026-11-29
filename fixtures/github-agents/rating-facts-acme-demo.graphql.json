@@ -1,0 +1,371 @@
+{
+  "graphql": "ReadRatingFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 5
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 5,
+              "url": "https://github.com/acme/demo/issues/5",
+              "title": "Upgrade the payments SDK",
+              "body": "The payments SDK is two majors behind; the new payment methods need the new one.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 6
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 6,
+              "url": "https://github.com/acme/demo/issues/6",
+              "title": "Show the new payment methods",
+              "body": "List the wallet and the bank transfer on the checkout page. Done when both show for a supported country.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 7
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 7,
+              "url": "https://github.com/acme/demo/issues/7",
+              "title": "Redesign the settings page",
+              "body": "The settings page is one long form. Split it into sections a person can scan.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 9
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 9,
+              "url": "https://github.com/acme/demo/issues/9",
+              "title": "An empty state for the inbox",
+              "body": "An empty inbox shows a blank page. Show what to do next instead.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 11
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 11,
+              "url": "https://github.com/acme/demo/issues/11",
+              "title": "Export the reports as CSV",
+              "body": "Add a CSV download beside each report. Done when the file opens in a spreadsheet.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 12
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 12,
+              "url": "https://github.com/acme/demo/issues/12",
+              "title": "Send the weekly digest e-mail",
+              "body": "Send each user a weekly digest of their open items. Done when the e-mail arrives on Monday.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

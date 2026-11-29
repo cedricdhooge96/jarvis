@@ -1,0 +1,21 @@
+{
+  "turns": [
+    {
+      "delayMs": 20000,
+      "text": "The migration check needs a package that is not installed.",
+      "pending": {
+        "tool": "Bash",
+        "input": {
+          "command": "npm install --save-exact left-pad",
+          "description": "Install the package the migration check needs"
+        }
+      }
+    }
+  ],
+  "onResume": [
+    {
+      "delayMs": 20000,
+      "text": "Installed it and ran the check.\nREADY: 5f06c59"
+    }
+  ]
+}

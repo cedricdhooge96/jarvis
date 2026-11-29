@@ -1,0 +1,349 @@
+{
+  "graphql": "ReadRatingFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 51
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "defaultBranchRef": {
+              "name": "main"
+            },
+            "issue": {
+              "number": 51,
+              "url": "https://github.com/acme/demo/issues/51",
+              "title": "Add a health endpoint",
+              "body": "Answer GET /health with 200 and the app's version. Done when a test calls it and sees 200.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 52
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "defaultBranchRef": {
+              "name": "main"
+            },
+            "issue": {
+              "number": 52,
+              "url": "https://github.com/acme/demo/issues/52",
+              "title": "Log each request's time",
+              "body": "Write one line per request with its path and how long it took. Done when a test reads the line.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 60
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "defaultBranchRef": {
+              "name": "main"
+            },
+            "issue": {
+              "number": 60,
+              "url": "https://github.com/acme/demo/issues/60",
+              "title": "Exports",
+              "body": "Let a user export their data. Done when every sub-issue is closed.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 61
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "defaultBranchRef": {
+              "name": "main"
+            },
+            "issue": {
+              "number": 61,
+              "url": "https://github.com/acme/demo/issues/61",
+              "title": "Export as CSV",
+              "body": "Add a CSV export of the report list. Done when a test reads the CSV back.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": {
+                "number": 60,
+                "title": "Exports",
+                "body": "Let a user export their data. Done when every sub-issue is closed.",
+                "url": "https://github.com/acme/demo/issues/60"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 62
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "defaultBranchRef": {
+              "name": "main"
+            },
+            "issue": {
+              "number": 62,
+              "url": "https://github.com/acme/demo/issues/62",
+              "title": "Export as JSON",
+              "body": "Add a JSON export of the report list. Done when a test parses the JSON.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": {
+                "number": 60,
+                "title": "Exports",
+                "body": "Let a user export their data. Done when every sub-issue is closed.",
+                "url": "https://github.com/acme/demo/issues/60"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 63
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "defaultBranchRef": {
+              "name": "main"
+            },
+            "issue": {
+              "number": 63,
+              "url": "https://github.com/acme/demo/issues/63",
+              "title": "Name the export file",
+              "body": "Name each export file after the report and the date. Done when a test reads the name.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": {
+                "number": 60,
+                "title": "Exports",
+                "body": "Let a user export their data. Done when every sub-issue is closed.",
+                "url": "https://github.com/acme/demo/issues/60"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 70
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "defaultBranchRef": {
+              "name": "main"
+            },
+            "issue": {
+              "number": 70,
+              "url": "https://github.com/acme/demo/issues/70",
+              "title": "Show the build number",
+              "body": "Show the build number in the footer. Done when a test finds it there.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

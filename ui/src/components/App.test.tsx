@@ -1,0 +1,230 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
+import { afterEach, describe, expect, test } from "vitest";
+import { startHud } from "../boot";
+import { clockTime } from "../model/time";
+import type { AudioPlayer } from "../audio/player";
+import type { Clock } from "../store/clock";
+import type { MotionStore } from "../store/motion";
+import type { PageEnvironment } from "../store/pump";
+import type { HudStore } from "../store/store";
+import { App } from "./App";
+import { FIXTURE_NAMES } from "../transport/fixture";
+import {
+  fakeShell,
+  manualClock,
+  mountApp,
+  nextFrames,
+  OTHER_ITEM,
+  recordingPlayer,
+  RecordingTransport,
+  SAMPLES,
+  seeded,
+  seedWith,
+  unmountAll,
+} from "./test-support";
+
+afterEach(unmountAll);
+
+const choice = {
+  kind: "choice",
+  item: null,
+  question: "Which approach?",
+  recommended: "A",
+  evidence: "",
+  options: ["A", "B"],
+  draft: null,
+  askedAt: "2026-10-30T10:00:00.000Z",
+};
+
+test("App shows the HUD while the engine starts", async () => {
+  mountApp({ status: { state: "starting", message: null, stderrTail: [] } });
+  expect(await screen.findByTestId("hive")).toBeTruthy();
+  expect(screen.getByTestId("engine-status").dataset["state"]).toBe("starting");
+});
+
+test("audio plays one announcement under StrictMode", async () => {
+  const app = mountApp();
+  await screen.findByTestId("hive");
+  await nextFrames();
+  app.transport.apply({ questions: { "run-7": choice } });
+  await waitFor(() => expect(app.playerFake.batches).toHaveLength(1));
+  await nextFrames();
+  await nextFrames();
+  expect(app.playerFake.batches).toHaveLength(1);
+  expect(app.playerFake.batches[0]).toContainEqual({ kind: "card-entered", questionId: "run-7" });
+});
+
+test("renders a cell per item and the open question", async () => {
+  mountApp({ fixture: seedWith() });
+  const hive = await screen.findByTestId("hive");
+
+  expect(within(hive).getByTestId("hex-acme-demo-101")).toBeTruthy();
+  const column = document.querySelector<HTMLElement>("[data-part=question]")!;
+  expect(within(column).getByTestId("question-acme-demo-101-1").textContent).toContain("Where does the Export button go?");
+  const hud = document.querySelector<HTMLElement>("[data-hud]")!;
+  expect([hud.dataset["state"], hud.dataset["question"]]).toEqual(["working", "open"]);
+  expect(screen.queryByTestId("banner")).toBeNull();
+});
+
+/** A counter of what is still subscribed: each `subscribe` wrapped, so its unsubscribe counts down. */
+function liveCount() {
+  const count = { live: 0 };
+  function track(subscribe: (listener: () => void) => () => void) {
+    return (listener: () => void) => {
+      count.live += 1;
+      const off = subscribe(listener);
+      let isOff = false;
+      return () => {
+        if (!isOff) {
+          isOff = true;
+          count.live -= 1;
+        }
+        off();
+      };
+    };
+  }
+  return { count, track };
+}
+
+test("stops the subscriptions on unmount", async () => {
+  // The runtime as main.tsx builds it, with the batches the pump hands the player recorded and
+  // the subscribers of the store, the clock, the motion slice and the player counted.
+  const fixture = seedWith();
+  const transport = new RecordingTransport(fixture);
+  const page: PageEnvironment = { isHidden: () => false };
+  const pumped = recordingPlayer();
+  const stores = liveCount();
+  const clocks = liveCount();
+  const motions = liveCount();
+  const players = liveCount();
+  const ticking = manualClock(fixture.now);
+  const clock: Clock = { now: ticking.now, subscribe: clocks.track(ticking.subscribe) };
+  const runtime = startHud({ transport, clock, shell: fakeShell().shell, player: pumped.player, page });
+  const store: HudStore = { ...runtime.store, subscribe: stores.track(runtime.store.subscribe) };
+  const motion: MotionStore = { ...runtime.motion, subscribe: motions.track(runtime.motion.subscribe) };
+  const player: AudioPlayer = { ...runtime.player, subscribe: players.track(runtime.player.subscribe) };
+  const live = () => ({ store: stores.count.live, clock: clocks.count.live, motion: motions.count.live, player: players.count.live });
+  const view = render(
+    <StrictMode>
+      <App store={store} clock={clock} motion={motion} player={player} shell={runtime.shell} alert={runtime.alert} assets={runtime.assets} onForget={runtime.onForget} />
+    </StrictMode>,
+  );
+  await screen.findByTestId("hex-acme-demo-101");
+  // Mounted, the counters see the App's subscriptions, and a snapshot's batch reaches the player. Nothing on this
+  // screen reads the clock each tick since the countdown went (user-flow P3 Task 11), so only the others must count.
+  const mounted = live();
+  expect([mounted.store, mounted.motion, mounted.player].every((count) => count > 0)).toBe(true);
+  const asked = {
+    kind: "confirm",
+    item: "acme-demo-101",
+    question: "Go on?",
+    recommended: "Yes",
+    evidence: "",
+    options: ["Yes", "No"],
+    draft: null,
+    askedAt: "2026-10-30T10:00:00.000Z",
+  };
+  act(() => transport.apply({ items: { "acme-demo-102": OTHER_ITEM }, questions: { "acme-demo-101-8": asked } }));
+  await nextFrames();
+  expect(pumped.batches.flat()).toContainEqual({ kind: "card-entered", questionId: "acme-demo-101-8" });
+
+  view.unmount();
+  runtime.stop();
+  pumped.batches.length = 0;
+  const stopped = runtime.store.getSnapshot();
+  act(() => transport.apply({ items: { "acme-demo-103": { ...OTHER_ITEM, n: 103 } }, questions: { "acme-demo-101-9": asked } }));
+  ticking.advance(1_000);
+  await nextFrames();
+
+  expect({ ...live(), batches: pumped.batches }).toEqual({ store: 0, clock: 0, motion: 0, player: 0, batches: [] });
+  // The store no longer hears the transport: the snapshot after stop moves no view.
+  expect(runtime.store.getSnapshot()).toBe(stopped);
+  expect(document.querySelector("[data-hud]")).toBeNull();
+});
+
+const STOPPED_ENGINE = { state: "stopped", message: "store.json is unreadable", stderrTail: ["link lost"] } as const;
+
+describe("offline", () => {
+  test("one banner shows at a time: a notice waits behind the engine status and comes back once it is ready", async () => {
+    // Failure, then notice; the app's engine status takes the failure's place.
+    const app = mountApp({ fixture: seedWith(), failNext: "io" });
+    await screen.findByTestId("question-acme-demo-101-1");
+    const first = screen.getByTestId("question-acme-demo-101-1").querySelector<HTMLButtonElement>('[data-action="answer"][data-option="0"]')!;
+    await act(async () => fireEvent.click(first));
+    const notice = await screen.findByTestId("banner");
+    expect(notice.textContent).toBe("Answer not sent: injected failure");
+    expect(notice.parentElement?.hasAttribute("data-hud")).toBe(true);
+
+    act(() => app.transport.emitStatus({ ...STOPPED_ENGINE, stderrTail: [] }));
+    expect(screen.getByTestId("engine-status").parentElement?.hasAttribute("data-hud")).toBe(true);
+    expect(screen.queryByTestId("banner")).toBeNull();
+
+    act(() => app.transport.emitStatus({ state: "ready", message: null, stderrTail: [] }));
+    expect(screen.queryByTestId("engine-status")).toBeNull();
+    expect(screen.getByTestId("banner").textContent).toBe("Answer not sent: injected failure");
+  });
+
+  test("paints offline when a subscription fails", async () => {
+    // The app's "subscription fails" is the engine stopping (§3 Changed).
+    const app = mountApp({ fixture: seeded({ items: { "acme-demo-101": SAMPLES.item } }) });
+    await screen.findByTestId("core");
+    act(() => app.transport.emitStatus({ ...STOPPED_ENGINE, stderrTail: [...STOPPED_ENGINE.stderrTail] }));
+
+    const offline = await screen.findByTestId("offline");
+    expect(offline.textContent).toContain("OFFLINE");
+    expect(document.querySelector("[data-hud]")?.getAttribute("data-state")).toBe("offline");
+    expect(screen.queryByTestId("core")).toBeNull();
+    expect(screen.getByTestId("engine-status").dataset["state"]).toBe("stopped");
+  });
+
+  test("shows the time of the last snapshot after a subscription fails", async () => {
+    // The last snapshot arrives at the fixture's now (10:00); the engine stops five minutes later.
+    const app = mountApp({ fixture: seeded() });
+    await screen.findByTestId("core");
+    const arrived = new Date(app.clock.now()).toISOString();
+    act(() => app.clock.advance(5 * 60_000));
+    act(() => app.transport.emitStatus({ ...STOPPED_ENGINE, stderrTail: [] }));
+
+    const offline = await screen.findByTestId("offline");
+    expect(offline.textContent).toContain(`last data ${clockTime(arrived)}`);
+    expect(clockTime(arrived)).not.toBe(clockTime(new Date(app.clock.now()).toISOString()));
+  });
+
+  // The workspace is always on: a closed batch is no reason to read online while the engine is down.
+  test("a workspace whose batch is closed reads offline while the engine is down", async () => {
+    mountApp({ fixture: "stopped", status: { ...STOPPED_ENGINE, stderrTail: [] } });
+    expect(await screen.findByTestId("offline")).toBeTruthy();
+    expect(document.querySelector("[data-hud]")?.getAttribute("data-state")).toBe("offline");
+  });
+});
+
+describe("a batch's facts in the banner slot", () => {
+  const BOARD_ERROR = "The board could not be read: no such view. Jarvis reads it again at each poll.";
+
+  test("the board error shows until it clears", async () => {
+    const app = mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", boardError: "no such view" } }) });
+
+    expect((await screen.findByTestId("board-error")).textContent).toBe(BOARD_ERROR);
+
+    act(() => app.transport.apply({ workspace: { batches: { run: { boardError: null } } } }));
+
+    await waitFor(() => expect(screen.queryByTestId("board-error")).toBeNull());
+  });
+});
+
+// User-flow P3 Task 11: the workspace is always on, so there is no start screen: with no batch and no Item the HUD
+// shows its main screen, the header's + Add work, + New batch and Pause, the hive and the reactor.
+test("no_start_view_exists", async () => {
+  mountApp({ fixture: seeded({ batch: null }) });
+  await screen.findByTestId("core");
+
+  const root = document.querySelector<HTMLElement>("[data-hud]")!;
+  expect(root.dataset["view"]).toBe("main");
+  expect(root.dataset["state"]).toBe("waiting");
+  expect(document.querySelector("[data-part=start]")).toBeNull();
+  for (const id of ["hive", "reactor", "add-work", "new-batch", "pause"]) {
+    expect(screen.getByTestId(id), id).toBeTruthy();
+  }
+  expect(FIXTURE_NAMES).not.toContain("start");
+});

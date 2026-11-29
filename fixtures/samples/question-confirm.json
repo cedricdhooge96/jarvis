@@ -1,0 +1,13 @@
+{
+  "kind": "confirm",
+  "item": "acme-demo-101",
+  "question": "Post this hand-off comment and mark the item BLOCKED?",
+  "recommended": "Yes",
+  "evidence": "The export needs a new backend endpoint that this repository does not own.",
+  "options": [
+    "Yes",
+    "No"
+  ],
+  "draft": "The export needs a backend endpoint that returns the visible runs as CSV. The frontend button is ready once the endpoint exists.",
+  "askedAt": "2026-10-28T09:30:00Z"
+}

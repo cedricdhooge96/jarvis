@@ -1,0 +1,2 @@
+name: no-tests-area
+why: Case 2's change in a clone with no test at all: rule M1 lifts it one step, from c2/high to c3/medium.

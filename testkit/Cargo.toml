@@ -1,0 +1,53 @@
+[package]
+name = "testkit"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Fakes for the engine's tests and e2e-app: a fake GitHub, a fake claude, a fake command reviewer, a fake installer and a stub ssh. Never a dependency of the shell or of the engine's release build."
+
+[lib]
+name = "testkit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fake-github"
+path = "src/bin/fake-github.rs"
+
+[[bin]]
+name = "fake-claude"
+path = "src/bin/fake-claude.rs"
+
+[[bin]]
+name = "stub-ssh"
+path = "src/bin/stub-ssh.rs"
+
+[[bin]]
+name = "fake-reviewer"
+path = "src/bin/fake-reviewer.rs"
+
+[[bin]]
+name = "fake-installer"
+path = "src/bin/fake-installer.rs"
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+# The fake `claude`'s agents list is shared by every fake process: one writer at a time.
+fd-lock = "4"
+form_urlencoded = "1.2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The fake installer's checksums file (`installer`).
+sha2 = "0.10.9"
+# `FakeConfig`'s own `$CLAUDE_CONFIG_DIR`.
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "net", "macros", "sync"] }
+
+# The fake Worker's own session (`setsid`) and the kill of its pid.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+
+[lints]
+workspace = true

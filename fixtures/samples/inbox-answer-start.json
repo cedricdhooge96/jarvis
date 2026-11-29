@@ -1,0 +1,12 @@
+{
+  "kind": "answer",
+  "question": "b2-1",
+  "questionAskedAt": "2026-10-28T10:30:00Z",
+  "answer": "Start",
+  "leftOut": ["acme-demo-104"],
+  "rows": [{ "item": "acme-demo-102", "tier": "c3/high", "host": "This machine" }],
+  "attachments": [],
+  "at": "2026-10-28T10:31:00Z",
+  "doneAt": null,
+  "note": null
+}

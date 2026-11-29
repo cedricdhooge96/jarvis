@@ -1,0 +1,28 @@
+# One page of the probe of a project: each item's id, its Status, and its issue's number,
+# repository, state and `updatedAt` (spec §2, "Cheap change detection"). The board read's
+# selection, less the titles and the other fields.
+query ProbeProject($owner: String!, $number: Int!, $query: String!, $after: String) {
+  repositoryOwner(login: $owner) {
+    ... on ProjectV2Owner {
+      projectV2(number: $number) {
+        items(first: 100, after: $after, query: $query) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            id
+            content {
+              __typename
+              ... on Issue { number state updatedAt repository { nameWithOwner } }
+            }
+            fieldValues(first: 100) {
+              nodes {
+                __typename
+                ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { id name } } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

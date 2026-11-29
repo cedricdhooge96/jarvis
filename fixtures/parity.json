@@ -1,0 +1,2600 @@
+{
+  "now": "2026-10-30T10:00:00.000Z",
+  "hud": {
+    "workspace": {
+      "batches": {
+        "run": {
+          "id": "run",
+          "name": "iteration 12",
+          "mark": "I12",
+          "source": {
+            "type": "iteration",
+            "project": "acme/6",
+            "query": "iteration:@current assignee:@me"
+          },
+          "iteration": 12,
+          "state": "open",
+          "agentsAtOnce": 2,
+          "newItems": "ask",
+          "repos": [
+            "acme/api",
+            "acme/demo"
+          ],
+          "beganAt": 1793352600000
+        },
+        "b2": {
+          "id": "b2",
+          "name": "epic #40",
+          "mark": "E40",
+          "source": {
+            "type": "epic",
+            "ref": "acme/demo#40"
+          },
+          "iteration": null,
+          "state": "open",
+          "agentsAtOnce": 2,
+          "newItems": "ask",
+          "repos": [
+            "acme/demo"
+          ],
+          "beganAt": 1793353200000
+        },
+        "b3": {
+          "id": "b3",
+          "name": "fixes list",
+          "mark": "LIST",
+          "source": {
+            "type": "list",
+            "refs": [
+              "acme/demo#98",
+              "acme/demo#99"
+            ]
+          },
+          "iteration": null,
+          "state": "done",
+          "agentsAtOnce": 2,
+          "newItems": "ask",
+          "repos": [
+            "acme/demo"
+          ],
+          "beganAt": 1793336400000,
+          "doneAt": "2026-10-30T09:45:00.000Z"
+        }
+      },
+      "looseBeganAt": null,
+      "paused": null,
+      "usage": {
+        "model": "Opus 5.5",
+        "modelId": "claude-opus-5-5",
+        "effort": "high",
+        "fiveHour": {
+          "usedPercentage": 64,
+          "resetsAt": "2026-10-30T11:50:00.000Z"
+        },
+        "sevenDay": {
+          "usedPercentage": 38,
+          "resetsAt": "2026-11-04T07:36:00.000Z"
+        },
+        "at": "2026-10-30T09:58:00.000Z"
+      },
+      "setupPassed": "2026-10-29T10:00:00.000Z"
+    },
+    "items": {
+      "acme-demo-110": {
+        "n": 110,
+        "repo": "acme/demo",
+        "title": "Archive old orders",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Archive old orders.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-104": {
+        "n": 104,
+        "repo": "acme/demo",
+        "title": "Format the order dates",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Format the order dates.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-15": {
+        "n": 15,
+        "repo": "acme/demo",
+        "title": "Fix the login redirect",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Fix the login redirect.",
+        "worker": {
+          "state": "working",
+          "port": 3115,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-16": {
+        "n": 16,
+        "repo": "acme/demo",
+        "title": "Clear the build folder",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Clear the build folder.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-17": {
+        "n": 17,
+        "repo": "acme/demo",
+        "title": "Format the CSV header",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Format the CSV header.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-18": {
+        "n": 18,
+        "repo": "acme/demo",
+        "title": "Tidy the release notes",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Tidy the release notes.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-102": {
+        "n": 102,
+        "repo": "acme/demo",
+        "title": "Add CSV export",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add CSV export.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "b2"
+      },
+      "acme-demo-122": {
+        "n": 122,
+        "repo": "acme/demo",
+        "title": "Show the order status in the list",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Show the order status in the list.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-105": {
+        "n": 105,
+        "repo": "acme/demo",
+        "title": "Fix the login loop",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Fix the login loop.",
+        "worker": {
+          "state": "working",
+          "port": 3105,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "b2"
+      },
+      "acme-demo-206": {
+        "n": 206,
+        "repo": "acme/demo",
+        "title": "Retry failed exports",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Retry failed exports.",
+        "worker": null,
+        "pr": {
+          "number": 120,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "b2"
+      },
+      "acme-api-31": {
+        "n": 31,
+        "repo": "acme/api",
+        "title": "Cache the token",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Cache the token.",
+        "worker": null,
+        "pr": {
+          "number": 58,
+          "review": null,
+          "gates": [
+            "ok",
+            "ok",
+            "na",
+            "na"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-api-32": {
+        "n": 32,
+        "repo": "acme/api",
+        "title": "Log the token refresh",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Log the token refresh.",
+        "worker": null,
+        "pr": {
+          "number": 59,
+          "review": null,
+          "gates": [
+            "ok",
+            "na",
+            "na",
+            "na"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-207": {
+        "n": 207,
+        "repo": "acme/demo",
+        "title": "Resend the order confirmation",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Resend the order confirmation.",
+        "worker": null,
+        "pr": {
+          "number": 125,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-208": {
+        "n": 208,
+        "repo": "acme/demo",
+        "title": "Show the refund status",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Show the refund status.",
+        "worker": null,
+        "pr": {
+          "number": 126,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-111": {
+        "n": 111,
+        "repo": "acme/demo",
+        "title": "Fix the date picker in Safari",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Fix the date picker in Safari.",
+        "worker": {
+          "state": "blocked",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "blocked: the date picker test needs a Safari build",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-112": {
+        "n": 112,
+        "repo": "acme/demo",
+        "title": "Move the help link to the footer",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Move the help link to the footer.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "Build box"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-125": {
+        "n": 125,
+        "repo": "acme/demo",
+        "title": "Add a print view of an order",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add a print view of an order.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "Build box"
+        },
+        "pr": null,
+        "next": "Build box went down before the agent started. Jarvis starts it again when the machine is back.",
+        "history": {}
+      },
+      "acme-demo-12": {
+        "n": 12,
+        "repo": "acme/demo",
+        "title": "Add a search box to the orders list",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add a search box to the orders list.",
+        "worker": {
+          "state": "working",
+          "port": 3112,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "b2"
+      },
+      "acme-demo-21": {
+        "n": 21,
+        "repo": "acme/demo",
+        "title": "Split the settings page",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Split the settings page.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "This machine",
+          "role": "plan"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "b2"
+      },
+      "acme-demo-114": {
+        "n": 114,
+        "repo": "acme/demo",
+        "title": "Add a copy button to the order id",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add a copy button to the order id.",
+        "worker": {
+          "state": "blocked",
+          "port": 3114,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "runs the checks at 9f8e7d6c5b4a",
+        "history": {},
+        "step": "checks",
+        "batch": "b2"
+      },
+      "acme-demo-115": {
+        "n": 115,
+        "repo": "acme/demo",
+        "title": "Show the order total in the footer",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Show the order total in the footer.",
+        "worker": {
+          "state": "blocked",
+          "port": 3115,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "pushes the branch",
+        "history": {},
+        "step": "publish",
+        "batch": "b2"
+      },
+      "acme-demo-116": {
+        "n": 116,
+        "repo": "acme/demo",
+        "title": "Sort the orders by date",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Sort the orders by date.",
+        "worker": {
+          "state": "working",
+          "port": 3116,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "step": "fixRound",
+        "batch": "b2"
+      },
+      "acme-demo-118": {
+        "n": 118,
+        "repo": "acme/demo",
+        "title": "Fix the empty state of the model list",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Fix the empty state of the model list.",
+        "worker": {
+          "state": "working",
+          "port": 3118,
+          "host": "This machine"
+        },
+        "pr": {
+          "number": 121,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "red",
+            "wait",
+            "na"
+          ],
+          "wait": {
+            "owner": "jarvis",
+            "who": null,
+            "text": "Jarvis fixes e2e-chromium"
+          },
+          "rounds": [
+            {
+              "n": 1,
+              "cause": "review",
+              "by": "reviewer-a",
+              "head": "a1b2c3d4e5f6",
+              "at": "2026-10-30T08:30:00.000Z"
+            },
+            {
+              "n": 2,
+              "cause": "checks",
+              "by": "e2e",
+              "head": "d4e5f6a1b2c3",
+              "at": "2026-10-30T09:20:00.000Z"
+            }
+          ]
+        },
+        "next": "",
+        "history": {},
+        "step": "fixRound",
+        "batch": "b2"
+      },
+      "acme-demo-13": {
+        "n": 13,
+        "repo": "acme/demo",
+        "title": "Rename the export menu items",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Rename the export menu items.",
+        "worker": {
+          "state": "working",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {}
+      },
+      "acme-demo-119": {
+        "n": 119,
+        "repo": "acme/demo",
+        "title": "Show the solver version in the header",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Show the solver version in the header.",
+        "worker": null,
+        "pr": {
+          "number": 122,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "run",
+            "wait",
+            "na"
+          ],
+          "wait": {
+            "owner": "ci",
+            "who": null,
+            "text": "Checks are running"
+          }
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-120": {
+        "n": 120,
+        "repo": "acme/demo",
+        "title": "Add keyboard shortcuts to the list",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add keyboard shortcuts to the list.",
+        "worker": null,
+        "pr": {
+          "number": 123,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "ok",
+            "wait",
+            "ok"
+          ],
+          "wait": {
+            "owner": "reviewer",
+            "who": "reviewer-a",
+            "text": "reviewer-a approves the head"
+          }
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-121": {
+        "n": 121,
+        "repo": "acme/demo",
+        "title": "Split the run settings page",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Split the run settings page.",
+        "worker": null,
+        "pr": {
+          "number": 124,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "wait",
+            "ok",
+            "na"
+          ],
+          "wait": {
+            "owner": "ci",
+            "who": null,
+            "text": "CI has not started"
+          }
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-127": {
+        "n": 127,
+        "repo": "acme/demo",
+        "title": "Retry failed exports on release/1",
+        "type": "Feature",
+        "source": "board",
+        "class": "cherry-pick",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Retry failed exports on release/1.",
+        "worker": null,
+        "pr": {
+          "number": 127,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "run",
+            "na",
+            "na"
+          ],
+          "wait": {
+            "owner": "ci",
+            "who": null,
+            "text": "Checks are running"
+          }
+        },
+        "next": "",
+        "history": {
+          "1793352600000": "cherry-pick of PR #120 onto release/1"
+        },
+        "batch": "run"
+      },
+      "acme-demo-109": {
+        "n": 109,
+        "repo": "acme/demo",
+        "title": "Remove the old CSV export endpoint",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Remove the old CSV export endpoint.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {}
+      },
+      "acme-demo-108": {
+        "n": 108,
+        "repo": "acme/demo",
+        "title": "Show the order count in the list",
+        "type": "Feature",
+        "source": "board",
+        "class": "done",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Show the order count in the list.",
+        "worker": {
+          "state": "done",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": {
+          "number": 115,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {
+          "1793352900000": "merged",
+          "1793352960000": "moved to Done",
+          "1793353020000": "closed #108"
+        },
+        "batch": "run"
+      },
+      "acme-demo-33": {
+        "n": 33,
+        "repo": "acme/demo",
+        "title": "Add a dark theme to the orders list",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add a dark theme to the orders list.",
+        "worker": null,
+        "pr": null,
+        "next": "waits for a free agent place on This machine",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-34": {
+        "n": 34,
+        "repo": "acme/demo",
+        "title": "Translate the order emails",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Translate the order emails.",
+        "worker": null,
+        "pr": null,
+        "next": "waits for the usage window (resets 2026-10-30 14:00)",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-api-35": {
+        "n": 35,
+        "repo": "acme/api",
+        "title": "Rotate the API keys",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Rotate the API keys.",
+        "worker": null,
+        "pr": null,
+        "next": "waits for the repository's setup",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-api-36": {
+        "n": 36,
+        "repo": "acme/api",
+        "title": "Add rate limit headers",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add rate limit headers.",
+        "worker": null,
+        "pr": null,
+        "next": "waits for the repository's setup",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-39": {
+        "n": 39,
+        "repo": "acme/demo",
+        "title": "Paginate the order export",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Paginate the order export.",
+        "worker": null,
+        "pr": null,
+        "next": "waits: iteration 12 runs 2 agents at once",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-98": {
+        "n": 98,
+        "repo": "acme/demo",
+        "title": "Show the order total in the list",
+        "type": "Feature",
+        "source": "board",
+        "class": "done",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Show the order total in the list.",
+        "worker": null,
+        "pr": {
+          "number": 117,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {
+          "1793343600000": "rated sonnet/high",
+          "1793344200000": "worker gh-98 started",
+          "1793347200000": "PR #117 opened; review requested from reviewer-a",
+          "1793353320000": "merged",
+          "1793353380000": "moved to Done",
+          "1793353440000": "closed #98",
+          "1793353500000": "cleaned up gh-98"
+        },
+        "batch": "b3"
+      },
+      "acme-demo-99": {
+        "n": 99,
+        "repo": "acme/demo",
+        "title": "Drop the legacy order view",
+        "type": "Feature",
+        "source": "board",
+        "class": "skipped",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Drop the legacy order view.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "b3"
+      },
+      "acme-demo-123": {
+        "n": 123,
+        "repo": "acme/demo",
+        "title": "Check the order totals",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Check the order totals.",
+        "worker": {
+          "state": "blocked",
+          "port": 3123,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "step": "review",
+        "batch": "run"
+      },
+      "acme-demo-37": {
+        "n": 37,
+        "repo": "acme/demo",
+        "title": "Migrate the order table",
+        "type": "Feature",
+        "source": "board",
+        "class": "blocked",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Migrate the order table.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-38": {
+        "n": 38,
+        "repo": "acme/demo",
+        "title": "Rebuild the order index",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Rebuild the order index.",
+        "worker": null,
+        "pr": null,
+        "next": "waits for your answer on the usage window",
+        "history": {},
+        "batch": "run"
+      }
+    },
+    "questions": {
+      "run-1": {
+        "kind": "confirm",
+        "item": null,
+        "repo": "",
+        "question": "Start the batch?",
+        "recommended": null,
+        "evidence": "Yes starts these Items, but the rows you leave out; No closes the batch.",
+        "options": [
+          "Yes",
+          "No"
+        ],
+        "draft": "1. acme/demo#110 Archive old orders: sonnet/high, standard\n   claude --bg --name gh-110 --worktree gh-110 --model sonnet --effort high --permission-mode auto",
+        "items": [
+          "acme-demo-110"
+        ],
+        "askedAt": "2026-10-30T09:40:00.000Z"
+      },
+      "acme-demo-104-1": {
+        "kind": "choice",
+        "item": "acme-demo-104",
+        "question": "Which date format?",
+        "recommended": "2026-10-30 (ISO)",
+        "evidence": "The orders list shows dates as 10/30/26; the issue asks for one format everywhere.",
+        "options": [
+          "2026-10-30 (ISO)",
+          "30 Oct 2026",
+          "The user's locale"
+        ],
+        "draft": null,
+        "askedAt": "2026-10-30T09:51:00.000Z"
+      },
+      "acme-demo-15-1": {
+        "kind": "permission",
+        "item": "acme-demo-15",
+        "agent": "gh-15",
+        "tool": "Bash",
+        "command": "pnpm exec playwright test e2e/login.spec.ts --project=chromium",
+        "cwd": "/home/me/Repositories/demo/.claude/worktrees/gh-15",
+        "reason": "Run the login e2e test",
+        "addDir": null,
+        "rule": "Bash(pnpm exec playwright test e2e/login.spec.ts --project=chromium)",
+        "always": "pnpm exec playwright test e2e/login.spec.ts --project=chromium",
+        "askedAt": "2026-10-30T09:52:00.000Z"
+      },
+      "acme-demo-16-1": {
+        "kind": "permission",
+        "item": "acme-demo-16",
+        "agent": "gh-16",
+        "tool": "Bash",
+        "command": "rm -f build/*.tmp",
+        "cwd": "/home/me/Repositories/demo/.claude/worktrees/gh-16",
+        "reason": "Remove the temporary files of the last build",
+        "addDir": null,
+        "rule": null,
+        "always": null,
+        "askedAt": "2026-10-30T09:52:00.000Z"
+      },
+      "acme-demo-17-1": {
+        "kind": "permission",
+        "item": "acme-demo-17",
+        "agent": "gh-17",
+        "tool": "Edit",
+        "command": "/home/me/Repositories/demo/.claude/worktrees/gh-17/src/export/csv.ts",
+        "cwd": "/home/me/Repositories/demo/.claude/worktrees/gh-17",
+        "reason": "Write the header row first",
+        "addDir": null,
+        "rule": "Edit(src/export/csv.ts)",
+        "always": null,
+        "askedAt": "2026-10-30T09:52:00.000Z"
+      },
+      "acme-demo-18-1": {
+        "kind": "permission",
+        "item": "acme-demo-18",
+        "agent": "gh-18",
+        "tool": "",
+        "command": "",
+        "cwd": "/home/me/Repositories/demo/.claude/worktrees/gh-18",
+        "reason": "gh-18 waits on a call Jarvis cannot read. Allow lets this agent run in safe auto until its next step.",
+        "addDir": null,
+        "rule": null,
+        "always": null,
+        "askedAt": "2026-10-30T09:52:00.000Z"
+      },
+      "acme-demo-102-plan-1": {
+        "kind": "plan",
+        "item": "acme-demo-102",
+        "card": {
+          "title": "Add CSV export to the orders list",
+          "outcome": "The user downloads the filtered orders as a CSV file.",
+          "approach": "Add an Export button. Stream the rows from the orders query.",
+          "changes": [
+            "An export endpoint.",
+            "A button on the orders page.",
+            "A CSV formatter."
+          ],
+          "notDoing": [
+            "Excel format.",
+            "Scheduled exports."
+          ],
+          "doneWhen": [
+            "The file has the rows that the filter shows.",
+            "A comma in a field is quoted.",
+            "A list with 0 rows gives a file with headers only."
+          ],
+          "decide": [
+            {
+              "question": "A limit of 50,000 rows?",
+              "answers": [
+                "Yes",
+                "No limit"
+              ],
+              "default": 0
+            }
+          ],
+          "size": "small",
+          "risk": "low",
+          "files": 5,
+          "fields": [
+            "outcome",
+            "approach",
+            "changes",
+            "notDoing",
+            "doneWhen",
+            "youDecide"
+          ],
+          "wordLimit": 120,
+          "words": 96,
+          "review": {
+            "kind": "doubt",
+            "points": [
+              "The plan never says which columns the CSV keeps. It also does not say what a list with 0 rows gives."
+            ]
+          },
+          "detail": {
+            "codeMap": [
+              [
+                "orders/routes.ts",
+                "The orders API. The new endpoint goes here."
+              ],
+              [
+                "lib/csv.ts",
+                "New. Builds the CSV text."
+              ],
+              [
+                "orders/List.tsx",
+                "The orders page. It holds the filter state."
+              ]
+            ],
+            "steps": [
+              [
+                "1 orders/routes.ts",
+                "Add GET /orders/export. The list page needs one URL for the file. Test first."
+              ],
+              [
+                "2 lib/csv.ts",
+                "Add toCsv(). It quotes commas and keeps the column order. Test first."
+              ],
+              [
+                "3 orders/List.tsx",
+                "Add the Export button above the table. Users look for it there."
+              ],
+              [
+                "4 orders/List.tsx",
+                "Pass the filter state to the export URL. The file must match the list."
+              ],
+              [
+                "5 orders/export.test.ts",
+                "Add the 50,000-row case. It proves the limit holds."
+              ]
+            ],
+            "tests": [
+              [
+                "orders/export.test.ts",
+                "exports the filtered rows"
+              ],
+              [
+                "lib/csv.test.ts",
+                "quotes a comma in a field"
+              ],
+              [
+                "orders/export.test.ts",
+                "gives headers only for 0 rows"
+              ]
+            ],
+            "alwaysNever": [
+              [
+                "Always",
+                "Stream the rows. Do not load them all in memory."
+              ],
+              [
+                "Always",
+                "Use the filter from the list query."
+              ],
+              [
+                "Never",
+                "Change the orders query itself."
+              ],
+              [
+                "Never",
+                "Add a new dependency for CSV."
+              ]
+            ],
+            "risks": [
+              [
+                "Large lists",
+                "A slow export. Mitigation: the 50,000-row limit and streaming."
+              ]
+            ],
+            "rejected": [
+              [
+                "Client-side",
+                "A client-side export: breaks on large lists."
+              ]
+            ],
+            "findings": [
+              [
+                "Minor",
+                "Name the endpoint in the PR body."
+              ]
+            ]
+          }
+        },
+        "askedAt": "2026-10-30T09:53:00.000Z"
+      },
+      "acme-demo-122-plan-1": {
+        "kind": "plan",
+        "item": "acme-demo-122",
+        "card": {
+          "title": "Show the order status in the list",
+          "outcome": "Each order in the list shows its status as a word.",
+          "approach": "Read the status from the order and show it in a new column.",
+          "changes": [
+            "A Status column in the orders table."
+          ],
+          "notDoing": [
+            "No filter by status."
+          ],
+          "doneWhen": [
+            "Each row shows its status."
+          ],
+          "decide": [
+            {
+              "question": "Where does the column go?",
+              "answers": [
+                "After the date",
+                "Last"
+              ],
+              "default": 0
+            },
+            {
+              "question": "How does a status read?",
+              "answers": [
+                "As a word",
+                "As a coloured dot",
+                "Both"
+              ],
+              "default": 0
+            }
+          ],
+          "size": "small",
+          "risk": "low",
+          "files": 2,
+          "fields": [
+            "outcome",
+            "approach",
+            "changes",
+            "notDoing",
+            "doneWhen",
+            "youDecide"
+          ],
+          "wordLimit": 120,
+          "words": 41,
+          "review": {
+            "kind": "noReview",
+            "reason": "the reviewer failed twice"
+          },
+          "detail": {
+            "codeMap": [
+              [
+                "orders/routes.ts",
+                "The orders API. The new endpoint goes here."
+              ],
+              [
+                "lib/csv.ts",
+                "New. Builds the CSV text."
+              ],
+              [
+                "orders/List.tsx",
+                "The orders page. It holds the filter state."
+              ]
+            ],
+            "steps": [
+              [
+                "1 orders/routes.ts",
+                "Add GET /orders/export. The list page needs one URL for the file. Test first."
+              ],
+              [
+                "2 lib/csv.ts",
+                "Add toCsv(). It quotes commas and keeps the column order. Test first."
+              ],
+              [
+                "3 orders/List.tsx",
+                "Add the Export button above the table. Users look for it there."
+              ],
+              [
+                "4 orders/List.tsx",
+                "Pass the filter state to the export URL. The file must match the list."
+              ],
+              [
+                "5 orders/export.test.ts",
+                "Add the 50,000-row case. It proves the limit holds."
+              ]
+            ],
+            "tests": [
+              [
+                "orders/export.test.ts",
+                "exports the filtered rows"
+              ],
+              [
+                "lib/csv.test.ts",
+                "quotes a comma in a field"
+              ],
+              [
+                "orders/export.test.ts",
+                "gives headers only for 0 rows"
+              ]
+            ],
+            "alwaysNever": [
+              [
+                "Always",
+                "Stream the rows. Do not load them all in memory."
+              ],
+              [
+                "Always",
+                "Use the filter from the list query."
+              ],
+              [
+                "Never",
+                "Change the orders query itself."
+              ],
+              [
+                "Never",
+                "Add a new dependency for CSV."
+              ]
+            ],
+            "risks": [
+              [
+                "Large lists",
+                "A slow export. Mitigation: the 50,000-row limit and streaming."
+              ]
+            ],
+            "rejected": [
+              [
+                "Client-side",
+                "A client-side export: breaks on large lists."
+              ]
+            ],
+            "findings": []
+          }
+        },
+        "askedAt": "2026-10-30T09:53:00.000Z"
+      },
+      "acme-demo-105-1": {
+        "kind": "qa",
+        "item": "acme-demo-105",
+        "question": "Test the login loop fix: 2 tests",
+        "recommended": null,
+        "evidence": "Covers the issue's criteria A1 and A2.",
+        "options": [],
+        "draft": null,
+        "env": {
+          "url": "http://localhost:3105/login",
+          "sha": "4f2c1ab",
+          "login": "admin, admin@acme.test"
+        },
+        "round": 1,
+        "tests": [
+          {
+            "id": "QA1",
+            "criterion": "A1",
+            "role": "admin",
+            "title": "A signed-out user lands on the dashboard after login",
+            "steps": [
+              "Sign out.",
+              "Open /login and sign in."
+            ],
+            "expected": "The dashboard shows, with no second login page.",
+            "result": null
+          },
+          {
+            "id": "QA2",
+            "criterion": "A2",
+            "role": "admin",
+            "title": "An expired session asks for login once",
+            "steps": [
+              "Expire the session cookie.",
+              "Open /orders."
+            ],
+            "expected": "One login page, then /orders.",
+            "result": null
+          }
+        ],
+        "askedAt": "2026-10-30T09:54:00.000Z"
+      },
+      "merge-acme-demo-206-a1b2c3d4e5f6": {
+        "kind": "choice",
+        "item": "acme-demo-206",
+        "question": "Merge #120?",
+        "recommended": "Merge now",
+        "evidence": "All checks pass on a1b2c3d4e5f6. Method: squash.",
+        "options": [
+          "Merge now",
+          "Wait"
+        ],
+        "draft": null,
+        "merge": {
+          "pr": 120,
+          "url": "https://github.com/acme/demo/pull/120",
+          "head": "a1b2c3d4e5f6",
+          "method": "squash",
+          "files": 5,
+          "additions": 182,
+          "deletions": 12,
+          "checks": 12,
+          "approvedBy": [
+            "reviewer-a"
+          ],
+          "onlyCheck": false,
+          "qa": {
+            "state": "passed",
+            "round": 2
+          }
+        },
+        "askedAt": "2026-10-30T09:55:00.000Z"
+      },
+      "merge-acme-api-31-b2c3d4e5f6a1": {
+        "kind": "choice",
+        "item": "acme-api-31",
+        "question": "Merge #58?",
+        "recommended": "Merge now",
+        "evidence": "All checks pass on b2c3d4e5f6a1. Method: squash. You are the only check.",
+        "options": [
+          "Merge now",
+          "Wait"
+        ],
+        "draft": null,
+        "merge": {
+          "pr": 58,
+          "url": "https://github.com/acme/api/pull/58",
+          "head": "b2c3d4e5f6a1",
+          "method": "squash",
+          "files": 3,
+          "additions": 64,
+          "deletions": 9,
+          "checks": 8,
+          "approvedBy": [],
+          "onlyCheck": true,
+          "qa": {
+            "state": "passed",
+            "round": 1
+          }
+        },
+        "askedAt": "2026-10-30T09:56:00.000Z"
+      },
+      "merge-acme-api-32-c3d4e5f6a1b2": {
+        "kind": "choice",
+        "item": "acme-api-32",
+        "question": "Merge #59?",
+        "recommended": "Merge now",
+        "evidence": "No conflict on c3d4e5f6a1b2. Method: squash. You are the only check. No checks ran.",
+        "options": [
+          "Merge now",
+          "Wait"
+        ],
+        "draft": null,
+        "merge": {
+          "pr": 59,
+          "url": "https://github.com/acme/api/pull/59",
+          "head": "c3d4e5f6a1b2",
+          "method": "squash",
+          "files": 1,
+          "additions": 6,
+          "deletions": 0,
+          "checks": 0,
+          "approvedBy": [],
+          "onlyCheck": true
+        },
+        "askedAt": "2026-10-30T09:56:00.000Z"
+      },
+      "merge-acme-demo-207-d4e5f6a1b2c3": {
+        "kind": "choice",
+        "item": "acme-demo-207",
+        "question": "Merge #125?",
+        "recommended": "Merge now",
+        "evidence": "All checks pass on d4e5f6a1b2c3. Method: squash.",
+        "options": [
+          "Merge now",
+          "Wait"
+        ],
+        "draft": null,
+        "merge": {
+          "pr": 125,
+          "url": "https://github.com/acme/demo/pull/125",
+          "head": "d4e5f6a1b2c3",
+          "method": "squash",
+          "files": 4,
+          "additions": 96,
+          "deletions": 31,
+          "checks": 12,
+          "approvedBy": [
+            "reviewer-a"
+          ],
+          "onlyCheck": false,
+          "qa": {
+            "state": "open",
+            "round": 1
+          }
+        },
+        "askedAt": "2026-10-30T09:56:00.000Z"
+      },
+      "merge-acme-demo-208-e5f6a1b2c3d4": {
+        "kind": "choice",
+        "item": "acme-demo-208",
+        "question": "Merge #126?",
+        "recommended": "Merge now",
+        "evidence": "All checks pass on e5f6a1b2c3d4. Method: squash.",
+        "options": [
+          "Merge now",
+          "Wait"
+        ],
+        "draft": null,
+        "merge": {
+          "pr": 126,
+          "url": "https://github.com/acme/demo/pull/126",
+          "head": "e5f6a1b2c3d4",
+          "method": "squash",
+          "files": 2,
+          "additions": 40,
+          "deletions": 5,
+          "checks": 12,
+          "approvedBy": [
+            "reviewer-a"
+          ],
+          "onlyCheck": false,
+          "qa": {
+            "state": "failed",
+            "round": 2
+          }
+        },
+        "askedAt": "2026-10-30T09:56:00.000Z"
+      },
+      "clean-up-acme-demo-108": {
+        "kind": "choice",
+        "item": "acme-demo-108",
+        "question": "gh-108's worktree holds changes that are not in the PR. Keep or remove?",
+        "recommended": "Keep",
+        "evidence": " M orders/List.tsx\n?? scratch/notes.md",
+        "options": [
+          "Keep",
+          "Remove"
+        ],
+        "draft": null,
+        "cleanUp": {
+          "worker": "gh-108",
+          "worktree": "/home/dev/code/demo/.claude/worktrees/gh-108",
+          "files": [
+            {
+              "path": "orders/List.tsx",
+              "change": "changed",
+              "lines": 14
+            },
+            {
+              "path": "scratch/notes.md",
+              "change": "new",
+              "lines": null
+            }
+          ],
+          "more": 0,
+          "commits": 0
+        },
+        "askedAt": "2026-10-30T09:57:00.000Z"
+      },
+      "setup-acme--api": {
+        "kind": "choice",
+        "item": null,
+        "repo": "acme/api",
+        "question": "How Jarvis works in acme/api",
+        "recommended": "Looks right",
+        "evidence": "found in .github/pull_request_template.md, CODEOWNERS, package-lock.json; no tests found",
+        "options": [
+          "Looks right",
+          "Edit"
+        ],
+        "draft": null,
+        "setup": {
+          "repo": "acme/api",
+          "rows": [
+            {
+              "name": "install",
+              "value": "npm ci",
+              "source": "found",
+              "file": "package-lock.json"
+            },
+            {
+              "name": "checks",
+              "value": [],
+              "source": "empty"
+            },
+            {
+              "name": "parts",
+              "value": [],
+              "source": "empty"
+            },
+            {
+              "name": "devServer",
+              "value": {
+                "command": "npm run dev",
+                "port": 3000,
+                "workerPorts": 3010
+              },
+              "source": "proposed"
+            },
+            {
+              "name": "filesToCopy",
+              "value": [],
+              "source": "empty"
+            },
+            {
+              "name": "prTemplate",
+              "value": ".github/pull_request_template.md",
+              "source": "found",
+              "file": ".github/pull_request_template.md"
+            },
+            {
+              "name": "reviewers",
+              "value": {
+                "kind": "codeowners"
+              },
+              "source": "found",
+              "file": "CODEOWNERS"
+            },
+            {
+              "name": "board",
+              "value": null,
+              "source": "empty"
+            },
+            {
+              "name": "permissionMode",
+              "value": "safeAuto",
+              "source": "default"
+            },
+            {
+              "name": "allowList",
+              "value": [],
+              "source": "empty"
+            }
+          ],
+          "noTests": true,
+          "trust": true
+        },
+        "askedAt": "2026-10-30T09:58:00.000Z"
+      },
+      "ceiling-acme-demo-37-1": {
+        "kind": "choice",
+        "item": "acme-demo-37",
+        "question": "#37 stopped on opus: the migration conflicts with #29. Try once on fable?",
+        "recommended": "Leave it blocked",
+        "evidence": "No agent goes above the highest model without your Yes. \"Try once\" is for this Item only.",
+        "options": [
+          "Leave it blocked",
+          "Try once on fable"
+        ],
+        "draft": null,
+        "askedAt": "2026-10-30T09:58:00.000Z"
+      },
+      "usage-acme-demo-38-1": {
+        "kind": "confirm",
+        "item": "acme-demo-38",
+        "question": "The week is at 85 %. Start #38 on opus anyway?",
+        "recommended": null,
+        "evidence": "resets Wed 07:36",
+        "options": [
+          "Yes",
+          "No, wait for the reset"
+        ],
+        "draft": null,
+        "askedAt": "2026-10-30T09:59:00.000Z",
+        "window": {
+          "span": "7 days",
+          "percent": 85
+        }
+      }
+    },
+    "repos": {
+      "acme/api": {
+        "state": "proposed",
+        "proposal": null,
+        "connectedAt": "2026-10-30T09:40:00.000Z"
+      },
+      "acme/demo": {
+        "state": "reading",
+        "proposal": null,
+        "connectedAt": "2026-10-30T09:40:00.000Z"
+      },
+      "acme/site": {
+        "state": "confirmed",
+        "proposal": {
+          "setup": {
+            "install": "pnpm install",
+            "checks": [
+              "pnpm lint",
+              "pnpm test"
+            ],
+            "parts": null,
+            "devServer": {
+              "command": "pnpm dev",
+              "port": 3000,
+              "workerPorts": 3010
+            },
+            "filesToCopy": null,
+            "prTemplate": null,
+            "reviewers": null,
+            "board": null,
+            "permissionMode": null,
+            "allowList": null
+          },
+          "sources": {
+            "install": {
+              "kind": "found",
+              "file": "pnpm-lock.yaml"
+            },
+            "checks": {
+              "kind": "found",
+              "file": ".github/workflows/ci.yml"
+            },
+            "devServer": {
+              "kind": "proposed"
+            }
+          },
+          "noTests": false
+        },
+        "connectedAt": "2026-10-30T09:00:00.000Z"
+      }
+    }
+  },
+  "inbox": [
+    {
+      "id": "1793351400000-myDefaults",
+      "kind": "myDefaults",
+      "allowList": [
+        {
+          "text": "pnpm install",
+          "match": "exact",
+          "granted": true,
+          "source": "setHere"
+        },
+        {
+          "text": "pnpm lint",
+          "match": "exact",
+          "granted": true,
+          "source": "setHere"
+        }
+      ],
+      "workerCeiling": "c3/high",
+      "at": "2026-10-30T09:10:00.000Z",
+      "doneAt": "2026-10-30T09:10:00.000Z",
+      "note": null
+    },
+    {
+      "id": "1793352600000-repoSetup-site",
+      "kind": "repoSetup",
+      "repo": "acme/site",
+      "rows": {
+        "install": null,
+        "checks": null,
+        "parts": null,
+        "devServer": null,
+        "filesToCopy": [
+          ".env.local"
+        ],
+        "prTemplate": null,
+        "reviewers": null,
+        "board": null,
+        "permissionMode": null,
+        "allowList": [
+          {
+            "text": "pnpm install",
+            "match": "exact",
+            "granted": true,
+            "source": "setHere"
+          },
+          {
+            "text": "pnpm lint",
+            "match": "exact",
+            "granted": true,
+            "source": "setHere"
+          },
+          {
+            "text": "pnpm test",
+            "match": "prefix",
+            "granted": true,
+            "source": "setHere"
+          },
+          {
+            "text": "pnpm exec playwright test",
+            "match": "exact",
+            "granted": false,
+            "source": "proposed"
+          },
+          {
+            "text": "npx vitest run",
+            "match": "exact",
+            "granted": true,
+            "source": "setHere"
+          }
+        ]
+      },
+      "at": "2026-10-30T09:30:00.000Z",
+      "doneAt": "2026-10-30T09:30:00.000Z",
+      "note": null
+    },
+    {
+      "id": "1793352600000-flows-site",
+      "kind": "flows",
+      "repo": "acme/site",
+      "layer": {
+        "shared": null,
+        "flows": {
+          "feature": {
+            "name": null,
+            "kind": null,
+            "steps": {
+              "plan": {
+                "on": null,
+                "decides": null,
+                "model": {
+                  "kind": "cell",
+                  "step": "c3/high"
+                },
+                "instructions": null,
+                "prompt": null,
+                "runWhen": null,
+                "ifFails": null,
+                "options": null
+              },
+              "implement": {
+                "on": null,
+                "decides": null,
+                "model": {
+                  "kind": "fromRating"
+                },
+                "instructions": "Use the rules in docs/clean-code.md.",
+                "prompt": null,
+                "runWhen": null,
+                "ifFails": null,
+                "options": null
+              },
+              "qa": {
+                "on": null,
+                "decides": null,
+                "model": null,
+                "instructions": null,
+                "prompt": null,
+                "runWhen": null,
+                "ifFails": "askMe",
+                "options": null
+              },
+              "review": {
+                "on": null,
+                "decides": null,
+                "model": {
+                  "kind": "cell",
+                  "step": "c3/high"
+                },
+                "instructions": "Use the rules in docs/clean-code.md.",
+                "prompt": "Look for bugs, security holes, data loss, missing or wrong tests,\nand code that does not do what the issue asks. Give each finding one\nseverity: Critical, Important or Minor. Name the file and the line in\nthe new code. Do not report a point that a formatter or a linter fixes.\n\nIn acme/site, every new route under src/api/ needs a test in tests/api/.",
+                "runWhen": null,
+                "ifFails": null,
+                "options": {
+                  "kind": "review",
+                  "reviewers": [
+                    {
+                      "kind": "claude",
+                      "class": null,
+                      "effort": null
+                    },
+                    {
+                      "kind": "command",
+                      "preset": "codex",
+                      "argv": [
+                        "codex",
+                        "exec",
+                        "-s",
+                        "read-only",
+                        "--ephemeral",
+                        "--skip-git-repo-check",
+                        "-"
+                      ]
+                    }
+                  ],
+                  "blocksOn": [
+                    "critical",
+                    "important"
+                  ],
+                  "fixRounds": 2,
+                  "focus": "Correctness, tests, and the plan's Done-when"
+                }
+              }
+            },
+            "own": [
+              {
+                "id": "o1",
+                "point": "afterImplement",
+                "kind": {
+                  "kind": "command",
+                  "command": "pnpm audit --prod"
+                },
+                "name": "Audit",
+                "settings": {
+                  "on": true,
+                  "decides": "automatic",
+                  "model": null,
+                  "instructions": null,
+                  "prompt": null,
+                  "runWhen": {
+                    "kind": "always"
+                  },
+                  "ifFails": "stop",
+                  "options": {
+                    "kind": "checks",
+                    "fixRounds": 3
+                  }
+                }
+              }
+            ]
+          },
+          "quick-fix": {
+            "name": null,
+            "kind": null,
+            "steps": {
+              "review": {
+                "on": null,
+                "decides": null,
+                "model": null,
+                "instructions": null,
+                "prompt": null,
+                "runWhen": null,
+                "ifFails": null,
+                "options": {
+                  "kind": "review",
+                  "reviewers": [
+                    {
+                      "kind": "claude",
+                      "class": null,
+                      "effort": null
+                    },
+                    {
+                      "kind": "command",
+                      "preset": "codex",
+                      "argv": [
+                        "codex",
+                        "exec",
+                        "-s",
+                        "read-only",
+                        "--ephemeral",
+                        "--skip-git-repo-check",
+                        "-"
+                      ]
+                    }
+                  ],
+                  "blocksOn": [
+                    "critical",
+                    "important"
+                  ],
+                  "fixRounds": 2,
+                  "focus": null
+                }
+              }
+            },
+            "own": null
+          },
+          "quick-task": {
+            "name": null,
+            "kind": null,
+            "steps": {
+              "review": {
+                "on": null,
+                "decides": null,
+                "model": null,
+                "instructions": null,
+                "prompt": null,
+                "runWhen": null,
+                "ifFails": null,
+                "options": {
+                  "kind": "review",
+                  "reviewers": [
+                    {
+                      "kind": "claude",
+                      "class": null,
+                      "effort": null
+                    },
+                    {
+                      "kind": "command",
+                      "preset": "codex",
+                      "argv": [
+                        "codex",
+                        "exec",
+                        "-s",
+                        "read-only",
+                        "--ephemeral",
+                        "--skip-git-repo-check",
+                        "-"
+                      ]
+                    }
+                  ],
+                  "blocksOn": [
+                    "critical",
+                    "important"
+                  ],
+                  "fixRounds": 2,
+                  "focus": null
+                }
+              }
+            },
+            "own": null
+          },
+          "f1": {
+            "name": "Docs only",
+            "kind": "code",
+            "steps": {},
+            "own": null
+          }
+        },
+        "labelRules": [
+          {
+            "label": "bug",
+            "flow": "quick-fix"
+          },
+          {
+            "label": "docs",
+            "flow": "f1"
+          }
+        ],
+        "deleted": []
+      },
+      "at": "2026-10-30T09:30:00.000Z",
+      "doneAt": "2026-10-30T09:30:00.000Z",
+      "note": null
+    },
+    {
+      "id": "1793352000000-repoSetup-demo",
+      "kind": "repoSetup",
+      "repo": "acme/demo",
+      "rows": {
+        "install": null,
+        "checks": null,
+        "parts": null,
+        "devServer": null,
+        "filesToCopy": null,
+        "prTemplate": null,
+        "reviewers": null,
+        "board": null,
+        "permissionMode": null,
+        "allowList": [
+          {
+            "text": "pnpm install",
+            "match": "exact",
+            "granted": true,
+            "source": "setHere"
+          },
+          {
+            "text": "pnpm lint",
+            "match": "exact",
+            "granted": true,
+            "source": "setHere"
+          },
+          {
+            "text": "pnpm test",
+            "match": "prefix",
+            "granted": true,
+            "source": "setHere"
+          }
+        ]
+      },
+      "at": "2026-10-30T09:20:00.000Z",
+      "doneAt": "2026-10-30T09:20:00.000Z",
+      "note": null
+    },
+    {
+      "id": "1793351400000-settings-rules",
+      "kind": "settings",
+      "usageRules": {
+        "askAbove": null,
+        "holdAbove": 95
+      },
+      "at": "2026-10-30T09:10:00.000Z",
+      "doneAt": "2026-10-30T09:10:00.000Z",
+      "note": null
+    }
+  ],
+  "reports": {
+    "b2": {
+      "decisions": {
+        "starts": 9,
+        "plans": 5,
+        "qa": 4,
+        "merges": 3,
+        "medianWaitSecs": 360
+      },
+      "sessions": 11,
+      "escalations": 2,
+      "usage": {
+        "fiveHour": 71,
+        "weekRise": 18
+      },
+      "leftBehind": []
+    },
+    "b3": {
+      "decisions": {
+        "starts": 1,
+        "plans": 0,
+        "qa": 1,
+        "merges": 1,
+        "medianWaitSecs": 240
+      },
+      "sessions": 3,
+      "escalations": 1,
+      "usage": {
+        "fiveHour": 64,
+        "weekRise": 9
+      },
+      "leftBehind": [
+        "~/worktrees/gh-37"
+      ]
+    }
+  },
+  "startsInFlight": [
+    "acme-demo-13",
+    "acme-demo-125"
+  ],
+  "strips": {
+    "acme-demo-12": {
+      "marks": [
+        {
+          "key": "issue",
+          "number": "1",
+          "mark": "done"
+        },
+        {
+          "key": "rate",
+          "number": "2",
+          "mark": "done"
+        },
+        {
+          "key": "start",
+          "number": "3",
+          "mark": "done"
+        },
+        {
+          "key": "claim",
+          "number": "4",
+          "mark": "done"
+        },
+        {
+          "key": "design",
+          "number": "4b",
+          "mark": "skipped"
+        },
+        {
+          "key": "plan",
+          "number": "5",
+          "mark": "done"
+        },
+        {
+          "key": "workspace",
+          "number": "6",
+          "mark": "done"
+        },
+        {
+          "key": "implement",
+          "number": "7",
+          "mark": "current"
+        },
+        {
+          "key": "checks",
+          "number": "8",
+          "mark": "next"
+        },
+        {
+          "key": "review",
+          "number": "9",
+          "mark": "next"
+        },
+        {
+          "key": "qa",
+          "number": "10",
+          "mark": "asks"
+        },
+        {
+          "key": "publish",
+          "number": "11",
+          "mark": "next"
+        },
+        {
+          "key": "follow",
+          "number": "12",
+          "mark": "next"
+        },
+        {
+          "key": "merge",
+          "number": "13",
+          "mark": "asks"
+        },
+        {
+          "key": "afterMerge",
+          "number": "14",
+          "mark": "next"
+        },
+        {
+          "key": "cleanUp",
+          "number": "15",
+          "mark": "next"
+        }
+      ],
+      "current": {
+        "step": "implement",
+        "agent": "gh-12",
+        "model": "sonnet",
+        "machine": "This machine",
+        "since": "2026-10-30T09:46:00.000Z"
+      }
+    },
+    "acme-demo-102": {
+      "marks": [
+        {
+          "key": "issue",
+          "number": "1",
+          "mark": "done"
+        },
+        {
+          "key": "rate",
+          "number": "2",
+          "mark": "done"
+        },
+        {
+          "key": "start",
+          "number": "3",
+          "mark": "done"
+        },
+        {
+          "key": "claim",
+          "number": "4",
+          "mark": "next"
+        },
+        {
+          "key": "design",
+          "number": "4b",
+          "mark": "skipped"
+        },
+        {
+          "key": "plan",
+          "number": "5",
+          "mark": "yours"
+        },
+        {
+          "key": "workspace",
+          "number": "6",
+          "mark": "next"
+        },
+        {
+          "key": "implement",
+          "number": "7",
+          "mark": "next"
+        },
+        {
+          "key": "checks",
+          "number": "8",
+          "mark": "next"
+        },
+        {
+          "key": "review",
+          "number": "9",
+          "mark": "next"
+        },
+        {
+          "key": "qa",
+          "number": "10",
+          "mark": "asks"
+        },
+        {
+          "key": "publish",
+          "number": "11",
+          "mark": "next"
+        },
+        {
+          "key": "follow",
+          "number": "12",
+          "mark": "next"
+        },
+        {
+          "key": "merge",
+          "number": "13",
+          "mark": "asks"
+        },
+        {
+          "key": "afterMerge",
+          "number": "14",
+          "mark": "next"
+        },
+        {
+          "key": "cleanUp",
+          "number": "15",
+          "mark": "next"
+        }
+      ],
+      "current": {
+        "step": "plan",
+        "agent": null,
+        "model": null,
+        "machine": null,
+        "since": "2026-10-30T09:51:00.000Z"
+      }
+    },
+    "acme-demo-111": {
+      "marks": [
+        {
+          "key": "issue",
+          "number": "1",
+          "mark": "done"
+        },
+        {
+          "key": "rate",
+          "number": "2",
+          "mark": "done"
+        },
+        {
+          "key": "start",
+          "number": "3",
+          "mark": "done"
+        },
+        {
+          "key": "claim",
+          "number": "4",
+          "mark": "done"
+        },
+        {
+          "key": "design",
+          "number": "4b",
+          "mark": "skipped"
+        },
+        {
+          "key": "plan",
+          "number": "5",
+          "mark": "done"
+        },
+        {
+          "key": "workspace",
+          "number": "6",
+          "mark": "done"
+        },
+        {
+          "key": "implement",
+          "number": "7",
+          "mark": "done"
+        },
+        {
+          "key": "checks",
+          "number": "8",
+          "mark": "failed"
+        },
+        {
+          "key": "review",
+          "number": "9",
+          "mark": "next"
+        },
+        {
+          "key": "qa",
+          "number": "10",
+          "mark": "asks"
+        },
+        {
+          "key": "publish",
+          "number": "11",
+          "mark": "next"
+        },
+        {
+          "key": "follow",
+          "number": "12",
+          "mark": "next"
+        },
+        {
+          "key": "merge",
+          "number": "13",
+          "mark": "asks"
+        },
+        {
+          "key": "afterMerge",
+          "number": "14",
+          "mark": "next"
+        },
+        {
+          "key": "cleanUp",
+          "number": "15",
+          "mark": "next"
+        }
+      ],
+      "current": {
+        "step": "checks",
+        "agent": "gh-111",
+        "model": "sonnet",
+        "machine": "This machine",
+        "since": "2026-10-30T09:54:00.000Z"
+      }
+    },
+    "acme-demo-116": {
+      "marks": [
+        {
+          "key": "issue",
+          "number": "1",
+          "mark": "done"
+        },
+        {
+          "key": "rate",
+          "number": "2",
+          "mark": "done"
+        },
+        {
+          "key": "start",
+          "number": "3",
+          "mark": "done"
+        },
+        {
+          "key": "claim",
+          "number": "4",
+          "mark": "done"
+        },
+        {
+          "key": "design",
+          "number": "4b",
+          "mark": "skipped"
+        },
+        {
+          "key": "plan",
+          "number": "5",
+          "mark": "done"
+        },
+        {
+          "key": "workspace",
+          "number": "6",
+          "mark": "done"
+        },
+        {
+          "key": "implement",
+          "number": "7",
+          "mark": "done"
+        },
+        {
+          "key": "checks",
+          "number": "8",
+          "mark": "done"
+        },
+        {
+          "key": "review",
+          "number": "9",
+          "mark": "current"
+        },
+        {
+          "key": "qa",
+          "number": "10",
+          "mark": "asks"
+        },
+        {
+          "key": "publish",
+          "number": "11",
+          "mark": "next"
+        },
+        {
+          "key": "follow",
+          "number": "12",
+          "mark": "next"
+        },
+        {
+          "key": "merge",
+          "number": "13",
+          "mark": "asks"
+        },
+        {
+          "key": "afterMerge",
+          "number": "14",
+          "mark": "next"
+        },
+        {
+          "key": "cleanUp",
+          "number": "15",
+          "mark": "next"
+        }
+      ],
+      "current": {
+        "step": "review",
+        "agent": "gh-116",
+        "model": "sonnet",
+        "machine": "This machine",
+        "since": "2026-10-30T09:57:00.000Z"
+      }
+    },
+    "acme-demo-118": {
+      "marks": [
+        {
+          "key": "issue",
+          "number": "1",
+          "mark": "done"
+        },
+        {
+          "key": "rate",
+          "number": "2",
+          "mark": "done"
+        },
+        {
+          "key": "start",
+          "number": "3",
+          "mark": "done"
+        },
+        {
+          "key": "claim",
+          "number": "4",
+          "mark": "done"
+        },
+        {
+          "key": "design",
+          "number": "4b",
+          "mark": "skipped"
+        },
+        {
+          "key": "plan",
+          "number": "5",
+          "mark": "done"
+        },
+        {
+          "key": "workspace",
+          "number": "6",
+          "mark": "done"
+        },
+        {
+          "key": "implement",
+          "number": "7",
+          "mark": "done"
+        },
+        {
+          "key": "checks",
+          "number": "8",
+          "mark": "done"
+        },
+        {
+          "key": "review",
+          "number": "9",
+          "mark": "done"
+        },
+        {
+          "key": "qa",
+          "number": "10",
+          "mark": "done"
+        },
+        {
+          "key": "publish",
+          "number": "11",
+          "mark": "done"
+        },
+        {
+          "key": "follow",
+          "number": "12",
+          "mark": "current"
+        },
+        {
+          "key": "merge",
+          "number": "13",
+          "mark": "asks"
+        },
+        {
+          "key": "afterMerge",
+          "number": "14",
+          "mark": "next"
+        },
+        {
+          "key": "cleanUp",
+          "number": "15",
+          "mark": "next"
+        }
+      ],
+      "current": {
+        "step": "follow",
+        "agent": "gh-118",
+        "model": "sonnet",
+        "machine": "This machine",
+        "since": "2026-10-30T09:38:00.000Z"
+      }
+    }
+  }
+}

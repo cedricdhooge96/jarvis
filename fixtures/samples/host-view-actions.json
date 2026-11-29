@@ -1,0 +1,91 @@
+{
+  "name": "Ubuntu",
+  "kind": {
+    "type": "wsl",
+    "distro": "Ubuntu"
+  },
+  "settings": {
+    "claudePath": null,
+    "ghPath": null,
+    "cloneRoots": [
+      "/home/dev/Repositories"
+    ],
+    "qaAddress": null,
+    "agentsAtOnce": 2,
+    "agents": true
+  },
+  "state": {
+    "type": "ok"
+  },
+  "probe": {
+    "claude": {
+      "path": "/home/dev/.local/bin/claude",
+      "version": "2.1.332 (Claude Code)"
+    },
+    "gh": null,
+    "git": null,
+    "home": "/home/dev",
+    "apiKey": true
+  },
+  "auth": {
+    "claude": {
+      "loggedIn": true,
+      "account": "dev@example.org"
+    },
+    "gh": {
+      "loggedIn": false,
+      "login": null
+    }
+  },
+  "clones": [],
+  "cloneRoots": [],
+  "cloneFolder": "/home/dev/Repositories",
+  "system": "Linux",
+  "awaited": false,
+  "actions": [
+    {
+      "tool": "gh",
+      "kind": "install",
+      "state": {
+        "kind": "running"
+      },
+      "tail": [
+        "Downloading gh_2.98.0_linux_amd64.tar.gz"
+      ],
+      "code": null,
+      "url": null,
+      "startedAt": "2026-11-27T10:00:00.000Z"
+    }
+  ],
+  "commands": [
+    {
+      "tool": "claude",
+      "kind": "install",
+      "command": "curl -fsSL https://claude.ai/install.sh | bash"
+    },
+    {
+      "tool": "gh",
+      "kind": "install",
+      "command": "sudo apt install gh"
+    },
+    {
+      "tool": "git",
+      "kind": "install",
+      "command": "sudo apt install git"
+    },
+    {
+      "tool": "claude",
+      "kind": "signIn",
+      "command": "claude auth login --claudeai"
+    },
+    {
+      "tool": "gh",
+      "kind": "signIn",
+      "command": "gh auth login --hostname github.com --web --git-protocol https --skip-ssh-key --scopes project"
+    }
+  ],
+  "account": {
+    "kind": "none"
+  },
+  "proposed": true
+}

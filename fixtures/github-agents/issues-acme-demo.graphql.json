@@ -1,0 +1,223 @@
+{
+  "graphql": "ReadIssues",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo"
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "i5": {
+              "number": 5,
+              "url": "https://github.com/acme/demo/issues/5",
+              "state": "OPEN",
+              "title": "Upgrade the payments SDK",
+              "updatedAt": "2026-11-02T09:05:00Z",
+              "body": "The payments SDK is two majors behind; the new payment methods need the new one.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i6": {
+              "number": 6,
+              "url": "https://github.com/acme/demo/issues/6",
+              "state": "OPEN",
+              "title": "Show the new payment methods",
+              "updatedAt": "2026-11-02T09:10:00Z",
+              "body": "List the wallet and the bank transfer on the checkout page. Done when both show for a supported country.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i7": {
+              "number": 7,
+              "url": "https://github.com/acme/demo/issues/7",
+              "state": "OPEN",
+              "title": "Redesign the settings page",
+              "updatedAt": "2026-11-02T09:15:00Z",
+              "body": "The settings page is one long form. Split it into sections a person can scan.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i9": {
+              "number": 9,
+              "url": "https://github.com/acme/demo/issues/9",
+              "state": "OPEN",
+              "title": "An empty state for the inbox",
+              "updatedAt": "2026-11-02T09:20:00Z",
+              "body": "An empty inbox shows a blank page. Show what to do next instead.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i11": {
+              "number": 11,
+              "url": "https://github.com/acme/demo/issues/11",
+              "state": "OPEN",
+              "title": "Export the reports as CSV",
+              "updatedAt": "2026-11-02T09:25:00Z",
+              "body": "Add a CSV download beside each report. Done when the file opens in a spreadsheet.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i12": {
+              "number": 12,
+              "url": "https://github.com/acme/demo/issues/12",
+              "state": "OPEN",
+              "title": "Send the weekly digest e-mail",
+              "updatedAt": "2026-11-02T09:30:00Z",
+              "body": "Send each user a weekly digest of their open items. Done when the e-mail arrives on Monday.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

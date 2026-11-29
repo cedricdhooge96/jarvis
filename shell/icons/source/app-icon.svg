@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Jarvis "Reactor ring" (chosen 2026-10-31). The source of every file in shell/icons:
+       `ui/node_modules/.bin/tauri icon shell/icons/source/app-icon.svg` from the repo root.
+       macOS layout: an 824 px rounded square on a 1024 canvas. Colours are the HUD's tokens. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0b1622" stroke="#1e3a52" stroke-width="4"/>
+  <g transform="translate(212 212) scale(6)">
+    <circle cx="50" cy="50" r="34" fill="none" stroke="#4fd8ff" stroke-width="8" stroke-dasharray="13.8 4" transform="rotate(-88 50 50)"/>
+    <circle cx="50" cy="50" r="34" fill="none" stroke="#f2b84b" stroke-width="8" stroke-dasharray="13.8 199.8" transform="rotate(-88 50 50)"/>
+    <circle cx="50" cy="50" r="21" fill="#0c1c2a" stroke="#2a8fb0" stroke-width="3"/>
+    <circle cx="50" cy="50" r="11" fill="#4fd8ff"/>
+    <circle cx="50" cy="50" r="5" fill="#dff8ff"/>
+  </g>
+</svg>

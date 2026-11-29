@@ -1,0 +1,162 @@
+# Plan B: rulings made during execution
+
+During Plan B (`2026-10-31-native-app-1a-plan-b.md`), the controller decided every question the plan left open instead of stopping to ask. Each line below says what was decided, why, and what it costs if it was wrong. The working ledger was scratch and is deleted when Plan B closes, so the full list is kept here.
+
+## The ones that change what you see or how it works
+
+- **Engine down (5c):** Stop stays visible but disabled, and New run is hidden, as on the old page.
+- **Chips (6a):** there is no generic chip. Each old chip shape has its own primitive (`OwnerChip`, `StateChip`, `FileChip`, `MonoChip`).
+- **Attachment downloads (10e):** clicking an attachment saves it to Downloads, under a sanitised name that never overwrites a file.
+- **macOS minimum (10g):** the app needs macOS 11.3 or later. It is the first version whose webview has the download check, and every 11.x Mac can update to it.
+- **Send locks (11g, F1):** the locks that stop a double send live at page level, for messages, for starts and for answers. A second press after switching Items, or after an engine restart, can't write twice.
+- **Start screen (12a, 12b):** after New run, STANDBY stays plain, not gold: the old page's gold was a leftover attribute. Settings showed on the start screen once the Profiles section arrived (Task 17).
+- **"Offline" (13a):** "Sir, Jarvis is offline" is announced once, when the engine goes down, never at boot.
+- **Parity (14a, 14c):** the check compares the whole page plus every named region. The only old-page exception is one dead attribute (`data-hud-url`).
+- **Profiles (15a, 15b, 16a):** a stored profile with a bad name stops the store from loading, rather than being dropped silently. `repos` and `confirm` must be objects. A refusal lists its reasons without an `invalid:` prefix.
+- **Removing a profile (17d):** a failure to remove shows a notice, like any other write. "Not found" shows nothing.
+- **Mac acceptance (18a):** the final review ran in parallel with your Mac acceptance.
+- **Tokens (19a–19h):**
+  - colours are semantic tokens (`fg-*`, `edge`, `surface-*`, `state-*`), and the model returns meanings, never colour names;
+  - QA's orange arrives later, in phase 3c, as a colour-and-tint pair;
+  - sizes use Tailwind's default scales, and the 108 off-scale values are listed for phase 3c.
+- **Audio (after acceptance):** in the native window, sound starts at launch, so the first line is the Jarvis clip and not the system voice. A browser still waits for a click.
+
+## Every ruling, as recorded
+
+- Ruling C1: both dropped.json rewordings move into Task 1 (its check must pass).
+- Ruling C2: `mergePatch` moves to `ui/src/transport/merge.ts` (Node imports it; verified failing from fixture.ts).
+- Ruling C3: Tasks 4–13 list `ui/parity/{pending,dropped}.json` under Files.
+- Ruling C4: Task 2/Task 4 say five fixture scenes (start is unchecked until Task 12).
+- Ruling C5: Task 9 adds the `dialog` region to CHECKED and lists `regions.ts`.
+- Ruling C6: Task 6 lists `regions.ts`.
+- Ruling C7: Task 12 lists `scenes.ts`.
+- Ruling C8: Task 14 drops "full-page" and drops `app.yml` from its Files.
+- Ruling C9: Engage KEEPS `aria-pressed` (src/index.html:29 has it; old test 1236 asserts it) — overturns the Fable minor I relayed.
+- Ruling C10: Tasks 12 and 13 say "apart from …" for 1679, 1693, 3819, 3847.
+- Ruling C11: the plan's offline tests (today's lines, matched by title) stand; the spec's stale line numbers are corrected in the spec.
+- Ruling C12: old test 568 moves to Task 11.
+- Ruling C13: Task 7 creates a `TypeBadge` primitive (a span, not the link `Badge`: explicit variant components).
+- Ruling C14: the ring stays scoped `.hud-ring-*` CSS on the cell wrapper, renamed in Task 2; `Pressable` loses its `ring` variant.
+- Ruling C15: Task 10 adds an asset port to `HudRuntime`/`AppProps` (Files: boot.ts, main.tsx, App.tsx, test-support.tsx).
+- Ruling C16: Task 7 adds `ui/src/hooks/` to the Vitest browser project.
+- Ruling C17: Task 10's `cfg_attr` gains `not(test)`.
+- Ruling C18: Task 13 compares only the copied clip files; the reason text drops "symlink breaks Windows" (src/clips is a tracked symlink).
+- Ruling C19: Task 4 moves Reactor's dash values to custom properties; the guard stays custom-properties-only.
+- Ruling C20: the guard test uses `ESLint.lintText` with a `filePath` against the real config.
+- Ruling C21: the Global Constraint reads "from the task that creates the primitive on".
+- Ruling C22: Review Focus 1: a UTF-8 BOM is stripped, not refused.
+- Ruling C23: Task 15's JS agreement test strips `name` and passes `{name, ...profile}`.
+- Ruling C24: shared cases use a cherry-pick pattern invalid in both dialects; lookbehind tested in Rust only.
+- Ruling C25: profile rows are `Pane`-based rows, not the expand/fold `ListRow`.
+- Ruling C26: Task 11 lists `App.tsx`.
+- Ruling C27: Task 2 lists `test-support.tsx`.
+- Ruling C28: Task 3 lists `hud.test.ts` and `question.ts`.
+- Ruling C29: Task 13 adds a component test file for the App-level audio tests.
+- Ruling C30: Task 17's e2e is one test with two `test.step`s.
+- Ruling C31: Task 3 adds the UI component skills; Tasks 5, 9, 10, 13 add `playwright-cli`.
+- Ruling C32: Tasks 3, 14, 15 get Consumes lines; Task 18 an Interfaces block.
+- Ruling C33: Task 16 says FixtureTransport's profiles after a put are sorted and comment-free, with a test.
+- Ruling C34: the name check matches the longest old name, keyed by file, line and title.
+- Ruling C35: `default_profile()` returns a `Result`; a test pins that the embedded default parses.
+- Ruling C36: the Carried row says `Attachment.contentType`.
+- Ruling C37: `chaseBlock` returns `null` when there is no chase.
+- Ruling C11b: the spec lists the six offline tests (598, 1196, 1679, 1693, 3819 in Task 4; 3792 in Task 12) so spec and plan agree — 1196 is offline behaviour the spec's old list missed — cost if wrong: one line.
+- Ruling 1a: the normaliser keeps `display: contents` elements (screenshot clipped to their children) — dropping them made old-vs-old compare empty=empty; plan text amended so no later task reverts it — cost if wrong: a region compared wider than intended.
+- Ruling 2a: option rows carry no `aria-pressed` (old `.opt` has none; Parity rule binds; APP_ONLY cannot except an attribute) — plan amended — cost if wrong: an ARIA state a screen reader would announce.
+- Ruling 2b: the Hive render-count test lives in Reactor.test.tsx (mocked ./Hive in a Profiler), not test-support.tsx — a Profiler around App fires each tick — plan amended — cost if wrong: none (same property tested).
+- Ruling 2c: the extra `Wordmark` primitive is accepted — the house rule requires it (string repeated twice) — plan amended.
+- Ruling 2d: `as` on Pane/Banner and `labelLook` on TextField accepted (closed sets; brief's own Label uses `as`).
+- Ruling 2e: the two self-styled bordered boxes go to their owners: EngineStatus's `pre` → Task 4 (banners, a Pane/Banner variant); ChoiceCard's `p.draft` → Task 8 (Card) — carried in those dispatches.
+- Ruling 3a: `toViewModel` keeps `now` (it feeds the countdown, agent windows and chase-hours rank); Task 5 still moves the Chase button onto a clock subscription; the hive's chase-hours rank may lag until the first tick after load — accepted (chase is phase 3; it self-corrects within a tick) — cost if wrong: a rank wrong for under a second after load.
+- Ruling 3b: skills vendored after session start are unknown to subagents' Skill tool; implementers Read `.claude/skills/<name>/SKILL.md` directly (implementer-instructions.md updated) — cost if wrong: none.
+- Ruling 4a: `GateRing` (mini kind only) is created in Task 4, because the old hive's review cells draw it and `hive` must go green; Task 6 adds the reactor kind to the same component — cost if wrong: Task 6 reshapes it.
+- Ruling 4b: old test 3819 (start screen) moves to Task 12 — the start screen does not exist until then — cost: none.
+- Ruling 4c: old test 1679 (the offline announcement) moves to Task 13 (audio and announcements) — nothing announces offline yet — cost: none.
+- Ruling 4d: the ADD tile is enabled now (old page: enabled; Parity rule) and does nothing on click until Task 9 wires the request dialog; a test pins it enabled — cost if wrong: a dead control in dev builds for a few tasks.
+- Ruling 4e: old test 623 is ported (it tests the countdown line, not the comment wake); the card-enter tests 1379/1396 and the flip half of 1341 are ported here only if they pass on the existing motion.ts, else they stay pending for Task 13 — cost: none.
+- Ruling 4f: the hive is checked DOM + pixels at 1440 px and DOM-only at 390 px, as one listed exception in regions.ts with its reason, until Task 8 (Step 0 added: remove it, pixels must pass) — the offset is outside the hive and disappears when the column is complete — cost if wrong: a narrow-hive pixel regression undetected for four tasks.
+- Ruling 4g: old test 1693 moves to Task 13 with 1679 — it passes trivially today (no offline announcement exists), a test that asserts nothing — cost: none.
+- Ruling 4h: the missing halves of 598 (Stop disabled while offline) and 1341 (iteration line) go to Task 5 Step 0 — the header lands there — plan amended.
+- Ruling 4i (⚠️ confirmed as a real gap → fix round): 1196 must show when the last snapshot arrived (old page: state.lastSnapshotAt), not run.lastWake; the store records the arrival time of the last snapshot — faithful port; §3 records no such change — cost if wrong: a small store field.
+- Ruling 4j: Task 8 Step 0 also updates harness.spec.ts's exception test; the Parity constraint names DOM_ONLY (global-constraints.md and plan amended).
+- Ruling 5a: Chase is blocked when the HUD cannot write (old chaseBlocker's !isWritable, in the old position), with the old VIEW_ONLY text ("You can see this run, but you cannot change it") — faithful, and true while the engine is down — cost if wrong: a text change.
+- Ruling 5b: the controls get parity regions now (the controls cell / chase anchor, Stop and New run, Settings) in CHECKED; DOM_ONLY becomes a closed list pinned by the harness test, with a second entry: the narrow Stop/New run cell until Task 8 (later-task content shifts it) — the Global Constraint and plan are amended — cost if wrong: one more narrow pixel gap for three tasks.
+- Ruling 5c: with the engine down, Stop stays visible and disabled and New run stays hidden — the old failure path, which §3 maps to "engine stopped", and old test 621 asserts a visible disabled Stop; the missed-wake layout no longer has a cause in the app — cost if wrong: a layout to revert.
+- Ruling 5d: Task 7 Step 0 ports 679's tldr half; Tasks 7/8/11 set explicit leading on font:inherit buttons (plan amended).
+- Ruling 6a: no generic `Chip({ tone, uploading })`; the old page has three chip shapes (`.owner-chip` hud.css:1252, attachment `.chip` 2393, bordered mono `.chip` 3040) that a tone axis cannot carry. `OwnerChip` and `Ink` stand; each later task that consumes "a chip primitive per old shape" adds that shape's own primitive to the library (with test and README line) if none fits. Plan lines 341, 377, 449, 480, 495, 610 rewritten — cost if wrong: one later merge of near-identical chips.
+- Ruling 6b: the reactor ring kind is `big` (old `src/page.js:179`), not the brief's `full` — cost if wrong: none.
+- Ruling 6c: ported 2951's tldr half and 2971's "panel exists and is empty" assertion move to Task 7 Step 0 (the tldr panel is Task 7's), as Ruling 5d did for 679 — cost if wrong: a gap until Task 7.
+- Ruling 6d: the zero-area parity rule must not be one-sided: the shot kind (`none`/`display-contents`/pixels) is recorded in the DOM snapshot so both sides must agree; fixed in round 1 with a harness test where one side has pixels and the other none, which must fail. Minors 1, 2, 3, 6 fixed in the same round (cheap, files already open); 4 noted; 5 settled by 6a's README wording — cost if wrong: none.
+- Ruling 7a: option (b): `tldr` enters CHECKED in Task 11, not Task 7. Pulling the composer shell forward (a) would drag TextArea (Task 9) and old 568 forward too; a hide list (c) is a parity loophole. Task 7 checks its four scenes for the regions already in CHECKED and attaches a `--regions all` run whose only tldr differences are the message toggle, the composer and 104's composer-only history box; Tasks 8–10 attach the same run when they touch the panel. Plan amended (Task 7 Produces/Step 3, Task 11 Step 2) — cost if wrong: a tldr regression in Tasks 7–10 not caught by the gate, bounded by the attached runs.
+- Ruling 7b: ListRow is built to the old `.row` shape (first consumer Task 8's answered rows; QuestionRow is not moved now); `History` owns its head; a new primitive `FoldToggle({ expanded, onToggle, label, controls })` is the +/− box, reused by Task 8's perm-terminal-toggle. Plan amended — cost if wrong: ListRow's API reshaped in Task 8.
+- Ruling 7c: old 2971's "panel exists and is empty" asserts nothing (fakeRoot.part creates on demand); keep Task 6's absence check and add that the Item panel sits in `[data-part=tldr]`, in the Question column, not under the reactor. Supersedes 6c's second half — cost if wrong: none.
+- Ruling 7d: the panel has no chase control (old itemActions makes only retry/skip; QUEUED_LABELS.chase is the header's); "the queued chase" in the plan was wrong — cost if wrong: none.
+- Ruling 7e: the `chase-history` scene follows its old screenshot (test/screenshots/1440x900-dark-chase-history.png: 101 selected, CHASE QUEUED in the header). If it then equals `history`, fold the two into one scene and say so — cost if wrong: one scene less.
+- Ruling 7f: `chase-history` set up per its old screenshot equals the `working` fixture, so the scene is dropped as redundant (fold into `working`) in the fix round — cost if wrong: none, `working` covers the same state.
+- Ruling 7g: fix round 1 takes Important 1–2, Ruling 7f, and the minors that break the house rule or a test's meaning: StateChip/OwnerChip shared tone map, the repeated status-line class string, the 2300 port's trivial "only then" half, useFocusHome pulling focus after a blank-space click, useHistoryScroll watching only the first list (Task 11's composer would hit it). Deferred to final review: 2140 via failNext vs mayWithdraw, the withdraw rule in hud.ts and fixture.ts, ItemPanel `now` number vs ChoiceCard `now` function, isRedCell comparing labels, bare marker classes — cost if wrong: a few minors land in the final wave.
+- Ruling 8a: `question` enters CHECKED in Task 10 (the old page mounts with assets, so free answers and the QA send row carry the `.field` wrapper and paperclip), the Ruling 7a pattern; Task 8 attaches a `--regions all` run whose only question differences are those attach controls. Step 0 still applies. Plan amended (Task 8, Task 10) — cost if wrong: a question regression in Tasks 8–9 caught only by the attached runs.
+- Ruling 8b: a minimal `TextArea({ label, error, ...textarea })` is created in Task 8; Task 9 adds `TextArea.Adornment`. Plan amended — cost if wrong: none.
+- Ruling 8c: one `OptionRow` module owns the option button and the static `div.opt` from one recipe; `Pressable`'s variant becomes a discriminated union without `option` (closes the Task 2 minor) — cost if wrong: one reshaped primitive.
+- Ruling 8d: old 4202 (speech) stays pending for Task 13; old 4223 is a hive test, ported in Hive.test.tsx — cost if wrong: none.
+- Ruling 8e: `motion-enter` as written enters no card on either side (the question lands on 102 while 101 is selected), so it asserts nothing; correct its steps so a card enters on both sides (the question on the selected Item), under the scene-steps licence — cost if wrong: one scene reworked in Task 13.
+- Ruling 8f: accept the spec deviations: no `Card.Body` (the old .card has no body element; named parts), `Drafts.get` returns `string | undefined` (an emptied draft must not bring the prefill back), and the extras writable/useReply/QaTest/FactList/FoldToggle.Labelled (house rule) — cost if wrong: none.
+- Ruling 8g: fix round 1 takes Important 1 and Minor 2 together as one parity fix: QA marks, fail notes and the open test, row expansion and the terminal toggle lift to page level (Hud) like useDrafts, each with a leave-and-return test; "Copied" shows on one card at a time as the old page did. Also Minors 3–8. Minor 9: the report records the 8a run's summary (counts and the stripped parts), no files kept. Minor 10 noted — cost if wrong: none.
+- Ruling 9b: the `add-dialog` scene is unchecked until Task 10 too: at 390 px the modal covers the checked `counts` and `hive` regions and the old paperclip shows through; a DOM_ONLY entry would excuse `counts` in every scene, so it's rejected. Task 10 adds `dialog` to CHECKED and checks `add-dialog`. Plan amended (Task 10 Step 2) — cost if wrong: an add-dialog regression in Task 9–10 caught only by the attached run.
+- Ruling 9c: fix round 1 takes Important 1 (returnFocus unpinned: Chromium refocuses the opener itself; macOS mouse clicks don't focus buttons) and Minors 1–5. Minor 6 is a suggestion, skipped. Minor 7 (adornment span vs Task 10's DOM compare) → Task 10 dispatch — cost if wrong: none.
+- Ruling 10a: the `item-panel` scene is unchecked until Task 11: its wide `question` region is 558 vs 599 px tall because the old 104 panel's composer controls (Ruling 7a) push it; DOM passes and 0 of 256,680 shared-row pixels differ. Task 11 re-checks it. Plan amended (Task 11 Step 2) — cost if wrong: item-panel's other regions unchecked through Task 11.
+- Ruling 10b: attachment links use `download` on a blob: URL; whether WKWebView/WebView2 save it is unverified → added to Task 18's Mac acceptance and named in the final review — cost if wrong: a dead download link on the Mac, found at acceptance.
+- Ruling 10c: with Tauri's drop handler off, a file dropped outside a field likely navigates the HUD to the file. Fix both layers: a window-level dragover+drop guard that prevents a Files drag outside `[data-attach-scope]` (tested with a drop on the hive), and an `on_navigation` in the shell that refuses any URL but the app's own (tauri://localhost / http://tauri.localhost / the devUrl in debug), as a pure, unit-tested predicate. A real OS drop goes on Task 18's checklist (plan carry table amended) — cost if wrong: one extra predicate to maintain.
+- Ruling 10d: `tauri::include_image!` (compile-time decode) stands over the brief's `Image::from_bytes`: no `image-png` feature, no runtime error path. The unused 22 px tray PNG is deleted (only @2x is embedded); the SVG comment's command is updated. Minors 2–7 and 9 are fixed in the same round (7: one shared borderless focus-ring recipe for FilePicker.Trigger and FileChip.Remove) — cost if wrong: none.
+- Ruling 10e: fix in Task 10 round 2, not later — it is the attachments task and the defect is user-facing. Keep the HUD's `<a download href=blob:>` (old-page parity) and make the shell honour it: build the main window with `WebviewWindowBuilder::from_config(app, &config.app.windows[0])` (tauri.conf.json stays the source of truth) plus `on_download` that saves into the user's download folder under the suggested name, sanitised, never overwriting (a unique " (n)" suffix), as pure unit-tested functions; `is_app_url` allows `blob:` whose inner origin is the app's own (unit test). Rejected: a shell save/open command (replaces the link, diverges from the old page, more IPC). Real downloads checked on the Mac in Task 18 (10b row stands) — cost if wrong: the window moves from config to code, one more shell module to maintain.
+- Ruling 10f: the wide-light parity flake is the old page measuring the brief's More once on first render, before its fonts load (reproduced locally with delayed fonts: CI's exact 550 vs 578). The harness fix (the old page's script waits for document.fonts) stands: the old page, normaliser and seed.html are unchanged, and it removes a race rather than masking it. The re-review confirms the app side re-measures (ResizeObserver) so it has no such race — cost if wrong: none.
+- Ruling 10g: raise `bundle.macOS.minimumSystemVersion` from "11.0" to "11.3" instead of special-casing the guard: 11.3 is the first WKWebView with the download check wry relies on, every 11.x Mac can update to it, and UNUserNotificationCenter (F1's reason for 11.0) is unaffected. `safe_file_name` truncates to 255 bytes on a char boundary, keeping the extension (test). Rejected: refusing blob: in the guard (blocks Linux downloads) — cost if wrong: Macs stuck on 11.0–11.2 can't install.
+- Ruling 11a: the field is a `TextField` with a hidden label (old `<input id="message-text">`, old test 3927), not TextArea.
+- Ruling 11b: the toggle: first check whether `FoldToggle.Labelled` (Task 8) already renders the old `.message-toggle` DOM (word, wide-only agent name, bordered 24 px box); reuse or extend it if so (same markup twice is one primitive); a new `HeadToggle` primitive only if the shapes differ, and say why in the report.
+- Ruling 11c: `MessageComposer` + `MessageComposer.Toggle`, one `{ toggle, box }` slot on History and ItemPanel.
+- Ruling 11d: props gain `drafts`, `onNotice`, `onSent`.
+- Ruling 11e: the old page builds the free answer and the message form with one function, so one component: generalise `TextAnswer` and rename it `TextForm` (after old `textFormMarkup`; a message is not an answer); QuestionCard.tsx and TextAnswer.tsx join Files.
+- Ruling 11f: no new chip: StateChip covers the message line's chip.
+- Ruling 11g: the sending lock lives in Hud beside the message drafts (old page kept it page-level; a component lock would allow a second write after an item switch or engine restart), with a test that switches Items mid-send — cost if wrong for 11a–11g: a reshaped component in the final review.
+- Ruling 12a: STANDBY stays plain on the start screen after New run over a run with open Questions; the new-run scene's delete-Questions step stays — the old page's gold there is a leaked `data-question` from the run view (a page loading straight into the same view is plain), not a designed state — cost if wrong: one attribute carried on the start view and the scene step reverted.
+- Ruling 12b: Settings stays hidden on the start screen until the Profiles task (plan line 621) shows it with its APP_ONLY entry — matches old 3547 — cost if wrong: none now.
+- Ruling 12c: props/files beyond the brief (model/start.ts, useStartChoice, chipBox.ts) accepted: one responsibility each, the choice lifted to Hud per page-level-state rule — reviewer checks shape.
+- Ruling 12d: M2 keeps the old page.js 1338 formula, in which offline plus a leftover isChoosing still shows the start screen (parity rule); pin it with a test and correct the two doc comments, which claim "only for a start doc that waits" — cost if wrong: one clause and one test.
+- Ruling 12e: fix round 1 takes M1 (pin the page-level start lock: hold, submit, Back, New run, submit, release → one doc), M2 (12d), M3, M4 (STATUS_LOOK and the repeated status class leave the feature component), M5 (confirm paths and Copilot detail move to model/ beside chaseText), M6 (a TextField line refuses adornments by type) and M8 (honest flushSync). M7, M9 and M10 are deferred to the final review.
+- Ruling 13a: the offline line comes from a `{kind:"went-offline"}` TransitionEvent, made by a rule in transitions.ts that the store checks on every frame (engine status), so the announcement path is the one the other clips use — cost if wrong: one event kind moves.
+- Ruling 13b: no old test asserts two calls for one batch, so none is dropped with the Ruling 44 reason — cost: none.
+- Ruling 13c: the 10 `wake` tests (page.test.js 3047–3226) are dropped as `removed feature: the comment wake` — the wake went with the start command (Task 12) — cost if wrong: they come back as pending.
+- Ruling 13d: `motion-flip` changes 102 from todo to in-review and waits for REVIEW on both sides, so a flip happens (licence for scene steps; 7a: the step makes a change, it hides none) — cost: none.
+- Ruling 13e: the Settings save's "Noted" is audio, so it belongs to this task: add it with a test — cost if wrong: it moves to Task 14.
+- Ruling 13f: AddDialog gets `onSent` (old 2156); ListRow gets a local flag so a remounted open row doesn't replay its unfold — files added to the plan — cost: none.
+- Ruling 13g: commits already pushed keep the old Claude-Session line (no rewrite: never force-push); implementer-instructions now carry the current session id — cost: none.
+- Ruling 14a (N1): the old root's `data-hud-url` (the artifact URL, read only by the dropped start command) goes on a closed `OLD_ONLY` attribute list with that one entry, pinned by the harness test. The app doesn't carry a dead constant — cost if wrong: one attribute added to the app.
+- Ruling 14b (N2): the 12a step in the `new-run` scene also removes the stopped run's agent (`data-agent="on"` is the same leaked run-view attribute) — cost if wrong: the app mirrors two attributes on the start view.
+- Ruling 14c (N3): CHECKED = `page` plus every named region, so each region keeps its own pixel budget; `page` alone at 0.001 would pass a missing 1px border — cost: a longer parity run.
+- Ruling 14d (Important F3): the root gets one banner slot, as old renderBanner has it. Every banner is a direct `[data-hud]` child, and at most one shows, by the old precedence (failure ?? notice ?? stale ?? view-only); the app's engine status (APP_ONLY) takes the failure place. Add a checked `attach-refused` scene. `display: contents` is rejected (dom.ts keeps contents nodes) — cost if wrong: one slot reshaped.
+- Ruling 14e: the fix round also takes M1 (the 1251 port counts motion and player subscribers too), M2 (createStore's transport unsubscribe goes to stop(), so it stops as old 1251 did; with a test), M3 (e2e pins the cell present and hidden) and M4 (stale scenes.ts comment). The controller did M5's constraint text (plan and global-constraints name old-only.ts); app.yml:108's stale comment is deferred to the final review.
+- Ruling 15a (Q2): a stored profile with a missing or bad name fails the store load. Only the engine writes `profiles`, and skipping an entry would delete it silently on the next commit — cost if wrong: a skip-and-log path later.
+- Ruling 15b (M2): the engine and TS refuse a non-object `repos`/`confirm` with `<name>: repos: an object of owner/repo keys` (and `confirm: ...` likewise), an app-only wording. It is tested in Rust and TS only, like lookbehind (C24), because old JS's index-key wording for arrays and strings is an accident, and the old page never validated profiles — cost if wrong: one wording.
+- Ruling 15c (M3): the cherry-pick dialect differs both ways (`(?i)` accepted by the engine, refused by JS/TS). Task 16 documents that a fixture-mode import may refuse what the app accepts, next to C24 — cost: none in the app.
+- Ruling 16a: `StoreError::Invalid` prints `{0}` with no `invalid: ` prefix; the reply's `code` already says it. Nothing in engine, shell, ui or e2e-app reads the prefix (grep). A test pins the reply's lines equal to the reasons verbatim, so Task 17 shows them unprefixed and FixtureTransport needs no copy — cost if wrong: a changed refusal text on other frames' notices (none tested).
+- Ruling 16b: `req_of` in shell/src/engine/supervisor.rs and shell/src/bin/stub-engine.rs gains both variants; the brief's "the shell needs no change" was wrong — cost: none.
+- Ruling 16c: the shell test goes in shell/tests/relay.rs `mod commands`, beside the send_json fake engine, and asserts the exact forwarded ProfilePut — cost: none.
+- Ruling 16d: no start-up check for default_profile(); the embedded file is pinned by a test. The false comment at profile.rs:604 and the plan clause are corrected by the controller — cost if wrong: one check added later.
+- Ruling 17a: add `FilePicker.Button`, a secondary `Button` that opens the same hidden input, with a test and a README row. FilePicker.tsx joins Files — cost: none.
+- Ruling 17b: add a non-form `Dialog.Body` part. ConfirmDialog = Body + Title + Actions, so it never nests a form inside Settings' Dialog.Form. Portalling is rejected — cost: none.
+- Ruling 17c: Ruling 14d governs page-level banners (`data-testid=banner`). A section-local refusal list may use the `Banner` primitive under `data-part=profile-reasons` inside the section; no pin is needed — cost if wrong: one more banner part.
+- Ruling 17d: the small choices are accepted, with one change: Remove sends through `sendWithNotice` (not_found shows nothing, per the brief), so a transport failure or another refusal reaches the notice like every other write — cost: none.
+- Ruling 17e: fix round 1 takes:
+- Ruling 18a: the final whole-branch review runs in parallel with the user's Mac acceptance, not after it. The manual lines (webview look, motion, audio, picker, CSP, tray) are unlikely to be touched by the final fix wave, which is mostly test and doc minors; if the wave changes UI, the affected lines are re-checked — cost if wrong: a few lines checked twice.
+- Ruling F1 (I1): the answer card's send lock moves to Hud, keyed by Question id (useSendLock beside the message and start locks, as old state.sendingIds), with a test that switches Items mid-send — cost: none.
+- Ruling F2 (M2): a shared focus-ring/error/note class constant is allowed in one recipe file under ui/src/components/ui/ (the chipBox.ts precedent): the literal stays static in source, so Tailwind's scanner and check-classes see it — cost if wrong: one inlined literal per primitive.
+- Ruling F3: the fix wave takes I1, every minor M1–M8, and the 20 deferred minors marked fix; the 25 drops stand with the reviewer's reasons.
+- Ruling 19a: add Plan B Task 19, the semantic token layer, after the final fix wave: a pure refactor (components read semantic tokens; the model returns meanings, not colour names; recurring pixel values become tokens), proven by parity 76/76 with no value changed. The QA type and orange stay in phase 3c — cost if wrong: one more task before acceptance closes.
+- Ruling 19b: the scope is Option B. Every component colour use goes semantic, so the guard bans every primitive utility outside index.css and tones.ts, with no allow-list.
+- Ruling 19c: the names are `fg-*` for text and `edge` for borders (no `text-text-muted`). Split `surface-page` from `surface-field`, both on --color-field today, because they mean different things.
+- Ruling 19d: the 12 tones are accepted. `resume` maps to `working`, since a resumed agent is at work.
+- Ruling 19e: one `TONES` table in components/ui/tones.ts, and chipTones.ts folds into it. The rejected custom-property approach stays rejected, for the reasons the inventory gives.
+- Ruling 19f: rename every colour-named prop to its meaning. StartScreen keeps `data-tone="gold|red"` through a two-entry map whose comment says it serves the old page's hook and goes when phase 3 deletes the old page.
+- Ruling 19g: QA in phase 3c is a token pair (colour plus tint). The tints stay hand-picked primitives; making them derived would change pixels. The improvements doc is updated.
+- Ruling 19h: t-shirt size scales with Tailwind's default namespaces reset, plus `--container-phone`. Check ui/dist after the first build to confirm no default size or line-height leaked in. The model guard matches type positions, returns and tone/colour properties, not every "red" (gate words stay).
+- Ruling 19h revised (user: 'use tailwind sizes, we shouldn't reinvent the wheel unless it's required'): use Tailwind's default text/tracking/leading/radius/container scales, without resetting namespaces; pair a default text size with explicit leading where today's has none; a custom token only for a recurring off-scale value, with its reason
+- Ruling 19h final (user): no custom size tokens; Tailwind defaults where exact; off-scale values stay arbitrary utilities and are listed; snapping them is 3c item 13

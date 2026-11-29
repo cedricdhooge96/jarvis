@@ -1,0 +1,254 @@
+{
+  "comment": "The hud/state entries of a rated Item (`rating_entry` in engine/src/domain/rating.rs). Each case's `item` is the unrated Item as the first state holds it; `entry` is the diff for it, which the engine's Item equals after a deep merge of that diff (an absent `links` keeps the Item's own, as the merge does). The ratings are scenario K's, the first with two questions and a link to its own issue, the last a request Item. A case's `decided` holds the branches the engine found for it (none when absent): the rater returns no `copilot`, `cherryPick` or `resumeBranch`, the engine writes them.",
+  "now": 1793606400000,
+  "cases": [
+    {
+      "name": "two questions; the own issue link dropped, the parent kept",
+      "id": "acme-demo-101",
+      "item": {
+        "n": 101,
+        "repo": "acme/demo",
+        "title": "Export the run list",
+        "source": "board",
+        "class": "todo",
+        "tldr": "The run list has no export.",
+        "links": [
+          {
+            "label": "Parent #100",
+            "url": "https://github.com/acme/demo/issues/100"
+          }
+        ],
+        "worker": null,
+        "pr": null,
+        "next": "unassigned · updated 2026-10-28",
+        "history": {}
+      },
+      "rating": {
+        "n": 101,
+        "issueType": "Feature",
+        "signals": {
+          "size": "few",
+          "clarity": "named",
+          "novelty": "extend",
+          "risk": "none",
+          "tests": "present"
+        },
+        "tierReason": "a component, its export writer and their tests in one area",
+        "plan": "none",
+        "planReason": "",
+        "design": "none",
+        "designRef": "",
+        "tldr": "The run list has no way to export its rows. The issue asks for an Export button above the table. Done when the button downloads the listed rows as CSV.",
+        "links": [
+          {
+            "label": "Issue #101",
+            "url": "https://github.com/acme/demo/issues/101"
+          },
+          {
+            "label": "Parent #100",
+            "url": "https://github.com/acme/demo/issues/100"
+          }
+        ],
+        "questions": [
+          {
+            "question": "Which format does the export write?",
+            "recommended": "CSV",
+            "evidence": "reviewer-a, 2026-10-27: the finance sheet reads CSV",
+            "options": [
+              "CSV",
+              "JSON",
+              "Both"
+            ]
+          },
+          {
+            "question": "Does the export keep the table's filter?",
+            "recommended": "Yes",
+            "evidence": "src/runs/RunList.tsx:42 filters the rows",
+            "options": [
+              "Yes",
+              "No"
+            ]
+          }
+        ],
+        "dependsOn": []
+      },
+      "entry": {
+        "item": {
+          "n": 101,
+          "repo": "acme/demo",
+          "title": "Export the run list",
+          "type": "Feature",
+          "source": "board",
+          "class": "todo",
+          "tier": "c2/high",
+          "tldr": "The run list has no way to export its rows. The issue asks for an Export button above the table. Done when the button downloads the listed rows as CSV.",
+          "links": [
+            {
+              "label": "Parent #100",
+              "url": "https://github.com/acme/demo/issues/100"
+            }
+          ],
+          "history": {
+            "1793606400000": "rated sonnet/high"
+          },
+          "ratedAt": "2026-11-02T08:00:00.000Z"
+        },
+        "questions": {
+          "acme-demo-101-1": {
+            "kind": "choice",
+            "item": "acme-demo-101",
+            "question": "Which format does the export write?",
+            "recommended": "CSV",
+            "evidence": "reviewer-a, 2026-10-27: the finance sheet reads CSV",
+            "options": [
+              "CSV",
+              "JSON",
+              "Both"
+            ],
+            "draft": null,
+            "askedAt": "2026-11-02T08:00:00.000Z"
+          },
+          "acme-demo-101-2": {
+            "kind": "choice",
+            "item": "acme-demo-101",
+            "question": "Does the export keep the table's filter?",
+            "recommended": "Yes",
+            "evidence": "src/runs/RunList.tsx:42 filters the rows",
+            "options": [
+              "Yes",
+              "No"
+            ],
+            "draft": null,
+            "askedAt": "2026-11-02T08:00:00.000Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "no links and no questions: the Item's own links stay",
+      "id": "acme-demo-102",
+      "item": {
+        "n": 102,
+        "repo": "acme/demo",
+        "title": "Add the run duration to the export",
+        "source": "board",
+        "class": "resume",
+        "links": [
+          {
+            "label": "Blocked by #101",
+            "url": "https://github.com/acme/demo/issues/101"
+          }
+        ],
+        "worker": null,
+        "pr": null,
+        "history": {
+          "1793600000000": "moved to On Hold: blocked by #101"
+        }
+      },
+      "rating": {
+        "n": 102,
+        "issueType": "Feature",
+        "signals": {
+          "size": "one",
+          "clarity": "named",
+          "novelty": "edit",
+          "risk": "none",
+          "tests": "present"
+        },
+        "tierReason": "one export column plus its test",
+        "plan": "none",
+        "planReason": "",
+        "design": "none",
+        "designRef": "",
+        "tldr": "The export file has no run duration. The issue asks for a duration column in the CSV export. Done when the export has a duration column.",
+        "links": [],
+        "questions": [],
+        "dependsOn": [
+          101
+        ]
+      },
+      "decided": {
+        "resumeBranch": "gh-102"
+      },
+      "entry": {
+        "item": {
+          "n": 102,
+          "repo": "acme/demo",
+          "title": "Add the run duration to the export",
+          "type": "Feature",
+          "source": "board",
+          "class": "resume",
+          "tier": "c2/medium",
+          "tldr": "The export file has no run duration. The issue asks for a duration column in the CSV export. Done when the export has a duration column.",
+          "history": {
+            "1793606400000": "rated sonnet/medium"
+          },
+          "ratedAt": "2026-11-02T08:00:00.000Z"
+        },
+        "questions": {}
+      }
+    },
+    {
+      "name": "a request Item is a Request, whatever the issue type",
+      "id": "acme-demo-req-1",
+      "item": {
+        "n": "req-1",
+        "repo": "acme/demo",
+        "title": "Show the run header date as ISO",
+        "source": "hud",
+        "class": "todo",
+        "worker": null,
+        "pr": null,
+        "history": {}
+      },
+      "rating": {
+        "n": "req-1",
+        "issueType": "Bug",
+        "signals": {
+          "size": "one",
+          "clarity": "named",
+          "novelty": "edit",
+          "risk": "none",
+          "tests": "present"
+        },
+        "tierReason": "one formatter call",
+        "plan": "none",
+        "planReason": "",
+        "design": "none",
+        "designRef": "",
+        "tldr": "The run header shows the date as 10/28/26. The request asks for the ISO date. Done when the header shows 2026-10-28.",
+        "links": [
+          {
+            "label": "Design spec",
+            "url": "https://figma.example/file/acme-demo?node-id=1-2"
+          }
+        ],
+        "questions": [],
+        "dependsOn": []
+      },
+      "entry": {
+        "item": {
+          "n": "req-1",
+          "repo": "acme/demo",
+          "title": "Show the run header date as ISO",
+          "type": "Request",
+          "source": "hud",
+          "class": "todo",
+          "tier": "c2/medium",
+          "tldr": "The run header shows the date as 10/28/26. The request asks for the ISO date. Done when the header shows 2026-10-28.",
+          "links": [
+            {
+              "label": "Design spec",
+              "url": "https://figma.example/file/acme-demo?node-id=1-2"
+            }
+          ],
+          "history": {
+            "1793606400000": "rated sonnet/medium"
+          },
+          "ratedAt": "2026-11-02T08:00:00.000Z"
+        },
+        "questions": {}
+      }
+    }
+  ]
+}

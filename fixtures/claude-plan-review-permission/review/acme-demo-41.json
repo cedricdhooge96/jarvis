@@ -1,0 +1,17 @@
+{
+  "answers": [
+    {
+      "findings": [
+        {
+          "severity": "critical",
+          "path": "check.mjs",
+          "line": 3,
+          "text": "The check passes when /health answers 500."
+        }
+      ]
+    },
+    {
+      "findings": []
+    }
+  ]
+}

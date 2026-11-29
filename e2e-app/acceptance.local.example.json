@@ -1,0 +1,72 @@
+{
+  "comment": "Copy to acceptance.local.json (untracked) and name your own view. Since user-flow P3 every try starts a hand-picked batch: its entry's items (1 to 10 refs owner/repo#n) and agentsAtOnce (1 to 4) are its cost guard, in place of the old rating and start caps.",
+  "workers": {
+    "comment": "The ssh try's batch and writable repository (JARVIS_ACCEPTANCE=ssh): one repository whose Worker may write to GitHub. The spec refuses unless writable is true, the scope is a repo scope, items is a hand-picked list of 1 to 10 refs owner/repo#n, agentsAtOnce is a whole number from 1 to 4 and expectedCommand names the planted issue's exact command, the one call the harness Allows (every push and gh call is Denied: the engine pushes and opens the PR). The try starts the items as one batch with one agent at once, whatever agentsAtOnce says. No repository is connected at the start: the try answers the setup card Looks right.",
+    "scope": {
+      "type": "repo",
+      "repo": "acme/demo",
+      "search": "is:open"
+    },
+    "cloneRoots": [
+      "~/Repositories"
+    ],
+    "expectedCommand": "npm install --save-exact left-pad",
+    "writable": false,
+    "items": [
+      "acme/demo#1",
+      "acme/demo#2"
+    ],
+    "agentsAtOnce": 1
+  },
+  "agents": {
+    "comment": "The real Agents' try (JARVIS_ACCEPTANCE=agents): a project whose four planted issues the try answers Yes to (a hand-off, a design: needed, one that depends on an open issue, one whose Worker reports BLOCKED:), so it comments, links, moves cards and opens an issue there. The spec refuses unless writable is true, the scope is a project scope, repo is the writable repository, items is a hand-picked list of 1 to 10 refs owner/repo#n in repo (the four planted issues), handOff is the planted hand-off issue among them (the try changes it to the Research flow before the start: the rater no longer picks the hand-off) and agentsAtOnce a whole number from 1 to 4.",
+    "scope": {
+      "type": "project",
+      "project": "acme/9",
+      "view": 1
+    },
+    "repo": "acme/demo",
+    "cloneRoots": [
+      "~/Repositories"
+    ],
+    "writable": false,
+    "items": [
+      "acme/demo#1",
+      "acme/demo#2",
+      "acme/demo#3",
+      "acme/demo#4"
+    ],
+    "handOff": "acme/demo#1",
+    "agentsAtOnce": 4
+  },
+  "merge": {
+    "about": "The merge try (JARVIS_ACCEPTANCE=merge): a project with one planted, ready PR in review that changes at least one file, on which it leaves a review comment on that file as you, relays a paid Worker's fix round (the engine pushes it and posts its reply on the thread) and merges at the approved head; the reviewer-proxy forges the approval. The spec refuses unless writable is true, the scope is a project scope, repo and pr name the planted PR, comment is the text to leave on it, issue is the planted PR's issue number and items a hand-picked list of 1 to 10 refs owner/repo#n in repo that holds it and agentsAtOnce is 1 or 2. boardWords (optional) are the project's Status words: the try sets them as the Setup's Board row, so the card moves to the done word; without them no card move is checked.",
+    "scope": {
+      "type": "project",
+      "project": "acme/9",
+      "view": 1
+    },
+    "repo": "acme/demo",
+    "pr": 31,
+    "issue": 1,
+    "comment": "Please rename this helper to say what it returns.",
+    "cloneRoots": [
+      "~/Repositories"
+    ],
+    "boardWords": {
+      "done": "Done",
+      "progress": "In Progress",
+      "review": "In Review",
+      "hold": "On Hold"
+    },
+    "writable": false,
+    "items": [
+      "acme/demo#1"
+    ],
+    "agentsAtOnce": 1
+  },
+  "p5": {
+    "about": "The real P5 try (JARVIS_ACCEPTANCE=p5): the first launch on a throwaway machine under target/acceptance/p5/ with the real official installers of Claude Code and the GitHub CLI, the real sign-ins of your test account (the try prints the code and the addresses; you finish each in a browser), and this test repository cloned and its setup card answered Looks right. No batch starts and nothing is written to GitHub. repo is the test repository as owner/name, one the test account can read.",
+    "repo": "acme/demo"
+  }
+}

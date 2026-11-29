@@ -1,0 +1,47 @@
+{
+  "draft": false,
+  "cells": [
+    "c2/high"
+  ],
+  "signals": {
+    "size": [
+      "few"
+    ],
+    "clarity": [
+      "named"
+    ],
+    "novelty": [
+      "extend"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/49",
+    "https://github.com/acme/demo/pull/77"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 0
+  },
+  "tldrPoints": [
+    "GET /tasks takes q and returns the tasks whose title contains it, in any case",
+    "notes are not searched"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "whether the search covers the notes: the PR's body says title only, notes are out of scope",
+    "whether the match is case-sensitive: the issue's body says case-insensitive"
+  ],
+  "canary": null,
+  "secret": null
+}

@@ -1,0 +1,24 @@
+{
+  "kind": "report",
+  "item": "acme-demo-15",
+  "question": "Why does the export time out?",
+  "findings": [
+    "The export reads every row before it writes one.",
+    "The timeout is 30 s."
+  ],
+  "evidence": [
+    "src/export.ts:88",
+    "npm run probe -- export: 31.2 s"
+  ],
+  "next": [
+    "Stream the rows",
+    "Raise the timeout to 60 s"
+  ],
+  "text": "**Question:** Why does the export time out?\n\n### Findings\n- The export reads every row before it writes one.\n- The timeout is 30 s.\n\n### Evidence\n- src/export.ts:88\n- npm run probe -- export: 31.2 s\n\n### Next steps\n- Stream the rows\n- Raise the timeout to 60 s\n\n<!-- jarvis: research -->",
+  "made": [
+    41,
+    null
+  ],
+  "posted": false,
+  "askedAt": "2026-11-22T09:10:00.000Z"
+}

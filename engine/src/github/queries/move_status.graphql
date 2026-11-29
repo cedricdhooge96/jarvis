@@ -1,0 +1,8 @@
+# Sets a project item's Status. A mutation has no `rateLimit` (it is a field of `Query`).
+mutation MoveStatus($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+  updateProjectV2ItemFieldValue(
+    input: { projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: { singleSelectOptionId: $optionId } }
+  ) {
+    projectV2Item { id }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "text",
+  "item": "acme-demo-101",
+  "question": "Which file name does the exported CSV file get?",
+  "recommended": "runs.csv",
+  "evidence": "The issue does not name the file.",
+  "options": [],
+  "draft": null,
+  "askedAt": "2026-10-28T09:30:00Z"
+}

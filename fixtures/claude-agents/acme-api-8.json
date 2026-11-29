@@ -1,0 +1,9 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "few", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "a payment path across the card store and the checkout",
+    "tldr": "A saved card fails at checkout with a 500. The card store returns no card id for a card saved before the migration. Done when the cause is found, proved and handed to the card store's owners.",
+    "questions": []
+  }
+}

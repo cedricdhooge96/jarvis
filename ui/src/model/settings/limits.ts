@@ -1,0 +1,291 @@
+/**
+ * Settings' Limits and usage (board 5.16, user-flow P3 Task 17, D10, D16): agents at once per machine (each host's
+ * `HostSettings.agentsAtOnce`, sent whole in one `hosts.set`, desktop only: §10 rule 7), the two usage meters of the
+ * agent tool's plan (`workspace.usage`), the two usage rules (`settings.usageRules`, a `settings` doc: "Ask me before a
+ * start when the week is above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
+ * off), the rate card's threshold (`settings.rateAskAbove`, spec §5.4: "Rate these N Items?" above it, 10 by default),
+ * and "What holds work now" (the snapshot's `holds`). Every value waits for Apply (spec S2). Pure: no React, no
+ * transport.
+ */
+import type { HoldLine } from "../../protocol/generated/HoldLine";
+import type { HostView } from "../../protocol/generated/HostView";
+import type { InboxDoc } from "../../protocol/generated/InboxDoc";
+import type { InboxEntry } from "../../protocol/generated/InboxEntry";
+import type { Usage } from "../../protocol/generated/Usage";
+import type { UsageRules } from "../../protocol/generated/UsageRules";
+import type { UsageWindow } from "../../protocol/generated/UsageWindow";
+import { heldWord, type HeldReason } from "../held";
+import { configsOf } from "../machines";
+import { inboxDoc } from "../inboxDocs";
+import { byTaking } from "../question";
+import { maySend } from "../role";
+import { clockTime } from "../time";
+import type { ApplyStep } from "./apply";
+import type { Descriptor, Setting, SettingKey, SettingValue } from "./settings";
+import type { SettingsView } from "./view";
+
+/** Agents at once on a machine: 1 to 4, 2 by default (the engine's `HostSettings::agents_at_once`). */
+export const MIN_AGENTS = 1;
+export const MAX_AGENTS = 4;
+export const DEFAULT_AGENTS = 2;
+
+/** The two usage rules, by their wire names. */
+export type UsageRule = keyof UsageRules;
+
+export const USAGE_RULES: readonly UsageRule[] = ["askAbove", "holdAbove"];
+
+/** Each rule's default threshold (D16): the week's 80 % asks first, either window's 95 % holds every start. */
+export const USAGE_RULE_DEFAULTS: Readonly<Record<UsageRule, number>> = { askAbove: 80, holdAbove: 95 };
+
+/** Each rule's words, as board 5.16 draws its row ("… [80] %"), and its short name for Changed and Search. */
+export const USAGE_RULE_WORDS: Readonly<Record<UsageRule, { lead: string; name: string }>> = {
+  askAbove: { lead: "Ask me before a start when the week is above", name: "Ask before a start" },
+  holdAbove: { lead: "Hold all starts above", name: "Hold all starts" },
+};
+
+/** Why a threshold is refused: the meters count 0 to 100. */
+export const THRESHOLD_RANGE = "A whole number from 1 to 100.";
+
+/** The rate card's threshold (spec §5.4, "the number is a setting"): above this many Items to rate, a batch asks first. */
+export const DEFAULT_RATE_ASK_ABOVE = 10;
+export const MIN_RATE_ASK_ABOVE = 1;
+export const MAX_RATE_ASK_ABOVE = 999;
+
+/** Why the rate card's threshold is refused: the engine's `settings` doc takes 1 to 999. */
+export const RATE_ASK_RANGE = `A whole number from ${MIN_RATE_ASK_ABOVE} to ${MAX_RATE_ASK_ABOVE}.`;
+
+/** Why agents at once is refused: the engine's `hosts.set` takes 1 to 4. */
+export const AGENTS_RANGE = `From ${MIN_AGENTS} to ${MAX_AGENTS} agents at once.`;
+
+const CRUMB = "LIMITS AND USAGE";
+const AGENTS_PREFIX = "agents:";
+const RULE_PREFIX = "usage.";
+
+/** The key of agents at once on machine `host`. */
+export const agentsKey = (host: string): SettingKey => `${AGENTS_PREFIX}${host}`;
+
+/** The machine an agents key names; null for another key. */
+export function agentsHostOf(key: SettingKey): string | null {
+  return key.startsWith(AGENTS_PREFIX) && key.length > AGENTS_PREFIX.length ? key.slice(AGENTS_PREFIX.length) : null;
+}
+
+/** The key of a rule's on tick. */
+export const ruleOnKey = (rule: UsageRule): SettingKey => `${RULE_PREFIX}${rule}.on`;
+
+/** The key of a rule's threshold, in percent. */
+export const ruleAtKey = (rule: UsageRule): SettingKey => `${RULE_PREFIX}${rule}`;
+
+/** The key of the rate card's threshold (`settings.rateAskAbove`). */
+export const RATE_ASK_KEY: SettingKey = `${RULE_PREFIX}rateAskAbove`;
+
+/** The rule and part a usage key names; null for another key. */
+function ruleKeyOf(key: SettingKey): { rule: UsageRule; part: "on" | "at" } | null {
+  for (const rule of USAGE_RULES) {
+    if (key === ruleOnKey(rule)) {
+      return { rule, part: "on" };
+    }
+    if (key === ruleAtKey(rule)) {
+      return { rule, part: "at" };
+    }
+  }
+  return null;
+}
+
+/** Whether `key` is a threshold's: a field's text for it is staged as its number (`NUMBER_KEYS`). */
+export const THRESHOLD_KEYS: readonly SettingKey[] = [...USAGE_RULES.map(ruleAtKey), RATE_ASK_KEY];
+
+const percent = (value: SettingValue) => `${String(value)} %`;
+
+/** What a limits key says of its setting with no view: a machine gone from the list still reads. */
+export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
+  const host = agentsHostOf(key);
+  if (host !== null) {
+    return {
+      section: "limits",
+      crumb: CRUMB,
+      label: `Agents at once on ${host}`,
+      keywords: ["agents", "at once", "machine", "workers", host],
+      fallback: DEFAULT_AGENTS,
+      show: (value) => String(value),
+    };
+  }
+  if (key === RATE_ASK_KEY) {
+    return {
+      section: "limits",
+      crumb: CRUMB,
+      label: "Ask before rating more than",
+      keywords: ["rate", "rating", "items", "usage", "ask", "source"],
+      fallback: DEFAULT_RATE_ASK_ABOVE,
+      show: (value) => `${String(value)} Items`,
+    };
+  }
+  const named = ruleKeyOf(key);
+  if (named === null) {
+    return null;
+  }
+  const { lead, name } = USAGE_RULE_WORDS[named.rule];
+  return named.part === "on"
+    ? { section: "limits", crumb: CRUMB, label: name, keywords: ["usage", "rule", "week", lead], fallback: true, show: (value) => (value === true ? "on" : "off") }
+    : { section: "limits", crumb: CRUMB, label: `${name} above`, keywords: ["usage", "rule", "percent", "week", lead], fallback: USAGE_RULE_DEFAULTS[named.rule], show: percent };
+}
+
+/**
+ * The usage rules that hold now: the newest `settings` doc's (`byTaking`, the one the engine took last; the inbox slice
+ * keeps the newest only), each rule as it names it; no doc, or one with none, is the defaults.
+ */
+export function usageRulesOf(inbox: readonly InboxEntry[]): UsageRules {
+  const newest = inbox.filter((entry) => entry.kind === "settings").toSorted(byTaking).at(-1);
+  return newest?.kind === "settings" && newest.usageRules !== undefined ? newest.usageRules : { ...USAGE_RULE_DEFAULTS };
+}
+
+/** The rate card's threshold that holds now: the newest `settings` doc's `rateAskAbove` (a whole layer: absent is the default). */
+export function rateAskAboveOf(inbox: readonly InboxEntry[]): number {
+  const newest = inbox.filter((entry) => entry.kind === "settings").toSorted(byTaking).at(-1);
+  return newest?.kind === "settings" && newest.rateAskAbove !== undefined ? newest.rateAskAbove : DEFAULT_RATE_ASK_ABOVE;
+}
+
+/** A setting whose source is its value: the default when it equals it (a host's number and a rule have no layer). */
+function valued(key: SettingKey, live: SettingValue): Setting[] {
+  const descriptor = limitsDescriptorOf(key);
+  return descriptor === null ? [] : [{ key, ...descriptor, live, source: live === descriptor.fallback ? "default" : "set" }];
+}
+
+/**
+ * Limits and usage's settings now, on a desktop: agents at once on each machine, then each rule's tick and threshold (a
+ * remote tab reads both, §10 rule 7, Ruling R30). A rule that is off shows its default threshold.
+ */
+export function limitsSettingsOf(view: Pick<SettingsView, "hosts" | "inbox" | "role">): Setting[] {
+  const machines = maySend(view.role, "hosts.set") ? view.hosts.flatMap((host) => valued(agentsKey(host.name), host.settings.agentsAtOnce ?? DEFAULT_AGENTS)) : [];
+  const rules = usageRulesOf(view.inbox);
+  // Ruling R30: the usage rules are limits, which a remote device may not raise (§10 rule 7): set at the desktop.
+  const ruleSettings = view.role !== "desktop" ? [] : USAGE_RULES.flatMap((rule) => {
+    const at = rules[rule];
+    return [...valued(ruleOnKey(rule), at !== null), ...valued(ruleAtKey(rule), at ?? USAGE_RULE_DEFAULTS[rule])];
+  });
+  // The rate card's threshold is a usage limit too (spec §5.4, §10 rule 7): set at the desktop.
+  const rateSetting = view.role !== "desktop" ? [] : valued(RATE_ASK_KEY, rateAskAboveOf(view.inbox));
+  return [...machines, ...ruleSettings, ...rateSetting];
+}
+
+/** Why `value` cannot be staged for a limits setting, or null (null too for any other key). */
+export function limitsRefusal(key: SettingKey, value: SettingValue): string | null {
+  if (agentsHostOf(key) !== null) {
+    return typeof value === "number" && Number.isInteger(value) && value >= MIN_AGENTS && value <= MAX_AGENTS ? null : AGENTS_RANGE;
+  }
+  if (ruleKeyOf(key)?.part === "at") {
+    return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100 ? null : THRESHOLD_RANGE;
+  }
+  if (key === RATE_ASK_KEY) {
+    return typeof value === "number" && Number.isInteger(value) && value >= MIN_RATE_ASK_ABOVE && value <= MAX_RATE_ASK_ABOVE ? null : RATE_ASK_RANGE;
+  }
+  return null;
+}
+
+/**
+ * Apply's limits steps: one `hosts.set` with the whole list, each staged machine's agents at once over the snapshot's
+ * (`configsOf`), then one `settings` doc with both rules and the rate card's threshold, the staged parts over what holds
+ * (`usageRulesOf`, `rateAskAboveOf`). A key whose
+ * machine went away is never sent; a remote tab sends no `hosts.set` (it has no such key).
+ */
+export function limitsApplySteps(view: SettingsView, staged: readonly { setting: Setting; value: SettingValue }[], now: number): ApplyStep[] {
+  const machines = staged.flatMap(({ setting, value }) => {
+    const host = agentsHostOf(setting.key);
+    return host === null || typeof value !== "number" ? [] : [{ key: setting.key, host, value }];
+  });
+  const hostsStep: ApplyStep[] =
+    machines.length === 0
+      ? []
+      : [
+          {
+            keys: machines.map(({ key }) => key),
+            send: {
+              kind: "request",
+              request: {
+                type: "hosts.set",
+                hosts: configsOf(view.hosts).map((config) => {
+                  const staging = machines.find(({ host }) => host === config.name);
+                  return staging === undefined ? config : { ...config, settings: { ...config.settings, agentsAtOnce: staging.value } };
+                }),
+              },
+            },
+          },
+        ];
+  const rules = staged.flatMap(({ setting, value }) => {
+    const named = ruleKeyOf(setting.key);
+    return named === null ? [] : [{ key: setting.key, ...named, value }];
+  });
+  const rate = staged.find(({ setting }) => setting.key === RATE_ASK_KEY);
+  if (rules.length === 0 && rate === undefined) {
+    return hostsStep;
+  }
+  const live = usageRulesOf(view.inbox);
+  const usageRules = Object.fromEntries(
+    USAGE_RULES.map((rule) => {
+      const on = rules.find((each) => each.rule === rule && each.part === "on")?.value ?? live[rule] !== null;
+      const at = rules.find((each) => each.rule === rule && each.part === "at")?.value ?? live[rule] ?? USAGE_RULE_DEFAULTS[rule];
+      return [rule, on === true && typeof at === "number" ? at : null];
+    }),
+  ) as UsageRules;
+  // The doc is a whole layer (the engine's `protocol::gate`): it carries the rate card's threshold that holds too, left
+  // out only at its default, so a rules change never resets it, nor a threshold change the rules.
+  const rateAskAbove = typeof rate?.value === "number" ? rate.value : rateAskAboveOf(view.inbox);
+  const doc = inboxDoc<Extract<InboxDoc, { kind: "settings" }>>(
+    rateAskAbove === DEFAULT_RATE_ASK_ABOVE ? { kind: "settings", usageRules } : { kind: "settings", usageRules, rateAskAbove },
+    now,
+  );
+  const keys = [...rules.map(({ key }) => key), ...(rate === undefined ? [] : [RATE_ASK_KEY])];
+  return [...hostsStep, { keys, send: { kind: "doc", doc } }];
+}
+
+/** One usage meter (board 5.16): its window's name, the percent used (null: unknown) and when it resets (or why not). */
+export type UsageMeter = { label: "5 hours" | "7 days"; percent: number | null; resets: string };
+
+/** What a meter's second line says when the usage cannot be read (board 5.16 FAILS; the meter itself says "unknown"). */
+export const UNREAD = "The usage cannot be read: the rules hold nothing.";
+
+/** "today 14:00" on `now`'s day, else "Wed 07:36". */
+function resetWords(iso: string, now: number): string {
+  const day = (time: number) => new Date(time).toDateString();
+  const weekday = new Date(iso).toLocaleDateString("en-US", { weekday: "short" });
+  return `resets ${day(Date.parse(iso)) === day(now) ? "today" : weekday} ${clockTime(iso)}`;
+}
+
+/** A window as its meter: a reset that has passed since the reading reads 0 % ("reset"), as the reactor's line does. */
+function meterOf(label: UsageMeter["label"], window: UsageWindow | null | undefined, now: number): UsageMeter {
+  if (window === null || window === undefined || !Number.isFinite(window.usedPercentage)) {
+    return { label, percent: null, resets: UNREAD };
+  }
+  if (Date.parse(window.resetsAt) <= now) {
+    return { label, percent: 0, resets: "reset" };
+  }
+  return { label, percent: Math.min(100, Math.max(0, window.usedPercentage)), resets: resetWords(window.resetsAt, now) };
+}
+
+/** The two meters of `usage` (`workspace.usage`) at `now`; while one cannot be read its line says the rules hold nothing. */
+export function usageMeters(usage: Usage | null, now: number): [UsageMeter, UsageMeter] {
+  return [meterOf("5 hours", usage?.fiveHour, now), meterOf("7 days", usage?.sevenDay, now)];
+}
+
+/**
+ * One row of "What holds work now" (board 5.16): the held Item's number and title, its batch's name, why as the board's
+ * short word (`word`, Ruling R43), and the engine's sentence for it (`reason`, Task 17 M1).
+ */
+export type HoldRow = { item: string; n: string; title: string; batch: string | null; word: HeldReason; reason: string; repo: string | null };
+
+/**
+ * The snapshot's `holds` as rows, in its order: each Item's number and title, its batch's name (`loose` for an Item in
+ * no batch), the board's word for the engine's reason and the engine's sentence. A line of an Item the HUD does not
+ * hold shows its id.
+ */
+export function holdRows(view: Pick<SettingsView, "holds" | "items" | "batchNames">): HoldRow[] {
+  return view.holds.map(({ item, reason, wait }: HoldLine) => {
+    const held = view.items.find((each) => each.id === item);
+    const batch = held === undefined ? null : held.batch ? (view.batchNames[held.batch] ?? held.batch) : "loose";
+    return { item, n: held === undefined ? item : `#${String(held.n)}`, title: held?.title ?? "", batch, word: heldWord(wait), reason, repo: held?.repo ?? null };
+  });
+}
+
+/** Agents at once over every machine: the rail's line ("3 agents at once"). */
+export function agentsOverMachines(hosts: readonly Pick<HostView, "settings">[]): number {
+  return hosts.reduce((sum, host) => sum + (host.settings.agentsAtOnce ?? DEFAULT_AGENTS), 0);
+}

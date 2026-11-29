@@ -1,0 +1,1 @@
+Work with your own plan: read the issue and the code, write a failing test first where the repository has tests, make the change, and run the repository's checks, from the default branch (origin/HEAD). When the issue has a parent, read the parent in the issue's facts first.

@@ -1,0 +1,9 @@
+{
+  "kind": "command",
+  "type": "plan",
+  "item": "acme-demo-101",
+  "on": true,
+  "at": "2026-10-28T09:36:00Z",
+  "doneAt": null,
+  "note": null
+}

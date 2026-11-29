@@ -1,0 +1,17 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": {
+      "size": "few",
+      "clarity": "named",
+      "novelty": "extend",
+      "risk": "none",
+      "tests": "present"
+    },
+    "tierReason": "a move of the sessions to another store",
+    "tldr": "Move the login sessions from the file store to the database. Done when a session survives a restart.",
+    "plan": "needed",
+    "planReason": "A store move needs an order of steps that keeps users signed in.",
+    "questions": []
+  }
+}

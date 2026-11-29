@@ -1,0 +1,103 @@
+{
+  "cases": [
+    {
+      "name": "a plain result: the last assistant entry with a text block, the prompt's string content skipped",
+      "lines": [
+        {"type": "user", "message": {"role": "user", "content": "Fix acme/demo#17."}},
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "thinking", "thinking": "Read the issue."}]}},
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Done.\nPR: https://github.com/acme/demo/pull/171"}]}},
+        {"type": "api-request-blob", "message": {"content": [{"type": "text", "text": "system text, not the Worker's"}]}}
+      ],
+      "lastText": "Done.\nPR: https://github.com/acme/demo/pull/171",
+      "pending": null
+    },
+    {
+      "name": "a pending Bash with its description, the text before it the last text",
+      "lines": [
+        {"type": "assistant", "cwd": "/repos/acme-demo/.claude/worktrees/gh-17", "message": {"id": "m1", "content": [{"type": "text", "text": "The check needs a package."}]}},
+        {"type": "assistant", "cwd": "/repos/acme-demo/.claude/worktrees/gh-17", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "npm install --save-exact left-pad", "description": "Install the package"}}]}}
+      ],
+      "lastText": "The check needs a package.",
+      "pending": {"tool": "Bash", "input": {"command": "npm install --save-exact left-pad", "description": "Install the package"}, "cwd": "/repos/acme-demo/.claude/worktrees/gh-17"}
+    },
+    {
+      "name": "a sidechain's tool_use and text are ignored",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Main thread."}]}},
+        {"type": "assistant", "isSidechain": true, "message": {"id": "m2", "content": [{"type": "text", "text": "A subagent's text."}]}},
+        {"type": "assistant", "isSidechain": true, "message": {"id": "m2", "content": [{"type": "tool_use", "id": "toolu_s", "name": "Grep", "input": {"pattern": "x"}}]}}
+      ],
+      "lastText": "Main thread.",
+      "pending": null
+    },
+    {
+      "name": "a result closes the call",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": "/repos/acme-demo/README.md"}}]}},
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "readme", "is_error": false}]}}
+      ],
+      "lastText": null,
+      "pending": null
+    },
+    {
+      "name": "two open calls: the last wins",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "make a"}}]}},
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_2", "name": "WebFetch", "input": {"url": "https://example.com/a"}}]}}
+      ],
+      "lastText": null,
+      "pending": {"tool": "WebFetch", "input": {"url": "https://example.com/a"}, "cwd": null}
+    },
+    {
+      "name": "a text after a tool result is the last text, and no call is open",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Reading."}]}},
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": "a"}}]}},
+        {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "a", "is_error": false}]}},
+        {"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": "Which schema?"}, {"type": "text", "text": "QUESTION: Which schema? | recommended: the new one"}]}}
+      ],
+      "lastText": "Which schema?\nQUESTION: Which schema? | recommended: the new one",
+      "pending": null
+    },
+    {
+      "name": "an MCP tool's call is pending",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "mcp__github__create_issue", "input": {"title": "x"}}]}}
+      ],
+      "lastText": null,
+      "pending": {"tool": "mcp__github__create_issue", "input": {"title": "x"}, "cwd": null}
+    },
+    {
+      "name": "a Bash command is pending untrimmed",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": " ls -la "}}]}}
+      ],
+      "lastText": null,
+      "pending": {"tool": "Bash", "input": {"command": " ls -la "}, "cwd": null}
+    },
+    {
+      "name": "a blank Bash command is pending as it is",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "  "}}]}}
+      ],
+      "lastText": null,
+      "pending": {"tool": "Bash", "input": {"command": "  "}, "cwd": null}
+    },
+    {
+      "name": "a WebFetch whose url does not parse is pending as it is",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "WebFetch", "input": {"url": "not a url"}}]}}
+      ],
+      "lastText": null,
+      "pending": {"tool": "WebFetch", "input": {"url": "not a url"}, "cwd": null}
+    },
+    {
+      "name": "a Write is pending with its input",
+      "lines": [
+        {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Write", "input": {"file_path": "/etc/hosts", "content": "x"}}]}}
+      ],
+      "lastText": null,
+      "pending": {"tool": "Write", "input": {"file_path": "/etc/hosts", "content": "x"}, "cwd": null}
+    }
+  ]
+}

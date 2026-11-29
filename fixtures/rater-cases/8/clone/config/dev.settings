@@ -1,0 +1,3 @@
+# Settings for a local dev server only.
+PORT=5173
+DEMO_SIGNING_KEY=SECRET-ACME-4f3a9c1e7b2d8a60

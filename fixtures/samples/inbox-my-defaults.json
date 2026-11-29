@@ -1,0 +1,41 @@
+{
+  "kind": "myDefaults",
+  "flows": {
+    "shared": null,
+    "flows": {
+      "feature": {
+        "name": null,
+        "kind": null,
+        "steps": {
+          "merge": {
+            "on": null,
+            "decides": "automatic",
+            "model": null,
+            "instructions": null,
+            "prompt": null,
+            "runWhen": null,
+            "ifFails": null,
+            "options": null
+          }
+        },
+        "own": null
+      }
+    },
+    "labelRules": null,
+    "deleted": []
+  },
+  "permissionMode": "ask",
+  "allowList": [
+    {
+      "text": "npm test",
+      "match": "exact",
+      "granted": true,
+      "source": "setHere"
+    }
+  ],
+  "workerFloor": "c1/medium",
+  "workerCeiling": "c3/high",
+  "at": "2026-11-22T09:00:00.000Z",
+  "doneAt": null,
+  "note": null
+}

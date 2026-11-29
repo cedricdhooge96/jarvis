@@ -1,0 +1,396 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "vitest/browser";
+import { afterEach, describe, expect, test } from "vitest";
+import type { InboxEntry } from "../protocol/generated/InboxEntry";
+import type { Item } from "../protocol/generated/Item";
+import type { Question } from "../protocol/generated/Question";
+import type { Request } from "../protocol/generated/Request";
+import { mountApp, OTHER_ITEM, pasteFiles, pasteNothing, SAMPLES, seedWith, unmountAll, type Mounted } from "./test-support";
+
+afterEach(unmountAll);
+
+const ID = "acme-demo-101-1";
+const WITH_QA = seedWith({ questions: { [ID]: { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake } as Question } });
+
+/**
+ * A QA plan is its own type (improvements item 1): its frame in the QA tone and nothing in it in a Question's. This
+ * file loads no stylesheet (the hive's folds would hide cells it clicks), so it reads the tone, and `Card.test.tsx` the colour.
+ */
+function inQaTone(frame: HTMLElement): boolean {
+  return frame.classList.contains("border-state-qa") && !frame.outerHTML.includes("state-question");
+}
+
+function card(): HTMLElement {
+  return screen.getByTestId(`question-${ID}`);
+}
+
+/** The open test: the list item marked as the current step. */
+function openTest(): HTMLElement {
+  const open = card().querySelector<HTMLElement>('[aria-current="step"]');
+  if (!open) {
+    throw new Error("no open test");
+  }
+  return open;
+}
+
+function mark(verdict: "Pass" | "Fail"): HTMLButtonElement {
+  return within(openTest()).getByRole("button", { name: verdict });
+}
+
+function sendResults(): HTMLButtonElement {
+  return within(card()).getByRole("button", { name: "Send results" });
+}
+
+function answers(app: Mounted) {
+  return app.transport.sent.flatMap((request) => (request.type === "inbox.add" && request.doc.kind === "answer" ? [request.doc] : []));
+}
+
+test("opens the first untested QA test, and sends the marks once a test fails", async () => {
+  const app = mountApp({ fixture: WITH_QA });
+  await screen.findByTestId(`question-${ID}`);
+  expect(card().firstElementChild?.firstElementChild?.textContent).toBe("QA · demo-101");
+  expect(inQaTone(card())).toBe(true);
+  // Task 16: an open QA card glows in its kind's colour, and its head's two parts wear it.
+  expect(card().classList.contains("animate-card-glow")).toBe(true);
+  expect(card().firstElementChild?.classList.contains("text-state-qa")).toBe(true);
+  expect(card().firstElementChild?.outerHTML).not.toMatch(/text-fg-muted|state-question/);
+  expect(openTest().classList.contains("border-state-qa")).toBe(true);
+  expect(openTest().textContent).toContain("QA1");
+  expect(sendResults().id).toBe(`qa-send-${ID}`);
+  expect(sendResults().disabled).toBe(true);
+  expect(card().textContent).toContain("0 of 5 tested");
+
+  await act(async () => fireEvent.click(mark("Pass")));
+  expect(openTest().textContent).toContain("QA2");
+  const first = within(card()).getByRole("button", { name: /^QA1/ });
+  expect([first.getAttribute("aria-expanded"), first.lastElementChild?.textContent]).toEqual(["false", "Pass"]);
+
+  await act(async () => fireEvent.click(mark("Fail")));
+  await userEvent.type(within(openTest()).getByRole("textbox", { name: "What went wrong in QA2" }), "All 240 runs.");
+  expect(card().textContent).toContain("2 of 5 tested1 pass1 fail");
+  await act(async () => fireEvent.click(sendResults()));
+
+  await waitFor(() => expect(answers(app)).toHaveLength(1));
+  expect(answers(app)[0]).toMatchObject({ question: ID, answer: "QA1 PASS\nQA2 FAIL: All 240 runs." });
+});
+
+test("keeps Send results off until every QA test is marked or one fails", async () => {
+  const app = mountApp({ fixture: WITH_QA });
+  await screen.findByTestId(`question-${ID}`);
+
+  await act(async () => fireEvent.click(mark("Pass")));
+  await act(async () => fireEvent.click(sendResults()));
+
+  expect(sendResults().disabled).toBe(true);
+  expect(card().textContent).toContain("Mark every test, or fail one, to send.");
+  expect(answers(app)).toEqual([]);
+});
+
+test("QA focus moves to the opened test's Pass, a failed test's note, the next test's Pass, then Send results", async () => {
+  const two = { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake } as Extract<Question, { kind: "qa" }>;
+  mountApp({ fixture: seedWith({ questions: { [ID]: { ...two, tests: two.tests.slice(0, 2) } } }) });
+  await screen.findByTestId(`question-${ID}`);
+
+  // Opening a shut test puts the focus on its Pass.
+  await userEvent.click(within(card()).getByRole("button", { name: /^QA2/ }));
+  expect(document.activeElement).toBe(mark("Pass"));
+  expect(openTest().textContent).toContain("QA2");
+
+  // A Fail puts it in the note (2244); a Pass on the next test, then Send results (2250).
+  await userEvent.click(mark("Fail"));
+  expect(document.activeElement).toBe(within(openTest()).getByRole("textbox", { name: "What went wrong in QA2" }));
+  await userEvent.click(within(card()).getByRole("button", { name: /^QA1/ }));
+  await userEvent.click(mark("Pass"));
+  expect(document.activeElement).toBe(sendResults());
+  expect(sendResults().disabled).toBe(false);
+});
+
+describe("Next on a failed test", () => {
+  function noteField(testId: string): HTMLTextAreaElement {
+    return within(openTest()).getByRole("textbox", { name: `What went wrong in ${testId}` });
+  }
+
+  function next(): HTMLButtonElement {
+    return within(openTest()).getByRole("button", { name: "Next" });
+  }
+
+  function shutRow(testId: string): HTMLButtonElement {
+    return within(card()).getByRole("button", { name: new RegExp(`^${testId}`) });
+  }
+
+  test("folds the test with its fail mark and note, and opens the next test at its Pass, as a Pass does", async () => {
+    mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+    await userEvent.click(mark("Pass"));
+    await userEvent.click(mark("Fail"));
+    await userEvent.type(noteField("QA2"), "All 240 runs.");
+    // Tests are left unmarked: Next, never Done.
+    expect(within(openTest()).queryByRole("button", { name: "Done" })).toBeNull();
+
+    await userEvent.click(next());
+
+    expect(openTest().textContent).toContain("QA3");
+    expect(document.activeElement).toBe(mark("Pass"));
+    expect(shutRow("QA2").getAttribute("aria-expanded")).toBe("false");
+    expect(shutRow("QA2").textContent).toMatch(/All 240 runs\.Fail$/);
+    expect(card().textContent).toContain("2 of 5 tested1 pass1 fail");
+  });
+
+  test("shows no Next on an open test that is not failed", async () => {
+    mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(within(openTest()).queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  test("is Done on the last test left unmarked, and moves the focus to Send results", async () => {
+    const two = { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake } as Extract<Question, { kind: "qa" }>;
+    mountApp({ fixture: seedWith({ questions: { [ID]: { ...two, tests: two.tests.slice(0, 2) } } }) });
+    await screen.findByTestId(`question-${ID}`);
+    await userEvent.click(mark("Pass"));
+    await userEvent.click(mark("Fail"));
+    await userEvent.type(noteField("QA2"), "Wrong rows.");
+    expect(within(openTest()).queryByRole("button", { name: "Next" })).toBeNull();
+
+    await userEvent.click(within(openTest()).getByRole("button", { name: "Done" }));
+
+    expect(card().querySelector('[aria-current="step"]')).toBeNull();
+    expect(document.activeElement).toBe(sendResults());
+    expect(sendResults().disabled).toBe(false);
+  });
+
+  test("Ctrl+Enter in the note is Next, and Enter keeps a line break that the answer sends", async () => {
+    const app = mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+    await userEvent.click(mark("Fail"));
+    await userEvent.type(noteField("QA1"), "The filter is lost.{Enter}After a reload.");
+
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+    expect(openTest().textContent).toContain("QA2");
+    await userEvent.click(sendResults());
+    await waitFor(() => expect(answers(app)).toHaveLength(1));
+    expect(answers(app)[0]).toMatchObject({ answer: "QA1 FAIL: The filter is lost.\nAfter a reload." });
+  });
+
+  test("folds a FAIL with no note, which the answer writes as such", async () => {
+    const app = mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+    await userEvent.click(mark("Fail"));
+
+    await userEvent.click(next());
+
+    expect(openTest().textContent).toContain("QA2");
+    expect(shutRow("QA1").lastElementChild?.textContent).toBe("Fail");
+    await userEvent.click(sendResults());
+    await waitFor(() => expect(answers(app)).toHaveLength(1));
+    expect(answers(app)[0]).toMatchObject({ answer: "QA1 FAIL: no note" });
+  });
+
+  test("a folded failed test opens again at its note, whose edit its row shows once folded again", async () => {
+    mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+    await userEvent.click(mark("Fail"));
+    await userEvent.type(noteField("QA1"), "Wrong rows.");
+    await userEvent.click(next());
+
+    await userEvent.click(shutRow("QA1"));
+
+    expect(openTest().textContent).toContain("QA1");
+    expect(document.activeElement).toBe(noteField("QA1"));
+    expect(noteField("QA1").value).toBe("Wrong rows.");
+    // The caret after the note's text, so what the user types adds to it.
+    expect([noteField("QA1").selectionStart, noteField("QA1").selectionEnd]).toEqual(["Wrong rows.".length, "Wrong rows.".length]);
+    await userEvent.keyboard(" Twice.");
+    await userEvent.click(next());
+    expect(openTest().textContent).toContain("QA2");
+    expect(shutRow("QA1").textContent).toContain("Wrong rows. Twice.Fail");
+  });
+});
+
+test("keeps the QA marks, a fail note and the open test while another item is selected", async () => {
+  mountApp({ fixture: seedWith({ items: { "acme-demo-102": OTHER_ITEM }, questions: { [ID]: { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake } as Question } }) });
+  await screen.findByTestId(`question-${ID}`);
+  await userEvent.click(mark("Pass"));
+  await userEvent.click(mark("Fail"));
+  await userEvent.type(within(openTest()).getByRole("textbox", { name: "What went wrong in QA2" }), "All 240 runs.");
+  // The user opens a later test: QA2's mark and note stay on its line.
+  await userEvent.click(within(card()).getByRole("button", { name: /^QA4/ }));
+
+  await userEvent.click(screen.getByTestId("hex-acme-demo-102"));
+  expect(screen.queryByTestId(`question-${ID}`)).toBeNull();
+  await userEvent.click(screen.getByTestId("hex-acme-demo-101"));
+
+  expect(openTest().textContent).toContain("QA4");
+  expect(within(card()).getByRole("button", { name: /^QA1/ }).lastElementChild?.textContent).toBe("Pass");
+  expect(within(card()).getByRole("button", { name: /^QA2/ }).textContent).toContain("All 240 runs.Fail");
+  expect(card().textContent).toContain("2 of 5 tested1 pass1 fail");
+});
+
+describe("an answered QA card", () => {
+  const ANSWER = "QA1 PASS\nQA2 FAIL: All 240 runs.\nThe filter is lost.";
+  const ANSWERED = seedWith({
+    questions: { [ID]: SAMPLES.qa },
+    inbox: [
+      {
+        ...SAMPLES.answer,
+        id: "1793352900000-answer-qa",
+        question: ID,
+        questionAskedAt: SAMPLES.qa.askedAt,
+        answer: ANSWER,
+        attachments: [{ id: "a".repeat(32), name: "shot.png", contentType: "image/png", sizeBytes: 2048 }],
+      } as InboxEntry,
+    ],
+  });
+
+  /** Opens the answered Question's row to its read-only card. */
+  async function openRow(): Promise<HTMLElement> {
+    fireEvent.click(await screen.findByRole("button", { name: /^Answered/ }));
+    return screen.findByTestId(`question-${ID}`);
+  }
+
+  test("shows every test with its steps, expected result and the user's verdict, read-only", async () => {
+    const app = mountApp({ fixture: ANSWERED });
+    await app.transport.putAsset({ id: "a".repeat(32), name: "shot.png", contentType: "" }, new Uint8Array([1, 2, 3]), "seed-shot");
+    const answered = await openRow();
+
+    expect(answered.firstElementChild?.firstElementChild?.textContent).toBe("QA · demo-101");
+    expect(inQaTone(answered)).toBe(true);
+    // An answered plan takes no answer: it does not glow.
+    expect(answered.className).not.toContain("animate-card-glow");
+    expect(answered.textContent).toContain(SAMPLES.qa.question);
+    expect(answered.textContent).toContain("4f2c1ab");
+    expect(answered.textContent).not.toContain(SAMPLES.item.tldr);
+    const tests = within(answered).getByRole("list", { name: "Tests" });
+    const rows = within(tests).getAllByRole("listitem").filter((row) => row.parentElement === tests);
+    expect(rows).toHaveLength(5);
+    for (const [index, test] of SAMPLES.qa.tests.entries()) {
+      const row = rows[index] as HTMLElement;
+      expect(row.textContent).toContain(test.title);
+      expect(row.textContent).toContain(`Expected${test.expected}`);
+      expect(within(row).getAllByRole("listitem").map((step) => step.textContent)).toEqual(test.steps);
+    }
+    expect(rows[0]?.textContent).toContain("Pass");
+    expect(rows[1]?.textContent).toContain("Fail");
+    expect(rows[1]?.textContent).toContain("All 240 runs.\nThe filter is lost.");
+    expect(rows[2]?.textContent).not.toMatch(/Pass|Fail/);
+    expect(answered.textContent).toContain("2 of 5 tested1 pass1 fail");
+    expect(within(within(answered).getByRole("list", { name: "Attachments" })).getByRole("img", { name: "shot.png" })).toBeTruthy();
+
+    // Nothing answers it again; an attached picture's thumbnail only opens the image viewer (3c Task 5).
+    expect(answered.querySelector("textarea, input")).toBeNull();
+    expect(within(answered).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["View shot.png"]);
+    expect(answered.querySelector('[aria-current="step"]')).toBeNull();
+    expect(answered.textContent).not.toContain("Send results");
+    expect(answered.textContent).not.toContain("Mark every test");
+  });
+});
+
+describe("the Open link", () => {
+  const ON_HOST = (worker: Item["worker"]) =>
+    seedWith({
+      items: { "acme-demo-101": { ...SAMPLES.item, worker } },
+      questions: { [ID]: { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake } as Question },
+    });
+  const openLink = () => within(card()).getByRole("link");
+  const withAddress = (qaAddress: string | null): Request => ({
+    type: "hosts.set",
+    req: "h1",
+    hosts: [{ name: "This machine", kind: { type: "local" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress, agentsAtOnce: 2, agents: true } }],
+  });
+
+  test("takes the QA address of the host the Worker runs on, and follows a change of it", async () => {
+    const app = mountApp({ fixture: ON_HOST({ state: "blocked", port: 3101, host: "This machine" }) });
+    await screen.findByTestId(`question-${ID}`);
+    expect(openLink().getAttribute("href")).toBe("http://localhost:3101/runs");
+
+    await act(async () => void (await app.transport.send(withAddress("acme-box.ts.net"))));
+    await waitFor(() => expect(openLink().getAttribute("href")).toBe("http://acme-box.ts.net:3101/runs"));
+    expect(openLink().textContent).toBe("acme-box.ts.net:3101/runs");
+
+    await act(async () => void (await app.transport.send(withAddress(null))));
+    await waitFor(() => expect(openLink().getAttribute("href")).toBe("http://localhost:3101/runs"));
+  });
+
+  test("on a remote client a host with no QA address gets the note, not a dead local link; its address brings the link", async () => {
+    const app = mountApp({ fixture: ON_HOST({ state: "blocked", port: 3101, host: "This machine" }), role: "remote" });
+    await screen.findByTestId(`question-${ID}`);
+    expect(within(card()).queryByRole("link")).toBeNull();
+    expect(card().textContent).toContain("localhost:3101/runs");
+    expect(within(card()).getByText("This link opens only on the desktop, or set a QA address.")).toBeTruthy();
+
+    // The engine refuses a remote `hosts.set`; the desktop sets the address, and the snapshot carries it here.
+    await act(async () => void (await app.transport.send(withAddress("acme-box.ts.net"))));
+    await waitFor(() => expect(openLink().getAttribute("href")).toBe("http://acme-box.ts.net:3101/runs"));
+    expect(card().textContent).not.toContain("opens only on the desktop");
+  });
+
+  test("on the desktop the same link opens as written", async () => {
+    mountApp({ fixture: ON_HOST({ state: "blocked", port: 3101, host: "This machine" }) });
+    await screen.findByTestId(`question-${ID}`);
+    expect(openLink().getAttribute("href")).toBe("http://localhost:3101/runs");
+    expect(card().textContent).not.toContain("opens only on the desktop");
+  });
+
+  test("a Worker with no host shows the URL as written", async () => {
+    const app = mountApp({ fixture: ON_HOST({ state: "blocked", port: 3101 }) });
+    await screen.findByTestId(`question-${ID}`);
+    await act(async () => void (await app.transport.send(withAddress("acme-box.ts.net"))));
+    expect(openLink().getAttribute("href")).toBe("http://localhost:3101/runs");
+  });
+
+  test("a scheme in capitals is still a link, shown without it", async () => {
+    const qa = { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake, env: { ...SAMPLES.qa.env, url: "HTTPS://acme.example/runs" } } as Question;
+    mountApp({ fixture: seedWith({ questions: { [ID]: qa } }) });
+    await screen.findByTestId(`question-${ID}`);
+    expect(openLink().getAttribute("href")).toBe("HTTPS://acme.example/runs");
+    expect(openLink().textContent).toBe("acme.example/runs");
+  });
+
+  test("an answered plan shows the same link", async () => {
+    const answer = { ...SAMPLES.answer, id: "1793352900000-answer-qa", question: ID, questionAskedAt: SAMPLES.qa.askedAt, answer: "QA1 PASS" } as InboxEntry;
+    const app = mountApp({
+      fixture: seedWith({
+        items: { "acme-demo-101": { ...SAMPLES.item, worker: { state: "working", port: 3101, host: "This machine" } } },
+        questions: { [ID]: SAMPLES.qa },
+        inbox: [answer],
+      }),
+    });
+    await act(async () => void (await app.transport.send(withAddress("acme-box.ts.net"))));
+    fireEvent.click(await screen.findByRole("button", { name: /^Answered/ }));
+    await screen.findByTestId(`question-${ID}`);
+    await waitFor(() => expect(openLink().getAttribute("href")).toBe("http://acme-box.ts.net:3101/runs"));
+  });
+});
+
+describe("a failed test's note takes a paste, as the card's other fields do", () => {
+  async function failFirstTest() {
+    await screen.findByTestId(`question-${ID}`);
+    await act(async () => fireEvent.click(mark("Fail")));
+    const note = card().querySelector<HTMLTextAreaElement>("[data-qa-note]");
+    if (!note) {
+      throw new Error("no fail note");
+    }
+    return note;
+  }
+
+  test("a pasted file lands in the card's files", async () => {
+    mountApp({ fixture: WITH_QA });
+    const note = await failFirstTest();
+
+    expect(pasteFiles(note, [new File(["png-bytes"], "shot.png", { type: "image/png" })])).toBe(false);
+
+    expect(within(card()).getByRole("button", { name: "Remove shot.png" })).toBeTruthy();
+  });
+
+  test("a paste that carries nothing asks the shell for the clipboard's picture", async () => {
+    const app = mountApp({ fixture: WITH_QA });
+    app.shellFake.clipboard.image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "image.png", { type: "image/png" });
+    const note = await failFirstTest();
+
+    pasteNothing(note);
+
+    await waitFor(() => expect(within(card()).getByRole("button", { name: "Remove image.png" })).toBeTruthy());
+    expect(app.shellFake.calls.clipboardImage).toBe(1);
+  });
+});

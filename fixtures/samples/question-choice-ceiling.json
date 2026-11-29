@@ -1,0 +1,13 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-101",
+  "question": "#101 stopped on opus/high: the migration conflicts with #4. Try once on fable/high?",
+  "recommended": "Leave it blocked",
+  "evidence": "A fable call can bill usage credits without asking, on plans where fable usage does.",
+  "options": [
+    "Leave it blocked",
+    "Try once on fable/high"
+  ],
+  "draft": null,
+  "askedAt": "2026-11-12T10:30:00Z"
+}

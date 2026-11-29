@@ -1,0 +1,120 @@
+import { useId, useState } from "react";
+import { useWide } from "../hooks/useWide";
+import { reportText, type ReportView } from "../model/batchReport";
+import type { ItemId } from "../protocol/generated/ItemId";
+import { errorText } from "./send";
+import { Button } from "./ui/Button";
+import { ChipToggle } from "./ui/ChipToggle";
+import { FactList } from "./ui/FactList";
+import { MonoChip } from "./ui/MonoChip";
+import { Report } from "./ui/Report";
+import { Cluster } from "./ui/Stack";
+import { TextLink } from "./ui/TextLink";
+
+export type BatchReportProps = {
+  view: ReportView;
+  /** The id of the report's region, which its batch chip opens and folds. */
+  id: string;
+  /** The HUD can write: Close the batch and Retry act. */
+  writable: boolean;
+  /** A close of this batch is on its way, or not taken yet. */
+  closing: boolean;
+  /** Whether a Retry of `item` is on its way, or not taken yet. */
+  retrying(item: ItemId): boolean;
+  onRetry(item: ItemId): void;
+  onClose(): void;
+  /** Puts the text on the clipboard (`navigator.clipboard.writeText` in the HUD). */
+  copy(text: string): Promise<void>;
+};
+
+/**
+ * A batch's report (board 6.3, D9 P3-F A): a card in the right column under the Batches list, edged green. Its head
+ * (`BATCH epic #40 · DONE`, or `ALL DONE FOR NOW`) and how long it ran, the three counts, the user's decisions, the
+ * agents and the usage peaks, one row per Item with its PR, what it came to and, blocked, why with a Retry (board 6.3's
+ * FAILS), or, with no Item, "Nothing to do" (final review M5), what was left behind, then Copy as text and Close the
+ * batch.
+ */
+export function BatchReport({ view, id, writable, closing, retrying, onRetry, onClose, copy }: BatchReportProps) {
+  const [copied, setCopied] = useState<"copied" | { failed: string } | null>(null);
+  // P3-F A, "the queue stays in view": the Item rows fold behind their toggle on a desktop, and show on a phone, whose
+  // page scrolls; the head, the counts, the facts and the buttons always show.
+  const wide = useWide();
+  const [rowsOpen, setRowsOpen] = useState<boolean | null>(null);
+  const rowsShown = rowsOpen ?? !wide;
+  const rowsId = useId();
+
+  function copyText() {
+    copy(reportText(view)).then(
+      () => setCopied("copied"),
+      (error: unknown) => setCopied({ failed: errorText(error) }),
+    );
+  }
+
+  return (
+    <Report id={id} data-part="batch-report" data-batch={view.batch}>
+      <Report.Head title={view.title} time={view.took} />
+      <Report.Tallies>
+        {view.tallies.map((tally) => (
+          <Report.Tally key={tally.word} {...tally} />
+        ))}
+      </Report.Tallies>
+      <FactList look="rows" data-part="report-facts">
+        <FactList.Item term="You">{view.you}</FactList.Item>
+        <FactList.Item term="Agents">{view.agents}</FactList.Item>
+        {view.usage === null ? null : <FactList.Item term="Usage">{view.usage}</FactList.Item>}
+      </FactList>
+      {/* Final review M5: a source with no Item of its own ends at once; its report says so, with no rows to fold. */}
+      {view.nothing !== null ? (
+        <Report.Note tone="idle" data-part="nothing-to-do">
+          {view.nothing}
+        </Report.Note>
+      ) : (
+        <>
+          <Cluster>
+            <ChipToggle tone="live" label={`Items (${view.rows.length})`} expanded={rowsShown} controls={rowsId} data-action="report-rows" onToggle={() => setRowsOpen(!rowsShown)} />
+          </Cluster>
+          <Report.Rows label="Each Item" id={rowsId} hidden={!rowsShown}>
+            {view.rows.map((row) => (
+              <Report.Row
+                key={row.item}
+                data-item={row.item}
+                name={row.name}
+                title={row.title}
+                link={row.pr === null ? "—" : <TextLink href={row.pr.url}>{row.pr.label}</TextLink>}
+                outcome={<MonoChip.Outcome outcome={row.outcome} />}
+              >
+                {row.outcome === "blocked" ? (
+                  <Report.Reason
+                    action={
+                      <Button data-action="command" data-type="retry" data-item={row.item} disabled={!writable || retrying(row.item)} onClick={() => onRetry(row.item)}>
+                        {retrying(row.item) ? "Retry queued" : "Retry"}
+                      </Button>
+                    }
+                  >
+                    {row.reason ?? "Blocked."}
+                  </Report.Reason>
+                ) : null}
+              </Report.Row>
+            ))}
+          </Report.Rows>
+        </>
+      )}
+      <Report.Note tone={view.leftBehind.tone} data-part="left-behind">
+        {view.leftBehind.text}
+      </Report.Note>
+      {copied === null ? null : (
+        <Report.Note tone={copied === "copied" ? "success" : "danger"} role="status" data-part="copied">
+          {copied === "copied" ? "Copied." : `Not copied: ${copied.failed}`}
+        </Report.Note>
+      )}
+      <Report.Actions>
+        <Button data-action="copy-report" onClick={copyText}>
+          Copy as text
+        </Button>
+        <Button variant="primary" data-action="close-batch" data-batch={view.batch} disabled={!writable || closing} onClick={onClose}>
+          {closing ? "Closing…" : "Close the batch"}
+        </Button>
+      </Report.Actions>
+    </Report>
+  );
+}

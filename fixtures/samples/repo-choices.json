@@ -1,0 +1,12 @@
+[
+  {
+    "repo": "acme/new",
+    "push": true,
+    "private": true
+  },
+  {
+    "repo": "acme/docs",
+    "push": false,
+    "private": false
+  }
+]

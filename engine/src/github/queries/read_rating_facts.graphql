@@ -1,0 +1,40 @@
+# One issue's facts for its rating: its text, its newest 100 comments (GitHub lists them oldest
+# first), its parent with its body, its blockers and linked PRs (as `ReadIssues` selects them,
+# and each PR's number, title, body and first 100 changed files for the rater, 2A gap b:
+# up to 10 x 100 = 1000 more nodes, a larger cost per read, bounded by the Items a batch rates,
+# since each rating reads once; the cost is in each answer's rateLimit.cost),
+# and, with a board only, each project item's field values, of which the read keeps the board's
+# project and the Setup's board fields. Without a board the projects are not asked: a token
+# without `read:project` still reads the rest. Beside the issue, the repository's default
+# branch, and each linked PR's head repository: a resumed Item continues a linked PR's branch
+# only when that branch is in this repository and is not its default branch (Ruling R44).
+query ReadRatingFacts($owner: String!, $name: String!, $number: Int!, $withProject: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    issue(number: $number) {
+      title body state
+      issueType { name }
+      comments(last: 100) { nodes { author { __typename login } body } }
+      parent { number title body url }
+      blockedBy(first: 20) { nodes { number state url repository { nameWithOwner } assignees(first: 5) { nodes { login } } } }
+      closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
+        nodes { url state isDraft headRefName headRepository { nameWithOwner } number title body files(first: 100) { nodes { path additions deletions } } }
+      }
+      projectItems(first: 20) @include(if: $withProject) {
+        nodes {
+          project { id }
+          fieldValues(first: 50) {
+            nodes {
+              __typename
+              ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldIterationValue { title field { ... on ProjectV2FieldCommon { name } } }
+            }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

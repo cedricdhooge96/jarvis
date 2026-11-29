@@ -1,0 +1,232 @@
+{
+  "about": "The probe's lines and what changed between two probes (`engine/src/domain/probe.rs`). A project probe is `items` (the listing's content and Status) and `issues` (the blockers of each On Hold item, by `repo#n`); another scope's probe is `issueLines` (each issue's state). `report` is the old Node port's report; the engine's diff names the same Items: an `item` line that is new is added, one that went is gone, one that changed is changed, and any `blocker` line that changed names its Item as changed.",
+  "cases": [
+    {
+      "name": "a status change",
+      "before": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" },
+          { "content": { "repository": "acme/demo", "number": 16 }, "status": "Todo" }
+        ],
+        "issues": {}
+      },
+      "after": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 15 }, "status": "In Progress" },
+          { "content": { "repository": "acme/demo", "number": 16 }, "status": "Todo" }
+        ],
+        "issues": {}
+      },
+      "report": "changed\n~ item acme/demo#15 Todo -> In Progress"
+    },
+    {
+      "name": "a new item",
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" }],
+        "issues": {}
+      },
+      "after": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" },
+          { "content": { "repository": "acme/api", "number": 6 }, "status": "Todo" }
+        ],
+        "issues": {}
+      },
+      "report": "changed\n+ item acme/api#6 Todo"
+    },
+    {
+      "name": "a gone item",
+      "before": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" },
+          { "content": { "repository": "acme/demo", "number": 18 }, "status": "Todo" }
+        ],
+        "issues": {}
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" }],
+        "issues": {}
+      },
+      "report": "changed\n- item acme/demo#18 Todo"
+    },
+    {
+      "name": "a blocker that closed",
+      "before": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 12 }, "status": "On Hold" },
+          { "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" }
+        ],
+        "issues": {
+          "acme/demo#12": {
+            "blockedBy": { "nodes": [{ "repository": { "nameWithOwner": "acme/api" }, "number": 9, "state": "OPEN" }] }
+          }
+        }
+      },
+      "after": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 12 }, "status": "On Hold" },
+          { "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" }
+        ],
+        "issues": {
+          "acme/demo#12": {
+            "blockedBy": { "nodes": [{ "repository": { "nameWithOwner": "acme/api" }, "number": 9, "state": "CLOSED" }] }
+          }
+        }
+      },
+      "report": "changed\n~ blocker acme/demo#12 acme/api#9 OPEN -> acme/api#9 CLOSED"
+    },
+    {
+      "name": "an item put On Hold gains its blocker's line",
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 15 }, "status": "Todo" }],
+        "issues": {}
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 15 }, "status": "On Hold" }],
+        "issues": {
+          "acme/demo#15": {
+            "blockedBy": { "nodes": [{ "repository": { "nameWithOwner": "acme/demo" }, "number": 31, "state": "OPEN" }] }
+          }
+        }
+      },
+      "report": "changed\n+ blocker acme/demo#15 acme/demo#31 OPEN\n~ item acme/demo#15 Todo -> On Hold"
+    },
+    {
+      "name": "a scope without a board: an issue that closed, a new one and a gone one",
+      "before": {
+        "issueLines": [
+          { "repo": "acme/api", "n": 5, "state": "OPEN" },
+          { "repo": "acme/api", "n": 7, "state": "OPEN" }
+        ]
+      },
+      "after": {
+        "issueLines": [
+          { "repo": "acme/api", "n": 5, "state": "CLOSED" },
+          { "repo": "acme/api", "n": 8, "state": "OPEN" }
+        ]
+      },
+      "report": "changed\n+ item acme/api#8 OPEN\n~ item acme/api#5 OPEN -> CLOSED\n- item acme/api#7 OPEN"
+    },
+    {
+      "name": "a pushed head is a pull, not a change of its Item",
+      "rustOnly": true,
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": "SUCCESS", "mergeable": "MERGEABLE" }]
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:05:00Z", "headRefOid": "bbbb", "rollup": "PENDING", "mergeable": "MERGEABLE" }]
+      },
+      "pulls": [{ "item": "acme/demo#21", "number": 31 }],
+      "changed": []
+    },
+    {
+      "name": "a red rollup alone is a pull (a check run does not move updatedAt)",
+      "rustOnly": true,
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": "PENDING", "mergeable": "MERGEABLE" }]
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": "FAILURE", "mergeable": "MERGEABLE" }]
+      },
+      "pulls": [{ "item": "acme/demo#21", "number": 31 }],
+      "changed": []
+    },
+    {
+      "name": "a conflict alone is a pull (a base-branch change does not move updatedAt)",
+      "rustOnly": true,
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": "SUCCESS", "mergeable": "MERGEABLE" }]
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": "SUCCESS", "mergeable": "CONFLICTING" }]
+      },
+      "pulls": [{ "item": "acme/demo#21", "number": 31 }],
+      "changed": []
+    },
+    {
+      "name": "mergeable UNKNOWN alone (just after a push) is no pull: only a conflict counts",
+      "rustOnly": true,
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": "SUCCESS", "mergeable": "MERGEABLE" }]
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": "SUCCESS", "mergeable": "UNKNOWN" }]
+      },
+      "pulls": [],
+      "changed": []
+    },
+    {
+      "name": "a reply moves updatedAt alone: a pull",
+      "rustOnly": true,
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": null, "mergeable": "MERGEABLE" }]
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:08Z", "headRefOid": "aaaa", "rollup": null, "mergeable": "MERGEABLE" }]
+      },
+      "pulls": [{ "item": "acme/demo#21", "number": 31 }],
+      "changed": []
+    },
+    {
+      "name": "a new followed PR is a pull; a draft made ready beside a status change is both",
+      "rustOnly": true,
+      "before": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" },
+          { "content": { "repository": "acme/demo", "number": 26 }, "status": "In Progress" }
+        ],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#26", "number": 36, "state": "OPEN", "isDraft": true, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "cccc", "rollup": null, "mergeable": "MERGEABLE" }]
+      },
+      "after": {
+        "items": [
+          { "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" },
+          { "content": { "repository": "acme/demo", "number": 26 }, "status": "In Review" }
+        ],
+        "issues": {},
+        "pulls": [
+          { "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": null, "mergeable": "MERGEABLE" },
+          { "item": "acme/demo#26", "number": 36, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:01:00Z", "headRefOid": "cccc", "rollup": null, "mergeable": "MERGEABLE" }
+        ]
+      },
+      "pulls": [{ "item": "acme/demo#21", "number": 31 }, { "item": "acme/demo#26", "number": 36 }],
+      "changed": ["acme/demo#26"]
+    },
+    {
+      "name": "a pull line no longer probed is no pull",
+      "rustOnly": true,
+      "before": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": [{ "item": "acme/demo#21", "number": 31, "state": "OPEN", "isDraft": false, "updatedAt": "2026-11-06T09:00:00Z", "headRefOid": "aaaa", "rollup": null, "mergeable": "MERGEABLE" }]
+      },
+      "after": {
+        "items": [{ "content": { "repository": "acme/demo", "number": 21 }, "status": "In Review" }],
+        "issues": {},
+        "pulls": []
+      },
+      "pulls": [],
+      "changed": []
+    }
+  ]
+}

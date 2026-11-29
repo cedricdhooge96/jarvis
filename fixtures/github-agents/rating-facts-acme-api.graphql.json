@@ -1,0 +1,74 @@
+{
+  "graphql": "ReadRatingFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "number": 8
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 8,
+              "url": "https://github.com/acme/api/issues/8",
+              "title": "Checkout fails for a saved card",
+              "body": "Paying with a saved card answers 500 since the last release. A new card works.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "__typename": "User",
+                      "login": "reviewer-a"
+                    },
+                    "body": "Seen on the staging site too."
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

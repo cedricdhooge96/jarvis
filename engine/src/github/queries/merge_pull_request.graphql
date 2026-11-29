@@ -1,0 +1,7 @@
+# Merges a PR bound to the head the rules allowed (claim A: another head is refused, "Head
+# branch was modified."). A mutation has no `rateLimit` (it is a field of `Query`).
+mutation MergePullRequest($pullRequestId: ID!, $expectedHeadOid: GitObjectID!, $mergeMethod: PullRequestMergeMethod!) {
+  mergePullRequest(input: { pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid, mergeMethod: $mergeMethod }) {
+    pullRequest { id state mergedAt }
+  }
+}

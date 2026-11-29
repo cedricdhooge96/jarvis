@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "## Outcome\nThe old session table is gone.\n\n## Approach\nDrop the table and remove its model.\n\n## Changes\n- migrations/: drop the table\n- src/session/legacy.ts: removed\n\n## Not doing\n- No data copy\n\n## Done when\n- The table and its code are gone\n\n## You decide\n\n## Size\nsmall, 2 files, risk high\n\n## Detail\n### Steps\n- S1: write the test first\n- S2: make it pass\nPLAN: done"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+# Whether a new issue can open in a repository: its node id (`createIssue`'s `repositoryId`),
+# whether it has issues, and the token's permission there (`null` when it has none).
+query RepoCheck($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { id hasIssuesEnabled viewerPermission }
+  rateLimit { cost remaining resetAt }
+}

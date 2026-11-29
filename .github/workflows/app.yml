@@ -1,0 +1,598 @@
+name: app
+
+# Design §5, CI. Each job's runner is a repository variable (`RUNS_ON_LINUX`, `RUNS_ON_MAC`,
+# `RUNS_ON_WINDOWS`, each a JSON label list), and GitHub's own runner when it is unset (plan P5,
+# D20): one workflow set for both repositories. The private repository sets its own runners'
+# labels (their notes are not in this repository): a Docker image, a Windows PC and an Apple
+# silicon Mac. The public repository sets none. `ubuntu` and `e2e-app` run on every push; `helpers-release`
+# and `helpers` (helpers.yml) on a push to main only; `macos`, `bundle-macos`, `bundle-windows` and
+# `release` are on demand; `windows` runs on every push during phase 4 (see there). The app's
+# releases (`v<version>` tags, the updater's `latest.json`) are release.yml's, not this file's.
+# No `cache: npm` on setup-node (removed 2026-11-04, the user): every runner is persistent, so
+# its own ~/.npm is already a warm cache. On the Mac the runner runs as the user, and the post
+# step tarred the user's whole ~/.npm (13 GB, 19 min per run), above the repository's 10 GB
+# Actions cache allowance, so each save evicted the Rust caches. Do not add it back.
+on:
+  push:
+    # Every feature branch (`feat/<name>`, one per phase or plan from the latest main) and main.
+    branches: [main, "feat/*"]
+  workflow_dispatch:
+    inputs:
+      # Ruling 47: an acceptance bundle is a debug build (devtools, `--dev` engine frames).
+      # Release bundles stay the default.
+      debug:
+        description: Bundle debug builds (`tauri build --debug`) for acceptance
+        type: boolean
+        default: false
+      # Plan 2A claim 1's Mac half: a real Haiku `claude --bg` session on the Mac runner (the
+      # user's own login there) must outlive its exec call and the helper (workers_real.rs).
+      # It adds one trust key to the runner user's ~/.claude.json and purges it after.
+      claims:
+        description: Run Plan 2A's claim 1 on the Mac with the runner's real claude (haiku)
+        type: boolean
+        default: false
+
+# A newer push to the same ref makes the older push run pointless. A dispatched bundle run is
+# never cancelled, and it has its own group so a push cannot cancel it either: the event name
+# is part of the group, and only push runs cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ubuntu:
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    # 60, not 40 (P5): the steps before the musl build took 38 minutes (Rust gates 17, UI e2e 12),
+    # and the musl release build of the engine a few more, so 40 cut it off. 60 leaves about 15
+    # minutes for growth. Rejected: the musl build in a job of its own, which needs a second runner
+    # and its own cold release target/ for one build.
+    timeout-minutes: 60
+    # Ruling C2: with debug info, target/ filled the runner's disk and the rust-cache post step
+    # failed ("No space left on device"). Builds without it; the step after the last build shows
+    # what target/ takes. Rejected: deleting the runner's preinstalled toolchains to make room.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The list from .claude/skills/tauri-v2/SKILL.md, plus pkg-config and musl-tools for the
+      # musl engine. The private repository's runner image has them, so this is a no-op
+      # there; it stays so the job names what it needs.
+      - name: Install apt prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential pkg-config musl-tools \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      # rust-toolchain.toml names the version, components and the four helper targets. Install it
+      # explicitly: rustup's implicit install on first use is deprecated.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # target/ links to one folder per runner beside the checkout, in _work (the Docker runners'
+      # volume), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
+      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
+      # restore took about 50 s every run and its save about 3 min on each dependency change. A
+      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      # tauri-build fails unless shell/binaries/jarvis-engine-<triple> exists.
+      - name: Build the UI and stage the engine
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+          node shell/scripts/stage-engine.mjs
+
+      - name: Rust gates
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+          cargo test --workspace --all-features --no-fail-fast
+
+      - name: Repository tests
+        run: npm test
+
+      - name: UI checks
+        run: |
+          npx --prefix ui playwright install --with-deps chromium
+          npm --prefix ui run check
+
+      # The HUD over every fixture in a browser (Vite dev, `?fixture=`), on the Chromium above.
+      - name: UI e2e
+        run: npm --prefix ui run e2e
+
+      # The remote HUD end to end (Ruling RB-14): a real engine's gateway on the fakes, serving the
+      # production UI (its global setup builds ui/dist), with the Chromium above as the paired
+      # browsers. The engine and the fakes are this job's own debug builds; `cargo test` above
+      # built them, and this build only makes sure.
+      - name: Gateway e2e
+        run: |
+          cargo build -p jarvis-engine -p testkit --bins --locked
+          npm --prefix ui run e2e:gateway
+
+      # The dev hook and the fixtures are behind `import.meta.env.DEV`: the release build of the
+      # first step must carry none of them.
+      - name: The release UI carries no dev seam
+        run: npm --prefix ui run check:dist
+
+      # ts-rs exports the wire types during `cargo test`. Intent-to-add makes a new, untracked
+      # file show up in the diff too.
+      - name: Generated TypeScript is committed
+        run: |
+          git add --intent-to-add ui/src/protocol/generated
+          git diff --exit-code ui/src/protocol/generated
+
+      - name: Build the musl engine
+        run: cargo build -p jarvis-engine --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Disk use of target
+        run: |
+          du -sh target/
+          df -h .
+
+  # The real app end to end (e2e-app/): the debug shell and its engine, driven over WebDriver by
+  # tauri-driver and WebKitWebDriver under a virtual display. Linux only, for now: on Windows a
+  # first launch has no saved mode (Setup, no engine), the app data folder comes from the known-
+  # folder API and not from the environment (a per-test folder needs a new shell seam), and the
+  # msedgedriver matching tool Tauri's guide uses installs from an unpinned git HEAD.
+  e2e-app:
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 40
+    # As in `ubuntu` (Ruling C2): no debug info, so target/ and its cache fit the runner's disk.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Tauri's prerequisites (as in `ubuntu`), xvfb, and WebKitGTK's WebDriver. Its package is
+      # `webkitgtk-webdriver` on Ubuntu 26.04 and `webkit2gtk-driver` on 24.04, the runner image's
+      # release. The image has all of these, so on it this step only checks.
+      - name: Install apt prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential pkg-config xvfb \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install --yes --no-install-recommends webkitgtk-webdriver \
+            || sudo apt-get install --yes --no-install-recommends webkit2gtk-driver
+          command -v WebKitWebDriver
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # target/ links to one folder per runner beside the checkout, in _work (the Docker runners'
+      # volume), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
+      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
+      # restore took about 50 s every run and its save about 3 min on each dependency change. A
+      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      # tauri-driver has no prebuilt package. The Tauri CLI comes prebuilt from ui's
+      # `@tauri-apps/cli` devDependency, so it is not compiled here.
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --version 2.1.0 --locked
+
+      - name: Install the UI's and the e2e packages
+        run: |
+          npm --prefix ui ci
+          npm --prefix e2e-app ci
+
+      # beforeBuildCommand builds the UI and stages the engine. What follows `--` goes to cargo.
+      - name: Build the debug app
+        working-directory: shell
+        run: ../ui/node_modules/.bin/tauri build --debug --no-bundle -- --locked
+
+      # The GitHub the board spec's app reads (`--github-url`), serving fixtures/github/, and the
+      # `claude` its local host rates with, answering from fixtures/claude/.
+      - name: Build the fake GitHub and the fake claude
+        run: cargo build -p testkit --bins --locked
+
+      - name: Disk use of target
+        run: |
+          du -sh target/
+          df -h .
+
+      - name: App e2e
+        run: xvfb-run --auto-servernum npm --prefix e2e-app test
+
+  # The installers go to one draft prerelease per dispatched run, because artifact storage is not
+  # available (see above) and release assets are not metered as Actions storage. It is created once
+  # here, so the two bundle jobs only upload. cleanup.yml prunes the old drafts. No checkout: `gh`
+  # needs only the repository name.
+  release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: ubuntu
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create the draft prerelease
+        run: |
+          gh release create "bundle-${{ github.run_id }}" --draft --prerelease \
+            --target "${{ github.sha }}" \
+            --title "Bundles ${{ github.sha }} (${{ inputs.debug && 'debug' || 'release' }})" \
+            --notes "On-demand installers from run ${{ github.run_id }}. Pruned automatically."
+
+  # Back in phase 4 (2026-11-15): the user turned Smart App Control off on the Windows runner's PC
+  # (it blocked every unsigned build output, os error 4551). Runs on every push while phase 4
+  # makes it green; its trigger is decided after (plan 2026-11-15, Task 7).
+  # After the Linux jobs, never beside them: the Windows runner shares one 12-CPU PC with the two
+  # Docker runners (5 CPUs each). Run beside them, the engine's first frame in the gateway tests
+  # missed its 5 s (runs 43777530107, 43780058298, 43790928759); run alone it passed (43767618329
+  # attempts 2-3). `!cancelled()`: a red Linux job still leaves the Windows result.
+  windows:
+    needs: [ubuntu, e2e-app]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # This runner's working tree is kept between runs, and its first checkouts were CRLF (Git for
+      # Windows' core.autocrlf). A checkout rewrites only the files that changed, so a file left as
+      # it was keeps its CRLF despite .gitattributes' eol=lf: check every file out again when one
+      # does. A no-op once the tree is LF. (`grep` without -q reads all, so pipefail sees no SIGPIPE.)
+      - name: Every file with the line endings .gitattributes sets
+        run: |
+          if git ls-files --eol | grep 'i/lf *w/crlf' > /dev/null; then
+            git rm -r -q --cached .
+            git reset -q --hard
+          fi
+
+      # site/install.ps1 in Windows PowerShell 5.1 (the one every Windows has), against a fake
+      # release the test serves on 127.0.0.1. It needs no build, so it runs first.
+      - name: Install script tests (install.ps1)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ci/install-ps1.test.ps1
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The Windows jobs keep rust-cache, with cache-bin off: its post step deletes from
+      # ${CARGO_HOME}/bin what it did not install, rustup included.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: "false"
+
+      # Without JARVIS_HELPERS_DIR, stage-engine writes a placeholder per helper target and warns.
+      - name: Build the UI and stage the engine
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+          node shell/scripts/stage-engine.mjs
+
+      - name: Rust gates
+        run: |
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+          cargo test --workspace --all-features --no-fail-fast
+
+      # The check's browser project runs on Playwright's Chromium, as the ubuntu job's does.
+      - name: UI checks
+        run: |
+          npx --prefix ui playwright install chromium
+          npm --prefix ui run check
+
+      - name: Repository tests
+        run: npm test
+
+  # On dispatch only, as bundle-macos (phase 4, Task 1). Smart App Control, which paused the
+  # Windows jobs on 2026-11-02 (it blocked unsigned build outputs), is off on the runner PC.
+  bundle-windows:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [ubuntu, release]
+    runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # This runner's working tree is kept between runs, and its first checkouts were CRLF (Git for
+      # Windows' core.autocrlf). A checkout rewrites only the files that changed, so a file left as
+      # it was keeps its CRLF despite .gitattributes' eol=lf: check every file out again when one
+      # does. A no-op once the tree is LF. (`grep` without -q reads all, so pipefail sees no SIGPIPE.)
+      - name: Every file with the line endings .gitattributes sets
+        run: |
+          if git ls-files --eol | grep 'i/lf *w/crlf' > /dev/null; then
+            git rm -r -q --cached .
+            git reset -q --hard
+          fi
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The Windows jobs keep rust-cache, with cache-bin off: its post step deletes from
+      # ${CARGO_HOME}/bin what it did not install, rustup included.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: "false"
+
+      # Also installs the prebuilt Tauri CLI (`@tauri-apps/cli`, pinned in ui). `cargo install
+      # tauri-cli` compiled it from source on every run: 2.5 minutes on macOS, 18.5 on Windows.
+      - name: Install the UI's packages
+        run: npm --prefix ui ci
+
+      # beforeBuildCommand builds the UI and stages the engines, and stage-engine stages the four
+      # helper builds of `helpers-v<version>` (JARVIS_HELPERS_FROM_RELEASE) into the bundle's
+      # resources, failing on a target the release lacks: a release ships no placeholder. It
+      # replaced the musl build the `ubuntu` job saved to the Actions cache for this job alone
+      # (one target of four). The Tauri CLI has no `--locked` of its own; what follows `--` goes
+      # to `cargo build` (checked: `cargo build --locked --bins …`).
+      - name: Bundle
+        working-directory: shell
+        env:
+          JARVIS_HELPERS_FROM_RELEASE: "1"
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEBUG_BUNDLE: ${{ inputs.debug }}
+        run: |
+          if [ "$DEBUG_BUNDLE" = "true" ]; then
+            ../ui/node_modules/.bin/tauri build --debug -- --locked
+          else
+            ../ui/node_modules/.bin/tauri build -- --locked
+          fi
+
+      - name: Upload the installers to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_DIR: target/${{ inputs.debug && 'debug' || 'release' }}/bundle
+        run: |
+          shopt -s nullglob
+          files=("$BUNDLE_DIR"/nsis/*.exe "$BUNDLE_DIR"/msi/*.msi)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::no installer found under $BUNDLE_DIR"
+            exit 1
+          fi
+          gh release upload "bundle-${{ github.run_id }}" "${files[@]}" --clobber
+
+  bundle-macos:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [ubuntu, release]
+    # The Mac is Apple silicon (arm64): the bundle is aarch64-apple-darwin.
+    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # target/ links to one folder per runner beside the checkout, in _work (on the Mac runner's
+      # own disk), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
+      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
+      # restore took about 50 s every run and its save about 3 min on each dependency change. A
+      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      # Also installs the prebuilt Tauri CLI (`@tauri-apps/cli`, pinned in ui). `cargo install
+      # tauri-cli` compiled it from source on every run: 2.5 minutes on macOS, 18.5 on Windows.
+      - name: Install the UI's packages
+        run: npm --prefix ui ci
+
+      # As in `bundle-windows`: the four helper builds of `helpers-v<version>`, and a target the
+      # release lacks fails the stage, so the bundle carries no placeholder and every `ssh` or
+      # `wsl` host it reaches gets this build's helper.
+      - name: Bundle
+        working-directory: shell
+        env:
+          JARVIS_HELPERS_FROM_RELEASE: "1"
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEBUG_BUNDLE: ${{ inputs.debug }}
+        run: |
+          if [ "$DEBUG_BUNDLE" = "true" ]; then
+            ../ui/node_modules/.bin/tauri build --debug -- --locked
+          else
+            ../ui/node_modules/.bin/tauri build -- --locked
+          fi
+
+      - name: Upload the installer to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_DIR: target/${{ inputs.debug && 'debug' || 'release' }}/bundle
+        run: |
+          shopt -s nullglob
+          files=("$BUNDLE_DIR"/dmg/*.dmg)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::no installer found under $BUNDLE_DIR"
+            exit 1
+          fi
+          gh release upload "bundle-${{ github.run_id }}" "${files[@]}" --clobber
+
+  # The macOS gates (Ruling B-F7), on demand like the bundles, on the Mac `bundle-macos` uses:
+  # clippy over the cfg(unix) paths for aarch64-apple-darwin (the Linux job checks the same code
+  # for Linux only), and the helper test that kills a call's process group with its
+  # grandchildren, which leans on how macOS reaps them.
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # target/ links to one folder per runner beside the checkout, in _work (on the Mac runner's
+      # own disk), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
+      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
+      # restore took about 50 s every run and its save about 3 min on each dependency change. A
+      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      # tauri-build fails unless the UI's dist and shell/binaries/jarvis-engine-<triple> exist.
+      - name: Build the UI and stage the engine
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+          node shell/scripts/stage-engine.mjs
+
+      - name: Rust gates
+        run: |
+          cargo clippy --workspace --all-targets --all-features --target aarch64-apple-darwin --locked -- -D warnings
+          cargo test -p jarvis-engine --test helper closing_stdin_kills_running_calls_and_their_grandchildren --locked
+
+      - name: Plan 2A claim 1 on the Mac (real claude, haiku)
+        if: inputs.claims
+        # The real claude must never update itself (and repoint the runner's ~/.local/bin/claude)
+        # from a run, as realEnv() sets for the e2e try.
+        env:
+          DISABLE_AUTOUPDATER: "1"
+        run: |
+          unset CLAUDE_CONFIG_DIR
+          cargo test -p jarvis-engine --test workers_real --locked -- --ignored --nocapture --test-threads=1 claim_1_
+
+  # The helper builds every bundle carries and the engine installs on each `wsl` and `ssh` host
+  # (design 2026-11-09 remote, §4.4), on a push to main only, never on dispatch: the draft
+  # prerelease `helpers-v<version>`, the jarvis-engine package's version, whose assets
+  # `jarvis-engine-<target>` helpers.yml builds and uploads with `--clobber`. `version_matches`
+  # compares that same version, so it is the key, and `stage-engine.mjs` downloads them under
+  # JARVIS_HELPERS_FROM_RELEASE=1. The draft is made here once, after the gates, so the two build
+  # jobs only upload (two jobs that each create it if missing would race). cleanup.yml prunes only
+  # `bundle-*` drafts, so a `helpers-v*` one stays. release.yml calls helpers.yml too, for its own
+  # `v<app version>` draft (design call 1).
+  helpers-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ubuntu
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - name: Read the engine's version
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "jarvis-engine") | .version')
+          [ -n "$version" ] || { echo "::error::cargo metadata names no jarvis-engine version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Only gh's own "release not found" creates the draft: any other failure of the look (the
+      # network, a token, a rate limit) fails the job, so no second draft of the tag is made. The
+      # words are gh's (`shared.FetchRelease`), not seen here: gh is not run outside CI.
+      - name: Create the draft prerelease if missing
+        env:
+          TAG: helpers-v${{ steps.version.outputs.version }}
+        run: |
+          if out=$(gh release view "$TAG" --json tagName 2>&1); then
+            echo "$TAG exists: its assets are replaced, and it now names this commit"
+            gh release edit "$TAG" --target "${{ github.sha }}"
+          elif printf '%s\n' "$out" | grep -qx 'release not found'; then
+            gh release create "$TAG" --draft --prerelease --target "${{ github.sha }}" \
+              --title "Helpers $TAG" \
+              --notes "The jarvis-engine helper builds, one per target, from the latest push to main at this version."
+          else
+            echo "::error::gh release view $TAG failed: $out"
+            exit 1
+          fi
+
+  helpers:
+    needs: helpers-release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/helpers.yml
+    with:
+      tag: helpers-v${{ needs.helpers-release.outputs.version }}

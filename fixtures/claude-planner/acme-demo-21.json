@@ -1,0 +1,17 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": {
+      "size": "few",
+      "clarity": "named",
+      "novelty": "extend",
+      "risk": "none",
+      "tests": "present"
+    },
+    "tierReason": "the audit writer and its one call site",
+    "tldr": "Write each change of a setting to the audit log. Done when a change writes one entry with the user and the time.",
+    "plan": "needed",
+    "planReason": "The writer touches the settings save path and the audit table.",
+    "questions": []
+  }
+}

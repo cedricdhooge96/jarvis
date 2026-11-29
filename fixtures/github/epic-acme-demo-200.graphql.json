@@ -1,0 +1,741 @@
+{
+  "graphql": "EpicTree",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 200
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 200,
+              "title": "Reporting v3",
+              "state": "OPEN",
+              "repository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "subIssues": {
+                "pageInfo": {
+                  "hasNextPage": true
+                },
+                "nodes": [
+                  {
+                    "number": 201,
+                    "title": "Report 1",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 202,
+                    "title": "Report 2",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 203,
+                    "title": "Report 3",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 204,
+                    "title": "Report 4",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 205,
+                    "title": "Report 5",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 206,
+                    "title": "Report 6",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 207,
+                    "title": "Report 7",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 208,
+                    "title": "Report 8",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 209,
+                    "title": "Report 9",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 210,
+                    "title": "Report 10",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 211,
+                    "title": "Report 11",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 212,
+                    "title": "Report 12",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 213,
+                    "title": "Report 13",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 214,
+                    "title": "Report 14",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 215,
+                    "title": "Report 15",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 216,
+                    "title": "Report 16",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 217,
+                    "title": "Report 17",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 218,
+                    "title": "Report 18",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 219,
+                    "title": "Report 19",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 220,
+                    "title": "Report 20",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 221,
+                    "title": "Report 21",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 222,
+                    "title": "Report 22",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 223,
+                    "title": "Report 23",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 224,
+                    "title": "Report 24",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 225,
+                    "title": "Report 25",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 226,
+                    "title": "Report 26",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 227,
+                    "title": "Report 27",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 228,
+                    "title": "Report 28",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 229,
+                    "title": "Report 29",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 230,
+                    "title": "Report 30",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 231,
+                    "title": "Report 31",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 232,
+                    "title": "Report 32",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 233,
+                    "title": "Report 33",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 234,
+                    "title": "Report 34",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 235,
+                    "title": "Report 35",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 236,
+                    "title": "Report 36",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 237,
+                    "title": "Report 37",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 238,
+                    "title": "Report 38",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 239,
+                    "title": "Report 39",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 240,
+                    "title": "Report 40",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 241,
+                    "title": "Report 41",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 242,
+                    "title": "Report 42",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 243,
+                    "title": "Report 43",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 244,
+                    "title": "Report 44",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 245,
+                    "title": "Report 45",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 246,
+                    "title": "Report 46",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 247,
+                    "title": "Report 47",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 248,
+                    "title": "Report 48",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 249,
+                    "title": "Report 49",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 250,
+                    "title": "Report 50",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 1,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

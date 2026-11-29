@@ -1,0 +1,11 @@
+{
+  "name": "jarvis-hud",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/test.mjs",
+    "version:bump": "node scripts/version.mjs bump",
+    "version:check": "node scripts/version.mjs check"
+  }
+}

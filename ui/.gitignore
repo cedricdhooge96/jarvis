@@ -1,0 +1,4 @@
+# Vitest browser mode writes failure screenshots here.
+.vitest/
+# The Playwright specs' screenshots (e2e/*.spec.ts: parity, settings, phone, asked-again), judged, never committed.
+test-results/

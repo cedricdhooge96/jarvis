@@ -1,0 +1,18 @@
+{
+  "n": "req-1",
+  "repo": "acme/demo",
+  "title": "Show the run duration in the export file",
+  "type": "Request",
+  "source": "hud",
+  "class": "todo",
+  "tier": "c2/medium",
+  "flow": "feature",
+  "tldr": "A request from the HUD: the export file has no run duration. Add a duration column to the CSV export.",
+  "worker": null,
+  "pr": null,
+  "next": "waits for a free worker",
+  "history": {
+    "1793180800000": "Requested from the HUD 09:46",
+    "1793181000000": "accepted from request 1793180800000-request-k3x9qa"
+  }
+}

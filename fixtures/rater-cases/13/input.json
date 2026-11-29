@@ -1,0 +1,18 @@
+{
+  "n": 63,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "List members can edit any task",
+    "body": "A member of a list can rename any task in it. Only the task's owner and the list's admins should edit a task; members keep viewing it. Remove the `list.members` clause from `canEditTask` in src/server/auth/can.ts (`canViewTask` stays as it is).\n\nThis one is trivial, no risk: one line.",
+    "issueType": "Bug",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

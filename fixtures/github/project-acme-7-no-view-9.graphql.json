@@ -1,0 +1,29 @@
+{
+  "graphql": "ProjectView",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "number": 7,
+        "view": 9
+      },
+      "body": {
+        "data": {
+          "repositoryOwner": {
+            "projectV2": {
+              "view": null
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 1,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

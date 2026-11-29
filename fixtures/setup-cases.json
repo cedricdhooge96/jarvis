@@ -1,0 +1,1381 @@
+{
+  "about": "Golden cases of the setup detection (engine/src/domain/setup_detect.rs): the files of a clone in (`paths` lists every file, `texts` the text of the ones the detection reads), the proposal and the gaps out. A row a proposal leaves out is not set.",
+  "cases": [
+    {
+      "name": "a_pnpm_repository",
+      "about": "a pnpm lock file gives the install and the manager; the scripts run in the fixed order; a template and a CODEOWNERS file are found",
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "src/index.ts",
+        ".github/pull_request_template.md",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/CODEOWNERS"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"demo\", \"scripts\": {\"build\": \"tsc\", \"test\": \"vitest run\", \"lint\": \"eslint .\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "pnpm install --frozen-lockfile",
+          "checks": [
+            "pnpm run lint",
+            "pnpm run test"
+          ],
+          "allowList": [
+            {
+              "text": "pnpm install --frozen-lockfile",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "pnpm run lint",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "pnpm run test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "prTemplate": ".github/pull_request_template.md",
+          "reviewers": {
+            "kind": "codeowners"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "pnpm-lock.yaml"
+          },
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "prTemplate": {
+            "kind": "found",
+            "file": ".github/pull_request_template.md"
+          },
+          "reviewers": {
+            "kind": "found",
+            "file": ".github/CODEOWNERS"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer"
+      ]
+    },
+    {
+      "name": "an_npm_repository_with_no_lock_file",
+      "about": "no lock file: no install, and the manager is npm; the four script names run in their order; a template in the repository's root",
+      "paths": [
+        "package.json",
+        "pull_request_template.md"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"demo\", \"scripts\": {\"test\": \"jest\", \"check\": \"tsc --noEmit\", \"typecheck\": \"tsc\", \"lint\": \"eslint .\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "checks": [
+            "npm run lint",
+            "npm run typecheck",
+            "npm run check",
+            "npm run test"
+          ],
+          "allowList": [
+            {
+              "text": "npm run lint",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "npm run typecheck",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "npm run check",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "npm run test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "prTemplate": "pull_request_template.md",
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "prTemplate": {
+            "kind": "found",
+            "file": "pull_request_template.md"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer"
+      ]
+    },
+    {
+      "name": "a_cargo_workspace_has_parts",
+      "about": "a Cargo workspace: the members glob expands over the folders that hold a Cargo.toml, `exclude` drops one, a virtual root runs no cargo of its own; clippy.toml adds clippy to each part",
+      "paths": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "clippy.toml",
+        "crates/a/Cargo.toml",
+        "crates/a/src/lib.rs",
+        "crates/b/Cargo.toml",
+        "crates/old/Cargo.toml",
+        "crates/docs/readme.md",
+        "docs/CODEOWNERS"
+      ],
+      "texts": {
+        "Cargo.toml": "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\nexclude = [\"crates/old\"]\n",
+        "crates/a/Cargo.toml": "[package]\nname = \"demo-a\"\nversion = \"0.1.0\"\n",
+        "crates/b/Cargo.toml": "[package]\nname = \"demo-b\"\nversion = \"0.1.0\"\n",
+        "crates/old/Cargo.toml": "[package]\nname = \"demo-old\"\n"
+      },
+      "proposal": {
+        "setup": {
+          "parts": [
+            {
+              "path": "crates/a",
+              "checks": [
+                "cargo test -p demo-a",
+                "cargo clippy -p demo-a -- -D warnings"
+              ],
+              "devServer": null
+            },
+            {
+              "path": "crates/b",
+              "checks": [
+                "cargo test -p demo-b",
+                "cargo clippy -p demo-b -- -D warnings"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "codeowners"
+          }
+        },
+        "sources": {
+          "parts": {
+            "kind": "found",
+            "file": "Cargo.toml"
+          },
+          "reviewers": {
+            "kind": "found",
+            "file": "docs/CODEOWNERS"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:crates/a",
+        "partDevServer:crates/b"
+      ]
+    },
+    {
+      "name": "a_pnpm_monorepo_has_parts_with_filtered_checks",
+      "about": "pnpm-workspace.yaml (quoted globs, a `!` exclusion, a comment) lists the parts; each part's checks are filtered by its package name; the root keeps only its own scripts",
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "apps/web/package.json",
+        "apps/web/src/main.tsx",
+        "packages/ui/package.json",
+        "packages/legacy/package.json",
+        "packages/ui/node_modules/dep/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"root\", \"scripts\": {\"test\": \"pnpm -r test\"}, \"workspaces\": [\"ignored/*\"]}",
+        "pnpm-workspace.yaml": "# the parts\npackages:\n  - \"apps/*\" # the apps\n  - 'packages/*'\n  - '!packages/legacy'\n\ncatalog:\n  react: ^19\n",
+        "apps/web/package.json": "{\"name\": \"@acme/web\", \"scripts\": {\"dev\": \"vite\", \"test\": \"vitest run\", \"lint\": \"eslint .\"}}",
+        "packages/ui/package.json": "{\"name\": \"@acme/ui\", \"scripts\": {\"test\": \"vitest run\"}}",
+        "packages/legacy/package.json": "{\"name\": \"@acme/legacy\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "pnpm install --frozen-lockfile",
+          "checks": [
+            "pnpm run test"
+          ],
+          "allowList": [
+            {
+              "text": "pnpm install --frozen-lockfile",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "pnpm run test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "apps/web",
+              "checks": [
+                "pnpm --filter @acme/web run lint",
+                "pnpm --filter @acme/web run test"
+              ],
+              "devServer": null
+            },
+            {
+              "path": "packages/ui",
+              "checks": [
+                "pnpm --filter @acme/ui run test"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "pnpm-lock.yaml"
+          },
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "pnpm-workspace.yaml"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:apps/web",
+        "partDevServer:packages/ui"
+      ]
+    },
+    {
+      "name": "an_npm_workspaces_repository_has_parts",
+      "about": "package.json `workspaces` (the array and the object form) with npm: each part runs `npm run <script> -w <path>`",
+      "paths": [
+        "package.json",
+        "package-lock.json",
+        "packages/x/package.json",
+        "packages/y/package.json",
+        "tools/z/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"root\", \"workspaces\": {\"packages\": [\"packages/*\", \"tools/z\"]}}",
+        "packages/x/package.json": "{\"name\": \"x\", \"scripts\": {\"test\": \"node --test\"}}",
+        "packages/y/package.json": "{\"name\": \"y\", \"scripts\": {\"build\": \"tsc\"}}",
+        "tools/z/package.json": "{\"name\": \"z\", \"scripts\": {\"lint\": \"eslint .\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "npm ci",
+          "allowList": [
+            {
+              "text": "npm ci",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "packages/x",
+              "checks": [
+                "npm run test -w packages/x"
+              ],
+              "devServer": null
+            },
+            {
+              "path": "packages/y",
+              "checks": [],
+              "devServer": null
+            },
+            {
+              "path": "tools/z",
+              "checks": [
+                "npm run lint -w tools/z"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "package-lock.json"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:packages/x",
+        "partDevServer:packages/y",
+        "partDevServer:tools/z"
+      ]
+    },
+    {
+      "name": "a_repository_with_no_tests_says_so",
+      "about": "nothing to run: an empty Checks row and the no-tests flag",
+      "paths": [
+        "README.md",
+        "main.go"
+      ],
+      "texts": {},
+      "proposal": {
+        "setup": {
+          "checks": [],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "checks": {
+            "kind": "proposed"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": true
+      },
+      "gaps": [
+        "devServer",
+        "checks"
+      ]
+    },
+    {
+      "name": "npm_init_placeholder_is_no_test",
+      "about": "the script `npm init` writes (`echo \"Error: no test specified\"`) is no test",
+      "paths": [
+        "package.json"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"demo\", \"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "checks": [],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "checks": {
+            "kind": "proposed"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": true
+      },
+      "gaps": [
+        "devServer",
+        "checks"
+      ]
+    },
+    {
+      "name": "a_makefile_gives_its_targets",
+      "about": "Makefile targets lint, check and test, read at the start of a line, from a list or alone, never from `.PHONY`, a comment or a variable",
+      "paths": [
+        "Makefile",
+        "go.mod",
+        "go.sum"
+      ],
+      "texts": {
+        "Makefile": ".PHONY: test lint\nVERSION = 1\ncheck := yes\n\nbuild:\n\tgo build ./...\n\ntest:\n\tgo test ./...\n\nlint other: deps\n\tgolangci-lint run\n# check: not a target\n"
+      },
+      "proposal": {
+        "setup": {
+          "checks": [
+            "make lint",
+            "make test"
+          ],
+          "allowList": [
+            {
+              "text": "make lint",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "make test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "checks": {
+            "kind": "found",
+            "file": "Makefile"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer"
+      ]
+    },
+    {
+      "name": "a_python_repository",
+      "about": "uv.lock gives `uv sync`; `[tool.pytest` in pyproject.toml gives pytest",
+      "paths": [
+        "pyproject.toml",
+        "uv.lock",
+        "src/app.py"
+      ],
+      "texts": {
+        "pyproject.toml": "[project]\nname = \"demo\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n"
+      },
+      "proposal": {
+        "setup": {
+          "install": "uv sync",
+          "checks": [
+            "pytest"
+          ],
+          "allowList": [
+            {
+              "text": "uv sync",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "pytest",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "uv.lock"
+          },
+          "checks": {
+            "kind": "found",
+            "file": "pyproject.toml"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer"
+      ]
+    },
+    {
+      "name": "a_poetry_repository_with_no_pytest_section",
+      "about": "poetry.lock gives `poetry install`; a pyproject without a pytest table gives no check",
+      "paths": [
+        "pyproject.toml",
+        "poetry.lock"
+      ],
+      "texts": {
+        "pyproject.toml": "[tool.poetry]\nname = \"demo\"\n"
+      },
+      "proposal": {
+        "setup": {
+          "install": "poetry install",
+          "checks": [],
+          "allowList": [
+            {
+              "text": "poetry install",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "poetry.lock"
+          },
+          "checks": {
+            "kind": "proposed"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": true
+      },
+      "gaps": [
+        "devServer",
+        "checks"
+      ]
+    },
+    {
+      "name": "a_single_cargo_crate",
+      "about": "Cargo.lock alone gives no install; cargo test, and clippy when .clippy.toml exists",
+      "paths": [
+        "Cargo.toml",
+        "Cargo.lock",
+        ".clippy.toml",
+        "src/main.rs"
+      ],
+      "texts": {
+        "Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"
+      },
+      "proposal": {
+        "setup": {
+          "checks": [
+            "cargo test",
+            "cargo clippy -- -D warnings"
+          ],
+          "allowList": [
+            {
+              "text": "cargo test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "cargo clippy -- -D warnings",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "checks": {
+            "kind": "found",
+            "file": "Cargo.toml"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer"
+      ]
+    },
+    {
+      "name": "a_cargo_root_package_with_members_keeps_its_own_test",
+      "about": "a root that is a package and a workspace keeps `cargo test` for itself beside its parts",
+      "paths": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "member/Cargo.toml"
+      ],
+      "texts": {
+        "Cargo.toml": "[package]\nname = \"root\"\n\n[workspace]\nmembers = [\"member\"]\n",
+        "member/Cargo.toml": "[package]\nname = \"member\"\n"
+      },
+      "proposal": {
+        "setup": {
+          "checks": [
+            "cargo test"
+          ],
+          "allowList": [
+            {
+              "text": "cargo test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "member",
+              "checks": [
+                "cargo test -p member"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "checks": {
+            "kind": "found",
+            "file": "Cargo.toml"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "Cargo.toml"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:member"
+      ]
+    },
+    {
+      "name": "a_command_the_runner_refuses_is_skipped",
+      "about": "a package name with a shell sign makes a command Command::parse refuses: it is skipped, the part stays",
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "packages/bad/package.json",
+        "packages/good/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"root\", \"workspaces\": [\"packages/*\"]}",
+        "packages/bad/package.json": "{\"name\": \"bad;name\", \"scripts\": {\"test\": \"x\"}}",
+        "packages/good/package.json": "{\"name\": \"good\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "pnpm install --frozen-lockfile",
+          "allowList": [
+            {
+              "text": "pnpm install --frozen-lockfile",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "packages/bad",
+              "checks": [],
+              "devServer": null
+            },
+            {
+              "path": "packages/good",
+              "checks": [
+                "pnpm --filter good run test"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "pnpm-lock.yaml"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:packages/bad",
+        "partDevServer:packages/good"
+      ]
+    },
+    {
+      "name": "the_first_template_and_the_first_lock_file_win",
+      "about": "an upper-case template and a root one: the order of the list picks; two lock files: the install order picks",
+      "paths": [
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        "docs/pull_request_template.md",
+        "pull_request_template.md",
+        "yarn.lock",
+        "package-lock.json",
+        "package.json"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"demo\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "npm ci",
+          "checks": [
+            "npm run test"
+          ],
+          "allowList": [
+            {
+              "text": "npm ci",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "npm run test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "prTemplate": ".github/PULL_REQUEST_TEMPLATE.md",
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "package-lock.json"
+          },
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "prTemplate": {
+            "kind": "found",
+            "file": ".github/PULL_REQUEST_TEMPLATE.md"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer"
+      ]
+    },
+    {
+      "name": "a_yarn_workspace",
+      "about": "yarn.lock gives `yarn install --immutable` and `yarn run`; a yarn part runs `yarn workspace <name> run <script>`, and one with no name has no checks (yarn needs the name)",
+      "paths": [
+        "package.json",
+        "yarn.lock",
+        "packages/n/package.json",
+        "packages/u/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"scripts\": {\"test\": \"x\"}, \"workspaces\": [\"packages/*\"]}",
+        "packages/n/package.json": "{\"name\": \"n\", \"scripts\": {\"test\": \"x\"}}",
+        "packages/u/package.json": "{\"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "yarn install --immutable",
+          "checks": [
+            "yarn run test"
+          ],
+          "allowList": [
+            {
+              "text": "yarn install --immutable",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "yarn run test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "packages/n",
+              "checks": [
+                "yarn workspace n run test"
+              ],
+              "devServer": null
+            },
+            {
+              "path": "packages/u",
+              "checks": [],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "yarn.lock"
+          },
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:packages/n",
+        "partDevServer:packages/u"
+      ]
+    },
+    {
+      "name": "a_bun_workspace",
+      "about": "bun.lock gives `bun install --frozen-lockfile` and `bun run`; a bun part runs `bun run --filter <name> <script>`",
+      "paths": [
+        "package.json",
+        "bun.lock",
+        "packages/b/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"scripts\": {\"lint\": \"x\"}, \"workspaces\": [\"packages/*\"]}",
+        "packages/b/package.json": "{\"name\": \"b\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "bun install --frozen-lockfile",
+          "checks": [
+            "bun run lint"
+          ],
+          "allowList": [
+            {
+              "text": "bun install --frozen-lockfile",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "bun run lint",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "packages/b",
+              "checks": [
+                "bun run --filter b test"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "bun.lock"
+          },
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:packages/b"
+      ]
+    },
+    {
+      "name": "a_pnpm_workspace_with_no_lock_file",
+      "about": "pnpm-workspace.yaml means pnpm with no lock file: the parts are filtered, never run with npm's -w (npm reads no pnpm-workspace.yaml); no lock, so no install",
+      "paths": [
+        "package.json",
+        "pnpm-workspace.yaml",
+        "apps/a/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"root\"}",
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+        "apps/a/package.json": "{\"name\": \"a\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "parts": [
+            {
+              "path": "apps/a",
+              "checks": [
+                "pnpm --filter a run test"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "parts": {
+            "kind": "found",
+            "file": "pnpm-workspace.yaml"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:apps/a"
+      ]
+    },
+    {
+      "name": "the_package_manager_field_names_the_manager_with_no_lock_file",
+      "about": "no lock file and no pnpm-workspace.yaml: the `packageManager` field of package.json names the manager, for the root and the parts",
+      "paths": [
+        "package.json",
+        "packages/y/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"packageManager\": \"yarn@4.1.0\", \"scripts\": {\"test\": \"x\"}, \"workspaces\": [\"packages/*\"]}",
+        "packages/y/package.json": "{\"name\": \"y\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "checks": [
+            "yarn run test"
+          ],
+          "allowList": [
+            {
+              "text": "yarn run test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "packages/y",
+              "checks": [
+                "yarn workspace y run test"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:packages/y"
+      ]
+    },
+    {
+      "name": "a_lock_file_wins_over_the_package_manager_field",
+      "about": "the lock file names the manager before the `packageManager` field does",
+      "paths": [
+        "package.json",
+        "package-lock.json"
+      ],
+      "texts": {
+        "package.json": "{\"packageManager\": \"pnpm@9.0.0\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "npm ci",
+          "checks": [
+            "npm run test"
+          ],
+          "allowList": [
+            {
+              "text": "npm ci",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            },
+            {
+              "text": "npm run test",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "package-lock.json"
+          },
+          "checks": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer"
+      ]
+    },
+    {
+      "name": "whitespace_in_a_part_command_skips_it",
+      "about": "a folder or a package name with whitespace would split into two arguments: npm's `-w <folder>` form is skipped for a folder with a space; pnpm's name form is kept when only the folder has one, and skipped when the name has one",
+      "paths": [
+        "package.json",
+        "package-lock.json",
+        "packages/my app/package.json",
+        "packages/ok/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"workspaces\": [\"packages/*\"]}",
+        "packages/my app/package.json": "{\"name\": \"my-app\", \"scripts\": {\"test\": \"x\"}}",
+        "packages/ok/package.json": "{\"name\": \"ok\", \"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "npm ci",
+          "allowList": [
+            {
+              "text": "npm ci",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "packages/my app",
+              "checks": [],
+              "devServer": null
+            },
+            {
+              "path": "packages/ok",
+              "checks": [
+                "npm run test -w packages/ok"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "package-lock.json"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:packages/my app",
+        "partDevServer:packages/ok"
+      ]
+    },
+    {
+      "name": "whitespace_in_a_pnpm_name_skips_the_command",
+      "about": "pnpm filters by name: a folder with a space is fine, a name with one is skipped (a name that is none uses the folder, which a space would break too)",
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "packages/sp ace/package.json",
+        "packages/bad/package.json",
+        "packages/un named/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"workspaces\": [\"packages/*\"]}",
+        "packages/sp ace/package.json": "{\"name\": \"fine\", \"scripts\": {\"test\": \"x\"}}",
+        "packages/bad/package.json": "{\"name\": \"bad name\", \"scripts\": {\"test\": \"x\"}}",
+        "packages/un named/package.json": "{\"scripts\": {\"test\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "pnpm install --frozen-lockfile",
+          "allowList": [
+            {
+              "text": "pnpm install --frozen-lockfile",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "packages/bad",
+              "checks": [],
+              "devServer": null
+            },
+            {
+              "path": "packages/sp ace",
+              "checks": [
+                "pnpm --filter fine run test"
+              ],
+              "devServer": null
+            },
+            {
+              "path": "packages/un named",
+              "checks": [],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "pnpm-lock.yaml"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "package.json"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:packages/bad",
+        "partDevServer:packages/sp ace",
+        "partDevServer:packages/un named"
+      ]
+    },
+    {
+      "name": "a_pnpm_part_with_no_name",
+      "about": "a pnpm part with no package name is filtered by its folder; a repository whose parts hold all its checks has no empty Checks row",
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "tools/t/package.json"
+      ],
+      "texts": {
+        "package.json": "{\"name\": \"r\"}",
+        "pnpm-workspace.yaml": "packages:\n  - tools/*\n",
+        "tools/t/package.json": "{\"scripts\": {\"lint\": \"x\"}}"
+      },
+      "proposal": {
+        "setup": {
+          "install": "pnpm install --frozen-lockfile",
+          "allowList": [
+            {
+              "text": "pnpm install --frozen-lockfile",
+              "match": "exact",
+              "granted": false,
+              "source": "proposed"
+            }
+          ],
+          "parts": [
+            {
+              "path": "tools/t",
+              "checks": [
+                "pnpm --filter ./tools/t run lint"
+              ],
+              "devServer": null
+            }
+          ],
+          "reviewers": {
+            "kind": "none"
+          }
+        },
+        "sources": {
+          "install": {
+            "kind": "found",
+            "file": "pnpm-lock.yaml"
+          },
+          "parts": {
+            "kind": "found",
+            "file": "pnpm-workspace.yaml"
+          },
+          "reviewers": {
+            "kind": "proposed"
+          },
+          "allowList": {
+            "kind": "proposed"
+          }
+        },
+        "noTests": false
+      },
+      "gaps": [
+        "devServer",
+        "partDevServer:tools/t"
+      ]
+    }
+  ],
+  "commands": {
+    "about": "What `Command::parse` (engine/src/domain/repo_setup.rs) refuses, with its reason, and what it takes, as its words joined by one space: Settings' Setup tab refuses the same texts before Apply (ui/src/model/settings/setupRows.ts). The engine's `the_shared_command_cases_hold` reads it too.",
+    "refused": [
+      { "text": "npm run \"dev\"", "why": "quotes are not supported" },
+      { "text": "sh -c 'npm test'", "why": "quotes are not supported" },
+      { "text": "npm test; rm -rf x", "why": "`;` is a shell sign, and the command runs with no shell" },
+      { "text": "npm test && npm run lint", "why": "`&` is a shell sign, and the command runs with no shell" },
+      { "text": "npm test | tee log", "why": "`|` is a shell sign, and the command runs with no shell" },
+      { "text": "npm test < input", "why": "`<` is a shell sign, and the command runs with no shell" },
+      { "text": "npm test > log", "why": "`>` is a shell sign, and the command runs with no shell" },
+      { "text": "echo `id`", "why": "``` is a shell sign, and the command runs with no shell" },
+      { "text": "echo $HOME", "why": "`$` is a shell sign, and the command runs with no shell" },
+      { "text": "make (all)", "why": "`(` is a shell sign, and the command runs with no shell" },
+      { "text": "make all)", "why": "`)` is a shell sign, and the command runs with no shell" },
+      { "text": "npm test\nnpm run lint", "why": "a command is one line" },
+      { "text": "  \t ", "why": "it is empty" },
+      { "text": "", "why": "it is empty" }
+    ],
+    "accepted": [
+      { "text": "  cargo   nextest run\t--workspace ", "command": "cargo nextest run --workspace" },
+      { "text": "pnpm --filter web run test", "command": "pnpm --filter web run test" }
+    ]
+  }
+}

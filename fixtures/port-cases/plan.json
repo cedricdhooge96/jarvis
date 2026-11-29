@@ -1,0 +1,135 @@
+{
+  "about": "The Plan card's cases (user-flow spec 5.5 PLAN, board 5.2), read by engine/src/domain/plan_card.rs: `text` is the planner's plan (the text above its `PLAN: done` line), `title` the Item's; `card` is card_of(text, title, review, shape) with the review `{\"kind\": \"approve\", \"minor\": 0}` and Feature's shape (its six fields, 120 words; P4 Task 9: a flow's step 5 sets the fields, their order and the limit). A missing field reads \"none\"; `words` counts the words of the card's fields as the planner gave them; a You decide point with no `(default)` takes its first answer.",
+  "cases": [
+    {
+      "name": "a full plan text gives the six fields and the detail",
+      "title": "Add the export button",
+      "text": "## Outcome\nThe runs table has an Export button that saves the shown runs as a CSV file.\n\n## Approach\nAdd the button to the table header and build the file from the rows the table shows.\n\n## Changes\n- The table header gets an Export button.\n- A new function builds the CSV text.\n\n## Not doing\n- No export of hidden columns.\n\n## Done when\n- The button saves a CSV file of the shown runs.\n- A test reads the file back.\n\n## You decide\n- Where does the Export button go? — In the table header (default) / In the page toolbar\n\n## Size\nsmall, 3 files, risk low\n\n## Detail\n\n### Code map\n- src/runs/Table.tsx: the button in the header\n- src/runs/csv.ts: new: the CSV text\n\n### Steps\n1. Write the CSV test first.\n2. Add the function, then the button.\n\n### Tests\n- The button saves a CSV file of the shown runs: e2e: click Export, read the download\n\n### Always and never\n- always: Quote a field that holds a comma.\n\n### Risks\n- low: A large table takes time to write.\n\n### Rejected\n- A server export: the table already holds the rows",
+      "card": {
+        "title": "Add the export button",
+        "outcome": "The runs table has an Export button that saves the shown runs as a CSV file.",
+        "approach": "Add the button to the table header and build the file from the rows the table shows.",
+        "changes": ["The table header gets an Export button.", "A new function builds the CSV text."],
+        "notDoing": ["No export of hidden columns."],
+        "doneWhen": ["The button saves a CSV file of the shown runs.", "A test reads the file back."],
+        "decide": [
+          {
+            "question": "Where does the Export button go?",
+            "answers": ["In the table header", "In the page toolbar"],
+            "default": 0
+          }
+        ],
+        "size": "small",
+        "risk": "low",
+        "files": 3,
+        "fields": ["outcome", "approach", "changes", "notDoing", "doneWhen", "youDecide"],
+        "wordLimit": 120,
+        "words": 82,
+        "review": { "kind": "approve", "minor": 0 },
+        "detail": {
+          "codeMap": [["src/runs/Table.tsx", "the button in the header"], ["src/runs/csv.ts", "new: the CSV text"]],
+          "steps": [["1", "Write the CSV test first."], ["2", "Add the function, then the button."]],
+          "tests": [["The button saves a CSV file of the shown runs", "e2e: click Export, read the download"]],
+          "alwaysNever": [["always", "Quote a field that holds a comma."]],
+          "risks": [["low", "A large table takes time to write."]],
+          "rejected": [["A server export", "the table already holds the rows"]],
+          "findings": []
+        }
+      }
+    },
+    {
+      "name": "a missing field reads none",
+      "title": "Fix the date filter",
+      "text": "## Outcome\nThe date filter keeps its value.\n\n## Done when\n- The filter keeps its value after a reload.",
+      "card": {
+        "title": "Fix the date filter",
+        "outcome": "The date filter keeps its value.",
+        "approach": "none",
+        "changes": ["none"],
+        "notDoing": ["none"],
+        "doneWhen": ["The filter keeps its value after a reload."],
+        "decide": [],
+        "size": null,
+        "risk": null,
+        "files": null,
+        "fields": ["outcome", "approach", "changes", "notDoing", "doneWhen", "youDecide"],
+        "wordLimit": 120,
+        "words": 14,
+        "review": { "kind": "approve", "minor": 0 },
+        "detail": {
+          "codeMap": [],
+          "steps": [],
+          "tests": [],
+          "alwaysNever": [],
+          "risks": [],
+          "rejected": [],
+          "findings": []
+        }
+      }
+    },
+    {
+      "name": "a plan in no shape gives a card of none",
+      "title": "Add the audit log",
+      "text": "1. Add AuditWriter in src/audit/writer.ts.\n2. Call it from the settings save path.",
+      "card": {
+        "title": "Add the audit log",
+        "outcome": "none",
+        "approach": "none",
+        "changes": ["none"],
+        "notDoing": ["none"],
+        "doneWhen": ["none"],
+        "decide": [],
+        "size": null,
+        "risk": null,
+        "files": null,
+        "fields": ["outcome", "approach", "changes", "notDoing", "doneWhen", "youDecide"],
+        "wordLimit": 120,
+        "words": 0,
+        "review": { "kind": "approve", "minor": 0 },
+        "detail": {
+          "codeMap": [],
+          "steps": [],
+          "tests": [],
+          "alwaysNever": [],
+          "risks": [],
+          "rejected": [],
+          "findings": []
+        }
+      }
+    },
+    {
+      "name": "a decide point without default takes the first, and at most three points count",
+      "title": "Page the list",
+      "text": "## You decide\n- Page size? — 20 / 50\n- Keep the page on reload? — No / Yes (default)\n- A point with no answers\n- Show a page count? — Yes / No\n- A fourth point? — A / B\n\n## Size\nmedium, 1 file, risk medium",
+      "card": {
+        "title": "Page the list",
+        "outcome": "none",
+        "approach": "none",
+        "changes": ["none"],
+        "notDoing": ["none"],
+        "doneWhen": ["none"],
+        "decide": [
+          { "question": "Page size?", "answers": ["20", "50"], "default": 0 },
+          { "question": "Keep the page on reload?", "answers": ["No", "Yes"], "default": 1 },
+          { "question": "Show a page count?", "answers": ["Yes", "No"], "default": 0 }
+        ],
+        "size": "medium",
+        "risk": "medium",
+        "files": 1,
+        "fields": ["outcome", "approach", "changes", "notDoing", "doneWhen", "youDecide"],
+        "wordLimit": 120,
+        "words": 17,
+        "review": { "kind": "approve", "minor": 0 },
+        "detail": {
+          "codeMap": [],
+          "steps": [],
+          "tests": [],
+          "alwaysNever": [],
+          "risks": [],
+          "rejected": [],
+          "findings": []
+        }
+      }
+    }
+  ]
+}

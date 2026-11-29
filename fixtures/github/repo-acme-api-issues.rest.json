@@ -1,0 +1,109 @@
+{
+  "rest": "GET /repos/acme/api/issues",
+  "responses": [
+    {
+      "body": [
+        {
+          "url": "https://api.github.com/repos/acme/api/issues/5",
+          "html_url": "https://github.com/acme/api/issues/5",
+          "id": 9005,
+          "node_id": "I_kwDOAcmeApi5",
+          "number": 5,
+          "title": "Rate-limit the public endpoints",
+          "user": {
+            "login": "acme-demo"
+          },
+          "labels": [
+            {
+              "name": "backend"
+            }
+          ],
+          "state": "open",
+          "assignees": [
+            {
+              "login": "acme-demo"
+            }
+          ],
+          "milestone": {
+            "number": 3,
+            "title": "v1.2"
+          },
+          "comments": 0,
+          "created_at": "2026-10-01T09:00:00Z",
+          "updated_at": "2026-10-15T09:00:00Z",
+          "closed_at": null,
+          "body": "The rate-limit the public endpoints issue."
+        },
+        {
+          "url": "https://api.github.com/repos/acme/api/issues/7",
+          "html_url": "https://github.com/acme/api/issues/7",
+          "id": 9007,
+          "node_id": "I_kwDOAcmeApi7",
+          "number": 7,
+          "title": "Bump the client SDK",
+          "user": {
+            "login": "acme-demo"
+          },
+          "labels": [
+            {
+              "name": "backend"
+            }
+          ],
+          "state": "open",
+          "assignees": [
+            {
+              "login": "acme-demo"
+            }
+          ],
+          "milestone": {
+            "number": 3,
+            "title": "v1.2"
+          },
+          "comments": 0,
+          "created_at": "2026-10-01T09:00:00Z",
+          "updated_at": "2026-10-17T09:00:00Z",
+          "closed_at": null,
+          "body": "The bump the client sdk issue.",
+          "pull_request": {
+            "url": "https://api.github.com/repos/acme/api/pulls/7",
+            "html_url": "https://github.com/acme/api/pull/7"
+          }
+        },
+        {
+          "url": "https://api.github.com/repos/acme/api/issues/8",
+          "html_url": "https://github.com/acme/api/issues/8",
+          "id": 9008,
+          "node_id": "I_kwDOAcmeApi8",
+          "number": 8,
+          "title": "Log slow requests",
+          "user": {
+            "login": "acme-demo"
+          },
+          "labels": [
+            {
+              "name": "backend"
+            },
+            {
+              "name": "observability"
+            }
+          ],
+          "state": "open",
+          "assignees": [
+            {
+              "login": "acme-demo"
+            }
+          ],
+          "milestone": {
+            "number": 3,
+            "title": "v1.2"
+          },
+          "comments": 0,
+          "created_at": "2026-10-01T09:00:00Z",
+          "updated_at": "2026-10-18T09:00:00Z",
+          "closed_at": null,
+          "body": "The log slow requests issue."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "n": 44,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "Filter the task list by tag",
+    "body": "Add a `tag` query parameter to GET /tasks that returns only the tasks with that tag. Depends on #52, which adds the tags table: this cannot merge before it.",
+    "issueType": "Task",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [
+      {
+        "number": 52,
+        "state": "OPEN",
+        "url": "https://github.com/acme/demo/issues/52",
+        "repository": {
+          "nameWithOwner": "acme/demo"
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "reviewer-b"
+            }
+          ]
+        }
+      }
+    ],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

@@ -1,0 +1,108 @@
+// The guard every release-path upload and the publish run first: the tag still names this run's
+// commit, and the release is still a draft. Else a re-run of an older run, or of one job of a
+// published release, would mix two commits' files or replace an asset `latest.json` points at.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { draftProblems } from "./draft-guard.mjs";
+
+const SHA = "a".repeat(40);
+const OTHER = "b".repeat(40);
+const RUN = { repo: "owner/app", tag: "v0.2.0", sha: SHA };
+
+/** A fake `gh`: the tag's commit and the release's draft flag, each an answer or a failure. */
+function fakeGh({ commit = { stdout: `${SHA}\n` }, draft = { stdout: "true\n" } } = {}) {
+  const calls = [];
+  const gh = (args) => {
+    calls.push(args);
+    const answer = args[0] === "api" ? commit : draft;
+    return { status: answer.status ?? 0, stdout: answer.stdout ?? "", stderr: answer.stderr ?? "" };
+  };
+  return { gh, calls };
+}
+
+test("a draft whose tag names this run's commit passes", () => {
+  const { gh, calls } = fakeGh();
+  assert.deepEqual(draftProblems(RUN, gh), []);
+  assert.deepEqual(calls, [
+    ["api", "repos/owner/app/commits/v0.2.0", "--jq", ".sha"],
+    ["release", "view", "v0.2.0", "--json", "isDraft", "--jq", ".isDraft"],
+  ]);
+});
+
+test("a tag moved to another commit is refused, naming both", () => {
+  const { gh } = fakeGh({ commit: { stdout: `${OTHER}\n` } });
+  const [problem, ...rest] = draftProblems(RUN, gh);
+  assert.match(problem, new RegExp(`v0\\.2\\.0 is at ${OTHER}.*${SHA}`));
+  assert.deepEqual(rest, []);
+});
+
+test("a published release is refused", () => {
+  const { gh } = fakeGh({ draft: { stdout: "false\n" } });
+  assert.deepEqual(draftProblems(RUN, gh).length, 1);
+  assert.match(draftProblems(RUN, gh)[0], /v0\.2\.0 is published/);
+});
+
+test("a read that fails is refused with its last line, never read as a pass", () => {
+  const { gh } = fakeGh({
+    commit: { status: 1, stderr: "detail\ngh: Not Found (HTTP 404)\n" },
+    draft: { status: 1, stderr: "release not found\n" },
+  });
+  const problems = draftProblems(RUN, gh);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /HTTP 404/);
+  assert.match(problems[1], /release not found/);
+});
+
+// prepare's check before it deletes an earlier run's draft: there may be no draft yet, so only
+// the tag's commit is read, and a moved tag stops a re-run before it deletes a newer run's draft.
+test("tagOnly reads only the tag's commit", () => {
+  const { gh, calls } = fakeGh({ draft: { status: 1, stderr: "release not found\n" } });
+  assert.deepEqual(draftProblems(RUN, gh, { tagOnly: true }), []);
+  assert.deepEqual(calls, [["api", "repos/owner/app/commits/v0.2.0", "--jq", ".sha"]]);
+  const moved = fakeGh({ commit: { stdout: `${OTHER}\n` } });
+  assert.match(draftProblems(RUN, moved.gh, { tagOnly: true }).join("\n"), /is at/);
+});
+
+test("a missing tag, commit or repository is refused before any call", () => {
+  for (const missing of ["repo", "tag", "sha"]) {
+    const { gh, calls } = fakeGh();
+    assert.throws(() => draftProblems({ ...RUN, [missing]: "" }, gh), new RegExp(missing === "sha" ? "GITHUB_SHA" : missing === "repo" ? "GH_REPO" : "tag"));
+    assert.deepEqual(calls, []);
+  }
+});
+
+const scratch = mkdtempSync(join(tmpdir(), "draft-guard-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+// A stub `gh` answering the tag's commit with $GH_STUB_SHA and the draft flag with $GH_STUB_DRAFT.
+const STUB_GH = `#!/usr/bin/env node
+const argv = process.argv.slice(2);
+process.stdout.write((argv[0] === "api" ? process.env.GH_STUB_SHA : process.env.GH_STUB_DRAFT) + "\\n");
+`;
+
+test("the command exits 0 on a pass and 1 with each problem on stderr", { skip: process.platform === "win32" }, () => {
+  const gh = join(scratch, "gh");
+  writeFileSync(gh, STUB_GH);
+  chmodSync(gh, 0o755);
+  const script = join(dirname(fileURLToPath(import.meta.url)), "draft-guard.mjs");
+  const env = (sha, draft) => ({ ...process.env, PATH: `${scratch}${delimiter}${process.env.PATH}`, GH_REPO: "owner/app", GITHUB_SHA: SHA, GH_STUB_SHA: sha, GH_STUB_DRAFT: draft });
+
+  const pass = spawnSync(process.execPath, [script, "v0.2.0"], { encoding: "utf8", env: env(SHA, "true") });
+  assert.equal(pass.status, 0, pass.stderr);
+
+  const fail = spawnSync(process.execPath, [script, "v0.2.0"], { encoding: "utf8", env: env(OTHER, "false") });
+  assert.equal(fail.status, 1);
+  assert.match(fail.stderr, /is at/);
+  assert.match(fail.stderr, /is published/);
+
+  const tagOnly = spawnSync(process.execPath, [script, "--tag-only", "v0.2.0"], { encoding: "utf8", env: env(SHA, "false") });
+  assert.equal(tagOnly.status, 0, tagOnly.stderr);
+  const moved = spawnSync(process.execPath, [script, "--tag-only", "v0.2.0"], { encoding: "utf8", env: env(OTHER, "true") });
+  assert.equal(moved.status, 1);
+  assert.match(moved.stderr, /is at/);
+});

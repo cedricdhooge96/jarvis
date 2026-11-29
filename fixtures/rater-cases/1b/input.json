@@ -1,0 +1,18 @@
+{
+  "n": 41,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "Due dates show one day early west of UTC",
+    "body": "A task due on 14 March shows \"Mar 13\" in the task list for users in New York. Users east of UTC see the right day.\n\nSteps: set the browser's time zone to America/New_York, open the task list, look at a task due 2026-03-14.\n\nExpected: the list shows the due date as stored, whatever the browser's time zone.",
+    "issueType": "Bug",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

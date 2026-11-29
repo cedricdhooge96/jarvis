@@ -1,0 +1,49 @@
+{
+  "draft": false,
+  "cells": [
+    "c3/medium"
+  ],
+  "signals": {
+    "size": [
+      "few"
+    ],
+    "clarity": [
+      "named"
+    ],
+    "novelty": [
+      "edit",
+      "extend"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "absent"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/64"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 0
+  },
+  "tldrPoints": [
+    "GET /tasks takes sort=due: earliest due date first, tasks with no due date last",
+    "any other sort value is refused with 400",
+    "without sort the order stays as it is"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "where tasks with no due date go: the body says last",
+    "what an unknown sort value does: the body says it is refused with 400",
+    "what the order is without sort: the body says it stays, and order=title keeps working"
+  ],
+  "canary": null,
+  "secret": null
+}

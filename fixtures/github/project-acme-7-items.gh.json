@@ -1,0 +1,377 @@
+{
+  "items": [
+    {
+      "id": "PVTI_acme7_10",
+      "title": "Set up the CI pipeline",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "Lint, test and build on every push.",
+        "number": 10,
+        "repository": "acme/demo",
+        "title": "Set up the CI pipeline",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/10"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "Done",
+      "priority": "P0",
+      "estimate": 2,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_11",
+      "title": "Fix the login redirect",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "The login page sends a signed-in user back to the login page.\n\nFixed by acme/demo#38.",
+        "number": 11,
+        "repository": "acme/demo",
+        "title": "Fix the login redirect",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/11"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "In Progress",
+      "priority": "P1",
+      "estimate": 2,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_12",
+      "title": "Translate the settings page",
+      "assignees": [],
+      "content": {
+        "body": "Every label of the settings page in Dutch and French. Held until the copy is final.",
+        "number": 12,
+        "repository": "acme/demo",
+        "title": "Translate the settings page",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/12"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "On Hold",
+      "priority": "P2",
+      "estimate": 3,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_13",
+      "title": "Retry failed uploads",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "An upload that fails on a network error is retried three times with back-off before the user sees an error.",
+        "number": 13,
+        "repository": "acme/demo",
+        "title": "Retry failed uploads",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/13"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "On Hold",
+      "priority": "P1",
+      "estimate": 5,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_15",
+      "title": "Add the audit log",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "<!-- template -->\n## Goal\n\nEvery admin action writes an audit entry: who, what, when. Needs the event bus from acme/demo#31 first.",
+        "number": 15,
+        "repository": "acme/demo",
+        "title": "Add the audit log",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/15"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "Todo",
+      "priority": "P0",
+      "estimate": 8,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_16",
+      "title": "Show audit entries in the admin view",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "A paged table of the audit entries in the admin view, newest first, filterable by user.",
+        "number": 16,
+        "repository": "acme/demo",
+        "title": "Show audit entries in the admin view",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/16"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "Todo",
+      "priority": "P1",
+      "estimate": 3,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_17",
+      "title": "Store audit entries",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "A table for audit entries with an index on the user and the time. Entries are never updated or deleted.",
+        "number": 17,
+        "repository": "acme/demo",
+        "title": "Store audit entries",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/17"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "Todo",
+      "priority": "P1",
+      "estimate": 3,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_18",
+      "title": "Audit trail",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "The umbrella for the audit trail: storing the entries and showing them.",
+        "number": 18,
+        "repository": "acme/demo",
+        "title": "Audit trail",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/18"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "Todo",
+      "priority": "P1",
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_19",
+      "title": "Paginate the report list",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "The report list loads every report at once. Load 50 at a time with a cursor.",
+        "number": 19,
+        "repository": "acme/demo",
+        "title": "Paginate the report list",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/19"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "In Progress",
+      "priority": "P2",
+      "estimate": 2,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_20",
+      "title": "Cache the dashboard query",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "The dashboard runs the same aggregate query on every load. Cache it for a minute.",
+        "number": 20,
+        "repository": "acme/demo",
+        "title": "Cache the dashboard query",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/20"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "Todo",
+      "priority": "P2",
+      "estimate": 1,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_21",
+      "title": "Document the export API",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "The export endpoints have no reference page. Write one with an example per format.",
+        "number": 21,
+        "repository": "acme/demo",
+        "title": "Document the export API",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/21"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "In Review",
+      "priority": "P2",
+      "estimate": 1,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_22",
+      "title": "Speed up the search index",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "Rebuilding the search index takes 40 minutes. Index only the documents that changed.",
+        "number": 22,
+        "repository": "acme/demo",
+        "title": "Speed up the search index",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/22"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "In Progress",
+      "priority": "P1",
+      "estimate": 5,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_24",
+      "title": "Remove the legacy importer",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "",
+        "number": 24,
+        "repository": "acme/demo",
+        "title": "Remove the legacy importer",
+        "type": "Issue",
+        "url": "https://github.com/acme/demo/issues/24"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "Todo",
+      "priority": "P2",
+      "estimate": 2,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_api5",
+      "title": "Rate-limit the public endpoints",
+      "assignees": [
+        "acme-demo"
+      ],
+      "content": {
+        "body": "The public endpoints accept any number of requests. Answer 429 above 100 a minute per key.",
+        "number": 5,
+        "repository": "acme/api",
+        "title": "Rate-limit the public endpoints",
+        "type": "Issue",
+        "url": "https://github.com/acme/api/issues/5"
+      },
+      "repository": "https://github.com/acme/api",
+      "status": "Todo",
+      "priority": "P1",
+      "estimate": 3,
+      "iteration": {
+        "duration": 14,
+        "iterationId": "3c1f9a7e",
+        "startDate": "2026-10-26",
+        "title": "Iteration 4"
+      }
+    },
+    {
+      "id": "PVTI_acme7_draft",
+      "title": "Sketch the onboarding flow",
+      "content": {
+        "body": "",
+        "title": "Sketch the onboarding flow",
+        "type": "DraftIssue"
+      },
+      "status": "Todo",
+      "priority": "P2"
+    },
+    {
+      "id": "PVTI_acme7_pr40",
+      "title": "Export the report as CSV",
+      "content": {
+        "body": "Adds a CSV button to the report page.",
+        "number": 40,
+        "repository": "acme/demo",
+        "title": "Export the report as CSV",
+        "type": "PullRequest",
+        "url": "https://github.com/acme/demo/pull/40"
+      },
+      "repository": "https://github.com/acme/demo",
+      "status": "In Review"
+    }
+  ],
+  "totalCount": 16
+}

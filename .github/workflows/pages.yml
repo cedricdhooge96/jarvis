@@ -1,0 +1,90 @@
+name: pages
+
+# The install page (plan P5, D21; ruling P5-R10): GitHub Pages serves `site/` of the newest
+# release, with the slug and the page's address filled (ci/release/fill.mjs), so the served
+# scripts always fit the release's files. On a published release and by hand only, never on a
+# push to main: a script on main may expect files no release has yet.
+#
+# - Only where the repository variable `JARVIS_SITE` is set (the public repository: its Pages
+#   address, `https://<owner>.github.io/<name>`). The private repository has no Pages and sets
+#   none, so this job skips there.
+# - release.yml publishes with its own token, which starts no `release: published` run; its
+#   publish job runs this workflow by `workflow_dispatch` instead. A release published by hand
+#   starts it through `release`.
+# - Whatever the trigger, the job reads the newest release's tag and checks out that tag.
+# - The page loads nothing from another host: its fonts are site/fonts/, copied as they are.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# One deploy at a time; a newer one waits rather than cut a deploy in half.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pages:
+    if: vars.JARVIS_SITE != ''
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # `gh release view` with no tag reads the newest full release (not a draft or prerelease).
+      - name: The newest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          if ! printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::the newest release's tag '$tag' is not v<x.y.z>"
+            exit 1
+          fi
+          echo "serving site/ of $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.latest.outputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The same slug as the release's scripts (release.yml), and the page's own address.
+      - name: Fill the page and the scripts
+        env:
+          JARVIS_SLUG: ${{ vars.JARVIS_UPDATE_REPO || github.repository }}
+          JARVIS_SITE: ${{ vars.JARVIS_SITE }}
+        run: |
+          out="$RUNNER_TEMP/site"
+          rm -rf "$out"
+          node ci/release/fill.mjs "$out" site/index.html site/install.sh site/install.ps1
+          # The page's fonts and their licences, as they are (no placeholder in them).
+          cp -R site/fonts "$out/fonts"
+          ls -l "$out"
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

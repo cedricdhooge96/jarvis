@@ -1,0 +1,8 @@
+{
+  "kind": "addWork",
+  "refs": ["acme/demo#17", "https://github.com/acme/api/issues/5"],
+  "hold": true,
+  "at": "2026-10-28T09:40:00Z",
+  "doneAt": null,
+  "note": null
+}

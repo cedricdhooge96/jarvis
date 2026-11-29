@@ -1,0 +1,1002 @@
+//! The workspace's executor (Ruling R18): one task, beside the batches' readers, that performs
+//! every Item's [`Work`](crate::domain::Work) and every `Work` of no Item, whichever batch or
+//! the loose group the Item is in. So an Item's work outlives a close and follows the Item
+//! through a claim, and no check run, push or review runs twice in one worktree: its dedupe
+//! maps are the machine's one.
+//!
+//! It performs a Worker's start, stop and resume, its tail and relay reads, the QA author, the
+//! design check, the plan reviewer, the checks, the Review step, the push and the base fetch,
+//! the clean up and the purge, each dev server's check (the machine's [`super::Machine`]
+//! `DevServers`: a close never stops a server another batch's Worker uses), each repository's
+//! Setup read, the usage window's probe and wake, the trust writes (one at a time, Ruling F5),
+//! the GitHub writes of no source's board (`poll::PollWork::is_the_executors`: a merge, a review
+//! write, a reply, an issue's close, a branch's read and delete, an umbrella's children, a
+//! Research Item's issue comments) on a poll that probes nothing, the agents poll of every followed Worker
+//! (one list per host, its first a [`WorkOutcome::Reconciled`] every view decides) and the QA
+//! tunnels.
+//!
+//! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
+//! on the view that holds the Item now, and a workspace's on the first open view. It sends no
+//! `Settled`: each reader settles its own source. The actor starts it with the first task and
+//! aborts it only as the engine stops; a watcher of its end stops the engine with an error when
+//! it panics or its loop ends (final review M3), so the shell starts a new one.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, watch};
+use tokio::task::{self, JoinSet};
+
+use super::queue::{BigRepos, Rater, Waiter, Waiting};
+use super::{
+    Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
+    clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down,
+    plan_review, poll, publish, purge_logs, qa, resume, review, serve_work, setup, setup_work,
+    start, start_worker, stop, tunnel, window_work, workers, write_trust,
+};
+use crate::domain::hold::NewIssue;
+use crate::domain::qa::TunnelKey;
+use crate::domain::review::ReviewerSpec;
+use crate::domain::worker::{FollowedWorker, WorkerName};
+use crate::domain::{BatchId, HostName, InboxId, ItemId, RepoName, Work, WorkOutcome, WorkerEvent};
+use crate::github::GithubClient;
+use crate::host::HostTokens;
+
+/// What the executor is handed as it starts, each a `watch` the actor tells after a commit.
+#[derive(Debug, Clone)]
+pub struct ExecutorStart {
+    /// The Workers the agents poll follows: every Item's of the state
+    /// (`worker::followed_workers`), none under the write guard (Ruling 3B-P7).
+    pub workers: watch::Receiver<Vec<FollowedWorker>>,
+    /// The QA tunnels the state wants (`qa::tunnels_wanted`): none under the write guard.
+    pub tunnels: watch::Receiver<BTreeSet<TunnelKey>>,
+    /// Each repository's Setup, as the actor last told.
+    pub setups: watch::Receiver<SetupBook>,
+    /// What each repository's calls read of the store as it began; then
+    /// [`WorkCommand::Raters`].
+    pub raters: RaterBook,
+    /// `--write-guard`: no Worker's work reaches it (the actor keeps it back).
+    pub write_guard: bool,
+    /// The repositories an open batch or the loose group holds an unended Item of: a dev
+    /// server of none of them stops (Ruling R24).
+    pub repos: watch::Receiver<BTreeSet<RepoName>>,
+}
+
+/// The hosts the executor's Setup reads wait for, each read's word kept apart.
+#[derive(Default)]
+struct Awaited(std::collections::BTreeMap<Waiter, HostName>);
+
+impl Awaited {
+    /// Notes that `waiter` waits for `host` (or no longer waits); the set when it changed.
+    fn note(&mut self, waiter: Waiter, host: Option<HostName>) -> Option<BTreeSet<HostName>> {
+        let before: BTreeSet<HostName> = self.0.values().cloned().collect();
+        match host {
+            Some(host) => self.0.insert(waiter, host),
+            None => self.0.remove(&waiter),
+        };
+        let after: BTreeSet<HostName> = self.0.values().cloned().collect();
+        (after != before).then_some(after)
+    }
+}
+
+/// The calls whose result went out and the actor has not answered yet, each with the count of
+/// results sent with it: a second call for one of them is the same call. The rules ask a call
+/// again at each commit while its Item waits for it, and a commit an earlier result made can
+/// come before the result's own; once the actor answered it, the state holds what it came to.
+struct Unanswered<K>(Vec<(K, usize)>);
+
+impl<K> Default for Unanswered<K> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K> Unanswered<K> {
+    /// Notes that `key`'s result went out as the `at`th result sent.
+    fn sent(&mut self, key: K, at: usize) {
+        self.0.push((key, at));
+    }
+
+    /// Whether a result `same` names is not answered yet, with `applied` answers in.
+    fn holds(&self, applied: usize, same: impl Fn(&K) -> bool) -> bool {
+        self.0.iter().any(|(key, at)| applied < *at && same(key))
+    }
+
+    /// Forgets each result answered, with `applied` answers in.
+    fn answered(&mut self, applied: usize) {
+        self.0.retain(|(_, at)| applied < *at);
+    }
+}
+
+/// The executor's loop, until the actor aborts it or is gone.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the executor's one select over its I/O, an arm per kind of work; each arm's work is a call"
+)]
+pub(super) async fn run(
+    github: GithubClient,
+    hosts: HostTokens,
+    machine: Machine,
+    start: ExecutorStart,
+    results: BatchResults,
+    mut commands: mpsc::UnboundedReceiver<WorkCommand>,
+) {
+    let ExecutorStart {
+        workers: followed,
+        tunnels,
+        setups: setup_book,
+        raters,
+        write_guard,
+        repos: mut in_use,
+    } = start;
+    let (raters_now, raters) = watch::channel(raters);
+    let link = Arc::new(Link::new(
+        BatchId::workspace(),
+        results,
+        Arc::clone(&machine.reading),
+    ));
+    let rater = Arc::new(Rater {
+        github: github.clone(),
+        hosts: hosts.clone(),
+        setups: setup_book.clone(),
+        elsewhere: watch::channel(BTreeSet::new()).1,
+        project: None,
+        projects: Arc::clone(&machine.projects),
+        has_project: false,
+        big_repos: BigRepos::default(),
+        raters: raters.clone(),
+        write_guard,
+        dev_servers: Arc::clone(&machine.dev_servers),
+        reading: Arc::clone(&machine.reading),
+        places: Arc::clone(&machine.ratings),
+    });
+    // A Worker's work finds its clone on a host: with no scan yet it would fail with "no host
+    // holds a clone", as a resumed batch's handed work would.
+    if !hosts.scanned(start::SCAN_WAIT).await {
+        tracing::warn!("a host did not scan its clones in time");
+    }
+    let (poll_out, mut polled) = mpsc::unbounded_channel::<WorkOutcome>();
+    // Dropped with the task: the agents poll, the tunnels and the GitHub writes end with it.
+    let mut polling: JoinSet<()> = JoinSet::new();
+    polling.spawn(tunnel::follow(
+        hosts.ssh_program().to_owned(),
+        tunnels,
+        poll_out.clone(),
+    ));
+    polling.spawn(workers::poll(hosts.clone(), followed, poll_out.clone()));
+    let (poll_work, jobs) = mpsc::unbounded_channel::<poll::PollWork>();
+    let writes = poll::Poll::writes_only(github.clone(), hosts.clone(), setup_book.clone(), jobs);
+    polling.spawn(writes.serve_jobs(poll_out.clone()));
+    let (waits, mut waiting) = mpsc::unbounded_channel::<Waiting>();
+    let mut awaited = Awaited::default();
+    let mut trusts = TrustWrites::default();
+    let mut trusting: BTreeSet<RepoName> = BTreeSet::new();
+    // The machine each queued trust write goes to, when its card named one (P3 Task 7).
+    let mut trust_hosts: HashMap<RepoName, HostName> = HashMap::new();
+    let mut starts: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut starting: HashMap<task::Id, ItemId> = HashMap::new();
+    let mut tails: JoinSet<Option<WorkOutcome>> = JoinSet::new();
+    let mut qas: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
+    let mut authoring: HashMap<task::Id, Authoring> = HashMap::new();
+    let mut designs: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
+    let mut checking: HashMap<task::Id, design_check::Checking> = HashMap::new();
+    let mut reviews: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
+    let mut reviewing: HashMap<task::Id, plan_review::Reviewing> = HashMap::new();
+    let mut cleans: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut cleaning: HashMap<task::Id, (ItemId, WorkerName)> = HashMap::new();
+    // A purge that did not land is sent again at the next Board commit: its record stays.
+    let mut purges: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut serves: JoinSet<Option<WorkOutcome>> = JoinSet::new();
+    // The repositories whose dev server did not start, their port read again at each tick: one
+    // that listens (started by hand) is sent as up, and its Items go (Task 15 review).
+    let mut down: BTreeSet<RepoName> = BTreeSet::new();
+    // The stops of servers no open work uses any more (Ruling R24).
+    let mut releases: JoinSet<()> = JoinSet::new();
+    let mut recheck = tokio::time::interval_at(
+        tokio::time::Instant::now() + workers::DEV_SERVER_RECHECK,
+        workers::DEV_SERVER_RECHECK,
+    );
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The usage window's probe: one at a time, a second asked while one runs, or before the
+    // actor answered its reading, being the same (the actor holds the probe's time once it
+    // answered, and asks no other until it is stale).
+    let mut probes: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut applied: usize = 0;
+    let mut probe_sent: Unanswered<()> = Unanswered::default();
+    let mut qa_sent: Unanswered<Authoring> = Unanswered::default();
+    let mut design_sent: Unanswered<design_check::Checking> = Unanswered::default();
+    let mut plan_sent: Unanswered<plan_review::Reviewing> = Unanswered::default();
+    let mut checks_sent: Unanswered<(ItemId, String)> = Unanswered::default();
+    let mut review_sent: Unanswered<(ItemId, String)> = Unanswered::default();
+    let mut push_sent: Unanswered<ItemId> = Unanswered::default();
+    let mut wake: Option<tokio::time::Instant> = None;
+    // The Setup reads, one per repository at a time, each with its `workspace.usage`.
+    let mut setups: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
+    // The flow file reads (P4 Task 11), one per repository at a time.
+    let mut file_reads: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut reading_file: HashMap<task::Id, RepoName> = HashMap::new();
+    let mut reading_setup: HashMap<task::Id, RepoName> = HashMap::new();
+    // The issue drafts' calls and creates (D12), one per request at a time.
+    let mut drafts: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
+    let mut drafting: HashMap<task::Id, (InboxId, RepoName)> = HashMap::new();
+    let mut creates: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut creating: HashMap<task::Id, draft::CreateOrder> = HashMap::new();
+    // The runs of the checks, one per Item and commit at a time, the machine's one dedupe: a
+    // check run never runs twice in one worktree, whichever batch the Item is in now.
+    let mut checks_runs: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut running_checks: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    let mut review_runs: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
+    let mut running_reviews: HashMap<task::Id, (ItemId, String, Vec<ReviewerSpec>)> =
+        HashMap::new();
+    // The own steps' runs (P4 Task 5): a command, a review, a fresh agent; one per Item, step
+    // and commit at a time.
+    let mut own_runs: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
+    let mut running_own: HashMap<task::Id, OwnKey> = HashMap::new();
+    let mut own_sent: Unanswered<OwnKey> = Unanswered::default();
+    // The pushes, one per Item at a time; the base fetches on the same set.
+    let mut pushes: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut pushing: HashMap<task::Id, ItemId> = HashMap::new();
+    let mut fetching: HashMap<task::Id, ItemId> = HashMap::new();
+    loop {
+        let on = trust_hosts.clone();
+        trusts.spawn(Vec::new(), |repo| {
+            let host = on.get(&repo).cloned();
+            write_trust(rater.hosts.clone(), repo, host)
+        });
+        tokio::select! {
+            biased;
+            Some(Waiting { waiter, host }) = waiting.recv() => {
+                // A draft's wait is said on its request too (P4 Task 6).
+                let draft = match &waiter {
+                    Waiter::Draft(request) => Some(WorkOutcome::DraftWaits {
+                        request: request.clone(),
+                        host: host.clone(),
+                    }),
+                    _ => None,
+                };
+                if let Some(hosts) = awaited.note(waiter, host)
+                    && !link.await_hosts(hosts).await
+                {
+                    return;
+                }
+                if let Some(outcome) = draft
+                    && !link.send(outcome).await
+                {
+                    return;
+                }
+            },
+            command = commands.recv() => match command {
+                Some(WorkCommand::Start(order)) => {
+                    let item = order.facts.id.clone();
+                    let repo = RepoName::new(order.facts.item.repo.as_str()).ok();
+                    let facts = repo.and_then(|repo| machine.repo_facts(&repo));
+                    let me = rater.hosts.github_login().unwrap_or_default();
+                    let start = start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me);
+                    starting.insert(starts.spawn(start).id(), item);
+                }
+                Some(WorkCommand::Stop(order)) => {
+                    let item = order.item.clone();
+                    starting.insert(starts.spawn(stop(rater.hosts.clone(), *order)).id(), item);
+                }
+                Some(WorkCommand::Resume(order)) => {
+                    let item = order.item.clone();
+                    starting.insert(starts.spawn(resume(rater.hosts.clone(), *order)).id(), item);
+                }
+                Some(WorkCommand::CleanUp(order)) => {
+                    let names = (order.item.clone(), order.name.clone());
+                    cleaning.insert(cleans.spawn(clean_up(rater.hosts.clone(), *order)).id(), names);
+                }
+                Some(WorkCommand::PurgeLog(order)) => {
+                    tracing::info!(
+                        item = %order.item,
+                        name = %order.name,
+                        sessions = order.session_ids.len(),
+                        "the session logs' purge is sent"
+                    );
+                    purges.spawn(purge_logs(rater.hosts.clone(), *order));
+                }
+                Some(WorkCommand::Tail(worker)) => {
+                    tails.spawn(workers::read_tail(rater.hosts.clone(), worker));
+                }
+                Some(WorkCommand::Relay(order)) => {
+                    let read = workers::read_relay(rater.hosts.clone(), *order);
+                    tails.spawn(async move { Some(read.await) });
+                }
+                // One author per Item, commit and round: a second `Work::Qa` for one in flight
+                // (a dev server's `Ok` again, a reconcile) is the same call.
+                Some(WorkCommand::Qa(order)) => {
+                    let call = Authoring::of(&order);
+                    if !authoring.values().any(|running| running.same(&call))
+                        && !qa_sent.holds(applied, |sent| sent.same(&call))
+                    {
+                        let task = qas.spawn(qa::author(Arc::clone(&rater), *order));
+                        authoring.insert(task.id(), call);
+                    }
+                }
+                // One run per Item and commit: a second for one in flight (a reconcile, an Item
+                // that joined another batch) is the same run.
+                Some(WorkCommand::Checks(order)) => {
+                    let key = (order.item.clone(), order.sha.clone());
+                    if !running_checks.values().any(|running| *running == key)
+                        && !checks_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let task = checks_runs.spawn(checks::run_checks(rater.hosts.clone(), *order));
+                        running_checks.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::Review(order)) => {
+                    let key = (order.item.clone(), order.sha.clone());
+                    if !running_reviews
+                        .values()
+                        .any(|(item, sha, _)| (item, sha) == (&key.0, &key.1))
+                        && !review_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let reading = rater
+                            .reading
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clone();
+                        let reviewers = order.reviewers.clone();
+                        let task = review_runs.spawn(review::run_review(rater.hosts.clone(), reading, *order));
+                        running_reviews.insert(task.id(), (key.0, key.1, reviewers));
+                    }
+                }
+                Some(WorkCommand::OwnCommand(order)) => {
+                    let key = OwnKey::command(&order);
+                    if !running_own.values().any(|running| *running == key)
+                        && !own_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let hosts = rater.hosts.clone();
+                        let task = own_runs.spawn(async move {
+                            (checks::run_own_command(hosts, *order).await, Vec::new())
+                        });
+                        running_own.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::OwnReview(order)) => {
+                    let key = OwnKey::review(&order);
+                    if !running_own.values().any(|running| *running == key)
+                        && !own_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let reading = rater
+                            .reading
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clone();
+                        let task = own_runs.spawn(review::run_own_review(rater.hosts.clone(), reading, *order));
+                        running_own.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::FreshAgent(order)) => {
+                    let key = OwnKey::fresh(&order);
+                    if !running_own.values().any(|running| *running == key)
+                        && !own_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let reading = rater
+                            .reading
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clone();
+                        let task = own_runs.spawn(review::ask_fresh_agent(rater.hosts.clone(), reading, *order));
+                        running_own.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::FetchBase(order)) => {
+                    let item = order.item.clone();
+                    let task = pushes.spawn(publish::fetch_base(rater.hosts.clone(), *order));
+                    fetching.insert(task.id(), item);
+                }
+                // One push per Item: a second for one in flight (a reconcile, an Item that joined
+                // another batch) is the same push.
+                Some(WorkCommand::Push(order)) => {
+                    if !pushing.values().any(|item| *item == order.item)
+                        && !push_sent.holds(applied, |item| *item == order.item)
+                    {
+                        let item = order.item.clone();
+                        let task = pushes.spawn(publish::push(rater.hosts.clone(), rater.github.clone(), *order));
+                        pushing.insert(task.id(), item);
+                    }
+                }
+                Some(WorkCommand::DesignCheck(order)) => {
+                    let call = design_check::Checking::of(&order);
+                    if !checking.values().any(|running| *running == call)
+                        && !design_sent.holds(applied, |sent| *sent == call)
+                    {
+                        let task = designs.spawn(design_check::check(Arc::clone(&rater), *order));
+                        checking.insert(task.id(), call);
+                    }
+                }
+                Some(WorkCommand::PlanReview(order)) => {
+                    let call = plan_review::Reviewing::of(&order);
+                    if !reviewing.values().any(|running| *running == call)
+                        && !plan_sent.holds(applied, |sent| *sent == call)
+                    {
+                        let task = reviews.spawn(plan_review::review(Arc::clone(&rater), *order));
+                        reviewing.insert(task.id(), call);
+                    }
+                }
+                Some(WorkCommand::Raters(book)) => {
+                    raters_now.send_replace(book);
+                }
+                // A source's: no reader's command reaches the executor.
+                Some(WorkCommand::Parked(_) | WorkCommand::Follow(_) | WorkCommand::Close) => {}
+                Some(command @ (WorkCommand::Applied(_) | WorkCommand::Work(_))) => {
+                    if matches!(command, WorkCommand::Applied(_)) {
+                        applied += 1;
+                        probe_sent.answered(applied);
+                        qa_sent.answered(applied);
+                        design_sent.answered(applied);
+                        plan_sent.answered(applied);
+                        checks_sent.answered(applied);
+                        review_sent.answered(applied);
+                        own_sent.answered(applied);
+                        push_sent.answered(applied);
+                    }
+                    let (WorkCommand::Applied(work) | WorkCommand::Work(work)) = &command else {
+                        continue;
+                    };
+                    for job in poll::PollWork::of(work) {
+                        // The writes' poll lives as long as this loop.
+                        let _ = poll_work.send(job);
+                    }
+                    for piece in work {
+                        if let Work::Trust { repo, host } = piece
+                            && trusting.insert(repo.clone())
+                        {
+                            // The machine its card named (P3 Task 7); none: the first with the clone.
+                            match host {
+                                Some(host) => trust_hosts.insert(repo.clone(), host.clone()),
+                                None => trust_hosts.remove(repo),
+                            };
+                            let on = trust_hosts.clone();
+                            trusts.spawn(vec![repo.clone()], |repo| {
+                                let host = on.get(&repo).cloned();
+                                write_trust(rater.hosts.clone(), repo, host)
+                            });
+                        }
+                    }
+                    for serve in serve_work(&command) {
+                        serves.spawn(ensure_dev_server(Arc::clone(&rater), serve));
+                    }
+                    for repo in setup_work(&command) {
+                        // A second read of a repository in flight is the same read.
+                        if !reading_setup.values().any(|reading| *reading == repo) {
+                            let order = setup::SetupOrder {
+                                settings: raters.borrow().setup(&repo).settings,
+                                reading: rater.reading.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+                                // Review I3: read on the Tie's machine.
+                                tie: rater.setups.borrow().by_repo.get(&repo).map(|setup| setup.machines.value.clone()).unwrap_or_default(),
+                                repo: repo.clone(),
+                            };
+                            let says = {
+                                let waits = waits.clone();
+                                let repo = repo.clone();
+                                move |host| {
+                                    // The channel is gone only with this task, which takes the read with it.
+                                    let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host });
+                                }
+                            };
+                            let task = setups.spawn(setup::read_setup(rater.hosts.clone(), order, says));
+                            reading_setup.insert(task.id(), repo);
+                        }
+                    }
+                    for piece in work {
+                        if let Work::ReadFlowFile { repo, known, after } = piece
+                            && !reading_file.values().any(|reading| reading == repo)
+                        {
+                            let order = flow_file::ReadOrder {
+                                repo: repo.clone(),
+                                known: known.clone(),
+                                after: after.clone(),
+                            };
+                            let task = file_reads.spawn(flow_file::read(rater.hosts.clone(), rater.github.clone(), order));
+                            reading_file.insert(task.id(), repo.clone());
+                        }
+                    }
+                    for piece in work {
+                        match piece {
+                            Work::DraftIssue { request, repo, text }
+                                if !drafting.values().any(|(running, _)| running == request) =>
+                            {
+                                let order = draft::DraftOrder {
+                                    request: request.clone(),
+                                    repo: repo.clone(),
+                                    text: text.clone(),
+                                    settings: raters.borrow().setup(repo).settings,
+                                    reading: rater.reading.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+                                    tie: rater.setups.borrow().setup(repo).machines.value,
+                                };
+                                let says = {
+                                    let waits = waits.clone();
+                                    let request = request.clone();
+                                    move |host| {
+                                        // The channel is gone only with this task, which takes the call with it.
+                                        let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host });
+                                    }
+                                };
+                                let task = drafts.spawn(draft::draft(rater.hosts.clone(), order, says));
+                                drafting.insert(task.id(), (request.clone(), repo.clone()));
+                            }
+                            Work::CreateIssue { request, draft: doc, repo, title, body }
+                                if !creating.values().any(|running| running.request == *request) =>
+                            {
+                                let order = draft::CreateOrder {
+                                    request: request.clone(),
+                                    draft: doc.clone(),
+                                    issue: NewIssue { repo: repo.clone(), title: title.clone(), body: body.clone() },
+                                };
+                                let task = creates.spawn(draft::create(rater.github.clone(), order.clone()));
+                                creating.insert(task.id(), order);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let (probe, woken) = window_work(&command);
+                    let unanswered = probe_sent.holds(applied, |()| true);
+                    if let Some(repo) = probe.filter(|_| probes.is_empty() && !unanswered) {
+                        let tie = rater.setups.borrow().setup(&repo).machines.value;
+                        probes.spawn(super::rate::read_windows(rater.hosts.clone(), repo, tie));
+                    }
+                    if let Some(at) = woken.as_ref().map(instant_of) {
+                        wake = Some(wake.map_or(at, |was| was.min(at)));
+                    }
+                }
+                // The actor is gone, and the engine with it.
+                None => return,
+            },
+            Ok(()) = in_use.changed() => {
+                let repos = in_use.borrow_and_update().clone();
+                let dev_servers = Arc::clone(&machine.dev_servers);
+                releases.spawn(async move { dev_servers.release(&repos).await });
+            },
+            Some(_) = releases.join_next(), if !releases.is_empty() => {},
+            Some(outcome) = polled.recv() => {
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            Some(joined) = starts.join_next_with_id(), if !starts.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a Worker's start ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some(item) = starting.remove(&id) else { continue };
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::Worker {
+                    item,
+                    event: WorkerEvent::StartFailed {
+                        reason: "the start stopped".to_owned(),
+                    },
+                });
+                note_down(&mut down, &outcome);
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            Some(joined) = serves.join_next(), if !serves.is_empty() => {
+                let outcome = joined.unwrap_or_else(|error| {
+                    tracing::error!(%error, "a dev server's check ended without a result");
+                    None
+                });
+                if let Some(outcome) = outcome {
+                    note_down(&mut down, &outcome);
+                    if !link.send(outcome).await {
+                        return;
+                    }
+                }
+            },
+            _ = recheck.tick(), if !down.is_empty() => {
+                for repo in down.clone() {
+                    let rater = Arc::clone(&rater);
+                    serves.spawn(async move {
+                        let setup = rater.setup_of(&repo);
+                        let dev = setup.dev_server.value.as_ref();
+                        let port = workers::dev_server_listens(&rater.hosts, &repo, dev).await?;
+                        Some(WorkOutcome::DevServer { repo, outcome: Ok(port) })
+                    });
+                }
+            },
+            Some(joined) = qas.join_next_with_id(), if !qas.is_empty() => {
+                let (id, outcome, agent) = match joined {
+                    Ok((id, (outcome, agent))) => (id, Some(outcome), agent),
+                    Err(error) => {
+                        tracing::error!(%error, "a QA author's call ended without a result");
+                        (error.id(), None, None)
+                    }
+                };
+                let Some(call) = authoring.remove(&id) else { continue };
+                let Authoring { item, url, sha, round } = Authoring {
+                    item: call.item.clone(),
+                    url: call.url.clone(),
+                    sha: call.sha.clone(),
+                    round: call.round,
+                };
+                if let Some(agent) = agent
+                    && !link.send(agent).await
+                {
+                    return;
+                }
+                // A call that panicked failed: `retry` runs it again.
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::Qa {
+                    item,
+                    url,
+                    sha,
+                    round,
+                    outcome: crate::domain::qa::QaOutcome::Failed("the QA author stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                qa_sent.sent(call, link.sent());
+            },
+            Some(joined) = designs.join_next_with_id(), if !designs.is_empty() => {
+                let (id, outcome, agent) = match joined {
+                    Ok((id, (outcome, agent))) => (id, Some(outcome), agent),
+                    Err(error) => {
+                        tracing::error!(%error, "a design check ended without a result");
+                        (error.id(), None, None)
+                    }
+                };
+                let Some(call) = checking.remove(&id) else { continue };
+                if let Some(agent) = agent
+                    && !link.send(agent).await
+                {
+                    return;
+                }
+                let outcome = outcome.unwrap_or_else(|| call.clone().stopped());
+                if !link.send(outcome).await {
+                    return;
+                }
+                design_sent.sent(call, link.sent());
+            },
+            Some(joined) = reviews.join_next_with_id(), if !reviews.is_empty() => {
+                let (id, outcome, before) = match joined {
+                    Ok((id, (outcome, before))) => (id, Some(outcome), before),
+                    Err(error) => {
+                        tracing::error!(%error, "a plan reviewer's call ended without a result");
+                        (error.id(), None, Vec::new())
+                    }
+                };
+                let Some(call) = reviewing.remove(&id) else { continue };
+                for line in before {
+                    if !link.send(line).await {
+                        return;
+                    }
+                }
+                let outcome = outcome.unwrap_or_else(|| call.clone().stopped());
+                if !link.send(outcome).await {
+                    return;
+                }
+                plan_sent.sent(call, link.sent());
+            },
+            Some(joined) = probes.join_next(), if !probes.is_empty() => {
+                let outcome = joined.unwrap_or_else(|error| {
+                    tracing::error!(%error, "the usage window's probe ended without a result");
+                    WorkOutcome::WindowsRead { agent: None, failed: Some("the probe stopped".to_owned()) }
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                probe_sent.sent((), link.sent());
+            },
+            Some(joined) = drafts.join_next_with_id(), if !drafts.is_empty() => {
+                let (id, outcome, agent) = match joined {
+                    Ok((id, (outcome, agent))) => (id, Some(outcome), agent),
+                    Err(error) => {
+                        tracing::error!(%error, "an issue draft's call ended without a result");
+                        (error.id(), None, None)
+                    }
+                };
+                let Some((request, repo)) = drafting.remove(&id) else { continue };
+                // A call that ended, or panicked, waits for no host any more.
+                if let Some(hosts) = awaited.note(Waiter::Draft(request.clone()), None)
+                    && !link.await_hosts(hosts).await
+                {
+                    return;
+                }
+                if let Some(agent) = agent
+                    && !link.send(agent).await
+                {
+                    return;
+                }
+                // A call that panicked failed: the words become the request Item.
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::Drafted {
+                    request,
+                    repo,
+                    outcome: Err("the draft call stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            Some(joined) = creates.join_next_with_id(), if !creates.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "an issue's create ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some(order) = creating.remove(&id) else { continue };
+                // A create that panicked may have reached GitHub: the draft is asked again with
+                // the words of a lost create (fix round 1, M2).
+                let outcome = outcome.unwrap_or_else(|| draft::lost_create(order));
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            Some(joined) = file_reads.join_next_with_id(), if !file_reads.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a flow file read ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some(repo) = reading_file.remove(&id) else { continue };
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::FlowFileRead {
+                    repo,
+                    read: crate::domain::file_card::FileRead::Failed("the read stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            Some(joined) = setups.join_next_with_id(), if !setups.is_empty() => {
+                let (id, outcome, agent) = match joined {
+                    Ok((id, (outcome, agent))) => (id, Some(outcome), agent),
+                    Err(error) => {
+                        tracing::error!(%error, "a setup read ended without a result");
+                        (error.id(), None, None)
+                    }
+                };
+                let Some(repo) = reading_setup.remove(&id) else { continue };
+                // A read that ended, or panicked, waits for no host any more.
+                if let Some(hosts) = awaited.note(Waiter::Setup(repo.clone()), None)
+                    && !link.await_hosts(hosts).await
+                {
+                    return;
+                }
+                if let Some(agent) = agent
+                    && !link.send(agent).await
+                {
+                    return;
+                }
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::SetupRead {
+                    repo,
+                    outcome: Err("the setup read stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            () = tokio::time::sleep_until(wake.unwrap_or_else(tokio::time::Instant::now)), if wake.is_some() => {
+                wake = None;
+                if !link.send(WorkOutcome::WindowWake).await {
+                    return;
+                }
+            },
+            Some(joined) = checks_runs.join_next_with_id(), if !checks_runs.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a run of the checks ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, sha)) = running_checks.remove(&id) else { continue };
+                let key = (item.clone(), sha.clone());
+                // A run that panicked did not run: the Item blocks, and `retry` runs it again.
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::ChecksRan {
+                    item,
+                    sha,
+                    result: crate::domain::checks::ChecksResult::NotRun("the run of the checks stopped".to_owned()),
+                    ignored: None,
+                    changed: None,
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                checks_sent.sent(key, link.sent());
+            },
+            Some(joined) = own_runs.join_next_with_id(), if !own_runs.is_empty() => {
+                let (id, outcome, before) = match joined {
+                    Ok((id, (outcome, before))) => (id, Some(outcome), before),
+                    Err(error) => {
+                        tracing::error!(%error, "an own step's run ended without a result");
+                        (error.id(), None, Vec::new())
+                    }
+                };
+                let Some(key) = running_own.remove(&id) else { continue };
+                for line in before {
+                    if !link.send(line).await {
+                        return;
+                    }
+                }
+                let outcome = outcome.unwrap_or_else(|| key.clone().stopped());
+                if !link.send(outcome).await {
+                    return;
+                }
+                own_sent.sent(key, link.sent());
+            },
+            Some(joined) = review_runs.join_next_with_id(), if !review_runs.is_empty() => {
+                let (id, outcome, before) = match joined {
+                    Ok((id, (outcome, before))) => (id, Some(outcome), before),
+                    Err(error) => {
+                        tracing::error!(%error, "a run of the review ended without a result");
+                        (error.id(), None, Vec::new())
+                    }
+                };
+                let Some((item, sha, reviewers)) = running_reviews.remove(&id) else { continue };
+                for line in before {
+                    if !link.send(line).await {
+                        return;
+                    }
+                }
+                let key = (item.clone(), sha.clone());
+                let outcome = outcome.unwrap_or_else(|| review::stopped(item, sha, &reviewers));
+                if !link.send(outcome).await {
+                    return;
+                }
+                review_sent.sent(key, link.sent());
+            },
+            Some(joined) = pushes.join_next_with_id(), if !pushes.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a push ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let pushed_item = pushing.remove(&id);
+                let outcome = if let Some(item) = pushed_item.clone() {
+                    outcome.unwrap_or_else(|| WorkOutcome::Pushed {
+                        item,
+                        outcome: crate::domain::publish::PushOutcome::NotRun("the push stopped".to_owned()),
+                    })
+                } else if fetching.remove(&id).is_some() {
+                    let Some(outcome) = outcome else { continue };
+                    outcome
+                } else {
+                    continue;
+                };
+                if !link.send(outcome).await {
+                    return;
+                }
+                if let Some(item) = pushed_item {
+                    push_sent.sent(item, link.sent());
+                }
+            },
+            Some(joined) = cleans.join_next_with_id(), if !cleans.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a clean up ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, name)) = cleaning.remove(&id) else { continue };
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::CleanedUp {
+                    item,
+                    name,
+                    outcome: Err("the clean up stopped".to_owned()),
+                    refused: Vec::new(),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+            Some(joined) = purges.join_next(), if !purges.is_empty() => {
+                match joined {
+                    Ok(outcome) => {
+                        if !link.send(outcome).await {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "a purge ended without a result");
+                    }
+                }
+            },
+            Some(joined) = tails.join_next(), if !tails.is_empty() => {
+                let outcome = joined.unwrap_or_else(|error| {
+                    tracing::error!(%error, "a Worker's tail read ended without a result");
+                    None
+                });
+                if let Some(outcome) = outcome
+                    && !link.send(outcome).await
+                {
+                    return;
+                }
+            },
+            Some((repo, outcome)) = trusts.next(), if !trusts.is_empty() => {
+                trusting.remove(&repo);
+                if !link.send(outcome).await {
+                    return;
+                }
+            },
+        }
+    }
+}
+
+/// An own step's run in flight (P4 Task 5): one per Item, step and commit at a time, and its
+/// kind, whose outcome a run that ended without one (it panicked) sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnKey {
+    item: ItemId,
+    step: crate::domain::OwnStepId,
+    sha: Option<String>,
+    kind: OwnKind,
+}
+
+/// What an own step's run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnKind {
+    Command,
+    Review,
+    Fresh,
+}
+
+impl OwnKey {
+    fn command(order: &checks::OwnCommandOrder) -> Self {
+        Self {
+            item: order.checks.item.clone(),
+            step: order.step.clone(),
+            sha: Some(order.checks.sha.clone()),
+            kind: OwnKind::Command,
+        }
+    }
+
+    fn review(order: &review::OwnReviewOrder) -> Self {
+        Self {
+            item: order.review.item.clone(),
+            step: order.step.clone(),
+            sha: Some(order.review.sha.clone()),
+            kind: OwnKind::Review,
+        }
+    }
+
+    fn fresh(order: &review::FreshOrder) -> Self {
+        Self {
+            item: order.item.clone(),
+            step: order.step.clone(),
+            sha: order.sha.clone(),
+            kind: OwnKind::Fresh,
+        }
+    }
+
+    /// The outcome of a run that ended without one: it did not run, which blocks (no pass).
+    fn stopped(self) -> WorkOutcome {
+        const STOPPED: &str = "the run stopped";
+        match self.kind {
+            OwnKind::Command => WorkOutcome::OwnCommandRan {
+                item: self.item,
+                step: self.step,
+                sha: self.sha.unwrap_or_default(),
+                result: crate::domain::checks::ChecksResult::NotRun(STOPPED.to_owned()),
+                ignored: None,
+            },
+            OwnKind::Review => WorkOutcome::OwnReviewed {
+                item: self.item,
+                step: self.step,
+                sha: self.sha.unwrap_or_default(),
+                result: crate::domain::review::ReviewResult {
+                    reviewers: vec![crate::domain::review::ReviewerRun::NotRun(
+                        crate::domain::review::NotRun {
+                            name: "the review".to_owned(),
+                            reason: STOPPED.to_owned(),
+                        },
+                    )],
+                },
+            },
+            OwnKind::Fresh => WorkOutcome::FreshAgentAnswered {
+                item: self.item,
+                step: self.step,
+                sha: self.sha,
+                outcome: Err(STOPPED.to_owned()),
+            },
+        }
+    }
+}

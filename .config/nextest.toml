@@ -1,0 +1,11 @@
+# GHSA-vc25-qg58-w57c: nextest 0.9.125 to 0.9.149 can run arbitrary code on `--rerun` of a
+# crafted recording. Older versions refuse to run this workspace.
+nextest-version = "0.9.150"
+
+# `a_start_at_launch_waits_out_a_slow_scan_and_reads` holds a real 10 s limit (SCAN_WAIT) and
+# `a_login_shell_that_outlasts_10_s…` another (login_env::TIMEOUT); neither can be made shorter
+# without a release-build seam: start them first, so they overlap the other tests instead of
+# running last.
+[[profile.default.overrides]]
+filter = 'test(a_start_at_launch_waits_out_a_slow_scan_and_reads) | test(a_login_shell_that_outlasts_10_s)'
+priority = 100

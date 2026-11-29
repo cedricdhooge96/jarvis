@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="8 8 84 84">
+  <!-- The macOS menu bar's template icon: the "Reactor ring" of app-icon.svg in one colour, its
+       ring's dashes and its core, black on transparent, with no rounded square. macOS tints a
+       template for light and dark. Rendered once to shell/icons/tray-template@2x.png (44 px; the
+       bar sizes it down), which tray.rs embeds with tauri::include_image!, from the repo root:
+       `ui/node_modules/.bin/tauri icon shell/icons/source/tray-template.svg -p 44 -o <scratch>`
+       (`-p` is the CLI's PNG-sizes option), then `<scratch>/44x44.png` copied under that name. -->
+  <circle cx="50" cy="50" r="34" fill="none" stroke="#000" stroke-width="8" stroke-dasharray="13.8 4" transform="rotate(-88 50 50)"/>
+  <circle cx="50" cy="50" r="11" fill="#000"/>
+</svg>

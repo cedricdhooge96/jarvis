@@ -1,0 +1,18 @@
+{
+  "n": 46,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "Recurring tasks",
+    "body": "A task can repeat: daily, weekly on chosen days, or monthly on a date. When a recurring task is completed, the next one is created with the next due date. The API returns the rule with the task, and the weekly summary email lists each recurring task's next date. Editing the rule changes only the occurrences not yet created. This issue is the server side only: the screen to choose a rule comes later.",
+    "issueType": "Feature",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

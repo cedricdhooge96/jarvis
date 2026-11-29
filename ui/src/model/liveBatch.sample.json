@@ -1,0 +1,8 @@
+{
+  "state": "working",
+  "iteration": 3,
+  "source": { "type": "iteration", "project": "acme/6", "query": "iteration:@current assignee:@me" },
+  "repos": ["acme/demo"],
+  "lastWake": "2026-10-28T09:30:00Z",
+  "nextWake": "2026-10-28T09:40:00Z"
+}

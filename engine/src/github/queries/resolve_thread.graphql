@@ -1,0 +1,6 @@
+# Resolves one review thread (claim B). A mutation has no `rateLimit`.
+mutation ResolveReviewThread($threadId: ID!) {
+  resolveReviewThread(input: { threadId: $threadId }) {
+    thread { id isResolved }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "few", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "two payment methods on one checkout page",
+    "tldr": "List the wallet and the bank transfer on the checkout page. It needs the new payments SDK of #5 first. Done when both show for a supported country.",
+    "dependsOn": [5],
+    "questions": []
+  }
+}

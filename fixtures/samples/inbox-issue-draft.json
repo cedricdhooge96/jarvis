@@ -1,0 +1,11 @@
+{
+  "kind": "issueDraft",
+  "request": "1793353560000-request-a1",
+  "title": "Add a duration column to the runs table",
+  "body": "The runs table shows when a run began, not how long it took.",
+  "doneWhen": ["The table shows each run's duration", "A running run shows its time so far"],
+  "create": true,
+  "at": "2026-10-28T09:47:00Z",
+  "doneAt": null,
+  "note": null
+}

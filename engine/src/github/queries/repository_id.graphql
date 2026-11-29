@@ -1,0 +1,6 @@
+# A repository's node id (`createPullRequest`'s `repositoryId`) and its default branch (the
+# base of a PR the engine opens), read once per Run (user-flow P1 Task 10).
+query RepositoryId($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { id defaultBranchRef { name } }
+  rateLimit { cost remaining resetAt }
+}

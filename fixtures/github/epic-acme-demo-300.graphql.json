@@ -1,0 +1,66 @@
+{
+  "graphql": "EpicTree",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 300
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 300,
+              "title": "Exports",
+              "state": "OPEN",
+              "repository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "subIssues": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  null,
+                  {
+                    "number": 301,
+                    "title": "Export CSV",
+                    "state": "OPEN",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "subIssues": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": [
+                        null,
+                        {
+                          "number": 302,
+                          "title": "Export headers",
+                          "state": "OPEN",
+                          "repository": {
+                            "nameWithOwner": "acme/demo"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

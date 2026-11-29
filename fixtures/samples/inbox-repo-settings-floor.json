@@ -1,0 +1,9 @@
+{
+  "kind": "repoSettings",
+  "repo": "acme/demo",
+  "workerFloor": "c2/medium",
+  "workerCeiling": "c2/high",
+  "at": "2026-11-12T09:55:00Z",
+  "doneAt": null,
+  "note": null
+}

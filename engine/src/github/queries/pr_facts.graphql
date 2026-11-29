@@ -1,0 +1,42 @@
+# One pull request's facts (spec "PR facts and the gates"): every field `PullRequestNode` reads,
+# with the engine's own (the node id and the head
+# branch the writes take, the fork, the body, the issues it closes, the merge methods, each
+# reviewer's node id, the size of the change). User-flow P1 Task 11: what a fix round's text
+# carries (each open thread's path, line, opener and its last 19 comments with their count, its
+# last comment's text, the PR comments' bodies, each check run's job id, app and link, the base
+# branch). Owner, name and number in `variables` only.
+query PrFacts($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id number url state mergedAt isDraft createdAt mergeable mergeStateStatus reviewDecision
+      headRefOid baseRefName changedFiles additions deletions headRefName isCrossRepository headRepository { nameWithOwner } body
+      closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }
+      repository { squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed }
+      commits(last: 1) { nodes { commit { committedDate statusCheckRollup {
+        contexts(first: 100) { pageInfo { hasNextPage } nodes {
+          __typename
+          ... on CheckRun { name status conclusion databaseId detailsUrl checkSuite { app { slug } } }
+          ... on StatusContext { context state targetUrl }
+        } }
+      } } } }
+      latestReviews(first: 50) { nodes {
+        state submittedAt body commit { oid }
+        author { login __typename ... on User { id } ... on Bot { id } }
+      } }
+      reviewRequests(first: 20) { nodes { requestedReviewer {
+        __typename
+        ... on User { login id }
+        ... on Team { slug id }
+        ... on Bot { login id }
+      } } }
+      reviewThreads(first: 100) { pageInfo { hasNextPage } nodes {
+        id isResolved path line
+        comments(first: 1) { totalCount nodes { body author { login __typename ... on User { id } ... on Bot { id } } } }
+        recent: comments(last: 19) { nodes { body author { login __typename } } }
+        lastComment: comments(last: 1) { nodes { createdAt body author { login __typename } } }
+      } }
+      comments(last: 30) { nodes { createdAt authorAssociation body author { login __typename } } }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

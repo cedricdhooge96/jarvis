@@ -1,0 +1,15 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "many", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "a new export flow across the run list and the API",
+    "questions": [
+      {
+        "question": "Should the export include archived runs?",
+        "recommended": "No, only the runs the list shows.",
+        "evidence": "src/runs/list.ts:42 filters archived runs out",
+        "options": ["Only the listed runs", "Every run"]
+      }
+    ]
+  }
+}

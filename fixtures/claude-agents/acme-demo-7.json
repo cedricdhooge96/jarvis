@@ -1,0 +1,11 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "few", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "a new layout of one page over the existing settings API",
+    "design": "needed",
+    "designRef": "",
+    "tldr": "Redesign the settings page into sections a person can scan. The API stays as it is. Done when the page follows the chosen design with tests.",
+    "questions": []
+  }
+}

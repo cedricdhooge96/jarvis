@@ -1,0 +1,27 @@
+{
+  "mode": "ok",
+  "plan": {
+    "question": "Test acme/demo#17: 2 tests",
+    "evidence": "The diff adds the audit table, its index and the writer; /audit lists the entries.",
+    "tests": [
+      {
+        "id": "QA1",
+        "criterion": "Every write adds an audit entry",
+        "role": "admin",
+        "title": "A saved change shows in the audit list",
+        "steps": ["Open /audit", "Save any record in another tab", "Reload /audit"],
+        "expected": "The newest entry names the saved record and the admin",
+        "result": null
+      },
+      {
+        "id": "QA2",
+        "criterion": "The audit list is ordered newest first",
+        "role": "admin",
+        "title": "The newest entry is on top",
+        "steps": ["Open /audit", "Read the first two entries' times"],
+        "expected": "The first entry is the newer of the two",
+        "result": null
+      }
+    ]
+  }
+}

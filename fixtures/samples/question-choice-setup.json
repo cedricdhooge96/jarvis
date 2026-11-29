@@ -1,0 +1,84 @@
+{
+  "kind": "choice",
+  "item": null,
+  "repo": "acme/demo",
+  "question": "How Jarvis works in acme/demo",
+  "recommended": "Looks right",
+  "evidence": "found in package-lock.json; no tests found",
+  "options": [
+    "Looks right",
+    "Edit"
+  ],
+  "draft": null,
+  "setup": {
+    "repo": "acme/demo",
+    "rows": [
+      {
+        "name": "install",
+        "value": "npm ci",
+        "source": "found",
+        "file": "package-lock.json"
+      },
+      {
+        "name": "checks",
+        "value": [],
+        "source": "empty"
+      },
+      {
+        "name": "parts",
+        "value": [
+          {
+            "path": "apps/web",
+            "checks": [],
+            "devServer": {
+              "command": "npm run dev --workspace web",
+              "port": 5173,
+              "workerPorts": 5183
+            }
+          }
+        ],
+        "source": "proposed"
+      },
+      {
+        "name": "devServer",
+        "value": null,
+        "source": "empty"
+      },
+      {
+        "name": "filesToCopy",
+        "value": [],
+        "source": "empty"
+      },
+      {
+        "name": "prTemplate",
+        "value": null,
+        "source": "empty"
+      },
+      {
+        "name": "reviewers",
+        "value": {
+          "kind": "codeowners"
+        },
+        "source": "default"
+      },
+      {
+        "name": "board",
+        "value": null,
+        "source": "empty"
+      },
+      {
+        "name": "permissionMode",
+        "value": "safeAuto",
+        "source": "default"
+      },
+      {
+        "name": "allowList",
+        "value": [],
+        "source": "empty"
+      }
+    ],
+    "noTests": true,
+    "trust": true
+  },
+  "askedAt": "2026-11-18T09:30:00.000Z"
+}

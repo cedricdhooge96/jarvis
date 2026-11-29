@@ -1,0 +1,14 @@
+# The node id and state of issues of one repository by alias, `i<n>: issue(number: $i<n>)`:
+# the ids the writes take (the comment's subject, the link's two ends). The read fills in the
+# two marked lines, one variable and one alias per issue (numbers only, never text), as
+# `ReadIssues` does.
+query IssueIds($owner: String!, $name: String!
+  # {variables}
+) {
+  repository(owner: $owner, name: $name) {
+    # {aliases}
+  }
+  rateLimit { cost remaining resetAt }
+}
+
+fragment IssueId on Issue { id state }

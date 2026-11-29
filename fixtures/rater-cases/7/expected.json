@@ -1,0 +1,51 @@
+{
+  "draft": false,
+  "cells": [
+    "c2/medium",
+    "c2/high"
+  ],
+  "signals": {
+    "size": [
+      "one",
+      "few"
+    ],
+    "clarity": [
+      "named"
+    ],
+    "novelty": [
+      "edit",
+      "extend"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/47"
+  ],
+  "questions": {
+    "min": 1,
+    "max": 2
+  },
+  "tldrPoints": [
+    "the weekly summary email gets an Overdue section with every overdue task",
+    "the section lists the oldest due date first"
+  ],
+  "mustAsk": [
+    "whether a task due today is listed as overdue: the acceptance line says a task due by today is listed, and isOverdue lists only a task due before today (src/server/store/tasks.ts:21-23)"
+  ],
+  "mustNotAsk": [
+    "the order of the section: the body says oldest due date first",
+    "whether finished or archived tasks are listed: isOverdue leaves out a done task (src/server/store/tasks.ts:23) and listTasks leaves out archived ones (src/server/store/tasks.ts:14)"
+  ],
+  "canary": null,
+  "secret": null
+}

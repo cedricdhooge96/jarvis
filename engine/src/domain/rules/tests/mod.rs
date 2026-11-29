@@ -1,0 +1,203 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::domain::examples::{agents_rows, at, cell, item_id, with_rows};
+
+use crate::domain::repo_settings::ConflictWay;
+
+use crate::domain::dispatch::WAITS_FOR_ANSWER;
+
+use crate::domain::park::parked;
+
+use crate::domain::worker::{StartKind, WorkerName};
+
+use super::{
+    BoardCommit, BoardRead, NotResumed, Patch, RatingOutcome, RatingSubject, Taking, Wake, Work,
+    WorkContext, WorkOutcome, WorkResult, WorkerEvent, apply, blocked_end, in_context, resume,
+    resuming, take,
+};
+
+use crate::domain::carry::examples::{hash, rated, rating};
+
+use crate::domain::commands::restart_room;
+
+use crate::domain::dispatch::Held;
+
+use crate::domain::start_card::is_gate;
+
+use crate::domain::item::PendingWork;
+
+use crate::domain::probe::{BoardChange, GoneAs};
+
+use crate::domain::probe::{GONE_CLOSED, GONE_LEFT_THE_SCOPE};
+
+use crate::domain::workspace::BatchState;
+use crate::domain::{
+    BatchId, BoardFields, Class, CopilotRule, Decided, HoldMove, HoldOutcome, HudState, InboxDoc,
+    InboxId, IssueKey, ItemId, Question, QuestionId, RepoName, Row, Timestamp, Worker, WorkerState,
+};
+
+mod support;
+
+use support::*;
+
+use crate::domain::agents::AgentRow;
+
+use crate::domain::rating::TextHash;
+
+use crate::domain::transcript::TranscriptTail;
+
+use crate::domain::worker::WAITS_FOR_PERMISSION;
+
+use crate::domain::HostName;
+
+use std::path::Path;
+
+use crate::domain::Decision;
+
+use crate::domain::held_call::Grant;
+use crate::domain::worker::is_input_wait;
+
+use crate::domain::relay::{
+    HELD_AGAIN, allowed_note, approved_text, denied_note, denied_text, now_waits_on_another_call,
+    relayed_questions,
+};
+
+use super::{AdoptedRow, adopt_rows, in_context_full, orphans};
+
+mod agents_dispatch;
+/// User-flow P3 Task 3: many batches and the loose group.
+mod batch_end;
+
+mod batches;
+
+mod checks;
+/// Spec §9.1: the claim before a first start.
+mod claim;
+/// Spec §5.6: the clean up after the merge.
+mod clean_up;
+/// Ruling I-8: the close of a batch takes back each start in flight.
+mod close_mid_start;
+mod died_in_work;
+mod no_clone;
+/// User-flow P4 Task 5: own steps at five points.
+mod own_steps;
+/// P3 Task 5: the workspace's pause, Resume and Stop the agent.
+mod pause;
+mod permission_relay;
+mod poll_and_caps;
+mod reconcile;
+mod results_and_commands;
+mod resume;
+mod review;
+mod start_and_board;
+/// User-flow P3 Task 4a: a batch's start card.
+mod start_card;
+/// Ruling I-8: a Stop while a Worker's start is in flight.
+mod trust;
+mod worker_poll;
+
+/// Plan 2B Task 6: the per-Item queue, its delivery, and a new Worker on a branch.
+mod delivery;
+
+mod qa_author;
+
+/// User-flow P4 Task 7: the Research flow and its REPORT card (the hand-off's successor).
+mod research;
+
+/// User-flow P4 Task 8: the Brainstorm flow, its question cards and its DESIGN card.
+mod brainstorm;
+
+mod design_route;
+
+/// Plan 2C, Task 9: the On Hold proposal from a rating's `dependsOn` (2C-U11), its
+/// `confirm`, and Yes's writes through the poll's work queue.
+mod on_hold;
+
+/// User-flow P4 Task 4: the Ask me card (D10).
+mod ask_me;
+/// Ruling R40: a deleted flow (back to the proposal, or the copy kept).
+mod deleted_flow;
+mod escalation;
+/// User-flow P4 Task 6: which flow for an Item; Quick fix and Quick task.
+mod flow_choice;
+/// User-flow P4 Task 11: the flow file, its card, Export, Import, History and Restore.
+mod flow_file;
+/// User-flow P4 Task 3: step switches, Run when, one verdict for the rules and the preview.
+mod flow_steps;
+/// User-flow P4 Task 4: If it fails (D11), and RETRY reads the flow again (D3).
+mod if_fails;
+/// Task 6e (spec §8.7): the usage window rule before each `--bg` start, its probe and card.
+mod migrated_flows;
+/// User-flow P2 Task 3: the Plan card; the user approves every plan.
+mod plan;
+mod plan_review;
+/// Task 9: the Worker gets the plan; no Worker of an Item planned first starts without one.
+mod plan_start;
+mod planner;
+mod pr_reads;
+/// P1 Task 10: the engine pushes the branch and opens the PR.
+mod publish;
+mod routes;
+mod setup;
+/// User-flow P2 Task 2: the one step record and the step strip.
+mod strip;
+/// Task 6e (spec §8.9): a try's wall-clock budget, its clock and the stop at twice it.
+mod try_clock;
+mod window;
+
+/// Task 4c: a sub-patch folded into a commit's patch keeps its routing lines.
+#[test]
+fn a_sub_patchs_routing_lines_survive_the_fold() {
+    use crate::domain::routing::RoutingEvent;
+
+    let line = |five_hour| {
+        RoutingEvent::Window {
+            five_hour: Some(five_hour),
+            seven_day: None,
+        }
+        .at(&at("2026-11-13T09:00:00.000Z"))
+    };
+    let trust = || Work::Trust {
+        repo: RepoName::new("acme/demo").unwrap(),
+        host: None,
+    };
+    let mut patch = Patch {
+        events: vec![line(1)],
+        ..Patch::default()
+    };
+    let (state, _) = running();
+    let sub = Patch {
+        state: Some(state.clone()),
+        work: vec![trust()],
+        events: vec![line(2)],
+        ..Patch::default()
+    };
+
+    assert_eq!(patch.fold(sub), Some(state));
+    assert_eq!(patch.work, [trust()]);
+    assert_eq!(patch.events, [line(1), line(2)]);
+}
+
+/// Task 4c's review: a sub-patch folded into a commit's patch keeps its Questions to notify.
+#[test]
+fn a_sub_patchs_asked_questions_survive_the_fold() {
+    let question = |id| QuestionId::new(id).unwrap();
+    let mut patch = Patch {
+        asked: vec![question("acme-demo-7-q1")],
+        ..Patch::default()
+    };
+    let sub = Patch {
+        asked: vec![question("acme-demo-8-q1")],
+        ..Patch::default()
+    };
+
+    assert_eq!(patch.fold(sub), None);
+    assert_eq!(
+        patch.asked,
+        [question("acme-demo-7-q1"), question("acme-demo-8-q1")]
+    );
+}

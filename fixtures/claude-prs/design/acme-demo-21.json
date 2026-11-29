@@ -1,0 +1,6 @@
+{
+  "answers": [
+    "PASS",
+    "| element | design | PR |\n|---|---|---|\n| Save button | right of the form | left of the form |\n| Empty list text | \"No settings yet\" | none |"
+  ]
+}

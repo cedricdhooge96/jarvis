@@ -1,0 +1,488 @@
+name: release
+
+# A release of the app (phase 4, design 2026-11-15): one `v<app version>` tag, its helpers built
+# from the tag's commit (design call 1, helpers.yml), three bundles with Tauri's updater artifacts,
+# and the updater's `latest.json`, then a full release (not a prerelease), the one
+# `GET /repos/{o}/{r}/releases/latest` finds and the shell's updater reads.
+#
+# - A hand-pushed `v*` tag runs it as it is. A dispatch (no inputs, from main only) reads the
+#   committed app version and creates the tag `v<version>` on main's HEAD, failing if the tag is
+#   on another commit; a tag that `GITHUB_TOKEN` creates starts no second run (design call 2).
+#   Either way `scripts/version.mjs check` fails a tag the committed version does not say, before
+#   anything builds (Review Focus 5).
+# - Retrying: "re-run failed jobs" on the same run. After a fix commit, bump the version: a tag on
+#   another commit refuses the dispatch, and every write checks the tag's commit (draft-guard).
+# - Jobs: prepare → helpers → bundle-linux, bundle-macos, bundle-windows → publish. Files pass
+#   through the draft release's assets, as app.yml's on-demand bundles do: artifact storage is not
+#   available on this account. The Mac runner may be offline: the run then waits on it, and nothing
+#   is published without all three platforms.
+# - Only this workflow builds updater artifacts (`--config` with `bundle.createUpdaterArtifacts`),
+#   so only it needs the signing secrets: app.yml's on-demand bundles and every local `tauri build`
+#   stay as they were, with no key. Rejected: the key in `tauri.conf.json`, which would make every
+#   bundle, the debug acceptance ones included, need the secret.
+# - Targets: darwin-aarch64, linux-x86_64 (the AppImage, which the updater replaces, and a `.deb`),
+#   windows-x86_64 (NSIS, which the updater runs) only (design call 4).
+# - The install command's files (plan P5, D8, D21): `SHA256SUMS` over the three install bundles
+#   (ci/release/sums.mjs), and `install.sh` and `install.ps1` with the slug filled
+#   (ci/release/fill.mjs), uploaded before the publish. Then, where the repository variable
+#   `JARVIS_SITE` is set (the public repository), the publish asks pages.yml for the install page:
+#   a release published with this run's own token starts no `release: published` run.
+# - Runners: the repository variables `RUNS_ON_*`, else GitHub's own (D20).
+# - The signing secrets (ruling P5-C3, D8 condition 7): each job that signs names the environment
+#   `release`. A job in an environment still reads the repository's own secrets, so the private
+#   repository keeps its repository secrets (GitHub makes the environment at its first use). The
+#   public repository keeps the signing secrets in that environment only, with a deployment rule
+#   that allows `main` (the dispatch) and `v*` tags, so no other branch's workflow can read them.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# One release at a time, never cancelled: a cut publish would leave a half-made release.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The updater artifacts, for every `tauri build` here (a JSON merge patch over tauri.conf.json).
+  UPDATER_CONFIG: '{"bundle":{"createUpdaterArtifacts":true}}'
+  # The repository the built app updates from and the install scripts download from (D18): the
+  # variable `JARVIS_UPDATE_REPO`, else this repository. shell/build.rs reads it.
+  JARVIS_UPDATE_REPO: ${{ vars.JARVIS_UPDATE_REPO || github.repository }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The tag, checked against the committed version, and the draft release every later job uploads
+  # to. A draft of the tag left by an earlier, failed run is deleted and made again, so no asset,
+  # note or date of another commit's run survives into this one; a published one fails the run.
+  # Every later write to the release runs `ci/release/draft-guard.mjs` first: the tag must still
+  # name this run's commit and the release must still be a draft, so a "re-run failed jobs" of a
+  # run whose tag has since moved, or of one job of a published release, writes nothing.
+  prepare:
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Design call 2: a dispatch tags main's HEAD. A hand-pushed tag may name any commit; the
+      # version check below holds it to the version that commit says.
+      - name: A dispatch runs from main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          echo "::error::a release dispatch runs from main only, not $REF (or push a v* tag by hand)"
+          exit 1
+
+      # D18 (Task 14 review I1): the built app reads `JARVIS_UPDATE_REPO` with no token, so that
+      # repository must answer a read with no token, or every installed app stops updating. A
+      # release that names another repository (the last private release) also needs that
+      # repository's published release first (D18 condition 3: Task 19 Step 4 before Step 6).
+      # Before anything is tagged or built; no token on purpose (60 reads an hour per address).
+      - name: The update repository answers with no token
+        run: |
+          repo="$JARVIS_UPDATE_REPO"
+          code=$(curl --proto '=https' --tlsv1.2 -sS -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$repo")
+          [ "$code" = 200 ] || { echo "::error::this build updates from $repo with no token, and GitHub answers $code to a read with no token"; exit 1; }
+          if [ "$repo" != "$GITHUB_REPOSITORY" ]; then
+            code=$(curl --proto '=https' --tlsv1.2 -sS -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$repo/releases/latest")
+            [ "$code" = 200 ] || { echo "::error::$repo has no published release yet (D18: Task 19 Step 4 before Step 6)"; exit 1; }
+          fi
+          echo "$repo answers with no token"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: The tag matches the committed app version
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            tag=$REF_NAME
+          else
+            tag="v$(node -p 'require("./shell/tauri.conf.json").version')"
+          fi
+          node scripts/version.mjs check "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # `git/ref/tags/<tag>` answers one exact ref, 404 when there is none. Any other failure (the
+      # network, the token, a rate limit) fails the job rather than read as "no tag". A tag on this
+      # very commit is this run's own, made by a first try of this job: a re-run takes it.
+      - name: Create the tag on this commit (dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if out=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>&1); then
+            at=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+            if [ "$at" != "$GITHUB_SHA" ]; then
+              echo "::error::the tag $TAG exists on $at, not on $GITHUB_SHA: bump the version (npm run version:bump)"
+              exit 1
+            fi
+            echo "the tag $TAG is already on $GITHUB_SHA"
+          elif printf '%s\n' "$out" | grep -q 'HTTP 404'; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+            echo "tagged $GITHUB_SHA as $TAG"
+          else
+            echo "::error::gh api git/ref/tags/$TAG failed: $out"
+            exit 1
+          fi
+
+      # As app.yml's `helpers-release`: only gh's own "release not found" reads as no release. A
+      # draft left by an earlier run is deleted (the tag stays) and made again: `--clobber` replaces
+      # only the names this run uploads, and the old notes and date would stay.
+      - name: Create the draft release
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          # Before any delete: a re-run of an older run whose tag has since moved must not delete
+          # the newer run's draft.
+          node ci/release/draft-guard.mjs --tag-only "$TAG"
+          if out=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>&1); then
+            if [ "$out" != "true" ]; then
+              echo "::error::the release $TAG is already published"
+              exit 1
+            fi
+            echo "the draft $TAG is an earlier run's: deleted, made again"
+            gh release delete "$TAG" --yes
+          elif ! printf '%s\n' "$out" | grep -qx 'release not found'; then
+            echo "::error::gh release view $TAG failed: $out"
+            exit 1
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "Jarvis $TAG" --generate-notes
+
+      - name: The draft is this run's
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: node ci/release/draft-guard.mjs "$TAG"
+
+  # The four helper builds, from this commit, into the draft (design call 1): the bundles below
+  # stage them from there, never from `helpers-v<engine version>`.
+  helpers:
+    needs: prepare
+    permissions:
+      contents: write
+    uses: ./.github/workflows/helpers.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+
+  # The AppImage (the updater's Linux format) with its `.sig`, and a `.deb`. linuxdeploy, which
+  # makes the AppImage, is itself an AppImage, and the Docker runner has no FUSE to mount it: the
+  # bundler already runs it with `--appimage-extract-and-run` and APPIMAGE_EXTRACT_AND_RUN=1
+  # (tauri-bundler 2.10.4, src/bundle/linux/appimage/linuxdeploy.rs), so this job sets neither.
+  bundle-linux:
+    needs: [prepare, helpers]
+    environment: release
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # app.yml's list, which the runner image has, and `file`, which Tauri's Linux prerequisites
+      # name for the AppImage bundling and the image does not have yet.
+      - name: Install apt prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential pkg-config file \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # As in app.yml's `ubuntu`: target/ links to one folder per runner beside the checkout.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      - name: Install the UI's packages
+        run: npm --prefix ui ci
+
+      # target/ outlives the run, so an earlier release's bundles are removed first: each upload
+      # below takes exactly one file of its kind.
+      - name: Bundle
+        working-directory: shell
+        env:
+          JARVIS_HELPERS_FROM_RELEASE: ${{ needs.prepare.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          rm -rf ../target/release/bundle
+          ../ui/node_modules/.bin/tauri build --bundles appimage,deb --config "$UPDATER_CONFIG" -- --locked
+
+      - name: Upload the bundles to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          node ci/release/draft-guard.mjs "$TAG"
+          shopt -s nullglob
+          dir=target/release/bundle
+          one() {
+            local what=$1; shift
+            if [ "$#" -ne 1 ]; then echo "::error::expected one $what under $dir, found $#: $*" >&2; return 1; fi
+            printf '%s\n' "$1"
+          }
+          appimage=$(one AppImage "$dir"/appimage/*.AppImage)
+          deb=$(one .deb "$dir"/deb/*.deb)
+          [ -f "$appimage.sig" ] || { echo "::error::no $appimage.sig: were the signing secrets set?"; exit 1; }
+          gh release upload "$TAG" "$appimage" "$appimage.sig" "$deb" --clobber
+
+  # The `.app.tar.gz` the updater unpacks over the installed app, with its `.sig`, and the `.dmg`
+  # for a first install. The bundler names the archive `<product>.app.tar.gz`; it is uploaded as
+  # `<product>_<version>_aarch64.app.tar.gz`, so the release says what it is.
+  bundle-macos:
+    needs: [prepare, helpers]
+    environment: release
+    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # As in app.yml's `bundle-macos`: target/ links to one folder per runner beside the checkout.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      - name: Install the UI's packages
+        run: npm --prefix ui ci
+
+      - name: Bundle
+        working-directory: shell
+        env:
+          JARVIS_HELPERS_FROM_RELEASE: ${{ needs.prepare.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          rm -rf ../target/release/bundle
+          ../ui/node_modules/.bin/tauri build --bundles app,dmg --config "$UPDATER_CONFIG" -- --locked
+
+      - name: Upload the bundles to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          node ci/release/draft-guard.mjs "$TAG"
+          shopt -s nullglob
+          dir=target/release/bundle
+          one() {
+            local what=$1; shift
+            if [ "$#" -ne 1 ]; then echo "::error::expected one $what under $dir, found $#: $*" >&2; return 1; fi
+            printf '%s\n' "$1"
+          }
+          archive=$(one .app.tar.gz "$dir"/macos/*.app.tar.gz)
+          dmg=$(one .dmg "$dir"/dmg/*.dmg)
+          [ -f "$archive.sig" ] || { echo "::error::no $archive.sig: were the signing secrets set?"; exit 1; }
+          out="$RUNNER_TEMP/release"
+          rm -rf "$out" && mkdir -p "$out"
+          named="$out/$(basename "$archive" .app.tar.gz)_${TAG#v}_aarch64.app.tar.gz"
+          cp "$archive" "$named"
+          cp "$archive.sig" "$named.sig"
+          gh release upload "$TAG" "$named" "$named.sig" "$dmg" --clobber
+
+  # The NSIS installer, which the updater downloads and runs, with its `.sig`. No `.msi`: one
+  # Windows installer is enough, and two would leave a first install two ways to go.
+  bundle-windows:
+    needs: [prepare, helpers]
+    environment: release
+    runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # As app.yml's Windows jobs: this runner's working tree is kept between runs, and a file a
+      # checkout did not rewrite keeps the CRLF of its first checkouts, so every file is checked out
+      # again when one has CRLF. A no-op once the tree is LF.
+      - name: Every file with the line endings .gitattributes sets
+        run: |
+          if git ls-files --eol | grep 'i/lf *w/crlf' > /dev/null; then
+            git rm -r -q --cached .
+            git reset -q --hard
+          fi
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # As app.yml's Windows jobs: rust-cache, with cache-bin off.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: "false"
+
+      - name: Install the UI's packages
+        run: npm --prefix ui ci
+
+      - name: Bundle
+        working-directory: shell
+        env:
+          JARVIS_HELPERS_FROM_RELEASE: ${{ needs.prepare.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          rm -rf ../target/release/bundle
+          ../ui/node_modules/.bin/tauri build --bundles nsis --config "$UPDATER_CONFIG" -- --locked
+
+      - name: Upload the bundles to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          node ci/release/draft-guard.mjs "$TAG"
+          shopt -s nullglob
+          dir=target/release/bundle
+          one() {
+            local what=$1; shift
+            if [ "$#" -ne 1 ]; then echo "::error::expected one $what under $dir, found $#: $*" >&2; return 1; fi
+            printf '%s\n' "$1"
+          }
+          setup=$(one -setup.exe "$dir"/nsis/*-setup.exe)
+          [ -f "$setup.sig" ] || { echo "::error::no $setup.sig: were the signing secrets set?"; exit 1; }
+          gh release upload "$TAG" "$setup" "$setup.sig" --clobber
+
+  # `latest.json` from the draft's assets as uploaded (each `url` an API asset URL, each signature
+  # its `.sig`'s text: ci/release/latest-json.mjs, which fails on a missing platform), and the
+  # install command's files, uploaded to the draft, and only then the draft published as a full
+  # release, the newest.
+  publish:
+    needs: [prepare, bundle-linux, bundle-macos, bundle-windows]
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The guard first, so the assets read are this run's; again before the writes, which a tag
+      # moved meanwhile must not reach.
+      - name: Write latest.json
+        run: |
+          node ci/release/draft-guard.mjs "$TAG"
+          work="$RUNNER_TEMP/publish"
+          rm -rf "$work" && mkdir -p "$work/sigs"
+          api=$(gh release view "$TAG" --json apiUrl --jq .apiUrl)
+          gh api "$api" > "$work/release.json"
+          gh release download "$TAG" --pattern '*.sig' --dir "$work/sigs"
+          node ci/release/latest-json.mjs "$work/release.json" "$work/sigs" > "$work/latest.json"
+          cat "$work/latest.json"
+          echo "LATEST_JSON=$work/latest.json" >> "$GITHUB_ENV"
+
+      # The three install bundles as uploaded, and nothing else: sums.mjs fails on a missing one or
+      # on any other file, so a half `SHA256SUMS` is never uploaded. The scripts get the slug of
+      # the repository the app updates from, the one this release is read from once public.
+      - name: Write SHA256SUMS and the install scripts
+        env:
+          JARVIS_SLUG: ${{ env.JARVIS_UPDATE_REPO }}
+        run: |
+          node ci/release/draft-guard.mjs "$TAG"
+          work="$RUNNER_TEMP/install"
+          rm -rf "$work" && mkdir -p "$work/bundles" "$work/out"
+          gh release download "$TAG" --dir "$work/bundles" \
+            --pattern '*.app.tar.gz' --pattern '*.AppImage' --pattern '*-setup.exe'
+          node ci/release/sums.mjs "${TAG#v}" "$work/bundles" > "$work/out/SHA256SUMS"
+          cat "$work/out/SHA256SUMS"
+          node ci/release/fill.mjs "$work/out" site/install.sh site/install.ps1
+          echo "INSTALL_FILES=$work/out" >> "$GITHUB_ENV"
+
+      - name: Upload latest.json and the install files, and publish
+        run: |
+          node ci/release/draft-guard.mjs "$TAG"
+          gh release upload "$TAG" "$LATEST_JSON" \
+            "$INSTALL_FILES/SHA256SUMS" "$INSTALL_FILES/install.sh" "$INSTALL_FILES/install.ps1" --clobber
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
+
+  # pages.yml serves the newest release's site/ (D21), where `JARVIS_SITE` is set. It runs from the
+  # default branch, which the `github-pages` environment accepts; that job checks out the
+  # release's tag itself. Its own job, so only this one holds `actions: write`, with no checkout.
+  pages:
+    needs: publish
+    if: vars.JARVIS_SITE != ''
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Publish the install page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run pages.yml --ref "$DEFAULT_BRANCH"

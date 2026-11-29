@@ -1,0 +1,39 @@
+{
+  "kind": "start",
+  "batch": "b2",
+  "item": null,
+  "rows": [
+    {
+      "item": "acme-demo-102",
+      "title": "Add a duration column",
+      "flow": "feature",
+      "flows": [["feature", "Feature"], ["quick-fix", "Quick fix"]],
+      "tier": "c2/high",
+      "host": "This machine",
+      "size": "few",
+      "risk": "none",
+      "questionFirst": false,
+      "inBatch": null,
+      "follows": null,
+      "resumes": false,
+      "startsNow": true
+    },
+    {
+      "item": "acme-demo-104",
+      "title": "Fix the export button",
+      "flow": "feature",
+      "flows": [["feature", "Feature"], ["quick-fix", "Quick fix"]],
+      "tier": null,
+      "host": null,
+      "size": null,
+      "risk": null,
+      "questionFirst": true,
+      "inBatch": "Sprint 11",
+      "follows": null,
+      "resumes": false,
+      "startsNow": false
+    }
+  ],
+  "note": "The week is at 72 %. Starts above 80 % ask first.",
+  "askedAt": "2026-10-28T10:30:00Z"
+}

@@ -1,0 +1,22 @@
+# The issues of one repository by alias, `i<n>: issue(number: $i<n>)`: the board read fills in
+# the two marked lines, one variable and one alias per issue (numbers only, never text).
+query ReadIssues($owner: String!, $name: String!
+  # {variables}
+) {
+  repository(owner: $owner, name: $name) {
+    # {aliases}
+  }
+  rateLimit { cost remaining resetAt }
+}
+
+# The issue fields the board rules read, less what nothing reads (`issueType`).
+fragment IssueFields on Issue {
+  state title updatedAt body
+  assignees(first: 5) { nodes { login } }
+  parent { number url }
+  blockedBy(first: 20) { nodes { number state url repository { nameWithOwner } assignees(first: 5) { nodes { login } } } }
+  subIssuesSummary { total completed }
+  subIssues(first: 50) { nodes { number repository { nameWithOwner } } }
+  closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { url state isDraft headRefName } }
+  labels(first: 20) { nodes { name } }
+}

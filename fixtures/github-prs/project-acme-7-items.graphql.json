@@ -1,0 +1,325 @@
+{
+  "graphql": "ProjectItems",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "number": 7,
+        "after": null
+      },
+      "body": {
+        "data": {
+          "repositoryOwner": {
+            "projectV2": {
+              "id": "PVT_kwDOAcme7",
+              "title": "Acme PRs",
+              "field": {
+                "__typename": "ProjectV2SingleSelectField",
+                "id": "PVTSSF_acme7_status",
+                "name": "Status",
+                "options": [
+                  {
+                    "id": "f75ad846",
+                    "name": "Todo"
+                  },
+                  {
+                    "id": "47fc9ee4",
+                    "name": "In Progress"
+                  },
+                  {
+                    "id": "aba860b9",
+                    "name": "In Review"
+                  },
+                  {
+                    "id": "5bd1e0c2",
+                    "name": "On Hold"
+                  },
+                  {
+                    "id": "98236657",
+                    "name": "Done"
+                  }
+                ]
+              },
+              "items": {
+                "totalCount": 7,
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": [
+                  {
+                    "id": "PVTI_acme7_demo_21",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 21,
+                      "title": "Show the order total on the receipt",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/21",
+                      "updatedAt": "2026-11-02T09:21:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Show the order total on the receipt",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "optionId": "aba860b9",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_22",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 22,
+                      "title": "Fix the login redirect",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/22",
+                      "updatedAt": "2026-11-02T09:22:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Fix the login redirect",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "optionId": "aba860b9",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_23",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 23,
+                      "title": "Checkout polish",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/23",
+                      "updatedAt": "2026-11-02T09:23:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Checkout polish",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_24",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 24,
+                      "title": "Round the tax line",
+                      "state": "CLOSED",
+                      "url": "https://github.com/acme/demo/issues/24",
+                      "updatedAt": "2026-11-02T09:24:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Round the tax line",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Done",
+                          "optionId": "98236657",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_25",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 25,
+                      "title": "Align the coupon field",
+                      "state": "CLOSED",
+                      "url": "https://github.com/acme/demo/issues/25",
+                      "updatedAt": "2026-11-02T09:25:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Align the coupon field",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Done",
+                          "optionId": "98236657",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_26",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 26,
+                      "title": "Add a dark theme toggle",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/26",
+                      "updatedAt": "2026-11-02T09:26:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Add a dark theme toggle",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "optionId": "aba860b9",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_27",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 27,
+                      "title": "Back-port the receipt total to the release branch",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/27",
+                      "updatedAt": "2026-11-02T09:27:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Back-port the receipt total to the release branch",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "optionId": "aba860b9",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+node_modules
+.superpowers
+.claude/worktrees/
+# A contributor's own Claude Code settings; the `/graphify` skill's output folder.
+.claude/settings.local.json
+graphify-out/
+# No trailing slash: CI links target to a folder outside the checkout, and `target/` does not
+# match a symlink (cargo PR #4944 dropped the slash for this reason).
+/target
+/testkit/target
+ui/node_modules/
+ui/dist/
+shell/binaries/
+shell/resources/helpers/
+shell/gen/
+# The acceptance's scope, clone roots and Max ratings on this machine (e2e-app/acceptance.local.example.json shows the
+# shape); its report, target/acceptance/run.md, lands where target/ already ignores it. Both name the user's repositories.
+e2e-app/acceptance.local.json
+# The real names the fresh public repository must not hold (scripts/fresh-repo.mjs;
+# fresh-repo.local.example.json shows the shape; made-up values are in scripts/fresh-repo.allow.json).
+fresh-repo.local.json
+# TypeScript build info (tsc --build)
+ui/tsconfig.tsbuildinfo
+# The plan ledgers stay local (D19).
+.superpowers/

@@ -1,0 +1,44 @@
+{
+  "n": 43,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "The weekly email shows the number of open tasks",
+    "body": "The weekly summary email says how many tasks were finished. It should also say how many are still open.\n\nOpen question: do archived tasks count?",
+    "issueType": "Task",
+    "state": "OPEN",
+    "comments": [
+      {
+        "author": "reviewer-a",
+        "body": "Archived tasks are hidden from the list, so they do not count here either: see decision 2 on the parent."
+      }
+    ],
+    "parent": {
+      "number": 30,
+      "title": "Task list polish",
+      "body": "Decisions:\n1. The list hides archived tasks.\n2. Every count we show counts only what the list shows.",
+      "url": "https://github.com/acme/demo/issues/30"
+    },
+    "blockedBy": [
+      {
+        "number": 33,
+        "state": "CLOSED",
+        "url": "https://github.com/acme/demo/issues/33",
+        "repository": {
+          "nameWithOwner": "acme/demo"
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "reviewer-a"
+            }
+          ]
+        }
+      }
+    ],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

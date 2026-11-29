@@ -1,0 +1,158 @@
+{
+  "comment": "The debug shell's \"Play a sequence\" (shell/src/tray/sequence.rs): `seed` is a dev.apply patch over fixtures/starting.json's hud, which the player writes in place of the whole HUD state first; then each step's patch, one every 2.5 s. acme-demo-102 starts (STARTING: working, no job id yet), lands (its job id, WORKING), opens its PR, gets its QA plan, asks MERGE? and merges; acme-demo-107 gets a Question meanwhile.",
+  "seed": {
+    "items": {
+      "acme-demo-102": {
+        "worker": null,
+        "next": "",
+        "history": {
+          "1793176800000": { "__delete__": true },
+          "1793179680000": { "__delete__": true }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "says": "a Worker starts on #102",
+      "patch": { "items": { "acme-demo-102": { "worker": { "state": "working", "port": 3102 } } } }
+    },
+    {
+      "says": "its start lands on This machine",
+      "patch": {
+        "items": {
+          "acme-demo-102": {
+            "worker": { "host": "This machine", "id": "job-gh-102" },
+            "history": { "1793353800000": "worker gh-102 started on :3102" }
+          }
+        }
+      }
+    },
+    {
+      "says": "a Question arrives on #107",
+      "patch": {
+        "questions": {
+          "acme-demo-107-1": {
+            "kind": "text",
+            "item": "acme-demo-107",
+            "question": "Does the empty state link to the import page?",
+            "recommended": "Yes, link to /import",
+            "evidence": "The issue's mock-up shows a link; its text names no page.",
+            "options": [],
+            "draft": null,
+            "askedAt": "2026-10-30T09:51:00Z"
+          }
+        }
+      }
+    },
+    {
+      "says": "#102 opens PR #121: working to in review",
+      "patch": {
+        "items": {
+          "acme-demo-102": {
+            "class": "in-review",
+            "worker": { "state": "done" },
+            "pr": {
+              "number": 121,
+              "review": "REVIEW_REQUIRED",
+              "gates": ["run", "run", "wait", "na"],
+              "wait": { "owner": "ci", "who": null, "text": "Checks are running" }
+            },
+            "history": { "1793354040000": "PR #121 opened; review requested from reviewer-a" }
+          }
+        }
+      }
+    },
+    {
+      "says": "its QA plan arrives",
+      "patch": {
+        "items": {
+          "acme-demo-102": {
+            "worker": { "state": "blocked" },
+            "next": "waits for your QA",
+            "history": { "1793354100000": "QA plan: 2 tests, round 1" }
+          }
+        },
+        "questions": {
+          "acme-demo-102-1": {
+            "kind": "qa",
+            "item": "acme-demo-102",
+            "question": "Test the duration column: 2 tests",
+            "recommended": null,
+            "evidence": "Covers the issue's criteria A1 and A2.",
+            "options": [],
+            "draft": null,
+            "env": { "url": "http://localhost:3102/runs", "sha": "9b1e7d2", "login": "admin, admin@acme.test" },
+            "round": 1,
+            "tests": [
+              { "id": "QA1", "criterion": "A1", "role": "admin", "title": "Each run shows its duration", "steps": ["Open /runs."], "expected": "A Duration column, one value per run.", "result": null },
+              { "id": "QA2", "criterion": "A2", "role": "admin", "title": "A running run shows no duration yet", "steps": ["Start a run.", "Open /runs."], "expected": "Its Duration cell reads \"running\".", "result": null }
+            ],
+            "askedAt": "2026-10-30T09:55:00Z"
+          }
+        }
+      }
+    },
+    {
+      "says": "the QA passes and the checks go green",
+      "patch": {
+        "items": {
+          "acme-demo-102": {
+            "worker": { "state": "done" },
+            "next": "",
+            "pr": { "review": "APPROVED", "gates": ["ok", "ok", "ok", "na"], "wait": { "__delete__": true } },
+            "history": { "1793354220000": "qa: QA1 PASS, QA2 PASS" }
+          }
+        },
+        "questions": { "acme-demo-102-1": { "__delete__": true } }
+      }
+    },
+    {
+      "says": "#102 asks MERGE? on its head",
+      "patch": {
+        "questions": {
+          "merge-acme-demo-102-9b1e7d2a4c6f": {
+            "kind": "choice",
+            "item": "acme-demo-102",
+            "question": "Merge #121?",
+            "recommended": "Merge now",
+            "evidence": "All checks pass on 9b1e7d2a4c6f. Method: squash.",
+            "options": ["Merge now", "Wait"],
+            "draft": null,
+            "merge": {
+              "pr": 121,
+              "url": "https://github.com/acme/demo/pull/121",
+              "head": "9b1e7d2a4c6f",
+              "method": "squash",
+              "files": 4,
+              "additions": 96,
+              "deletions": 7,
+              "checks": 12,
+              "approvedBy": ["reviewer-a"],
+              "onlyCheck": false,
+              "qa": { "state": "passed", "round": 1 }
+            },
+            "askedAt": "2026-10-30T09:58:00Z"
+          }
+        }
+      }
+    },
+    {
+      "says": "Merge now: #102 merges",
+      "patch": {
+        "items": {
+          "acme-demo-102": {
+            "class": "done",
+            "worker": null,
+            "history": { "1793354340000": "merged" }
+          }
+        },
+        "questions": { "merge-acme-demo-102-9b1e7d2a4c6f": { "__delete__": true } }
+      }
+    },
+    {
+      "says": "the Question on #107 is answered",
+      "patch": { "questions": { "acme-demo-107-1": { "__delete__": true } } }
+    }
+  ]
+}

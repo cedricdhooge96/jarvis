@@ -1,0 +1,58 @@
+{
+  "graphql": "ReadIssues",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "api"
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "i5": {
+              "number": 5,
+              "url": "https://github.com/acme/api/issues/5",
+              "state": "OPEN",
+              "title": "Rate-limit the public endpoints",
+              "updatedAt": "2026-10-15T09:05:00Z",
+              "body": "The public endpoints accept any number of requests. Answer 429 above 100 a minute per key.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+# Comments on an issue (its node id). A mutation has no `rateLimit` (it is a field of `Query`).
+mutation AddComment($subjectId: ID!, $body: String!) {
+  addComment(input: { subjectId: $subjectId, body: $body }) {
+    commentEdge { node { id url } }
+  }
+}

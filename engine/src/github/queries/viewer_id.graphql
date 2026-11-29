@@ -1,0 +1,5 @@
+# The token's user: its node id (what the claim's assign names it by) and its login.
+query ViewerId {
+  viewer { id login }
+  rateLimit { cost remaining resetAt }
+}

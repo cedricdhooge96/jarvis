@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The fix is ready, but the fork refused the push.\nBLOCKED: push refused: permission denied"
+    }
+  ]
+}

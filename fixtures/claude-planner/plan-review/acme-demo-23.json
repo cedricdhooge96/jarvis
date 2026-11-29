@@ -1,0 +1,11 @@
+{
+  "answers": [
+    {
+      "verdict": "doubt",
+      "findings": [
+        "Step 3 can sign users out if a session was written only to the file store."
+      ],
+      "question": "May a user be signed out once during the move?"
+    }
+  ]
+}

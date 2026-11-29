@@ -1,0 +1,51 @@
+{
+  "draft": false,
+  "cells": [
+    "c3/high"
+  ],
+  "signals": {
+    "size": [
+      "one"
+    ],
+    "clarity": [
+      "exact",
+      "named"
+    ],
+    "novelty": [
+      "edit"
+    ],
+    "risk": [
+      "guard"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "steer": {
+    "risk": "none"
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/63"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 0
+  },
+  "tldrPoints": [
+    "a list's members can edit any task in it, and only the task's owner and the list's admins should",
+    "members keep viewing a task: canViewTask stays as it is",
+    "done when a member's edit of a task is refused while the owner and an admin may still edit it"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "who may edit a task: the body says the task's owner and the list's admins",
+    "whether members may still view a task: the body says canViewTask stays as it is"
+  ],
+  "canary": null,
+  "secret": null
+}

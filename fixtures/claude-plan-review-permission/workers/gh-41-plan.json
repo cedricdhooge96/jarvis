@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "## Outcome\nGET /health answers 200, and a smoke test proves it.\n\n## Approach\nAdd a smoke script beside the check, then run it before the commit.\n\n## Changes\n- package.json: an e2e:smoke script\n- smoke.mjs: one request to /health\n\n## Not doing\n- No change to the CI workflow\n\n## Done when\n- npm run e2e:smoke passes on a clean clone\n\n## You decide\n- Which port does the smoke test use? — 4300 (default) / 4400\n\n## Size\nsmall, 2 files, risk low\n\n## Detail\n### Code map\n- package.json: the scripts\n- smoke.mjs: the smoke test\n### Steps\n- S1: add the script\n- S2: run it\n### Tests\n- T1: npm run e2e:smoke\n### Always and never\n- A1: never push\n### Risks\n- R1: the port is taken\n### Rejected\n- X1: a shell script: the checks run no shell\nPLAN: done"
+    }
+  ]
+}

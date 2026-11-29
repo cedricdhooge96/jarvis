@@ -1,0 +1,4 @@
+{
+  "mode": "findings",
+  "findings": "fake-reviewer 1.0.0\nFINDING Minor smoke.mjs:1 — The smoke test names no timeout.\nEND FINDINGS\n"
+}

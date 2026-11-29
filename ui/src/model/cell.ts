@@ -1,0 +1,313 @@
+/*
+ * A hive cell's state (board 0.1): its word, its second word and its badge, by the first rule that holds, and the
+ * facts the rules read beyond the Item. A cell flips when its word changes.
+ */
+import linesJson from "../../../fixtures/hud-lines.json" with { type: "json" };
+import type { Class } from "../protocol/generated/Class";
+import type { HostView } from "../protocol/generated/HostView";
+import type { Item } from "../protocol/generated/Item";
+import type { ItemId } from "../protocol/generated/ItemId";
+import type { Worker } from "../protocol/generated/Worker";
+import type { WorkerState } from "../protocol/generated/WorkerState";
+import { ASK_WORDS, firstAsk, type ItemAskKind } from "./ask";
+import { heldReason, type HeldReason } from "./held";
+import { gateWordsOf, prMoveOf } from "./prMove";
+import { isFixRound, jarvisActs } from "./step";
+import type { StoredItem } from "./types";
+
+/** The state word a hive cell shows. */
+export type CellWord =
+  | "START?"
+  | "QUESTION"
+  | "PERMISSION"
+  | "PLAN"
+  | "REPORT"
+  | "DESIGN"
+  | "QA"
+  | "MERGE?"
+  | "WORKING"
+  | "STARTING"
+  | "PR · CI"
+  | "ON OTHERS"
+  | "WAITS FOR MERGE"
+  | "TODO"
+  | "HELD"
+  | "BLOCKED"
+  | "MACHINE DOWN"
+  | "MERGED"
+  | "SKIPPED"
+  | "CHAINED"
+  | "UMBRELLA"
+  | "RESUME"
+  | "UNKNOWN";
+
+/** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15), whose move a PR waits on (R8), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
+export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "REVIEWER" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
+
+/** Who a cell's state asks to act (board 0.2): you, Jarvis, nobody yet, a problem, done; `none` counts nowhere. */
+export type CellGroup = "needs-you" | "working" | "waits" | "problem" | "done" | "none";
+
+/** A cell's state: its word, its second word, and the CP badge of a cherry-pick (R9). */
+export type CellState = { word: CellWord; sub: CellSub | null; badge: "CP" | null };
+
+/**
+ * What the cell rules read beyond the Item: its asks (`ask.ts`), whether its Worker's host is down (R12), its hold
+ * (R11), and whether the workspace is paused (D6).
+ */
+/**
+ * `startInFlight`: the engine's fact that the Item's start is sent and its row has not shown (D7, Ruling R14).
+ * `ratingInFlight`: the engine's fact that its rating is sent and not answered (board 4.5, Ruling R48).
+ */
+export type CellFacts = { asks: readonly ItemAskKind[]; hostDown: boolean; held: HeldReason | null; paused: boolean; startInFlight: boolean; ratingInFlight: boolean };
+
+/** Every Class the protocol has: a Record, so a new one is a compile error here, not a silent UNKNOWN. */
+const CLASSES: Record<Class, true> = {
+  todo: true,
+  "in-review": true,
+  blocked: true,
+  chained: true,
+  umbrella: true,
+  resume: true,
+  done: true,
+  skipped: true,
+  "cherry-pick": true,
+};
+
+/** Every Worker state the protocol has, as `CLASSES`. */
+const WORKER_STATES: Record<WorkerState, true> = { working: true, blocked: true, failed: true, done: true };
+
+const KNOWN_CLASSES: ReadonlySet<string> = new Set(Object.keys(CLASSES));
+
+const KNOWN_WORKER_STATES: ReadonlySet<string> = new Set(Object.keys(WORKER_STATES));
+
+/** Whether the HUD knows `itemClass`: an Item of a class it does not know shows UNKNOWN. */
+export function isKnownClass(itemClass: string): boolean {
+  return KNOWN_CLASSES.has(itemClass);
+}
+
+/** The class words of rule 6 that need no other fact; the PR's classes and `todo` read theirs (R8, R11). */
+const CLASS_WORDS: Record<Exclude<Class, "in-review" | "cherry-pick" | "todo">, CellWord> = {
+  done: "MERGED",
+  skipped: "SKIPPED",
+  blocked: "BLOCKED",
+  chained: "CHAINED",
+  umbrella: "UMBRELLA",
+  resume: "RESUME",
+};
+
+/**
+ * R10: what a working Worker does. A plan Agent plans; a cause (Research), design or brainstorm Agent has no second word; the Item's own
+ * Worker fixes on a fix round (a failed check's before the PR too, user-flow P1 Task 13; a review's too) or on its PR,
+ * else builds. The Review step's REVIEW is Jarvis's, not the Worker's (`jarvisActs`, Ruling R20).
+ */
+function workingSub(worker: Pick<Worker, "role">, item: Pick<Item, "pr" | "step">): CellSub | null {
+  if (worker.role === "plan") {
+    return "PLANNING";
+  }
+  if (worker.role !== undefined) {
+    return null;
+  }
+  if (isFixRound(item)) {
+    return "FIXING";
+  }
+  return item.pr ? "FIXING" : "BUILDING";
+}
+
+/**
+ * R8: a PR's cell. PR · CI while its checks gate runs, while the move is Jarvis's or yours, or with no move read;
+ * else ON OTHERS, with REVIEWER or CI by whose move it is. Whose move is the HUD's one rule (`prMoveOf`), which the
+ * panel and the accessible name read too: the Item's own `next` line first (a draft PR is yours), then `pr.wait`,
+ * then the gates.
+ */
+function prState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step">): Pick<CellState, "word" | "sub"> {
+  const owner = prMoveOf(item).owner;
+  if (gateWordsOf(item.pr)[1] === "run" || (owner !== "reviewer" && owner !== "ci")) {
+    return { word: "PR · CI", sub: null };
+  }
+  return { word: "ON OTHERS", sub: owner === "reviewer" ? "REVIEWER" : "CI" };
+}
+
+const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word, sub, badge: null });
+
+/**
+ * The state of an Item's cell, the first rule that holds: (1) its most urgent ask (R7); (2) a class or a Worker
+ * state the HUD does not know, UNKNOWN; (3) a Worker whose host is down, MACHINE DOWN (R12), also while Jarvis acts on
+ * it (P2 Task 15: the checks and the publish run on that same host), with the sub-word STARTING while its start's row
+ * has not shown (D7); (4) Jarvis acts, whatever the Worker's state
+ * (its turn ended): WORKING · CHECKS while it runs the checks (user-flow P1 Task 13), WORKING · PUBLISH while it pushes
+ * and opens the PR, WORKING · FIXING while it pushes a PR's fix round and answers its threads (Ruling R47; board 0.1
+ * names no publish word, so PUBLISH is the HUD's), all by `jarvisActs`; (5) a blocked or failed Worker, BLOCKED; (6) a
+ * working Worker, STARTING before its start lands, else WORKING with R10's word, but HELD · PAUSED while the pause holds
+ * its start or its next step (D6, its `next` the engine's `paused: ` lead); (7) by class, a PR's by R8 and a
+ * todo's HELD by R11, or HELD · PAUSED while the workspace is paused (D6), else TODO, with RATING… while the engine's
+ * rating runs for it (`ratingInFlight`) and RATED once it has a Tier (board 4.5, Ruling R48). A cherry-pick adds the CP
+ * badge to rules 4, 6 and 7 (R9).
+ */
+export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step" | "tier">, facts: CellFacts): CellState {
+  const ask = firstAsk(facts.asks);
+  if (ask !== null) {
+    return plain(ASK_WORDS[ask]);
+  }
+  const worker = item.worker ?? null;
+  if (!KNOWN_CLASSES.has(item.class) || (worker !== null && !KNOWN_WORKER_STATES.has(worker.state))) {
+    return plain("UNKNOWN");
+  }
+  const badge = item.class === "cherry-pick" ? "CP" : null;
+  const acts = jarvisActs(item);
+  if (facts.hostDown && (acts !== null || worker?.state === "working")) {
+    return plain("MACHINE DOWN", acts === null && facts.startInFlight ? "STARTING" : null);
+  }
+  if (acts !== null) {
+    return { word: "WORKING", sub: acts, badge };
+  }
+  if (worker?.state === "blocked" || worker?.state === "failed") {
+    return plain("BLOCKED");
+  }
+  // D6 (P3 Task 5): a start or a fix round the pause holds runs no agent (the engine's `paused: ` lead on `next`).
+  if (facts.paused && item.next?.startsWith(linesJson.paused)) {
+    return plain("HELD", "PAUSED");
+  }
+  if (worker?.state === "working") {
+    return facts.startInFlight ? { word: "STARTING", sub: null, badge } : { word: "WORKING", sub: workingSub(worker, item), badge };
+  }
+  // Ruling R3 (user-flow P4): the flow's Merge is switched off, so the PR waits for the user's merge on GitHub, still.
+  if (item.class === "in-review" && item.next === linesJson.mergeIsOff) {
+    return { word: "WAITS FOR MERGE", sub: null, badge };
+  }
+  if (item.class === "in-review" || item.class === "cherry-pick") {
+    return { ...prState(item), badge };
+  }
+  if (item.class === "todo") {
+    if (facts.paused) {
+      return plain("HELD", "PAUSED");
+    }
+    // Board 4.5 (Ruling R48): RATING… while the engine's rating runs, RATED once it came back (the engine rates a `todo`
+    // with no Tier).
+    return facts.held === null ? plain("TODO", facts.ratingInFlight ? "RATING…" : item.tier === undefined ? null : "RATED") : plain("HELD", facts.held);
+  }
+  return plain(CLASS_WORDS[item.class]);
+}
+
+const GROUPS: Record<CellWord, CellGroup> = {
+  "START?": "needs-you",
+  QUESTION: "needs-you",
+  PERMISSION: "needs-you",
+  PLAN: "needs-you",
+  REPORT: "needs-you",
+  DESIGN: "needs-you",
+  QA: "needs-you",
+  "MERGE?": "needs-you",
+  WORKING: "working",
+  STARTING: "working",
+  "PR · CI": "working",
+  "ON OTHERS": "working",
+  "WAITS FOR MERGE": "waits",
+  TODO: "waits",
+  HELD: "waits",
+  CHAINED: "waits",
+  UMBRELLA: "waits",
+  RESUME: "waits",
+  BLOCKED: "problem",
+  "MACHINE DOWN": "problem",
+  MERGED: "done",
+  SKIPPED: "none",
+  UNKNOWN: "none",
+};
+
+/** Who a cell's word asks to act (board 0.2): a skipped or unknown cell is in no group. */
+export function cellGroup(word: CellWord): CellGroup {
+  return GROUPS[word];
+}
+
+/** R15: the short words a phone cell shows. */
+const PHONE_WORDS: Partial<Record<CellWord, string>> = {
+  QUESTION: "ASK",
+  PERMISSION: "ALLOW?",
+  "MACHINE DOWN": "DOWN",
+  "ON OTHERS": "OTHERS",
+  "WAITS FOR MERGE": "MERGE OFF",
+  STARTING: "STARTS",
+};
+
+/** A cell's word on a phone (R15), where the long words take a short one. */
+export function phoneWord(word: CellWord): string {
+  return PHONE_WORDS[word] ?? word;
+}
+
+/** R21: the short forms of the long sub-words on a phone, so the three lines fit the cell and the word still says why. */
+const PHONE_SUBS: Partial<Record<CellSub, string>> = {
+  "NO FREE MACHINE": "NO MACHINE",
+  "TWO ACCOUNTS": "2 ACCOUNTS",
+  "CLONE FAILED": "NO CLONE",
+};
+
+/** `PHONE_SUBS` read by any word: a JSX text child is a plain string. */
+const PHONE_SUB_OF: Partial<Record<string, string>> = PHONE_SUBS;
+
+/**
+ * A cell's second word on a phone (D3, page "P2 look decisions" L3 B; R21): the same word one size smaller, and a long
+ * one its short form (`PHONE_SUBS`).
+ */
+export function phoneSub(sub: string): string {
+  return PHONE_SUB_OF[sub] ?? sub;
+}
+
+/**
+ * R12: whether `worker` is working on a host the snapshot says is `unreachable`. An out-of-date host is not down,
+ * and a Worker whose start has not landed names no host, so it is never on a host that is down. While Jarvis acts on
+ * the Item (`jarvisActs`: the checks, the publish) its Worker's turn has ended and the engine keeps it `blocked`, but
+ * the work still runs on its host: `jarvisActs` says so, and a blocked Worker counts (P2 Task 15).
+ */
+export function isHostDown(
+  worker: Pick<Worker, "state" | "host"> | null | undefined,
+  hosts: readonly Pick<HostView, "name" | "state">[],
+  { jarvisActs: acts = false }: { jarvisActs?: boolean } = {},
+): boolean {
+  if (!worker?.host || !(worker.state === "working" || (acts && worker.state === "blocked"))) {
+    return false;
+  }
+  return hosts.find((host) => host.name === worker.host)?.state.type === "unreachable";
+}
+
+/** What an Item's cell facts are built from: each Item's asks (`asksByItem`), the snapshot's hosts, the parked Items and the pause. */
+export type FactSources = {
+  asks: ReadonlyMap<ItemId, readonly ItemAskKind[]>;
+  hosts: readonly Pick<HostView, "name" | "state">[];
+  parked: ReadonlySet<ItemId>;
+  /** Whether the workspace is paused (`isPaused`, D6). */
+  paused: boolean;
+};
+
+/** The facts of one Item's cell: its asks, whether its Worker's host is down (R12), its hold (R11), the pause (D6) and the engine's start and rating in flight. */
+export function cellFacts(item: Pick<StoredItem, "id" | "next" | "worker" | "step" | "pr" | "startInFlight" | "ratingInFlight" | "waits">, sources: FactSources): CellFacts {
+  return {
+    asks: sources.asks.get(item.id) ?? [],
+    hostDown: isHostDown(item.worker, sources.hosts, { jarvisActs: jarvisActs(item) !== null }),
+    held: heldReason(item, sources.parked),
+    // A parked Item waits for nothing the pause holds: the engine neither starts nor holds it (as `heldReason`).
+    paused: sources.paused && !sources.parked.has(item.id),
+    startInFlight: item.startInFlight === true,
+    ratingInFlight: item.ratingInFlight === true,
+  };
+}
+
+/** The words whose arrival plays once (board 0.1): BLOCKED flashes, MERGED sweeps its check. */
+const ARRIVALS: ReadonlySet<CellWord> = new Set<CellWord>(["BLOCKED", "MERGED"]);
+
+/** Whether a cell that flips to `word` plays its arrival. */
+export function arrivesWith(word: CellWord): boolean {
+  return ARRIVALS.has(word);
+}
+
+/** The lines a cell's word takes on a desktop: MACHINE DOWN (board 0.1) and WAITS FOR MERGE on two, every other word on one. */
+export function wordLines(word: CellWord): readonly string[] {
+  return word === "MACHINE DOWN" ? ["MACHINE", "DOWN"] : word === "WAITS FOR MERGE" ? ["WAITS", "FOR MERGE"] : [word];
+}
+
+/**
+ * The Items whose cell shows another word in `after` than in `before`: a cell flips when it is in both and its
+ * word changed, so a new cell does not flip. Each names the word it flipped to.
+ */
+export function flippedCells(before: ReadonlyMap<ItemId, CellWord>, after: ReadonlyMap<ItemId, CellWord>): { id: ItemId; word: CellWord }[] {
+  return [...after].filter(([id, word]) => before.has(id) && before.get(id) !== word).map(([id, word]) => ({ id, word }));
+}

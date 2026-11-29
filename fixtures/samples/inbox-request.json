@@ -1,0 +1,10 @@
+{
+  "kind": "request",
+  "type": "issue",
+  "repo": "acme/demo",
+  "text": "https://github.com/acme/demo/issues/130",
+  "attachments": [],
+  "at": "2026-10-28T09:45:00Z",
+  "doneAt": null,
+  "note": null
+}

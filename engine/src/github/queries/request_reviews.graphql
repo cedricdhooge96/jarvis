@@ -1,0 +1,7 @@
+# Asks people and bots to review (claim C: `userIds`, `botIds`, `union: true` beside those
+# already asked). A mutation has no `rateLimit`.
+mutation RequestReviews($pullRequestId: ID!, $userIds: [ID!], $botIds: [ID!], $union: Boolean) {
+  requestReviews(input: { pullRequestId: $pullRequestId, userIds: $userIds, botIds: $botIds, union: $union }) {
+    pullRequest { id }
+  }
+}

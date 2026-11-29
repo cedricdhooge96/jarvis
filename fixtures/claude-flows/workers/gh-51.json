@@ -1,0 +1,39 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "commit": "Add GET /health",
+      "text": "Added GET /health with its test.\nREADY: {head}"
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "fix: the step",
+      "turns": [
+        {
+          "delayMs": 300,
+          "commit": "Try the step's fix",
+          "text": "Changed what the step reads.\nREADY: {head}"
+        }
+      ]
+    },
+    {
+      "startsWith": "qa-serve",
+      "turns": [
+        {
+          "delayMs": 300,
+          "text": "Serving the change for QA.\nQA: http://127.0.0.1:4401/health @ {head}"
+        }
+      ]
+    },
+    {
+      "startsWith": "qa: pass",
+      "turns": [
+        {
+          "delayMs": 300,
+          "text": "QA passed.\nREADY: {head}"
+        }
+      ]
+    }
+  ]
+}

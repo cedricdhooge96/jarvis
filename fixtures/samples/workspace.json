@@ -1,0 +1,18 @@
+{
+  "batches": {
+    "b2": {
+      "id": "b2",
+      "name": "Sprint 12",
+      "mark": "I12",
+      "source": { "type": "iteration", "project": "acme/7", "query": "iteration:@current assignee:@me" },
+      "iteration": "Sprint 12",
+      "state": "open",
+      "agentsAtOnce": 3,
+      "newItems": "start",
+      "repos": ["acme/demo"],
+      "beganAt": 1793179800000
+    }
+  },
+  "looseBeganAt": null,
+  "paused": { "at": "2026-10-28T10:40:00Z" }
+}

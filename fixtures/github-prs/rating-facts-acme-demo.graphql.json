@@ -1,0 +1,494 @@
+{
+  "graphql": "ReadRatingFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 21
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 21,
+              "url": "https://github.com/acme/demo/issues/21",
+              "title": "Show the order total on the receipt",
+              "body": "The receipt lists the lines but not the total. Done when the receipt shows the order total.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/31",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "gh-21",
+                    "number": 31,
+                    "title": "Show the order total on the receipt",
+                    "body": "Closes #21.",
+                    "files": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 22
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 22,
+              "url": "https://github.com/acme/demo/issues/22",
+              "title": "Fix the login redirect",
+              "body": "After a login the app lands on the home page, not the page asked for. Done when a login returns to the asked page.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/32",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "reviewer-a/login-redirect",
+                    "number": 32,
+                    "title": "Fix the login redirect",
+                    "body": "Closes #22.",
+                    "files": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 23
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 23,
+              "url": "https://github.com/acme/demo/issues/23",
+              "title": "Checkout polish",
+              "body": "The small checkout fixes, one sub-issue each.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 24
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 24,
+              "url": "https://github.com/acme/demo/issues/24",
+              "title": "Round the tax line",
+              "body": "The tax line shows four decimals. Done when it shows two.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "state": "CLOSED",
+              "comments": {
+                "nodes": []
+              },
+              "parent": {
+                "number": 23,
+                "title": "Checkout polish",
+                "body": "The small checkout fixes, one sub-issue each.",
+                "url": "https://github.com/acme/demo/issues/23"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Done",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 25
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 25,
+              "url": "https://github.com/acme/demo/issues/25",
+              "title": "Align the coupon field",
+              "body": "The coupon field sits lower than the button. Done when they line up.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "state": "CLOSED",
+              "comments": {
+                "nodes": []
+              },
+              "parent": {
+                "number": 23,
+                "title": "Checkout polish",
+                "body": "The small checkout fixes, one sub-issue each.",
+                "url": "https://github.com/acme/demo/issues/23"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Done",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 26
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 26,
+              "url": "https://github.com/acme/demo/issues/26",
+              "title": "Add a dark theme toggle",
+              "body": "Offer a dark theme in the settings. Done when the toggle switches the theme.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/36",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "gh-26",
+                    "number": 36,
+                    "title": "Add a dark theme toggle",
+                    "body": "Closes #26.",
+                    "files": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 27
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 27,
+              "url": "https://github.com/acme/demo/issues/27",
+              "title": "Back-port the receipt total to the release branch",
+              "body": "The receipt total fix also goes to release-1. Done when release-1 shows the total.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/37",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "gh-27",
+                    "number": 37,
+                    "title": "Back-port the receipt total to the release branch",
+                    "body": "Closes #27.",
+                    "files": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

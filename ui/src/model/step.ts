@@ -1,0 +1,82 @@
+/*
+ * The step of the flow an Item's work is on (`item.step`, user-flow spec §9.1), as the HUD reads it. While Jarvis runs
+ * the checks (step 8), publishes (step 11: the push, the PR's open) or answers a fix round (its push and replies), the
+ * engine keeps the Worker `blocked`: its turn ended, its session is kept for a fix round (`rules::checks_begin`,
+ * `publish_begin`, `answers_begin`). So a rule that reads the Worker alone shows a problem where Jarvis acts: the cell,
+ * the ring's counts, the hive's order and the PR's next move read `jarvisActs` first (Ruling R47).
+ */
+import linesJson from "../../../fixtures/hud-lines.json" with { type: "json" };
+import type { Item } from "../protocol/generated/Item";
+
+/**
+ * Whether Jarvis runs the checks of an Item's commit now: the step is `checks` and the `next` line is the engine's
+ * "runs the checks at <sha12>" (`checks::running`). A checks block and the write guard's hold keep the step, not the
+ * line, so they are not running.
+ */
+export function runsTheChecks(item: Pick<Item, "step" | "next">): boolean {
+  return item.step === "checks" && (item.next ?? "").startsWith(linesJson.runsTheChecks);
+}
+
+/** What Jarvis does on an Item while its Worker waits: its cell's second word under WORKING (board 0.1). */
+export type JarvisAct = "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING";
+
+/**
+ * The leads of the `next` lines of a review block: "review did not run: <reason>" and "review still finds: <first
+ * blocking finding>", the engine's words in `fixtures/hud-lines.json` (Ruling R22, which `review.rs` pins). The block
+ * keeps the step `review`, so the line says it is a block, as a checks block's does.
+ */
+const REVIEW_BLOCKS: readonly string[] = [linesJson.reviewDidNotRun, linesJson.reviewStillFinds];
+
+/**
+ * What Jarvis does on an Item now, by the engine's own `next` lines (`fixtures/hud-lines.json`, which `checks.rs`,
+ * `publish.rs` and `fix_round.rs` pin): `CHECKS` while it runs the checks ([`runsTheChecks`]); at the step `publish`,
+ * `PUBLISH` while it pushes a new branch or opens its PR, and `FIXING` while it pushes a PR's fix round or posts and
+ * checks the round's replies. Null otherwise: a publish block and the guard's hold keep the step, not the lines.
+ * `REVIEW` while the Review step runs (Ruling R20): the step is `review`, whatever the Worker's state (the engine keeps
+ * it `blocked` while the reviewers run), unless a review block holds it: a failed Worker or a block's `next` line.
+ */
+export function jarvisActs(item: Pick<Item, "step" | "next" | "pr" | "worker">): JarvisAct | null {
+  if (runsTheChecks(item)) {
+    return "CHECKS";
+  }
+  if (item.step === "review") {
+    const next = item.next ?? "";
+    return item.worker?.state === "failed" || REVIEW_BLOCKS.some((lead) => next.startsWith(lead)) ? null : "REVIEW";
+  }
+  if (item.step !== "publish") {
+    return null;
+  }
+  const next = item.next ?? "";
+  if (next === linesJson.answersTheThreads || next === linesJson.checksWhichRepliesLanded) {
+    return "FIXING";
+  }
+  if (next === linesJson.pushesTheBranch || next.startsWith(linesJson.opensAPrFor)) {
+    // A PR's push is its fix round's; a new branch's push and open are the publish.
+    return item.pr ? "FIXING" : "PUBLISH";
+  }
+  return null;
+}
+
+/** What Jarvis does on an Item's PR now, in the next move's words; null when it does nothing there (`jarvisActs`). */
+export function jarvisActText(item: Pick<Item, "step" | "next" | "pr" | "worker">): string | null {
+  switch (jarvisActs(item)) {
+    case "CHECKS":
+      return "Jarvis runs the checks";
+    case "REVIEW":
+      return "Jarvis reviews the commit";
+    case "PUBLISH":
+      return "Jarvis opens the PR";
+    case "FIXING":
+      if (item.next === linesJson.answersTheThreads) {
+        return "Jarvis answers the review threads";
+      }
+      return item.next === linesJson.checksWhichRepliesLanded ? "Jarvis checks which replies landed" : "Jarvis pushes the fix";
+    case null:
+      return null;
+  }
+}
+
+/** Whether an Item's Worker is on a fix round: a failed check's, before the PR too (step 8), or a PR's (step 12). */
+export function isFixRound(item: Pick<Item, "step">): boolean {
+  return item.step === "fixRound";
+}

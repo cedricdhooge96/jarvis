@@ -1,0 +1,19 @@
+# An epic and two levels of its sub-issues, 50 per level, each with what the probe reads.
+query EpicTree($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      number title state updatedAt repository { nameWithOwner }
+      subIssues(first: 50) {
+        pageInfo { hasNextPage }
+        nodes {
+          number title state updatedAt repository { nameWithOwner }
+          subIssues(first: 50) {
+            pageInfo { hasNextPage }
+            nodes { number title state updatedAt repository { nameWithOwner } }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

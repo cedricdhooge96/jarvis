@@ -1,0 +1,12 @@
+# Pick from GitHub (user-flow P5, C10): the token's user's repositories, at most 100, newest
+# push first, each with the user's permission, whether it is private and whether it is
+# archived. Cost 1.
+query ViewerRepositories {
+  viewer {
+    login
+    repositories(first: 100, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
+      nodes { nameWithOwner viewerPermission isPrivate isArchived }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

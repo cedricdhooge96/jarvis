@@ -1,0 +1,18 @@
+{
+  "kind": "confirm",
+  "item": null,
+  "repo": "",
+  "question": "Start and follow what came in since the last gate?",
+  "recommended": null,
+  "evidence": "Yes starts these Items and follows these PRs, but the rows you leave out; No leaves them all out, and the batch goes on.",
+  "options": [
+    "Yes",
+    "No"
+  ],
+  "draft": "1. acme/demo#102 Add a duration column: sonnet/high, standard\n   claude --bg --name gh-102 --worktree gh-102 --model sonnet --effort high --permission-mode auto\nacme/demo#104: follow PR #204",
+  "items": [
+    "acme-demo-102",
+    "acme-demo-104"
+  ],
+  "askedAt": "2026-10-28T10:30:00Z"
+}

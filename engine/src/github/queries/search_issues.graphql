@@ -1,0 +1,12 @@
+# One page of an issue search; the query names the repository and `is:issue is:open`. Each hit
+# names its repository: a search's text can reach another one, whose hits the read drops.
+query SearchIssues($query: String!, $after: String) {
+  search(type: ISSUE, query: $query, first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Issue { number title state updatedAt repository { nameWithOwner } }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

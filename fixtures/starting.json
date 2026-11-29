@@ -1,0 +1,532 @@
+{
+  "now": "2026-10-30T10:00:00.000Z",
+  "hud": {
+    "workspace": {
+      "batches": {
+        "run": {
+          "id": "run",
+          "name": "My iteration in acme/6",
+          "mark": "I3",
+          "source": {
+            "type": "iteration",
+            "project": "acme/6",
+            "query": "iteration:@current assignee:@me"
+          },
+          "iteration": 3,
+          "state": "open",
+          "agentsAtOnce": 2,
+          "newItems": "ask",
+          "repos": [
+            "acme/demo"
+          ],
+          "beganAt": 1793352600000
+        }
+      },
+      "looseBeganAt": null,
+      "paused": null,
+      "usage": {
+        "model": "Opus 5.5",
+        "modelId": "claude-opus-5-5",
+        "effort": "high",
+        "fiveHour": {
+          "usedPercentage": 64,
+          "resetsAt": "2026-10-30T11:50:00.000Z"
+        },
+        "sevenDay": {
+          "usedPercentage": 38,
+          "resetsAt": "2026-11-04T07:36:00.000Z"
+        },
+        "at": "2026-10-30T09:58:00.000Z"
+      },
+      "setupPassed": "2026-10-29T10:00:00.000Z"
+    },
+    "items": {
+      "acme-demo-101": {
+        "n": 101,
+        "repo": "acme/demo",
+        "title": "Add the export button to the run list",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "The run list has no way to export its rows. The issue asks for an Export button above the table. The button downloads the visible rows as a CSV file. The file keeps the column order of the table.",
+        "worker": {
+          "state": "working",
+          "port": 3101,
+          "host": "This machine"
+        },
+        "pr": {
+          "number": 120,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "ok",
+            "wait",
+            "ok"
+          ],
+          "wait": {
+            "owner": "reviewer",
+            "who": "reviewer-a",
+            "text": "reviewer-a approves the head"
+          }
+        },
+        "next": "",
+        "history": {
+          "1793175120000": "rated sonnet/high",
+          "1793176800000": "worker gh-101 started on :3101",
+          "1793179680000": "PR #120 opened; review requested from reviewer-a"
+        },
+        "batch": "run"
+      },
+      "acme-demo-102": {
+        "n": 102,
+        "repo": "acme/demo",
+        "title": "Show the run duration in the list",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "The run list does not show how long a run took. The issue asks for a duration column.",
+        "worker": {
+          "state": "working",
+          "port": 3102,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {
+          "1793175120000": "rated sonnet/high",
+          "1793176800000": "worker gh-101 started on :3101",
+          "1793179680000": "PR #120 opened; review requested from reviewer-a"
+        },
+        "batch": "run"
+      },
+      "acme-demo-103": {
+        "n": 103,
+        "repo": "acme/demo",
+        "title": "Fix the date format in the run header",
+        "type": "Feature",
+        "source": "board",
+        "class": "done",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "The run header shows the date in the wrong format. The issue asks for the ISO date.",
+        "worker": null,
+        "pr": {
+          "number": 118,
+          "review": "APPROVED",
+          "gates": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        "next": "",
+        "history": {
+          "1793175120000": "rated sonnet/high",
+          "1793176800000": "worker gh-101 started on :3101",
+          "1793179680000": "PR #120 opened; review requested from reviewer-a"
+        },
+        "batch": "run"
+      },
+      "acme-demo-104": {
+        "n": 104,
+        "repo": "acme/demo",
+        "title": "Retry the failed export of large runs",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Retry the failed export of large runs.",
+        "worker": {
+          "state": "blocked",
+          "port": null
+        },
+        "pr": {
+          "number": 204,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "ok",
+            "wait",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-105": {
+        "n": 105,
+        "repo": "acme/demo",
+        "title": "Add keyboard shortcuts to the run list",
+        "type": "Feature",
+        "source": "board",
+        "class": "todo",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Add keyboard shortcuts to the run list.",
+        "worker": {
+          "state": "working",
+          "port": 3105,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-106": {
+        "n": 106,
+        "repo": "acme/demo",
+        "title": "Show the solver version in the run header",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Show the solver version in the run header.",
+        "worker": null,
+        "pr": {
+          "number": 206,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "conflict",
+            "red",
+            "stale",
+            "na"
+          ],
+          "wait": {
+            "owner": "jarvis",
+            "who": null,
+            "text": "Jarvis fixes the conflict and e2e-chromium"
+          }
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-107": {
+        "n": 107,
+        "repo": "acme/demo",
+        "title": "Fix the empty state of the model list",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Fix the empty state of the model list.",
+        "worker": null,
+        "pr": {
+          "number": 207,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "ok",
+            "wait",
+            "ok"
+          ],
+          "wait": {
+            "owner": "reviewer",
+            "who": "reviewer-a",
+            "text": "reviewer-a approves the head"
+          }
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-108": {
+        "n": 108,
+        "repo": "acme/demo",
+        "title": "Rename the export menu items",
+        "type": "Feature",
+        "source": "board",
+        "class": "done",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Rename the export menu items.",
+        "worker": null,
+        "pr": {
+          "number": 208,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-109": {
+        "n": 109,
+        "repo": "acme/demo",
+        "title": "Remove the old CSV export endpoint",
+        "type": "Feature",
+        "source": "board",
+        "class": "skipped",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Remove the old CSV export endpoint.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-110": {
+        "n": 110,
+        "repo": "acme/demo",
+        "title": "Split the run settings page",
+        "type": "Feature",
+        "source": "board",
+        "class": "in-review",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Split the run settings page.",
+        "worker": null,
+        "pr": {
+          "number": 210,
+          "review": "APPROVED",
+          "gates": [
+            "ok",
+            "run",
+            "ok",
+            "ok"
+          ],
+          "wait": {
+            "owner": "ci",
+            "who": null,
+            "text": "Checks are running"
+          }
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-111": {
+        "n": 111,
+        "repo": "acme/demo",
+        "title": "Fix the date picker in Safari",
+        "type": "Feature",
+        "source": "board",
+        "class": "blocked",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Fix the date picker in Safari.",
+        "worker": null,
+        "pr": null,
+        "next": "",
+        "history": {},
+        "batch": "run"
+      },
+      "acme-demo-112": {
+        "n": 112,
+        "repo": "acme/demo",
+        "title": "Move the help link to the footer",
+        "type": "Feature",
+        "source": "board",
+        "class": "done",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Move the help link to the footer.",
+        "worker": null,
+        "pr": {
+          "number": 212,
+          "review": "REVIEW_REQUIRED",
+          "gates": [
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        "next": "",
+        "history": {},
+        "batch": "run"
+      }
+    },
+    "questions": {
+      "acme-demo-105-1": {
+        "kind": "qa",
+        "item": "acme-demo-105",
+        "question": "Test the Export button: 5 tests",
+        "recommended": null,
+        "evidence": "Covers the issue's criteria A1 to A3, the empty state and the phone layout.",
+        "options": [],
+        "draft": null,
+        "env": {
+          "url": "http://localhost:3105/runs",
+          "sha": "4f2c1ab",
+          "login": "admin, admin@acme.test"
+        },
+        "round": 1,
+        "tests": [
+          {
+            "id": "QA1",
+            "criterion": "A1",
+            "role": "admin",
+            "title": "Export sits above the table, right-aligned",
+            "steps": [
+              "Open /runs."
+            ],
+            "expected": "An Export button above the table, at its right edge.",
+            "result": null
+          },
+          {
+            "id": "QA2",
+            "criterion": "A2",
+            "role": "admin",
+            "title": "runs.csv holds only the visible rows",
+            "steps": [
+              "Filter the list to Failed.",
+              "Press Export."
+            ],
+            "expected": "runs.csv has one row per run the list shows.",
+            "result": null
+          },
+          {
+            "id": "QA3",
+            "criterion": "A3",
+            "role": "admin",
+            "title": "Columns keep the table's order",
+            "steps": [
+              "Press Export.",
+              "Open runs.csv in a spreadsheet."
+            ],
+            "expected": "One header row, then the columns in the order of the table.",
+            "result": null
+          },
+          {
+            "id": "QA4",
+            "criterion": "Edge",
+            "role": "admin",
+            "title": "No rows: Export is off and says why",
+            "steps": [
+              "Filter a status with no runs."
+            ],
+            "expected": "Export is disabled and a hint says there is nothing to export.",
+            "result": null
+          },
+          {
+            "id": "QA5",
+            "criterion": "Layout",
+            "role": "admin",
+            "title": "On a phone, Export wraps under the filters",
+            "steps": [
+              "Open /runs at 390 px wide."
+            ],
+            "expected": "Export sits under the filters and is 44 px high.",
+            "result": null
+          }
+        ],
+        "askedAt": "2026-10-29T10:26:00Z"
+      },
+      "acme-demo-101-1": {
+        "kind": "choice",
+        "item": "acme-demo-101",
+        "question": "Where does the Export button go?",
+        "recommended": "Above the table, right-aligned",
+        "evidence": "The run list already puts its other table actions above the table, right-aligned.",
+        "options": [
+          "Above the table, right-aligned",
+          "In the table footer",
+          "In the row actions menu"
+        ],
+        "draft": null,
+        "askedAt": "2026-10-28T09:30:00Z"
+      },
+      "acme-demo-101-2": {
+        "kind": "confirm",
+        "item": "acme-demo-101",
+        "question": "Post this hand-off comment and mark the item BLOCKED?",
+        "recommended": "Yes",
+        "evidence": "The export needs a new backend endpoint that this repository does not own.",
+        "options": [
+          "Yes",
+          "No"
+        ],
+        "draft": "The export needs a backend endpoint that returns the visible runs as CSV. The frontend button is ready once the endpoint exists.",
+        "askedAt": "2026-10-28T09:30:00Z"
+      },
+      "acme-demo-101-3": {
+        "kind": "text",
+        "item": "acme-demo-101",
+        "question": "Which file name does the exported CSV file get?",
+        "recommended": "runs.csv",
+        "evidence": "The issue does not name the file.",
+        "options": [],
+        "draft": null,
+        "askedAt": "2026-10-28T09:30:00Z"
+      },
+      "acme-demo-101-5": {
+        "kind": "permission",
+        "item": "acme-demo-101",
+        "agent": "gh-101",
+        "tool": "Bash",
+        "command": "pnpm exec playwright install --with-deps chromium && pnpm exec playwright test e2e/run-duration.spec.ts --project=chromium --reporter=line",
+        "cwd": "/home/me/Repositories/demo/.claude/worktrees/gh-101",
+        "reason": "Install the Playwright browsers and run the new e2e test",
+        "addDir": null,
+        "rule": null,
+        "always": null,
+        "askedAt": "2026-10-28T09:31:00Z"
+      }
+    }
+  },
+  "inbox": [
+    {
+      "id": "1793352900000-command-seed",
+      "kind": "command",
+      "type": "retry",
+      "item": "acme-demo-101",
+      "at": "2026-10-30T09:35:00.000Z",
+      "doneAt": null,
+      "note": null
+    },
+    {
+      "id": "1793353560000-request-seed",
+      "kind": "request",
+      "type": "text",
+      "repo": null,
+      "text": "Show the run duration in the export file",
+      "attachments": [],
+      "at": "2026-10-30T09:46:00.000Z",
+      "doneAt": null,
+      "note": null
+    },
+    {
+      "id": "1793353680000-request-other",
+      "kind": "request",
+      "type": "issue",
+      "repo": "acme/other",
+      "text": "acme/other#77",
+      "attachments": [],
+      "at": "2026-10-30T09:48:00.000Z",
+      "doneAt": "2026-10-30T09:50:00.000Z",
+      "note": "No clone of acme/other on this machine."
+    }
+  ],
+  "startsInFlight": [
+    "acme-demo-102"
+  ]
+}

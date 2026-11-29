@@ -1,0 +1,474 @@
+//! The frames the engine writes to its stdout.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use crate::domain::batch_report::BatchReport;
+use crate::domain::flow::{MyDefaultsView, RepoFlows};
+use crate::domain::repo_setup::{AllowEntry, RepoAccess, ResolvedSetup, SetupState};
+use crate::domain::step_strip::StepStrip;
+use crate::domain::tools::{ToolAction, ToolCommand};
+use crate::domain::{
+    AccountFit, BatchId, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState, HoldLine,
+    HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId, QuestionId,
+    RepoName, StartWait, TestStep, Timestamp, test_passed,
+};
+use crate::helper::clones::{CloneEntry, CloneRoot};
+use crate::host::HostCandidate;
+use crate::host::protocol::{Auth, Probe};
+
+/// One line the engine writes, `{type, …}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type")]
+#[ts(export)]
+pub enum Event {
+    /// The state after `hello` and after every commit.
+    #[serde(rename = "snapshot")]
+    Snapshot(Box<SnapshotFrame>),
+    /// The answer to one request.
+    #[serde(rename = "reply")]
+    Reply(Reply),
+    /// A new Question: the shell raises an OS notification.
+    #[serde(rename = "notify")]
+    Notify {
+        /// The Question asked.
+        question: QuestionId,
+        /// Its title, for the notification.
+        title: String,
+    },
+}
+
+/// The snapshot frame's body: the state the HUD shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct SnapshotFrame {
+    /// The store's `rev`; it compares within one engine generation only.
+    #[ts(type = "number")]
+    pub rev: u64,
+    /// The running engine's version, its `Cargo.toml`'s (`ENGINE_VERSION`), which About shows.
+    pub engine_version: String,
+    /// The `hud/state` doc.
+    pub state: HudState,
+    /// The inbox slice, ordered by id.
+    pub inbox: Vec<InboxEntry>,
+    /// The hosts, in the user's order, each with what the controller knows of it now.
+    pub hosts: Vec<HostView>,
+    /// The WSL distros Settings offers to add as hosts (Windows only; empty elsewhere).
+    pub host_candidates: Vec<HostCandidate>,
+    /// The desktop's ssh config aliases not listed as hosts (user-flow P5, D15), for the
+    /// Machines screen's Test and add. Desktop only: a remote device's snapshot leaves it out,
+    /// and it is left out when there are none (P5-R16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub ssh_aliases: Vec<String>,
+    /// The first launch's answers (P5-C6).
+    #[serde(default)]
+    #[ts(optional, as = "Option<FirstLaunchView>")]
+    pub first_launch: FirstLaunchView,
+    /// Whether the GitHub calls go through.
+    pub github: GithubState,
+    /// The gateway: its settings, whether it listens, and the paired devices, the same for
+    /// every client (spec §5.3).
+    pub gateway: GatewayView,
+    /// The name the HUD shows for each model class: the provider's words, so the HUD never
+    /// names a model itself.
+    pub classes: ClassLabels,
+    /// Each repository's flows (user-flow P4), by name: the connected repositories and those a
+    /// taken `flows` doc names. No prompt's text: `prompt.get` reads one.
+    pub flows: BTreeMap<RepoName, RepoFlows>,
+    /// My defaults: the flows layer for every repository, the permission mode and allow list,
+    /// the lowest and highest model.
+    pub my_defaults: MyDefaultsView,
+    /// The connected repositories, by name, each with its Setup as the rules read it.
+    pub repos: Vec<RepoView>,
+    /// Each Item's step strip (user-flow spec §5.5, board 5.14), by its id: derived from the
+    /// Item and its repository's Setup, never stored.
+    pub strips: BTreeMap<ItemId, StepStrip>,
+    /// What the HUD shows of each Item beside it, by its id: derived, never stored.
+    pub item_views: BTreeMap<ItemId, ItemView>,
+    /// What the HUD shows of each batch beside it, by its id: derived, never stored.
+    pub batch_views: BTreeMap<BatchId, BatchView>,
+    /// The report of each batch that is done, or that is all done for now (board 6.3,
+    /// `batch_report::reports`): derived on each snapshot, never stored.
+    pub reports: BTreeMap<BatchId, BatchReport>,
+    /// "What holds work now" (board 5.16; Task 7 fills it): each held Item and why.
+    pub holds: Vec<HoldLine>,
+}
+
+/// What the snapshot derives for one Item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ItemView {
+    /// Its batch's short mark (D4: `E40`, `I12`); `null` for a loose Item (the HUD shows
+    /// `LOOSE`).
+    pub batch_mark: Option<String>,
+    /// Its start is sent and its row has not shown (D7, Ruling R14): its Worker is `working`
+    /// with no job id yet, and the pause does not hold the start (`rules::start_in_flight`).
+    /// The HUD's STARTING and MACHINE DOWN · STARTING read it.
+    pub start_in_flight: bool,
+    /// Its rating is sent and its answer has not landed (Ruling R48, board 4.5's RATING…;
+    /// `carry::rating_in_flight`): false while it is parked, under an unanswered or Not now rate
+    /// card, after a failed rating, and while the pause or the usage rules hold it. Absent:
+    /// false (optional in TS from serde's `default` with `skip_serializing_if`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rating_in_flight: bool,
+    /// Why its start waits (Ruling R43), as "What holds work now" lists it
+    /// (`dispatch::holds_now`): the HUD's HELD reason. Absent when nothing listed holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waits: Option<StartWait>,
+}
+
+/// What the snapshot derives for one batch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct BatchView {
+    /// Every Item of a growing source's open batch ended, with nothing of it in flight: "all
+    /// done for now" (P3 Task 6, `batch_report::all_done_for_now`).
+    pub all_done: bool,
+    /// Its Items, the epic's own left out (the chip's second number, Ruling R41).
+    pub items: u32,
+    /// Its Items that ended: merged, closed, skipped or left blocked (the chip's first number,
+    /// Ruling R15).
+    pub ended: u32,
+    /// Its Items left blocked (the user's "Leave it blocked" on the end card).
+    pub left_blocked: u32,
+}
+
+/// One open issue `issues.list` found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct IssueRow {
+    /// `owner/repo#n`.
+    #[serde(rename = "ref")]
+    #[ts(rename = "ref")]
+    pub reference: String,
+    /// Its title.
+    pub title: String,
+    /// Its labels.
+    pub labels: Vec<String>,
+    /// Its first assignee's login; `null`: none.
+    pub assignee: Option<String>,
+}
+
+/// The `result` of an `issues.list` reply: at most 50 issues, and whether more matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct IssueList {
+    /// The issues, in GitHub's order.
+    pub issues: Vec<IssueRow>,
+    /// More issues matched than the 50 listed.
+    pub more: bool,
+}
+
+/// The `result` of a `source.preview` reply: what Jarvis understood of a source (D13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SourcePreview {
+    /// What the source is, in words.
+    pub understood: String,
+    /// How many Items it covers; `null` when not read.
+    pub count: Option<u32>,
+    /// The repository, when it names one.
+    pub repo: Option<String>,
+    /// Why it does not read.
+    pub error: Option<String>,
+}
+
+/// One connected repository as the snapshot shows it: where its Setup stands, the Setup itself
+/// (each row with its source), whether no tests were found, and the hosts that hold its clone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct RepoView {
+    /// The repository, `owner/name`.
+    pub repo: RepoName,
+    /// Where its Setup stands.
+    pub state: SetupState,
+    /// Its Setup: `repo_setup::setup_of`.
+    pub setup: ResolvedSetup,
+    /// Its allow list as the newest layer stores it (`repo_setup::stored_allow_list`, Ruling
+    /// R43): `setup`'s list is the one shown, which in Ask mode folds and derives; a doc that
+    /// leaves the list unchanged writes this one back, and a change applies to it.
+    pub stored_allow_list: Vec<AllowEntry>,
+    /// The proposal found no tests: the Checks row says "none found".
+    pub no_tests: bool,
+    /// The hosts whose last scan found a clone of it, in the user's order.
+    pub hosts: Vec<HostName>,
+    /// The push right read at connect (user-flow P5, D13); `null` before it is read.
+    pub access: Option<RepoAccess>,
+    /// Its clone on each machine it is tied to, in the Tie's order (user-flow P5, D11): found,
+    /// cloning, failed or missing. Live.
+    pub clones: Vec<CloneView>,
+}
+
+/// A repository's clone on one machine (user-flow P5, D11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CloneView {
+    /// The machine.
+    pub host: HostName,
+    /// Where its clone is.
+    pub state: CloneState,
+}
+
+/// Where a repository's clone on one machine is: a live fact, never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum CloneState {
+    /// The machine's scan found it.
+    Found {
+        /// Its folder on the machine.
+        #[ts(type = "string")]
+        path: std::path::PathBuf,
+    },
+    /// Jarvis clones it now.
+    Cloning,
+    /// Jarvis's clone failed; Try again is `repo.clone`.
+    Failed {
+        /// Why, in words.
+        reason: String,
+    },
+    /// The machine has none.
+    Missing,
+}
+
+/// One repository `github.repos` lists (user-flow P5, C10): the domain's own, the reply's
+/// `result` a list of them.
+pub use crate::domain::repo_setup::RepoChoice;
+
+/// The provider's name for each model class, `c1` to `c4`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClassLabels {
+    /// The small class's.
+    pub c1: String,
+    /// The mid class's.
+    pub c2: String,
+    /// The large class's.
+    pub c3: String,
+    /// The frontier class's.
+    pub c4: String,
+}
+
+/// The gateway as the snapshot shows it: no token hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct GatewayView {
+    /// Whether it is set to listen.
+    pub enabled: bool,
+    /// The loopback port it listens on.
+    pub port: u16,
+    /// Whether it listens now: its last try to bind took.
+    pub listening: bool,
+    /// Why its last try to bind failed; none while it listens or is off.
+    pub error: Option<String>,
+    /// The paired devices, in pairing order.
+    pub devices: Vec<DeviceView>,
+}
+
+impl Default for GatewayView {
+    /// Off, on its default port, not listening, with no device.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: DEFAULT_GATEWAY_PORT,
+            listening: false,
+            error: None,
+            devices: Vec::new(),
+        }
+    }
+}
+
+/// A paired device as the snapshot shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct DeviceView {
+    /// Its id, which `gateway.revoke` names.
+    pub id: DeviceId,
+    /// The name the user gave it.
+    pub name: DeviceName,
+    /// When it was paired.
+    pub paired_at: Timestamp,
+    /// When it was last seen, up to a minute stale.
+    pub last_seen_at: Timestamp,
+    /// Whether it holds a socket on the gateway now: true from its first socket's open to its
+    /// last one's close, a live fact the gateway reports (`GatewayLive`), never stored.
+    pub connected: bool,
+}
+
+/// The `result` of a `gateway.pair` reply: the code to type on the device, and when it stops
+/// pairing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct GatewayPairResult {
+    /// 8 letters; the device may type them in any case.
+    pub code: String,
+    /// The first instant the code no longer pairs: 5 minutes on.
+    pub expires_at: Timestamp,
+}
+
+/// One host as the snapshot shows it: its stored name, kind and settings, and its live facts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct HostView {
+    /// Its name, unique in the list.
+    pub name: HostName,
+    /// How its helper is launched.
+    pub kind: HostKind,
+    /// Its saved path overrides and clone folders, which Settings edits; known before any
+    /// scan, so a `hosts.set` built from the snapshot keeps them (Ruling T13a).
+    pub settings: HostSettings,
+    /// Where its connection is.
+    pub state: HostState,
+    /// Its tools, once probed.
+    pub probe: Option<Probe>,
+    /// Its logins, once read.
+    pub auth: Option<Auth>,
+    /// Every clone its last scan found, even one an earlier host holds too.
+    pub clones: Vec<CloneEntry>,
+    /// The clone folders the last scan looked at, each with whether it found it; empty before
+    /// the first. Settings reads it only for a folder's "not found".
+    pub clone_roots: Vec<CloneRoot>,
+    /// Where a clone Jarvis makes on it goes (user-flow P5, D11, P5-R23, P5-R24): the engine's
+    /// own rule (`host::clone_root`), so the HUD never restates it; `null` until its probe named
+    /// its home folder.
+    #[ts(type = "string | null")]
+    pub clone_folder: Option<std::path::PathBuf>,
+    /// The machine's system in the user's word (P5-R25, A1): `Windows`, `macOS` or `Linux`, from
+    /// its helper's `hello`; absent before it (or for another system). On every machine's view;
+    /// the HUD names the local machine by it ("This PC · Windows").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub system: Option<String>,
+    /// Whether the live Run waits for this host: a rating needs its clone while it is down,
+    /// or the start step's login wait is held by it (`Live::awaited`).
+    pub awaited: bool,
+    /// Its tools' installs and sign-ins, each a live fact (user-flow P5, D6).
+    pub actions: Vec<ToolAction>,
+    /// The commands its tool rows offer to copy, for its own system (P5-C8,
+    /// `tools::commands`): none until its helper named its system, and none for a tool with no
+    /// command there. Left out when there are none: absent means no Copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ToolCommand>>")]
+    pub commands: Vec<ToolCommand>,
+    /// Whether its GitHub sign-in is the workspace's account (user-flow P5, D5). Live.
+    pub account: AccountFit,
+    /// Jarvis's own tick proposal for it (user-flow P5, P5-C6, board 3.1): false for the local
+    /// machine once its probe found no agent tool, else true. The HUD's first launch shows it;
+    /// the stored `settings.agents` stays the user's until they act.
+    #[ts(optional, as = "Option<bool>")]
+    pub proposed: bool,
+    /// Why the proposal is no tick, when it is not; left out when it is a tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proposed_why: Option<String>,
+}
+
+/// What the first launch's Machines screen reads of the engine (user-flow P5, P5-C6): whether
+/// its Continue may go on (`machine_setup::may_continue`), and why not; and where the Tie `All`
+/// clones (`clones_on`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct FirstLaunchView {
+    /// Continue may go on: one ticked machine with both tools signed in, on one account.
+    pub may_continue: bool,
+    /// Each reason it may not, in words; empty when it may.
+    pub why: Vec<String>,
+    /// The machine the Tie `All` clones a repository on that no machine holds (P5-R33): the
+    /// first ticked machine that is up; null with none. The Repositories screen's clone line
+    /// names it for a ticked row with no machine chip and no clone (P5-R32).
+    pub clones_on: Option<HostName>,
+}
+
+/// The answer to one request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Reply {
+    /// The request's `req`; `null` when the line could not be read as a request.
+    pub req: Option<String>,
+    /// Whether the request succeeded.
+    pub ok: bool,
+    /// The store's `rev` the reply is valid at.
+    #[ts(type = "number")]
+    pub rev: u64,
+    /// What the request returns, when it returns something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "unknown", optional)]
+    pub result: Option<Value>,
+    /// Why the request failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<ProtocolError>,
+}
+
+/// The `result` of a `host.test` reply: a failed test is still an `ok` reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HostTestResult {
+    /// The steps the test got to, in order; it stops at the first of reach, platform or helper
+    /// that does not pass.
+    pub steps: Vec<TestStep>,
+    /// Whether Settings may add this host ([`test_passed`]), so the HUD does not restate the rule.
+    pub passed: bool,
+}
+
+impl HostTestResult {
+    /// The result of a test that came to `steps`.
+    #[must_use]
+    pub fn of(steps: Vec<TestStep>) -> Self {
+        Self {
+            passed: test_passed(&steps),
+            steps,
+        }
+    }
+}
+
+/// A failure on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProtocolError {
+    /// Which kind of failure.
+    pub code: ErrorCode,
+    /// For people and logs.
+    pub message: String,
+}
+
+/// The kind of a wire failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// The request is malformed or leaves the state invalid.
+    Invalid,
+    /// An inbox doc with this id exists with other content.
+    Exists,
+    /// The inbox doc is already taken.
+    Taken,
+    /// There is no such inbox doc or attachment.
+    NotFound,
+    /// A line over 32 MiB, or a file over 20 MiB.
+    TooLarge,
+    /// The line is not a request, or the protocol differs.
+    Protocol,
+    /// Any other I/O error.
+    Io,
+    /// The engine restarted before it answered. Only the shell produces this one.
+    EngineRestarted,
+}

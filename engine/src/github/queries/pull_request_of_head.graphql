@@ -1,0 +1,11 @@
+# The open PR of a head branch (fact F4): the engine's publish takes it before it opens one,
+# so a restart never opens a second. `headRefName` matches a fork's PR of the same branch name
+# too: the caller keeps the PR whose head is in the repository itself.
+query PullRequestOfHead($owner: String!, $name: String!, $head: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $head, states: OPEN, first: 20) {
+      nodes { id number url headRefOid isDraft headRepository { nameWithOwner } }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

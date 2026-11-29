@@ -1,0 +1,31 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-108",
+  "question": "gh-108's worktree holds changes that are not in the PR. Keep or remove?",
+  "recommended": "Keep",
+  "evidence": " M orders/List.tsx\n?? scratch/notes.md",
+  "options": [
+    "Keep",
+    "Remove"
+  ],
+  "draft": null,
+  "cleanUp": {
+    "worker": "gh-108",
+    "worktree": "/home/dev/code/demo/.claude/worktrees/gh-108",
+    "files": [
+      {
+        "path": "orders/List.tsx",
+        "change": "changed",
+        "lines": 14
+      },
+      {
+        "path": "scratch/notes.md",
+        "change": "new",
+        "lines": null
+      }
+    ],
+    "more": 0,
+    "commits": 0
+  },
+  "askedAt": "2026-11-16T10:43:00Z"
+}

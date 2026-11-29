@@ -1,0 +1,69 @@
+{
+  "about": "The recorded acme board (`fixtures/github/`) in dispatch order, each row's id and Class, as the old skill's board read wrote them under `LANG=C.UTF-8` and written here once before that script went (Ruling 3C-P6). `engine/tests/run_start.rs`' `the_recorded_project_reads_its_golden_board` compares the engine's Board commit with them. Since item 14 of the improvements (Ruling I-1) it is the rule's own golden file: the one row with no priority, `draft-Export-the-report-as`, moved from the first to the last place of its Class.",
+  "rows": [
+    {
+      "id": "acme-demo-19",
+      "class": "in-review"
+    },
+    {
+      "id": "acme-demo-22",
+      "class": "resume"
+    },
+    {
+      "id": "acme-demo-20",
+      "class": "resume"
+    },
+    {
+      "id": "acme-demo-17",
+      "class": "todo"
+    },
+    {
+      "id": "acme-api-5",
+      "class": "todo"
+    },
+    {
+      "id": "acme-demo-10",
+      "class": "done"
+    },
+    {
+      "id": "acme-demo-15",
+      "class": "blocked"
+    },
+    {
+      "id": "acme-demo-11",
+      "class": "done"
+    },
+    {
+      "id": "acme-demo-16",
+      "class": "chained"
+    },
+    {
+      "id": "acme-demo-13",
+      "class": "blocked"
+    },
+    {
+      "id": "acme-demo-18",
+      "class": "umbrella"
+    },
+    {
+      "id": "acme-demo-21",
+      "class": "blocked"
+    },
+    {
+      "id": "acme-demo-24",
+      "class": "blocked"
+    },
+    {
+      "id": "acme-demo-12",
+      "class": "skipped"
+    },
+    {
+      "id": "draft-Sketch-the-onboardin",
+      "class": "blocked"
+    },
+    {
+      "id": "draft-Export-the-report-as",
+      "class": "blocked"
+    }
+  ]
+}

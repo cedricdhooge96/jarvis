@@ -1,0 +1,57 @@
+---
+source: engine/tests/run_start.rs
+expression: "json!({ \"items\": items, \"repos\": run[\"repos\"], \"iteration\": run[\"iteration\"], })"
+---
+items:
+  - class: in-review
+    id: acme-demo-19
+    next: ~
+  - class: resume
+    id: acme-demo-22
+    next: ~
+  - class: resume
+    id: acme-demo-20
+    next: ~
+  - class: todo
+    id: acme-demo-17
+    next: ~
+  - class: todo
+    id: acme-api-5
+    next: ~
+  - class: done
+    id: acme-demo-10
+    next: assigned to acme-demo · updated 2026-10-20
+  - class: blocked
+    id: acme-demo-15
+    next: "blocked by acme/demo#31 (reviewer-a) · assigned to acme-demo · updated 2026-10-25"
+  - class: done
+    id: acme-demo-11
+    next: assigned to acme-demo · updated 2026-10-21
+  - class: chained
+    id: acme-demo-16
+    next: "after acme/demo#17 · assigned to acme-demo · updated 2026-10-26"
+  - class: blocked
+    id: acme-demo-13
+    next: waits for your answer
+  - class: umbrella
+    id: acme-demo-18
+    next: 1/2 children closed · assigned to acme-demo · updated 2026-10-10
+  - class: blocked
+    id: acme-demo-21
+    next: In Review without an open PR that closes it · assigned to acme-demo · updated 2026-10-13
+  - class: blocked
+    id: acme-demo-24
+    next: issue not readable with this token · unassigned
+  - class: skipped
+    id: acme-demo-12
+    next: On Hold on the board · unassigned · updated 2026-10-22
+  - class: blocked
+    id: draft-Sketch-the-onboardin
+    next: not an issue (a draft item or a pull request on the board)
+  - class: blocked
+    id: draft-Export-the-report-as
+    next: not an issue (a draft item or a pull request on the board)
+iteration: Iteration 4
+repos:
+  - acme/api
+  - acme/demo

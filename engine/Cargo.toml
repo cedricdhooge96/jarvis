@@ -1,0 +1,83 @@
+[package]
+name = "jarvis-engine"
+version = "0.7.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "jarvis_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jarvis-engine"
+path = "src/main.rs"
+
+[dependencies]
+# The gateway (Remote Part B): the static HUD and one WebSocket per browser on loopback. Already
+# in the lock through testkit; `ws` adds tokio-tungstenite. No tower-http: its `ServeDir` serves
+# a symlink out of its root, which the gateway must refuse, so a small handler does it.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+base64 = "0.22"
+fd-lock = "4"
+# The gateway's own accept loop (RB-26): hyper's HTTP/1 with a timer, so its header read timeout
+# runs, which `axum::serve` never sets; `tower` for the router's `oneshot`. All three are in the
+# lock through axum at these versions.
+hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+# The gateway's pairing codes, device tokens and ids, from the OS's CSPRNG; already in the
+# lock at this version.
+getrandom = "0.4.3"
+# The priority order of `localeCompare`: ICU's root collation, compiled-in data. 2.1 shares
+# the icu 2.1 crates `idna` already brings; the board read's use costs about 1.3 MB.
+icu_collator = "2.1.2"
+# The HUD state's Items in dispatch order (`first_state` inserts them in row order).
+indexmap = { version = "2.14.2", features = ["serde"] }
+regex = "1.13.1"
+# The GitHub client. rustls with the `ring` provider: it builds for macOS, Windows and Linux
+# musl with a C compiler only (no system OpenSSL, no cmake, unlike the default aws-lc-rs).
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+# The rating's JSON schema for `claude -p --json-schema`, from the engine's own rating type.
+schemars = "1.2.3"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The rating's issue-text hash (`ratedHash`).
+sha2 = "0.10.9"
+thiserror = "2"
+# The setup detection reads `Cargo.toml` (workspace members, package names). Already in the lock
+# through tauri's build tools at this version; no default features (no writer).
+toml = { version = "1.1.8", default-features = false, features = ["parse", "serde"] }
+tokio = { version = "1", features = ["rt", "fs", "io-std", "io-util", "net", "sync", "macros", "process", "signal", "time"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings", "indexmap-impl"] }
+# A WebFetch call's host for its allow rule (`transcript::rule_for`); already in the lock
+# through reqwest, at this version.
+url = "2.5.8"
+
+[dev-dependencies]
+testkit = { path = "../testkit" }
+# The gateway's tests: a WebSocket client, at the version axum's `ws` uses.
+tokio-tungstenite = "0.29.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+insta = { version = "1.49.0", features = ["yaml"] }
+tempfile = "3"
+# `start_paused`: a test waits out the token fetch's 20 s timeout on tokio's paused clock.
+tokio = { version = "1", features = ["test-util"] }
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+directories = "6"
+
+# The helper kills a call's whole process group: std has no `killpg`, rustix has a safe one.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+
+# On Windows a call runs in a job object, which takes its children with it.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

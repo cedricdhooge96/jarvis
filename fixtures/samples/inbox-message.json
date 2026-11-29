@@ -1,0 +1,9 @@
+{
+  "kind": "message",
+  "item": "acme-demo-101",
+  "text": "I see a problem in the PR: the export button also shows on an empty list.",
+  "attachments": [],
+  "at": "2026-10-28T09:52:00Z",
+  "doneAt": null,
+  "note": null
+}

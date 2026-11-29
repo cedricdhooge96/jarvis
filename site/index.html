@@ -1,0 +1,325 @@
+<!doctype html>
+<!--
+  The install page (plan P5, D21; board 2.1 of the design canvas "Jarvis user flow"). Plain HTML
+  and CSS with the HUD's tokens (ui/src/index.css), and one small script: it picks the visitor's
+  tab and copies the line. `__JARVIS_SITE__` (this page's address) and `__JARVIS_SLUG__` (the
+  repository) are filled when pages.yml publishes the page (ci/release/fill.mjs); the committed
+  file names neither. Tested by ci/site.test.mjs.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Jarvis</title>
+<meta name="description" content="Install Jarvis with one line in a terminal: Mac, Linux, WSL and Windows.">
+<meta name="color-scheme" content="dark">
+<style>
+  /* The HUD's fonts, served beside the page (site/fonts/, from the repository's own @fontsource
+     packages, Latin only, with each family's licence): the page loads nothing from another host. */
+  @font-face { font-family: "Chakra Petch"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/chakra-petch-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Chakra Petch"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/chakra-petch-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Orbitron"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/orbitron-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Share Tech Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/share-tech-mono-latin-400-normal.woff2") format("woff2"); }
+  /* The HUD's tokens, copied from ui/src/index.css (the test keeps them equal). */
+  :root {
+    --color-field: #05090f;
+    --color-panel: #0b1622;
+    --color-line: #1e3a52;
+    --color-text: #dceaf5;
+    --color-muted: #8fa6ba;
+    --color-cyan: #4fd8ff;
+    --color-cyan-hover: #9be8ff;
+    --color-cyan-tint: #0d2a3a;
+    --color-gold: #f2b84b;
+    --color-gold-tint: #17130a;
+    --color-red: #ff5a66;
+    --color-red-tint: #1a0d12;
+    --color-green: #5be39a;
+    --font-body: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+    --font-display: "Orbitron", "Chakra Petch", system-ui, sans-serif;
+    --font-mono: "Share Tech Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--color-field); }
+  body {
+    margin: 0;
+    background: var(--color-field);
+    color: var(--color-text);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  a { color: var(--color-cyan); text-underline-offset: 3px; }
+  a:hover { color: var(--color-cyan-hover); }
+  :focus-visible { outline: 2px solid var(--color-cyan-hover); outline-offset: 2px; }
+  main { max-width: 720px; margin: 0 auto; padding: 72px 16px 64px; display: flex; flex-direction: column; gap: 18px; }
+  h1 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 30px; letter-spacing: .14em; color: var(--color-cyan); }
+  .tagline { margin: 0; font-size: 18px; }
+  .label { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--color-muted); }
+  .mono { font-family: var(--font-mono); }
+
+  /* The tabs: board 2.1's segmented control. */
+  .tabs { display: flex; flex-wrap: wrap; margin-top: 8px; }
+  .tabs button {
+    font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+    min-height: 38px; padding: 6px 14px; margin-right: -1px;
+    border: 1px solid var(--color-line); background: transparent; color: var(--color-muted); cursor: pointer;
+  }
+  .tabs button:hover { color: var(--color-text); }
+  .tabs button[aria-selected="true"] { position: relative; border-color: var(--color-cyan); background: var(--color-cyan); color: var(--color-field); }
+
+  .panel { display: flex; flex-direction: column; gap: 12px; }
+  .needs { margin: 0; font-size: 13px; color: var(--color-muted); }
+  /* Board 0.1: red means stuck, gold means you act; each line has its word, never colour alone. */
+  .line { margin: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; padding: 9px 12px; font-size: 13.5px; border: 1px solid; }
+  .line[hidden] { display: none; }
+  .line .word { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+  .line.bad { border-color: var(--color-red); background: var(--color-red-tint); color: var(--color-red); }
+  .line.ask { border-color: var(--color-gold); background: var(--color-gold-tint); color: var(--color-gold); }
+
+  .box { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--color-cyan); background: var(--color-panel); }
+  /* The line breaks only at a space or after a slash (the script puts a <wbr> there). */
+  .box code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 13.5px; color: var(--color-text); overflow-wrap: normal; word-break: normal; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    min-height: 38px; min-width: 76px; padding: 0 14px;
+    font-family: var(--font-mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+    border: 1px solid var(--color-cyan); background: var(--color-cyan); color: var(--color-field); cursor: pointer;
+  }
+  .btn:hover { background: var(--color-cyan-hover); border-color: var(--color-cyan-hover); }
+  .links { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; }
+  .status { margin: 0; font-size: 12.5px; color: var(--color-green); }
+  .status:empty { display: none; }
+
+  /* What the script does: board 2.2. */
+  section { margin-top: 26px; border-top: 1px solid var(--color-line); padding-top: 22px; display: flex; flex-direction: column; gap: 14px; }
+  h2 { margin: 0; font-size: 18px; font-weight: 600; }
+  .terminal { border: 1px solid var(--color-line); background: var(--color-field); }
+  .terminal .bar { padding: 7px 12px; border-bottom: 1px solid var(--color-line); background: var(--color-panel); }
+  .terminal[hidden] { display: none; }
+  .terminal pre { margin: 0; padding: 14px 16px; font-family: var(--font-mono); font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: break-word; }
+  .terminal .mu { color: var(--color-muted); }
+  .terminal .cy { color: var(--color-cyan); }
+  .terminal .gr { color: var(--color-green); }
+  ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .systems { display: grid; grid-template-columns: 120px minmax(0, 1fr); border: 1px solid var(--color-line); background: var(--color-panel); font-size: 13.5px; }
+  .systems > * { margin: 0; padding: 8px 10px; border-bottom: 1px solid var(--color-line); }
+  .systems > :nth-last-child(-n + 2) { border-bottom: 0; }
+  .systems dt { font-weight: 600; }
+  .note { margin: 0; font-size: 13px; color: var(--color-muted); }
+  .note code { font-family: var(--font-mono); color: var(--color-text); overflow-wrap: anywhere; }
+  @media (max-width: 480px) {
+    main { padding-top: 40px; }
+    .systems { grid-template-columns: 96px minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>JARVIS</h1>
+  <p class="tagline">One screen to direct many coding agents.</p>
+
+  <p id="phone" class="line ask" hidden><span class="word">On a phone or tablet</span><span>Open this page on the computer you want Jarvis on.</span></p>
+
+  <div class="tabs" role="tablist" aria-label="Your system">
+    <button type="button" role="tab" id="tab-mac" aria-controls="panel" aria-selected="true" data-tab="mac" data-command="curl -fsSL __JARVIS_SITE__/install.sh | sh" data-needs="Needs a Mac with Apple silicon (M1 or later) and macOS 11.3 or later.">Mac</button>
+    <button type="button" role="tab" id="tab-linux" aria-controls="panel" aria-selected="false" tabindex="-1" data-tab="linux" data-command="curl -fsSL __JARVIS_SITE__/install.sh | sh" data-needs="Needs Linux or WSL on x86_64.">Linux · WSL</button>
+    <button type="button" role="tab" id="tab-windows" aria-controls="panel" aria-selected="false" tabindex="-1" data-tab="windows" data-command="irm __JARVIS_SITE__/install.ps1 | iex" data-needs="Needs Windows 10 or 11 on x64, in PowerShell.">Windows</button>
+  </div>
+
+  <div class="panel" id="panel" role="tabpanel" aria-labelledby="tab-mac">
+    <p id="needs" class="needs">Needs a Mac with Apple silicon (M1 or later) and macOS 11.3 or later.</p>
+    <p id="unsupported" class="line bad" role="status" hidden><span class="word">Not supported</span><span id="unsupported-text"></span></p>
+    <div class="box">
+      <code id="command">curl -fsSL __JARVIS_SITE__/install.sh | sh</code>
+      <button type="button" class="btn" id="copy">Copy</button>
+    </div>
+    <p id="copied" class="status" aria-live="polite"></p>
+    <div class="links">
+      <a href="https://github.com/__JARVIS_SLUG__/releases/latest">Download the file yourself</a>
+      <a href="#what">What the script does</a>
+    </div>
+  </div>
+
+  <section id="what" aria-labelledby="what-title">
+    <h2 id="what-title">What the script does</h2>
+    <div class="terminal" data-terminal="mac">
+      <div class="bar"><span class="label">Terminal · Mac</span></div>
+      <pre><span class="mu">$ curl -fsSL __JARVIS_SITE__/install.sh | sh</span>
+<span class="cy">Jarvis v&lt;version&gt; for macOS (Apple silicon)</span>
+Downloading… done
+Checking the download… <span class="gr">ok</span>
+Installing to /Applications/Jarvis.app
+Starting Jarvis…
+<span class="gr">Done. Jarvis updates itself from now on.</span></pre>
+    </div>
+    <div class="terminal" data-terminal="linux" hidden>
+      <div class="bar"><span class="label">Terminal · Linux</span></div>
+      <pre><span class="mu">$ curl -fsSL __JARVIS_SITE__/install.sh | sh</span>
+<span class="cy">Jarvis v&lt;version&gt; for Linux (x86_64)</span>
+Downloading… done
+Checking the download… <span class="gr">ok</span>
+Installing to ~/.local/bin/Jarvis.AppImage
+Starting Jarvis…
+<span class="gr">Done. Jarvis updates itself from now on.</span></pre>
+    </div>
+    <div class="terminal" data-terminal="windows" hidden>
+      <div class="bar"><span class="label">PowerShell · Windows</span></div>
+      <pre><span class="mu">PS&gt; irm __JARVIS_SITE__/install.ps1 | iex</span>
+<span class="cy">Jarvis v&lt;version&gt; for Windows (x64)</span>
+Downloading… done
+Checking the download… <span class="gr">ok</span>
+Installing for this user… done
+Starting Jarvis…
+<span class="gr">Done. Jarvis updates itself from now on.</span></pre>
+    </div>
+    <ul>
+      <li>It finds your system, and stops on a machine Jarvis does not run on.</li>
+      <li>It downloads the newest release's file for your system into a new temp folder.</li>
+      <li>The download is checked against the release's checksums. Both come from GitHub over HTTPS.</li>
+      <li>It installs for you only: no sudo and no administrator. If a step fails, nothing is changed.</li>
+      <li>A second run updates Jarvis in place and keeps your data.</li>
+    </ul>
+    <dl class="systems">
+      <dt>Mac</dt><dd>Installs the app. No Gatekeeper dialog.</dd>
+      <dt>Linux / WSL</dt><dd>Installs the AppImage and a launcher entry.</dd>
+      <dt>Windows</dt><dd>Runs the installer for the current user.</dd>
+    </dl>
+    <p class="note">Windows with Smart App Control on: the script stops, because Smart App Control blocks apps without a certificate. Turn it off in Windows Security, or install Jarvis in WSL.</p>
+    <p class="note">An old Windows PowerShell that says it cannot make a secure channel: run <code>[Net.ServicePointManager]::SecurityProtocol = 'Tls12'</code> first, in the same window.</p>
+    <p class="note">Read the scripts: <a href="__JARVIS_SITE__/install.sh">install.sh</a> · <a href="__JARVIS_SITE__/install.ps1">install.ps1</a></p>
+  </section>
+</main>
+<script>
+  "use strict";
+  // The visitor's tab, from what the browser says. Only Chromium tells the chip (the high
+  // entropy hint `architecture`); Safari and Firefox report an Intel Mac on Apple silicon too,
+  // so an Intel Mac is named only when the hint says so, and the script itself checks again.
+  var JARVIS_UNSUPPORTED = {
+    mac: "This Mac has an Intel chip. Jarvis needs a Mac with Apple silicon.",
+    windows: "This PC has an ARM chip. Jarvis needs Windows on x64.",
+    linux: "This machine has an ARM chip. Jarvis needs Linux on x86_64.",
+  };
+
+  // The command's pieces: a break is allowed after each slash and after each space, so a narrow
+  // screen never splits a word ("install.sh", the host name).
+  function jarvisPieces(text) {
+    return String(text).match(/[^/ ]*(?:\/+|\s+|$)/g).filter(function (piece) { return piece !== ""; });
+  }
+
+  // The tab a key moves to (the WAI-ARIA tabs pattern), or -1 for any other key.
+  function jarvisNextTab(key, index, count) {
+    if (key === "ArrowRight") return (index + 1) % count;
+    if (key === "ArrowLeft") return (index - 1 + count) % count;
+    if (key === "Home") return 0;
+    if (key === "End") return count - 1;
+    return -1;
+  }
+
+  function jarvisPick(nav, hints) {
+    nav = nav || {};
+    hints = hints || {};
+    var data = nav.userAgentData || {};
+    var os = String(data.platform || "");
+    var platform = String(nav.platform || "");
+    var ua = String(nav.userAgent || "");
+    var arch = String(hints.architecture || "");
+    // An iPad in desktop mode says MacIntel; no Mac has a touch screen.
+    var ipad = /^Mac/.test(platform) && Number(nav.maxTouchPoints) > 1;
+    if (ipad || data.mobile === true || os === "Android" || os === "iOS" || /Android|iPhone|iPad|iPod/.test(ua) || /^(iPhone|iPad|iPod)/.test(platform)) {
+      return { tab: "mac", unsupported: null, phone: true };
+    }
+    var arm = arch === "arm" || /aarch64|arm64|armv\d/i.test(platform + " " + ua);
+    if (os === "macOS" || /^Mac/.test(platform)) {
+      return { tab: "mac", unsupported: arch === "x86" ? JARVIS_UNSUPPORTED.mac : null, phone: false };
+    }
+    if (os === "Windows" || /^Win/.test(platform)) {
+      return { tab: "windows", unsupported: arm ? JARVIS_UNSUPPORTED.windows : null, phone: false };
+    }
+    if (os === "Linux" || os === "Chrome OS" || /Linux|X11|CrOS/.test(platform + " " + ua)) {
+      return { tab: "linux", unsupported: arm ? JARVIS_UNSUPPORTED.linux : null, phone: false };
+    }
+    return { tab: "mac", unsupported: null, phone: false };
+  }
+
+  if (typeof document !== "undefined") {
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+    var terminals = Array.prototype.slice.call(document.querySelectorAll("[data-terminal]"));
+    var panel = document.getElementById("panel");
+    var command = document.getElementById("command");
+    var needs = document.getElementById("needs");
+    var unsupported = document.getElementById("unsupported");
+    var unsupportedText = document.getElementById("unsupported-text");
+    var copied = document.getElementById("copied");
+    var picked = jarvisPick(navigator);
+    var chosen = false;
+
+    var show = function (id) {
+      tabs.forEach(function (tab) {
+        var on = tab.getAttribute("data-tab") === id;
+        tab.setAttribute("aria-selected", on ? "true" : "false");
+        tab.tabIndex = on ? 0 : -1;
+        if (on) {
+          command.textContent = "";
+          jarvisPieces(tab.getAttribute("data-command")).forEach(function (piece, n) {
+            if (n > 0) command.appendChild(document.createElement("wbr"));
+            command.appendChild(document.createTextNode(piece));
+          });
+          needs.textContent = tab.getAttribute("data-needs");
+          panel.setAttribute("aria-labelledby", tab.id);
+        }
+      });
+      terminals.forEach(function (terminal) { terminal.hidden = terminal.getAttribute("data-terminal") !== id; });
+      var bad = picked.tab === id && picked.unsupported;
+      unsupported.hidden = !bad;
+      unsupportedText.textContent = bad ? picked.unsupported : "";
+    };
+
+    tabs.forEach(function (tab, k) {
+      tab.addEventListener("click", function () {
+        chosen = true;
+        copied.textContent = "";
+        show(tab.getAttribute("data-tab"));
+      });
+      tab.addEventListener("keydown", function (event) {
+        var to = jarvisNextTab(event.key, k, tabs.length);
+        if (to < 0) return;
+        event.preventDefault();
+        var next = tabs[to];
+        next.focus();
+        next.click();
+      });
+    });
+
+    document.getElementById("copy").addEventListener("click", function () {
+      var text = command.textContent;
+      var done = function () { copied.textContent = "Copied. Paste it into a terminal."; };
+      var byHand = function () {
+        var range = document.createRange();
+        range.selectNodeContents(command);
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        copied.textContent = "Selected. Copy it with your keyboard.";
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, byHand);
+      } else {
+        byHand();
+      }
+    });
+
+    document.getElementById("phone").hidden = !picked.phone;
+    show(picked.tab);
+
+    if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+      navigator.userAgentData.getHighEntropyValues(["architecture", "bitness"]).then(function (hints) {
+        picked = jarvisPick(navigator, hints);
+        var current = tabs.filter(function (tab) { return tab.getAttribute("aria-selected") === "true"; })[0];
+        show(chosen ? current.getAttribute("data-tab") : picked.tab);
+      }, function () {});
+    }
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+{
+  "items": [
+    {
+      "repo": "acme/demo",
+      "n": 10,
+      "title": "Set up the CI pipeline",
+      "status": "Done",
+      "priority": "P0",
+      "estimate": 2
+    },
+    {
+      "repo": "acme/demo",
+      "n": 11,
+      "title": "Fix the login redirect",
+      "status": "In Progress",
+      "priority": "P1",
+      "estimate": 2
+    },
+    {
+      "repo": "acme/demo",
+      "n": 12,
+      "title": "Translate the settings page",
+      "status": "On Hold",
+      "priority": "P2",
+      "estimate": 3
+    },
+    {
+      "repo": "acme/demo",
+      "n": 13,
+      "title": "Retry failed uploads",
+      "status": "On Hold",
+      "priority": "P1",
+      "estimate": 5
+    },
+    {
+      "repo": "acme/demo",
+      "n": 15,
+      "title": "Add the audit log",
+      "status": "Todo",
+      "priority": "P0",
+      "estimate": 8
+    },
+    {
+      "repo": "acme/demo",
+      "n": 16,
+      "title": "Show audit entries in the admin view",
+      "status": "Todo",
+      "priority": "P1",
+      "estimate": 3
+    },
+    {
+      "repo": "acme/demo",
+      "n": 17,
+      "title": "Store audit entries",
+      "status": "Todo",
+      "priority": "P1",
+      "estimate": 3
+    },
+    {
+      "repo": "acme/demo",
+      "n": 18,
+      "title": "Audit trail",
+      "status": "Todo",
+      "priority": "P1",
+      "estimate": null
+    },
+    {
+      "repo": "acme/demo",
+      "n": 19,
+      "title": "Paginate the report list",
+      "status": "In Progress",
+      "priority": "P2",
+      "estimate": 2
+    },
+    {
+      "repo": "acme/demo",
+      "n": 20,
+      "title": "Cache the dashboard query",
+      "status": "Todo",
+      "priority": "P2",
+      "estimate": 1
+    },
+    {
+      "repo": "acme/demo",
+      "n": 21,
+      "title": "Document the export API",
+      "status": "In Review",
+      "priority": "P2",
+      "estimate": 1
+    },
+    {
+      "repo": "acme/demo",
+      "n": 22,
+      "title": "Speed up the search index",
+      "status": "In Progress",
+      "priority": "P1",
+      "estimate": 5
+    },
+    {
+      "repo": "acme/demo",
+      "n": 24,
+      "title": "Remove the legacy importer",
+      "status": "Todo",
+      "priority": "P2",
+      "estimate": 2
+    },
+    {
+      "repo": "acme/api",
+      "n": 5,
+      "title": "Rate-limit the public endpoints",
+      "status": "Todo",
+      "priority": "P1",
+      "estimate": 3
+    },
+    {
+      "repo": null,
+      "n": null,
+      "title": "Sketch the onboarding flow",
+      "status": "Todo",
+      "priority": "P2",
+      "estimate": null
+    },
+    {
+      "repo": null,
+      "n": 40,
+      "title": "Export the report as CSV",
+      "status": "In Review",
+      "priority": null,
+      "estimate": null
+    }
+  ]
+}

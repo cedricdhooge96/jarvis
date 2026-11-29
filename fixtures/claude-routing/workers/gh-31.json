@@ -1,0 +1,20 @@
+{
+  "starts": [
+    {
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "The sender has no hook for a retry.\nBLOCKED: the HTTP client hides the status code"
+        }
+      ]
+    },
+    {
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Wrapped the client so the sender sees the status, and retried twice with tests.\nREADY: 5f06c59"
+        }
+      ]
+    }
+  ]
+}

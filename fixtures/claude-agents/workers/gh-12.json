@@ -1,0 +1,14 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The wallet needs the new payments SDK, which is not merged yet.\nBLOCKED: waits for acme/demo#5 to merge"
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "The blockers",
+      "turns": [{"delayMs": 500, "text": "Went on with the new SDK.\nREADY: 5f06c59"}]
+    }
+  ]
+}

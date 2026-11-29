@@ -1,0 +1,690 @@
+{
+  "assets": {},
+  "gateway": {
+    "devices": [],
+    "settings": {
+      "enabled": false,
+      "port": 18765
+    }
+  },
+  "hosts": [
+    {
+      "kind": {
+        "type": "local"
+      },
+      "name": "This machine",
+      "settings": {
+        "agentsAtOnce": 2,
+        "claudePath": "/data/bin/claude",
+        "cloneRoots": [
+          "/data/code"
+        ],
+        "ghPath": "/data/bin/gh",
+        "qaAddress": null
+      }
+    }
+  ],
+  "hud": {
+    "items": {
+      "acme-api-5": {
+        "batch": "run",
+        "class": "todo",
+        "history": {
+          "1795177302986": "rated sonnet/medium, track standard"
+        },
+        "n": 5,
+        "next": "left out at the gate",
+        "pr": null,
+        "ratedAt": "2026-11-20T12:21:42.986Z",
+        "ratedHash": "38bfaa8176228547cf157bbd1cf75a018b3a33a2e3d51e816c9cb4c4b2e6a37c",
+        "rating": {
+          "bigRepo": false,
+          "cherryPick": "",
+          "copilot": false,
+          "dependsOn": [],
+          "design": "none",
+          "designRef": "",
+          "issueType": "Issue",
+          "links": [],
+          "n": 5,
+          "plan": "none",
+          "planReason": "",
+          "questions": [],
+          "resumeBranch": "",
+          "signals": {
+            "clarity": "named",
+            "novelty": "edit",
+            "risk": "none",
+            "size": "one",
+            "tests": "present"
+          },
+          "tier": "c2/medium",
+          "tierReason": "the fake rater counts one file",
+          "tldr": "The fake rater rated acme/api#5. Done when the fake's check passes.",
+          "track": "standard",
+          "trackReason": "the first track"
+        },
+        "repo": "acme/api",
+        "source": "board",
+        "tier": "c2/medium",
+        "title": "Rate-limit the public endpoints",
+        "tldr": "The fake rater rated acme/api#5. Done when the fake's check passes.",
+        "track": "standard",
+        "type": "Issue",
+        "worker": null
+      },
+      "acme-demo-10": {
+        "batch": "run",
+        "class": "done",
+        "history": {},
+        "n": 10,
+        "next": "assigned to acme-demo \u00b7 updated 2026-10-20",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Set up the CI pipeline",
+        "tldr": "Lint, test and build on every push.",
+        "worker": null
+      },
+      "acme-demo-11": {
+        "batch": "run",
+        "class": "done",
+        "history": {},
+        "n": 11,
+        "next": "assigned to acme-demo \u00b7 updated 2026-10-21",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Fix the login redirect",
+        "tldr": "The login page sends a signed-in user back to the login page. Fixed by acme/demo#38.",
+        "worker": null
+      },
+      "acme-demo-12": {
+        "batch": "run",
+        "class": "skipped",
+        "history": {},
+        "n": 12,
+        "next": "On Hold on the board \u00b7 unassigned \u00b7 updated 2026-10-22",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Translate the settings page",
+        "tldr": "Every label of the settings page in Dutch and French. Held until the copy is final.",
+        "worker": null
+      },
+      "acme-demo-13": {
+        "batch": "run",
+        "class": "blocked",
+        "history": {
+          "1795177302930": "asked: The blockers of #13 are closed. Continue #13?"
+        },
+        "n": 13,
+        "next": "waits for your answer",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Retry failed uploads",
+        "tldr": "An upload that fails on a network error is retried three times with back-off before the user sees an error.",
+        "worker": null
+      },
+      "acme-demo-15": {
+        "batch": "run",
+        "class": "blocked",
+        "history": {},
+        "links": [
+          {
+            "label": "Blocked by #31",
+            "url": "https://github.com/acme/demo/issues/31"
+          }
+        ],
+        "n": 15,
+        "next": "blocked by acme/demo#31 (reviewer-a) \u00b7 assigned to acme-demo \u00b7 updated 2026-10-25",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Add the audit log",
+        "tldr": "Every admin action writes an audit entry: who, what, when. Needs the event bus from acme/demo#31 first.",
+        "worker": null
+      },
+      "acme-demo-16": {
+        "batch": "run",
+        "class": "chained",
+        "history": {},
+        "links": [
+          {
+            "label": "Parent #18",
+            "url": "https://github.com/acme/demo/issues/18"
+          },
+          {
+            "label": "Blocked by #17",
+            "url": "https://github.com/acme/demo/issues/17"
+          }
+        ],
+        "n": 16,
+        "next": "after acme/demo#17 \u00b7 assigned to acme-demo \u00b7 updated 2026-10-26",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Show audit entries in the admin view",
+        "tldr": "A paged table of the audit entries in the admin view, newest first, filterable by user.",
+        "worker": null
+      },
+      "acme-demo-17": {
+        "batch": "run",
+        "class": "todo",
+        "history": {
+          "1795177302981": "rated sonnet/medium, track standard",
+          "1795177303010": "assigned acme-demo",
+          "1795177303012": "worker gh-17 started"
+        },
+        "n": 17,
+        "pr": null,
+        "ratedAt": "2026-11-20T12:21:42.981Z",
+        "ratedHash": "a94f40aad3e1b5d45705973cb49398e17bd00616273494aabe9b3903aedba68c",
+        "rating": {
+          "bigRepo": false,
+          "cherryPick": "",
+          "copilot": false,
+          "dependsOn": [],
+          "design": "none",
+          "designRef": "",
+          "issueType": "Issue",
+          "links": [],
+          "n": 17,
+          "plan": "none",
+          "planReason": "",
+          "questions": [],
+          "resumeBranch": "",
+          "signals": {
+            "clarity": "named",
+            "novelty": "edit",
+            "risk": "none",
+            "size": "one",
+            "tests": "present"
+          },
+          "tier": "c2/medium",
+          "tierReason": "the fake rater counts one file",
+          "tldr": "The fake rater rated acme/demo#17. Done when the fake's check passes.",
+          "track": "standard",
+          "trackReason": "the first track"
+        },
+        "repo": "acme/demo",
+        "route": {
+          "current": "c2/medium",
+          "escalations": 0,
+          "fixEscalated": null,
+          "granted": null,
+          "offered": null,
+          "pending": null,
+          "ranOn": "c2/medium",
+          "rated": "c2/medium",
+          "step": "c2/medium",
+          "tryBegan": "2026-11-20T12:21:43.012Z",
+          "tryClock": {
+            "since": "2026-11-20T12:21:43.012Z",
+            "workingMs": 0
+          },
+          "tryKind": "first",
+          "windowHeldUntil": null,
+          "windowPassed": false
+        },
+        "source": "board",
+        "step": "implement",
+        "stepAt": "2026-11-20T12:21:43.010Z",
+        "tier": "c2/medium",
+        "title": "Store audit entries",
+        "tldr": "The fake rater rated acme/demo#17. Done when the fake's check passes.",
+        "track": "standard",
+        "type": "Issue",
+        "worker": {
+          "conflict": "merge",
+          "host": "This machine",
+          "id": "fake-759c59d0",
+          "port": null,
+          "sessionId": "759c59d0-8d20-4a15-a401-585ffc8646e7",
+          "state": "working"
+        }
+      },
+      "acme-demo-18": {
+        "batch": "run",
+        "class": "umbrella",
+        "history": {},
+        "n": 18,
+        "next": "1/2 children closed \u00b7 assigned to acme-demo \u00b7 updated 2026-10-10",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Audit trail",
+        "tldr": "The umbrella for the audit trail: storing the entries and showing them.",
+        "worker": null
+      },
+      "acme-demo-19": {
+        "batch": "run",
+        "class": "in-review",
+        "history": {
+          "1795177302959": "rated sonnet/medium, track standard",
+          "1795177302960": "resume branch not checked: the helper refused the call (NotFound): git was not found by the last probe",
+          "1795177302975": "could not read PR #42: acme/demo#42: Could not resolve to a PullRequest with the number of 42."
+        },
+        "n": 19,
+        "pr": {
+          "gates": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "number": 42,
+          "review": null
+        },
+        "ratedAt": "2026-11-20T12:21:42.959Z",
+        "ratedHash": "04529fbc0bf653695834a011e86b80892cc76dc55708edf9c09577077a049a05",
+        "rating": {
+          "bigRepo": false,
+          "cherryPick": "",
+          "copilot": false,
+          "dependsOn": [],
+          "design": "none",
+          "designRef": "",
+          "issueType": "Issue",
+          "links": [],
+          "n": 19,
+          "plan": "none",
+          "planReason": "",
+          "questions": [],
+          "resumeBranch": "",
+          "signals": {
+            "clarity": "named",
+            "novelty": "edit",
+            "risk": "none",
+            "size": "one",
+            "tests": "present"
+          },
+          "tier": "c2/medium",
+          "tierReason": "the fake rater counts one file",
+          "tldr": "The fake rater rated acme/demo#19. Done when the fake's check passes.",
+          "track": "standard",
+          "trackReason": "the first track"
+        },
+        "repo": "acme/demo",
+        "source": "board",
+        "tier": "c2/medium",
+        "title": "Paginate the report list",
+        "tldr": "The fake rater rated acme/demo#19. Done when the fake's check passes.",
+        "track": "standard",
+        "type": "Issue",
+        "worker": null
+      },
+      "acme-demo-20": {
+        "batch": "run",
+        "class": "resume",
+        "history": {
+          "1795177302971": "rated sonnet/medium, track standard",
+          "1795177302972": "resume branch not checked: the helper refused the call (NotFound): git was not found by the last probe"
+        },
+        "n": 20,
+        "pr": {
+          "gates": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "number": 43,
+          "review": null
+        },
+        "ratedAt": "2026-11-20T12:21:42.971Z",
+        "ratedHash": "a66565c88e801cfa49a73000c9ad993994a1a706cfde7ca708143c233a4a37c6",
+        "rating": {
+          "bigRepo": false,
+          "cherryPick": "",
+          "copilot": false,
+          "dependsOn": [],
+          "design": "none",
+          "designRef": "",
+          "issueType": "Issue",
+          "links": [],
+          "n": 20,
+          "plan": "none",
+          "planReason": "",
+          "questions": [],
+          "resumeBranch": "",
+          "signals": {
+            "clarity": "named",
+            "novelty": "edit",
+            "risk": "none",
+            "size": "one",
+            "tests": "present"
+          },
+          "tier": "c2/medium",
+          "tierReason": "the fake rater counts one file",
+          "tldr": "The fake rater rated acme/demo#20. Done when the fake's check passes.",
+          "track": "standard",
+          "trackReason": "the first track"
+        },
+        "repo": "acme/demo",
+        "source": "board",
+        "tier": "c2/medium",
+        "title": "Cache the dashboard query",
+        "tldr": "The fake rater rated acme/demo#20. Done when the fake's check passes.",
+        "track": "standard",
+        "type": "Issue",
+        "worker": null
+      },
+      "acme-demo-21": {
+        "batch": "run",
+        "class": "blocked",
+        "history": {},
+        "n": 21,
+        "next": "In Review without an open PR that closes it \u00b7 assigned to acme-demo \u00b7 updated 2026-10-13",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Document the export API",
+        "tldr": "The export endpoints have no reference page. Write one with an example per format.",
+        "worker": null
+      },
+      "acme-demo-22": {
+        "batch": "run",
+        "class": "resume",
+        "history": {
+          "1795177302957": "rated sonnet/medium, track standard"
+        },
+        "n": 22,
+        "pr": null,
+        "ratedAt": "2026-11-20T12:21:42.957Z",
+        "ratedHash": "f806c4029575935d569191ef324686377c0898e51cae72e86fcc5497a8dca650",
+        "rating": {
+          "bigRepo": false,
+          "cherryPick": "",
+          "copilot": false,
+          "dependsOn": [],
+          "design": "none",
+          "designRef": "",
+          "issueType": "Issue",
+          "links": [],
+          "n": 22,
+          "plan": "none",
+          "planReason": "",
+          "questions": [],
+          "resumeBranch": "",
+          "signals": {
+            "clarity": "named",
+            "novelty": "edit",
+            "risk": "none",
+            "size": "one",
+            "tests": "present"
+          },
+          "tier": "c2/medium",
+          "tierReason": "the fake rater counts one file",
+          "tldr": "The fake rater rated acme/demo#22. Done when the fake's check passes.",
+          "track": "standard",
+          "trackReason": "the first track"
+        },
+        "repo": "acme/demo",
+        "source": "board",
+        "tier": "c2/medium",
+        "title": "Speed up the search index",
+        "tldr": "The fake rater rated acme/demo#22. Done when the fake's check passes.",
+        "track": "standard",
+        "type": "Issue",
+        "worker": null
+      },
+      "acme-demo-24": {
+        "batch": "run",
+        "class": "blocked",
+        "history": {},
+        "n": 24,
+        "next": "issue not readable with this token \u00b7 unassigned",
+        "pr": null,
+        "repo": "acme/demo",
+        "source": "board",
+        "title": "Remove the legacy importer",
+        "worker": null
+      },
+      "draft-Export-the-report-as": {
+        "batch": "run",
+        "class": "blocked",
+        "history": {},
+        "n": "draft-Export-the-report-as",
+        "next": "not an issue (a draft item or a pull request on the board)",
+        "pr": null,
+        "repo": "-",
+        "source": "board",
+        "title": "Export the report as CSV",
+        "worker": null
+      },
+      "draft-Sketch-the-onboardin": {
+        "batch": "run",
+        "class": "blocked",
+        "history": {},
+        "n": "draft-Sketch-the-onboardin",
+        "next": "not an issue (a draft item or a pull request on the board)",
+        "pr": null,
+        "repo": "-",
+        "source": "board",
+        "title": "Sketch the onboarding flow",
+        "worker": null
+      }
+    },
+    "questions": {
+      "acme-demo-13-1": {
+        "askedAt": "2026-11-20T12:21:42.930Z",
+        "draft": null,
+        "evidence": "on hold, its blockers are closed",
+        "item": "acme-demo-13",
+        "kind": "confirm",
+        "options": [
+          "Yes",
+          "No"
+        ],
+        "question": "The blockers of #13 are closed. Continue #13?",
+        "recommended": null
+      },
+      "run-1": {
+        "askedAt": "2026-11-20T12:21:42.988Z",
+        "draft": "1. acme/demo#17 Store audit entries: sonnet/medium, standard\n   claude --bg --name gh-17 --worktree gh-17 --model sonnet --effort medium --permission-mode auto\n2. acme/api#5 Rate-limit the public endpoints: sonnet/medium, standard\n   claude --bg --name gh-5 --worktree gh-5 --model sonnet --effort medium --permission-mode auto\nacme/demo#19: follow PR #42",
+        "evidence": "Yes starts the Workers for this plan; No stops the Run.",
+        "item": null,
+        "items": [
+          "acme-demo-17",
+          "acme-api-5",
+          "acme-demo-19"
+        ],
+        "kind": "confirm",
+        "options": [
+          "Yes",
+          "No"
+        ],
+        "question": "Start the Workers for this plan?",
+        "recommended": null,
+        "repo": ""
+      }
+    },
+    "repos": {
+      "acme/api": {
+        "connectedAt": "2026-11-01T09:00:00.000Z",
+        "proposal": {
+          "noTests": false,
+          "setup": {
+            "allowList": null,
+            "board": null,
+            "checks": null,
+            "cherryPick": null,
+            "design": null,
+            "devServer": null,
+            "filesToCopy": null,
+            "handOff": null,
+            "install": null,
+            "instructions": null,
+            "mergeAsk": null,
+            "mergeMethod": null,
+            "parts": null,
+            "permissionMode": null,
+            "planWhen": null,
+            "prTemplate": null,
+            "review": {
+              "blocksOn": [
+                "critical",
+                "important"
+              ],
+              "fixRounds": 2,
+              "reviewers": []
+            },
+            "reviewers": {
+              "kind": "logins",
+              "logins": [
+                "reviewer-a"
+              ]
+            }
+          },
+          "sources": {}
+        },
+        "state": "confirmed"
+      },
+      "acme/demo": {
+        "connectedAt": "2026-11-01T09:00:00.000Z",
+        "proposal": {
+          "noTests": false,
+          "setup": {
+            "allowList": null,
+            "board": null,
+            "checks": null,
+            "cherryPick": null,
+            "design": null,
+            "devServer": null,
+            "filesToCopy": null,
+            "handOff": null,
+            "install": null,
+            "instructions": null,
+            "mergeAsk": null,
+            "mergeMethod": null,
+            "parts": null,
+            "permissionMode": null,
+            "planWhen": null,
+            "prTemplate": null,
+            "review": {
+              "blocksOn": [
+                "critical",
+                "important"
+              ],
+              "fixRounds": 2,
+              "reviewers": []
+            },
+            "reviewers": {
+              "kind": "logins",
+              "logins": [
+                "reviewer-a"
+              ]
+            }
+          },
+          "sources": {}
+        },
+        "state": "confirmed"
+      }
+    },
+    "sessionLogs": [
+      {
+        "ids": [
+          "fake-759c59d0"
+        ],
+        "item": "acme-demo-17",
+        "name": "gh-17",
+        "repo": "acme/demo",
+        "sessions": [
+          "759c59d0-8d20-4a15-a401-585ffc8646e7"
+        ]
+      }
+    ],
+    "workspace": {
+      "batchIds": 1,
+      "batches": {
+        "run": {
+          "agentsAtOnce": 2,
+          "beganAt": 1795177302878,
+          "boarded": true,
+          "id": "run",
+          "iteration": "Iteration 4",
+          "mark": "I4",
+          "name": "My iteration in acme/7",
+          "newItems": "start",
+          "repos": [
+            "acme/api",
+            "acme/demo"
+          ],
+          "source": {
+            "project": "acme/7",
+            "type": "iteration"
+          },
+          "state": "open",
+          "toggles": {
+            "copilot": false
+          }
+        }
+      },
+      "looseBeganAt": null,
+      "paused": {
+        "at": "2026-11-01T12:00:00.000Z",
+        "before": {
+          "acme-demo-15": "waits for a free slot"
+        },
+        "held": [
+          {
+            "work": "draftIssue",
+            "request": "1793534400000-request-r",
+            "repo": "acme/demo",
+            "text": "Sort the list"
+          },
+          {
+            "work": "createIssue",
+            "request": "1793534400000-request-r",
+            "draft": "1793534400100-issueDraft-d",
+            "repo": "acme/demo",
+            "title": "Sort the list",
+            "body": "Sort it.\n\n## Done when\n- It is sorted."
+          }
+        ]
+      },
+      "questionIds": {
+        "acme-demo-13": 1,
+        "run": 1
+      },
+      "trusted": [
+        "acme/api",
+        "acme/demo"
+      ],
+      "usage": {
+        "at": "2026-11-20T12:21:42.984Z",
+        "effort": "high",
+        "fiveHour": {
+          "resetsAt": "2026-11-20T17:21:42.000Z",
+          "usedPercentage": 42
+        },
+        "model": "sonnet",
+        "modelId": "claude-sonnet-5-5",
+        "sevenDay": {
+          "resetsAt": "2026-11-27T12:21:42.000Z",
+          "usedPercentage": 17
+        }
+      }
+    }
+  },
+  "inbox": {
+    "1793534400005-answer-g": {
+      "answer": "Yes",
+      "at": "2026-11-01T12:06:00.000Z",
+      "attachments": [],
+      "doneAt": "2026-11-20T12:21:42.995Z",
+      "kind": "answer",
+      "leftOut": [
+        "acme-api-5"
+      ],
+      "note": null,
+      "question": "run-1",
+      "questionAskedAt": "2026-11-20T12:21:42.988Z"
+    }
+  },
+  "rev": 32,
+  "schema": 8,
+  "skills": {}
+}

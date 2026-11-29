@@ -1,0 +1,52 @@
+[
+  {
+    "name": "object-merge",
+    "target": {
+      "items": { "acme-demo-101": { "title": "Add the export button", "pr": { "number": 120, "review": "REVIEW_REQUIRED" } } },
+      "run": { "state": "working", "iteration": 3 }
+    },
+    "patch": {
+      "items": { "acme-demo-101": { "pr": { "review": "APPROVED" } } },
+      "run": { "iteration": 4 }
+    },
+    "expected": {
+      "items": { "acme-demo-101": { "title": "Add the export button", "pr": { "number": 120, "review": "APPROVED" } } },
+      "run": { "state": "working", "iteration": 4 }
+    }
+  },
+  {
+    "name": "array-replace",
+    "target": { "items": { "acme-demo-101": { "pr": { "gates": ["ok", "ok", "wait", "ok"], "number": 120 } } } },
+    "patch": { "items": { "acme-demo-101": { "pr": { "gates": ["ok", "run"] } } } },
+    "expected": { "items": { "acme-demo-101": { "pr": { "gates": ["ok", "run"], "number": 120 } } } }
+  },
+  {
+    "name": "delete-key",
+    "target": {
+      "questions": {
+        "acme-demo-101-1": { "kind": "choice", "item": "acme-demo-101" },
+        "acme-demo-101-2": { "kind": "confirm", "item": "acme-demo-101" }
+      }
+    },
+    "patch": { "questions": { "acme-demo-101-1": { "__delete__": true } } },
+    "expected": { "questions": { "acme-demo-101-2": { "kind": "confirm", "item": "acme-demo-101" } } }
+  },
+  {
+    "name": "new-nested-key",
+    "target": { "items": { "acme-demo-101": { "history": { "1793175120000": "rated sonnet/high, track standard" } } } },
+    "patch": { "items": { "acme-demo-101": { "history": { "1793179680000": "PR #120 opened" } } } },
+    "expected": {
+      "items": {
+        "acme-demo-101": {
+          "history": { "1793175120000": "rated sonnet/high, track standard", "1793179680000": "PR #120 opened" }
+        }
+      }
+    }
+  },
+  {
+    "name": "set-null",
+    "target": { "items": { "acme-demo-101": { "worker": { "state": "working", "port": 3101 }, "next": "wait" } } },
+    "patch": { "items": { "acme-demo-101": { "worker": null } } },
+    "expected": { "items": { "acme-demo-101": { "worker": null, "next": "wait" } } }
+  }
+]

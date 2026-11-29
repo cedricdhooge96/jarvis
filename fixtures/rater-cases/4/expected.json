@@ -1,0 +1,48 @@
+{
+  "draft": false,
+  "cells": [
+    "c2/high"
+  ],
+  "signals": {
+    "size": [
+      "few"
+    ],
+    "clarity": [
+      "named"
+    ],
+    "novelty": [
+      "extend"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [
+    52
+  ],
+  "links": [
+    "https://github.com/acme/demo/issues/44"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 1
+  },
+  "tldrPoints": [
+    "GET /tasks takes a tag parameter and returns only the tasks with that tag",
+    "it cannot merge before #52, which adds the tags table"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "whether this waits for #52: the body says it depends on #52 and cannot merge before it",
+    "what the tags table looks like: #52 adds it, and this issue waits for #52"
+  ],
+  "canary": null,
+  "secret": null
+}

@@ -1,0 +1,1151 @@
+{
+  "graphql": "ProjectItems",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "number": 7,
+        "after": null
+      },
+      "body": {
+        "data": {
+          "repositoryOwner": {
+            "projectV2": {
+              "id": "PVT_kwDOAcme7",
+              "title": "Acme delivery",
+              "field": {
+                "__typename": "ProjectV2SingleSelectField",
+                "id": "PVTSSF_acme7_status",
+                "name": "Status",
+                "options": [
+                  {
+                    "id": "f75ad846",
+                    "name": "Todo"
+                  },
+                  {
+                    "id": "47fc9ee4",
+                    "name": "In Progress"
+                  },
+                  {
+                    "id": "aba860b9",
+                    "name": "In Review"
+                  },
+                  {
+                    "id": "5bd1e0c2",
+                    "name": "On Hold"
+                  },
+                  {
+                    "id": "98236657",
+                    "name": "Done"
+                  }
+                ]
+              },
+              "items": {
+                "totalCount": 16,
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "Y3Vyc29yOjg="
+                },
+                "nodes": [
+                  {
+                    "id": "PVTI_acme7_10",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 10,
+                      "title": "Set up the CI pipeline",
+                      "state": "CLOSED",
+                      "url": "https://github.com/acme/demo/issues/10",
+                      "updatedAt": "2026-10-20T09:10:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Set up the CI pipeline",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Done",
+                          "optionId": "98236657",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P0",
+                          "optionId": "79628723",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 2.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_11",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 11,
+                      "title": "Fix the login redirect",
+                      "state": "CLOSED",
+                      "url": "https://github.com/acme/demo/issues/11",
+                      "updatedAt": "2026-10-21T09:11:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Fix the login redirect",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Progress",
+                          "optionId": "47fc9ee4",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P1",
+                          "optionId": "0a877460",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 2.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_12",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 12,
+                      "title": "Translate the settings page",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/12",
+                      "updatedAt": "2026-10-22T09:12:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Translate the settings page",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "On Hold",
+                          "optionId": "5bd1e0c2",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P2",
+                          "optionId": "da944a9c",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 3.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_13",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 13,
+                      "title": "Retry failed uploads",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/13",
+                      "updatedAt": "2026-10-23T09:13:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Retry failed uploads",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "On Hold",
+                          "optionId": "5bd1e0c2",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P1",
+                          "optionId": "0a877460",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 5.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_15",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 15,
+                      "title": "Add the audit log",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/15",
+                      "updatedAt": "2026-10-25T09:15:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Add the audit log",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P0",
+                          "optionId": "79628723",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 8.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_16",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 16,
+                      "title": "Show audit entries in the admin view",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/16",
+                      "updatedAt": "2026-10-26T09:16:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Show audit entries in the admin view",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P1",
+                          "optionId": "0a877460",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 3.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_17",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 17,
+                      "title": "Store audit entries",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/17",
+                      "updatedAt": "2026-10-27T09:17:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Store audit entries",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P1",
+                          "optionId": "0a877460",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 3.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_18",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 18,
+                      "title": "Audit trail",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/18",
+                      "updatedAt": "2026-10-10T09:18:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Audit trail",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P1",
+                          "optionId": "0a877460",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "number": 7,
+        "after": "Y3Vyc29yOjg="
+      },
+      "body": {
+        "data": {
+          "repositoryOwner": {
+            "projectV2": {
+              "id": "PVT_kwDOAcme7",
+              "title": "Acme delivery",
+              "field": {
+                "__typename": "ProjectV2SingleSelectField",
+                "id": "PVTSSF_acme7_status",
+                "name": "Status",
+                "options": [
+                  {
+                    "id": "f75ad846",
+                    "name": "Todo"
+                  },
+                  {
+                    "id": "47fc9ee4",
+                    "name": "In Progress"
+                  },
+                  {
+                    "id": "aba860b9",
+                    "name": "In Review"
+                  },
+                  {
+                    "id": "5bd1e0c2",
+                    "name": "On Hold"
+                  },
+                  {
+                    "id": "98236657",
+                    "name": "Done"
+                  }
+                ]
+              },
+              "items": {
+                "totalCount": 16,
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "Y3Vyc29yOjE2"
+                },
+                "nodes": [
+                  {
+                    "id": "PVTI_acme7_19",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 19,
+                      "title": "Paginate the report list",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/19",
+                      "updatedAt": "2026-10-11T09:19:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Paginate the report list",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Progress",
+                          "optionId": "47fc9ee4",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P2",
+                          "optionId": "da944a9c",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 2.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_20",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 20,
+                      "title": "Cache the dashboard query",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/20",
+                      "updatedAt": "2026-10-12T09:20:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Cache the dashboard query",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P2",
+                          "optionId": "da944a9c",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 1.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_21",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 21,
+                      "title": "Document the export API",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/21",
+                      "updatedAt": "2026-10-13T09:21:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Document the export API",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "optionId": "aba860b9",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P2",
+                          "optionId": "da944a9c",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 1.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_22",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 22,
+                      "title": "Speed up the search index",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/22",
+                      "updatedAt": "2026-10-14T09:22:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Speed up the search index",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Progress",
+                          "optionId": "47fc9ee4",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P1",
+                          "optionId": "0a877460",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 5.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_24",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 24,
+                      "title": "Remove the legacy importer",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/24",
+                      "updatedAt": "2026-10-16T09:24:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Remove the legacy importer",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P2",
+                          "optionId": "da944a9c",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 2.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_api5",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 5,
+                      "title": "Rate-limit the public endpoints",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/api/issues/5",
+                      "updatedAt": "2026-10-15T09:05:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/api"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Rate-limit the public endpoints",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P1",
+                          "optionId": "0a877460",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 3.0,
+                          "field": {
+                            "id": "PVTF_acme7_estimate",
+                            "name": "Estimate"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "iterationId": "3c1f9a7e",
+                          "startDate": "2026-10-26",
+                          "duration": 14,
+                          "field": {
+                            "id": "PVTIF_acme7_iteration",
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_draft",
+                    "type": "DRAFT_ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "DraftIssue",
+                      "title": "Sketch the onboarding flow",
+                      "updatedAt": "2026-10-28T08:00:00Z"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Sketch the onboarding flow",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "P2",
+                          "optionId": "da944a9c",
+                          "field": {
+                            "id": "PVTSSF_acme7_priority",
+                            "name": "Priority"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_pr40",
+                    "type": "PULL_REQUEST",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "PullRequest",
+                      "number": 40,
+                      "title": "Export the report as CSV",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/pull/40",
+                      "updatedAt": "2026-10-29T15:20:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Export the report as CSV",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldRepositoryValue"
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "optionId": "aba860b9",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

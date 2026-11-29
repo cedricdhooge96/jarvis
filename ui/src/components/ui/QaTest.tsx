@@ -1,0 +1,237 @@
+import type { ComponentProps, ReactNode } from "react";
+import type { QaVerdict } from "../../protocol/generated/QaVerdict";
+import { recipe } from "./recipe";
+import { FOCUS_RING } from "./focusRing";
+import { PRESSED } from "./pressed";
+
+/*
+ * The tests of a QA card: every test shut to
+ * one line (`.qa-test.qa-row`, a button that opens it) but the open one (`.qa-test.qa-current`),
+ * which shows its steps, the expected result and Pass and Fail (`.qa-v`). An answered plan shows
+ * each test whole and read-only (`QaTest.Result`), with the verdict the answer gave it.
+ *
+ * Every row is one grid (improvements item 2): the status ring, the id, the title and the state word are its columns,
+ * on one baseline, and what an opened test holds sits under the title, from the title's left edge (`TestBody`).
+ */
+const qaTest = recipe({
+  base: "grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-baseline gap-x-2.5 border px-3 py-2.5 text-fg",
+  variants: {
+    // `.qa-row` sets `font: inherit`, so it takes the body's 1.5 leading (Ruling 5d).
+    shape: {
+      shut: `min-h-11 w-full cursor-pointer text-left font-body text-sm leading-normal bg-surface-field hover:enabled:border-accent focus-visible:border-accent ${PRESSED.tint} ${FOCUS_RING} disabled:cursor-default`,
+      open: "gap-y-2.5",
+    },
+    // `.qa-test.is-pass` and `.is-fail`; the open test's QA colour outranks them (`.qa-current`).
+    verdict: {
+      none: "border-edge",
+      pass: "border-success-dim",
+      fail: "border-danger",
+      current: "border-state-qa bg-state-qa-tint",
+    },
+  },
+  defaults: { shape: "shut", verdict: "none" },
+});
+
+/**
+ * `.qa-dot`: a ring, filled green or red once marked, a thicker ring in the QA colour on the open test. It has no
+ * text, so the row's baseline meets its bottom edge; `top-0.5` lowers it onto the middle of the title's small letters.
+ */
+const dot = recipe({
+  base: "relative top-0.5 size-3 flex-none rounded-full border",
+  variants: {
+    mark: {
+      none: "border-fg-muted",
+      pass: "border-success bg-success",
+      fail: "border-danger bg-danger",
+      now: "border-2 border-state-qa",
+    },
+  },
+  defaults: { mark: "none" },
+});
+
+/** `.qa-word`: the shut test's state word. */
+const word = recipe({
+  base: "flex-none font-mono text-xs tracking-widest uppercase",
+  variants: { verdict: { none: "text-fg-muted", pass: "text-success", fail: "text-danger" } },
+  defaults: { verdict: "none" },
+});
+
+/** `.qa-v`: Pass or Fail, filled once pressed (`.on`). */
+const verdictButton = recipe({
+  base: `min-h-13 cursor-pointer border font-display text-sm/[normal] tracking-widest uppercase disabled:cursor-not-allowed ${FOCUS_RING}`,
+  variants: {
+    look: {
+      pass: `border-success bg-surface-field text-success ${PRESSED.success}`,
+      "pass-on": `border-success bg-success text-fg-on-fill ${PRESSED.filled}`,
+      fail: `border-danger bg-surface-field text-danger ${PRESSED.danger}`,
+      "fail-on": `border-danger bg-danger text-fg-on-fill ${PRESSED.filled}`,
+    },
+  },
+  defaults: { look: "pass" },
+});
+
+/** A test's title, which takes the room its line leaves. */
+const TITLE = "min-w-0 flex-auto";
+
+const WORDS: Record<QaVerdict, string> = { pass: "Pass", fail: "Fail" };
+
+/**
+ * `.qa-id`: in the QA colour on every test, shut, open or answered, so the colour carries through
+ * the QA rows as through the cell and the card frame (item 1); a marked test's ring and word keep
+ * its verdict's green or red.
+ */
+const idLook = recipe({
+  base: "min-w-10 flex-none font-mono text-xs text-state-qa",
+  variants: {},
+  defaults: {},
+});
+
+/** `.qa-list`: the tests, one per item. */
+function QaTestList({ children }: { children: ReactNode }) {
+  return (
+    <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Tests">
+      {children}
+    </ol>
+  );
+}
+
+export type QaTestShutProps = Omit<ComponentProps<"button">, "className" | "style" | "type" | "children" | "aria-expanded"> & {
+  testId: string;
+  title: string;
+  verdict: QaVerdict | null;
+  /** A failed test's note, under its title. */
+  failNote: string | null;
+};
+
+/** A test shut to its line: its dot, id, title and state word; a press opens it. */
+function QaTestShut({ testId, title, verdict, failNote, ...button }: QaTestShutProps) {
+  return (
+    <li>
+      <button type="button" {...button} aria-expanded={false} className={qaTest({ shape: "shut", verdict: verdict ?? "none" })}>
+        <span className={dot({ mark: verdict ?? "none" })} aria-hidden="true" />
+        <span className={idLook()}>{testId}</span>
+        <span className={TITLE}>
+          {title}
+          {failNote ? <span className="block text-xs whitespace-pre-line text-danger [overflow-wrap:anywhere]">{failNote}</span> : null}
+        </span>
+        <span className={word({ verdict: verdict ?? "none" })}>{verdict ? WORDS[verdict] : "Open"}</span>
+      </button>
+    </li>
+  );
+}
+
+export type QaTestOpenProps = {
+  testId: string;
+  title: string;
+  /** "A2 · admin": the criterion and the role, when the plan names them. */
+  meta: string;
+  steps: readonly string[];
+  expected: string;
+  /** `QaTest.Verdicts`, then the note of a failed test. */
+  children: ReactNode;
+};
+
+/** An opened test's head line, as the row's first grid line: its dot, id, title and meta, and a word after them when it has one. */
+function TestHead({ testId, title, meta, mark, children }: Pick<QaTestOpenProps, "testId" | "title" | "meta"> & { mark: "now" | QaVerdict | "none"; children?: ReactNode }) {
+  return (
+    <>
+      <span className={dot({ mark })} aria-hidden="true" />
+      <span className={idLook()}>{testId}</span>
+      <span className={TITLE}>
+        <span className="block text-base/[inherit] font-semibold">{title}</span>
+        {meta ? <span className="block font-mono text-xs text-fg-muted">{meta}</span> : null}
+      </span>
+      {children}
+    </>
+  );
+}
+
+/**
+ * What an opened test holds, under its title from the title's left edge to the row's end: its steps (their numbers
+ * hang in the gutter before that edge), its expected result, then what the caller adds.
+ */
+function TestBody({ steps, expected, children }: Pick<QaTestOpenProps, "steps" | "expected"> & { children?: ReactNode }) {
+  return (
+    <div className="col-[3/-1] flex min-w-0 flex-col gap-2.5">
+      {steps.length > 0 ? (
+        <ol className="m-0 flex list-decimal flex-col gap-0.5 p-0 text-sm/[inherit]">
+          {steps.map((step, index) => (
+            <li key={index}>{step}</li>
+          ))}
+        </ol>
+      ) : null}
+      {expected ? (
+        <p className="m-0 border-l-3 border-accent bg-accent-tint px-3 py-2 text-sm/[inherit]">
+          <span className="block font-mono text-xs tracking-widest text-accent uppercase">Expected</span>
+          {expected}
+        </p>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+/** The open test: its steps, the expected result, then Pass and Fail. */
+function QaTestOpen({ testId, title, meta, steps, expected, children }: QaTestOpenProps) {
+  return (
+    <li className={qaTest({ shape: "open", verdict: "current" })} aria-current="step">
+      <TestHead testId={testId} title={title} meta={meta} mark="now" />
+      <TestBody steps={steps} expected={expected}>
+        {children}
+      </TestBody>
+    </li>
+  );
+}
+
+export type QaTestResultProps = Omit<QaTestOpenProps, "children"> & {
+  /** The verdict the answer gave the test; null when it gave none. */
+  verdict: QaVerdict | null;
+  /** A failed test's note, its line breaks kept. */
+  failNote: string | null;
+};
+
+/** A test of an answered plan, read-only: its verdict on its head line, then its steps, the expected result and a FAIL's note. */
+function QaTestResult({ testId, title, meta, steps, expected, verdict, failNote }: QaTestResultProps) {
+  return (
+    <li className={qaTest({ shape: "open", verdict: verdict ?? "none" })}>
+      <TestHead testId={testId} title={title} meta={meta} mark={verdict ?? "none"}>
+        <span className={word({ verdict: verdict ?? "none" })}>{verdict ? WORDS[verdict] : "Not tested"}</span>
+      </TestHead>
+      <TestBody steps={steps} expected={expected}>
+        {failNote ? <p className="m-0 text-sm/[inherit] whitespace-pre-line text-danger [overflow-wrap:anywhere]">{failNote}</p> : null}
+      </TestBody>
+    </li>
+  );
+}
+
+/** `.qa-big`: Pass and Fail side by side. */
+function QaTestVerdicts({ children }: { children: ReactNode }) {
+  return <div className="grid grid-cols-2 gap-2.5">{children}</div>;
+}
+
+export type QaTestVerdictProps = Omit<ComponentProps<"button">, "className" | "style" | "type" | "children" | "aria-pressed"> & {
+  verdict: QaVerdict;
+  /** This verdict is the test's mark. */
+  pressed: boolean;
+};
+
+/** Pass or Fail: a toggle whose pressed state is the test's mark. */
+function QaTestVerdict({ verdict, pressed, ...button }: QaTestVerdictProps) {
+  return (
+    <button type="button" {...button} aria-pressed={pressed} className={verdictButton({ look: pressed ? `${verdict}-on` : verdict })}>
+      {WORDS[verdict]}
+    </button>
+  );
+}
+
+/**
+ * A QA card's tests: `QaTest.List` of `QaTest.Shut` and one `QaTest.Open` with its `QaTest.Verdicts`;
+ * an answered card's, `QaTest.Result` each.
+ */
+export const QaTest = Object.assign(QaTestList, {
+  Shut: QaTestShut,
+  Open: QaTestOpen,
+  Result: QaTestResult,
+  Verdicts: QaTestVerdicts,
+  Verdict: QaTestVerdict,
+});

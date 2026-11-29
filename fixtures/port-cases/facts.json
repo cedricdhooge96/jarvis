@@ -1,0 +1,306 @@
+{
+  "me": "acme-demo",
+  "clones": [
+    "acme/demo",
+    "acme/api"
+  ],
+  "board": [
+    "acme/demo#16"
+  ],
+  "item": {
+    "repo": "acme/demo",
+    "title": "An issue",
+    "status": "Todo",
+    "priority": null,
+    "estimate": null
+  },
+  "issue": {
+    "state": "OPEN",
+    "title": "An issue",
+    "updatedAt": "2026-10-28T09:00:00Z",
+    "body": "",
+    "issueType": null,
+    "assignees": {
+      "nodes": [
+        {
+          "login": "acme-demo"
+        }
+      ]
+    },
+    "parent": null,
+    "blockedBy": {
+      "nodes": []
+    },
+    "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+    },
+    "subIssues": {
+      "nodes": []
+    },
+    "closedByPullRequestsReferences": {
+      "nodes": []
+    }
+  },
+  "cases": [
+    {
+      "name": "a skipped item with a brief, a parent and its assignee",
+      "entry": {
+        "item": {
+          "n": 14,
+          "status": "On Hold"
+        },
+        "issue": {
+          "body": "Translate the settings page into German and French.",
+          "parent": {
+            "number": 100,
+            "url": "https://github.com/acme/demo/issues/100"
+          }
+        }
+      },
+      "class": "skipped",
+      "facts": {
+        "tldr": "Translate the settings page into German and French.",
+        "links": [
+          {
+            "label": "Parent #100",
+            "url": "https://github.com/acme/demo/issues/100"
+          }
+        ],
+        "next": "On Hold on the board · assigned to acme-demo · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "a blocked item names its open blockers as links",
+      "entry": {
+        "item": {
+          "n": 15
+        },
+        "issue": {
+          "body": "Retry failed uploads.",
+          "assignees": {
+            "nodes": [
+              {
+                "login": "acme-demo"
+              },
+              {
+                "login": "reviewer-a"
+              }
+            ]
+          },
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              },
+              {
+                "number": 17,
+                "state": "CLOSED",
+                "url": "https://github.com/acme/demo/issues/17",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              },
+              {
+                "number": 5,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/5",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "facts": {
+        "tldr": "Retry failed uploads.",
+        "links": [
+          {
+            "label": "Blocked by #16",
+            "url": "https://github.com/acme/demo/issues/16"
+          },
+          {
+            "label": "Blocked by #5",
+            "url": "https://github.com/acme/api/issues/5"
+          }
+        ],
+        "next": "blocked by acme/demo#16 (reviewer-a) · assigned to acme-demo, reviewer-a · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "a blocker without a url is no link",
+      "entry": {
+        "item": {
+          "n": 18
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "OPEN",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": []
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "facts": {
+        "next": "blocked by acme/demo#16 (unassigned) · assigned to acme-demo · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "an unassigned done item without a body",
+      "entry": {
+        "item": {
+          "n": 10,
+          "status": "Done"
+        },
+        "issue": {
+          "assignees": {
+            "nodes": []
+          }
+        }
+      },
+      "class": "done",
+      "facts": {
+        "next": "unassigned · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "a chained item",
+      "entry": {
+        "item": {
+          "n": 26
+        },
+        "issue": {
+          "body": "Store audit entries.",
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 24,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/24",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "chained",
+      "facts": {
+        "tldr": "Store audit entries.",
+        "links": [
+          {
+            "label": "Blocked by #24",
+            "url": "https://github.com/acme/demo/issues/24"
+          }
+        ],
+        "next": "after acme/demo#24 · assigned to acme-demo · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "an umbrella",
+      "entry": {
+        "item": {
+          "n": 100
+        },
+        "issue": {
+          "body": "",
+          "subIssuesSummary": {
+            "total": 2,
+            "completed": 1
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 16,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "umbrella",
+      "facts": {
+        "next": "1/2 children closed · assigned to acme-demo · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "an issue the token cannot read",
+      "entry": {
+        "item": {
+          "n": 30
+        },
+        "issue": null
+      },
+      "class": "blocked",
+      "facts": {
+        "next": "issue not readable with this token · unassigned"
+      }
+    },
+    {
+      "name": "no clone",
+      "entry": {
+        "item": {
+          "repo": "globex/tool",
+          "n": 5
+        },
+        "issue": {
+          "body": "A tool issue.",
+          "updatedAt": "2026-09-01T23:59:59.999Z"
+        }
+      },
+      "class": "todo",
+      "facts": {
+        "tldr": "A tool issue.",
+        "next": "waits for its clone · assigned to acme-demo · updated 2026-09-01"
+      }
+    }
+  ]
+}

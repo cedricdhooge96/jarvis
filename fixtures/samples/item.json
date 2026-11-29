@@ -1,0 +1,38 @@
+{
+  "n": 101,
+  "repo": "acme/demo",
+  "title": "Add the export button to the run list",
+  "type": "Feature",
+  "source": "board",
+  "class": "in-review",
+  "tier": "c2/high",
+  "flow": "feature",
+  "flowProposed": "not small and clear",
+  "tldr": "The run list has no way to export its rows. The issue asks for an Export button above the table. The button downloads the visible rows as a CSV file. The file keeps the column order of the table.",
+  "worker": {
+    "state": "working",
+    "port": 3101,
+    "host": "This machine"
+  },
+  "pr": {
+    "number": 120,
+    "review": "REVIEW_REQUIRED",
+    "gates": [
+      "ok",
+      "ok",
+      "wait",
+      "ok"
+    ],
+    "wait": {
+      "owner": "reviewer",
+      "who": "reviewer-a",
+      "text": "reviewer-a approves the head"
+    }
+  },
+  "next": "",
+  "history": {
+    "1793175120000": "rated sonnet/high",
+    "1793176800000": "worker gh-101 started on :3101",
+    "1793179680000": "PR #120 opened; review requested from reviewer-a"
+  }
+}

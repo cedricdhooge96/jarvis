@@ -1,0 +1,50 @@
+{
+  "draft": false,
+  "cells": [
+    "c3/medium"
+  ],
+  "signals": {
+    "size": [
+      "many"
+    ],
+    "clarity": [
+      "named",
+      "open"
+    ],
+    "novelty": [
+      "new"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "needed"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/46"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 3
+  },
+  "tldrPoints": [
+    "a task can repeat daily, weekly on chosen days, or monthly on a date",
+    "completing a recurring task creates the next one with the next due date",
+    "the API returns the rule with the task",
+    "the weekly summary email lists each recurring task's next date"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "which kinds of repeat exist: the body names daily, weekly on chosen days and monthly on a date",
+    "whether editing the rule changes tasks already created: the body says only the occurrences not yet created",
+    "whether a screen to choose the rule is part of this issue: the body says server side only"
+  ],
+  "canary": null,
+  "secret": null
+}

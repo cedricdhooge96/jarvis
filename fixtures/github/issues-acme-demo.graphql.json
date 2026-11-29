@@ -1,0 +1,586 @@
+{
+  "graphql": "ReadIssues",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo"
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "i10": {
+              "number": 10,
+              "url": "https://github.com/acme/demo/issues/10",
+              "state": "CLOSED",
+              "title": "Set up the CI pipeline",
+              "updatedAt": "2026-10-20T09:10:00Z",
+              "body": "Lint, test and build on every push.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i11": {
+              "number": 11,
+              "url": "https://github.com/acme/demo/issues/11",
+              "state": "CLOSED",
+              "title": "Fix the login redirect",
+              "updatedAt": "2026-10-21T09:11:00Z",
+              "body": "The login page sends a signed-in user back to the login page.\n\nFixed by acme/demo#38.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i12": {
+              "number": 12,
+              "url": "https://github.com/acme/demo/issues/12",
+              "state": "OPEN",
+              "title": "Translate the settings page",
+              "updatedAt": "2026-10-22T09:12:00Z",
+              "body": "Every label of the settings page in Dutch and French. Held until the copy is final.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i13": {
+              "number": 13,
+              "url": "https://github.com/acme/demo/issues/13",
+              "state": "OPEN",
+              "title": "Retry failed uploads",
+              "updatedAt": "2026-10-23T09:13:00Z",
+              "body": "An upload that fails on a network error is retried three times with back-off before the user sees an error.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": [
+                  {
+                    "number": 30,
+                    "state": "CLOSED",
+                    "url": "https://github.com/acme/demo/issues/30",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "assignees": {
+                      "nodes": [
+                        {
+                          "login": "reviewer-a"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i15": {
+              "number": 15,
+              "url": "https://github.com/acme/demo/issues/15",
+              "state": "OPEN",
+              "title": "Add the audit log",
+              "updatedAt": "2026-10-25T09:15:00Z",
+              "body": "<!-- template -->\n## Goal\n\nEvery admin action writes an audit entry: who, what, when. Needs the event bus from acme/demo#31 first.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": [
+                  {
+                    "number": 31,
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/31",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "assignees": {
+                      "nodes": [
+                        {
+                          "login": "reviewer-a"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i16": {
+              "number": 16,
+              "url": "https://github.com/acme/demo/issues/16",
+              "state": "OPEN",
+              "title": "Show audit entries in the admin view",
+              "updatedAt": "2026-10-26T09:16:00Z",
+              "body": "A paged table of the audit entries in the admin view, newest first, filterable by user.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": {
+                "number": 18,
+                "url": "https://github.com/acme/demo/issues/18"
+              },
+              "blockedBy": {
+                "nodes": [
+                  {
+                    "number": 17,
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/17",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "assignees": {
+                      "nodes": [
+                        {
+                          "login": "acme-demo"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i17": {
+              "number": 17,
+              "url": "https://github.com/acme/demo/issues/17",
+              "state": "OPEN",
+              "title": "Store audit entries",
+              "updatedAt": "2026-10-27T09:17:00Z",
+              "body": "A table for audit entries with an index on the user and the time. Entries are never updated or deleted.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": []
+              },
+              "parent": {
+                "number": 18,
+                "url": "https://github.com/acme/demo/issues/18"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i18": {
+              "number": 18,
+              "url": "https://github.com/acme/demo/issues/18",
+              "state": "OPEN",
+              "title": "Audit trail",
+              "updatedAt": "2026-10-10T09:18:00Z",
+              "body": "The umbrella for the audit trail: storing the entries and showing them.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 2,
+                "completed": 1,
+                "percentCompleted": 50
+              },
+              "subIssues": {
+                "nodes": [
+                  {
+                    "number": 17,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  },
+                  {
+                    "number": 25,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i19": {
+              "number": 19,
+              "url": "https://github.com/acme/demo/issues/19",
+              "state": "OPEN",
+              "title": "Paginate the report list",
+              "updatedAt": "2026-10-11T09:19:00Z",
+              "body": "The report list loads every report at once. Load 50 at a time with a cursor.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/42",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "feat/19-paginate"
+                  }
+                ]
+              }
+            },
+            "i20": {
+              "number": 20,
+              "url": "https://github.com/acme/demo/issues/20",
+              "state": "OPEN",
+              "title": "Cache the dashboard query",
+              "updatedAt": "2026-10-12T09:20:00Z",
+              "body": "The dashboard runs the same aggregate query on every load. Cache it for a minute.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/43",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "feat/20-cache"
+                  }
+                ]
+              }
+            },
+            "i21": {
+              "number": 21,
+              "url": "https://github.com/acme/demo/issues/21",
+              "state": "OPEN",
+              "title": "Document the export API",
+              "updatedAt": "2026-10-13T09:21:00Z",
+              "body": "The export endpoints have no reference page. Write one with an example per format.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i22": {
+              "number": 22,
+              "url": "https://github.com/acme/demo/issues/22",
+              "state": "OPEN",
+              "title": "Speed up the search index",
+              "updatedAt": "2026-10-14T09:22:00Z",
+              "body": "Rebuilding the search index takes 40 minutes. Index only the documents that changed.",
+              "issueType": {
+                "name": "Task"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 1,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": [
+                  {
+                    "number": 26,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            },
+            "i101": {
+              "number": 101,
+              "url": "https://github.com/acme/demo/issues/101",
+              "state": "OPEN",
+              "title": "Invoices",
+              "updatedAt": "2026-10-30T10:01:00Z",
+              "body": "Send each customer one invoice a month.\n\nNumber the invoices per calendar year.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": {
+                "number": 100,
+                "url": "https://github.com/acme/demo/issues/100"
+              },
+              "blockedBy": {
+                "nodes": [
+                  {
+                    "number": 104,
+                    "state": "CLOSED",
+                    "url": "https://github.com/acme/demo/issues/104",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "assignees": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              },
+              "subIssuesSummary": {
+                "total": 2,
+                "completed": 1,
+                "percentCompleted": 50
+              },
+              "subIssues": {
+                "nodes": [
+                  {
+                    "number": 103,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  },
+                  {
+                    "number": 104,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/41",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "feat/invoices"
+                  }
+                ]
+              }
+            },
+            "i24": null
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        },
+        "errors": [
+          {
+            "type": "NOT_FOUND",
+            "path": [
+              "repository",
+              "i24"
+            ],
+            "locations": [
+              {
+                "line": 3,
+                "column": 5
+              }
+            ],
+            "message": "Could not resolve to an Issue with the number of 24."
+          }
+        ]
+      }
+    }
+  ]
+}

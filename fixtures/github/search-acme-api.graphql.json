@@ -1,0 +1,48 @@
+{
+  "graphql": "SearchIssues",
+  "responses": [
+    {
+      "body": {
+        "data": {
+          "search": {
+            "issueCount": 2,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "Y3Vyc29yOjI="
+            },
+            "nodes": [
+              {
+                "__typename": "Issue",
+                "number": 5,
+                "title": "Rate-limit the public endpoints",
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/5",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                }
+              },
+              {
+                "__typename": "Issue",
+                "number": 8,
+                "title": "Log slow requests",
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/8",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                }
+              }
+            ]
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

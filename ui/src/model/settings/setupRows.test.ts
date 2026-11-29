@@ -1,0 +1,384 @@
+import { describe, expect, test } from "vitest";
+import setupCases from "../../../../fixtures/setup-cases.json";
+import setupDefaults from "../../../../fixtures/repo-setup.json";
+import type { InboxDoc } from "../../protocol/generated/InboxDoc";
+import type { InboxEntry } from "../../protocol/generated/InboxEntry";
+import type { RepoView } from "../../protocol/generated/RepoView";
+import type { ResolvedSetup } from "../../protocol/generated/ResolvedSetup";
+import type { SetupRow } from "../../protocol/generated/SetupRow";
+import { applySteps, settled } from "./apply";
+import { changesOf, EMPTY_DRAFT, choose, refusal, type Draft } from "./draft";
+import { shownSettings, unsendable } from "./rows";
+import { settingsOf, type Setting, type SettingValue } from "./settings";
+import { commandRefusal, commandText, NONE, pageOfSetupRow, REPO_PAGES, reviewWire, SETUP_ROWS, setupKey, setupSettingsOf, setupWire, stagedSetup } from "./setupRows";
+import { viewOf } from "./test-support";
+import { remoteSetupRefusal } from "../../transport/settingsRules";
+import type { SettingsView } from "./view";
+
+const NOW = Date.parse("2026-11-18T10:00:00.000Z");
+const REPO = "acme/site";
+
+/** The defaults, each row its value with the source `default`. */
+const DEFAULTS = Object.fromEntries(
+  Object.entries(setupDefaults.defaults).map(([row, value]) => [row, { value, source: { kind: "default" } }]),
+) as unknown as ResolvedSetup;
+
+/**
+ * acme/site confirmed: the install and the checks found in files, the dev server proposed by the setup call, the
+ * files to copy and the PR template (none) set here, the rest at the defaults.
+ */
+const SITE: RepoView = {
+  repo: REPO,
+  state: "confirmed",
+  storedAllowList: [],
+  noTests: false,
+  hosts: [],
+  access: null,
+  clones: [],
+  setup: {
+    ...DEFAULTS,
+    install: { value: "pnpm install", source: { kind: "found", file: "pnpm-lock.yaml" } },
+    checks: { value: ["pnpm lint", "pnpm test"], source: { kind: "found", file: ".github/workflows/ci.yml" } },
+    devServer: { value: { command: "pnpm dev", port: 3000, workerPorts: 3010 }, source: { kind: "proposed" } },
+    filesToCopy: { value: [".env.local"], source: { kind: "setHere" } },
+    prTemplate: { value: null, source: { kind: "setHere" } },
+  },
+};
+
+/** A Run on acme/site with SITE connected; its entry's proposal found the install. */
+const view = (fields: Partial<SettingsView> = {}): SettingsView =>
+  viewOf({
+    batchRepos: [REPO],
+    repos: [SITE],
+    repoEntries: {
+      [REPO]: {
+        state: "confirmed",
+        connectedAt: "2026-11-18T09:00:00.000Z",
+        proposal: { setup: { ...EMPTY_ROWS, install: "pnpm install" }, sources: { install: { kind: "found", file: "pnpm-lock.yaml" } }, noTests: false },
+      },
+    },
+    ...fields,
+  });
+
+/** A layer that sets no row: each row null, but the Tie, which a layer leaves out unless it sets it (`EMPTY_SETUP`). */
+const EMPTY_ROWS = Object.fromEntries(SETUP_ROWS.filter((row) => row !== "machines").map((row) => [row, null])) as Record<Exclude<SetupRow, "machines">, null>;
+
+const settingOf = (shown: SettingsView, row: SetupRow): Setting => {
+  const setting = settingsOf(shown).find((each) => each.key === setupKey(REPO, row));
+  if (!setting) {
+    throw new Error(`no setting ${row}`);
+  }
+  return setting;
+};
+
+/** `shown`'s draft with each Setup row of `values` chosen, as its editor stages it. */
+const chosen = (shown: SettingsView, values: Partial<Record<SetupRow, SettingValue>>): Draft =>
+  Object.entries(values).reduce((draft, [row, value]) => choose(draft, settingOf(shown, row as SetupRow), value ?? null), EMPTY_DRAFT);
+
+const setupDocOf = (shown: SettingsView, draft: Draft): Extract<InboxDoc, { kind: "repoSetup" }> => {
+  const step = applySteps(shown, draft, NOW).find((each) => each.send.kind === "doc" && each.send.doc.kind === "repoSetup");
+  if (step?.send.kind !== "doc" || step.send.doc.kind !== "repoSetup") {
+    throw new Error("no repoSetup step");
+  }
+  return step.send.doc;
+};
+
+describe("the Setup tab's rows", () => {
+  test("every_setup_row_shows_its_value_and_source", () => {
+    const rows = setupSettingsOf(view(), REPO);
+
+    // One row per Setup row, in board P1-T-B's order: its drawn rows, then the further rows, then the Permissions
+    // tab's Mode and list (user-flow P2 Task 13), then the Machines tab's Tie (user-flow P5 Task 9). The step-shaped
+    // rows moved into the flows in user-flow P4.
+    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "Board words", "Mode", "Allowed commands", "Machines"]);
+    const shown = Object.fromEntries(rows.map((row) => [row.label, [row.show(row.live), row.origin?.source, row.origin?.words]]));
+    expect(shown["Install"]).toEqual(["pnpm install", "found", "Found · lockfile"]);
+    expect(shown["Checks"]).toEqual(["pnpm lint · pnpm test", "found", "Found · CI file"]);
+    expect(shown["Dev server"]).toEqual(["pnpm dev · port 3000", "proposed", "Proposed"]);
+    expect(shown["Reviewers"]).toEqual(["from CODEOWNERS", "default", "Default"]);
+    expect(shown["Files to copy"]).toEqual([".env.local", "set here", "Set here"]);
+    // A row cleared here reads none, SET HERE.
+    expect(shown["PR template"]).toEqual(["none", "set here", "Set here"]);
+    expect(shown["Board words"]).toEqual(["none", "default", "Default"]);
+    // Set here is the setting's own source; the others follow a layer below (Reset has nothing to do).
+    expect(rows.filter((row) => row.source === "set").map((row) => row.label)).toEqual(["Files to copy", "PR template"]);
+    expect([shown["Mode"], shown["Allowed commands"]]).toEqual([
+      ["safe auto", "default", "Default"],
+      ["none", "default", "Default"],
+    ]);
+  });
+
+  test("a proposal that waits for the user shows its rows, as its setup card does", () => {
+    const proposed = view({
+      repos: [{ ...SITE, state: "proposed", setup: DEFAULTS }],
+      repoEntries: {
+        [REPO]: {
+          state: "proposed",
+          connectedAt: "2026-11-18T09:00:00.000Z",
+          proposal: { setup: { ...EMPTY_ROWS, checks: ["npm test"] }, sources: {}, noTests: false },
+        },
+      },
+    });
+    const checks = settingOf(proposed, "checks");
+
+    expect([checks.show(checks.live), checks.origin?.words]).toEqual(["npm test", "Proposed"]);
+  });
+
+  test("a remote tab sees the command rows read only", () => {
+    const remote = view({ role: "remote" });
+
+    // Ruling R2: the permission mode and the allow list are the desktop's too (spec §10 rule 7): they say what runs.
+    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "permissionMode", "allowList", "machines"]);
+    expect(refusal(settingOf(remote, "checks"), stagedSetup(["npm test"]))).toBe("changing the commands Jarvis runs is done at the desktop");
+    expect(refusal(settingOf(remote, "reviewers"), stagedSetup({ kind: "none" }))).toBeNull();
+  });
+});
+
+describe("a command row", () => {
+  test("a_command_with_a_quote_is_refused_before_apply", () => {
+    const shown = view();
+    const draft = chosen(shown, { checks: stagedSetup(["pnpm lint", "npm run 'dev'"]) });
+
+    // It is staged as typed, and the Apply waits with the engine's words.
+    expect(shownSettings(settingsOf(shown), draft, changesOf(shown, draft)).find((each) => each.setting.key === setupKey(REPO, "checks"))?.refusal).toBe(
+      "Checks: check 2: quotes are not supported",
+    );
+    expect(unsendable(shown, draft)).toEqual([{ key: setupKey(REPO, "checks"), label: "Checks", why: "Checks: check 2: quotes are not supported" }]);
+    expect(applySteps(shown, draft, NOW)).toEqual([]);
+  });
+
+  test("the command rule is the engine's: each refused text of the fixture, in its words", () => {
+    for (const { text, why } of setupCases.commands.refused) {
+      expect(commandRefusal(text), JSON.stringify(text)).toBe(why);
+    }
+    for (const { text, command } of setupCases.commands.accepted) {
+      expect([commandRefusal(text), commandText(text)]).toEqual([null, command]);
+    }
+  });
+
+  test("a command is staged as typed, a space after its last word too; the doc carries its words joined by one space", () => {
+    const shown = view();
+
+    // A space typed after the value stays in the field: it is staged until the next word comes.
+    expect(chosen(shown, { install: stagedSetup("pnpm install ") }).size).toBe(1);
+    expect(chosen(shown, { install: stagedSetup("pnpm install") }).size).toBe(0);
+    const draft = chosen(shown, { install: stagedSetup("pnpm  install  --frozen-lockfile") });
+    expect(setupDocOf(shown, draft).rows.install).toBe("pnpm install --frozen-lockfile");
+    // Applied, extra spaces settle: the engine keeps the same words.
+    const spaced = chosen(shown, { reviewers: stagedSetup({ kind: "none" }), install: stagedSetup("pnpm install ") });
+    const [step] = applySteps(shown, spaced, NOW);
+    const after = view({
+      repos: [{ ...SITE, setup: { ...SITE.setup, install: { value: "pnpm install", source: { kind: "setHere" } }, reviewers: { value: { kind: "none" }, source: { kind: "setHere" } } } }],
+    });
+    expect(step && settled(after, step, spaced).left.toSorted()).toEqual([setupKey(REPO, "install"), setupKey(REPO, "reviewers")]);
+  });
+});
+
+describe("Apply and Reset", () => {
+  test("a staged check is one repoSetup doc: the whole layer set here, with the new row", () => {
+    const shown = view();
+    const doc = setupDocOf(shown, chosen(shown, { checks: stagedSetup(["pnpm lint", "pnpm test", "pnpm build"]) }));
+
+    expect(doc.repo).toBe(REPO);
+    expect(doc.rows).toEqual({
+      ...EMPTY_ROWS,
+      checks: ["pnpm lint", "pnpm test", "pnpm build"],
+      filesToCopy: [".env.local"],
+      cleared: ["prTemplate"],
+    });
+  });
+
+  test("reset_stages_null", () => {
+    const shown = view();
+    const files = settingOf(shown, "filesToCopy");
+    const draft = choose(EMPTY_DRAFT, files, null);
+
+    // Reset is a staged null: back one layer, to what the layer below holds.
+    expect(draft.get(files.key)).toEqual({ value: null, seen: stagedSetup([".env.local"]) });
+    expect(changesOf(shown, draft)[0]).toMatchObject({ label: "Files to copy", from: ".env.local", to: "none (default)" });
+    // The doc leaves the row out (null); the other rows set here stay.
+    expect(setupDocOf(shown, draft).rows).toEqual({ ...EMPTY_ROWS, cleared: ["prTemplate"] });
+    // A row no doc sets has no Reset: a null staged there is no change.
+    expect(choose(EMPTY_DRAFT, settingOf(shown, "install"), null).size).toBe(0);
+  });
+
+  test("an emptied optional row is cleared: none, set here", () => {
+    const shown = view();
+    const doc = setupDocOf(shown, chosen(shown, { install: stagedSetup("") }));
+
+    expect(doc.rows.install).toBeNull();
+    expect(doc.rows.cleared).toEqual(["install", "prTemplate"]);
+    expect(chosen(shown, { prTemplate: NONE }).size).toBe(0);
+  });
+
+  test("choosing the value that holds below is no change; a step settles once the snapshot holds the staged rows", () => {
+    const shown = view();
+    expect(chosen(shown, { reviewers: stagedSetup({ kind: "codeowners" }), board: stagedSetup(null) }).size).toBe(0);
+
+    const draft = chosen(shown, { reviewers: stagedSetup({ kind: "none" }) });
+    const [step] = applySteps(shown, draft, NOW);
+    const after = view({ repos: [{ ...SITE, setup: { ...SITE.setup, reviewers: { value: { kind: "none" }, source: { kind: "setHere" } } } }] });
+
+    expect(step && settled(shown, step, draft).left).toEqual([]);
+    expect(step && settled(after, step, draft).left).toEqual([setupKey(REPO, "reviewers")]);
+  });
+
+  test("a step whose doc the engine took with a note settles on that note, a board's words in the engine's order too", () => {
+    const shown = view();
+    const board = { words: { progress: "In Progress", review: "In Review", done: "Done", hold: "On Hold" }, fields: "Size" };
+    const draft = chosen(shown, { board: stagedSetup(board) });
+    const [step] = applySteps(shown, draft, NOW);
+    if (step?.send.kind !== "doc" || step.send.doc.kind !== "repoSetup") {
+      throw new Error("no repoSetup step");
+    }
+    const sent = step.send.doc;
+    const engineBoard = { words: { done: "Done", progress: "In Progress", review: "In Review", hold: "On Hold" }, fields: ["Size"] };
+    const taken = { ...sent, id: "1-repoSetup-a", rows: { ...sent.rows, board: engineBoard }, doneAt: sent.at, note: "held by the engine" } as InboxEntry;
+
+    expect(step && settled(view({ inbox: [taken] }), step, draft)).toEqual({ left: [], reason: "held by the engine" });
+  });
+});
+
+describe("the rows of protocol 8", () => {
+  test("the Permissions page is live; its two rows are on it, every other Setup row on Setup", () => {
+    expect(REPO_PAGES.find((each) => each.page === "permissions")).toEqual({ page: "permissions", label: "Permissions", later: false });
+    expect(SETUP_ROWS.filter((row) => pageOfSetupRow(row) === "permissions")).toEqual(["permissionMode", "allowList"]);
+  });
+
+  test("the mode is safe auto or ask", () => {
+    expect(setupWire("permissionMode", "ask")).toEqual({ ok: true, value: "ask" });
+    expect(setupWire("permissionMode", "yolo").ok).toBe(false);
+  });
+
+  test("an allow entry is one line with no wildcard; its match, its tick and its source are named (Ruling R24)", () => {
+    expect(setupWire("allowList", [{ text: "pnpm test", match: "prefix", granted: true, source: "setHere" }]).ok).toBe(true);
+    for (const text of ["pnpm *", "a\nb", "  "]) {
+      expect(setupWire("allowList", [{ text, match: "prefix", granted: true, source: "setHere" }]).ok, JSON.stringify(text)).toBe(false);
+    }
+    expect(setupWire("allowList", [{ text: "pnpm test", match: "glob", granted: true, source: "setHere" }]).ok).toBe(false);
+    expect(setupWire("allowList", [{ text: "pnpm test", match: "exact", source: "setHere" }]).ok).toBe(false);
+    expect(setupWire("allowList", [{ text: "pnpm test", match: "exact", granted: true }]).ok).toBe(false);
+    expect(setupWire("allowList", [{ text: "pnpm test", match: "exact", granted: true, source: "found" }]).ok).toBe(false);
+  });
+
+  describe("the allow list a doc writes is the stored one, never the shown one (Ruling R43)", () => {
+    // Ask mode: the user's ticked `pnpm test` folds into the baseline in the shown list, and the stored removal of a
+    // check since changed (`pnpm run old`) is not shown at all; the stored list keeps both.
+    const STORED = [
+      { text: "pnpm test", match: "exact" as const, granted: true, source: "proposed" as const },
+      { text: "pnpm run old", match: "exact" as const, granted: false, source: "baseline" as const },
+    ];
+    const SHOWN = [
+      { text: "git status", match: "prefix" as const, granted: true, source: "baseline" as const },
+      { text: "pnpm test", match: "exact" as const, granted: true, source: "baseline" as const },
+    ];
+    const asked = (role: "desktop" | "remote" = "desktop") =>
+      view({
+        role,
+        repos: [
+          {
+            ...SITE,
+            setup: { ...SITE.setup, permissionMode: { value: "ask", source: { kind: "setHere" } }, allowList: { value: SHOWN, source: { kind: "setHere" } } },
+            storedAllowList: STORED,
+          },
+        ],
+      });
+    const earlier = { id: "1-repoSetup-a", kind: "repoSetup", repo: REPO, rows: { ...EMPTY_ROWS, filesToCopy: [".env.local"], permissionMode: "ask", allowList: STORED }, at: "2026-11-18T09:00:00.000Z", doneAt: "2026-11-18T09:00:01.000Z", note: null } as Extract<InboxEntry, { kind: "repoSetup" }>;
+
+    test("an Apply of the reviewers keeps a folded entry and a stored removal", () => {
+      const shown = asked();
+      expect(setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) })).rows.allowList).toEqual(STORED);
+    });
+
+    test("a remote Apply of an unrelated row is taken: its list is the newest doc's", () => {
+      const shown = asked("remote");
+      const doc = setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) }));
+      expect(remoteSetupRefusal([earlier], doc)).toBeNull();
+    });
+  });
+
+  // Step 9's option since user-flow P4 (`ReviewRows` edits it; the Flows tab takes it back in Task 13).
+  test("the review is its reviewers, the severities that block and the fix rounds", () => {
+    const review = {
+      reviewers: [
+        { kind: "claude", class: "c3", effort: null },
+        { kind: "command", preset: "custom", argv: ["my-review", "--strict"] },
+        { kind: "prBot", bot: "copilot" },
+      ],
+      blocksOn: ["critical"],
+      fixRounds: 3,
+    };
+    expect(reviewWire(review)).toEqual({ ok: true, value: review });
+    expect(reviewWire({ ...review, fixRounds: 1.5 }).ok).toBe(false);
+    expect(reviewWire({ ...review, blocksOn: ["huge"] }).ok).toBe(false);
+    expect(reviewWire({ ...review, reviewers: [{ kind: "command", preset: "custom", argv: [] }] }).ok).toBe(false);
+    expect(reviewWire({ ...review, reviewers: [{ kind: "command", preset: "custom", argv: ["a;b"] }] }).ok).toBe(false);
+    expect(reviewWire({ ...review, reviewers: [{ kind: "prBot", bot: "bard" }] }).ok).toBe(false);
+    // No reviewer at all is a value: the step is skipped.
+    expect(reviewWire({ ...review, reviewers: [] }).ok).toBe(true);
+  });
+});
+
+// Review I2 (P3 Task 17): the engine refuses a `repoSetup` doc whose allow list holds a prefix that names a runner
+// (Ruling R7), and an Apply writes the stored list back with any Setup row. So an old stored runner prefix holds every
+// Setup Apply of its repository back, with a reason that says what to do; it is never dropped silently.
+describe("an old stored runner prefix", () => {
+  const OLD = { text: "npx vitest", match: "prefix" as const, granted: true, source: "setHere" as const };
+  const withOld = view({ repos: [{ ...SITE, storedAllowList: [OLD], setup: { ...SITE.setup, allowList: { value: [OLD], source: { kind: "setHere" } } } }] });
+
+  test("holds back the Apply of another Setup row of its repository, with its reason", () => {
+    const draft = chosen(withOld, { install: "pnpm i" });
+    expect(unsendable(withOld, draft)).toEqual([{ key: setupKey(REPO, "install"), label: settingOf(withOld, "install").label, why: 'Remove "npx vitest" in Permissions first: it names a runner.' }]);
+    // It is not dropped: the doc the Apply would send keeps it.
+    expect(setupDocOf(withOld, draft).rows.allowList).toEqual([OLD]);
+  });
+
+  test("lets the Apply go once the staged allow list removes it", () => {
+    const draft = chosen(withOld, { install: "pnpm i", allowList: stagedSetup([]) });
+    expect(unsendable(withOld, draft)).toEqual([]);
+  });
+});
+
+// Task 1's review M1 (P5-R5): an Apply of any Setup row writes the Tie back as it stands, so it never resets it to All.
+describe("the Tie is a Setup row of its own page (D10, P5 Task 9)", () => {
+  const TIE = { kind: "order" as const, machines: ["Ubuntu", "build-box"] };
+  const tied = (role: "desktop" | "remote" = "desktop") => view({ role, repos: [{ ...SITE, setup: { ...SITE.setup, machines: { value: TIE, source: { kind: "setHere" } } } }] });
+  const earlier = {
+    id: "1-repoSetup-tie",
+    kind: "repoSetup",
+    repo: REPO,
+    rows: { ...EMPTY_ROWS, filesToCopy: [".env.local"], machines: TIE, cleared: ["prTemplate"] },
+    at: "2026-11-18T09:00:00.000Z",
+    doneAt: "2026-11-18T09:00:01.000Z",
+    note: null,
+  } as Extract<InboxEntry, { kind: "repoSetup" }>;
+
+  test("the_setup_doc_writes_the_tie_back_on_the_desktop", () => {
+    const shown = tied();
+    expect(setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) })).rows.machines).toEqual(TIE);
+  });
+
+  test("the_setup_doc_writes_the_tie_back_from_a_remote_device, so the engine takes it", () => {
+    const shown = tied("remote");
+    const doc = setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) }));
+    expect(doc.rows.machines).toEqual(TIE);
+    expect(remoteSetupRefusal([earlier], doc)).toBeNull();
+  });
+
+  test("a remote tab may not change the Tie: it reads only, and a changed one is refused in the engine's words", () => {
+    const shown = tied("remote");
+    expect(settingOf(shown, "machines").offer?.values).toEqual([]);
+    const doc = { ...earlier, rows: { ...earlier.rows, machines: { kind: "all" as const } } };
+    expect(remoteSetupRefusal([earlier], doc)).toBe("changing the machines a repository runs on is done at the desktop");
+  });
+
+  test("a Tie at its default is not written: the doc leaves the row out", () => {
+    const shown = view();
+    expect(setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) })).rows.machines ?? null).toBeNull();
+  });
+
+  test("the Machines page is live and holds the Tie only", () => {
+    expect(REPO_PAGES.find((each) => each.page === "machines")).toEqual({ page: "machines", label: "Machines", later: false });
+    expect(SETUP_ROWS.filter((row) => pageOfSetupRow(row) === "machines")).toEqual(["machines"]);
+  });
+});

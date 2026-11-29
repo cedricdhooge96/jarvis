@@ -1,0 +1,9 @@
+{
+  "kind": "approval",
+  "question": "acme-demo-102-1",
+  "questionAskedAt": "2026-10-28T09:31:00Z",
+  "decision": "allow",
+  "at": "2026-10-28T09:35:00Z",
+  "doneAt": null,
+  "note": null
+}

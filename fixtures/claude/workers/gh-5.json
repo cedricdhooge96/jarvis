@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The new column cannot be added as the issue asks.\nBLOCKED: the migration conflicts with #4"
+    }
+  ]
+}

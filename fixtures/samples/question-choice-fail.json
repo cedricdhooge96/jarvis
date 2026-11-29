@@ -1,0 +1,14 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-15",
+  "question": "Checks failed: checks still fail: npm test",
+  "recommended": null,
+  "evidence": "Retry runs the step again, on the flow as it is now; Skip this step goes on to the next step; Leave it blocked counts it as ended.",
+  "options": [
+    "Retry",
+    "Skip this step",
+    "Leave it blocked"
+  ],
+  "draft": null,
+  "askedAt": "2026-11-01T12:00:00.000Z"
+}

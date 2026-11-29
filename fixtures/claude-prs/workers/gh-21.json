@@ -1,0 +1,28 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "Answered the review thread and committed.\nReply T1:\nHandled the empty list; a test covers it.\nFIXED: 5f06c59"
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "fix: PR #31",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Answered the review thread and committed.\nReply T1:\nHandled the empty list; a test covers it.\nFIXED: 5f06c59"
+        }
+      ]
+    },
+    {
+      "startsWith": "fix: PR #31 at 5f06c59ef44e conflicts",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Merged the default branch in and committed.\nFIXED: 5f06c59"
+        }
+      ]
+    }
+  ]
+}

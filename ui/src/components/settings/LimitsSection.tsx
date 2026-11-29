@@ -1,0 +1,263 @@
+import { RepoClones } from "../RepoClones";
+import { failedClonesOf } from "../../model/ties";
+import type { ShownSetting } from "../../model/settings/rows";
+import {
+  agentsKey,
+  DEFAULT_AGENTS,
+  holdRows,
+  MAX_AGENTS,
+  MIN_AGENTS,
+  RATE_ASK_KEY,
+  rateAskAboveOf,
+  ruleAtKey,
+  ruleOnKey,
+  USAGE_RULE_WORDS,
+  USAGE_RULES,
+  usageMeters,
+  usageRulesOf,
+  type UsageRule,
+} from "../../model/settings/limits";
+import { sectionLead } from "../../model/settings/sections";
+import type { SettingKey, SettingValue } from "../../model/settings/settings";
+import type { SettingsView } from "../../model/settings/view";
+import { READ_ONLY_REPO_NOTE } from "../../model/role";
+import { Dialog } from "../ui/Dialog";
+import { HexCell } from "../ui/HexCell";
+import { Label } from "../ui/Label";
+import { Meter } from "../ui/Meter";
+import { MonoChip } from "../ui/MonoChip";
+import { Pane } from "../ui/Pane";
+import { ReadOnlyValue } from "../ui/ReadOnlyValue";
+import { SettingRow } from "../ui/SettingRow";
+import { Cluster, Stack } from "../ui/Stack";
+import { Stepper } from "../ui/Stepper";
+import { Switch } from "../ui/Switch";
+import { TextField } from "../ui/TextField";
+import { ShownSettingRow } from "./ShownSettingRow";
+
+export type LimitsSectionProps = {
+  view: Pick<SettingsView, "hosts" | "usage" | "holds" | "items" | "batchNames" | "role" | "inbox" | "repos">;
+  /** The section's settings, as their rows show them (`limitsSettingsOf`, staged or as they hold). */
+  settings: readonly ShownSetting[];
+  onStage(key: SettingKey, value: SettingValue): void;
+  /** The clock the meters' reset times read. */
+  now: number;
+  /** Try again of a held Item's failed clone (`repo.clone`, P5-R39); none on a remote tab (the desktop's action). */
+  onCloneAgain?: ((repo: string, host: string) => void) | null;
+};
+
+/** "1 agent at once", "2 agents at once". */
+const agentsWords = (count: number) => `${count} ${count === 1 ? "agent" : "agents"} at once`;
+
+/**
+ * Settings' Limits and usage (board 5.16, user-flow P3 Task 17): agents at once on each machine (a stepper per machine
+ * on a desktop; a remote tab reads them, §10 rule 7), the two usage meters with their reset times ("unknown" while the
+ * usage cannot be read, and the rules hold nothing), the two usage rules (each its on switch, its threshold and its
+ * DEFAULT or SET HERE chip; a remote tab reads them, Ruling R30), the rate card's threshold in the same row shape ("Ask
+ * before rating more than [10] Items", spec §5.4; a remote tab reads it too), and "What holds work now", each held Item with its cell, title, batch and reason. Every change waits for Apply (spec S2).
+ */
+export function LimitsSection({ view, settings, onStage, now, onCloneAgain = null }: LimitsSectionProps) {
+  const shownOf = (key: SettingKey) => settings.find(({ setting }) => setting.key === key);
+  const holds = holdRows(view);
+  return (
+    <Dialog.Section look="page" title="Limits and usage" lead={sectionLead("limits")} data-part="limits">
+      <Stack gap="tight" data-part="agents-at-once">
+        <Label>Agents at once · per machine</Label>
+        {view.hosts.map((host) => {
+          const shown = shownOf(agentsKey(host.name));
+          const live = host.settings.agentsAtOnce ?? DEFAULT_AGENTS;
+          return (
+            <div key={host.name} data-machine={host.name}>
+              {shown === undefined ? (
+                <SettingRow label={host.name} mark={READ_ONLY_REPO_NOTE} tone="default">
+                  <ReadOnlyValue>{agentsWords(live)}</ReadOnlyValue>
+                </SettingRow>
+              ) : (
+                <ShownSettingRow shown={shown} label={host.name}>
+                  <Stepper
+                    value={typeof shown.value === "number" ? shown.value : live}
+                    min={MIN_AGENTS}
+                    max={MAX_AGENTS}
+                    label={`Agents at once on ${host.name}`}
+                    labelLook="hidden"
+                    tone={shown.tone === "staged" ? "staged" : "live"}
+                    onChange={(next) => onStage(shown.setting.key, next)}
+                  >
+                    <Stepper.Minus aria-label={`Fewer agents on ${host.name}`} data-action="step-machine-agents" data-step="-1" />
+                    <Stepper.Value name={`agentsAtOnce-${host.name}`} />
+                    <Stepper.Plus aria-label={`More agents on ${host.name}`} data-action="step-machine-agents" data-step="1" />
+                  </Stepper>
+                </ShownSettingRow>
+              )}
+            </div>
+          );
+        })}
+        <Pane.Note tone="muted">A batch has its own &quot;agents at once&quot; too: New batch, or the batch&apos;s menu.</Pane.Note>
+      </Stack>
+      <Stack gap="tight" data-part="usage">
+        <Label>Usage · of the agent tool&apos;s plan</Label>
+        <div className="grid grid-cols-2 gap-6 max-wide:grid-cols-1 max-wide:gap-3">
+          {usageMeters(view.usage, now).map((meter) => (
+            <Stack key={meter.label} gap="tight">
+              <Meter look="stacked" label={meter.label} percent={meter.percent} />
+              <Pane.Note tone="muted" data-part="resets">
+                {meter.resets}
+              </Pane.Note>
+            </Stack>
+          ))}
+        </div>
+      </Stack>
+      <Stack gap="tight" data-part="usage-rules">
+        <Label>Rules</Label>
+        {USAGE_RULES.map((rule) => {
+          const on = shownOf(ruleOnKey(rule));
+          const at = shownOf(ruleAtKey(rule));
+          if (on === undefined || at === undefined) {
+            // A remote tab reads the rules: they are limits, set at the desktop (§10 rule 7, Ruling R30).
+            const now = usageRulesOf(view.inbox)[rule];
+            return (
+              <div key={rule} data-rule={rule}>
+                <SettingRow label={USAGE_RULE_WORDS[rule].lead} mark={READ_ONLY_REPO_NOTE} tone="default">
+                  <ReadOnlyValue>{now === null ? "off" : `on · ${now} %`}</ReadOnlyValue>
+                </SettingRow>
+              </div>
+            );
+          }
+          return <RuleRow key={rule} rule={rule} on={on} at={at} onStage={onStage} />;
+        })}
+        <RateAskRow shown={shownOf(RATE_ASK_KEY)} live={rateAskAboveOf(view.inbox)} onStage={onStage} />
+      </Stack>
+      <Stack gap="tight" data-part="holds-now">
+        <Label>
+          What holds work now · <span data-part="holds-count">{`${holds.length} ${holds.length === 1 ? "Item" : "Items"}`}</span>
+        </Label>
+        {holds.length === 0 ? (
+          <Pane.Note tone="muted">Nothing holds work now.</Pane.Note>
+        ) : (
+          holds.map((hold) => (
+            <div key={hold.item} data-hold={hold.item} className="flex flex-wrap items-center gap-3 border-t border-edge py-1">
+              <HexCell state={{ word: "HELD", sub: null, badge: null }} size="peek">
+                <HexCell.Face aria-label={`HELD cell ${hold.n}`}>
+                  <HexCell.Word>HELD</HexCell.Word>
+                  <span>{hold.n}</span>
+                </HexCell.Face>
+              </HexCell>
+              <span data-part="hold-title" className="min-w-0 grow text-sm">
+                {hold.title === "" ? hold.n : `${hold.n} ${hold.title}`}
+              </span>
+              {hold.batch === null ? null : <MonoChip.Tag data-part="hold-batch">{hold.batch}</MonoChip.Tag>}
+              {/* The board's word for the engine's reason (Task 17 M1, Ruling R43); its sentence rides as data. */}
+              <Label data-part="hold-reason" data-reason={hold.reason}>
+                {hold.word}
+              </Label>
+              {/* P5-R39: a failed clone's reason and Try again, as Settings › Repositories › Machines shows them. */}
+              {hold.word === "CLONE FAILED" && hold.repo !== null ? (
+                <RepoClones clones={failedClonesOf(view.repos, hold.repo)} onCloneAgain={onCloneAgain === null ? null : (host) => onCloneAgain(hold.repo!, host)} />
+              ) : null}
+            </div>
+          ))
+        )}
+      </Stack>
+    </Dialog.Section>
+  );
+}
+
+type RuleRowProps = {
+  rule: UsageRule;
+  on: ShownSetting;
+  at: ShownSetting;
+  onStage(key: SettingKey, value: SettingValue): void;
+};
+
+/** One usage rule (board 5.16): its on switch, its words, its threshold in percent, and its source chip at the line's end. */
+function RuleRow({ rule, on, at, onStage }: RuleRowProps) {
+  const { lead, name } = USAGE_RULE_WORDS[rule];
+  const isOn = on.value === true;
+  // The row is the threshold's; the switch's leads while it alone is staged, or while it alone is set here (a rule off).
+  const shown = at.tone === "staged" ? at : on.tone === "staged" || on.setting.source === "set" ? on : at;
+  return (
+    <div data-rule={rule}>
+      <ShownSettingRow shown={shown} label={lead} sourceLook="chip">
+        <Cluster>
+          <Switch
+            checked={isOn}
+            tone={on.tone === "staged" ? "staged" : "live"}
+            width="fit"
+            label={isOn ? "On" : "Off"}
+            aria-label={name}
+            data-action="usage-rule-on"
+            onCheckedChange={(next) => {
+              onStage(on.setting.key, next);
+              // A rule turned off sends no threshold (`null`): a typed one would never hold, so it goes back.
+              if (!next) {
+                onStage(at.setting.key, at.setting.live);
+              }
+            }}
+          />
+          <TextField
+            look="number"
+            label={`${name} above, in percent`}
+            labelLook="hidden"
+            inputMode="numeric"
+            autoComplete="off"
+            value={at.value === null ? "" : String(at.value)}
+            // A rule that is off has no threshold: its field rests at the default until the rule is on again.
+            disabled={!isOn}
+            error={at.refusal}
+            data-part="usage-rule-at"
+            onChange={(event) => onStage(at.setting.key, event.currentTarget.value)}
+          />
+          <TextField.Unit>%</TextField.Unit>
+        </Cluster>
+      </ShownSettingRow>
+    </div>
+  );
+}
+
+/** The rate card's threshold's words (spec §5.4): "Ask before rating more than [10] Items". */
+const RATE_ASK_LEAD = "Ask before rating more than";
+
+type RateAskRowProps = {
+  /** The threshold's setting as its row shows it; none on a remote tab, which reads `live` (Ruling R30). */
+  shown: ShownSetting | undefined;
+  /** The threshold that holds now (`rateAskAboveOf`). */
+  live: number;
+  onStage(key: SettingKey, value: SettingValue): void;
+};
+
+/**
+ * The rate card's threshold (`settings.rateAskAbove`, spec §5.4: above it a source asks "Rate these N Items?" first), in
+ * the usage rules' row shape: its words, its number of Items and its DEFAULT or SET HERE chip; a remote tab reads it, as
+ * the usage rules (§10 rule 7, Ruling R30).
+ */
+function RateAskRow({ shown, live, onStage }: RateAskRowProps) {
+  if (shown === undefined) {
+    return (
+      <div data-part="rate-ask">
+        <SettingRow label={RATE_ASK_LEAD} mark={READ_ONLY_REPO_NOTE} tone="default">
+          <ReadOnlyValue>{`${live} Items`}</ReadOnlyValue>
+        </SettingRow>
+      </div>
+    );
+  }
+  return (
+    <div data-part="rate-ask">
+      <ShownSettingRow shown={shown} label={RATE_ASK_LEAD} sourceLook="chip">
+        <Cluster>
+          <TextField
+            look="number"
+            label={`${RATE_ASK_LEAD}, in Items`}
+            labelLook="hidden"
+            inputMode="numeric"
+            autoComplete="off"
+            value={shown.value === null ? "" : String(shown.value)}
+            error={shown.refusal}
+            data-part="rate-ask-at"
+            onChange={(event) => onStage(shown.setting.key, event.currentTarget.value)}
+          />
+          <TextField.Unit>Items</TextField.Unit>
+        </Cluster>
+      </ShownSettingRow>
+    </div>
+  );
+}

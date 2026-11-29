@@ -1,0 +1,438 @@
+{
+  "errors": [
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7",
+        "query": "iteration:@current assignee:@me"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7",
+        "view": 2
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7",
+        "view": 2,
+        "query": "label:bug"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme"
+      },
+      "errors": [
+        "project: owner/number"
+      ]
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/seven"
+      },
+      "errors": [
+        "project: owner/number"
+      ]
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7/2"
+      },
+      "errors": [
+        "project: owner/number"
+      ]
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acmé/7"
+      },
+      "errors": [
+        "project: owner/number"
+      ]
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/٧"
+      },
+      "errors": [
+        "project: owner/number"
+      ]
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7\n"
+      },
+      "errors": [
+        "project: owner/number"
+      ]
+    },
+    {
+      "scope": {
+        "type": "epic",
+        "ref": "acme/demo#100"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "epic",
+        "ref": "acme/demo"
+      },
+      "errors": [
+        "ref: owner/repo#n"
+      ]
+    },
+    {
+      "scope": {
+        "type": "epic",
+        "ref": "#100"
+      },
+      "errors": [
+        "ref: owner/repo#n"
+      ]
+    },
+    {
+      "scope": {
+        "type": "epic",
+        "ref": "acme/demo#"
+      },
+      "errors": [
+        "ref: owner/repo#n"
+      ]
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api",
+        "label": "bug"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api",
+        "milestone": "v2"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api",
+        "search": "is:issue sort:created-asc"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api",
+        "label": "bug",
+        "milestone": "v2",
+        "search": "x"
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api"
+      },
+      "errors": [
+        "a label, a milestone or a search"
+      ]
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api",
+        "label": ""
+      },
+      "errors": [
+        "a label, a milestone or a search"
+      ]
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme",
+        "label": "bug"
+      },
+      "errors": [
+        "repo: owner/repo"
+      ]
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme"
+      },
+      "errors": [
+        "repo: owner/repo",
+        "a label, a milestone or a search"
+      ]
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api/x",
+        "label": "bug"
+      },
+      "errors": [
+        "repo: owner/repo"
+      ]
+    },
+    {
+      "scope": {
+        "type": "list",
+        "refs": [
+          "acme/demo#1"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "list",
+        "refs": [
+          "acme/demo#1",
+          "acme/api#5",
+          "acme/demo#2"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "scope": {
+        "type": "list",
+        "refs": []
+      },
+      "errors": [
+        "refs: a list of owner/repo#n"
+      ]
+    },
+    {
+      "scope": {
+        "type": "list",
+        "refs": [
+          "acme/demo#1",
+          "acme/demo"
+        ]
+      },
+      "errors": [
+        "refs: a list of owner/repo#n"
+      ]
+    },
+    {
+      "scope": {
+        "type": "list",
+        "refs": [
+          "https://github.com/acme/demo/issues/1"
+        ]
+      },
+      "errors": [
+        "refs: a list of owner/repo#n"
+      ]
+    },
+    {
+      "scope": null,
+      "errors": [
+        "the scope is not an object"
+      ],
+      "refused": true
+    },
+    {
+      "scope": "acme/7",
+      "errors": [
+        "the scope is not an object"
+      ],
+      "refused": true
+    },
+    {
+      "scope": {
+        "type": "board",
+        "project": "acme/7"
+      },
+      "errors": [
+        "type: project, epic, repo or list, not \"board\""
+      ],
+      "refused": true
+    },
+    {
+      "scope": {},
+      "errors": [
+        "type: project, epic, repo or list, not undefined"
+      ],
+      "refused": true
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7",
+        "view": "2"
+      },
+      "errors": [
+        "view: a number"
+      ],
+      "refused": true
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7",
+        "view": 2.5
+      },
+      "errors": [
+        "view: a number"
+      ],
+      "refused": true
+    },
+    {
+      "scope": {
+        "type": "list",
+        "refs": "acme/demo#1"
+      },
+      "errors": [
+        "refs: a list of owner/repo#n"
+      ],
+      "refused": true
+    },
+    {
+      "scope": {
+        "type": "epic"
+      },
+      "errors": [
+        "ref: owner/repo#n"
+      ],
+      "refused": true
+    },
+    {
+      "scope": {
+        "type": "project"
+      },
+      "errors": [
+        "project: owner/number"
+      ],
+      "refused": true
+    }
+  ],
+  "targets": [
+    {
+      "scope": {
+        "type": "project",
+        "project": "acme/7"
+      },
+      "targets": [
+        "acme/*"
+      ]
+    },
+    {
+      "scope": {
+        "type": "project",
+        "project": "globex-labs/12",
+        "view": 3
+      },
+      "targets": [
+        "globex-labs/*"
+      ]
+    },
+    {
+      "scope": {
+        "type": "epic",
+        "ref": "acme/demo#100"
+      },
+      "targets": [
+        "acme/demo"
+      ]
+    },
+    {
+      "scope": {
+        "type": "repo",
+        "repo": "acme/api",
+        "label": "bug"
+      },
+      "targets": [
+        "acme/api"
+      ]
+    },
+    {
+      "scope": {
+        "type": "list",
+        "refs": [
+          "acme/demo#1",
+          "acme/api#5",
+          "acme/demo#2",
+          "globex-inc/portal#9"
+        ]
+      },
+      "targets": [
+        "acme/demo",
+        "acme/api",
+        "globex-inc/portal"
+      ]
+    }
+  ],
+  "viewQueries": [
+    {
+      "filter": null,
+      "query": null,
+      "joined": ""
+    },
+    {
+      "filter": "",
+      "query": "",
+      "joined": ""
+    },
+    {
+      "filter": "iteration:@current",
+      "query": null,
+      "joined": "iteration:@current"
+    },
+    {
+      "filter": null,
+      "query": "label:bug",
+      "joined": "label:bug"
+    },
+    {
+      "filter": "iteration:@current -status:Done",
+      "query": "assignee:@me",
+      "joined": "iteration:@current -status:Done assignee:@me"
+    },
+    {
+      "filter": "  status:Todo ",
+      "query": "  ",
+      "joined": "status:Todo"
+    },
+    {
+      "filter": "",
+      "query": " label:\"needs review\" ",
+      "joined": "label:\"needs review\""
+    },
+    {
+      "filter": "iteration:@current -status:Done label:\"needs review\",backend",
+      "query": "assignee:@me $HOME `x`",
+      "joined": "iteration:@current -status:Done label:\"needs review\",backend assignee:@me $HOME `x`"
+    }
+  ]
+}

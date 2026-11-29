@@ -1,0 +1,497 @@
+{
+  "me": "acme-demo",
+  "clones": [
+    "acme/demo",
+    "acme/api"
+  ],
+  "item": {
+    "repo": "acme/demo",
+    "title": "An issue",
+    "status": "Todo",
+    "priority": null,
+    "estimate": null
+  },
+  "issue": {
+    "state": "OPEN",
+    "title": "An issue",
+    "updatedAt": "2026-10-28T09:00:00Z",
+    "body": "",
+    "issueType": null,
+    "assignees": {
+      "nodes": [
+        {
+          "login": "acme-demo"
+        }
+      ]
+    },
+    "parent": null,
+    "blockedBy": {
+      "nodes": []
+    },
+    "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+    },
+    "subIssues": {
+      "nodes": []
+    },
+    "closedByPullRequestsReferences": {
+      "nodes": []
+    }
+  },
+  "cases": [
+    {
+      "name": "a project board: every class, the briefs and facts of the unrated, the run booting",
+      "entries": [
+        {
+          "item": {
+            "n": 10,
+            "status": "Done",
+            "title": "Set up the CI pipeline"
+          },
+          "issue": {
+            "state": "CLOSED",
+            "body": "Lint, test and build on every push."
+          }
+        },
+        {
+          "item": {
+            "n": 11,
+            "status": "In Progress",
+            "title": "Fix the login redirect",
+            "priority": "P1",
+            "estimate": 2
+          },
+          "issue": {
+            "closedByPullRequestsReferences": {
+              "nodes": [
+                {
+                  "url": "https://github.com/acme/demo/pull/38",
+                  "state": "OPEN",
+                  "isDraft": true,
+                  "headRefName": "acme-demo/38-work"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "n": 12,
+            "status": "On Hold",
+            "title": "Translate the settings page"
+          },
+          "issue": {
+            "body": "Translate into German.\n\nAnd French.",
+            "parent": {
+              "number": 18,
+              "url": "https://github.com/acme/demo/issues/18"
+            }
+          }
+        },
+        {
+          "item": {
+            "n": 13,
+            "status": "Todo",
+            "title": "Retry failed uploads"
+          },
+          "issue": {
+            "blockedBy": {
+              "nodes": [
+                {
+                  "number": 5,
+                  "state": "OPEN",
+                  "url": "https://github.com/acme/api/issues/5",
+                  "repository": {
+                    "nameWithOwner": "acme/api"
+                  },
+                  "assignees": {
+                    "nodes": [
+                      {
+                        "login": "reviewer-a"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "n": 15,
+            "title": "Add the audit log",
+            "priority": "P0"
+          },
+          "issue": {}
+        },
+        {
+          "item": {
+            "n": 18,
+            "title": "Audit trail"
+          },
+          "issue": {
+            "subIssuesSummary": {
+              "total": 1,
+              "completed": 0
+            },
+            "subIssues": {
+              "nodes": [
+                {
+                  "number": 12,
+                  "repository": {
+                    "nameWithOwner": "acme/demo"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "n": 21,
+            "status": "In Review",
+            "title": "Document the export API"
+          },
+          "issue": {
+            "closedByPullRequestsReferences": {
+              "nodes": [
+                {
+                  "url": "https://github.com/acme/demo/pull/39",
+                  "state": "OPEN",
+                  "isDraft": false,
+                  "headRefName": "acme-demo/39-work"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "repo": "acme/api",
+            "n": 5,
+            "title": "Rate-limit the public endpoint"
+          },
+          "issue": {
+            "assignees": {
+              "nodes": [
+                {
+                  "login": "reviewer-a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "item": {
+            "repo": null,
+            "n": null,
+            "title": "Sketch the onboarding flow!"
+          },
+          "issue": null
+        },
+        {
+          "item": {
+            "repo": null,
+            "n": 40,
+            "title": "Export the report as CSV"
+          },
+          "issue": null
+        },
+        {
+          "item": {
+            "n": 30,
+            "title": "Hidden issue"
+          },
+          "issue": null
+        }
+      ],
+      "repos": [
+        "acme/demo",
+        "acme/api"
+      ],
+      "iteration": "Iteration 4",
+      "now": 1793613600000,
+      "scope": {
+        "type": "project",
+        "project": "acme/7",
+        "query": "iteration:@current assignee:@me"
+      },
+      "toggles": {
+        "copilot": true
+      },
+      "state": {
+        "run": {
+          "state": "booting",
+          "iteration": "Iteration 4",
+          "lastWake": "2026-11-02T10:00:00.000Z",
+          "nextWake": "2026-11-02T10:30:00.000Z",
+          "scope": {
+            "type": "project",
+            "project": "acme/7",
+            "query": "iteration:@current assignee:@me"
+          },
+          "repos": [
+            "acme/api",
+            "acme/demo"
+          ],
+          "toggles": {
+            "copilot": true
+          }
+        },
+        "items": {
+          "acme-demo-21": {
+            "n": 21,
+            "repo": "acme/demo",
+            "title": "Document the export API",
+            "source": "board",
+            "class": "in-review",
+            "worker": null,
+            "pr": {
+              "number": 39,
+              "review": null,
+              "gates": [
+                null,
+                null,
+                null,
+                null
+              ]
+            }
+          },
+          "acme-demo-11": {
+            "n": 11,
+            "repo": "acme/demo",
+            "title": "Fix the login redirect",
+            "source": "board",
+            "class": "resume",
+            "worker": null,
+            "pr": {
+              "number": 38,
+              "review": null,
+              "gates": [
+                null,
+                null,
+                null,
+                null
+              ]
+            }
+          },
+          "acme-api-5": {
+            "n": 5,
+            "repo": "acme/api",
+            "title": "Rate-limit the public endpoint",
+            "source": "board",
+            "class": "todo",
+            "worker": null,
+            "pr": null
+          },
+          "acme-demo-15": {
+            "n": 15,
+            "repo": "acme/demo",
+            "title": "Add the audit log",
+            "source": "board",
+            "class": "todo",
+            "worker": null,
+            "pr": null
+          },
+          "draft-Sketch-the-onboardin": {
+            "n": "draft-Sketch-the-onboardin",
+            "repo": "-",
+            "title": "Sketch the onboarding flow!",
+            "source": "board",
+            "class": "blocked",
+            "worker": null,
+            "pr": null,
+            "next": "not an issue (a draft item or a pull request on the board)"
+          },
+          "acme-demo-10": {
+            "n": 10,
+            "repo": "acme/demo",
+            "title": "Set up the CI pipeline",
+            "source": "board",
+            "class": "done",
+            "worker": null,
+            "pr": null,
+            "tldr": "Lint, test and build on every push.",
+            "next": "assigned to acme-demo · updated 2026-10-28"
+          },
+          "acme-demo-12": {
+            "n": 12,
+            "repo": "acme/demo",
+            "title": "Translate the settings page",
+            "source": "board",
+            "class": "skipped",
+            "worker": null,
+            "pr": null,
+            "next": "On Hold on the board · assigned to acme-demo · updated 2026-10-28",
+            "tldr": "Translate into German. And French.",
+            "links": [
+              {
+                "label": "Parent #18",
+                "url": "https://github.com/acme/demo/issues/18"
+              }
+            ]
+          },
+          "acme-demo-13": {
+            "n": 13,
+            "repo": "acme/demo",
+            "title": "Retry failed uploads",
+            "source": "board",
+            "class": "blocked",
+            "worker": null,
+            "pr": null,
+            "next": "blocked by acme/api#5 (reviewer-a) · assigned to acme-demo · updated 2026-10-28",
+            "links": [
+              {
+                "label": "Blocked by #5",
+                "url": "https://github.com/acme/api/issues/5"
+              }
+            ]
+          },
+          "acme-demo-18": {
+            "n": 18,
+            "repo": "acme/demo",
+            "title": "Audit trail",
+            "source": "board",
+            "class": "umbrella",
+            "worker": null,
+            "pr": null,
+            "next": "0/1 children closed · assigned to acme-demo · updated 2026-10-28"
+          },
+          "acme-demo-30": {
+            "n": 30,
+            "repo": "acme/demo",
+            "title": "Hidden issue",
+            "source": "board",
+            "class": "blocked",
+            "worker": null,
+            "pr": null,
+            "next": "issue not readable with this token · unassigned"
+          },
+          "draft-Export-the-report-as": {
+            "n": "draft-Export-the-report-as",
+            "repo": "-",
+            "title": "Export the report as CSV",
+            "source": "board",
+            "class": "blocked",
+            "worker": null,
+            "pr": null,
+            "next": "not an issue (a draft item or a pull request on the board)"
+          }
+        },
+        "questions": {}
+      }
+    },
+    {
+      "name": "a list scope without an iteration or toggles",
+      "entries": [
+        {
+          "item": {
+            "repo": "acme/api",
+            "n": 5,
+            "title": "Rate-limit the public endpoint",
+            "status": null
+          },
+          "issue": {}
+        }
+      ],
+      "repos": [
+        "acme/api"
+      ],
+      "iteration": null,
+      "now": 1793613600123,
+      "scope": {
+        "type": "list",
+        "refs": [
+          "acme/api#5"
+        ]
+      },
+      "toggles": null,
+      "state": {
+        "run": {
+          "state": "booting",
+          "iteration": null,
+          "lastWake": "2026-11-02T10:00:00.123Z",
+          "nextWake": "2026-11-02T10:30:00.123Z",
+          "scope": {
+            "type": "list",
+            "refs": [
+              "acme/api#5"
+            ]
+          },
+          "repos": [
+            "acme/api"
+          ]
+        },
+        "items": {
+          "acme-api-5": {
+            "n": 5,
+            "repo": "acme/api",
+            "title": "Rate-limit the public endpoint",
+            "source": "board",
+            "class": "todo",
+            "worker": null,
+            "pr": null
+          }
+        },
+        "questions": {}
+      }
+    },
+    {
+      "name": "a row with no local clone waits for its clone (P5-R38)",
+      "rustOnly": true,
+      "entries": [
+        {
+          "item": {
+            "repo": "globex/tool",
+            "n": 3,
+            "title": "Package the CLI"
+          },
+          "issue": {}
+        }
+      ],
+      "repos": [
+        "globex/tool"
+      ],
+      "iteration": null,
+      "now": 1793613600000,
+      "scope": {
+        "type": "list",
+        "refs": [
+          "globex/tool#3"
+        ]
+      },
+      "toggles": null,
+      "state": {
+        "run": {
+          "state": "booting",
+          "iteration": null,
+          "lastWake": "2026-11-02T10:00:00.000Z",
+          "nextWake": "2026-11-02T10:30:00.000Z",
+          "scope": {
+            "type": "list",
+            "refs": [
+              "globex/tool#3"
+            ]
+          },
+          "repos": [
+            "globex/tool"
+          ]
+        },
+        "items": {
+          "globex-tool-3": {
+            "n": 3,
+            "repo": "globex/tool",
+            "title": "Package the CLI",
+            "source": "board",
+            "class": "todo",
+            "worker": null,
+            "pr": null,
+            "next": "waits for its clone"
+          }
+        },
+        "questions": {}
+      }
+    }
+  ]
+}

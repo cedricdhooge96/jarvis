@@ -1,0 +1,14 @@
+{
+  "model": "Opus 5.5",
+  "modelId": "claude-opus-5-5",
+  "effort": "high",
+  "fiveHour": {
+    "usedPercentage": 64,
+    "resetsAt": "2026-10-30T11:50:00.000Z"
+  },
+  "sevenDay": {
+    "usedPercentage": 38,
+    "resetsAt": "2026-11-04T07:36:00.000Z"
+  },
+  "at": "2026-10-30T09:58:00.000Z"
+}

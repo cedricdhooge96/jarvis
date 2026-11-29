@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "Question: Where does a request's time go?\nFindings:\n- Each request passes the logger once, after its handler.\nEvidence:\n- src/server.ts:12\nNext:\n- Log each request's path and time in one line\n- Add a test that reads the line\nREPORT: done"
+    }
+  ]
+}

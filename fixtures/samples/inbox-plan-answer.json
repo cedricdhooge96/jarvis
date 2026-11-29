@@ -1,0 +1,11 @@
+{
+  "kind": "planAnswer",
+  "question": "acme-demo-101-plan-1",
+  "questionAskedAt": "2026-10-28T09:32:00Z",
+  "verdict": "approve",
+  "text": null,
+  "picks": [0],
+  "at": "2026-10-28T09:36:00Z",
+  "doneAt": null,
+  "note": null
+}

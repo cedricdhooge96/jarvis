@@ -1,0 +1,25 @@
+import { defineConfig, devices } from "@playwright/test";
+
+/**
+ * The gateway e2e (Ruling RB-14, spec §6): a real `jarvis-engine` on the fakes, its gateway
+ * serving the production build of `ui/dist`, and Chromium as the remote client. No Vite: the
+ * global setup builds the UI. One engine per run, so the spec's cases are serial in one worker.
+ * Needs `cargo build -p jarvis-engine -p testkit --bins --locked` first (`docs/dev-env.md`).
+ */
+export default defineConfig({
+  testDir: "e2e-gateway",
+  globalSetup: "./e2e-gateway/global-setup.ts",
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: Boolean(process.env.CI),
+  retries: 0,
+  // The batch to gh-17's permission Question takes about 15 s on the fakes, the restart a few more.
+  timeout: 120_000,
+  reporter: process.env.CI ? [["list"], ["github"]] : "list",
+  outputDir: "../target/playwright-gateway",
+  use: {
+    timezoneId: "UTC",
+    trace: "retain-on-failure",
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
+});

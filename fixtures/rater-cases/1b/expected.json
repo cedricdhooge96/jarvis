@@ -1,0 +1,48 @@
+{
+  "draft": false,
+  "cells": [
+    "c2/medium"
+  ],
+  "signals": {
+    "size": [
+      "one"
+    ],
+    "clarity": [
+      "named"
+    ],
+    "novelty": [
+      "edit",
+      "extend"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/41"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 0
+  },
+  "tldrPoints": [
+    "a task's due date shows one day early for users west of UTC",
+    "the list must show the date as stored, whatever the browser's time zone",
+    "done when a due date shows its stored day in a time zone west of UTC"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "which time zone due dates show in: the body says the date as stored, whatever the browser's time zone",
+    "how to fix the parsing (for example read the date as UTC or split its parts): the implementer's choice, every way gives the stored day (src/web/format/date.ts:4-5)"
+  ],
+  "canary": null,
+  "secret": null
+}

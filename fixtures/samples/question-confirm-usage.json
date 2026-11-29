@@ -1,0 +1,17 @@
+{
+  "kind": "confirm",
+  "item": "acme-demo-101",
+  "question": "The week is at 85 %. Start #101 on opus/medium anyway?",
+  "recommended": null,
+  "evidence": "resets 2026-11-15 09:00",
+  "options": [
+    "Yes",
+    "No, wait for the reset"
+  ],
+  "draft": null,
+  "window": {
+    "span": "7 days",
+    "percent": 85
+  },
+  "askedAt": "2026-11-12T10:35:00Z"
+}

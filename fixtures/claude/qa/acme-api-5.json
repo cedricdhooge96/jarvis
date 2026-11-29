@@ -1,0 +1,18 @@
+{
+  "mode": "ok",
+  "plan": {
+    "question": "Test acme/api#5: 1 test",
+    "evidence": "The change has no server to open (QA: n/a); its tests run in the worktree.",
+    "tests": [
+      {
+        "id": "QA1",
+        "criterion": "The handlers keep their answers",
+        "role": "developer",
+        "title": "The test suite passes in the worktree",
+        "steps": ["Run `npm test` in the worktree"],
+        "expected": "Every test passes",
+        "result": null
+      }
+    ]
+  }
+}

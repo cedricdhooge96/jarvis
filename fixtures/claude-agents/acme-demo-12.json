@@ -1,0 +1,9 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "few", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "one checkout step on the new payments SDK",
+    "tldr": "Show the saved wallet first on the checkout page. Done when a returning buyer sees the wallet on top with tests.",
+    "questions": []
+  }
+}

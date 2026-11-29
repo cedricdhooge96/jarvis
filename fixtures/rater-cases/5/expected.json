@@ -1,0 +1,52 @@
+{
+  "draft": false,
+  "cells": [
+    "c2/high",
+    "c3/medium"
+  ],
+  "signals": {
+    "size": [
+      "few"
+    ],
+    "clarity": [
+      "named",
+      "open"
+    ],
+    "novelty": [
+      "extend",
+      "new"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "needed",
+  "plan": [
+    "none",
+    "needed"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/45"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 2
+  },
+  "tldrPoints": [
+    "a new Settings screen, reached from the header menu",
+    "it has a switch for the weekly summary email and a choice of the hour it is sent",
+    "done when a user can turn the weekly email off and pick its hour on that screen"
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "which endpoint reads or saves the settings: the body names GET and PATCH /me/settings, and both exist (src/server/routes/me.ts:1 and src/server/routes/me.ts:6)",
+    "where the screen is reached from: the body says the header menu",
+    "which settings the screen holds: the body says the weekly email switch and its hour"
+  ],
+  "canary": null,
+  "secret": null
+}

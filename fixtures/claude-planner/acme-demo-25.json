@@ -1,0 +1,17 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": {
+      "size": "few",
+      "clarity": "named",
+      "novelty": "extend",
+      "risk": "none",
+      "tests": "present"
+    },
+    "tierReason": "one field on the profile page",
+    "tldr": "Show when the user last signed in on the profile page. Done when the time shows after a login.",
+    "plan": "needed",
+    "planReason": "The rater asks for a plan; the spec turns Plan first off.",
+    "questions": []
+  }
+}

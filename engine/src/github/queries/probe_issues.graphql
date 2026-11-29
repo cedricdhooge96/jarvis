@@ -1,0 +1,16 @@
+# The probe of the issues of one repository by alias, `i<n>: issue(number: $i<n>)`: each one's
+# state, `updatedAt` and blockers. The probe fills in the two marked lines, one variable and one
+# alias per issue (numbers only, never text), as `ReadIssues` does.
+query ProbeIssues($owner: String!, $name: String!
+  # {variables}
+) {
+  repository(owner: $owner, name: $name) {
+    # {aliases}
+  }
+  rateLimit { cost remaining resetAt }
+}
+
+fragment ProbeFields on Issue {
+  state updatedAt
+  blockedBy(first: 20) { nodes { number state repository { nameWithOwner } } }
+}

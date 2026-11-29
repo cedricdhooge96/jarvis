@@ -1,0 +1,11 @@
+{
+  "tool": "claude",
+  "kind": "signIn",
+  "state": {
+    "kind": "waitsForCode"
+  },
+  "tail": [],
+  "code": null,
+  "url": "https://claude.ai/oauth/authorize?code=true&state=sample",
+  "startedAt": "2026-11-28T09:00:00.000Z"
+}

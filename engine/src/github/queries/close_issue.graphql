@@ -1,0 +1,6 @@
+# Closes an issue (claim E: `stateReason: COMPLETED`). A mutation has no `rateLimit`.
+mutation CloseIssue($issueId: ID!, $stateReason: IssueClosedStateReason) {
+  closeIssue(input: { issueId: $issueId, stateReason: $stateReason }) {
+    issue { id state }
+  }
+}

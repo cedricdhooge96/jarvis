@@ -1,0 +1,5 @@
+# Every text file is LF in the working tree on every OS: the prompts, fixtures and bindings are
+# read and compared byte for byte, and a Windows checkout (core.autocrlf) would turn them CRLF.
+* text=auto eol=lf
+# wsl.exe's own output, CRLF as it prints it: a test reads these bytes.
+engine/tests/fixtures/wsl-l-q.txt -text

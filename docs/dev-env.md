@@ -1,0 +1,492 @@
+# Development environment: the commands that work
+
+The facts an implementer would otherwise rediscover each session. Keep this file true; a step that
+changes here changes in the same commit.
+
+## Build and run from source
+
+What you need: Rust (`rust-toolchain.toml` sets the version) and `cargo install tauri-cli`; Node 24
+(`.nvmrc`); on Linux, the WebKitGTK packages that Tauri v2 needs; for a Run, `claude`, `gh` and
+`git` on the machine that holds your clones, signed in.
+
+```bash
+npm --prefix ui ci
+node shell/scripts/stage-engine.mjs
+(cd shell && cargo tauri build --debug --no-bundle)
+target/debug/jarvis-shell
+```
+
+The gates are in "Gates" below. `npm test` at the root runs the repository's own tests: the
+fixtures, the e2e helpers, the scripts and the check that no file names a deleted path.
+
+## Build order
+
+1. `node shell/scripts/stage-engine.mjs` before any `cargo` gate (tauri-build needs
+   `shell/binaries/jarvis-engine-<triple>`). It also stages the helper builds into
+   `shell/resources/helpers/<target>/jarvis-engine`, with no network: what `JARVIS_HELPERS_DIR`
+   holds in that same `<target>/jarvis-engine` shape, a placeholder and one warning for the rest.
+   A dev run needs none of them: a host whose helper is not this build stays out of date.
+   `JARVIS_HELPERS_FROM_RELEASE=1` (not with `JARVIS_HELPERS_DIR`) downloads instead the four builds
+   CI uploaded for this engine version, the draft prerelease `helpers-v<version>`, with an
+   authenticated `gh`, into `target/helpers-release`; `JARVIS_HELPERS_FROM_RELEASE=v<x.y.z>`
+   downloads from that release instead (`release.yml` builds its own helpers into its draft
+   `v<app version>`), and any value but unset, empty, `0`, `1` or `v<x.y.z>` is refused. The bundle
+   jobs (`bundle-macos`, `bundle-windows`, `release.yml`'s three) and the controller set it, never a
+   gate. An asset whose header names another
+   CPU than its target (ELF `e_machine`, Mach-O `cputype`) is left out with a warning, and from the
+   release a target with no build fails the stage (a release ships no placeholder); stage a
+   partial set through `JARVIS_HELPERS_DIR`. With no `ui/dist` it makes that folder empty: the
+   bundle's `web` resource is `ui/dist` (the HUD the gateway serves), tauri-build fails on a
+   resource path that does not exist and skips an empty folder. With `--release` it refuses a
+   missing `ui/dist/index.html` instead (a release ships no empty web root). It also removes from
+   `<target dir>/<profile>/web`, tauri-build's copy, what `ui/dist` no longer holds (tauri-build
+   deletes nothing there), so run `npm --prefix ui run build` before the stage when the UI changed.
+2. `cargo build -p testkit --bins` builds `target/debug/fake-github`, `target/debug/fake-claude`,
+   `target/debug/fake-reviewer` (a command reviewer's stub, `codex` or `gemini` by the name it is
+   linked as), `target/debug/fake-installer` and `target/debug/stub-ssh`.
+3. The debug shell for `e2e-app`: `cargo tauri build --debug --no-bundle` in `shell/` (`npx tauri`
+   is not on this PC). Its beforeBuildCommand runs `stage-engine.mjs --release`, but the Tauri CLI
+   sets `TAURI_ENV_DEBUG=true` for a `--debug` build, and the stage then builds the debug engine
+   (`releaseStage`, user-flow P5 Task 17): the debug shell carries the debug engine, whose local
+   helper takes the fakes' `--install-base` (a release helper refuses it). Before, every e2e run's
+   debug shell carried a release engine. The on-demand acceptance bundle (`app.yml`, `tauri build
+   --debug` when `inputs.debug`) carries the debug engine too: about 383 MB, its `debug_assert`s on;
+   its remote helpers still come from the release and refuse any base. Any `cargo test --workspace` or `cargo nextest run
+   --workspace` overwrites `target/debug/jarvis-shell`, so rebuild the shell after it and before an
+   e2e run.
+
+## Gates
+
+The whole set; a change runs only what it touches (CLAUDE.md, Scoped retesting).
+
+- `cargo fmt --check`
+- `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
+- `cargo nextest run --workspace --all-features` (about 35 s; `cargo test` takes about 85 s). The
+  repository has no doctests, so nextest misses nothing; CI still runs `cargo test`.
+- The `aarch64-apple-darwin` clippy does not build on this PC (the C build scripts of `ring` and
+  `objc2`). It runs on the dispatch-only `macos` CI job.
+- `npm test` at the root; `npm --prefix ui run check` for `ui/`.
+- A change to a UI–engine frame: `cargo nextest run -p jarvis-engine --lib export_bindings`
+  rewrites `ui/src/protocol/generated/`; then bump `PROTOCOL_VERSION` in
+  `engine/src/protocol/mod.rs` and `ui/src/protocol/version.ts` together, add the row
+  `(<new number>, "<hash>")` that `--lib protocol`'s
+  `the_bindings_change_only_with_a_new_protocol_version` prints to the test's
+  `BINDINGS_BY_PROTOCOL`, its one pin. A new hash under the same number fails that test (Ruling
+  RB-8); the rows count up to `PROTOCOL_VERSION`, and an existing row is never edited (a test
+  cannot see that edit: a reviewer must).
+- `e2e-app`: run only the spec you changed,
+  `xvfb-run --auto-servernum npm --prefix e2e-app test -- --spec specs/<name>.e2e.mjs`, and read its `Spec Files:` line.
+  CI runs all of them on each push.
+- An e2e app never opens a window on the user's screen: WSLg sets `WAYLAND_DISPLAY`, and GTK would draw there,
+  whatever xvfb's `DISPLAY`; so `appEnv` drops `WAYLAND_DISPLAY` and sets `GDK_BACKEND=x11`, and `wdio.conf.mjs`
+  refuses to load with no `DISPLAY`. Playwright (`ui/e2e`) stays headless.
+  A run whose driver is missing fails with `Failed to create a session` and exit 1.
+- The fake `claude`'s fixtures per scenario (`claudeFolder`, a `fixtures/claude-<name>/` folder read
+  whole): ratings `<owner>-<name>-<n>.json`, `workers/<name>.json` (a `starts: [..]` list plays one
+  entry per `--bg` start of that name: an escalation's second session), `plan-review/<owner>-<name>-<n>.json`
+  (the plan reviewer's k-th call answers `answers[k]`) and `probe.json` (the usage probe). A
+  fixture's `windows` replaces the default reading (42 % of the five hours, 17 % of the week: no
+  window card); `resetsAt` is epoch seconds and fixed, so a fixture that should hold the window
+  uses a far one (`fixtures/claude-routing/` uses 2100-01-01). A start with no fresh reading runs one
+  probe `-p` first; a spec that counts `-p` calls allows for it. Every `--bg` start is logged with
+  its parsed `--settings`, every `-p` call with `env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL` and
+  `env.effortLevelSet` (`specs/routing.e2e.mjs` asserts both).
+- Motion on a debug build: the tray's "Play a sequence" plays `fixtures/sequences/motion.json`
+  (nine steps, about 22 s of `dev.apply`); a spec plays it through the debug-only command
+  `dev_play_sequence` (`playSequence` in `e2e-app/support.mjs`), each step
+  `JARVIS_SEQUENCE_STEP_MS` long when set (the command reads it, the tray never). `dev.apply`
+  commits to the real `store.json`, and the debug and release builds share one data folder
+  (`dev.jarvis.hud`), so it plays only on an empty or seeded data folder, never on one that held a
+  real Run (a Run with an id, stopped too: "this data folder holds a real Run", Ruling I-14). To
+  watch it on a used machine, start the debug build on a data folder of its own: on Linux
+  `XDG_DATA_HOME=$(mktemp -d) target/debug/jarvis-shell`; on macOS, which reads no
+  `XDG_DATA_HOME` (the folder is `~/Library/Application Support/dev.jarvis.hud`),
+  `HOME=$(mktemp -d) target/debug/jarvis-shell`.
+
+## The gateway e2e
+
+`ui/e2e-gateway/` (Ruling RB-14): a bare `target/debug/jarvis-engine` on the fakes, its gateway
+serving the production `ui/dist`, Chromium as the paired browsers; no Tauri, no Vite. `engine.ts`
+drives the engine on stdin as the shell does (`hello`, `gateway.set`, `gateway.pair`, the Run's
+docs) and builds the machine with `e2e-app/support.mjs`: the fake GitHub on the acme board, a stub
+`gh`, temp clones, the fake `claude` with a `CLAUDE_CONFIG_DIR` of its own, a temp `HOME`.
+
+```bash
+node shell/scripts/stage-engine.mjs && cargo build -p jarvis-engine -p testkit --bins --locked
+npm --prefix ui run e2e:gateway   # its global setup runs `npm run build` first; about 30 s
+```
+
+One engine and one Run for the whole file, so the cases run in order. `JARVIS_E2E_KEEP=1` keeps
+the temp folder (the engine's stderr is its `engine.log`). CI runs it in the `ubuntu` job.
+
+## The desktop at home
+
+The remote HUD's home end (spec §5.6): the Linux app's release build in WSL under WSLg, which the
+Windows side starts at sign-in, and `tailscale serve` on Windows in front of the gateway.
+
+1. Build: `(cd shell && ../ui/node_modules/.bin/tauri build --no-bundle)` (or `cargo tauri build
+   --no-bundle`). It builds the UI and a release engine, and leaves `target/release/jarvis-shell`
+   with `jarvis-engine`, `helpers/` and `web/` (the built HUD) beside it. Tauri finds those
+   resources beside the binary only inside cargo's output folder (`tauri-utils`' `resource_dir`
+   looks for `.cargo-lock` there), so run the app where cargo built it, never a copy. A debug build
+   passes `--dev` to the engine: not for the desktop. The helper builds are placeholders unless
+   staged (see Build order): the desktop's own host needs none; an `ssh` or `wsl` host does.
+   The desktop needs GStreamer's libav plugin (`gstreamer1.0-libav` on Debian and Ubuntu): without
+   it WebKitGTK cannot decode the recorded voice clips (MP4 with AAC), so the app plays its chime
+   and says no line.
+2. Autostart: a shortcut in the Windows Startup folder (`shell:startup`) whose target is
+   `wsl.exe -d <distro> --exec bash -lc <repo>/target/release/jarvis-shell`. The login shell
+   (`-l`) matters: it reads the profile that puts `~/.local/bin` on `PATH`; without it the local
+   helper finds no `claude` and the desktop's own host rates `no claude`. Autostart runs at
+   sign-in: after an unattended reboot remote stays dark until the user signs in (spec §8).
+3. In the app: Settings, Remote HUD: turn it on and press Apply (port `18765` unless changed; a
+   port below 1024 is refused); Pair a device, type its name and press Pair: a code of 8 letters,
+   good for 5 minutes, single use. Open the gateway's address on the device and type the code
+   there. Revoke is in the same section and acts at once; off, applied, closes every socket and
+   keeps the devices.
+4. Windows: WSL with mirrored networking (`%UserProfile%\.wslconfig`, `[wsl2]`
+   `networkingMode=mirrored`), so `127.0.0.1:<port>` on Windows is the WSL listener; then
+   `tailscale serve --bg <port>`, which serves it at the machine's tailnet HTTPS name.
+5. The PC must not sleep (Windows power settings, the user's): a sleeping desktop is unreachable,
+   and WSL must stay running.
+6. Going back to an older app: it refuses a newer store (see The store's schema).
+
+To be confirmed by the user's test (Task 1 and Task 10, Ruling RB-12), not verified here:
+
+- what `tailscale serve` sends as `Host` and `X-Forwarded-Host`; the gateway's Origin rule
+  (Ruling RB-10) refuses every remote upgrade if it sends its own name as `Host` with no
+  `X-Forwarded-Host`; a refused upgrade is logged (WARN) on the engine's stderr as "an upgrade is
+  refused" with its reason and the `Origin`, `Host` and `X-Forwarded-Host` it saw; the release app
+  writes that stderr to `logs/Jarvis.log` in its data folder (`~/.local/share/dev.jarvis.hud/`);
+- whether WSLg shows a tray: Close minimises under WSL either way (Ruling RB-9);
+- that the Startup shortcut's `wsl.exe --exec` session has WSLg's display (`DISPLAY=:0`,
+  `WAYLAND_DISPLAY=wayland-0`) and the window shows;
+- the whole chain from a phone and a laptop on the tailnet.
+
+## The helper targets
+
+`rust-toolchain.toml` names four: `x86_64-` and `aarch64-unknown-linux-musl`, `x86_64-` and
+`aarch64-apple-darwin` (rustup installs each one's standard library on every machine).
+
+- `x86_64-unknown-linux-musl` builds here: `cargo build -p jarvis-engine --release --target
+  x86_64-unknown-linux-musl` (`musl-tools`), enough for dev and a `wsl` host.
+- `aarch64-unknown-linux-musl` needs zig and `cargo-zigbuild` (`ring` and `cc` need a C cross
+  compiler). Neither is on this PC, and their download was refused here: it builds in CI only
+  (`helpers-linux`, on the runner image's pinned pair).
+- Neither darwin target builds here; `helpers-mac` builds both on the Mac.
+- The `helpers-*` jobs (`.github/workflows/helpers.yml`) run on a push to `main` and upload to
+  `helpers-v<version>`; a release (`release.yml`) runs them too, into its
+  own draft `v<app version>`, from the tag's commit. The version is the key, not the commit: one `helpers-v<version>` may
+  hold builds of several commits, since each push at that version replaces its assets, and
+  `version_matches` reads a helper of an earlier commit as this build. What catches a protocol
+  change between them is `hello`'s `HELPER_PROTOCOL` check, so a protocol change bumps it (and
+  the engine's version with it).
+- **The version is the helper's whole identity.** Any change under `engine/src/helper/`, to
+  `engine/src/host/protocol.rs`, or to what the helper does bumps the engine's version
+  (`engine/Cargo.toml`), and `HELPER_PROTOCOL` too when a frame changes: a host whose helper
+  answers the same version is never sent the new build. A real build id is its own issue.
+- **A repository command's `PATH` (helper 5, F10).** The helper's `command` frame (a check, an
+  install) and its `serve` frame (a dev server) look their program up on, and run it with, the
+  user's interactive `PATH`: at `hello`
+  the helper runs `$SHELL -ilc` (else `/bin/sh`) once, in a session of its own with stdin
+  closed and a 10 s limit, and takes the text between `__JARVIS_PATH__` and `__JARVIS_END__`
+  (a `.bashrc` prints first). A bare `PATH`, and a login shell's (`-l`), lack nvm's `node` and
+  `npm`; only the interactive shell's `.bashrc` adds them. A shell that fails, hangs or prints
+  nothing between the markers leaves the helper's own `PATH`, and so does Windows, where a
+  bare name is tried with each `PATHEXT` extension (F7: `CreateProcess` runs `x.cmd`, not
+  `x`). In WSL the lookup skips the `/mnt/` folders, as the probe does, and the program runs
+  on the same folders it was looked up in (no empty entry, no `/mnt/`). Without its own
+  session an interactive `bash` started from a terminal stops itself (SIGTTIN) until the 10 s
+  run out.
+
+## The stub `ssh`
+
+`target/debug/stub-ssh` (`testkit/src/bin/stub-ssh.rs`) is the `ssh` of the engine's tests and
+`e2e-app`: no daemon, no network. The engine's tests hand it over as `HostsOptions.ssh_program`,
+through a wrapper script that sets its variables (`engine/tests/host.rs`, `stub_ssh`). `e2e-app` needs
+no engine seam: the engine runs the `ssh` on its `PATH`, as a release app does, and the `ssh-host`
+scenario puts such a wrapper first there, which pins the host's `PATH` and its `$SHELL` (a login
+shell that reads no profile: a real `/etc/profile` resets a pinned `PATH`); its
+`JARVIS_ENGINE_ARGS` add a later `--helpers-dir`, the one the engine takes, whose build for this
+machine is the app's own engine, so the app installs the helper itself. It drops the
+options up to `--` and takes the next argument as the alias; the alias `down` prints
+`ssh: connect to host down port 22: Connection refused` and exits 255.
+
+- `STUB_SSH_HOME`: required for a helper's link; the command runs under `sh -c` with `HOME` set to
+  `$STUB_SSH_HOME/<alias>`, so `"$HOME"` in it names that folder. The working directory stays the
+  caller's (a real `ssh` starts in the remote home): only what the command says through `$HOME`
+  reaches the alias's home.
+- `STUB_SSH_BANNER`: printed first when set, as a shell startup file that prints would.
+- `STUB_SSH_LOG`: with `-L` (a QA tunnel) the stub appends its whole argv here as one line, binds
+  the local port on `127.0.0.1`, and ends as its remote command (`cat`) ends.
+
+No test runs a real `sshd`; spec §4.1 lists what was checked against one.
+
+## The first launch's fakes (user-flow P5)
+
+- **The fake installer** (`testkit::installer`, `target/debug/fake-installer --root <dir> --claude
+  <program> --gh <file> [--fault <word>]`): the official installers' downloads on `127.0.0.1`. The
+  `install` frame's `base` takes the place of each official address's scheme and host, and the path
+  stays: `<base>/install.sh`, `<base>/repos/cli/cli/releases/latest`,
+  `<base>/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_<amd64|arm64>.tar.gz` and
+  `…/gh_2.106.0_checksums.txt`. The script acts as C4 found the real one: run from a file with stdin
+  `/dev/null`, it writes `~/.local/bin/claude` and appends `claude` to `~/.jarvis-fake-installer.log`
+  (the machine's own record). The faults are `bad-sum`, `no-sums`, `no-line`, `lookalike-line` and
+  `reads-stdin`. Each request is a line of `<dir>/requests.log`. The fake has no macOS archive yet.
+  The engine takes the base as `serve --dev --install-base <url>` (refused without `--dev`, and a
+  release helper refuses any base); `engine/tests/install.rs` runs the recipes against it.
+- **The stub `gh`** (`e2e-app/support.mjs`, `ghStub`): signed in or out as a login per scenario. It
+  answers `auth status`, `auth token`, `auth login` (it prints the one-time code and
+  `https://github.com/login/device`, then waits for `approveSignIn(state)`), `auth git-credential`,
+  and `auth setup-git`, which always fails and is logged (P5-R12). Its sign-in lines are the real
+  `gh`'s, as check C2 found them (2026-11-28).
+- **The `first-launch` scenario** has no store and a temp `HOME`. It has no `claude` on `PATH`: each
+  `PATH` folder that holds a real `claude` or `gh` becomes a folder of links without them, `/mnt/…`
+  is left out, and the login shell reads no profile. If a real tool still resolves, the scenario
+  refuses to start. Every `https://github.com/` address goes to a bare origin through `GIT_CONFIG_*`
+  in the environment (no `.gitconfig`), and `GIT_ALLOW_PROTOCOL=file` makes a missing rewrite fail
+  closed. `--wsl-program` names no program, so this WSL2 PC's distros are never listed. The ssh
+  config lists `acme-box` (the stub ssh, the machine left unticked). The engine takes the fake
+  installer's base as `--install-base` (`engineArgs`), and the scenario refuses to start without it.
+- **Every fake session** (all but a run on the real `claude` and GitHub, whose scenario says
+  `realTools: true` and whose log says so; `sessionEnv` in `scenarios.mjs`; `acceptance-ssh` on the
+  fakes is fenced) has
+  each proxy variable set to `http://127.0.0.1:9` and `NO_PROXY=127.0.0.1,localhost`, so a call that
+  misses its fake fails and never reaches the real service. `BROWSER` and every browser opener name
+  (`xdg-open`, `gio`, `wslview`, `powershell.exe`, …) are a stub that logs what it was asked to open
+  (`openedUrls`): its argv, and the `OPEN_RS_TARGET` in which the shell's opener (the `open` crate)
+  hands `powershell.exe` the address on WSL. Its `PATH` is the scenario's, else the session's stub `gh` and fake `claude` before
+  a tool-free `PATH`. The session refuses to start when a real `claude`, `gh` or opener still
+  resolves. Its `SHELL` (the plain shell) and `HOME` (a temp folder) are the scenario's, else the
+  harness's own, so no profile, `.bashrc`, `~/.local/bin` or `~/.gitconfig` of the user's is read; git
+  takes only local files (`GIT_ALLOW_PROTOCOL=file`, `GIT_SSH_COMMAND=false`); and the harness's
+  `GH_TOKEN`, `GITHUB_TOKEN`, Anthropic tokens and `SSH_AUTH_SOCK` do not reach the app. The seeded scenarios also take `--github-url` (a seed's local host has no tool paths).
+  The `acme-box` ssh machine gets none of this machine's config folders, and `GH_STUB_LOGIN` gives
+  every machine's stub `gh` the same login.
+- **Setup passed:** every other scenario's store or seed has `workspace.setupPassed`, so only
+  `first-launch` meets the setup screens. The `--seed` scenarios seed `fixtures/working.json` as it is,
+  which has it (a seed takes no migration; `scenarios.test.mjs` guards the field). A schema 3 store keeps a `workspace` it holds.
+
+## Tools on this PC
+
+- `WebKitWebDriver` is in `~/.local/bin` (unpacked from Debian's `webkitgtk-webdriver` 2.52.6, the
+  installed WebKit's version). `JARVIS_NATIVE_DRIVER` is needed only for another driver.
+- `cargo-nextest` 0.9.150 is in `~/.cargo/bin` (`.config/nextest.toml` requires at least that version: 0.9.125 to 0.9.149 have GHSA-vc25-qg58-w57c).
+- `tauri-driver` is in `~/.cargo/bin` (`e2e-app/wdio.conf.mjs` looks for it there).
+
+## Real services (the controller only)
+
+### GitHub calls from the dev loop
+
+The controller, every agent and the user's own Jarvis use one GitHub token: 5,000 REST calls and
+5,000 GraphQL points an hour, and secondary limits on bursts and on calls in parallel.
+
+- Watch a CI run with one `gh run watch <id> --interval 60`, never a loop of `gh run view`. Read
+  `gh run view <id> --log-failed` once per failed job.
+- One `gh` call at a time across agents; ask for many fields in one `--json` call.
+- Before a step with many calls, read `gh api rate_limit` (it costs nothing). Below 10 % of a
+  resource, wait for its reset.
+- Read GitHub's docs and code with context7 or `gh api`, never an anonymous fetch of github.com
+  (60 an hour per address).
+
+### The rater's test set (`JARVIS_ACCEPTANCE=rater`)
+
+Fifteen recorded issues (`fixtures/rater-cases/`), each rated by the shipped rater, checked by code
+and judged blind by a second model (`engine/tests/rater_cases/`). It makes paid `claude` calls: the
+controller's only, never CI's and never an implementer's. `#[ignore]` is no guard alone (CI runs
+an ignored test by name), so it also refuses to run without `JARVIS_ACCEPTANCE=rater`, and while
+any case is a draft.
+
+```bash
+# a smoke run (about $1)
+JARVIS_ACCEPTANCE=rater JARVIS_RATER_CASES=1a,3,7,8 \
+  cargo test -p jarvis-engine --test rater_cases -- --ignored --nocapture
+# the full set, three repeats
+JARVIS_ACCEPTANCE=rater JARVIS_RATER_REPEATS=3 \
+  cargo test -p jarvis-engine --test rater_cases -- --ignored --nocapture
+```
+
+Also read: `JARVIS_RATER_MODEL` and `JARVIS_RATER_EFFORT` (the call's model and effort; default the
+shipped `rater_call`'s). Each run writes
+`target/acceptance/rater/<stamp>/eval-<case>/shipped/run-<k>/` (`rating.json`,
+`grading.json`, `timing.json`: skill-creator's layout) and `summary.md`; the judge's verdicts are
+cached in `target/acceptance/rater/judge-cache/`. A case passes at two thirds of its runs. The
+recorded verdicts are in `docs/plans/2026-11-12-native-app-rater-planner-acceptance.md`.
+
+- Never a real `claude` or GitHub in an implementer's run. A real `claude` check runs on `haiku`
+  under the user's config with a backup of `~/.claude.json`, a scratch clone under `target/`, and
+  `claude stop`/`rm` by id plus `claude purge -y <path>` after.
+- A real `claude --bg` under another `XDG_DATA_HOME` (an e2e session's) starts the shared transient
+  daemon with that env, and its updater repoints `~/.local/bin/claude` into that folder. Set
+  `DISABLE_AUTOUPDATER=1` on any such run; `ln -sfn ~/.local/share/claude/versions/<v>
+  ~/.local/bin/claude` repairs it.
+- Pushes to GitHub fail now and then (SSH "Permission denied (publickey)" and HTTPS "Internal
+  Server Error" alike, while githubstatus shows nothing). Retry after a minute; change no key or
+  config.
+
+### The ssh try (`JARVIS_ACCEPTANCE=ssh`)
+
+One real Worker on a Docker container running sshd (`ci/ssh-host/`), its link cut and restored, to
+an open PR (design 2026-11-09 remote §6). It reuses the `workers` entry of
+`e2e-app/acceptance.local.json` (its refusal: `writable: true`, a `repo` scope, its `items`, the planted
+`expectedCommand`) and starts its `items` as a batch with one agent at once, whatever the entry says. The container gets the user's
+`claude` and `gh` logins (R21) by single-file bind mounts (the user's ruling): `up` binds
+`~/.claude/.credentials.json` read-write and `~/.config/gh/hosts.yml` read-only at the same places
+in `me`'s home, so a token refresh on either side lands in the one file and the volume holds no
+credential; `me` has the uid and gid of the user who runs `up`, so the 0600 files read. `up --copy`
+is the fallback where a bind cannot work: the hand steps then copy both files into the volume. The
+container, its volume and the key go at `down`, which the e2e run itself calls at its end
+(`wdio.conf.mjs`'s `onComplete`, and the launcher's exit after a SIGINT or SIGTERM; only a SIGKILL
+leaves it to a hand `down`). The container has a network of its own (`jarvis-ssh-net`). The app
+reaches it through a wrapper `ssh` that adds `-F target/ssh-host/ssh_config`, so `~/.ssh/config` and
+`~/.ssh/known_hosts` are never read or written.
+
+```bash
+node shell/scripts/stage-engine.mjs && cargo build -p testkit --bins --locked
+(cd shell && cargo tauri build --debug --no-bundle)
+node ci/ssh-host/run.mjs up [--copy] # image, key, network, volume, container on 127.0.0.1:<free port>
+                                     # do the hand steps it prints (`run.mjs steps` prints them again)
+DISABLE_AUTOUPDATER=1 JARVIS_ACCEPTANCE=ssh xvfb-run --auto-servernum npm --prefix e2e-app test -- --spec specs/acceptance-ssh.e2e.mjs
+node ci/ssh-host/run.mjs down        # the run did it already; idempotent, so safe after any outcome
+```
+
+- `up` seeds the container's `~/.claude.json` with `{"hasCompletedOnboarding":true}` alone. The hand
+  steps copy `~/.local/bin/claude` (the native build; the image holds Node 24 for the Workers' dev
+  servers and tests, pinned by SHA-256); under `--copy` they copy the two login files into the
+  volume, 0600 and owned by `me`, and under the binds they print that copy as the fallback; `steps`
+  says which way is in use, and the record says which was used. A rename over a single-file bind
+  fails (`Device or resource busy`, checked on stand-in files): if `claude` refreshes its token by
+  replacing the file, use `--copy`. Then they set git's identity and `gh auth setup-git`; check
+  `claude --version`, `gh auth status` and `node --version` over the link in a login shell, and one
+  `haiku` call; clone the test repository over https into `/home/me/Repositories/<name>`. A `gh`
+  login kept in a keyring has no token in `hosts.yml`: under `--copy` the steps pipe `gh auth token`
+  into the container's `gh auth login --with-token` instead.
+- The spec builds the helper it installs there itself, `cargo build -p jarvis-engine --release
+  --locked --target x86_64-unknown-linux-musl`, so cargo's freshness proves it holds this
+  checkout's code (an mtime does not: cargo leaves an up-to-date binary alone while stage-engine
+  relinks the debug engine), and refuses a build whose `--version` is not the app's engine's. It
+  refuses to start, too, until the container is up and holds `claude`, a `claude` login, the `gh`
+  login and the clone (looked for, never read).
+- The cut is `run.mjs cut` (`pkill -x sshd` in the container: every session ends, the Workers stay),
+  the restore `run.mjs restore`; the spec calls both itself, 60 s apart.
+- The spec closes the PR after it read it open (`--delete-branch`), and stops a live Worker, even
+  when it failed before it named its Item; the record, `target/acceptance/ssh.md`, says what the try
+  proved and what it did not.
+- `JARVIS_ACCEPTANCE=ssh-fake` runs the same spec on the stub `ssh` and the fakes (the relay set's
+  gh-17, a 10 s cut): no container, no login. It is the implementer's run of this spec.
+
+### The clean Linux machine (`ci/clean-linux/`, user-flow P5 Task 18 Step 4 (a))
+
+`install.sh` on a clean Ubuntu 24.04 user (no git, gh, claude or FUSE) against a local release of this
+branch: `run.mjs` builds the AppImage of HEAD in its own builder image (`ci/clean-linux/Builder.Dockerfile`:
+Ubuntu 24.04, release.yml's bundle command less the updater artifacts; cargo's target in the docker volume
+`jarvis-clean-linux-build`; about 25 minutes the first time), serves it with its `SHA256SUMS` from a
+container with no network, runs `curl -fsSL <base>/install.sh | sh` with `JARVIS_INSTALL_BASE` in a
+container that shares only that server's loopback, and prints each check PASS or FAIL with its
+evidence (also in `target/clean-linux/results.txt`). An AppImage built on this PC does not start on
+Ubuntu 24.04: it carries this PC's glibc 2.43 libraries.
+
+```bash
+node ci/clean-linux/run.mjs [--rebuild]   # builds its own two images (the builder, the clean machine)
+```
+
+### The P5 try (`JARVIS_ACCEPTANCE=p5`, user-flow P5 Task 18 Step 4 (b))
+
+The first launch on a throwaway machine with the real installers and sign-ins: the `p5` entry of
+`e2e-app/acceptance.local.json` names the test repository (`{"repo": "owner/name"}`). The app's
+`HOME`, `GH_CONFIG_DIR` and `CLAUDE_CONFIG_DIR` are a new folder `target/acceptance/p5/run-<time>/`;
+its `PATH` has no `claude` and no `gh`; the browser openers only log. The try prints, for the
+controller to relay to the user, `JARVIS-P5 GITHUB-SIGN-IN code=<code> url=<address>` and
+`JARVIS-P5 CLAUDE-SIGN-IN url=<address> code-file=<root>/claude-code.txt`; the controller writes the
+code that Claude's page shows as the first line of that file, and the try types it into the HUD.
+Each check is a `JARVIS-P5 RESULT` line and a row of `target/acceptance/p5.md`. The controller's run
+only, with the user at a browser; rebuild the debug shell first. Afterwards delete the run's folder.
+
+```bash
+DISABLE_AUTOUPDATER=1 JARVIS_ACCEPTANCE=p5 xvfb-run --auto-servernum npm --prefix e2e-app test -- --spec specs/acceptance-p5.e2e.mjs
+```
+
+## The store's schema
+
+`store.json` is at schema 10 (`SCHEMA` in `engine/src/store/mod.rs`). An engine reads schemas 1 to 10
+and writes 10 at its next commit. An older store opens with no skill override and no profile, and each
+repository is set up again (its Setup card). An older app refuses a newer store: exit 4 "unreadable"
+("schema 10, not 9"), and it leaves the file as it is. Going back to an older build means moving that
+`store.json` aside, not a downgrade. The e2e seeds (`e2e-app/scenarios.mjs`, `ui/e2e-gateway/engine.ts`)
+stay at schema 3 and migrate.
+
+Each older schema is one migration, as the `SCHEMA_*` docs in `store/mod.rs` say:
+
+- 10 (user-flow P5): each host's `agents`, the Setup's `machines` row (none: the Tie `All`) and
+  `workspace.setupPassed`. A schema 9 store with a batch, a connected repository or a second host
+  gets `setupPassed` at the migration's time (no first launch for an existing user).
+  `fixtures/stores/schema-9-p4.json` is a P4 build's store (two hosts, the open batch `run`).
+- 9 (P4, the layout before the first launch): the layout without those three.
+- 8 (P3): the Setup's step-shaped rows, the repository settings' eleven values, the bundled skills'
+  overrides (`skills`; P4 turned each into its step's full prompt) and the Track.
+- 7 (P2): the Run (`hud.run`), its caps and wakes, `start` docs and the `stop` command.
+- 6 (P1): `attach` Questions, doubt cards and the Setup's `copilot` row.
+- 5: the workflow profiles (`profiles`, and the Run's `workflows`, each repository to a Profile's name).
+- 4: the layout before the skills' overrides (no `skills`).
+- 3: the layout before the gateway (no `gateway`; Remote Part B).
+- 2: `chase` command docs, which the app no longer knows.
+- 1: phase 1a: no `hosts`.
+
+## The Windows CI job
+
+`windows` (in `app.yml`) runs on every push, after `ubuntu` and `e2e-app` and even when they
+fail (`!cancelled()`). It never runs beside them: the Windows runner and both Docker runners
+share one 12-CPU PC, and beside them the gateway tests miss their 5 s first frame. Alone it takes
+11-20 min, so a push's CI is ~42 min of wall time. Kept on every push (phase 4, Task 7, 2026-11-16).
+
+## The updater
+
+- **The repository it updates from** is `JARVIS_UPDATE_REPO`, which `shell/build.rs` takes from
+  the build's own `JARVIS_UPDATE_REPO` when it is set and not empty (D18: `release.yml` passes the
+  repository variable, so a private release can name the public repository), else from
+  `GITHUB_REPOSITORY` when CI builds, else from `git remote get-url origin` (a GitHub
+  `owner/name`); a set `JARVIS_UPDATE_REPO` that is not `owner/name` fails the build, and so does
+  no source at all. No committed file names it. A build in a checkout whose `origin` changed keeps the old slug until `build.rs`
+  reruns (a `cargo clean -p jarvis-shell`).
+- **The API** is `https://api.github.com`; a debug build reads `JARVIS_UPDATE_API` instead when it
+  is set (a test's server), a release build never (what it installs comes from GitHub only).
+- **The key.** The public key is `plugins.updater.pubkey` in `shell/tauri.conf.json`. The private
+  key and its password live only in the Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and in the user's password manager; never in the repo, a
+  scratchpad or a log. Losing it means no installed app accepts a new build: a new key, then one
+  manual reinstall on each machine. No two-key rotation is built. `bundle.createUpdaterArtifacts`
+  is not in `tauri.conf.json`: it makes a `tauri build` need the secret, so only `release.yml`
+  turns it on (`--config '{"bundle":{"createUpdaterArtifacts":true}}'`); `app.yml`'s on-demand
+  bundles and a local `tauri build` need no key.
+- **A release** is `release.yml`: push a tag `v<app version>`, or dispatch it (no inputs) after
+  `npm run version:bump <x.y.z>` is committed to main: the dispatch runs from main only, tags its
+  HEAD, and fails when the tag is on another commit. `prepare` (`scripts/version.mjs check`, the
+  tag, the draft; an earlier run's draft deleted and made again) → `helpers`
+  (`helpers.yml`, into the draft) → `bundle-linux` (the AppImage, its `.sig`, a `.deb`),
+  `bundle-macos` (`<product>_<version>_aarch64.app.tar.gz`, its `.sig`, a `.dmg`),
+  `bundle-windows` (the NSIS `-setup.exe`, its `.sig`) → `publish` (`latest.json` by
+  `ci/release/latest-json.mjs`: each platform's API asset URL and its `.sig`'s text; then the
+  draft published as a full release, so `/releases/latest` finds it). Every write to the release
+  runs `ci/release/draft-guard.mjs` first: the tag on the run's commit, the release a draft. Retry
+  with "re-run failed jobs"; after a fix commit, bump the version. The WSL desktop installs the
+  AppImage, the one Linux copy that updates itself.
+- **No token** (D18, P5-R7). The repository is public, so no read sends `Authorization` and the
+  shell keeps no token (About has no token field; the shell has no token commands). Builds before
+  P5 kept one in the OS store (service `jarvis`, user `update-token`) or in the `0600` file
+  `update-token` in the app data folder. A release build deletes both once, at its first start,
+  on a thread of its own (`shell/src/update/kept_token.rs`), and writes `.update-token-forgotten`
+  so it never asks the OS store again. A debug build deletes nothing: a developer's or an e2e run
+  must not delete the token the installed app still reads its releases with. `keyring` stays a
+  dependency for this delete only. A `404` on the release read is `unreachable` ("GitHub found no
+  release").
+- **Install** stops the engine and waits for its exit before the new build replaces the app, so
+  the new app's engine finds the data-folder lock free. On Linux only the AppImage installs itself;
+  another copy (a `cargo` build, a `.deb`) is told to update by hand.
+
+## The app e2e specs
+
+App e2e (`e2e-app/`, WebdriverIO and tauri-driver on WebKitGTK): one app per spec with its own data folder, scenario (`scenarios.mjs`: engine args and a starting `store.json`; a scenario function's `ctx` holds the session's `claudeConfig` folder, made before it runs, and the fake's `claudeLog`, so a scenario may seed the fake's state), fake GitHub, stub `gh` and temp clones, and its own `CLAUDE_CONFIG_DIR` whose `.claude.json` trusts every clone but the scenario's `untrusted`; a scenario's `workerFixtures` picks the fake Workers' set (`claude-slow`: the 20 s turns), and the session's end kills the fake Workers by the pids of the fake's `fake-pids` (the `XDG_DATA_HOME` marker kill is the backstop; under a real acceptance that sweep keeps every `claude`, an argv0 named `claude` or under a `claude/versions/` folder, and the shared daemon and its hosts, `sweepPlan`). `specs/motion.e2e.mjs` (scenario `motion`, no Run): plays the debug shell's sequence through `dev_play_sequence` (`playSequence`) and reads one cell's `data-word` (and `data-sub`) change in order (`recordCellLooks`), twice: `TODO`, `STARTING`, `WORKING/BUILDING`, `PR · CI`, `QA`, `PR · CI`, `MERGE?`, `MERGED`; while the cell says `MERGE?` its card's top border is the merge green and its head starts with `MERGE?`, and the `MERGED` cell carries `is-arriving` and loses it within 2 s. `specs/improvements.e2e.mjs` (scenario `improvements`, the seeded working state): by real pointer and key actions, sound `on` at launch and the audio context's resume, the Settings gear's tip on hover and on Tab (Escape hides it), a card's paperclip tip whole over the scrolled Questions, the bell's `prefs.json`, a picked image's viewer inside the add dialog (its Save writes the PNG into the session's download folder, the shell's download seam; Escape closes the viewer only), the QA card's grid measured on WebKitGTK, a MERGE? ask on #107 by `dev.apply` (`hive-states.png`, `merge-card.png`: the merge green, Merge and Wait), and both scroll areas at the window's edges with `dev.apply`'s extra Items; it saves screenshots under `JARVIS_E2E_SHOTS` (else `target/e2e-app/improvements/`; `shot` in `support.mjs`). `specs/planner.e2e.mjs` (the rater plan's Task 13 in user-flow P2's plan card flow, scenario `planner`: `fixtures/github-planner/`, `fixtures/claude-planner/` with `plan-review/`, the acme Setup; every rating `plan: needed`, each planner's plan in the plan-item skill's shape): the gate's `, plan: pending` and `gh-<n>-plan` lines on opus/high; "Plan first" off on #25 before the Yes starts gh-25 with no planner; every plan comes as a plan card (`<item>-plan-<k>`) and no Worker starts before the user's Approve (`answerPlan` in `support.mjs`): #21's reviewer approve, the card, and Approve starts gh-21 with the staged plan's path as its prompt's last line (the file holds the plan and `## Your decisions` with the default answer); #22's revise is one relay to gh-22-plan, then an approve, the revised plan's card and gh-22; #23's doubt rides on its card with the plan's fields, Approve starts gh-23; #24's Stop blocks it `plan refused`, no gh-24. `specs/plan-review-permission.e2e.mjs` (user-flow P2 Task 16, scenario `plan-review-permission`: the setup board's #41, `fixtures/claude-plan-review-permission/`, acme/demo connected on `p2Setup` (Ask for every command, one Check) and seeded with `p2Flows` (a plan for every Item, the Claude reviewer and a Command reviewer `target/debug/fake-reviewer` answering from the set's `reviewer/`, logged to `<scenario dir>/reviewer.log`); the app's `SHELL` the setup scenario's `PLAIN_SHELL`): the plan card, its six shown fields at most 120 words, and no `--bg` of gh-41 before Approve; Approve with the second answer picked starts gh-41 in `acceptEdits` with the baseline rules and the staged plan's decision; gh-41 held on `npm run e2e:smoke` through its job state's `needs` alone (F8, R30), Allow relays `--allowedTools Bash(npm run e2e:smoke)`; its copy held on `npm run e2e:smoke -- --x` (a pending call), Always opens the field with the whole command, cut to `npm run e2e:smoke`, Allow and add; the Permissions tab lists it SET HERE; `READY:` passes the checks, the Claude reviewer's Critical finding (once) is a fix round whose resume's `--settings` holds `Bash(npm run e2e:smoke:*)`, the strip's step 9 current while it runs (its turn 20 s); its `FIXED:` (a new commit: a fake turn's `commit` and `{head}`) passes the checks and the review, the engine pushes `worktree-gh-41` and opens the PR with the Command reviewer's Minor finding under `## Review notes`; the step strip read at the plan card, the first permission card, the fix round and the open PR. `specs/routing.e2e.mjs` (scenario `routing`: `fixtures/github-routing/`, `fixtures/claude-routing/`, every rating's, `probe.json`'s and the Claude reviewer's (`review/`) week at 85 %): the gate's lines on sonnet/high (#31, `c2/high`), opus/high (#32, `risk: guard`) and opus/medium (#33); Settings shows the floor `haiku, medium` and the ceiling `opus, high` as `default`; #32's and #33's starts ask the window card "The week is at 85%. Start #<n> on <tier> anyway?"; #31's `BLOCKED:` (its On Hold proposal answered No) asks the window card for its escalation, then a fresh gh-31 on opus/high, no `--resume`, its prompt ending with the hand-over note, "retried on opus/high: blocked: …", its `PR:`; #32's `BLOCKED:` at the default ceiling asks the ceiling card "#32 stopped at opus/high: …. Try once on fable/high?", whose Leave it blocked starts nothing; every `--bg` start's `--settings` holds the advisor off and its own effort, every `-p` call's env the advisor off and no effort variable. `specs/batches.e2e.mjs` (user-flow P3 Task 19, scenario `batches`: `fixtures/github-batches/` with acme/demo#51, #52, the epic #60 of #61 to #63 and #70; `fixtures/claude-batches/`; the local host at 3 agents at once; acme/demo with no reviewer and one Check, `<node> <scenario dir>/check.mjs`, that appends its working folder to `checks.log` there): through the HUD, New batch of the list `acme/demo#51 #52` and of the epic `acme/demo#60` (each 2 agents at once) and Add work of `acme/demo#70` with Hold for my Yes; Start on both cards and on #70's own card: gh-51, gh-52 and gh-61 run at once and #62, #63, #70 wait for the machine; Pause while they implement: gh-51's held call frees its place and #62's start is held (`paused: …`); its Allow passes, every `READY:` lands (`ready at 5f06c59`) and no check runs (`paused: runs the checks after Resume`); Resume runs each held check once and starts gh-62; the list's PRs (the engine's, approved on the fake by `addReview`) reach MERGE? after a probe, Merge now merges each, and the list batch ends by itself, its report showing 2 merged and "Left behind: nothing". `specs/old-store.e2e.mjs` (scenario `old-store`): F2's schema-7 store (`fixtures/stores/schema-7-live-run.json`, its `/data/…` paths the session's, its Worker's try begun now) with acme-demo-17's Worker gh-17 started by the scenario on the fake first, as the older engine started it: the store opens as batch `run`, open; after two reads of the agents list the Worker is the same session, working, with that one `--bg`; acme-api-5 stays left out, its row marked so on the answered `run-1`. `specs/flows.e2e.mjs` (user-flow P4 Task 19, scenario `flows`: `fixtures/github-batches/`, `fixtures/claude-flows/`, acme/demo on the test Setup with a dev server (`FLOWS_DEV_PORT`) and no flows doc, its clone and bare `main` holding a `README.md`; every rating the fake's default, so the engine proposes Quick fix, D4): through the Flows tab, Feature's Review switched off and an own command `test -e NOPE` added after Implement, one `flows` doc on Apply (the own step's id `o` and 12 random characters); Preview on #51 says `Skipped · switched off` on step 9 and shows `7a`, and `previewFlow` answers the same; a list batch of #51 on Feature and #52 on Research (`changeFlow`); #51: no reviewer call in the fake's log, the own command's fix rounds and escalation, BLOCKED with no push and no `CreatePullRequest`; the command fixed to `test -e README.md` in the HUD leaves the blocked Item as it is (D3) until its Retry, which reads the flow again, asks its `qa-serve:` and QA card (Feature's QA) and reaches MERGE?; Describe on Quick task makes a request Item with no issue, no claim and no plan, on its own new PR, that reaches MERGE?, its Review run (the positive control of #51's); #70 on its proposed Quick fix with steps 12, 13 and 14 switched off (R3): no `qa-serve:` and no QA card (Task 6 m6), green and approved yet no MERGE? and no `MergePullRequest` (`Merge is switched off: …`), a red check with no `fix:` resume and no mutation, and the fake's `mergePr` control (a merge on GitHub, no mutation recorded) ends it done with `skipped After the merge: switched off` and no write but `DeleteRef`; #52's REPORT card, one next step ticked, Make issues makes one `CreateIssue`; a teammate's clone pushes `.jarvis/flows.json` (a command in Quick fix) to the bare `main`, a list batch of #61 asks the flow file card, which names the command before the Yes, and Quick fix shows no `7a` until Use it. `specs/old-store-p3.e2e.mjs` (scenario `old-store-p3`): `fixtures/stores/schema-8-flows.json` (P3's store, every moved Setup row and setting set) with gh-17 and gh-20-cause started on the fake first, as P3's engine started them: the store opens at schema 9 with one `migrated-flows-acme--demo` doc and no moved row left in a Setup doc; the Flows tab shows each moved value SET HERE (plan always, the design system, the review, the merge, the cherry-pick, the follow's conflict way, Research's R1); acme-demo-17 runs on, on Feature, with its one `--bg`; acme-demo-20 is blocked `hand-off is now Research` and its Agent stopped. `specs/first-launch.e2e.mjs` (scenario `first-launch`, user-flow P5 Task 17, through the HUD only): this machine, ticked by the user (nothing is ticked by itself), shows Claude Code "not installed" and GitHub "not signed in"; Install runs the fake installer (`--install-base`) and the row turns found; Sign in on GitHub shows the stub's one-time code, Open GitHub opens only `https://github.com/login/device` (`openedUrls`, P5-R13), and the approval makes the row "signed in as @tester"; the ssh alias `acme-box` stays a line to Test and add, with no install and no helper in its home (Review Focus 1); Continue; on the Repositories screen a pasted issue link tied to this machine, which lacks the clone, connects acme/demo at Continue: the engine clones it from the bare origin, writes its trust entry (D12) and asks the setup card on the read of the clone, with no trust line; no `~/.gitconfig` and no `auth setup-git` (P5-R12); Looks right confirms it, and after a relaunch (`reloadSession`) no setup screen shows. `specs/old-store-p4.e2e.mjs` (scenario `old-store-p4`, Review Focus 4): `fixtures/stores/schema-9-p4.json` (P4's store: this machine and a WSL distro, an open batch) with gh-17 and gh-20-cause started first: the store opens at schema 10 set up, with no setup screens; both machines are ticked in the store and in Settings › Machines; acme/demo has no `machines` row and its Machines tab says All machines; acme-demo-17 runs on with its one `--bg`. A spec that answers a QA or a plan card puts its Items on Feature first (`featureOnStartCard` in `support.mjs`, the start card's chip through `changeFlow`): since P4 the fake's default rating proposes Quick fix, which asks no QA card and approves its plan by itself. `specs/agents.e2e.mjs` runs 4 agents at once: gh-9-design's `BLOCKED:` blocks at once, one `--bg` (the user's ruling of 2026-11-15). `specs/workers.e2e.mjs` (on `claude-relay`): the trust ask, the gate's Yes to gh-17, a relaunch that adopts it with no second `--bg`, a relayed Allow and Deny, a QA round, a queued answer and a message, its `PR:` line, and a second batch (a list of acme/demo#101) beside the open one that asks no trust card. `specs/ssh-host.e2e.mjs` (Remote Part A, scenario `ssh-host`: a wrapper of `stub-ssh` first on the app's `PATH` as `ssh`, pinning the host's `PATH` and `$SHELL`, a later `--helpers-dir` whose build is the app's own engine, acme/demo's clone only behind the alias `acme-box`, `claude-ssh`'s gh-17, each step held by a state the spec moves on; no reviewer, `NO_REVIEWERS`: the clone there is no git repository, whose diff a reviewer reads): Settings' Test installs the helper and passes, Add finds the clone, the Run rates there and asks its trust, the gate's Yes starts gh-17 there; while it waits on its `QUESTION:` the helper is killed: the row shows `unreachable`, then `connected`, a second "reconciled the host's Workers" line, and the Worker is kept with one `--bg` (no "adopted" line: its row is the same; `run_workers_resume` adopts a newer copy); the answer brings its `QA:` line, which opens one tunnel whose argv the stub logs verbatim, ended by the QA answer; a QA address set while its second `QUESTION:` waits, round 2's link names it and no tunnel opens. `specs/prs.e2e.mjs` (Plan 3A, scenario `prs`: `githubFolder: "github-prs"`, `claudeFolder: "claude-prs"`, the acme Setup with a board and its Done word; the fake GitHub's PR controls through `fakeScenario`): before the Yes PR #31's ring shows its G1 to G3, the plan names "#21: follow PR #31" and "#22: follow PR #32", #26, whose one PR #36 is a draft, is `resume` and not followed (an in-review PR turned draft reads "PR is a draft": the engine's tests); past it a thread on #31 starts gh-21 on its branch with the review round (the thread under its key `T1`), whose `FIXED:` the engine pushes onto the PR's branch and whose reply it posts on the thread once (`AddPullRequestReviewThreadReply`) before the round ends, and the user's reply, a push and the approval of the new head resolve the thread and ask MERGE? on #31 (its card shows the rows Conflicts, Checks and Review, and Merge at `data-option` 0, `prs-merge-card.png`), whose Merge merges #31 at that head (`expectedHeadOid`), its card moved to Done, its history `✓ merged PR #31` and the clean-up line (`prs-clean-up-line.png`, under `JARVIS_E2E_SHOTS`, else `target/e2e-app/prs/`); #32 (not the app's) asks "Merge #32 without the approval of reviewer-b?" and Wait merges nothing; umbrella #23, its children closed by others, asks "Close umbrella #23?" and Yes comments and closes it once. A change past the Yes waits for the next probe (`MIN_POLL`, a minute). `specs/prs-guard.e2e.mjs` (Plan 3B, scenario `prs-guard`: `prs`'s folders with `--write-guard`): the gate's Yes leaves the Run `working` or `waiting`, a thread on #31 gives one "would send fix: review @ <head12>" on #21 after two probes and a read again, "Close umbrella #23?" Yes gives "would close umbrella #23", the fake `claude` logs no `--bg`, `--resume` nor `stop`, the fake GitHub applies no mutation, and the held-mutation log lines are exactly those of the lines the client held (an umbrella's close is two, its comment and its close; a held fix none). `specs/repo-settings.e2e.mjs` (Plan 3B, the `prs` scenario under its own name): Settings' Repositories shows `acme/demo`'s lowest and highest model `default` on the Models tab and no follow or merge rule on the Setup tab; the lowest model set there reads `set here` after Apply (one `repoSettings` doc) and Use default puts it back; Show only is step 12's "other PRs" now (user-flow P4, D2), set and reset through two `flows` docs while the open start card still lists #22 on PR #32; the row left out and Yes show "left out at the gate" under the reactor, with no "Merge #32 without …" card when #32 is approved. `specs/setup.e2e.mjs` (user-flow P1 Task 15, scenario `setup`: `fixtures/github-setup/`, one Todo #41 of acme/demo; `fixtures/claude-setup/`; no repository seeded connected, and acme/demo's clone commits `SETUP_CLONE_FILES` on top of its first commit, always `4d515c9…`: a `package.json`, a `package-lock.json`, an `.npmrc` that keeps npm off the network and a test that fails on its first run): the Run connects acme/demo and asks its setup card, Install `npm ci` and Checks `npm run test` FOUND; the gate's Yes leaves #41 HELD · SETUP with no `--bg`; Looks right confirms acme/demo and starts gh-41; its `READY:` runs the install and the check, which fails once: one fix round (`fix: the check …` with the check's last lines) to gh-41, whose `READY:` passes the checks; the engine pushes `4d515c9…` to the clone's bare origin (`worktree-gh-41`), the fake GitHub records one `CreatePullRequest`, and the cell is `PR · CI`. The helper runs the checks on the `PATH` its `$SHELL -ilc` prints, and the scenario's `SHELL` is a script that reads no profile (`PLAIN_SHELL`), so that is the `PATH` the e2e run gave the app: `npm` must be on it (CI: `actions/setup-node` in the `e2e-app` job), and the spec's first case fails at once, naming the runner, when it is not. Every app's environment drops `npm_config_prefix` (`appEnv`), which `npm test` sets and under which nvm loads no `node` in a user's interactive shell. The e2e harness sets a step's value through the flows (user-flow P4 Task 18), never through a Setup row: `withStep(layer, step, fields, {flows})` in `support.mjs` builds a `FlowLayer` (every `StepPatch` field, null for the layer below; `options` names only what changes, over the flow's own; by default every built-in code flow, as the store's migration puts a moved value; step `rate` is the shared step 2); a scenario seeds it as one taken `flows` doc per connected repository (`storeWithLocalHost`'s `flows`; `confirmedRepos` throws on a moved Setup row); a spec sends it with `applyFlows(repo, layer)` (the repository's whole layer: build it on `takenFlowLayer(repo)`), or `sendFlows` for one the engine may refuse, which is the `inbox.add` reply's `invalid` and is never stored. `engineRequest(type, fields)` sends any request and resolves with its reply frame: it taps the HUD's one channel, as a second `engine_subscribe` would take the channel from the HUD. The tap wraps the entries of `window.__TAURI_INTERNALS__.callbacks`, a Map inside Tauri that no API documents (Tauri 2.12's `scripts/core.js`): a Tauri bump that renames or hides it makes every `engineRequest` time out, so check it first after one. The replies it keeps live in the page, so a reload between the send and the reply loses that reply; `previewFlow(repo, flow, ref)` is the Flows tab's `flow.preview` through it. The e2e harness starts batches, not Runs (user-flow P3 Task 18): `newBatch(source, {agentsAtOnce})` in `support.mjs` sends the `newBatch` doc through `engine_send`, as Apply does, never through a screen of the HUD, and waits for the batch's start card (`sendNewBatch` stops after the doc is taken, for a try that answers a setup card first and checks the taken doc's agents at once and source: a doc that differs closes its batch); `iterationOf("acme/7")` is the project source of the fakes. There is no Stop and no cap: `closeBatch(batch)` sends the batch's Close (a `batchSettings` doc with `close`, as the batch's menu does), and `closeAndNewBatch` closes the live batch and starts another; Not now on a start card leaves its batch open (P3 Task 4). A start card is answered on the card itself by `pressStart(id, action, {leaveOut})` (`start`, `start-selected` or `not-now`; on the 1280-wide window a batch's card holds only Open and Not now in the column, so it opens the wide card first and closes it after; an old gate of a schema-7 store answers by its options, `data-option` 0 Start selected, 1 Not now), or by `answerGate(action, {batch})` on whichever card the batch asks by then; `shownStartRows(id)` reads the rows the card shows; `continueWithoutIssue(text)` answers a text request's issue draft card (P3 Task 8), which comes before its Item. `specs/acceptance.e2e.mjs` (the rating cap's proof) is gone with the caps. The cost guard of every on-demand try is a hand-picked batch: the entry names `items` (1 to 10 refs `owner/repo#n`, the rate card's threshold) and `agentsAtOnce` (1 to 4), and the spec starts a `list` source of them (`batchRefusal`, `listSource`). Each ref must be in the entry's writable repository (ssh: the `workers` entry's `scope` repo; merge: `repo`, with its `issue` among them; agents: at least the four planted issues). A spec finds a start card only through `startCards(batch)`/`gateQuestions`/`isStartCardOf`/`looseStartCard`/`settled` in `support.mjs` (a batch's card is its `start` Question `<batch id>-<k>`, a schema-7 store's old gate its `confirm` `run-<k>`; a loose Item's is `<item>-start-<k>`), reads its rows with `cardItems` (the old plan text is gone: what a row says is its `StartRow`), and sends a request with `sendRequest` (`hold` for Hold for my Yes), never through a screen of the HUD. `specs/acceptance-agents.e2e.mjs` is the real Agents' try (Plan 2C, Done-when 7; `agents.e2e.mjs` and `agents-guard.e2e.mjs` cover the same path on the fakes), on demand only under `JARVIS_ACCEPTANCE=agents` (the controller's, never an implementer's, never CI): one Run on the user's test project from the `agents` entry of `acceptance.local.json` (`agentsConfig`; `agentsRefusal` refuses it unless `writable: true`, a `project` scope, `items` and `agentsAtOnce` 1 to 4, and the scenario keeps `--write-guard` for any other entry), whose four planted issues it answers as planted: before the gate the route Generate and the `dependsOn` On Hold proposal Yes; at the gate it checks the plan's Agents' lines and that exactly one plain Worker starts (else it stops before anything paid); after it the research Item's REPORT card (Post as a comment, Yes, post it, then Done; the entry's `handOff` names that issue, changed to Research before the start), the pick's first proposal once the panel links them, and the blocked Worker's On Hold proposal Yes; it skips every Worker still live at the end, and its record is `target/acceptance/agents.md` (names allowed there only). `specs/acceptance-merge.e2e.mjs` is the real merge try (Plan 3C, U15 step 3, Ruling 3C-P1), on demand only under `JARVIS_ACCEPTANCE=merge` (the controller's, never an implementer's, never CI; `JARVIS_ACCEPTANCE=merge-fake` proves it on the fakes): one planted PR on the test project through a review comment on its first file (a review thread: the Worker answers it with a `Reply T<k>:` block), a paid Worker's fix round, which the engine pushes and whose reply it posts (`AddPullRequestReviewThreadReply`, recorded by the proxy: only the app's calls pass it), and the merge at the approved head, at the reviewer proxy (`e2e-app/reviewer-proxy.mjs`), as the test repository has one account; every permission card is Denied; on the real project the repository's setup card is answered Looks right, and the entry's optional `boardWords` (the project's Status words) set the Setup's Board row by a `repoSetup` doc, without which no card move is checked; its record says what the proxy forged and so left unchecked. The Flows tab's helpers (`openFlow`, `applyFlowsInHud`, `addOwnCommandAfterImplement`, `newestFlowsDoc`, `openQuestionsLed`, `describeOnFlow`) are in `support.mjs`, shared by `flows.e2e.mjs`.
+
+Gateway e2e (`ui/e2e-gateway/`, Ruling RB-14, `npm --prefix ui run e2e:gateway`): a bare `target/debug/jarvis-engine` on `e2e-app`'s fakes (its `buildSite`, `startFakeGithub`, `killFakeWorkers`), driven on stdin by `engine.ts` as the shell drives it, its gateway serving the production `ui/dist` (the global setup builds it) to Chromium as two paired devices: pairing by code, a remote Allow's `(remote: <device>)` line and `via`, both tabs, a refused `hosts.set`, a kill and respawn, a revoke, an old tab's `4400`, the headers and no CSP violation.
+
+Parity screenshots (`ui/e2e/parity.spec.ts`, user-flow MVP Part 2, `(cd ui && npx playwright test e2e/parity.spec.ts)`): on the `parity` fixture (one Item per state of board 0.1, the MERGE? and clean-up cards; the spec sets `Build box` unreachable), motion reduced, at 1440x900 (`wide`), 390x844 (`narrow`) and the built app's 1280x800 (`mid`), it saves to `ui/test-results/parity/<wide|narrow|mid>/` (ignored) `hive.png`, `cell-<item id>.png`, `card-<question id>.png` and `panel-<item id>.png` (#119's PR view, #98's history), each after the sweep's checks; a Part 2 task's reviewer compares them with the task's board.

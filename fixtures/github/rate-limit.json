@@ -1,0 +1,41 @@
+{
+  "rest": "GET /rate_limit",
+  "responses": [
+    {
+      "body": {
+        "resources": {
+          "core": {
+            "limit": 5000,
+            "used": 1,
+            "remaining": 4999,
+            "reset": 1793538000
+          },
+          "graphql": {
+            "limit": 5000,
+            "used": 1,
+            "remaining": 4999,
+            "reset": 1793538000
+          },
+          "search": {
+            "limit": 30,
+            "used": 0,
+            "remaining": 30,
+            "reset": 1793534460
+          },
+          "integration_manifest": {
+            "limit": 5000,
+            "used": 0,
+            "remaining": 5000,
+            "reset": 1793538000
+          }
+        },
+        "rate": {
+          "limit": 5000,
+          "used": 1,
+          "remaining": 4999,
+          "reset": 1793538000
+        }
+      }
+    }
+  ]
+}

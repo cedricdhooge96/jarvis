@@ -1,0 +1,16 @@
+{
+  "about": "Where Jarvis clones a repository on a machine (D11, P5-R23, final review Minor 3): the first clone folder the helper accepts (absolute, no '..' or '.', under the home folder, under no hidden folder of it) that is not the home folder itself, else <home>/Repositories; null with no home. Read by the engine's host::clone_root test and by the fake transport's test.",
+  "cases": [
+    { "name": "no clone folder", "home": "/home/dev", "roots": [], "folder": "/home/dev/Repositories" },
+    { "name": "the first clone folder", "home": "/home/dev", "roots": ["/home/dev/code", "/home/dev/x"], "folder": "/home/dev/code" },
+    { "name": "no home", "home": null, "roots": ["/home/dev/code"], "folder": null },
+    { "name": "the home folder itself is skipped", "home": "/home/dev", "roots": ["/home/dev"], "folder": "/home/dev/Repositories" },
+    { "name": "after the home folder", "home": "/home/dev", "roots": ["/home/dev", "/home/dev/code"], "folder": "/home/dev/code" },
+    { "name": "outside the home folder is skipped", "home": "/home/dev", "roots": ["/srv/code", "/mnt/c/Users/dev/src"], "folder": "/home/dev/Repositories" },
+    { "name": "outside, then under the home", "home": "/home/dev", "roots": ["/srv/code", "/home/dev/src"], "folder": "/home/dev/src" },
+    { "name": "a hidden folder is skipped", "home": "/home/dev", "roots": ["/home/dev/.config/repos", "/home/dev/work/.cache"], "folder": "/home/dev/Repositories" },
+    { "name": "a '..' is skipped", "home": "/home/dev", "roots": ["/home/dev/../other"], "folder": "/home/dev/Repositories" },
+    { "name": "a folder that only starts with the home's name is skipped", "home": "/home/dev", "roots": ["/home/developer/code"], "folder": "/home/dev/Repositories" },
+    { "name": "a relative folder is skipped", "home": "/home/dev", "roots": ["code"], "folder": "/home/dev/Repositories" }
+  ]
+}

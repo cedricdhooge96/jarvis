@@ -1,0 +1,14 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-101",
+  "question": "Where does the Export button go?",
+  "recommended": "Above the table, right-aligned",
+  "evidence": "The run list already puts its other table actions above the table, right-aligned.",
+  "options": [
+    "Above the table, right-aligned",
+    "In the table footer",
+    "In the row actions menu"
+  ],
+  "draft": null,
+  "askedAt": "2026-10-28T09:30:00Z"
+}

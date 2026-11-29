@@ -1,0 +1,132 @@
+[
+  {
+    "name": "no body",
+    "body": null,
+    "brief": ""
+  },
+  {
+    "name": "an empty body",
+    "body": "",
+    "brief": ""
+  },
+  {
+    "name": "one short paragraph",
+    "body": "Fix the login redirect.",
+    "brief": "Fix the login redirect."
+  },
+  {
+    "name": "a long paragraph is cut at 280 with an ellipsis",
+    "body": "The export runs for every report in the workspace and writes one file per report, which takes a long time on a big workspace and blocks the queue for everyone else while it runs; it should stream the rows and let other jobs in between, with a progress line in the admin view and a way to cancel it halfway.",
+    "brief": "The export runs for every report in the workspace and writes one file per report, which takes a long time on a big workspace and blocks the queue for everyone else while it runs; it should stream the rows and let other jobs in between, with a progress line in the admin view and…"
+  },
+  {
+    "name": "short paragraphs join until 80 characters",
+    "body": "Follow-up from https://github.com/acme/demo/issues/12.\n\nThe upload retry gives up after one try.\n\nIt should retry three times with a back-off.\n\nThis paragraph is never reached.",
+    "brief": "Follow-up from acme/demo#12 The upload retry gives up after one try. It should retry three times with a back-off."
+  },
+  {
+    "name": "a GitHub issue or PR URL is its owner/repo#n",
+    "body": "See https://github.com/acme/demo/pull/38#issuecomment-1 and https://github.com/acme/api/issues/5?x=1, not https://github.com/acme/demo/blob/main/x.",
+    "brief": "See acme/demo#38 and acme/api#5 not https://github.com/acme/demo/blob/main/x."
+  },
+  {
+    "name": "HTML comments go, even across lines",
+    "body": "<!-- template: bug\nkeep this line out -->The page crashes. <!-- inline --> On load.",
+    "brief": "The page crashes. On load."
+  },
+  {
+    "name": "headings, quotes, fences and tables go",
+    "body": "## Steps\n> quoted\nOpen the page\n```\ncode\n```\n| a | b |\nand click.",
+    "brief": "Open the page code and click."
+  },
+  {
+    "name": "images go, links keep their text",
+    "body": "![screenshot](https://example.com/a.png)Click [the button](https://example.com/b) and **wait** for `it`.",
+    "brief": "Click the button and wait for it."
+  },
+  {
+    "name": "a list marker at the start goes",
+    "body": "- first point\n- second point",
+    "brief": "first point - second point"
+  },
+  {
+    "name": "a star list marker goes with the markup",
+    "body": "* first point\n* second",
+    "brief": "first point second"
+  },
+  {
+    "name": "markup characters go",
+    "body": "Use _snake_case_ and *stars* and `ticks`.",
+    "brief": "Use snakecase and stars and ticks."
+  },
+  {
+    "name": "whitespace collapses and CRLF splits paragraphs",
+    "body": "  Line one\r\n   line two  \r\n\r\n  Next   paragraph  ",
+    "brief": "Line one line two Next paragraph"
+  },
+  {
+    "name": "a paragraph of only markup is dropped",
+    "body": "## Heading only\n\n> a quote\n\nThe real text.",
+    "brief": "The real text."
+  },
+  {
+    "name": "exactly 80 characters stops",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\nnext",
+    "brief": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "name": "79 characters takes the next",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\nnext",
+    "brief": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa next"
+  },
+  {
+    "name": "the cut trims the end before the ellipsis",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   zzzzzzzzzzzzzzzzzzzz",
+    "brief": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+  },
+  {
+    "name": "exactly 280 characters stays whole",
+    "body": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "brief": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "name": "281 characters is cut",
+    "body": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "brief": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc…"
+  },
+  {
+    "name": "blank lines with spaces split paragraphs",
+    "body": "First.\n   \nSecond paragraph that is here.",
+    "brief": "First. Second paragraph that is here."
+  },
+  {
+    "name": "a link text with a GitHub URL",
+    "body": "[acme/demo#12](https://github.com/acme/demo/issues/12) is done.",
+    "brief": "acme/demo#12 is done."
+  },
+  {
+    "name": "an image inside a link",
+    "body": "[![badge](https://example.com/b.svg)](https://example.com) Build passes.",
+    "brief": "Build passes."
+  },
+  {
+    "name": "a hash not at the line start stays",
+    "body": "Fixes #12 and acme/api#5.",
+    "brief": "Fixes #12 and acme/api#5."
+  },
+  {
+    "name": "an unclosed comment stays",
+    "body": "<!-- open comment, never closed. Text.",
+    "brief": "<!-- open comment, never closed. Text."
+  },
+  {
+    "name": "a plus marker",
+    "body": "+ added item",
+    "brief": "added item"
+  },
+  {
+    "name": "tabs and form feeds are whitespace",
+    "body": "a\tb\fc",
+    "brief": "a b c"
+  }
+]

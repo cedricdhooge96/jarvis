@@ -1,0 +1,27 @@
+{
+  "mode": "ok",
+  "windows": {
+    "five_hour": {
+      "utilization": 0.42,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    },
+    "seven_day": {
+      "utilization": 0.85,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    }
+  },
+  "rating": {
+    "signals": {
+      "size": "few",
+      "clarity": "named",
+      "novelty": "extend",
+      "risk": "guard",
+      "tests": "present"
+    },
+    "tierReason": "a role check on the admin export",
+    "tldr": "Only an admin may download the export. Done when another user gets a 403.",
+    "questions": []
+  }
+}

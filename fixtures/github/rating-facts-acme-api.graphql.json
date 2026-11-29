@@ -1,0 +1,66 @@
+{
+  "graphql": "ReadRatingFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "number": 5
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 5,
+              "url": "https://github.com/acme/api/issues/5",
+              "title": "Rate-limit the public endpoints",
+              "body": "The public endpoints accept any number of requests. Answer 429 above 100 a minute per key.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

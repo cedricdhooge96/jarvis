@@ -1,0 +1,7 @@
+# Posts a reply on one review thread (user-flow P1 Task 11, fact F5). A mutation has no
+# `rateLimit`.
+mutation AddPullRequestReviewThreadReply($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
+    comment { id url }
+  }
+}

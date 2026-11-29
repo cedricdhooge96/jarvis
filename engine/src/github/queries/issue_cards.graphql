@@ -1,0 +1,22 @@
+# An issue's cards (Ruling R25): each project item of the issue, with its project's id and its
+# Status field, so a reader that holds no card of the issue (a closed batch's running Item,
+# now loose) still moves it. An archived card is left out (GitHub's default includes it), so a
+# card on an old board never wins over the live one.
+query IssueCards($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      projectItems(first: 20, includeArchived: false) {
+        nodes {
+          id
+          project {
+            id
+            field(name: "Status") {
+              ... on ProjectV2SingleSelectField { id name options { id name } }
+            }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

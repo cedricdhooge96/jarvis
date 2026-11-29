@@ -1,0 +1,102 @@
+[package]
+name = "jarvis-shell"
+version = "0.2.1"
+description = "The Jarvis desktop shell: window, tray, notifications and the engine supervisor."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# `stub-engine` is a second binary under the `stub` feature; `cargo run` means the app.
+default-run = "jarvis-shell"
+
+[lib]
+name = "jarvis_shell"
+path = "src/lib.rs"
+
+[features]
+# Builds `stub-engine`, the fake engine the supervisor's tests drive.
+stub = []
+
+[[bin]]
+name = "stub-engine"
+path = "src/bin/stub-engine.rs"
+required-features = ["stub"]
+
+[[test]]
+name = "supervisor"
+required-features = ["stub"]
+
+[[test]]
+name = "relay"
+required-features = ["stub"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+jarvis-engine = { path = "../engine" }
+# Only to delete the update token an older build kept in the OS store (`update/kept_token.rs`,
+# D18): `v1` gives the macOS keychain, the Windows Credential Manager and the Secret Service over
+# zbus, the stores that build wrote to. It goes with that module, once no build older than P5 is
+# installed.
+keyring = "=4.2.0"
+log = "0.4"
+percent-encoding = "2"
+# The update finder's own `releases/latest` read (`update.rs`), at the engine's and the updater
+# plugin's version and TLS (rustls on `ring`), so the lock gains no second copy.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+semver = "1.0.28"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "=2.12.5", features = ["tray-icon"] }
+tauri-plugin-log = "=2.10.1"
+tauri-plugin-opener = "=2.7.2"
+tauri-plugin-single-instance = "=2.5.5"
+# Finds and installs a release (`update.rs`); its key is `plugins.updater.pubkey`.
+tauri-plugin-updater = "=2.14.1"
+thiserror = "2"
+tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt"] }
+url = "2.5.8"
+
+# Notifications go through the shell's own UserNotifications layer on macOS
+# (`notify/macos.rs`); the plugin's macOS backend (`NSUserNotificationCenter`) shows no
+# banner while the app is active and loses clicks.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSBundle", "NSDictionary", "NSError", "NSObject", "NSString", "NSUUID"] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "bitflags",
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-notification = "=2.8.0"
+
+# The clipboard's picture on Linux (`clipboard.rs`): WebKitGTK puts none in a paste event. The
+# GTK 3 bindings Tauri's own window already links (no new crate in `Cargo.lock`); `gdk` and
+# `gdk_pixbuf` come re-exported through it.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "=0.18.2"
+
+[dev-dependencies]
+# The OS store's test double (`mock`), for the delete of a kept token (`update/kept_token.rs`).
+keyring-core = "=1.0.1"
+tempfile = "3"
+# `tauri::test::mock_app`, for the commands that read the app's paths.
+tauri = { version = "=2.12.5", features = ["tray-icon", "test"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util", "net"] }
+
+[lints]
+workspace = true

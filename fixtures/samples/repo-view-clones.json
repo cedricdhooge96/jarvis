@@ -1,0 +1,98 @@
+{
+  "repo": "acme/demo",
+  "state": "confirmed",
+  "setup": {
+    "install": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
+    "checks": {
+      "value": [],
+      "source": {
+        "kind": "default"
+      }
+    },
+    "parts": {
+      "value": [],
+      "source": {
+        "kind": "default"
+      }
+    },
+    "devServer": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
+    "filesToCopy": {
+      "value": [],
+      "source": {
+        "kind": "default"
+      }
+    },
+    "prTemplate": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
+    "reviewers": {
+      "value": {
+        "kind": "codeowners"
+      },
+      "source": {
+        "kind": "default"
+      }
+    },
+    "board": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
+    "permissionMode": {
+      "value": "safeAuto",
+      "source": {
+        "kind": "default"
+      }
+    },
+    "allowList": {
+      "value": [],
+      "source": {
+        "kind": "default"
+      }
+    },
+    "machines": {
+      "value": {
+        "kind": "all"
+      },
+      "source": {
+        "kind": "default"
+      }
+    }
+  },
+  "storedAllowList": [],
+  "noTests": false,
+  "hosts": [
+    "This machine"
+  ],
+  "access": "write",
+  "clones": [
+    {
+      "host": "This machine",
+      "state": {
+        "kind": "found",
+        "path": "/home/dev/Repositories/demo"
+      }
+    },
+    {
+      "host": "Ubuntu",
+      "state": {
+        "kind": "failed",
+        "reason": "the folder /home/dev/Repositories/demo exists"
+      }
+    }
+  ]
+}

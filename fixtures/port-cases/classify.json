@@ -1,0 +1,1124 @@
+{
+  "me": "acme-demo",
+  "clones": [
+    "acme/demo",
+    "acme/api"
+  ],
+  "board": [
+    "acme/demo#16",
+    "acme/api#5",
+    "acme/demo#21",
+    "acme/demo#24"
+  ],
+  "item": {
+    "repo": "acme/demo",
+    "title": "An issue",
+    "status": "Todo",
+    "priority": null,
+    "estimate": null
+  },
+  "issue": {
+    "state": "OPEN",
+    "title": "An issue",
+    "updatedAt": "2026-10-28T09:00:00Z",
+    "body": "",
+    "issueType": null,
+    "assignees": {
+      "nodes": [
+        {
+          "login": "acme-demo"
+        }
+      ]
+    },
+    "parent": null,
+    "blockedBy": {
+      "nodes": []
+    },
+    "subIssuesSummary": {
+      "total": 0,
+      "completed": 0
+    },
+    "subIssues": {
+      "nodes": []
+    },
+    "closedByPullRequestsReferences": {
+      "nodes": []
+    }
+  },
+  "cases": [
+    {
+      "name": "a draft item is not an issue",
+      "entry": {
+        "item": {
+          "repo": null,
+          "n": null,
+          "title": "Sketch the onboarding flow"
+        },
+        "issue": null
+      },
+      "class": "blocked",
+      "why": "not an issue (a draft item or a pull request on the board)"
+    },
+    {
+      "name": "a pull request on the board is not an issue",
+      "entry": {
+        "item": {
+          "repo": null,
+          "n": 40,
+          "title": "Export the report as CSV",
+          "status": "In Review"
+        },
+        "issue": null
+      },
+      "class": "blocked",
+      "why": "not an issue (a draft item or a pull request on the board)"
+    },
+    {
+      "name": "an issue the token cannot read",
+      "entry": {
+        "item": {
+          "n": 30
+        },
+        "issue": null
+      },
+      "class": "blocked",
+      "why": "issue not readable with this token"
+    },
+    {
+      "name": "board Status Done",
+      "entry": {
+        "item": {
+          "n": 10,
+          "status": "Done"
+        },
+        "issue": {}
+      },
+      "class": "done",
+      "why": null
+    },
+    {
+      "name": "closed with board Status Todo",
+      "entry": {
+        "item": {
+          "n": 11
+        },
+        "issue": {
+          "state": "CLOSED"
+        }
+      },
+      "class": "done",
+      "why": null
+    },
+    {
+      "name": "closed and On Hold is done first",
+      "entry": {
+        "item": {
+          "n": 12,
+          "status": "On Hold"
+        },
+        "issue": {
+          "state": "CLOSED"
+        }
+      },
+      "class": "done",
+      "why": null
+    },
+    {
+      "name": "closed off the board (no Status)",
+      "entry": {
+        "item": {
+          "n": 13,
+          "status": null
+        },
+        "issue": {
+          "state": "CLOSED"
+        }
+      },
+      "class": "done",
+      "why": null
+    },
+    {
+      "name": "On Hold without a blocker is the user's own hold",
+      "entry": {
+        "item": {
+          "n": 14,
+          "status": "On Hold"
+        },
+        "issue": {}
+      },
+      "class": "skipped",
+      "why": "On Hold on the board"
+    },
+    {
+      "name": "On Hold with an open foreign blocker",
+      "entry": {
+        "item": {
+          "n": 15,
+          "status": "On Hold"
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "blocked by acme/demo#16 (reviewer-a)"
+    },
+    {
+      "name": "On Hold with the user's own open blocker",
+      "entry": {
+        "item": {
+          "n": 17,
+          "status": "On Hold"
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "chained",
+      "why": "after acme/demo#16"
+    },
+    {
+      "name": "On Hold, its blockers closed, is held but unblocked",
+      "entry": {
+        "item": {
+          "n": 18,
+          "status": "On Hold"
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "CLOSED",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "on hold, its blockers are closed"
+    },
+    {
+      "name": "On Hold, its blockers closed, no clone: no clone first",
+      "entry": {
+        "item": {
+          "repo": "globex/tool",
+          "n": 3,
+          "status": "On Hold"
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "CLOSED",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": []
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "todo",
+      "why": "waits for its clone"
+    },
+    {
+      "name": "a foreign blocker assigned to another",
+      "entry": {
+        "item": {
+          "n": 19
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 5,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/5",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "blocked by acme/api#5 (reviewer-a)"
+    },
+    {
+      "name": "a foreign blocker without assignees is unassigned",
+      "entry": {
+        "item": {
+          "n": 20
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 21,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/21",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": []
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "blocked by acme/demo#21 (unassigned)"
+    },
+    {
+      "name": "a foreign blocker with two assignees",
+      "entry": {
+        "item": {
+          "n": 22
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 21,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/21",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    },
+                    {
+                      "login": "globex-dev"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "blocked by acme/demo#21 (reviewer-a,globex-dev)"
+    },
+    {
+      "name": "the first foreign blocker is named",
+      "entry": {
+        "item": {
+          "n": 23
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 24,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/24",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              },
+              {
+                "number": 25,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/25",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              },
+              {
+                "number": 6,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/6",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": []
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "blocked by acme/demo#25 (reviewer-a)"
+    },
+    {
+      "name": "the user's own blocker is chained",
+      "entry": {
+        "item": {
+          "n": 26
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 24,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/24",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "chained",
+      "why": "after acme/demo#24"
+    },
+    {
+      "name": "two of the user's own blockers",
+      "entry": {
+        "item": {
+          "n": 27
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 24,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/24",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              },
+              {
+                "number": 5,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/5",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    },
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "chained",
+      "why": "after acme/demo#24,acme/api#5"
+    },
+    {
+      "name": "a closed blocker is no blocker",
+      "entry": {
+        "item": {
+          "n": 28
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 24,
+                "state": "CLOSED",
+                "url": "https://github.com/acme/demo/issues/24",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "a chained item with a draft PR stays chained",
+      "entry": {
+        "item": {
+          "n": 29
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 24,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/24",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/41",
+                "state": "OPEN",
+                "isDraft": true,
+                "headRefName": "acme-demo/41-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "chained",
+      "why": "after acme/demo#24"
+    },
+    {
+      "name": "sub-issues in the scope make an umbrella",
+      "entry": {
+        "item": {
+          "n": 100,
+          "title": "Audit trail"
+        },
+        "issue": {
+          "subIssuesSummary": {
+            "total": 3,
+            "completed": 1
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 16,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              },
+              {
+                "number": 99,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "umbrella",
+      "why": "1/3 children closed"
+    },
+    {
+      "name": "sub-issues in another repository in the scope",
+      "entry": {
+        "item": {
+          "n": 101
+        },
+        "issue": {
+          "subIssuesSummary": {
+            "total": 1,
+            "completed": 0
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 5,
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "umbrella",
+      "why": "0/1 children closed"
+    },
+    {
+      "name": "sub-issues out of the scope are no umbrella",
+      "entry": {
+        "item": {
+          "n": 102
+        },
+        "issue": {
+          "subIssuesSummary": {
+            "total": 2,
+            "completed": 2
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 98,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "an umbrella with an open PR is still an umbrella",
+      "entry": {
+        "item": {
+          "n": 103
+        },
+        "issue": {
+          "subIssuesSummary": {
+            "total": 1,
+            "completed": 0
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 16,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          },
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/42",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "acme-demo/42-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "umbrella",
+      "why": "0/1 children closed"
+    },
+    {
+      "name": "an open PR, not a draft",
+      "entry": {
+        "item": {
+          "n": 31
+        },
+        "issue": {
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/43",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "acme-demo/43-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "in-review",
+      "why": null
+    },
+    {
+      "name": "a draft PR and an open one",
+      "entry": {
+        "item": {
+          "n": 32
+        },
+        "issue": {
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/44",
+                "state": "OPEN",
+                "isDraft": true,
+                "headRefName": "acme-demo/44-work"
+              },
+              {
+                "url": "https://github.com/acme/demo/pull/45",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "acme-demo/45-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "in-review",
+      "why": null
+    },
+    {
+      "name": "a draft PR resumes",
+      "entry": {
+        "item": {
+          "n": 33
+        },
+        "issue": {
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/46",
+                "state": "OPEN",
+                "isDraft": true,
+                "headRefName": "acme-demo/46-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "resume",
+      "why": null
+    },
+    {
+      "name": "a merged or closed PR is no PR",
+      "entry": {
+        "item": {
+          "n": 34
+        },
+        "issue": {
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/47",
+                "state": "MERGED",
+                "isDraft": false,
+                "headRefName": "acme-demo/47-work"
+              },
+              {
+                "url": "https://github.com/acme/demo/pull/48",
+                "state": "CLOSED",
+                "isDraft": true,
+                "headRefName": "acme-demo/48-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "Status In Progress resumes",
+      "entry": {
+        "item": {
+          "n": 35,
+          "status": "In Progress"
+        },
+        "issue": {}
+      },
+      "class": "resume",
+      "why": null
+    },
+    {
+      "name": "Status In Progress without a clone still resumes",
+      "entry": {
+        "item": {
+          "repo": "globex/tool",
+          "n": 4,
+          "status": "In Progress"
+        },
+        "issue": {}
+      },
+      "class": "resume",
+      "why": null
+    },
+    {
+      "name": "Status In Review without a PR",
+      "entry": {
+        "item": {
+          "n": 36,
+          "status": "In Review"
+        },
+        "issue": {}
+      },
+      "class": "blocked",
+      "why": "In Review without an open PR that closes it"
+    },
+    {
+      "name": "Status In Review with an open PR",
+      "entry": {
+        "item": {
+          "n": 37,
+          "status": "In Review"
+        },
+        "issue": {
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/49",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "acme-demo/49-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "in-review",
+      "why": null
+    },
+    {
+      "name": "Status In Review with a draft PR resumes",
+      "entry": {
+        "item": {
+          "n": 38,
+          "status": "In Review"
+        },
+        "issue": {
+          "closedByPullRequestsReferences": {
+            "nodes": [
+              {
+                "url": "https://github.com/acme/demo/pull/50",
+                "state": "OPEN",
+                "isDraft": true,
+                "headRefName": "acme-demo/50-work"
+              }
+            ]
+          }
+        }
+      },
+      "class": "resume",
+      "why": null
+    },
+    {
+      "name": "no local clone: it waits for its clone (P5-R38)",
+      "entry": {
+        "item": {
+          "repo": "globex/tool",
+          "n": 5
+        },
+        "issue": {}
+      },
+      "class": "todo",
+      "why": "waits for its clone"
+    },
+    {
+      "name": "otherwise todo",
+      "entry": {
+        "item": {
+          "n": 39
+        },
+        "issue": {}
+      },
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "otherwise todo, off the board",
+      "entry": {
+        "item": {
+          "n": 51,
+          "status": null
+        },
+        "issue": {}
+      },
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "a status word in another case is not the word",
+      "entry": {
+        "item": {
+          "n": 52,
+          "status": "on hold"
+        },
+        "issue": {}
+      },
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "the profile's hold word with a foreign blocker",
+      "entry": {
+        "item": {
+          "n": 62,
+          "status": "Paused"
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "class": "blocked",
+      "why": "blocked by acme/demo#16 (reviewer-a)"
+    },
+    {
+      "name": "In Review stays the in-review word",
+      "entry": {
+        "item": {
+          "n": 67,
+          "status": "In Review"
+        },
+        "issue": {}
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "class": "blocked",
+      "why": "In Review without an open PR that closes it"
+    },
+    {
+      "name": "the profile's hold word without a blocker",
+      "entry": {
+        "item": {
+          "n": 60,
+          "status": "Paused"
+        },
+        "issue": {}
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "rustOnly": true,
+      "class": "skipped",
+      "why": "Paused on the board"
+    },
+    {
+      "name": "the profile's hold word, its blockers closed",
+      "entry": {
+        "item": {
+          "n": 61,
+          "status": "Paused"
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "CLOSED",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": []
+                }
+              }
+            ]
+          }
+        }
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "rustOnly": true,
+      "class": "blocked",
+      "why": "on hold, its blockers are closed"
+    },
+    {
+      "name": "On Hold is no hold word for that profile",
+      "entry": {
+        "item": {
+          "n": 63,
+          "status": "On Hold"
+        },
+        "issue": {}
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "rustOnly": true,
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "the profile's done word",
+      "entry": {
+        "item": {
+          "n": 64,
+          "status": "Shipped"
+        },
+        "issue": {}
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "rustOnly": true,
+      "class": "done",
+      "why": null
+    },
+    {
+      "name": "Done is no done word for that profile",
+      "entry": {
+        "item": {
+          "n": 65,
+          "status": "Done"
+        },
+        "issue": {}
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "rustOnly": true,
+      "class": "todo",
+      "why": null
+    },
+    {
+      "name": "the profile's progress word resumes",
+      "entry": {
+        "item": {
+          "n": 66,
+          "status": "Doing"
+        },
+        "issue": {}
+      },
+      "board": {
+        "status": {
+          "progress": "Doing",
+          "hold": "Paused",
+          "done": "Shipped"
+        }
+      },
+      "rustOnly": true,
+      "class": "resume",
+      "why": null
+    }
+  ]
+}

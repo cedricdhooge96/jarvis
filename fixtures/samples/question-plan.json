@@ -1,0 +1,36 @@
+{
+  "kind": "plan",
+  "item": "acme-demo-101",
+  "card": {
+    "title": "Add the export button",
+    "outcome": "The runs table has an Export button that saves the shown runs as a CSV file.",
+    "approach": "Add the button to the table header and build the file from the rows the table shows.",
+    "changes": ["The table header gets an Export button.", "A new function builds the CSV text."],
+    "notDoing": ["No export of hidden columns."],
+    "doneWhen": ["The button saves a CSV file of the shown runs.", "A test reads the file back."],
+    "decide": [
+      {
+        "question": "Where does the Export button go?",
+        "answers": ["In the table header", "In the page toolbar"],
+        "default": 0
+      }
+    ],
+    "size": "small",
+    "risk": "low",
+    "files": 3,
+    "fields": ["outcome", "approach", "changes", "notDoing", "doneWhen", "youDecide"],
+    "wordLimit": 120,
+    "words": 96,
+    "review": { "kind": "doubt", "points": ["The plan does not say how a run with a comma in its name is written."] },
+    "detail": {
+      "codeMap": [["src/runs/Table.tsx", "the button in the header"], ["src/runs/csv.ts", "new: the CSV text"]],
+      "steps": [["1", "Write the CSV test first."], ["2", "Add the function, then the button."]],
+      "tests": [["The button saves a CSV file of the shown runs.", "e2e: click Export, read the download"]],
+      "alwaysNever": [["always", "Quote a field that holds a comma."]],
+      "risks": [["low", "A large table takes time to write."]],
+      "rejected": [["A server export", "the table already holds the rows"]],
+      "findings": [["doubt", "Commas in run names."]]
+    }
+  },
+  "askedAt": "2026-10-28T09:32:00Z"
+}

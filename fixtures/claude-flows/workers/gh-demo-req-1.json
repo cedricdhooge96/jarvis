@@ -1,0 +1,9 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "commit": "Add GET /version",
+      "text": "Added GET /version with its test.\nREADY: {head}"
+    }
+  ]
+}

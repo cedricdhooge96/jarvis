@@ -1,0 +1,9 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": { "size": "few", "clarity": "named", "novelty": "extend", "risk": "none", "tests": "present" },
+    "tierReason": "one login form over the auth service",
+    "tldr": "Let a person sign in with a passkey on the login page. Done when a saved passkey signs in and a wrong one shows the error.",
+    "questions": []
+  }
+}

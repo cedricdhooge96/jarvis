@@ -1,0 +1,29 @@
+---
+source: engine/src/protocol/mod.rs
+expression: "serde_json::to_value(to_wire(&store.snapshot()).inbox)?"
+---
+- at: "2026-10-30T09:35:00.000Z"
+  doneAt: ~
+  id: 1793352900000-command-seed
+  item: acme-demo-101
+  kind: command
+  note: ~
+  type: retry
+- at: "2026-10-30T09:46:00.000Z"
+  attachments: []
+  doneAt: ~
+  id: 1793353560000-request-seed
+  kind: request
+  note: ~
+  repo: ~
+  text: Show the run duration in the export file
+  type: text
+- at: "2026-10-30T09:48:00.000Z"
+  attachments: []
+  doneAt: "2026-10-30T09:50:00.000Z"
+  id: 1793353680000-request-other
+  kind: request
+  note: No clone of acme/other on this machine.
+  repo: acme/other
+  text: "acme/other#77"
+  type: issue

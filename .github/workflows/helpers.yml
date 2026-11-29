@@ -1,0 +1,194 @@
+name: helpers
+
+# The helper builds every bundle carries and the engine installs on each `wsl` and `ssh` host
+# (design 2026-11-09 remote, §4.4): four targets, uploaded with `--clobber` as assets
+# `jarvis-engine-<target>` to the release `tag`, which the caller made (a draft) before calling.
+# Two callers: app.yml on a push to main (`helpers-v<engine version>`, which `stage-engine.mjs`
+# downloads under JARVIS_HELPERS_FROM_RELEASE=1), and release.yml (`v<app version>`, built from the
+# tag's commit, design call 1, downloaded under JARVIS_HELPERS_FROM_RELEASE=v<app version>). Each
+# build is checked against the engine's version of this commit, read here: the tag says the app's
+# version on the release path, not the engine's. A caller grants `contents: write`. An upload to an
+# app release (a tag `v*`) runs ci/release/draft-guard.mjs first: the tag must still name this
+# run's commit and the release must still be a draft. A `helpers-v*` draft has no tag; it takes
+# each main push's builds.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release the four builds are uploaded to (it must exist)
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The Linux pair: x86_64 with musl-tools, aarch64 with cargo-zigbuild and zig (`ring` and `cc`
+  # need a C cross compiler). Both come with the private repository's runner image; a
+  # container on an older image has neither, and the job says so rather than skip the target.
+  helpers-linux:
+    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: zig and cargo-zigbuild are on the runner
+        run: |
+          for tool in zig cargo-zigbuild; do
+            if ! command -v "$tool" > /dev/null; then
+              echo "::error::$tool is not on this runner: install it, or rebuild the runner's image"
+              exit 1
+            fi
+          done
+          zig version
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      # As in app.yml's `ubuntu`: target/ links to one folder per runner beside the checkout.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      # `cargo pkgid` prints `<source>#jarvis-engine@<version>` (or `#<version>`).
+      - name: Read the engine's version
+        run: |
+          id=$(cargo pkgid --locked -p jarvis-engine)
+          echo "VERSION=${id##*[@#]}" >> "$GITHUB_ENV"
+
+      - name: Build x86_64-unknown-linux-musl
+        run: cargo build -p jarvis-engine --bin jarvis-engine --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Build aarch64-unknown-linux-musl
+        run: cargo zigbuild -p jarvis-engine --bin jarvis-engine --release --locked --target aarch64-unknown-linux-musl
+
+      # The x86_64 build runs here and names the engine's version. The aarch64 one cannot run on
+      # this runner: its ELF header must name AArch64 (e_machine 0xb7, little-endian).
+      - name: Check the builds
+        run: |
+          printed=$(target/x86_64-unknown-linux-musl/release/jarvis-engine --version)
+          echo "$printed"
+          [ "$printed" = "jarvis-engine $VERSION" ] || { echo "::error::the build says '$printed', the engine is $VERSION"; exit 1; }
+          machine=$(od -An -tx1 -j18 -N2 target/aarch64-unknown-linux-musl/release/jarvis-engine | tr -d ' ')
+          [ "$machine" = "b700" ] || { echo "::error::the aarch64 build's ELF machine is $machine, not b700"; exit 1; }
+
+      # An app release (`v*`) runs release.yml's draft guard first (ci/release/draft-guard.mjs).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: startsWith(inputs.tag, 'v')
+        with:
+          node-version-file: .nvmrc
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          dir="$RUNNER_TEMP/helpers"
+          rm -rf "$dir" && mkdir -p "$dir"
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            cp "target/$target/release/jarvis-engine" "$dir/jarvis-engine-$target"
+          done
+          case "$TAG" in v*) node ci/release/draft-guard.mjs "$TAG" ;; esac
+          gh release upload "$TAG" "$dir"/jarvis-engine-* --clobber
+
+  # The Mac pair, on the Apple silicon Mac: aarch64 natively, x86_64 with Apple's own toolchain.
+  # Spec §4.4: the install writes a build with `cat` and `chmod 755`, so the aarch64 build is run
+  # that way here: a copy `cat` wrote carries no quarantine flag, and an arm64 build must carry the
+  # linker's ad-hoc signature or macOS kills it. The x86_64 one runs only where Rosetta 2 is.
+  helpers-mac:
+    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      # As in app.yml's `bundle-macos`: target/ links to one folder per runner beside the checkout.
+      - name: Keep target/ on the runner
+        run: |
+          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
+          echo "target/ -> $dir"
+          mkdir -p "$dir"
+          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
+            echo "target/ passed 25 GB: emptied"
+            rm -rf "$dir" && mkdir -p "$dir"
+          fi
+          rm -rf target && ln -s "$dir" target
+
+      - name: Read the engine's version
+        run: |
+          id=$(cargo pkgid --locked -p jarvis-engine)
+          echo "VERSION=${id##*[@#]}" >> "$GITHUB_ENV"
+
+      - name: Build aarch64-apple-darwin and x86_64-apple-darwin
+        run: |
+          cargo build -p jarvis-engine --bin jarvis-engine --release --locked --target aarch64-apple-darwin
+          cargo build -p jarvis-engine --bin jarvis-engine --release --locked --target x86_64-apple-darwin
+
+      - name: A cat-written build runs
+        run: |
+          copy="$RUNNER_TEMP/jarvis-engine-cat"
+          rm -f "$copy"
+          cat target/aarch64-apple-darwin/release/jarvis-engine > "$copy"
+          chmod 755 "$copy"
+          codesign -dv "$copy" 2>&1 || true
+          printed=$("$copy" --version)
+          echo "$printed"
+          [ "$printed" = "jarvis-engine $VERSION" ] || { echo "::error::the build says '$printed', the engine is $VERSION"; exit 1; }
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then
+            printed=$(arch -x86_64 target/x86_64-apple-darwin/release/jarvis-engine --version)
+            echo "$printed"
+            [ "$printed" = "jarvis-engine $VERSION" ] || { echo "::error::the x86_64 build says '$printed', the engine is $VERSION"; exit 1; }
+          else
+            echo "no Rosetta 2 on this Mac: the x86_64 build was not run"
+          fi
+
+      # `--login-env` (helper/login_env.rs) reads `$SHELL -lc 'printf <marker>; env -0'`; macOS's
+      # login shell is zsh. Its first byte must be the marker: stricter than the helper, which
+      # reads only what follows the last marker, so a banner the runner's zsh prints fails here.
+      - name: The login shell's env read works on darwin
+        run: |
+          # `|| true`: under pipefail, zsh may die of SIGPIPE once `head` has its byte.
+          first=$(/bin/zsh -lc 'printf X; env -0' | head -c1 || true)
+          [ "$first" = "X" ] || { echo "::error::/bin/zsh -lc 'printf X; env -0' printed '$first' first, not X"; exit 1; }
+
+      # An app release (`v*`) runs release.yml's draft guard first (ci/release/draft-guard.mjs).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: startsWith(inputs.tag, 'v')
+        with:
+          node-version-file: .nvmrc
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          dir="$RUNNER_TEMP/helpers"
+          rm -rf "$dir" && mkdir -p "$dir"
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cp "target/$target/release/jarvis-engine" "$dir/jarvis-engine-$target"
+          done
+          case "$TAG" in v*) node ci/release/draft-guard.mjs "$TAG" ;; esac
+          gh release upload "$TAG" "$dir"/jarvis-engine-* --clobber

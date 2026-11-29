@@ -1,0 +1,727 @@
+{
+  "graphql": "PrFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 31
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_demo_31",
+              "number": 31,
+              "url": "https://github.com/acme/demo/pull/31",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-11-02T10:00:00Z",
+              "updatedAt": "2026-11-02T11:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "CLEAN",
+              "headRefOid": "3131313131313131313131313131313131313131",
+              "baseRefName": "main",
+              "changedFiles": 3,
+              "additions": 40,
+              "deletions": 8,
+              "headRefName": "gh-21",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "body": "Closes #21.\n\n## Screenshots\n\n![Settings](https://github.com/acme/demo/blob/3131313131313131313131313131313131313131/docs/shots/settings.png?raw=true)\n\n![Empty state](https://github.com/acme/demo/blob/3131313131313131313131313131313131313131/docs/shots/missing.png?raw=true)",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 21,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-11-02T10:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            },
+                            {
+                              "__typename": "StatusContext",
+                              "context": "lint",
+                              "state": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": [
+                  {
+                    "state": "COMMENTED",
+                    "submittedAt": "2026-11-02T10:30:00Z",
+                    "author": {
+                      "login": "copilot-pull-request-reviewer",
+                      "__typename": "Bot",
+                      "id": "BOT_copilot_pull_request_reviewer"
+                    },
+                    "commit": {
+                      "oid": "3131313131313131313131313131313131313131"
+                    }
+                  },
+                  {
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-02T10:50:00Z",
+                    "author": {
+                      "login": "reviewer-a",
+                      "__typename": "User",
+                      "id": "U_reviewer_a"
+                    },
+                    "commit": {
+                      "oid": "3131313131313131313131313131313131313131"
+                    }
+                  }
+                ]
+              },
+              "reviewRequests": {
+                "nodes": []
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "id": "PRRT_acme_demo_31_1",
+                    "isResolved": false,
+                    "comments": {
+                      "nodes": [
+                        {
+                          "author": {
+                            "login": "copilot-pull-request-reviewer",
+                            "__typename": "Bot",
+                            "id": "BOT_copilot_pull_request_reviewer"
+                          }
+                        }
+                      ]
+                    },
+                    "lastComment": {
+                      "nodes": [
+                        {
+                          "createdAt": "2026-11-02T10:40:00Z",
+                          "author": {
+                            "login": "acme-demo",
+                            "__typename": "User",
+                            "id": "U_acme_demo"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 2,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 32
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_demo_32",
+              "number": 32,
+              "url": "https://github.com/acme/demo/pull/32",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-11-02T10:00:00Z",
+              "updatedAt": "2026-11-02T11:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "3232323232323232323232323232323232323232",
+              "baseRefName": "main",
+              "changedFiles": 2,
+              "additions": 15,
+              "deletions": 3,
+              "headRefName": "reviewer-a/login-redirect",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "body": "Closes #22.",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 22,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-11-02T10:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "PENDING",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "IN_PROGRESS",
+                              "conclusion": null
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "acme-demo",
+                      "id": "U_acme_demo"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 2,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 34
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_demo_34",
+              "number": 34,
+              "url": "https://github.com/acme/demo/pull/34",
+              "state": "MERGED",
+              "mergedAt": "2026-11-01T15:00:00Z",
+              "isDraft": false,
+              "createdAt": "2026-11-02T10:00:00Z",
+              "updatedAt": "2026-11-02T11:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "CLEAN",
+              "headRefOid": "3434343434343434343434343434343434343434",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 6,
+              "deletions": 0,
+              "headRefName": "gh-24",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "body": "Closes #24.",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 24,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-11-02T10:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            },
+                            {
+                              "__typename": "StatusContext",
+                              "context": "lint",
+                              "state": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": [
+                  {
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-01T14:00:00Z",
+                    "author": {
+                      "login": "reviewer-a",
+                      "__typename": "User",
+                      "id": "U_reviewer_a"
+                    },
+                    "commit": {
+                      "oid": "3434343434343434343434343434343434343434"
+                    }
+                  }
+                ]
+              },
+              "reviewRequests": {
+                "nodes": []
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 2,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 35
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_demo_35",
+              "number": 35,
+              "url": "https://github.com/acme/demo/pull/35",
+              "state": "MERGED",
+              "mergedAt": "2026-11-01T16:00:00Z",
+              "isDraft": false,
+              "createdAt": "2026-11-02T10:00:00Z",
+              "updatedAt": "2026-11-02T11:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "CLEAN",
+              "headRefOid": "3535353535353535353535353535353535353535",
+              "baseRefName": "main",
+              "changedFiles": 4,
+              "additions": 52,
+              "deletions": 17,
+              "headRefName": "gh-25",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "body": "Closes #25.",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 25,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-11-02T10:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            },
+                            {
+                              "__typename": "StatusContext",
+                              "context": "lint",
+                              "state": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": [
+                  {
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-01T15:30:00Z",
+                    "author": {
+                      "login": "reviewer-a",
+                      "__typename": "User",
+                      "id": "U_reviewer_a"
+                    },
+                    "commit": {
+                      "oid": "3535353535353535353535353535353535353535"
+                    }
+                  }
+                ]
+              },
+              "reviewRequests": {
+                "nodes": []
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 2,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 36
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_demo_36",
+              "number": 36,
+              "url": "https://github.com/acme/demo/pull/36",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": true,
+              "createdAt": "2026-11-02T10:00:00Z",
+              "updatedAt": "2026-11-02T11:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "DRAFT",
+              "headRefOid": "3636363636363636363636363636363636363636",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 2,
+              "deletions": 2,
+              "headRefName": "gh-26",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "body": "Closes #26.",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 26,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-11-02T10:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            },
+                            {
+                              "__typename": "StatusContext",
+                              "context": "lint",
+                              "state": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "reviewer-a",
+                      "id": "U_reviewer_a"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 2,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 37
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_demo_37",
+              "number": 37,
+              "url": "https://github.com/acme/demo/pull/37",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-11-02T10:00:00Z",
+              "updatedAt": "2026-11-02T11:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "3737373737373737373737373737373737373737",
+              "baseRefName": "main",
+              "changedFiles": 6,
+              "additions": 120,
+              "deletions": 30,
+              "headRefName": "gh-27",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/demo"
+              },
+              "body": "Closes #27.",
+              "closingIssuesReferences": {
+                "nodes": [
+                  {
+                    "number": 27,
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    }
+                  }
+                ]
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-11-02T10:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            },
+                            {
+                              "__typename": "StatusContext",
+                              "context": "lint",
+                              "state": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "reviewer-a",
+                      "id": "U_reviewer_a"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 2,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

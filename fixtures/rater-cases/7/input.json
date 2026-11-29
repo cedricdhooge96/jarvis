@@ -1,0 +1,18 @@
+{
+  "n": 47,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "The weekly email lists overdue tasks",
+    "body": "Add an \"Overdue\" section to the weekly summary email with every overdue task, oldest due date first.\n\nAcceptance: a task due by today is listed.",
+    "issueType": "Task",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

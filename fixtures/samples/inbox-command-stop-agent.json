@@ -1,0 +1,8 @@
+{
+  "kind": "command",
+  "type": "stopAgent",
+  "item": "acme-demo-101",
+  "at": "2026-10-28T09:56:00Z",
+  "doneAt": null,
+  "note": null
+}

@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "Question: Why does checkout fail for a card saved before the migration?\nFindings:\n- A card saved before the migration has no card id.\n- The checkout reads the missing id as null and fails with a 500.\nEvidence:\n- src/cards/store.ts:88\n- The probe saved such a card in the sandbox: checkout failed with a 500; a card saved after the migration (the control) went through.\nNext:\n- Backfill the card ids of cards saved before the migration\n- Refuse a null card id at checkout with a clear error\nREPORT: done"
+    }
+  ]
+}

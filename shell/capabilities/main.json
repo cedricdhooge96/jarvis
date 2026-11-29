@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the HUD window may call. The UI uses only the app's own commands (invoke, Channel: no core plugin permission needed; a Channel's data fetch is exempt) and the opener. No core:*:default set: the UI imports no event, path, window, app, image, menu, tray or resources API. The one core permission is the debug build's devtools shortcut (Tauri injects that script in debug only). No shell and no notification permission: the Rust side spawns the engine and raises notifications. Any http or https link opens in the default browser, and nothing runs on this machine: a QA link goes to a Worker's dev server, on localhost or by the QA address the user set for its host, a name this static list cannot hold. A tool's sign-in page does not use this scope: the HUD opens it through the shell's own command open_sign_in, which opens only the sign-in addresses of shell/src/sign_in.rs (P5-R13: GitHub's device page exactly, Claude Code's sign-in page by its parsed parts).",
+  "windows": ["main"],
+  "permissions": [
+    "core:webview:allow-internal-toggle-devtools",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://*" },
+        { "url": "http://*" }
+      ]
+    }
+  ]
+}

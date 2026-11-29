@@ -1,0 +1,18 @@
+{
+  "n": 62,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "Split a task's owner into a name and an email",
+    "body": "A task stores its owner as one text column, `owner`, written as `Name <email>` (src/server/store/migrations/0003_tasks.sql). Split it into `owner_name` and `owner_email`: a new migration adds both columns, fills them from every existing row, and drops `owner`. The store and GET /tasks return `ownerName` and `ownerEmail` in place of `owner`. An existing owner with no `<email>` part keeps its whole text as the name, with an empty email.\n\nDone when every existing task shows the same name and email after the migration as its `owner` held before.",
+    "issueType": "Task",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

@@ -1,0 +1,188 @@
+{
+  "graphql": "ReadRatingFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 31
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 31,
+              "url": "https://github.com/acme/demo/issues/31",
+              "title": "Add a retry to the webhook sender",
+              "body": "Retry a failed webhook call twice with a back-off. Done when a failing endpoint sees three calls.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 32
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 32,
+              "url": "https://github.com/acme/demo/issues/32",
+              "title": "Guard the admin export behind a role",
+              "body": "Only an admin may download the export. Done when another user gets a 403.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 33
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 33,
+              "url": "https://github.com/acme/demo/issues/33",
+              "title": "Rename the account fields everywhere",
+              "body": "Rename the account fields across the API, the UI and the jobs. Done when no old name is left.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

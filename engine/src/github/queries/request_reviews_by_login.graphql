@@ -1,0 +1,8 @@
+# Asks people and bots to review by their logins (fact F15, Ruling R33), beside those already
+# asked (`union: true`): the PR the engine opened gets the Setup's reviewers and, when the
+# rating says so, the AI reviewer's bot. A mutation has no `rateLimit`.
+mutation RequestReviewsByLogin($pullRequestId: ID!, $userLogins: [String!], $botLogins: [String!], $union: Boolean!) {
+  requestReviewsByLogin(input: { pullRequestId: $pullRequestId, userLogins: $userLogins, botLogins: $botLogins, union: $union }) {
+    pullRequest { id }
+  }
+}

@@ -1,0 +1,1182 @@
+@import "tailwindcss";
+
+/*
+ * The HUD's tokens and keyframes. One dark palette: the tokens do not change by colour
+ * scheme and there is no `dark:` variant.
+ *
+ * Three layers (`.claude/rules/ui-components.md`, Tokens). To change a colour, change a token:
+ * - primitives: the palette, named by what it is. Only the two layers below read them.
+ * - semantic: what a colour means. Components, recipes and the scoped CSS below read these.
+ * - component: one part's own lever, over a semantic token, or over a primitive that only
+ *   that part wears (the reactor's housing and shell).
+ * Sizes take no tokens of their own (Ruling 19h): Tailwind's default scales (`text-sm`,
+ * `tracking-widest`, `leading-normal`, the spacing scale) where today's value is on them, and
+ * the arbitrary value where it is not: a debt, until it is snapped onto the scale.
+ */
+@theme {
+  /* Primitives: the palette. */
+  --color-field: #05090f;
+  --color-panel: #0b1622;
+  --color-line: #1e3a52;
+  --color-text: #dceaf5;
+  --color-muted: #8fa6ba;
+  --color-cyan: #4fd8ff;
+  --color-cyan-hover: #9be8ff;
+  --color-cyan-dim: #2a8fb0;
+  --color-slate: #3a5266;
+  --color-gold: #f2b84b;
+  /* Picked by the user on 2026-11-01 for a QA plan (improvements item 1); its tint below. */
+  --color-orange: #ff8c42;
+  --color-red: #ff5a66;
+  --color-green: #5be39a;
+  --color-green-dim: #1f5a3e;
+  --color-violet: #c39bff;
+  --color-violet-tint: #1a1330;
+  /* The Plan card's inner rule and its picked chip's fill (board 5.2), and the pale gold of a reviewer doubt's words (board 5.9). */
+  --color-violet-edge: #3a2f5c;
+  --color-violet-chip: #2a1f4a;
+  --color-gold-soft: #f7dca4;
+  --color-gold-tint: #17130a;
+  /* The rule between a start card's rows (board 4.4). */
+  --color-gold-edge: #3a2f14;
+  --color-orange-tint: #1f1008;
+  --color-red-tint: #1a0d12;
+  --color-hex: #0c1c2a;
+  --color-housing: #070d15;
+  --color-core-shell: #0a1a26;
+  --color-cyan-tint: #0d2a3a;
+  --color-core-hot: #dff8ff;
+  /* The state system's (board 0.1): the merge green's tint, its soft word and its edge, a down machine's ring, the orbit's glint, an unread gate. */
+  --color-green-tint: #0c1f16;
+  --color-green-soft: #7fd3a5;
+  --color-green-edge: #1d4430;
+  --color-red-dim: #b8434d;
+  --color-cyan-orbit: #c9f3ff;
+  --color-slate-deep: #24384a;
+  /*
+   * A deep cyan, a press's tint: every word colour that lies on it keeps 4.5:1 (fg 11.3, muted 5.5, orange 6.0,
+   * cyan 8.3, gold 7.8, green 8.5, violet 6.2, red 4.6, the tightest; pressed.test.tsx checks each).
+   * Darker than a tint that would show by itself, so a press also turns an edge or the hex's ring.
+   */
+  --color-cyan-deep: #10303e;
+  /* What a modal dialog lays over the page. */
+  --color-scrim: rgb(5 9 15 / 0.72);
+
+  /* Semantic: surfaces. */
+  --color-surface-page: var(--color-field);
+  --color-surface-field: var(--color-field);
+  --color-surface-panel: var(--color-panel);
+  --color-surface-cell: var(--color-hex);
+  --color-surface-scrim: var(--color-scrim);
+
+  /* Semantic: text and edges. */
+  --color-fg: var(--color-text);
+  --color-fg-muted: var(--color-muted);
+  /* Text on a filled control of any meaning (a primary button, a pressed verdict, the reactor core). */
+  --color-fg-on-fill: var(--color-field);
+  --color-edge: var(--color-line);
+
+  /* Semantic: interaction. */
+  --color-accent: var(--color-cyan);
+  --color-accent-hover: var(--color-cyan-hover);
+  --color-accent-dim: var(--color-cyan-dim);
+  --color-accent-tint: var(--color-cyan-tint);
+  --color-focus: var(--color-cyan-hover);
+  /* The hottest glow: the reactor's core. */
+  --color-highlight: var(--color-core-hot);
+  /*
+   * A held control (the `pressed` variant, components/ui/pressed.ts), on a touch screen too:
+   * `pressed` is the step past a fill (a filled control's fill, an attention control's edge);
+   * `pressed-tint` lies under a pressed row whose words keep their own colours. An outlined or
+   * bare control fills with its own tone instead, so it needs no token of its own.
+   */
+  --color-pressed: var(--color-core-hot);
+  --color-pressed-tint: var(--color-cyan-deep);
+
+  /*
+   * Semantic: what a cell's state means. A cell's word and ring, a card's frame and its rows
+   * read the same token. A tint is hand-picked, not derived (Ruling 19g), so a new state is a
+   * pair: its colour and its tint.
+   */
+  --color-state-question: var(--color-gold);
+  --color-state-question-tint: var(--color-gold-tint);
+  /* A QA plan that waits on the user's tests: its own type, apart from a Question. */
+  --color-state-qa: var(--color-orange);
+  --color-state-qa-tint: var(--color-orange-tint);
+  /* A rating's risk that tests would not catch, data or guard (board 4.4's "large · data"). */
+  --color-risk: var(--color-orange);
+  /* A gate asks before a start, and a permission asks to allow a call: both wait on the user, in the Question's gold (they differ by ring and word). */
+  --color-state-start: var(--color-gold);
+  --color-state-start-tint: var(--color-gold-tint);
+  --color-state-start-edge: var(--color-gold-edge);
+  --color-state-permission: var(--color-gold);
+  --color-state-permission-tint: var(--color-gold-tint);
+  /* A repository's setup card asks the user to confirm how Jarvis works there (user-flow P1, Decision D1): gold, as START?. */
+  --color-state-setup: var(--color-gold);
+  --color-state-setup-tint: var(--color-gold-tint);
+  /* A plan the reviewer doubts, asked of the user. */
+  --color-state-plan: var(--color-violet);
+  --color-state-plan-tint: var(--color-violet-tint);
+  --color-state-plan-edge: var(--color-violet-edge);
+  --color-state-plan-chip: var(--color-violet-chip);
+  /*
+   * The end of a Research flow (board 5.6, user-flow P4): the REPORT card in cyan on the cyan tint, as the board draws it.
+   * Its cell and its state word take board 0.1's "needs you" gold (Ruling R20: colour says who acts, and the user decides
+   * the next step). The end of a Brainstorm flow (board 5.7): the DESIGN card in the plan's violet.
+   */
+  --color-state-report: var(--color-cyan);
+  --color-state-report-tint: var(--color-cyan-tint);
+  --color-state-report-cell: var(--color-state-question);
+  --color-state-report-cell-tint: var(--color-state-question-tint);
+  --color-state-design: var(--color-violet);
+  --color-state-design-tint: var(--color-violet-tint);
+  --color-state-design-edge: var(--color-violet-edge);
+  /* A PR that waits for the user's merge: its frame, tint and edge. */
+  --color-state-merge: var(--color-green);
+  --color-state-merge-tint: var(--color-green-tint);
+  --color-state-merge-edge: var(--color-green-edge);
+  --color-state-blocked: var(--color-red);
+  --color-state-blocked-tint: var(--color-red-tint);
+  --color-state-merged: var(--color-green-soft);
+  --color-state-merged-ring: color-mix(in srgb, var(--color-green) 55%, transparent);
+  /* A merged cell's check mark, in the merge green. */
+  --color-state-merged-check: var(--color-green);
+  /* A PR in its checks, and the cell that waits on others (reviewer or CI). */
+  --color-state-pr: var(--color-cyan);
+  --color-state-others-ring: var(--color-cyan-dim);
+  /* The working cell's orbiting glint. */
+  --color-state-orbit: var(--color-cyan-orbit);
+  /* A held Item: a ring and a hatch that say it is parked, not worked. */
+  --color-state-held: var(--color-slate);
+  /* Held work's ground (the paused banner, D6) and its word (PAUSED, a held cell's word): slate is too dark to read. */
+  --color-state-held-tint: var(--color-hex);
+  --color-state-held-word: var(--color-muted);
+  /* A working Worker whose machine is unreachable: the word, and its dimmer dashed ring. */
+  --color-state-down: var(--color-red);
+  --color-state-down-ring: var(--color-red-dim);
+  --color-state-down-tint: var(--color-red-tint);
+  --color-state-working: var(--color-cyan);
+  --color-state-working-dim: var(--color-cyan-dim);
+  --color-state-working-tint: var(--color-cyan-tint);
+  --color-state-idle: var(--color-muted);
+
+  /* Semantic: feedback. */
+  --color-danger: var(--color-red);
+  --color-danger-tint: var(--color-red-tint);
+  --color-success: var(--color-green);
+  --color-success-dim: var(--color-green-dim);
+  /* Done work's ground: a done batch's chip (board 6.3's `.chip.ok`, D9). */
+  --color-success-tint: var(--color-green-tint);
+  /* Waits on the user: their move, a queued start, a workflow fact to check. */
+  --color-attention: var(--color-gold);
+  --color-attention-tint: var(--color-gold-tint);
+  /* The words inside an attention strip (a reviewer doubt on the Plan card). */
+  --color-attention-soft: var(--color-gold-soft);
+  /* Under way without the user: a running or waiting gate, a reviewer's or CI's move. */
+  --color-progress: var(--color-cyan);
+  --color-progress-tint: var(--color-cyan-tint);
+  /* Not in play: a gate not read, a switch off, a disabled stepper, an offline reactor. */
+  --color-inactive: var(--color-slate);
+  /* A gate arc that is off in this flow (a "na" gate), a step deeper than the inactive slate. */
+  --color-gate-off: var(--color-slate-deep);
+
+  /* Component: the reactor's own levers. */
+  --color-reactor-housing: var(--color-housing);
+  --color-reactor-shell: var(--color-core-shell);
+  --color-scrollbar-thumb: var(--color-edge);
+  --color-scrollbar-track: var(--color-surface-page);
+
+  --font-body: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Orbitron", "Chakra Petch", system-ui, sans-serif;
+  --font-mono: "Share Tech Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* The one breakpoint: 1200px and up is the three-column desktop. */
+  --breakpoint-wide: 75rem;
+
+  /*
+   * The PR view's one container size (Ruling 2-R32): its slot is at most this wide, and below it (the 320px reactor
+   * column of a 1280x800 window) the view takes its narrow layout: `max-w-pr-view`, `@max-pr-view:`, `@min-pr-view:`.
+   */
+  --container-pr-view: 27.5rem;
+
+  --animate-cell-flip: cell-flip 300ms ease-out;
+  --animate-card-enter: card-enter 250ms ease-out;
+  --animate-fold-in: fold-in 250ms ease-out;
+  --animate-unfold: unfold 250ms ease-out;
+  --animate-spin-slow: spin 60s linear infinite;
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
+  --animate-upload-sweep: upload-sweep 1.2s linear infinite;
+  /*
+   * The state system's motion (board 0.1, `flow.css` `st-*`). A ring breathes in opacity, its glow
+   * beside it, and a card's glow is a box-shadow in `--card-glow`; "fast" is the pulse of a permission.
+   * The orbit and the crawl are dash offsets (the orbit's path is 300 long, the crawl's period 5), a
+   * sweep draws a path of `pathLength="1"`, a flash and a sweep play once. A rule that runs one sits
+   * in `prefers-reduced-motion: no-preference`, so reduced motion needs no rule to outrank it.
+   */
+  --animate-state-ring: state-ring 2.4s ease-in-out infinite;
+  --animate-state-ring-fast: state-ring 1.2s ease-in-out infinite;
+  --animate-state-glow: state-glow 2.4s ease-in-out infinite;
+  --animate-state-glow-fast: state-glow 1.2s ease-in-out infinite;
+  --animate-state-orbit: state-orbit 6s linear infinite;
+  --animate-state-crawl: state-crawl 1.5s linear infinite;
+  --animate-state-fade: state-fade 3s ease-in-out infinite;
+  --animate-state-flash: state-flash 600ms ease-out 1 both;
+  --animate-state-sweep: state-sweep 800ms ease-out 1 both;
+  --animate-card-glow: card-glow 2.4s ease-in-out infinite;
+  --animate-card-glow-fast: card-glow 1.2s ease-in-out infinite;
+
+  @keyframes cell-flip {
+    from {
+      transform: perspective(600px) rotateY(90deg);
+    }
+    to {
+      transform: perspective(600px) rotateY(0deg);
+    }
+  }
+
+  @keyframes card-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+
+  @keyframes fold-in {
+    from {
+      grid-template-rows: 0fr auto;
+      opacity: 0;
+    }
+  }
+
+  @keyframes unfold {
+    from {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* An uploading file's bar sweeps along its chip's bottom edge (`.chip.uploading::after`). */
+  @keyframes upload-sweep {
+    from {
+      background-position: -40% 0;
+    }
+    to {
+      background-position: 140% 0;
+    }
+  }
+
+  @keyframes breathe {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes state-ring {
+    0%,
+    100% {
+      opacity: 0.6;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes state-glow {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    50% {
+      opacity: 0.5;
+    }
+  }
+
+  @keyframes state-orbit {
+    to {
+      stroke-dashoffset: -300;
+    }
+  }
+
+  @keyframes state-crawl {
+    to {
+      stroke-dashoffset: -10;
+    }
+  }
+
+  @keyframes state-fade {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes state-flash {
+    0% {
+      opacity: 0;
+    }
+    13% {
+      opacity: 0.85;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes state-sweep {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes card-glow {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 transparent;
+    }
+    50% {
+      box-shadow: 0 0 12px 0 var(--card-glow);
+    }
+  }
+}
+
+/*
+ * A control held down by a finger or the mouse (`:active`), and live: never `disabled` or
+ * `aria-disabled="true"`. Unlike `hover`, it is not behind `(hover: hover)`, so a phone shows it.
+ * Two `:not()`s keep it as specific as the primitives' `hover:not-disabled:not-aria-disabled:`, and
+ * a custom variant sorts after the built-in ones, so a mouse press shows over the hover look.
+ */
+@custom-variant pressed (&:active:not(:disabled):not([aria-disabled="true"]));
+
+/*
+ * The base, decided once (Plan B Task 4): Tailwind's preflight stays, and the HUD's own base
+ * (its `:root`, `body`, element and `[hidden]` rules) is here, once. What
+ * preflight resets and the HUD relies on is restored here too, never per component.
+ */
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-surface-page);
+    color: var(--color-fg);
+    font-family: var(--font-body);
+    font-size: var(--text-sm);
+    line-height: var(--leading-normal);
+  }
+
+  h2,
+  p {
+    margin: 0;
+  }
+
+  /* Preflight's `font: inherit` gives a button the body's 1.5; it keeps the UA's `normal`. */
+  button {
+    line-height: normal;
+  }
+
+  /* Preflight's `text-decoration: inherit` drops the UA's underline, which a link keeps; a badge sets none. */
+  a {
+    color: var(--color-accent);
+    text-decoration: underline;
+  }
+
+  /* Behind `(hover: hover)`, as Tailwind's `hover:` is: a tapped link on a phone keeps no hover colour. */
+  @media (hover: hover) {
+    a:hover {
+      color: var(--color-accent-hover);
+    }
+  }
+
+  @media (width >= 75rem) {
+    html,
+    body,
+    #root {
+      height: 100%;
+      overflow: hidden;
+    }
+  }
+}
+
+/*
+ * Scoped CSS for what utilities cannot express (spec §3, Styling): the hex cells' clip-path,
+ * their states and frames (board 0.1), and the reactor's SVG strokes by HUD state. The markup
+ * keeps its class and `data-*` hooks for these selectors.
+ */
+@layer components {
+  /* Hive: the field and its absolutely placed cells, at --x/--y (desktop) or --px/--py (phone). */
+  .hive-field {
+    position: relative;
+    width: var(--hive-width, 376px);
+    height: var(--field-height);
+  }
+
+  @media (width >= 137.5rem) {
+    .hive-field {
+      zoom: 1.2;
+    }
+  }
+
+  .cell {
+    --glow: var(--cell-ink, var(--color-accent));
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: 150px;
+    height: 130px;
+    transition: filter 160ms ease-out;
+  }
+
+  .cell .hx {
+    position: absolute;
+    width: 150px;
+    height: 130px;
+    clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+    transition: background-color 160ms ease-out;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 0 26px;
+    border: 0;
+    background: var(--cell-fill, var(--color-surface-cell));
+    color: var(--color-fg);
+    font-family: "Chakra Petch", sans-serif;
+    font-size: var(--text-xs);
+    line-height: var(--leading-tight);
+    text-align: center;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .cell .hx:focus-visible {
+    outline: none;
+  }
+
+  /* The state's ink: its word, "selected" and a lone "?" (`.word`); a cell with no state (the add tile) keeps its own. */
+  .cell .word {
+    color: var(--cell-ink, currentColor);
+  }
+
+  /*
+   * The states of board 0.1. Each class sets the four custom properties and nothing else: the hex's fill, the ink
+   * of its word, the ring's colour and width. A state with no ring has none (`HexCell` draws no ring for it).
+   */
+  .cell-start {
+    --cell-fill: var(--color-state-start-tint);
+    --cell-ink: var(--color-state-start);
+    --cell-ring: var(--color-state-start);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-question {
+    --cell-fill: var(--color-state-question-tint);
+    --cell-ink: var(--color-state-question);
+    --cell-ring: var(--color-state-question);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-permission {
+    --cell-fill: var(--color-state-permission-tint);
+    --cell-ink: var(--color-state-permission);
+    --cell-ring: var(--color-state-permission);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-plan {
+    --cell-fill: var(--color-state-plan-tint);
+    --cell-ink: var(--color-state-plan);
+    --cell-ring: var(--color-state-plan);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-report {
+    --cell-fill: var(--color-state-report-cell-tint);
+    --cell-ink: var(--color-state-report-cell);
+    --cell-ring: var(--color-state-report-cell);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-design {
+    --cell-fill: var(--color-state-design-tint);
+    --cell-ink: var(--color-state-design);
+    --cell-ring: var(--color-state-design);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-qa {
+    --cell-fill: var(--color-state-qa-tint);
+    --cell-ink: var(--color-state-qa);
+    --cell-ring: var(--color-state-qa);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-merge {
+    --cell-fill: var(--color-state-merge-tint);
+    --cell-ink: var(--color-state-merge);
+    --cell-ring: var(--color-state-merge);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-down {
+    --cell-fill: var(--color-state-down-tint);
+    --cell-ink: var(--color-state-down);
+    --cell-ring: var(--color-state-down-ring);
+    --cell-ring-width: 1.4px;
+  }
+
+  .cell-blocked {
+    --cell-fill: var(--color-state-blocked-tint);
+    --cell-ink: var(--color-state-blocked);
+    --cell-ring: var(--color-state-blocked);
+    --cell-ring-width: 2.4px;
+  }
+
+  .cell-starting {
+    --cell-fill: var(--color-surface-cell);
+    --cell-ink: var(--color-state-working);
+    --cell-ring: var(--color-state-working-dim);
+    --cell-ring-width: 1.4px;
+  }
+
+  .cell-working {
+    --cell-fill: var(--color-surface-cell);
+    --cell-ink: var(--color-state-working);
+    --cell-ring: var(--color-state-working);
+    --cell-ring-width: 1.4px;
+  }
+
+  .cell-pr {
+    --cell-fill: var(--color-surface-cell);
+    --cell-ink: var(--color-state-pr);
+    --cell-ring: transparent;
+    --cell-ring-width: 0;
+  }
+
+  .cell-others {
+    --cell-fill: var(--color-surface-cell);
+    --cell-ink: var(--color-state-pr);
+    --cell-ring: var(--color-state-others-ring);
+    --cell-ring-width: 1.4px;
+  }
+
+  .cell-held {
+    --cell-fill: var(--color-surface-cell);
+    --cell-ink: var(--color-state-held-word);
+    --cell-ring: var(--color-state-held);
+    --cell-ring-width: 1.4px;
+  }
+
+  .cell-todo,
+  .cell-skipped {
+    --cell-fill: var(--color-surface-cell);
+    --cell-ink: var(--color-state-idle);
+    --cell-ring: transparent;
+    --cell-ring-width: 0;
+  }
+
+  .cell-merged {
+    --cell-fill: var(--color-surface-cell);
+    --cell-ink: var(--color-state-merged);
+    --cell-ring: var(--color-state-merged-ring);
+    --cell-ring-width: 1.4px;
+  }
+
+  /* The frame over the hex (`HexCell`): its parts read the state's properties; it takes no pointer. */
+  .cell-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+  }
+
+  .cell-glow {
+    stroke: var(--cell-ring);
+    stroke-width: 7px;
+    opacity: 0;
+  }
+
+  /* The ring breathes in `opacity`, on an element that paints no fill. */
+  .cell-ring {
+    stroke: var(--cell-ring);
+    stroke-width: var(--cell-ring-width);
+  }
+
+  /* A held agent (PERMISSION) and an unreached machine (MACHINE DOWN) wear a dashed ring. */
+  .cell-permission .cell-ring,
+  .cell-down .cell-ring {
+    stroke-dasharray: 6 4;
+  }
+
+  /* The working cell's glint, one dash of a path 300 long (`pathLength`). */
+  .cell-orbit {
+    stroke: var(--color-state-orbit);
+    stroke-width: 3px;
+    stroke-linecap: round;
+    stroke-dasharray: 38 262;
+  }
+
+  .cell-hatch {
+    opacity: 0.55;
+  }
+
+  .cell-hatch-line {
+    stroke: var(--color-state-held);
+    stroke-width: 2;
+  }
+
+  .cell-flash {
+    fill: var(--color-state-blocked);
+    opacity: 0;
+  }
+
+  /* MERGED's check: drawn at rest (`pathLength="1"`, dash 1 at offset 0); it sweeps once on arrival. */
+  .cell-check path {
+    fill: none;
+    stroke: var(--color-state-merged-check);
+    stroke-width: 2px;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+
+  /*
+   * The outline, outside the state's ring, which stays (R13): the selection's 1px, the keyboard focus's 2px, an
+   * open phone fold's group and a press. None shows by default.
+   */
+  .cell-outline {
+    stroke: transparent;
+    stroke-width: 1px;
+    transform: scale(1.05);
+    transform-box: view-box;
+    transform-origin: center;
+    transition: stroke 160ms ease-out;
+  }
+
+  /* Over its neighbours (a later cell's hex would hide the outline's outer half); hover and press stay above. */
+  .cell.is-selected,
+  .cell:has(.hx:focus-visible),
+  .cell[class*="in-fold-"] {
+    z-index: 1;
+  }
+
+  .cell.is-selected .cell-outline {
+    stroke: var(--color-focus);
+  }
+
+  .cell:has(.hx:focus-visible) .cell-outline {
+    stroke: var(--color-focus);
+    stroke-width: 2px;
+  }
+
+  /* An open phone fold: its own cell outlined in its word's tone, never the cells it shows (board 0.1; a desktop has no folds). */
+  @media (width < 75rem) {
+    .cell.in-fold-todo .cell-outline {
+      stroke: color-mix(in srgb, var(--color-state-idle) 70%, transparent);
+      stroke-width: 2px;
+    }
+
+    .cell.in-fold-merged .cell-outline {
+      stroke: color-mix(in srgb, var(--color-state-merged) 70%, transparent);
+      stroke-width: 2px;
+    }
+  }
+
+  .cell.flip {
+    animation: var(--animate-cell-flip);
+  }
+
+  /*
+   * The state's motion (board 0.1): the eight asks breathe their ring and glow (a permission at the pulse's pace), the
+   * working cell's glint orbits, a starting cell's ring fades, and a cell that arrives at BLOCKED or MERGED flashes or
+   * sweeps its check once. Only where motion is allowed, so no rule here can outrank the reduced-motion one below.
+   */
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.cell-start, .cell-question, .cell-plan, .cell-report, .cell-design, .cell-qa, .cell-merge) .cell-ring {
+      animation: var(--animate-state-ring);
+    }
+
+    :is(.cell-start, .cell-question, .cell-plan, .cell-report, .cell-design, .cell-qa, .cell-merge) .cell-glow {
+      animation: var(--animate-state-glow);
+    }
+
+    .cell-permission .cell-ring {
+      animation: var(--animate-state-ring-fast);
+    }
+
+    .cell-permission .cell-glow {
+      animation: var(--animate-state-glow-fast);
+    }
+
+    .cell-working .cell-orbit {
+      animation: var(--animate-state-orbit);
+    }
+
+    .cell-starting .cell-ring {
+      animation: var(--animate-state-fade);
+    }
+
+    .cell-blocked.is-arriving .cell-flash {
+      animation: var(--animate-state-flash);
+    }
+
+    .cell-merged.is-arriving .cell-check path {
+      animation: var(--animate-state-sweep);
+    }
+  }
+
+  @media (hover: hover) {
+    .cell:has(button.hx:hover:not(:disabled)) {
+      z-index: 2;
+      filter: drop-shadow(0 0 10px color-mix(in srgb, var(--glow) 45%, transparent));
+    }
+
+    .cell:not(.add-tile) button.hx:hover {
+      background: color-mix(in srgb, var(--cell-fill, var(--color-surface-cell)), var(--color-accent) 10%);
+    }
+
+    .add-tile:has(.hx:hover:not(:disabled)) .add-outline {
+      transform: scale(1.05);
+    }
+
+    .add-tile:has(.hx:active:not(:disabled):not([aria-disabled="true"])) .add-outline {
+      transform: scale(1.02);
+    }
+
+    .add-tile:has(.hx:hover:not(:disabled)) .add-outline polygon {
+      stroke: var(--color-accent-hover);
+    }
+  }
+
+  /*
+   * A held hex (the `pressed` look, components/ui/pressed.ts): the pressed tint over any state's
+   * fill, a glow around the cell, and its outline in `accent-hover`, over the state's ring. Outside
+   * `(hover: hover)` so a phone shows it, after the hover rules so a mouse press wins over them.
+   * It shows at once (no fade in), so a quick tap shows the whole of it; it fades out. Colours,
+   * never a scale.
+   */
+  .cell:not(.add-tile):has(button.hx:active:not(:disabled):not([aria-disabled="true"])) {
+    z-index: 2;
+    filter: drop-shadow(0 0 6px var(--color-accent-hover));
+    transition-duration: 0s;
+  }
+
+  .cell:not(.add-tile):has(button.hx:active:not(:disabled):not([aria-disabled="true"])) .cell-outline {
+    stroke: var(--color-accent-hover);
+    stroke-width: 2px;
+    transition-duration: 0s;
+  }
+
+  .cell:not(.add-tile) button.hx:active:not(:disabled):not([aria-disabled="true"]),
+  .add-tile button.hx:active:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--color-pressed-tint);
+    transition-duration: 0s;
+  }
+
+  .add-tile:has(.hx:active:not(:disabled):not([aria-disabled="true"])) .add-outline polygon {
+    stroke: var(--color-accent-hover);
+  }
+
+  /* A review cell's third line: the mini gate ring, then whose move it is. */
+  .cell-move {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .cell-move .gate-ring {
+    flex: none;
+    width: 26px;
+    height: 26px;
+  }
+
+  /* The phone's gates line under the reactor: a 30px mini ring before the PR number and the sentence. */
+  .gates-line .gate-ring {
+    flex: none;
+    width: 30px;
+    height: 30px;
+  }
+
+  /* The gate ring: one arc per gate; a running one crawls (board 0.1). */
+  .gate-ring {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+  }
+
+  .gate-arc.is-run {
+    stroke-dasharray: 3 2;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .gate-arc.is-run {
+      animation: var(--animate-state-crawl);
+    }
+  }
+
+  .add-tile .hx {
+    gap: 4px;
+    background: var(--color-surface-page);
+    color: var(--color-accent);
+  }
+
+  .add-outline {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    transition: transform 160ms ease-out;
+  }
+
+  .add-outline polygon {
+    stroke: var(--color-accent);
+  }
+
+  @media (width < 75rem) {
+    .hive-field {
+      width: var(--phone-width);
+      height: var(--phone-height);
+    }
+
+    .cell {
+      left: var(--px);
+      top: var(--py);
+      width: 112px;
+      height: 97px;
+    }
+
+    .cell .hx {
+      width: 112px;
+      height: 97px;
+    }
+
+    .cell .hx {
+      padding: 0;
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      line-height: var(--leading-tight);
+    }
+  }
+
+  /* A peek cell (board 7.6's folded hive): 52 by 46, in a row, not at a slot; its number only, in the state's ink. */
+  .cell.is-peek {
+    position: relative;
+    left: auto;
+    top: auto;
+    flex: none;
+    width: 52px;
+    height: 46px;
+  }
+
+  .cell.is-peek .hx {
+    width: 52px;
+    height: 46px;
+    padding: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: var(--leading-none);
+  }
+
+  /* Reactor: strokes and fills by HUD state ([data-hud][data-state], [data-question], [data-usage]). */
+  .reactor .housing {
+    fill: var(--color-reactor-housing);
+    stroke: var(--color-edge);
+  }
+
+  .reactor .ticks {
+    fill: none;
+    stroke: var(--color-accent-dim);
+    transform-box: view-box;
+    transform-origin: 240px 240px;
+    animation: spin 90s linear infinite reverse;
+  }
+
+  .reactor .arcs {
+    stroke-width: 12;
+  }
+
+  /* The rings' dashes come from React as custom properties (`--dash`, `--offset`): `style` carries no other property. */
+  .reactor :is(.arc, .usage-value) {
+    stroke-dasharray: var(--dash);
+    stroke-dashoffset: var(--offset);
+  }
+
+  .reactor .arc {
+    transition:
+      stroke-dasharray 400ms ease-out,
+      stroke-dashoffset 400ms ease-out;
+  }
+
+  /* The group arcs (board 0.2 d), in the colours of their states; the warm one has a glow under it, twice as wide. */
+  .arc-needs-you {
+    stroke: var(--color-state-question);
+  }
+
+  .arc-glow {
+    stroke: var(--color-state-question);
+    stroke-width: 24;
+    opacity: 0;
+  }
+
+  .arc-working {
+    stroke: var(--color-state-working);
+  }
+
+  .arc-waits {
+    stroke: var(--color-state-held);
+  }
+
+  .arc-problem {
+    stroke: var(--color-state-blocked);
+  }
+
+  .arc-done {
+    stroke: var(--color-state-merge);
+  }
+
+  /* Only the warm arc breathes, only where motion is allowed, and only while the engine runs: an offline reactor asks
+     nothing of the user now. A paused one still does: the cards that need you still come (board 6.6). */
+  @media (prefers-reduced-motion: no-preference) {
+    [data-hud]:not([data-state="offline"]) .reactor .arc-needs-you {
+      animation: var(--animate-state-ring);
+    }
+
+    [data-hud]:not([data-state="offline"]) .reactor .arc-glow {
+      animation: var(--animate-state-glow);
+    }
+  }
+
+  .reactor .usage {
+    display: none;
+  }
+
+  [data-hud][data-usage] .reactor .usage {
+    display: inline;
+  }
+
+  .usage-track {
+    stroke: var(--color-edge);
+    stroke-width: 3;
+  }
+
+  .usage-track.five {
+    stroke: var(--color-accent-tint);
+  }
+
+  .usage-value {
+    stroke: var(--color-fg-muted);
+    stroke-width: 3;
+  }
+
+  [data-part="usage-5h"] {
+    stroke: var(--color-fg);
+  }
+
+  .usage-value.is-hot {
+    stroke: var(--color-danger);
+  }
+
+  .reactor .tri {
+    transform-box: view-box;
+    transform-origin: 240px 240px;
+    animation: var(--animate-spin-slow);
+  }
+
+  .reactor .br {
+    animation: var(--animate-breathe);
+  }
+
+  .question-tri {
+    stroke: var(--color-state-question);
+  }
+
+  [data-hud]:not([data-question="open"]) .reactor .tri {
+    display: none;
+  }
+
+  .reactor .shell {
+    fill: var(--color-reactor-shell);
+    stroke: var(--color-accent);
+  }
+
+  .reactor .coil {
+    stroke: var(--color-accent);
+  }
+
+  .reactor .hot {
+    fill: var(--color-highlight);
+  }
+
+  .reactor :is(.shell, .coil, .hot) {
+    transition:
+      opacity 400ms ease-out,
+      fill 400ms ease-out,
+      stroke 400ms ease-out;
+  }
+
+  [data-hud][data-state="booting"] .reactor :is(.shell, .coil, .hot) {
+    opacity: 0.5;
+  }
+
+  /* Paused (D6), the tick ring stands still: nothing new starts. Offline, the core goes dark too. */
+  [data-hud]:is([data-state="paused"], [data-state="offline"]) .reactor .ticks {
+    animation: none;
+  }
+
+  [data-hud][data-state="offline"] .reactor .hot {
+    fill: var(--color-edge);
+  }
+
+  [data-hud][data-state="offline"] .reactor :is(.housing, .ticks, .arc, .usage-value, .question-tri, .shell, .coil) {
+    stroke: var(--color-inactive);
+  }
+
+  .core-text {
+    color: var(--color-fg-on-fill);
+  }
+
+  [data-hud][data-state="offline"] .core-text {
+    color: var(--color-fg);
+  }
+
+  @container (max-width: 400px) {
+    .reactor .arcs {
+      stroke-width: 16;
+    }
+
+    .reactor .arc-glow {
+      stroke-width: 32;
+    }
+
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reactor :is(.tri, .br, .ticks, .arc),
+    .cell.flip,
+    /* Board 0.1's rule 4: every loop and arrival stops; the fill, the ring and the word still say the state. */
+    .cell-frame *,
+    .cell .cell-check path {
+      animation: none;
+    }
+
+    .cell-glow {
+      opacity: 0;
+    }
+
+    .cell,
+    .cell .hx,
+    .cell-outline,
+    .reactor :is(.arc, .shell, .coil, .hot),
+    .add-outline {
+      transition: none;
+    }
+
+    .add-tile .add-outline {
+      transform: none;
+    }
+  }
+}
+
+/* A thin scrollbar in the scrollbar tokens: an Item's history list scrolls on a desktop. */
+@utility scrollbar-thin {
+  scrollbar-color: var(--color-scrollbar-thumb) var(--color-scrollbar-track);
+  scrollbar-width: thin;
+}
+
+/*
+ * No scrollbar, and no width taken by one: the hive and the right column (`ScrollArea`), which still
+ * scroll by wheel, touch and keyboard, their bottom fade saying more lies below. The WebKit rule is
+ * for an engine that reads no `scrollbar-width`.
+ */
+@utility scrollbar-none {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+ * A `ScrollArea`'s bottom fade, which shows while more of its column lies below. Where the browser
+ * can (`model/scrollFade.ts`' `FADE_BY_SCROLL`, the same words as these `@supports`), the CSS alone
+ * follows the scroll: the scroller names its scroll timeline (`scroll-fade-source`), the frame
+ * hoists the name over the scroller's sibling, the fade (`scroll-fade-scope`), and the fade's
+ * opacity runs on that timeline, so no script and no render sits between a scroll and the fade, and
+ * nothing runs while the column is still. Its range is the scroll's last stretch before the
+ * scroller's bottom padding (`--scroll-pad-end`, which the frame sets and the scroller's padding
+ * reads): the fade thins over the last 20 px of content, its own height, and is gone at the content's
+ * end, so a column that overflows by its padding alone shows none. A column that does not overflow
+ * has an inactive timeline, which leaves the fade's own opacity: none. A size change with no scroll
+ * (cards come or go, the window resizes) is not always followed: WebKitGTK 2.52 keeps the fade where
+ * the old range left it (0.8 to 0.99 once a column scrolled to its end comes to fit), so `useMoreBelow`
+ * restarts the animation on each size change, at most once a frame, with no render. Elsewhere the
+ * script's `data-more-below` (`useMoreBelow`) shows it. The `1ms` is the scroll timeline's duration,
+ * which Firefox needs non-zero.
+ */
+@utility scroll-fade-scope {
+  timeline-scope: --scroll-fade;
+}
+
+@utility scroll-fade-source {
+  scroll-timeline: --scroll-fade block;
+}
+
+@utility scroll-fade {
+  opacity: 0;
+
+  @supports not ((timeline-scope: --scroll-fade) and (animation-timeline: --scroll-fade) and (animation-range: 0% 100%)) {
+    &[data-more-below] {
+      opacity: 1;
+    }
+  }
+
+  @supports ((timeline-scope: --scroll-fade) and (animation-timeline: --scroll-fade) and (animation-range: 0% 100%)) {
+    /* The shorthand resets the timeline: the longhands after it. */
+    animation: scroll-fade-out 1ms linear both;
+    animation-timeline: --scroll-fade;
+    animation-range: calc(100% - var(--scroll-pad-end) - --spacing(5)) calc(100% - var(--scroll-pad-end));
+  }
+}
+
+@keyframes scroll-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+

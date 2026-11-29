@@ -1,0 +1,1006 @@
+{
+  "about": "The five built-in flows (user-flow spec §6.3, boards 3.6, 5.4, 5.5, 5.8; P4 plan's table \"The built-in flows\"): each step's switch, who decides (automatic or askMe, the chip's Auto or You), Run when, If it fails and its options. The engine's flow::built_in reads this file; the HUD reads it too.",
+  "flows": [
+    {
+      "id": "feature",
+      "name": "Feature",
+      "kind": "code",
+      "steps": {
+        "issue": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "issue",
+            "creation": "draftAndConfirm"
+          }
+        },
+        "rate": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "rate",
+            "model": {
+              "class": "c2",
+              "effort": "high"
+            },
+            "access": "facts",
+            "trusted": false
+          }
+        },
+        "start": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "claim": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "design": {
+          "on": false,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "design",
+            "system": null
+          }
+        },
+        "plan": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "ratingAsks"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "plan",
+            "fields": [
+              "outcome",
+              "approach",
+              "changes",
+              "notDoing",
+              "doneWhen",
+              "youDecide"
+            ],
+            "wordLimit": 120
+          }
+        },
+        "workspace": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "implement": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "implement",
+            "testsFirst": true
+          }
+        },
+        "checks": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "checks",
+            "fixRounds": 3
+          }
+        },
+        "review": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "review",
+            "reviewers": [
+              {
+                "kind": "claude",
+                "class": null,
+                "effort": null
+              }
+            ],
+            "blocksOn": [
+              "critical",
+              "important"
+            ],
+            "fixRounds": 2,
+            "focus": null
+          }
+        },
+        "qa": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "publish": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "openPr",
+            "linkedPr": "resume"
+          }
+        },
+        "follow": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "follow",
+            "conflict": "merge",
+            "otherPRs": "follow"
+          }
+        },
+        "merge": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "merge",
+            "method": "squash",
+            "missingApprovals": "ask"
+          }
+        },
+        "afterMerge": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "afterMerge",
+            "cherryPick": null,
+            "cherryPickMerge": "ask"
+          }
+        },
+        "cleanUp": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        }
+      },
+      "own": []
+    },
+    {
+      "id": "quick-fix",
+      "name": "Quick fix",
+      "kind": "code",
+      "steps": {
+        "issue": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "issue",
+            "creation": "draftAndConfirm"
+          }
+        },
+        "rate": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "rate",
+            "model": {
+              "class": "c2",
+              "effort": "high"
+            },
+            "access": "facts",
+            "trusted": false
+          }
+        },
+        "start": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "claim": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "design": {
+          "on": false,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "design",
+            "system": null
+          }
+        },
+        "plan": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "ratingAsks"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "plan",
+            "fields": [
+              "doneWhen",
+              "changes",
+              "notDoing"
+            ],
+            "wordLimit": 57
+          }
+        },
+        "workspace": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "implement": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "implement",
+            "testsFirst": true
+          }
+        },
+        "checks": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "checks",
+            "fixRounds": 3
+          }
+        },
+        "review": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "review",
+            "reviewers": [
+              {
+                "kind": "claude",
+                "class": null,
+                "effort": null
+              }
+            ],
+            "blocksOn": [
+              "critical",
+              "important"
+            ],
+            "fixRounds": 2,
+            "focus": null
+          }
+        },
+        "qa": {
+          "on": false,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "publish": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "openPr",
+            "linkedPr": "resume"
+          }
+        },
+        "follow": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "follow",
+            "conflict": "merge",
+            "otherPRs": "follow"
+          }
+        },
+        "merge": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "merge",
+            "method": "squash",
+            "missingApprovals": "ask"
+          }
+        },
+        "afterMerge": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "afterMerge",
+            "cherryPick": null,
+            "cherryPickMerge": "ask"
+          }
+        },
+        "cleanUp": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        }
+      },
+      "own": []
+    },
+    {
+      "id": "quick-task",
+      "name": "Quick task",
+      "kind": "code",
+      "steps": {
+        "issue": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "issue",
+            "creation": "noIssue"
+          }
+        },
+        "rate": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "rate",
+            "model": {
+              "class": "c2",
+              "effort": "high"
+            },
+            "access": "facts",
+            "trusted": false
+          }
+        },
+        "start": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "claim": {
+          "on": false,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "design": {
+          "on": false,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "design",
+            "system": null
+          }
+        },
+        "plan": {
+          "on": false,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "ratingAsks"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "plan",
+            "fields": [
+              "outcome",
+              "approach",
+              "changes",
+              "notDoing",
+              "doneWhen",
+              "youDecide"
+            ],
+            "wordLimit": 120
+          }
+        },
+        "workspace": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "implement": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "implement",
+            "testsFirst": true
+          }
+        },
+        "checks": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "checks",
+            "fixRounds": 3
+          }
+        },
+        "review": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "review",
+            "reviewers": [
+              {
+                "kind": "claude",
+                "class": null,
+                "effort": null
+              }
+            ],
+            "blocksOn": [
+              "critical",
+              "important"
+            ],
+            "fixRounds": 2,
+            "focus": null
+          }
+        },
+        "qa": {
+          "on": false,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "publish": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "openPr",
+            "linkedPr": "new"
+          }
+        },
+        "follow": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "follow",
+            "conflict": "merge",
+            "otherPRs": "follow"
+          }
+        },
+        "merge": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "merge",
+            "method": "squash",
+            "missingApprovals": "ask"
+          }
+        },
+        "afterMerge": {
+          "on": false,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "afterMerge",
+            "cherryPick": null,
+            "cherryPickMerge": "ask"
+          }
+        },
+        "cleanUp": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        }
+      },
+      "own": []
+    },
+    {
+      "id": "research",
+      "name": "Research",
+      "kind": "research",
+      "steps": {
+        "issue": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "issue",
+            "creation": "draftAndConfirm"
+          }
+        },
+        "rate": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "rate",
+            "model": {
+              "class": "c2",
+              "effort": "high"
+            },
+            "access": "facts",
+            "trusted": false
+          }
+        },
+        "start": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "claim": {
+          "on": false,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "investigate": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "report": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "cleanUp": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        }
+      },
+      "own": []
+    },
+    {
+      "id": "brainstorm",
+      "name": "Brainstorm",
+      "kind": "brainstorm",
+      "steps": {
+        "start": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "questions": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "approaches": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "shortDesign": {
+          "on": true,
+          "decides": "askMe",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        },
+        "cleanUp": {
+          "on": true,
+          "decides": "automatic",
+          "model": null,
+          "instructions": null,
+          "prompt": null,
+          "runWhen": {
+            "kind": "always"
+          },
+          "ifFails": "stop",
+          "options": {
+            "kind": "none"
+          }
+        }
+      },
+      "own": []
+    }
+  ]
+}

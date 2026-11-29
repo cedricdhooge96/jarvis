@@ -1,0 +1,46 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The smoke test is written. It runs next.",
+      "needs": "approve Bash: npm run e2e:smoke"
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "The user approved on the HUD exactly this call: npm run e2e:smoke.",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "The smoke test passed. One more run with the port flag.",
+          "pending": {
+            "tool": "Bash",
+            "input": {
+              "command": "npm run e2e:smoke -- --x",
+              "description": "Run the smoke test with the port flag"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "startsWith": "The user approved on the HUD exactly this call: npm run e2e:smoke -- --x.",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Added GET /health and its smoke test.\nREADY: {head}"
+        }
+      ]
+    },
+    {
+      "startsWith": "fix: review at",
+      "turns": [
+        {
+          "delayMs": 20000,
+          "commit": "Check the status code",
+          "text": "The check reads the status code now.\nFIXED: {head}"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-206",
+  "question": "Merge #120?",
+  "recommended": "Merge now",
+  "evidence": "All checks pass on a1b2c3d4e5f6. Method: squash.",
+  "options": [
+    "Merge now",
+    "Wait"
+  ],
+  "draft": null,
+  "merge": {
+    "pr": 120,
+    "url": "https://github.com/acme/demo/pull/120",
+    "head": "a1b2c3d4e5f6",
+    "method": "squash",
+    "files": 5,
+    "additions": 182,
+    "deletions": 12,
+    "checks": 12,
+    "approvedBy": [
+      "reviewer-a"
+    ],
+    "onlyCheck": false,
+    "qa": {
+      "state": "passed",
+      "round": 2
+    }
+  },
+  "askedAt": "2026-11-16T10:40:00Z"
+}

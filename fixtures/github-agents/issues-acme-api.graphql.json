@@ -1,0 +1,58 @@
+{
+  "graphql": "ReadIssues",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "api"
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "i8": {
+              "number": 8,
+              "url": "https://github.com/acme/api/issues/8",
+              "state": "OPEN",
+              "title": "Checkout fails for a saved card",
+              "updatedAt": "2026-11-02T09:00:00Z",
+              "body": "Paying with a saved card answers 500 since the last release. A new card works.",
+              "issueType": {
+                "name": "Bug"
+              },
+              "assignees": {
+                "nodes": [
+                  {
+                    "login": "acme-demo"
+                  }
+                ]
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "subIssuesSummary": {
+                "total": 0,
+                "completed": 0,
+                "percentCompleted": 0
+              },
+              "subIssues": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

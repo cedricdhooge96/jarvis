@@ -1,0 +1,17 @@
+{
+  "answers": [
+    {
+      "verdict": "revise",
+      "findings": [
+        "The plan lets any user download the export: only an admin may.",
+        "No test covers a month with no entry."
+      ],
+      "question": ""
+    },
+    {
+      "verdict": "approve",
+      "findings": [],
+      "question": ""
+    }
+  ]
+}

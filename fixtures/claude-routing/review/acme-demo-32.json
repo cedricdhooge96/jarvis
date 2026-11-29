@@ -1,0 +1,15 @@
+{
+  "mode": "ok",
+  "windows": {
+    "five_hour": {
+      "utilization": 0.42,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    },
+    "seven_day": {
+      "utilization": 0.85,
+      "resetsAt": 4102444800,
+      "status": "allowed"
+    }
+  }
+}

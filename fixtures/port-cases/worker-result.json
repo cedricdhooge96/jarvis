@@ -1,0 +1,32 @@
+{
+    "rustOnly": true,
+    "about": "WorkerResult::parse (engine/src/domain/worker.rs): a Worker's last assistant text and the result line it ends on, or null. READY and QA carry the message above the line (the PR text), FIXED its Reply <key>: blocks. Since P1 Task 10 the engine opens the PR and pushes: a `PR:` line is no result, and a push refused is a plain BLOCKED.",
+    "cases": [
+        { "text": "Opened it.\nPR: https://github.com/acme/demo/pull/12", "result": null },
+        { "text": "PR: https://github.com/acme/demo/pull/12?notification=1#top", "result": null },
+        { "text": "PR: https://github.com/acme/demo/pull/new", "result": null },
+        { "text": "PR: github.com/acme/demo/pull/12", "result": null },
+        { "text": "Serving it.\nQA: http://localhost:5174/list @ 3f9a2c1", "result": { "kind": "qa", "url": "http://localhost:5174/list", "sha": "3f9a2c1", "text": "Serving it." } },
+        { "text": "QA: n/a @ 3f9a2c1d", "result": { "kind": "qa", "url": "n/a", "sha": "3f9a2c1d", "text": "" } },
+        { "text": "Title: Sort the list\n\nIt sorts by name.\nQA: http://localhost:5174 @ 3f9a2c1", "result": { "kind": "qa", "url": "http://localhost:5174", "sha": "3f9a2c1", "text": "Title: Sort the list\n\nIt sorts by name." } },
+        { "text": "Title: Sort the list\n\nIt sorts by name.\n\nREADY: 3f9a2c1\n", "result": { "kind": "ready", "sha": "3f9a2c1", "text": "Title: Sort the list\n\nIt sorts by name." } },
+        { "text": "READY: 3f9a2c1", "result": { "kind": "ready", "sha": "3f9a2c1", "text": "" } },
+        { "text": "READY: HEAD", "result": null },
+        { "text": "READY: 3f9a2c1\nDone.", "result": null },
+        { "text": "Both fixed.\nReply T1:\nIt sorts by name now.\nReply T2: Covered by a test.\nFIXED: 3f9a2c1", "result": { "kind": "fixed", "sha": "3f9a2c1", "replies": [["T1", "It sorts by name now."], ["T2", "Covered by a test."]] } },
+        { "text": "FIXED: 3f9a2c1", "result": { "kind": "fixed", "sha": "3f9a2c1", "replies": [] } },
+        { "text": "FIXED: soon", "result": null },
+        { "text": "QA: http://localhost:5174 @ HEAD", "result": null },
+        { "text": "QA: http://localhost:5174", "result": null },
+        { "text": "QUESTION: Which column sorts first? | recommended: Name", "result": { "kind": "question", "text": "Which column sorts first?", "recommended": "Name" } },
+        { "text": "QUESTION: Keep a | b or | recommended: c? | recommended: c", "result": { "kind": "question", "text": "Keep a | b or | recommended: c?", "recommended": "c" } },
+        { "text": "QUESTION: approve the spec at docs/spec.md", "result": { "kind": "question", "text": "approve the spec at docs/spec.md", "recommended": null } },
+        { "text": "BLOCKED: no skill fix-issue", "result": { "kind": "blocked", "reason": "no skill fix-issue" } },
+        { "text": "BLOCKED: G2 red after two fixes: the lint step and the type step", "result": { "kind": "blocked", "reason": "G2 red after two fixes: the lint step and the type step" } },
+        { "text": "PR: https://github.com/acme/demo/pull/12\nThat is all, have a nice day.", "result": null },
+        { "text": "\n\n   PR: https://github.com/acme/demo/pull/7   \n\n  \n", "result": null },
+        { "text": "DONE: alive", "result": null },
+        { "text": "The push to the fork failed.\nBLOCKED: push refused: permission denied", "result": { "kind": "blocked", "reason": "push refused: permission denied" } },
+        { "text": "BLOCKED: push refused:", "result": { "kind": "blocked", "reason": "push refused:" } }
+    ]
+}

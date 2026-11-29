@@ -1,0 +1,17 @@
+{
+  "mode": "ok",
+  "rating": {
+    "signals": {
+      "size": "few",
+      "clarity": "named",
+      "novelty": "extend",
+      "risk": "none",
+      "tests": "present"
+    },
+    "tierReason": "a table drop after its readers are gone",
+    "tldr": "Remove the old session table once nothing reads it. Done when the table and its code are gone.",
+    "plan": "needed",
+    "planReason": "Dropping a table needs a check that nothing reads it first.",
+    "questions": []
+  }
+}

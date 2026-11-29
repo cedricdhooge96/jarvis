@@ -1,0 +1,10 @@
+{
+  "rest": "GET /repos/acme/demo/contents/docs/shots/settings.png",
+  "responses": [
+    {
+      "query": { "ref": "3131313131313131313131313131313131313131" },
+      "file": "settings.png",
+      "contentType": "application/vnd.github.raw+json"
+    }
+  ]
+}

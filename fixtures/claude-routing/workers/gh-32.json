@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The export has no user in its context.\nBLOCKED: the export job runs with no user to check"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The login test cannot pass: every sign-in call fails upstream.\nBLOCKED: the auth service returns 500 on login | repo: acme/api"
+    }
+  ]
+}

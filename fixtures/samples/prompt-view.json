@@ -1,0 +1,5 @@
+{
+  "editable": "Look for bugs, and for code that does not do what the issue asks.\n",
+  "frame": "You review a change to the repository {repo} before Jarvis publishes it.\n\n{data}\n\n{editable}\n\nReview the change for GitHub issue #{n} in {repo}.\n",
+  "source": "setHere"
+}

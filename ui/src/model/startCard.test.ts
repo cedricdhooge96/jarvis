@@ -1,0 +1,359 @@
+import { describe, expect, test } from "vitest";
+import startJson from "../../../fixtures/samples/question-start.json";
+import answerJson from "../../../fixtures/samples/inbox-answer-start.json";
+import gateJson from "../../../fixtures/samples/question-confirm-gate.json";
+import itemJson from "../../../fixtures/samples/item.json";
+import batchJson from "../../../fixtures/samples/batch.json";
+import type { Batch } from "../protocol/generated/Batch";
+import type { HostView } from "../protocol/generated/HostView";
+import type { InboxEntry } from "../protocol/generated/InboxEntry";
+import type { Item } from "../protocol/generated/Item";
+import type { ItemId } from "../protocol/generated/ItemId";
+import type { Question } from "../protocol/generated/Question";
+import type { StartRow } from "../protocol/generated/StartRow";
+import { LOCAL_HOST } from "../transport/localHost";
+import {
+  answeredStart,
+  isRateCard,
+  isStartCard,
+  rateCardOf,
+  startAnswer,
+  startCardBatch,
+  startCardOf,
+  startFooter,
+  type StartFacts,
+} from "./startCard";
+import type { StoredQuestion } from "./types";
+
+const CLASSES = { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" };
+const item = itemJson as unknown as Item;
+const sample = startJson as Extract<Question, { kind: "start" }>;
+const batch: Batch = { ...(batchJson as Batch), id: "b2", name: "epic #40", repos: ["acme/demo"] };
+
+const row = (n: number, extra: Partial<StartRow> = {}): StartRow => ({
+  item: `acme-demo-${n}`,
+  title: `Item ${n}`,
+  flow: "feature",
+  flows: [["feature", "Feature"]],
+  tier: "c2/high",
+  host: "This machine",
+  size: "one",
+  risk: "none",
+  questionFirst: false,
+  inBatch: null,
+  follows: null,
+  resumes: false,
+  startsNow: true,
+  ...extra,
+});
+
+/** A batch's start card `b2-1` over `rows`. */
+const card = (rows: StartRow[], extra: Partial<StoredQuestion> = {}): StoredQuestion =>
+  ({ ...sample, id: "b2-1", batch: "b2", item: null, rows, note: null, status: "open", ...extra }) as StoredQuestion;
+
+const WSL: HostView = { ...LOCAL_HOST, name: "WSL Ubuntu", kind: { type: "wsl", distro: "Ubuntu" }, settings: { ...LOCAL_HOST.settings, agentsAtOnce: 2 } };
+const SITE_ONLY: HostView = { ...LOCAL_HOST, name: "Build box", kind: { type: "ssh", alias: "build-box" }, clones: [{ repo: "acme/site", path: "/code/site" }] };
+
+const items = (...ns: number[]): ReadonlyMap<ItemId, Item> =>
+  new Map(ns.map((n) => [`acme-demo-${n}`, { ...item, n, title: `Item ${n}`, worker: null, pr: null, batch: "b2" } as Item]));
+
+const facts = (extra: Partial<StartFacts> = {}): StartFacts => ({
+  items: items(102, 103, 104, 106),
+  batches: { b2: batch },
+  hosts: [LOCAL_HOST, WSL, SITE_ONLY],
+  classes: CLASSES,
+  inbox: [],
+  plansFirst: new Set(),
+  ...extra,
+});
+
+/** A taken `repoSettings` doc of acme/demo with these bounds. */
+const bounds = (workerFloor: string, workerCeiling: string): InboxEntry =>
+  ({ id: "1-repoSettings-a", kind: "repoSettings", repo: "acme/demo", workerFloor, workerCeiling, at: "2026-10-28T09:00:00Z", doneAt: "2026-10-28T09:00:01Z", note: null }) as InboxEntry;
+
+describe("which Questions are start cards", () => {
+  test("a start Question, and a batch's old gate (a confirm `<batch id>-<k>`), are start cards; the rate card is its own", () => {
+    expect(isStartCard({ id: "b2-1", kind: "start" })).toBe(true);
+    expect(isStartCard({ id: "acme-demo-24-start-1", kind: "start" })).toBe(true);
+    expect(isStartCard({ id: "run-1", kind: "confirm" })).toBe(true);
+    expect(isStartCard({ id: "b12-3", kind: "confirm" })).toBe(true);
+    // A request's "Which repository?" `run-<k>` is a choice; a usage card a confirm of another id.
+    expect(isStartCard({ id: "run-1", kind: "choice" })).toBe(false);
+    expect(isStartCard({ id: "usage-acme-demo-38-1", kind: "confirm" })).toBe(false);
+    expect(isStartCard({ id: "b2-rate-1", kind: "confirm" })).toBe(false);
+    expect(isRateCard({ id: "b2-rate-1", kind: "confirm" })).toBe(true);
+    expect(isRateCard({ id: "run-rate-2", kind: "confirm" })).toBe(true);
+    expect(isRateCard({ id: "b2-1", kind: "confirm" })).toBe(false);
+  });
+
+  test("a card's batch is its own: the start Question's `batch`, else its id's prefix; a loose Item's card has none", () => {
+    expect(startCardBatch({ id: "b2-1", kind: "start", batch: "b2" })).toBe("b2");
+    expect(startCardBatch({ id: "acme-demo-24-start-1", kind: "start", batch: null })).toBeNull();
+    expect(startCardBatch({ id: "run-3", kind: "confirm" })).toBe("run");
+    expect(startCardBatch({ id: "b4-rate-1", kind: "confirm" })).toBe("b4");
+    expect(startCardBatch({ id: "acme-demo-104-1", kind: "choice" })).toBeNull();
+  });
+});
+
+describe("startCardOf", () => {
+  test("a_batch_card_has_a_row_per_item_with_its_chips", () => {
+    const view = startCardOf(card([row(102, { size: "few", risk: "data" }), row(103, { tier: null, host: null, size: null, risk: null })]), facts());
+
+    expect(view).toMatchObject({ shape: "batch", legacy: false, head: "START? · BATCH epic #40 · 2 ITEMS", place: "acme/demo", title: "Start these 2 Items?" });
+    expect(view?.rows.map(({ item, number, title, flow, tierWords, host, sizeRisk }) => ({ item, number, title, flow, tierWords, host, sizeRisk }))).toEqual([
+      { item: "acme-demo-102", number: "#102", title: "Item 102", flow: "Feature", tierWords: "sonnet, high", host: "This machine", sizeRisk: "medium · data" },
+      // Not rated yet: no Tier, no machine, no size.
+      { item: "acme-demo-103", number: "#103", title: "Item 103", flow: "Feature", tierWords: null, host: null, sizeRisk: null },
+    ]);
+  });
+
+  test("the_model_chip_offers_the_bounds_only", () => {
+    const view = startCardOf(card([row(102, { tier: "c2/high" }), row(103, { tier: "c4/high" })]), facts({ inbox: [bounds("c2/medium", "c3/high")] }));
+
+    expect(view?.rows[0]?.tiers.map(({ value, label }) => [value, label])).toEqual([
+      ["c2/medium", "sonnet, medium"],
+      ["c2/high", "sonnet, high"],
+      ["c3/medium", "opus, medium"],
+      ["c3/high", "opus, high"],
+    ]);
+    // A row the engine put outside the bounds keeps its Tier as the chip's value, first, and offers the bounds.
+    expect(view?.rows[1]?.tiers.map(({ value }) => value)).toEqual(["c4/high", "c2/medium", "c2/high", "c3/medium", "c3/high"]);
+  });
+
+  test("the model chip offers the default bounds with no repoSettings doc", () => {
+    const view = startCardOf(card([row(102)]), facts());
+
+    expect(view?.rows[0]?.tiers.map(({ value }) => value)).toEqual(["c1/medium", "c2/medium", "c2/high", "c3/medium", "c3/high"]);
+  });
+
+  test("the_machine_chip_offers_machines_with_the_clone", () => {
+    const view = startCardOf(card([row(102)]), facts());
+
+    expect(view?.rows[0]?.hosts).toEqual(["This machine", "WSL Ubuntu"]);
+  });
+
+  test("a_question_first_row_says_so, and a row in another batch is listed, not counted", () => {
+    const view = startCardOf(card([row(102, { questionFirst: true }), row(103), row(104, { inBatch: "iteration 12" })]), facts());
+
+    expect(view?.rows.map(({ questionFirst, inBatch }) => [questionFirst, inBatch])).toEqual([
+      [true, null],
+      [false, null],
+      [false, "iteration 12"],
+    ]);
+    expect(view).toMatchObject({ title: "Start these 2 Items?", head: "START? · BATCH epic #40 · 2 ITEMS", counted: 2 });
+  });
+
+  test("a_loose_item_card_has_one_row", () => {
+    const loose = { ...card([row(24, { title: "Date format in exports" })]), id: "acme-demo-24-start-1", batch: null, item: "acme-demo-24" } as StoredQuestion;
+
+    const view = startCardOf(loose, facts({ items: items(24) }));
+
+    expect(view).toMatchObject({ shape: "loose", head: "START? · #24 · acme/demo", title: "Start #24 Date format in exports?" });
+    expect(view?.rows).toHaveLength(1);
+  });
+
+  test("a batch's old gate (the migrated `run-<k>`) reads its rows from the Items it lists", () => {
+    const gate = { ...(gateJson as object), id: "run-1", status: "open", items: ["acme-demo-102", "acme-demo-999"] } as unknown as StoredQuestion;
+    const run: Batch = { ...batch, id: "run", name: "iteration 12" };
+    // The engine clamped #102's start to the ceiling: its rating said opus, high.
+    const rated = new Map([["acme-demo-102", { ...item, n: 102, title: "Add a duration column", tier: "c2/high", rating: { tier: "c3/high", signals: { size: "few", risk: "data" } } } as unknown as Item]]);
+
+    const view = startCardOf(gate, facts({ items: rated, batches: { run } }));
+
+    expect(view).toMatchObject({ shape: "batch", legacy: true, head: "START? · BATCH iteration 12 · 1 ITEM", title: "Start this Item?", plan: (gateJson as { draft: string }).draft });
+    // An id the state no longer holds is left out; the old gate's chips are the Item's and cannot change; a clamped
+    // row keeps its rated Tier beside the one it starts on.
+    expect(view?.rows.map(({ item, title, tierWords, sizeRisk, risk, tiers, hosts }) => ({ item, title, tierWords, sizeRisk, risk, tiers, hosts }))).toEqual([
+      { item: "acme-demo-102", title: "Add a duration column", tierWords: "sonnet, high (rated opus, high)", sizeRisk: "medium · data", risk: "data", tiers: [], hosts: [] },
+    ]);
+  });
+
+  test("an old gate that lists no Item the state holds stays a plain Yes and No (R21)", () => {
+    const gate = { ...(gateJson as object), id: "run-1", status: "open", items: ["acme-demo-999"] } as unknown as StoredQuestion;
+    const older = { ...gate } as StoredQuestion & { items?: unknown };
+    delete older.items;
+
+    expect(startCardOf(gate, facts())).toBeNull();
+    expect(startCardOf(older, facts())).toBeNull();
+  });
+
+  test("any other Question has no start card", () => {
+    expect(startCardOf({ id: "acme-demo-104-1", kind: "choice", status: "open" } as StoredQuestion, facts())).toBeNull();
+  });
+});
+
+describe("startFooter", () => {
+  test("the_footer_counts_start_now_and_wait by the engine's startsNow", () => {
+    // The engine's answer per row (Ruling R22); the HUD forecasts nothing: #104 on this machine waits though it is free.
+    const view = startCardOf(
+      card([
+        row(102, { host: "WSL Ubuntu" }),
+        row(103, { host: "WSL Ubuntu", startsNow: false, waits: "agent" }),
+        row(104, { host: "This machine", startsNow: false, waits: "agent" }),
+        row(106, { host: null, startsNow: false, waits: "agent" }),
+      ]),
+      facts(),
+    )!;
+
+    // It describes Start N: every counted row, on the engine's chips (no switch and no pick moves it).
+    expect(startFooter(view, facts())).toBe("1 starts now · 3 wait for a free agent · agents at once: 2 on WSL Ubuntu, 2 on This machine");
+  });
+
+  // Ruling R34: each row that waits says the engine's reason, never "a free agent" for a usage hold.
+  test("the_footer_says_the_true_reason_each_row_waits", () => {
+    const rows = [
+      row(102),
+      row(103, { startsNow: false, waits: "batch" }),
+      row(104, { startsNow: false, waits: "usage", usageAbove: 80 }),
+      row(106, { host: "WSL Ubuntu", startsNow: false, waits: "machineDown" }),
+      row(107, { startsNow: false, waits: "paused" }),
+      row(108, { startsNow: false, waits: "setup" }),
+      row(109, { startsNow: false }),
+    ];
+    const view = startCardOf(card(rows), facts())!;
+
+    expect(startFooter(view, facts())).toBe(
+      `1 starts now · 1 waits: the batch runs ${String(batch.agentsAtOnce)} at once · 1 waits: usage above 80 % · 1 waits: paused · 1 waits: WSL Ubuntu is down · 1 waits for the repository's setup · 1 waits · agents at once: 2 on This machine`,
+    );
+    // Task 7b M1: the threshold is the engine's, per row (the hold rule's, or the ask rule's); none while it probes.
+    const usage = startCardOf(
+      card([row(102, { startsNow: false, waits: "usage", usageAbove: 95 }), row(103, { startsNow: false, waits: "usage", usageAbove: 95 }), row(104, { startsNow: false, waits: "usage" })]),
+      facts(),
+    )!;
+    expect(startFooter(usage, facts())).toBe("0 start now · 2 wait: usage above 95 % · 1 waits: usage");
+  });
+
+  test("a row held for its repository's clone says so (final review I2)", () => {
+    const view = startCardOf(card([row(102), row(103, { startsNow: false, waits: "cloning" }), row(104, { startsNow: false, waits: "cloning" })]), facts())!;
+    expect(startFooter(view, facts())).toBe("1 starts now · 2 wait for their clones · agents at once: 2 on This machine");
+  });
+
+  test("a row whose clone failed says so, with its repository's failed clones for Try again (P5-R39)", () => {
+    const failed = { host: "This machine", state: { kind: "failed" as const, reason: "Repository not found" } };
+    const repos = [{ repo: "acme/demo", clones: [failed, { host: "box", state: { kind: "cloning" as const } }] }] as unknown as StartFacts["repos"];
+    const view = startCardOf(card([row(102), row(103, { startsNow: false, waits: "cloneFailed" })]), facts({ repos }))!;
+    expect(startFooter(view, facts())).toBe("1 starts now · 1 waits: its clone failed · agents at once: 2 on This machine");
+    expect(view.rows.map((each) => each.failedClones)).toEqual([[], [failed]]);
+  });
+
+  test("a question first asks first, a followed PR starts nothing, a row in another batch is no start", () => {
+    const view = startCardOf(
+      card([row(102), row(103, { questionFirst: true, startsNow: false }), row(104, { follows: 42, startsNow: false }), row(106, { inBatch: "iteration 12", startsNow: false })]),
+      facts(),
+    )!;
+
+    expect(startFooter(view, facts())).toBe("1 starts now · 1 asks you first · 1 follows its PR · agents at once: 2 on This machine");
+  });
+
+  test("a row that resumes starts no Worker: it resumes when the user messages it (Ruling R37)", () => {
+    const only = startCardOf(card([row(102, { resumes: true, startsNow: false })]), facts())!;
+    expect(startFooter(only, facts())).toBe("0 start now · 1 resumes when you message it");
+
+    const view = startCardOf(card([row(102), row(103, { resumes: true, startsNow: false }), row(104, { resumes: true, startsNow: false })]), facts())!;
+    expect(startFooter(view, facts())).toBe("1 starts now · 2 resume when you message them · agents at once: 2 on This machine");
+  });
+
+  test("a loose card and an old gate have no footer", () => {
+    const loose = startCardOf({ ...card([row(24)]), id: "acme-demo-24-start-1", batch: null, item: "acme-demo-24" } as StoredQuestion, facts({ items: items(24) }))!;
+    expect(startFooter(loose, facts())).toBeNull();
+
+    const gate = { ...(gateJson as object), id: "run-1", status: "open", items: ["acme-demo-102"] } as unknown as StoredQuestion;
+    expect(startFooter(startCardOf(gate, facts())!, facts())).toBeNull();
+  });
+});
+
+describe("a row's marks (4a M5)", () => {
+  test("a_followed_pr_row_names_its_pr_and_keeps_its_chips", () => {
+    const view = startCardOf(card([row(102, { follows: 42, startsNow: false }), row(103)]), facts())!;
+
+    expect(view.rows.map(({ follows, tiers, hosts }) => ({ follows, tiers: tiers.length, hosts: hosts.length }))).toEqual([
+      // Nothing starts now, but the Item's later sessions (a fix round) take the machine and Tier chosen here.
+      { follows: 42, tiers: 5, hosts: 2 },
+      { follows: null, tiers: 5, hosts: 2 },
+    ]);
+  });
+
+  test("a_row_planned_first_is_marked from the plan-first Items the facts name", () => {
+    const view = startCardOf(card([row(102), row(103), row(104, { follows: 42, startsNow: false }), row(106, { inBatch: "iteration 12", startsNow: false })]), facts({ plansFirst: new Set(["acme-demo-102", "acme-demo-104", "acme-demo-106"]) }))!;
+
+    // A followed PR and a row in another batch start nothing here: no plan-first mark.
+    expect(view.rows.map(({ plansFirst }) => plansFirst)).toEqual([true, false, false, false]);
+  });
+});
+
+describe("startAnswer", () => {
+  const view = startCardOf(card([row(102), row(104), row(106, { inBatch: "iteration 12" })]), facts())!;
+  const question = card([row(102), row(104), row(106, { inBatch: "iteration 12" })], { askedAt: "2026-10-28T10:30:00Z" });
+  const NOW = Date.parse("2026-10-28T10:31:00Z");
+
+  test("leave_out_and_start_selected: Start selected sends the left-out rows and the changed chips, in the sample's shape", () => {
+    const doc = startAnswer(question, view, "start-selected", new Set(["acme-demo-104"]), new Map([["acme-demo-102", { tier: "c3/high" }], ["acme-demo-104", { tier: "c1/medium" }]]), NOW);
+
+    expect(doc).toEqual({ ...answerJson, at: new Date(NOW).toISOString(), rows: [{ item: "acme-demo-102", tier: "c3/high", host: null }] });
+  });
+
+  test("Start starts every counted row: no leftOut, whatever the switches say; an unchanged chip sends no row", () => {
+    const doc = startAnswer(question, view, "start", new Set(["acme-demo-104"]), new Map([["acme-demo-102", { tier: "c2/high", host: "This machine" }]]), NOW);
+
+    expect(doc).toMatchObject({ kind: "answer", question: "b2-1", answer: "Start" });
+    expect(doc).not.toHaveProperty("leftOut");
+    expect(doc).not.toHaveProperty("rows");
+  });
+
+  test("not_now_sends_not_now", () => {
+    const doc = startAnswer(question, view, "not-now", new Set(["acme-demo-104"]), new Map([["acme-demo-102", { tier: "c3/high" }]]), NOW);
+
+    expect(doc).toMatchObject({ kind: "answer", question: "b2-1", questionAskedAt: "2026-10-28T10:30:00Z", answer: "Not now", attachments: [] });
+    expect(doc).not.toHaveProperty("leftOut");
+    expect(doc).not.toHaveProperty("rows");
+  });
+
+  test("an old gate answers with its own options, its left-out rows on Yes, never rows", () => {
+    const gate = { ...(gateJson as object), id: "run-1", status: "open", items: ["acme-demo-102", "acme-demo-104"] } as unknown as StoredQuestion;
+    const old = startCardOf(gate, facts({ batches: { run: { ...batch, id: "run" } } }))!;
+
+    expect(startAnswer(gate, old, "start-selected", new Set(["acme-demo-104"]), new Map(), NOW)).toMatchObject({ answer: "Yes", leftOut: ["acme-demo-104"] });
+    expect(startAnswer(gate, old, "start", new Set(["acme-demo-104"]), new Map(), NOW)).not.toHaveProperty("leftOut");
+    expect(startAnswer(gate, old, "not-now", new Set(), new Map(), NOW)).toMatchObject({ answer: "No" });
+  });
+});
+
+describe("answeredStart", () => {
+  test("an answered Start marks its left-out rows and shows the chips it chose", () => {
+    const answered = card([row(102), row(104)], { status: "answered", answer: "Start", leftOut: ["acme-demo-104"], rowChoices: [{ item: "acme-demo-102", tier: "c3/high", host: null }] });
+
+    const { leftOut, picks } = answeredStart(answered, startCardOf(answered, facts())!);
+
+    expect([...leftOut]).toEqual(["acme-demo-104"]);
+    expect(picks.get("acme-demo-102")).toEqual({ tier: "c3/high" });
+  });
+
+  test("an old gate's No leaves every row out; a migrated gate's answer with leftOut and no rows still reads", () => {
+    const gate = { ...(gateJson as object), id: "run-1", items: ["acme-demo-102", "acme-demo-104"] } as unknown as StoredQuestion;
+    const old = startCardOf({ ...gate, status: "open" }, facts({ batches: { run: { ...batch, id: "run" } } }))!;
+
+    expect([...answeredStart({ ...gate, status: "answered", answer: "No" }, old).leftOut]).toEqual(["acme-demo-102", "acme-demo-104"]);
+    expect([...answeredStart({ ...gate, status: "answered", answer: "Yes", leftOut: ["acme-demo-104"] }, old).leftOut]).toEqual(["acme-demo-104"]);
+  });
+
+  test("Not now leaves no row out: nothing started, the batch's Items wait", () => {
+    const answered = card([row(102)], { status: "answered", answer: "Not now" });
+
+    expect([...answeredStart(answered, startCardOf(answered, facts())!).leftOut]).toEqual([]);
+  });
+});
+
+describe("rateCardOf", () => {
+  test("the rate card asks the engine's words with its options, under its batch's name", () => {
+    const rate = { id: "b4-rate-1", kind: "confirm", item: null, repo: "", question: "Rate these 24 Items?", recommended: null, evidence: "A source with more than 10 Items asks first.", options: ["Rate", "Not now"], draft: null, askedAt: "2026-10-30T09:59:00Z", status: "open" } as StoredQuestion;
+
+    expect(rateCardOf(rate, { batches: { b4: { ...batch, id: "b4", name: "label ui" } } })).toEqual({
+      head: "START? · BATCH label ui",
+      place: "acme/demo",
+      title: "Rate these 24 Items?",
+      evidence: "A source with more than 10 Items asks first.",
+      options: ["Rate", "Not now"],
+    });
+    expect(rateCardOf({ ...rate, id: "b4-1" } as StoredQuestion, { batches: {} })).toBeNull();
+  });
+});

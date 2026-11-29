@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 600000,
+      "text": "Added the audit table, its index and the writer, with tests.\nREADY: 5f06c59"
+    }
+  ]
+}

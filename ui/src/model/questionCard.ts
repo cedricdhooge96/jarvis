@@ -1,0 +1,331 @@
+/* A Question as its card, and a QA card's marks. */
+import type { QaTest } from "../protocol/generated/QaTest";
+import type { QaVerdict } from "../protocol/generated/QaVerdict";
+import type { QuestionId } from "../protocol/generated/QuestionId";
+import { askKind, isUsableTest, type AskKind } from "./ask";
+import { homeShort } from "./folder";
+import type { WindowFacts } from "../protocol/generated/WindowFacts";
+import { plainHead, USAGE_HEAD } from "./windowCard";
+import { permissionTitle } from "./permissionCard";
+import type { QuestionKind } from "./question";
+import type { QuestionDoc } from "./types";
+
+const MAX_OPTIONS = 5;
+
+const MAX_QA_TESTS = 12;
+
+const QA_RESULTS = new Set<unknown>(["pass", "fail"]);
+
+/** The card of a question every kind but `permission`, `plan` and a usable `qa` plan shares: options, one free answer. */
+export type PlainCard = {
+  id: QuestionId;
+  kind: Exclude<QuestionKind, "permission" | "plan">;
+  /** What the card asks (`askKind`): the kind it wears, open or closed. */
+  ask: Exclude<AskKind, "permission" | "plan" | "qa">;
+  title: string;
+  /** The head's word where it is not its kind's: STRONGER MODEL? (the ceiling card) or USAGE (the window card), board 5.13. */
+  head: string | null;
+  /** The usage window a window card asks about (its bar, the Question's `window`); null on every other card. */
+  window: WindowFacts | null;
+  evidence: string | null;
+  options: string[];
+  recommendedIndex: number;
+  allowsText: boolean;
+  draft: string | null;
+  /**
+   * A failure card's reason (`fail-<item>-<k>`, D11: "<step> failed: <reason>"), shown under its title "<step> failed"
+   * on board 5.14's blocked line; absent on every other card.
+   */
+  reason?: string;
+};
+
+/** A failure card's id (D11, the engine's `rules::if_fails`): `fail-<item id>-<k>`. */
+const FAILURE_CARD = /^fail-.+-\d+$/;
+
+/** An Ask me card's id (D10, the engine's `rules::ask_me`): `<item id>-ask-<step number>-<k>`, e.g. `acme-demo-15-ask-8-1`. */
+const ASK_ME_CARD = /-ask-[0-9A-Za-z]+-\d+$/;
+
+/**
+ * Whether a Question takes only its own options (Ruling R10): the Ask me confirm and the failure choice, as MERGE? and
+ * clean up; no free answer and no "I need to clarify" (the engine asks such an answer's card again).
+ */
+function onlyItsOptions(doc: { id: string; kind: string }): boolean {
+  return (doc.kind === "confirm" && ASK_ME_CARD.test(doc.id)) || (doc.kind === "choice" && FAILURE_CARD.test(doc.id));
+}
+
+/** What splits a failure card's question: "<step> failed: <reason>". */
+const FAILED = " failed: ";
+
+/** A failure card's title and reason; null for any other Question, or one whose words the HUD cannot split. */
+function failureWords(doc: { id: string; kind: string; question?: string }): { title: string; reason: string } | null {
+  const at = doc.question?.indexOf(FAILED) ?? -1;
+  if (doc.kind !== "choice" || !FAILURE_CARD.test(doc.id) || doc.question === undefined || at < 0) {
+    return null;
+  }
+  return { title: doc.question.slice(0, at + FAILED.length - 2), reason: doc.question.slice(at + FAILED.length) };
+}
+
+/**
+ * The card of a `permission` question: a worker waits on a permission prompt for one tool call, which the user
+ * allows or denies. `tool` names the call's kind and `command` is its bare target (Ruling R11): the exact command
+ * (Bash), the absolute path, the URL, or empty (a web search, an MCP tool); it is shown whole. A call Jarvis cannot read
+ * (Ruling R32) has neither: the card is `unread`, its title the engine's reason, and it has no command and no Always.
+ */
+export type PermissionCard = {
+  id: QuestionId;
+  kind: "permission";
+  ask: "permission";
+  title: string;
+  agent: string | null;
+  /** The call's kind; empty on an `unread` card. */
+  tool: string;
+  /** The call's bare target; empty for a web search, an MCP tool and an `unread` card. */
+  command: string;
+  /** Whether the agent waits on a call Jarvis cannot read (Ruling R32): no tool, no command, its reason the text. */
+  unread: boolean;
+  cwd: string | null;
+  reason: string | null;
+  addDir: string | null;
+  /** The allow rule Allow passes; null is the glob kind, whose Allow resumes the agent in safe auto (D12). */
+  rule: string | null;
+  /** The text the "Always allow in this repository" field starts with; null: this call has no Always (D6). */
+  always: string | null;
+  evidence: null;
+  options: [];
+  recommendedIndex: -1;
+  allowsText: false;
+  draft: null;
+};
+
+/**
+ * The card of a `qa` question: the QA agent's test plan for a worker's change, which the user runs by hand before
+ * the PR opens. `env` says where (`url`, `sha`, `login`); each test is marked Pass or Fail on the card.
+ */
+export type QaCard = {
+  id: QuestionId;
+  kind: "qa";
+  ask: "qa";
+  title: string;
+  env: { url: string | null; sha: string | null; login: string | null };
+  round: number;
+  tests: QaTest[];
+  evidence: string | null;
+  options: [];
+  recommendedIndex: -1;
+  allowsText: false;
+  draft: null;
+};
+
+/** The card of a `plan` Question: only what places it (its kind and title); the Plan card reads the rest (`planCard`). */
+export type PlanKindCard = {
+  id: QuestionId;
+  kind: "plan";
+  ask: "plan";
+  title: string;
+  evidence: null;
+  options: [];
+  recommendedIndex: -1;
+  allowsText: false;
+  draft: null;
+};
+
+export type QuestionCard = PlainCard | PermissionCard | QaCard | PlanKindCard;
+
+/** Whether `card` is a QA plan with tests; a `qa` question without a usable test is a plain card. */
+export function isQaCard(card: QuestionCard): card is QaCard {
+  return card.kind === "qa" && "tests" in card;
+}
+
+function permissionCard(doc: Extract<QuestionDoc, { kind: "permission" }>): PermissionCard {
+  const agent = typeof doc.agent === "string" && doc.agent ? doc.agent : null;
+  const tool = typeof doc.tool === "string" ? doc.tool : "";
+  const command = typeof doc.command === "string" ? doc.command : "";
+  const unread = tool === "" && command === "";
+  const reason = doc.reason ?? null;
+  return {
+    id: doc.id,
+    kind: "permission",
+    ask: "permission",
+    // A call Jarvis cannot read has no tool to name: the engine's reason is the card's text (Ruling R32).
+    title: unread ? (reason ?? `${agent ?? "A worker"} waits on a call Jarvis cannot read`) : permissionTitle(agent, tool, command, doc.cwd ?? null),
+    agent,
+    tool,
+    command,
+    unread,
+    // Board 5.10 words a folder with its home as "~"; no card sends the user to a terminal, so no attach line.
+    cwd: doc.cwd ? homeShort(doc.cwd) : null,
+    reason: unread ? null : reason,
+    addDir: doc.addDir ? homeShort(doc.addDir) : null,
+    rule: doc.rule,
+    always: unread ? null : doc.always,
+    evidence: null,
+    options: [],
+    recommendedIndex: -1,
+    allowsText: false,
+    draft: null,
+  };
+}
+
+/** The tests of a `qa` question that carry an id and a title, at most 12; null when none does. */
+function qaTests(doc: Extract<QuestionDoc, { kind: "qa" }>): QaTest[] | null {
+  const tests = (Array.isArray(doc.tests) ? doc.tests : [])
+    .filter(isUsableTest)
+    .slice(0, MAX_QA_TESTS)
+    .map(
+      (test): QaTest => ({
+        id: test.id,
+        criterion: typeof test.criterion === "string" ? test.criterion : "",
+        role: typeof test.role === "string" ? test.role : "",
+        title: test.title,
+        steps: Array.isArray(test.steps) ? test.steps.filter((step) => typeof step === "string") : [],
+        expected: typeof test.expected === "string" ? test.expected : "",
+        result: QA_RESULTS.has(test.result) ? test.result : null,
+      }),
+    );
+  return tests.length > 0 ? tests : null;
+}
+
+function qaCard(doc: Extract<QuestionDoc, { kind: "qa" }>, tests: QaTest[]): QaCard {
+  const env: Partial<Record<string, unknown>> = doc.env && typeof doc.env === "object" ? doc.env : {};
+  const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+  return {
+    id: doc.id,
+    kind: "qa",
+    ask: "qa",
+    title: doc.question,
+    env: { url: text(env["url"]), sha: text(env["sha"]), login: text(env["login"]) },
+    round: Number.isInteger(doc.round) ? doc.round : 1,
+    tests,
+    evidence: doc.evidence ?? null,
+    options: [],
+    recommendedIndex: -1,
+    allowsText: false,
+    draft: null,
+  };
+}
+
+/** The card of one question doc; a doc with bad options still gives a card with a free answer. */
+export function questionCard(doc: QuestionDoc): QuestionCard {
+  if (doc.kind === "permission") {
+    return permissionCard(doc);
+  }
+  const tests = doc.kind === "qa" ? qaTests(doc) : null;
+  if (doc.kind === "qa" && tests) {
+    return qaCard(doc, tests);
+  }
+  if (doc.kind === "plan") {
+    return { id: doc.id, kind: "plan", ask: "plan", title: doc.card.title, evidence: null, options: [], recommendedIndex: -1, allowsText: false, draft: null };
+  }
+  // A start card is `StartCard`'s (boards 4.4, P3-B), an issue draft `DraftCard`'s (board 4.2); here only their closed rows read them.
+  // The REPORT, DESIGN and flow file cards (P4) have their own cards (`ReportCard`, `DesignCard`, `FlowFileCard`); here
+  // only their closed rows read them, a REPORT in its cyan and a DESIGN in its violet (boards 5.6, 5.7).
+  if (doc.kind === "report" || doc.kind === "design" || doc.kind === "flowFile") {
+    const title = doc.kind === "report" ? doc.question : doc.kind === "design" ? "Approve this design?" : `Use the flow file of ${doc.repo}?`;
+    const ask = doc.kind === "flowFile" ? "question" : doc.kind;
+    return { id: doc.id, kind: doc.kind, ask, title, head: null, window: null, evidence: null, options: [], recommendedIndex: -1, allowsText: false, draft: null };
+  }
+  if (doc.kind === "start" || doc.kind === "draft") {
+    const counted = doc.kind === "start" ? doc.rows.filter((row) => row.inBatch === null).length : 0;
+    const title =
+      doc.kind === "draft" ? doc.title : doc.item !== null && doc.batch === null ? `Start ${doc.rows[0]?.title ?? "this Item"}?` : counted === 1 ? "Start this Item?" : `Start these ${counted} Items?`;
+    return { id: doc.id, kind: doc.kind, ask: doc.kind === "start" ? "start" : "question", title, head: null, window: null, evidence: null, options: [], recommendedIndex: -1, allowsText: false, draft: null };
+  }
+  const options = Array.isArray(doc.options) ? doc.options.slice(0, MAX_OPTIONS) : [];
+  const ask = askKind(doc);
+  const head = plainHead({ id: doc.id, item: doc.item ?? null });
+  const failed = failureWords(doc);
+  return {
+    id: doc.id,
+    kind: doc.kind,
+    // A `qa` Question with no usable test is a plain card, and its kind a question's.
+    ask: ask === "permission" || ask === "plan" || ask === "qa" ? "question" : ask,
+    title: failed?.title ?? doc.question,
+    ...(failed === null ? {} : { reason: failed.reason }),
+    head,
+    window: head === USAGE_HEAD && doc.kind === "confirm" ? (doc.window ?? null) : null,
+    evidence: doc.evidence ?? null,
+    options,
+    recommendedIndex: typeof doc.recommended === "string" ? options.indexOf(doc.recommended) : -1,
+    // Every plain card keeps its free answer, the window card too (P2's gap, folded into P3 Tasks 7 and 17); the Ask me
+    // and failure cards take only their options (Ruling R10).
+    allowsText: !onlyItsOptions(doc),
+    draft: (doc.kind === "text" ? doc.recommended : doc.draft) ?? null,
+  };
+}
+
+/** A user's mark on one test of a QA card. */
+export type QaMark = { verdict: QaVerdict; note: string };
+
+/** A test's mark: the user's on this card, else the result the plan kept from an earlier round, else null. */
+function qaMarkOf(test: QaTest, marks: ReadonlyMap<string, QaMark>): QaMark | null {
+  return marks.get(test.id) ?? (test.result ? { verdict: test.result, note: "" } : null);
+}
+
+/**
+ * Where a QA card stands for the user's `marks` (test id to `{verdict, note}`): each test's mark, the test shown
+ * open (`openId` when it names one, else the first unmarked one), the tallies, and whether Send may go: once every
+ * test is marked, or as soon as one fails, since a FAIL goes back to the worker at once.
+ */
+export function qaProgress(tests: readonly QaTest[], marks: ReadonlyMap<string, QaMark>, openId: string | null = null) {
+  const rows = tests.map((test) => ({ test, mark: qaMarkOf(test, marks) }));
+  const count = (verdict: QaVerdict) => rows.filter(({ mark }) => mark?.verdict === verdict).length;
+  const [passed, failed] = [count("pass"), count("fail")];
+  const open = rows.find(({ test }) => test.id === openId) ?? rows.find(({ mark }) => !mark) ?? null;
+  return {
+    rows,
+    openId: open?.test.id ?? null,
+    passed,
+    failed,
+    marked: passed + failed,
+    canSend: failed > 0 || passed === tests.length,
+  };
+}
+
+/**
+ * The test a QA card opens once the user folds the open one, by its Pass or by Next on its Fail: the first test still
+ * unmarked, else none, and Send results is next. A FAIL folds with or without a note: Send takes a bare one too, which
+ * `qaAnswer` writes `FAIL: no note`, a note `qa_lines` in engine/src/domain/relay.rs reads.
+ */
+export function qaNextOpen(tests: readonly QaTest[], marks: ReadonlyMap<string, QaMark>): string | null {
+  return qaProgress(tests, marks).openId;
+}
+
+/** The answer a QA card sends: one line per marked test, `QA1 PASS` or `QA2 FAIL: <note>`, in the plan's order. */
+export function qaAnswer(tests: readonly QaTest[], marks: ReadonlyMap<string, QaMark>): string {
+  return qaProgress(tests, marks)
+    .rows.flatMap(({ test, mark }) =>
+      mark === null
+        ? []
+        : [mark.verdict === "pass" ? `${test.id} PASS` : `${test.id} FAIL: ${mark.note.trim() || "no note"}`],
+    )
+    .join("\n");
+}
+
+/**
+ * The marks an answered QA card's `answer` holds: `qaAnswer`'s inverse. A `<id> PASS` or `<id> FAIL: <note>` line
+ * marks the plan's test of that id; a line of neither form right after a FAIL is the rest of its note (a note's
+ * line break, as `qa_lines` in engine/src/domain/relay.rs reads it). A line naming a test the plan does not have,
+ * and any other line, is ignored; a test the answer names no line for has no mark (no earlier round's result).
+ */
+export function qaMarksOf(tests: readonly QaTest[], answer: string): Map<string, QaMark> {
+  const ids = new Set(tests.map(({ id }) => id));
+  const marks = new Map<string, QaMark>();
+  let failed: string | null = null;
+  for (const line of answer.split("\n").map((text) => text.trim())) {
+    if (!line) {
+      continue;
+    }
+    const result = /^(QA\d+) (?:(PASS)|FAIL:(.*))$/.exec(line);
+    if (result) {
+      const [, id = "", pass, note = ""] = result;
+      failed = ids.has(id) && !pass ? id : null;
+      if (ids.has(id)) {
+        marks.set(id, pass ? { verdict: "pass", note: "" } : { verdict: "fail", note: note.trim() });
+      }
+    } else if (failed !== null) {
+      const mark = marks.get(failed);
+      marks.set(failed, { verdict: "fail", note: mark?.note ? `${mark.note}\n${line}` : line });
+    }
+  }
+  return marks;
+}

@@ -1,0 +1,177 @@
+{
+  "graphql": "ProjectItems",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "number": 7,
+        "after": null
+      },
+      "body": {
+        "data": {
+          "repositoryOwner": {
+            "projectV2": {
+              "id": "PVT_kwDOAcme7",
+              "title": "Acme routing",
+              "field": {
+                "__typename": "ProjectV2SingleSelectField",
+                "id": "PVTSSF_acme7_status",
+                "name": "Status",
+                "options": [
+                  {
+                    "id": "f75ad846",
+                    "name": "Todo"
+                  },
+                  {
+                    "id": "47fc9ee4",
+                    "name": "In Progress"
+                  },
+                  {
+                    "id": "aba860b9",
+                    "name": "In Review"
+                  },
+                  {
+                    "id": "5bd1e0c2",
+                    "name": "On Hold"
+                  },
+                  {
+                    "id": "98236657",
+                    "name": "Done"
+                  }
+                ]
+              },
+              "items": {
+                "totalCount": 3,
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": [
+                  {
+                    "id": "PVTI_acme7_demo_31",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 31,
+                      "title": "Add a retry to the webhook sender",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/31",
+                      "updatedAt": "2026-11-02T10:00:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Add a retry to the webhook sender",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_32",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 32,
+                      "title": "Guard the admin export behind a role",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/32",
+                      "updatedAt": "2026-11-02T10:01:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Guard the admin export behind a role",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PVTI_acme7_demo_33",
+                    "type": "ISSUE",
+                    "isArchived": false,
+                    "content": {
+                      "__typename": "Issue",
+                      "number": 33,
+                      "title": "Rename the account fields everywhere",
+                      "state": "OPEN",
+                      "url": "https://github.com/acme/demo/issues/33",
+                      "updatedAt": "2026-11-02T10:02:00Z",
+                      "repository": {
+                        "nameWithOwner": "acme/demo"
+                      }
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Rename the account fields everywhere",
+                          "field": {
+                            "id": "PVTF_acme7_title",
+                            "name": "Title"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "optionId": "f75ad846",
+                          "field": {
+                            "id": "PVTSSF_acme7_status",
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

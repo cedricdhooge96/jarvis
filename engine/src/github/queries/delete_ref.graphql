@@ -1,0 +1,5 @@
+# Deletes a branch by its ref's node id (user-flow P2 Task 9: a merged PR's head branch). A
+# mutation has no `rateLimit`.
+mutation DeleteRef($refId: ID!) {
+  deleteRef(input: { refId: $refId }) { clientMutationId }
+}

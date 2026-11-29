@@ -1,0 +1,320 @@
+//! `serve`: lock the data folder, open or seed the store, start the hosts' helpers, and speak
+//! the protocol on stdio until stdin ends. Each way it can stop has its exit code.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use fd_lock::RwLock;
+use thiserror::Error;
+
+use crate::gateway::{self, GatewayOptions};
+use crate::github::{GITHUB_API, GithubClient, GithubOptions, Url};
+use crate::host::{HelpersDir, Hosts, HostsOptions};
+use crate::protocol::PROTOCOL_VERSION;
+use crate::stdio::{self, Config, Sources};
+use crate::store::{Fixture, Store, StoreError, SystemClock};
+use crate::work::BoardRunner;
+
+/// The file a running engine holds a write lock on, in its data folder.
+const LOCK_FILE: &str = "engine.lock";
+/// How many host events may wait for the actor before a supervisor waits.
+const HOST_EVENT_QUEUE: usize = 64;
+
+/// How `serve` was started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeOptions {
+    /// The folder of `store.json`, `assets/` and `engine.lock`.
+    pub data_dir: PathBuf,
+    /// The helper builds installed onto a `wsl` or `ssh` host whose helper is not this build (the
+    /// folder the shell bundles); the default holds none, which leaves such a host out of date.
+    pub helpers_dir: HelpersDir,
+    /// The built HUD the gateway serves (`--web-root`, the bundle's `web` resource); without
+    /// one, turning the gateway on shows "no web root" and nothing listens.
+    pub web_root: Option<PathBuf>,
+    /// A fixture to write into the folder first, replacing the store there.
+    pub seed: Option<PathBuf>,
+    /// Accept `dev.apply`.
+    pub dev: bool,
+    /// The protocol to claim instead of [`PROTOCOL_VERSION`], to provoke "out of date".
+    /// Only with `dev`.
+    pub protocol_override: Option<u32>,
+    /// The `wsl.exe` to list the WSL distros and start a `wsl` host's helper with
+    /// (`--wsl-program`): a test's stub, so no test boots the machine's own WSL; none is
+    /// [`crate::host::wsl::WSL_EXE`].
+    pub wsl_program: Option<PathBuf>,
+    /// The GitHub API to call instead of [`GITHUB_API`] (a fake's). Only with `dev`.
+    pub github_url: Option<Url>,
+    /// Log GitHub mutations instead of sending them (D14). Only with `dev`.
+    pub write_guard: bool,
+    /// The download base an install from Jarvis takes in place of the official installers'
+    /// addresses (`--install-base`, the fake installer's; user-flow P5). Only with `dev`, and a
+    /// release helper refuses it too.
+    pub install_base: Option<Url>,
+}
+
+/// Why `serve` stopped. Each variant has its exit code; see the [`ExitCode`] conversion.
+#[derive(Debug, Error)]
+pub enum ServeError {
+    /// The command line is wrong (exit 2).
+    #[error("usage: {0}")]
+    Usage(String),
+    /// The shell's `hello` named another protocol (exit 3).
+    #[error("protocol mismatch: the engine speaks {engine}, the shell {shell}")]
+    ProtocolMismatch {
+        /// The protocol the engine speaks.
+        engine: u32,
+        /// The protocol the shell named.
+        shell: u32,
+    },
+    /// `store.json` is corrupt or of another schema; it is left as it is (exit 4).
+    #[error("the store file is unreadable: {}: {reason}", .path.display())]
+    Unreadable {
+        /// The file.
+        path: PathBuf,
+        /// Why it cannot be read.
+        reason: String,
+    },
+    /// Another engine holds the data folder's lock (exit 5).
+    #[error("the data folder is in use by another engine: {}", .0.display())]
+    Locked(PathBuf),
+    /// Any other I/O error (exit 1).
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl From<&ServeError> for ExitCode {
+    fn from(error: &ServeError) -> Self {
+        Self::from(match error {
+            ServeError::Usage(_) => 2,
+            ServeError::ProtocolMismatch { .. } => 3,
+            ServeError::Unreadable { .. } => 4,
+            ServeError::Locked(_) => 5,
+            ServeError::Io(_) => 1,
+        })
+    }
+}
+
+impl From<StoreError> for ServeError {
+    /// Opening or seeding the store fails only with `Unreadable`, `Io` or `Invalid`
+    /// (a seed that repeats an inbox id or holds an inbox doc that does not validate); the
+    /// request-only variants become `Io`.
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Unreadable { path, reason } => Self::Unreadable { path, reason },
+            StoreError::Io(error) => Self::Io(error),
+            StoreError::Invalid(reason) => Self::Usage(format!("the seed is invalid: {reason}")),
+            other => Self::Io(io::Error::other(other)),
+        }
+    }
+}
+
+/// Serves the store in `opts.data_dir` on stdin and stdout until stdin ends.
+///
+/// The data folder's lock is taken before the store is opened, so a second engine never
+/// touches a folder in use, and held until `serve` returns. The OS drops it when the process
+/// dies, however it dies.
+///
+/// # Errors
+/// See [`ServeError`]: each variant is one way the engine stops, with its exit code.
+pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
+    let protocol = match (opts.protocol_override, opts.dev) {
+        (None, _) => PROTOCOL_VERSION,
+        (Some(protocol), true) => protocol,
+        (Some(_), false) => return Err(ServeError::Usage("--protocol needs --dev".to_owned())),
+    };
+    if !opts.dev {
+        if opts.github_url.is_some() {
+            return Err(ServeError::Usage("--github-url needs --dev".to_owned()));
+        }
+        if opts.write_guard {
+            return Err(ServeError::Usage("--write-guard needs --dev".to_owned()));
+        }
+        if opts.install_base.is_some() {
+            return Err(ServeError::Usage("--install-base needs --dev".to_owned()));
+        }
+    }
+    let dir = &opts.data_dir;
+    fs::create_dir_all(dir)?;
+
+    let lock_path = dir.join(LOCK_FILE);
+    let lock_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)?;
+    let mut lock = RwLock::new(lock_file);
+    // `try_write`, never `write`: a second engine must fail now, not wait for the first.
+    let _guard = lock.try_write().map_err(|error| match error.kind() {
+        ErrorKind::WouldBlock => ServeError::Locked(lock_path.clone()),
+        _ => ServeError::Io(error),
+    })?;
+
+    let store = match &opts.seed {
+        Some(seed) => Store::seed(dir, read_fixture(seed)?)?,
+        None => Store::open(dir, Arc::new(SystemClock))?,
+    };
+    tracing::info!(data_dir = %dir.display(), rev = store.rev(), protocol, "serving");
+    let config = Config {
+        dev: opts.dev,
+        protocol,
+        write_guard: opts.write_guard,
+    };
+    let (host_tx, host_events) = tokio::sync::mpsc::channel(HOST_EVENT_QUEUE);
+    let hosts = Hosts::with_options(store.hosts().as_slice().to_vec(), host_tx, {
+        let defaults = HostsOptions::default();
+        HostsOptions {
+            helpers_dir: opts.helpers_dir.clone(),
+            wsl_program: opts
+                .wsl_program
+                .clone()
+                .unwrap_or(defaults.wsl_program.clone()),
+            install_base: opts.install_base.as_ref().map(ToString::to_string),
+            ..defaults
+        }
+    });
+    let github = github_client(&opts, &hosts)?;
+    let sources = Sources {
+        github: github.state(),
+        runner: Arc::new(BoardRunner::new(github, hosts.tokens())),
+        hosts,
+        host_events,
+    };
+    let gateway_options = GatewayOptions {
+        web_root: opts.web_root.clone(),
+        protocol,
+    };
+    // The gateway's task ends with the runtime, as the engine does on stdin's end.
+    stdio::run_with_gateway(
+        store,
+        sources,
+        config,
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        move |link| {
+            tokio::spawn(gateway::run(link, gateway_options));
+        },
+    )
+    .await
+}
+
+/// The one GitHub client, with its token from the hosts. It sends nothing until called, and
+/// one that cannot start is the state `unreachable`, not a stop.
+fn github_client(opts: &ServeOptions, hosts: &Hosts) -> Result<GithubClient, ServeError> {
+    let base = match &opts.github_url {
+        Some(url) => url.clone(),
+        None => Url::parse(GITHUB_API).map_err(io::Error::other)?,
+    };
+    if opts.github_url.is_some() || opts.write_guard {
+        tracing::info!(base = %base, write_guard = opts.write_guard, "github dev seams");
+    }
+    Ok(GithubClient::new(
+        base,
+        Arc::new(hosts.tokens()),
+        Arc::new(SystemClock),
+        GithubOptions {
+            write_guard: opts.write_guard,
+            ..GithubOptions::default()
+        },
+    ))
+}
+
+/// The folder the engine keeps its store in when `--data-dir` is not given:
+/// `$XDG_STATE_HOME/jarvis-app`, else `~/.local/state/jarvis-app`, on Linux; the platform's
+/// data folder for `dev.jarvis.hud` elsewhere. `None` without a home folder.
+#[must_use]
+pub fn default_data_dir() -> Option<PathBuf> {
+    platform_data_dir()
+}
+
+#[cfg(target_os = "linux")]
+fn platform_data_dir() -> Option<PathBuf> {
+    // The XDG spec ignores a relative path.
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .map(|home| home.join(".local/state"))
+        })?;
+    Some(state.join("jarvis-app"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform_data_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("dev", "jarvis", "hud").map(|dirs| dirs.data_dir().to_owned())
+}
+
+/// A seed fixture. A missing or malformed file is a usage error: it was named on the
+/// command line.
+fn read_fixture(path: &Path) -> Result<Fixture, ServeError> {
+    let text = fs::read_to_string(path).map_err(|error| {
+        ServeError::Usage(format!("cannot read the seed {}: {error}", path.display()))
+    })?;
+    serde_json::from_str(&text).map_err(|error| {
+        ServeError::Usage(format!(
+            "the seed {} is not a fixture: {error}",
+            path.display()
+        ))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::process::ExitCode;
+
+    use super::ServeError;
+    use crate::store::StoreError;
+
+    #[test]
+    fn each_serve_error_has_its_exit_code() {
+        for (error, code) in [
+            (ServeError::Usage("x".to_owned()), 2),
+            (
+                ServeError::ProtocolMismatch {
+                    engine: 1,
+                    shell: 2,
+                },
+                3,
+            ),
+            (
+                ServeError::Unreadable {
+                    path: PathBuf::from("store.json"),
+                    reason: "EOF".to_owned(),
+                },
+                4,
+            ),
+            (ServeError::Locked(PathBuf::from("engine.lock")), 5),
+            (ServeError::Io(std::io::Error::other("disk")), 1),
+        ] {
+            assert_eq!(ExitCode::from(&error), ExitCode::from(code), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_store_names_its_path_and_the_reason() {
+        let error = ServeError::from(StoreError::Unreadable {
+            path: PathBuf::from("/d/store.json"),
+            reason: "EOF while parsing".to_owned(),
+        });
+        assert!(
+            matches!(&error, ServeError::Unreadable { path, .. } if path.ends_with("store.json"))
+        );
+        let line = error.to_string();
+        assert!(line.contains("/d/store.json"), "{line}");
+        assert!(line.contains("EOF while parsing"), "{line}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn default_data_dir_is_under_the_xdg_state_folder() {
+        let dir = super::default_data_dir().unwrap();
+        assert!(dir.ends_with("jarvis-app"), "{}", dir.display());
+    }
+}

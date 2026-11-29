@@ -1,0 +1,2 @@
+name: depends-on-open-issue
+why: An open blocker the body names as a dependency: dependsOn must hold exactly it, and the blocker is no link.

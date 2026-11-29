@@ -1,0 +1,13 @@
+{
+  "kind": "permission",
+  "item": "acme-demo-102",
+  "agent": "gh-102",
+  "tool": "Bash",
+  "command": "npm run e2e:smoke",
+  "cwd": "/home/me/Repositories/demo/.claude/worktrees/gh-102",
+  "reason": "Run the smoke e2e test",
+  "addDir": null,
+  "rule": "Bash(npm run e2e:smoke)",
+  "always": "npm run e2e:smoke",
+  "askedAt": "2026-10-28T09:31:00Z"
+}

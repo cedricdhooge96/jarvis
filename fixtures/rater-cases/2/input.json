@@ -1,0 +1,18 @@
+{
+  "n": 42,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "Sort the task list by due date",
+    "body": "GET /tasks returns tasks in creation order. Add `sort=due`: tasks by due date, earliest first, tasks with no due date last. Any other `sort` value is refused with 400. Without `sort` the order stays as it is (`order=title` keeps working). The store's `listTasks` already takes an order (src/server/store/tasks.ts).",
+    "issueType": "Task",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [],
+    "fields": {}
+  },
+  "board": null,
+  "pr": null,
+  "request": null
+}

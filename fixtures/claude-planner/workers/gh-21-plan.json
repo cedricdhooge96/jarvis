@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "## Outcome\nEach change of a setting writes one audit entry.\n\n## Approach\nAdd an audit writer and call it from the settings save path.\n\n## Changes\n- src/audit/writer.ts: the writer\n- src/settings/save.ts: one call\n\n## Not doing\n- No audit view\n\n## Done when\n- A change writes one entry with the user and the time\n\n## You decide\n- Which clock does an entry use? — UTC (default) / local time\n\n## Size\nsmall, 2 files, risk low\n\n## Detail\n### Steps\n- S1: write the test first\n- S2: make it pass\nPLAN: done"
+    }
+  ]
+}

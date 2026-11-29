@@ -1,0 +1,19 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "Added GET /health, which answers 200 and the app's version, with its test.\nREADY: 4d515c9"
+    }
+  ],
+  "replies": [
+    {
+      "startsWith": "fix: the check",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Made GET /health answer 200; the test passes.\nREADY: 4d515c9"
+        }
+      ]
+    }
+  ]
+}

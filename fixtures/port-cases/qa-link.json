@@ -1,0 +1,243 @@
+{
+  "about": "A QA link's cases (spec 4.8), read by ui/src/model/qaLink.test.ts and engine/src/domain/qa.rs: `link` is qaLink(url, address), the HUD's; `tunnel` is the port a tunnel forwards for url, null for none (the engine's, whatever the address).",
+  "cases": [
+    {
+      "name": "localhost with a path",
+      "url": "http://localhost:3101/runs",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101/runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "127.0.0.1",
+      "url": "http://127.0.0.1:3101/runs",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101/runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "https, a query and a fragment",
+      "url": "https://localhost:8443/a/b?c=d#e",
+      "address": "acme-box.ts.net",
+      "link": "https://acme-box.ts.net:8443/a/b?c=d#e",
+      "tunnel": 8443
+    },
+    {
+      "name": "no path",
+      "url": "http://localhost:3101",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101",
+      "tunnel": 3101
+    },
+    {
+      "name": "a query right after the port",
+      "url": "http://localhost:3101?c=d",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101?c=d",
+      "tunnel": 3101
+    },
+    {
+      "name": "no scheme",
+      "url": "localhost:3101/runs",
+      "address": "acme-box.ts.net",
+      "link": "acme-box.ts.net:3101/runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "a host name in capitals",
+      "url": "http://LOCALHOST:3101/",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101/",
+      "tunnel": 3101
+    },
+    {
+      "name": "a host name in mixed case",
+      "url": "http://LocalHost:3101/runs",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101/runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "a scheme in capitals",
+      "url": "HTTP://localhost:3101/Runs",
+      "address": "acme-box.ts.net",
+      "link": "HTTP://acme-box.ts.net:3101/Runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "both in capitals",
+      "url": "HTTPS://LOCALHOST:8443",
+      "address": "acme-box.ts.net",
+      "link": "HTTPS://acme-box.ts.net:8443",
+      "tunnel": 8443
+    },
+    {
+      "name": "IPv6 loopback",
+      "url": "http://[::1]:3101/runs",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101/runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "IPv6 loopback over https",
+      "url": "https://[::1]:8443",
+      "address": "acme-box.ts.net",
+      "link": "https://acme-box.ts.net:8443",
+      "tunnel": 8443
+    },
+    {
+      "name": "IPv6 loopback with no scheme",
+      "url": "[::1]:3101/runs",
+      "address": "acme-box.ts.net",
+      "link": "acme-box.ts.net:3101/runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "a port below 1024 is local: the domain refuses its tunnel apart",
+      "url": "http://localhost:80/",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:80/",
+      "tunnel": 80
+    },
+    {
+      "name": "only the host part, not a localhost further on",
+      "url": "http://localhost:3101/localhost:3101?back=http://127.0.0.1:3101/",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:3101/localhost:3101?back=http://127.0.0.1:3101/",
+      "tunnel": 3101
+    },
+    {
+      "name": "port 0 is swapped by the link, but no port to forward",
+      "url": "http://localhost:0/",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:0/",
+      "tunnel": null
+    },
+    {
+      "name": "a port past 65535 is swapped by the link, but no port to forward",
+      "url": "http://localhost:65536/",
+      "address": "acme-box.ts.net",
+      "link": "http://acme-box.ts.net:65536/",
+      "tunnel": null
+    },
+    {
+      "name": "n/a",
+      "url": "n/a",
+      "address": "acme-box.ts.net",
+      "link": "n/a",
+      "tunnel": null
+    },
+    {
+      "name": "no port",
+      "url": "http://localhost/runs",
+      "address": "acme-box.ts.net",
+      "link": "http://localhost/runs",
+      "tunnel": null
+    },
+    {
+      "name": "https with no port",
+      "url": "https://localhost",
+      "address": "acme-box.ts.net",
+      "link": "https://localhost",
+      "tunnel": null
+    },
+    {
+      "name": "127.0.0.1 with no port",
+      "url": "http://127.0.0.1/",
+      "address": "acme-box.ts.net",
+      "link": "http://127.0.0.1/",
+      "tunnel": null
+    },
+    {
+      "name": "another host, localhost in the path",
+      "url": "http://example.test:3101/localhost:3101",
+      "address": "acme-box.ts.net",
+      "link": "http://example.test:3101/localhost:3101",
+      "tunnel": null
+    },
+    {
+      "name": "a name that starts with localhost",
+      "url": "http://localhost.example.test:3101/",
+      "address": "acme-box.ts.net",
+      "link": "http://localhost.example.test:3101/",
+      "tunnel": null
+    },
+    {
+      "name": "a name that starts with 127.0.0.1",
+      "url": "http://127.0.0.1.example.test:3101/",
+      "address": "acme-box.ts.net",
+      "link": "http://127.0.0.1.example.test:3101/",
+      "tunnel": null
+    },
+    {
+      "name": "user info after the port",
+      "url": "http://localhost:3101@example.test/",
+      "address": "acme-box.ts.net",
+      "link": "http://localhost:3101@example.test/",
+      "tunnel": null
+    },
+    {
+      "name": "user info before localhost",
+      "url": "http://reviewer-a@localhost:3101/",
+      "address": "acme-box.ts.net",
+      "link": "http://reviewer-a@localhost:3101/",
+      "tunnel": null
+    },
+    {
+      "name": "another scheme",
+      "url": "ftp://localhost:3101/",
+      "address": "acme-box.ts.net",
+      "link": "ftp://localhost:3101/",
+      "tunnel": null
+    },
+    {
+      "name": "IPv6 loopback with no port",
+      "url": "http://[::1]/runs",
+      "address": "acme-box.ts.net",
+      "link": "http://[::1]/runs",
+      "tunnel": null
+    },
+    {
+      "name": "another IPv6 address",
+      "url": "http://[::2]:3101/",
+      "address": "acme-box.ts.net",
+      "link": "http://[::2]:3101/",
+      "tunnel": null
+    },
+    {
+      "name": "IPv6 loopback, then user info",
+      "url": "http://[::1]:3101@example.test/",
+      "address": "acme-box.ts.net",
+      "link": "http://[::1]:3101@example.test/",
+      "tunnel": null
+    },
+    {
+      "name": "a sign before the port",
+      "url": "http://localhost:+3101/",
+      "address": "acme-box.ts.net",
+      "link": "http://localhost:+3101/",
+      "tunnel": null
+    },
+    {
+      "name": "letters after the port",
+      "url": "http://localhost:3101x/",
+      "address": "acme-box.ts.net",
+      "link": "http://localhost:3101x/",
+      "tunnel": null
+    },
+    {
+      "name": "with no address the link is as written, and the tunnel forwards",
+      "url": "http://localhost:3101/runs",
+      "address": null,
+      "link": "http://localhost:3101/runs",
+      "tunnel": 3101
+    },
+    {
+      "name": "with no address, IPv6 loopback",
+      "url": "http://[::1]:3101/runs",
+      "address": null,
+      "link": "http://[::1]:3101/runs",
+      "tunnel": 3101
+    }
+  ]
+}

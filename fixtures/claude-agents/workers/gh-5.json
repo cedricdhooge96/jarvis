@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "delayMs": 500,
+      "text": "The payments SDK is on the new major, with tests.\nREADY: 5f06c59"
+    }
+  ]
+}

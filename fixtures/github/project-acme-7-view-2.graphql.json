@@ -1,0 +1,33 @@
+{
+  "graphql": "ProjectView",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "number": 7,
+        "view": 2
+      },
+      "body": {
+        "data": {
+          "repositoryOwner": {
+            "projectV2": {
+              "view": {
+                "number": 2,
+                "name": "Current iteration",
+                "filter": "iteration:@current -status:Done label:\"needs review\",backend"
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

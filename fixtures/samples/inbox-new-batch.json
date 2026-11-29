@@ -1,0 +1,10 @@
+{
+  "kind": "newBatch",
+  "source": { "type": "epic", "ref": "acme/demo#100" },
+  "name": null,
+  "agentsAtOnce": 2,
+  "newItems": "ask",
+  "at": "2026-10-28T09:20:00Z",
+  "doneAt": null,
+  "note": null
+}

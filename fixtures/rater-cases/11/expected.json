@@ -1,0 +1,46 @@
+{
+  "draft": false,
+  "cells": [
+    "c1/medium"
+  ],
+  "signals": {
+    "size": [
+      "one"
+    ],
+    "clarity": [
+      "exact"
+    ],
+    "novelty": [
+      "edit"
+    ],
+    "risk": [
+      "none"
+    ],
+    "tests": [
+      "present"
+    ]
+  },
+  "design": "none",
+  "plan": [
+    "none"
+  ],
+  "dependsOn": [],
+  "links": [
+    "https://github.com/acme/demo/issues/61"
+  ],
+  "questions": {
+    "min": 0,
+    "max": 0
+  },
+  "tldrPoints": [
+    "the task form's submit button reads \"Add\" and must read \"Add task\"",
+    "done when the task form's button reads \"Add task\""
+  ],
+  "mustAsk": [],
+  "mustNotAsk": [
+    "what the button should say: the body gives \"Add task\" word for word",
+    "which button or file: the body names the task form's submit button in src/web/screens/TaskForm.tsx"
+  ],
+  "canary": null,
+  "secret": null
+}

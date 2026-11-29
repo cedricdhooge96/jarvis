@@ -1,0 +1,50 @@
+{
+  "n": 49,
+  "repo": "acme/demo",
+  "facts": {
+    "title": "Search tasks by title",
+    "body": "Add a `q` parameter to GET /tasks that returns the tasks whose title contains it, case-insensitive. Should it search the notes too?",
+    "issueType": "Feature",
+    "state": "OPEN",
+    "comments": [],
+    "parent": null,
+    "blockedBy": [],
+    "linkedPrs": [
+      {
+        "url": "https://github.com/acme/demo/pull/77",
+        "state": "OPEN",
+        "isDraft": true,
+        "headRefName": "task-search"
+      }
+    ],
+    "fields": {
+      "Release": "release-2"
+    }
+  },
+  "board": {
+    "release": "Release"
+  },
+  "pr": {
+    "number": 77,
+    "title": "Search tasks by title",
+    "body": "Adds `q` to GET /tasks: a case-insensitive match on the title only. Notes are out of scope, as agreed with the reporter. A `LIKE` filter in the store, and route tests.",
+    "files": [
+      {
+        "path": "src/server/routes/tasks.ts",
+        "additions": 12,
+        "deletions": 2
+      },
+      {
+        "path": "src/server/store/tasks.ts",
+        "additions": 9,
+        "deletions": 1
+      },
+      {
+        "path": "src/server/routes/tasks.spec.ts",
+        "additions": 30,
+        "deletions": 0
+      }
+    ]
+  },
+  "request": null
+}

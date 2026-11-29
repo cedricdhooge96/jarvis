@@ -1,0 +1,5 @@
+{
+  "editable": "Check that each step names its file and its test.\n",
+  "frame": "{data}\n\n{rules}\n\n{editable}\n\n{task}\n",
+  "source": "myDefault"
+}

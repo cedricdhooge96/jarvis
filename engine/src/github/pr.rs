@@ -1,0 +1,856 @@
+//! The pull request reads and writes of Plan 3A: one PR's facts (`PrFacts`, into
+//! [`PullRequestNode`]), the probe's PR lines (`ProbePulls`), an umbrella's sub-issues and the
+//! PRs that closed them (`UmbrellaChildren`), a repository file's bytes for the design check's
+//! screenshots ([`read_contents`], claim F2), and four writes: the merge bound to a head
+//! (claim A), a thread resolved (B), reviewers asked (C) and an issue closed (E).
+//!
+//! The engine's publish (user-flow P1 Task 10, facts F4, F5, F12): a repository's node id and
+//! default branch ([`repository_id`]), the open PR of a head ([`pull_request_of_head`]), and
+//! two writes: the reviewers asked by login ([`request_reviews_by_login`], F15), the PR opened
+//! ([`create_pull_request`]: GitHub's `UNPROCESSABLE` "A pull request already exists" is
+//! [`Created::Exists`], never an error).
+//!
+//! The remote branch (user-flow P2 Task 9): a repository's `deleteBranchOnMerge` and one branch's
+//! head and ref id ([`branch_head`], `RefOf`), and one write, the branch deleted
+//! ([`delete_branch`], `DeleteRef`).
+//!
+//! A fix round's answers (user-flow P1 Task 11, facts F5, F11): a reply on a review thread
+//! ([`reply_to_thread`]) and the tail of a GitHub Actions job's log ([`job_log_tail`], a read).
+//!
+//! The reads run as every read does, under the write guard too; the writes go through
+//! [`GithubClient::mutate`], so under the guard nothing is sent and each answers `Guarded`.
+//! Numbers, node ids and heads go in `variables` only, never in the query text. A write takes
+//! the node id newtype of what it names, so a thread's id cannot reach the merge.
+//!
+//! No reviewer here is named: the AI reviewer a rule asks again (Copilot, 3A-U5) is the
+//! `AiReviewer` seam's, which hands [`request_reviews`] its bot's node id.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::json;
+
+use super::board::{
+    AliasedRead, NullRepository, Spent, first_error, graphql_as, halves, read_aliased,
+};
+use super::{
+    GithubClient, GithubError, GraphqlData, IssueData, ReadError, WriteOutcome, issue_of, sent,
+    write_outcome,
+};
+use crate::domain::design_check::ContentsRead;
+use crate::domain::pr_facts::{MergeMethod, Mergeable, PullRequestNode};
+use crate::domain::{
+    CallKind, IssueKey, IssueNodeId, IssueState, Nodes, PrNodeId, PullLine, PullRequestState,
+    RefNodeId, RepoName, ReviewerId, ThreadId, Timestamp, UmbrellaChild,
+};
+
+const PR_FACTS: &str = include_str!("queries/pr_facts.graphql");
+const PROBE_PULLS: &str = include_str!("queries/probe_pulls.graphql");
+const PROBE_PULLS_READ: AliasedRead = AliasedRead {
+    operation: "ProbePulls",
+    template: PROBE_PULLS,
+    prefix: "p",
+    field: "pullRequest",
+    fragment: "PullLine",
+    mark: " PR #",
+    whole: "the PRs of",
+    null_repository: NullRepository::Fails,
+};
+const UMBRELLA_CHILDREN: &str = include_str!("queries/umbrella_children.graphql");
+const MERGE_PULL_REQUEST: &str = include_str!("queries/merge_pull_request.graphql");
+const RESOLVE_THREAD: &str = include_str!("queries/resolve_thread.graphql");
+const REQUEST_REVIEWS: &str = include_str!("queries/request_reviews.graphql");
+const CLOSE_ISSUE: &str = include_str!("queries/close_issue.graphql");
+const REPOSITORY_ID: &str = include_str!("queries/repository_id.graphql");
+const PULL_REQUEST_OF_HEAD: &str = include_str!("queries/pull_request_of_head.graphql");
+const CREATE_PULL_REQUEST: &str = include_str!("queries/create_pull_request.graphql");
+const REQUEST_REVIEWS_BY_LOGIN: &str = include_str!("queries/request_reviews_by_login.graphql");
+const ADD_THREAD_REPLY: &str = include_str!("queries/add_thread_reply.graphql");
+const REF_OF: &str = include_str!("queries/ref_of.graphql");
+const DELETE_REF: &str = include_str!("queries/delete_ref.graphql");
+
+/// The most of a GitHub Actions job's log the engine reads (fact F11: 188 KB for one e2e job).
+pub const MAX_JOB_LOG: usize = 16 * 1024 * 1024;
+
+/// The most of a log's tail a checks round carries, in bytes: its last lines up to this, so a
+/// line of megabytes cannot fill the Worker's message.
+pub const MAX_LOG_TAIL: usize = 16 * 1024;
+
+/// The start of GitHub's message when a head has an open PR already (fact F4).
+const PR_EXISTS: &str = "A pull request already exists";
+
+/// The operation name of the facts read, whose measured cost [`GithubClient::last_cost`]
+/// gives (claim D: 2 points on a PR with one thread).
+pub(crate) const PR_FACTS_OPERATION: &str = "PrFacts";
+
+/// What [`merge_pull_request`] did: the domain's word (`WorkOutcome::MergeTried` carries it).
+pub use crate::domain::pr_merge::MergeOutcome;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FactsData {
+    repository: Option<FactsRepo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FactsRepo {
+    pull_request: Option<PullRequestNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireLine {
+    state: PullRequestState,
+    is_draft: bool,
+    updated_at: Timestamp,
+    head_ref_oid: String,
+    mergeable: Mergeable,
+    commits: Nodes<WireCommitNode>,
+}
+
+#[derive(Deserialize)]
+struct WireCommitNode {
+    commit: WireCommit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireCommit {
+    status_check_rollup: Option<WireRollup>,
+}
+
+#[derive(Deserialize)]
+struct WireRollup {
+    state: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UmbrellaIssue {
+    sub_issues: WireChildren,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireChildren {
+    page_info: WireHasNext,
+    nodes: Vec<WireChild>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireHasNext {
+    has_next_page: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireChild {
+    number: u32,
+    state: IssueState,
+    repository: WireRepoName,
+    closed_by_pull_requests_references: Nodes<WireClosingPr>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireRepoName {
+    name_with_owner: RepoName,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireClosingPr {
+    url: String,
+    merged_at: Option<Timestamp>,
+}
+
+/// The facts node of `repo#number` (`PrFacts`); its cost is noted on the client
+/// ([`GithubClient::last_cost`] of [`PR_FACTS_OPERATION`]), which the read budget spreads.
+///
+/// # Errors
+/// [`ReadError::Wait`] while GitHub is limited or unreachable; [`ReadError::Permanent`] when
+/// it answers no PR (none of that number, or the token cannot see it), refuses the query, or
+/// answers what does not read.
+pub async fn read_pr(
+    client: &GithubClient,
+    repo: &RepoName,
+    number: u32,
+    kind: CallKind,
+) -> Result<PullRequestNode, ReadError> {
+    let (owner, name) = halves(repo);
+    let answer: GraphqlData<FactsData> = graphql_as(
+        client,
+        &mut Spent::new(kind),
+        PR_FACTS_OPERATION,
+        PR_FACTS,
+        json!({ "owner": owner, "name": name, "number": number }),
+    )
+    .await?;
+    answer
+        .data
+        .and_then(|data| data.repository?.pull_request)
+        .ok_or_else(|| {
+            ReadError::Permanent(format!(
+                "{repo}#{number}: {}",
+                first_error(&answer.errors, || "not a PR this token can read".to_owned())
+            ))
+        })
+}
+
+/// The bytes of the repository file `read` names, at its ref (`GET
+/// /repos/<o>/<r>/contents/<path>?ref=<ref>` with the raw media type), at most `max`: a PR
+/// body's screenshot, for the design check (claim F2). A read.
+///
+/// # Errors
+/// As [`GithubClient::rest_raw`].
+pub async fn read_contents(
+    client: &GithubClient,
+    read: &ContentsRead,
+    max: usize,
+) -> Result<Vec<u8>, GithubError> {
+    let path = format!("/{}", read.segments().join("/"));
+    client
+        .rest_raw(&path, &[("ref", &read.git_ref)], CallKind::UserRead, max)
+        .await
+}
+
+/// The probe's line of each of `numbers` in `repo` (`ProbePulls`), one query per 100: a
+/// number that does not resolve (no such PR, one the token cannot see) is absent.
+///
+/// # Errors
+/// [`ReadError::Wait`] while GitHub is limited or unreachable (a probe's `kind` stops at the
+/// reserve); [`ReadError::Permanent`] when it refuses the query, the repository does not
+/// resolve, or a line does not read.
+pub async fn probe_pulls(
+    client: &GithubClient,
+    repo: &RepoName,
+    numbers: &[u32],
+    kind: CallKind,
+) -> Result<BTreeMap<u32, PullLine>, ReadError> {
+    pull_lines(client, repo, numbers, &mut Spent::new(kind)).await
+}
+
+/// [`probe_pulls`] with its cost added to `spent`: the poll's probe folds it into the board
+/// probe's, which sets the poll interval (`probe::probe_with_pulls`).
+///
+/// # Errors
+/// As [`probe_pulls`].
+pub(super) async fn pull_lines(
+    client: &GithubClient,
+    repo: &RepoName,
+    numbers: &[u32],
+    spent: &mut Spent,
+) -> Result<BTreeMap<u32, PullLine>, ReadError> {
+    let lines: Vec<(u32, Option<WireLine>)> =
+        read_aliased(client, spent, &PROBE_PULLS_READ, repo, numbers).await?;
+    Ok(lines
+        .into_iter()
+        .filter_map(|(number, line)| {
+            let line = line?;
+            let rollup = line
+                .commits
+                .nodes
+                .into_iter()
+                .next()
+                .and_then(|node| node.commit.status_check_rollup)
+                .map(|rollup| rollup.state);
+            let pull = PullLine {
+                state: line.state,
+                draft: line.is_draft,
+                updated_at: line.updated_at,
+                head_oid: line.head_ref_oid,
+                rollup,
+                mergeable: line.mergeable,
+            };
+            Some((number, pull))
+        })
+        .collect())
+}
+
+/// The sub-issues of the umbrella `repo#number` (`UmbrellaChildren`), each with whether it is
+/// open and the first merged PR that closed it.
+///
+/// # Errors
+/// [`ReadError::Permanent`] when GitHub answers no issue or refuses the query, or the umbrella
+/// has more than one page of children ([`crate::domain::umbrella::MORE_THAN_A_PAGE_OF_CHILDREN`]);
+/// [`ReadError::Wait`] while GitHub is limited or unreachable.
+pub async fn umbrella_children(
+    client: &GithubClient,
+    repo: &RepoName,
+    number: u32,
+    kind: CallKind,
+) -> Result<Vec<UmbrellaChild>, ReadError> {
+    let (owner, name) = halves(repo);
+    let answer: GraphqlData<IssueData<UmbrellaIssue>> = graphql_as(
+        client,
+        &mut Spent::new(kind),
+        "UmbrellaChildren",
+        UMBRELLA_CHILDREN,
+        json!({ "owner": owner, "name": name, "number": number }),
+    )
+    .await?;
+    let issue = issue_of(answer, repo, number)?;
+    // More than a page of children: whether every one is closed cannot be told.
+    if issue.sub_issues.page_info.has_next_page {
+        return Err(ReadError::Permanent(
+            crate::domain::umbrella::MORE_THAN_A_PAGE_OF_CHILDREN.to_owned(),
+        ));
+    }
+    Ok(issue
+        .sub_issues
+        .nodes
+        .into_iter()
+        .map(|child| UmbrellaChild {
+            key: IssueKey {
+                repo: child.repository.name_with_owner,
+                number: child.number,
+            },
+            open: child.state == IssueState::Open,
+            pr: child
+                .closed_by_pull_requests_references
+                .nodes
+                .into_iter()
+                .find_map(|pr| Some((pr.url, pr.merged_at?))),
+        })
+        .collect())
+}
+
+/// Merges the PR `pr` by `method` only while its head is `head_oid` (`expectedHeadOid`,
+/// claim A). Under the write guard nothing is sent.
+///
+/// # Errors
+/// [`ReadError::Wait`] while GitHub is limited or unreachable; [`ReadError::Permanent`] when
+/// the call itself fails (a body that does not read). GitHub's refusal is
+/// [`MergeOutcome::Refused`], never an error.
+pub async fn merge_pull_request(
+    client: &GithubClient,
+    pr: &PrNodeId,
+    head_oid: &str,
+    method: MergeMethod,
+) -> Result<MergeOutcome, ReadError> {
+    let variables = json!({
+        "pullRequestId": pr.as_str(),
+        "expectedHeadOid": head_oid,
+        "mergeMethod": graphql_method(method),
+    });
+    let Some(answer) = sent(client, "MergePullRequest", MERGE_PULL_REQUEST, variables).await?
+    else {
+        return Ok(MergeOutcome::Guarded);
+    };
+    let merged = answer
+        .data
+        .as_ref()
+        .is_some_and(|data| data["mergePullRequest"]["pullRequest"]["state"] == json!("MERGED"));
+    if merged {
+        Ok(MergeOutcome::Merged)
+    } else {
+        Ok(MergeOutcome::Refused(first_error(&answer.errors, || {
+            format!("{pr} was not merged")
+        })))
+    }
+}
+
+/// GraphQL's `PullRequestMergeMethod` word for `method`.
+fn graphql_method(method: MergeMethod) -> &'static str {
+    match method {
+        MergeMethod::Squash => "SQUASH",
+        MergeMethod::Merge => "MERGE",
+        MergeMethod::Rebase => "REBASE",
+    }
+}
+
+/// Resolves the review thread `thread` (`ResolveReviewThread`). Under the write guard nothing
+/// is sent.
+///
+/// # Errors
+/// [`ReadError::Permanent`] when GitHub does not apply it (an id that does not resolve, no
+/// access), with GitHub's first error; [`ReadError::Wait`] while GitHub is limited or
+/// unreachable.
+pub async fn resolve_thread(
+    client: &GithubClient,
+    thread: &ThreadId,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "ResolveReviewThread",
+        RESOLVE_THREAD,
+        json!({ "threadId": thread.as_str() }),
+        |data| data["resolveReviewThread"]["thread"]["isResolved"] == json!(true),
+        || format!("{thread} was not resolved"),
+    )
+    .await
+}
+
+/// Posts `body` as a reply on the review thread `thread` (`AddPullRequestReviewThreadReply`,
+/// fact F5; user-flow P1 Task 11). Under the write guard nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn reply_to_thread(
+    client: &GithubClient,
+    thread: &ThreadId,
+    body: &str,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "AddPullRequestReviewThreadReply",
+        ADD_THREAD_REPLY,
+        json!({ "threadId": thread.as_str(), "body": body }),
+        |data| data["addPullRequestReviewThreadReply"]["comment"]["id"].is_string(),
+        || format!("no reply was posted on {thread}"),
+    )
+    .await
+}
+
+/// The last `lines` lines of the log of the GitHub Actions job `job` of `repo` (REST `GET
+/// /repos/<o>/<r>/actions/jobs/<id>/logs`, fact F11: plain text, which GitHub answers with a
+/// redirect to its own storage), at most [`MAX_JOB_LOG`] read and [`MAX_LOG_TAIL`] kept (from
+/// the end, at a line's start when one is in reach). A read.
+///
+/// # Errors
+/// As [`GithubClient::rest_text`]: a job GitHub no longer keeps a log of is refused.
+pub async fn job_log_tail(
+    client: &GithubClient,
+    repo: &RepoName,
+    job: u64,
+    lines: usize,
+) -> Result<String, GithubError> {
+    let path = format!("/repos/{repo}/actions/jobs/{job}/logs");
+    let bytes = client
+        .rest_text(&path, CallKind::UserRead, MAX_JOB_LOG)
+        .await?;
+    let text = String::from_utf8_lossy(&bytes);
+    let all: Vec<&str> = text.lines().collect();
+    let tail = all[all.len().saturating_sub(lines)..].join("\n");
+    if tail.len() <= MAX_LOG_TAIL {
+        return Ok(tail);
+    }
+    let mut from = tail.len() - MAX_LOG_TAIL;
+    while !tail.is_char_boundary(from) {
+        from += 1;
+    }
+    let cut = &tail[from..];
+    Ok(cut
+        .split_once('\n')
+        .map_or(cut, |(_, whole)| whole)
+        .to_owned())
+}
+
+/// Asks the people `users` and the bots `bots` to review the PR `pr`, beside those already
+/// asked (`RequestReviews`, `union: true`). Under the write guard nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn request_reviews(
+    client: &GithubClient,
+    pr: &PrNodeId,
+    users: &[ReviewerId],
+    bots: &[ReviewerId],
+) -> Result<WriteOutcome, ReadError> {
+    let ids = |reviewers: &[ReviewerId]| -> Vec<String> {
+        reviewers
+            .iter()
+            .map(|reviewer| reviewer.as_str().to_owned())
+            .collect()
+    };
+    let variables = json!({
+        "pullRequestId": pr.as_str(),
+        "userIds": ids(users),
+        "botIds": ids(bots),
+        "union": true,
+    });
+    write_outcome(
+        client,
+        "RequestReviews",
+        REQUEST_REVIEWS,
+        variables,
+        |data| data["requestReviews"]["pullRequest"]["id"].is_string(),
+        || format!("no review was asked on {pr}"),
+    )
+    .await
+}
+
+/// Closes the issue `issue` as completed (`CloseIssue`). Under the write guard nothing is
+/// sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn close_issue(
+    client: &GithubClient,
+    issue: &IssueNodeId,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "CloseIssue",
+        CLOSE_ISSUE,
+        json!({ "issueId": issue.as_str(), "stateReason": "COMPLETED" }),
+        |data| data["closeIssue"]["issue"]["state"] == json!("CLOSED"),
+        || format!("{issue} was not closed"),
+    )
+    .await
+}
+
+/// A repository's node id and default branch ([`repository_id`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryIds {
+    /// Its node id (`createPullRequest`'s `repositoryId`).
+    pub id: String,
+    /// Its default branch's name: the base of a PR onto it.
+    pub default_branch: String,
+}
+
+/// An open PR: its node id, number and URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPull {
+    /// Its node id.
+    pub id: PrNodeId,
+    /// Its number.
+    pub number: u32,
+    /// Its URL.
+    pub url: String,
+}
+
+/// What [`create_pull_request`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Created {
+    /// GitHub opened it.
+    Sent(OpenPull),
+    /// The head has an open PR already (`UNPROCESSABLE`, fact F4): read it with
+    /// [`pull_request_of_head`].
+    Exists,
+    /// The write guard logged it and sent nothing.
+    Guarded,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RepositoryIdData {
+    repository: Option<WireRepositoryId>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireRepositoryId {
+    id: String,
+    default_branch_ref: Option<WireBranch>,
+}
+
+#[derive(Deserialize)]
+struct WireBranch {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OfHeadData {
+    repository: Option<OfHeadRepo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OfHeadRepo {
+    pull_requests: Nodes<WireOpenPull>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireOpenPull {
+    id: String,
+    number: u32,
+    url: String,
+    /// Absent for a PR whose head repository is gone.
+    head_repository: Option<WireRepoName>,
+}
+
+impl From<WireOpenPull> for OpenPull {
+    fn from(wire: WireOpenPull) -> Self {
+        Self {
+            id: PrNodeId::new(wire.id),
+            number: wire.number,
+            url: wire.url,
+        }
+    }
+}
+
+/// `repo`'s node id and default branch (`RepositoryId`).
+///
+/// # Errors
+/// [`ReadError::Permanent`] when GitHub answers no repository (none, or one the token cannot
+/// see) or one with no default branch, or refuses the query; [`ReadError::Wait`] while GitHub
+/// is limited or unreachable.
+pub async fn repository_id(
+    client: &GithubClient,
+    repo: &RepoName,
+    kind: CallKind,
+) -> Result<RepositoryIds, ReadError> {
+    let (owner, name) = halves(repo);
+    let answer: GraphqlData<RepositoryIdData> = graphql_as(
+        client,
+        &mut Spent::new(kind),
+        "RepositoryId",
+        REPOSITORY_ID,
+        json!({ "owner": owner, "name": name }),
+    )
+    .await?;
+    let errors = answer.errors;
+    answer
+        .data
+        .and_then(|data| data.repository)
+        .and_then(|repository| {
+            Some(RepositoryIds {
+                id: repository.id,
+                default_branch: repository.default_branch_ref?.name,
+            })
+        })
+        .ok_or_else(|| {
+            ReadError::Permanent(first_error(&errors, || {
+                format!("{repo} has no default branch this token can read")
+            }))
+        })
+}
+
+/// The open PR of `repo` whose head branch is `head` in `repo` itself (`PullRequestOfHead`; a
+/// fork's PR of the same branch name is not it), if any.
+///
+/// # Errors
+/// As [`repository_id`].
+pub async fn pull_request_of_head(
+    client: &GithubClient,
+    repo: &RepoName,
+    head: &str,
+    kind: CallKind,
+) -> Result<Option<OpenPull>, ReadError> {
+    let (owner, name) = halves(repo);
+    let answer: GraphqlData<OfHeadData> = graphql_as(
+        client,
+        &mut Spent::new(kind),
+        "PullRequestOfHead",
+        PULL_REQUEST_OF_HEAD,
+        json!({ "owner": owner, "name": name, "head": head }),
+    )
+    .await?;
+    let errors = answer.errors;
+    let repository = answer
+        .data
+        .and_then(|data| data.repository)
+        .ok_or_else(|| {
+            ReadError::Permanent(first_error(&errors, || {
+                format!("{repo} is not a repository this token can read")
+            }))
+        })?;
+    // A fork's PR of the same branch name is not this head's.
+    Ok(repository
+        .pull_requests
+        .nodes
+        .into_iter()
+        .find(|pull| {
+            pull.head_repository
+                .as_ref()
+                .is_some_and(|head| head.name_with_owner == *repo)
+        })
+        .map(OpenPull::from))
+}
+
+/// Asks the people `users` and the bots `bots` to review the PR `pr` by their logins, beside
+/// those already asked (`RequestReviewsByLogin`, `union: true`; fact F15). Under the write guard
+/// nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn request_reviews_by_login(
+    client: &GithubClient,
+    pr: &PrNodeId,
+    users: &[String],
+    bots: &[String],
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "RequestReviewsByLogin",
+        REQUEST_REVIEWS_BY_LOGIN,
+        json!({
+            "pullRequestId": pr.as_str(),
+            "userLogins": users,
+            "botLogins": bots,
+            "union": true,
+        }),
+        |data| data["requestReviewsByLogin"]["pullRequest"]["id"].is_string(),
+        || format!("no review was asked on {pr}"),
+    )
+    .await
+}
+
+/// Opens a PR of `head` onto `base` in the repository `repo_id`, ready for review
+/// (`CreatePullRequest`, `draft: false`). Under the write guard nothing is sent.
+///
+/// # Errors
+/// [`ReadError::Wait`] while GitHub is limited or unreachable; [`ReadError::Permanent`] with
+/// GitHub's first error when it does not open it for another reason than an open PR of the head
+/// ([`Created::Exists`]).
+pub async fn create_pull_request(
+    client: &GithubClient,
+    repo_id: &str,
+    (base, head): (&str, &str),
+    title: &str,
+    body: &str,
+) -> Result<Created, ReadError> {
+    let variables = json!({
+        "repositoryId": repo_id,
+        "baseRefName": base,
+        "headRefName": head,
+        "title": title,
+        "body": body,
+        "draft": false,
+    });
+    let Some(answer) = sent(client, "CreatePullRequest", CREATE_PULL_REQUEST, variables).await?
+    else {
+        return Ok(Created::Guarded);
+    };
+    let exists = answer.errors.iter().any(|error| {
+        error.kind.as_deref() == Some("UNPROCESSABLE") && error.message.starts_with(PR_EXISTS)
+    });
+    if exists {
+        return Ok(Created::Exists);
+    }
+    let pull = answer.data.as_ref().and_then(|data| {
+        let pull = &data["createPullRequest"]["pullRequest"];
+        Some(OpenPull {
+            id: PrNodeId::new(pull["id"].as_str()?.to_owned()),
+            number: u32::try_from(pull["number"].as_u64()?).ok()?,
+            url: pull["url"].as_str()?.to_owned(),
+        })
+    });
+    pull.map(Created::Sent).ok_or_else(|| {
+        ReadError::Permanent(first_error(&answer.errors, || {
+            format!("no PR opened for {head}")
+        }))
+    })
+}
+
+/// A repository's branch as [`branch_head`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchHead {
+    /// The repository's "Automatically delete head branches" (`deleteBranchOnMerge`).
+    pub delete_on_merge: bool,
+    /// The repository's default branch, if it has one.
+    pub default_branch: Option<String>,
+    /// An open PR based on the branch (a delete would close it), if any.
+    pub based_on: Option<u32>,
+    /// The branch; none when the repository has no such branch.
+    pub branch: Option<RemoteRef>,
+}
+
+/// One branch on GitHub: its ref's node id, its head and when that commit was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRef {
+    /// The ref's node id (`deleteRef`'s `refId`).
+    pub id: RefNodeId,
+    /// The head commit's full oid.
+    pub oid: String,
+    /// When the head commit was made (ISO 8601); none for a head that is no commit.
+    pub committed_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RefOfData {
+    repository: Option<WireRefOfRepo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireRefOfRepo {
+    delete_branch_on_merge: bool,
+    default_branch_ref: Option<WireBranch>,
+    #[serde(rename = "ref")]
+    branch: Option<WireRef>,
+    pull_requests: Nodes<WireNumber>,
+}
+
+#[derive(Deserialize)]
+struct WireNumber {
+    number: u32,
+}
+
+#[derive(Deserialize)]
+struct WireRef {
+    id: String,
+    target: WireTarget,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireTarget {
+    oid: String,
+    committed_date: Option<String>,
+}
+
+/// `repo`'s `deleteBranchOnMerge`, its default branch, its branch `branch` and the first open
+/// PR based on that branch (`RefOf`, user-flow P2 Task 9). A read.
+///
+/// # Errors
+/// As [`repository_id`].
+pub async fn branch_head(
+    client: &GithubClient,
+    repo: &RepoName,
+    branch: &str,
+    kind: CallKind,
+) -> Result<BranchHead, ReadError> {
+    let (owner, name) = halves(repo);
+    let answer: GraphqlData<RefOfData> = graphql_as(
+        client,
+        &mut Spent::new(kind),
+        "RefOf",
+        REF_OF,
+        json!({
+            "owner": owner,
+            "name": name,
+            "qualifiedName": format!("refs/heads/{branch}"),
+            "branch": branch,
+        }),
+    )
+    .await?;
+    let errors = answer.errors;
+    let repository = answer
+        .data
+        .and_then(|data| data.repository)
+        .ok_or_else(|| {
+            ReadError::Permanent(first_error(&errors, || {
+                format!("{repo} is not a repository this token can read")
+            }))
+        })?;
+    Ok(BranchHead {
+        delete_on_merge: repository.delete_branch_on_merge,
+        default_branch: repository.default_branch_ref.map(|branch| branch.name),
+        based_on: repository
+            .pull_requests
+            .nodes
+            .first()
+            .map(|pull| pull.number),
+        branch: repository.branch.map(|wire| RemoteRef {
+            id: RefNodeId::new(wire.id),
+            oid: wire.target.oid,
+            committed_at: wire.target.committed_date,
+        }),
+    })
+}
+
+/// Deletes the branch whose ref is `branch` (`DeleteRef`, user-flow P2 Task 9). Under the write
+/// guard nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn delete_branch(
+    client: &GithubClient,
+    branch: &RefNodeId,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "DeleteRef",
+        DELETE_REF,
+        json!({ "refId": branch.as_str() }),
+        |data| data["deleteRef"].is_object(),
+        || format!("{branch} was not deleted"),
+    )
+    .await
+}

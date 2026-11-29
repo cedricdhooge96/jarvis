@@ -1,0 +1,740 @@
+//! P2 Task 7: the Review step (user-flow spec §6.2 step 9, §10 rule 6, Review Focus 4).
+
+use super::*;
+use crate::domain::Item;
+use crate::domain::checks::ChecksResult;
+use crate::domain::flow_step::FlowStep;
+use crate::domain::publish::PushOutcome;
+use crate::domain::review::{
+    self, CommandPreset, Finding, NotRun, ReviewResult, ReviewerRun, ReviewerSpec, Severity,
+};
+use crate::domain::rules::in_context_guarded;
+
+const ITEM: &str = "acme-demo-15";
+const SHA: &str = "3f9a2c1";
+const FIXED_SHA: &str = "4b5c6d7";
+
+fn claude() -> ReviewerSpec {
+    ReviewerSpec::Claude {
+        class: None,
+        effort: None,
+    }
+}
+
+fn codex() -> ReviewerSpec {
+    ReviewerSpec::Command {
+        preset: CommandPreset::Codex,
+        argv: Vec::new(),
+    }
+}
+
+/// acme-demo-15's Worker running in a repository reviewed by `reviewers`, with no Check (its
+/// `READY:` goes to the Review step at once).
+fn running_reviewed(reviewers: &[ReviewerSpec]) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, mut inbox) = running();
+    crate::domain::setup_card::examples::review_by(&mut inbox, reviewers);
+    (flows_set_before_the_start(&state, &inbox), inbox)
+}
+
+fn ready(sha: &str) -> WorkResult {
+    polled(
+        ended_row(),
+        &format!("Title: Sort the list\n\nIt sorts by name.\nREADY: {sha}"),
+        None,
+    )
+}
+
+fn ended(text: &str) -> WorkResult {
+    polled(ended_row(), text, None)
+}
+
+fn reviewed(sha: &str, result: ReviewResult) -> WorkResult {
+    super::result(
+        START,
+        WorkOutcome::Reviewed {
+            item: item_id(ITEM),
+            sha: sha.to_owned(),
+            result,
+        },
+    )
+}
+
+fn found(name: &str, findings: Vec<Finding>) -> ReviewerRun {
+    ReviewerRun::Ran {
+        name: name.to_owned(),
+        findings,
+    }
+}
+
+fn critical() -> Finding {
+    Finding::new(Severity::Critical, "src/a.rs", 12, "the lock leaks")
+}
+
+fn minor() -> Finding {
+    Finding::new(Severity::Minor, "src/b.rs", 3, "a long name")
+}
+
+fn by_claude(findings: Vec<Finding>) -> ReviewResult {
+    ReviewResult {
+        reviewers: vec![found("claude", findings)],
+    }
+}
+
+fn run_review(sha: &str, round: u8) -> Work {
+    Work::RunReview {
+        item: item_id(ITEM),
+        sha: sha.to_owned(),
+        round,
+        known: None,
+    }
+}
+
+fn item_of(state: &HudState) -> &Item {
+    &state.items[&item_id(ITEM)]
+}
+
+/// The text the Worker's session resumes with in `patch` (after its stop).
+fn resumed_with(patch: &Patch) -> &str {
+    match stop_of(patch).1 {
+        Some(Work::Resume { text, .. }) => text,
+        other => panic!("a resume: {other:?}"),
+    }
+}
+
+/// `state`'s Worker after its fix round's resume landed: working, nothing pending.
+fn resumed_fix(mut state: HudState) -> HudState {
+    let worker = state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.pending = None;
+    worker.state = WorkerState::Working;
+    state
+}
+
+/// Whether `patch` starts a new Worker (an escalation): a dispatch, after a stop or alone.
+fn starts_a_worker(patch: &Patch) -> bool {
+    patch.work.iter().any(|work| match work {
+        Work::Dispatch { .. } => true,
+        Work::Stop { then, .. } => matches!(then.as_deref(), Some(Work::Dispatch { .. })),
+        _ => false,
+    })
+}
+
+/// The state whose review runs at [`SHA`] (reviewed by `reviewers`, no Check).
+fn reviewing(reviewers: &[ReviewerSpec]) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = running_reviewed(reviewers);
+    let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
+    assert_eq!(patch.work, vec![run_review(SHA, 0)]);
+    (patch.state.unwrap(), inbox)
+}
+
+/// The Item with no escalation left (no rating, no route).
+fn no_escalation(mut state: HudState) -> HudState {
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    item.rating = None;
+    item.route = None;
+    state
+}
+
+#[test]
+fn checks_pass_runs_the_review() {
+    let (state, inbox) = running_reviewed(&[claude()]);
+    let state = with_rows(&state, json!({"checks": ["npm test"]}));
+    let checking = apply_at(&state, &inbox, &ready(SHA))
+        .unwrap()
+        .state
+        .unwrap();
+    let passed = super::result(
+        START,
+        WorkOutcome::ChecksRan {
+            item: item_id(ITEM),
+            sha: SHA.to_owned(),
+            result: ChecksResult::Passed,
+            ignored: None,
+            changed: None,
+        },
+    );
+
+    let patch = apply_at(&checking, &inbox, &passed).unwrap();
+
+    assert_eq!(patch.work, vec![run_review(SHA, 0)]);
+    let next = patch.state.unwrap();
+    let item = item_of(&next);
+    assert_eq!(item.step, Some(FlowStep::Review));
+    assert_eq!(item.next.as_deref(), Some("runs the review at 3f9a2c1"));
+    assert_eq!(review::running_at(item), Some(SHA));
+    assert!(patch.work[0].runs_a_worker());
+    assert!(patch.work[0].held_by_the_guard());
+}
+
+#[test]
+fn no_reviewers_skips_the_step() {
+    // A PR bot alone acts in the follow: the step runs no reviewer.
+    let bot = ReviewerSpec::PrBot {
+        bot: crate::domain::ai_reviewer::AiReviewer::Copilot,
+    };
+    let (state, inbox) = running_reviewed(&[bot]);
+
+    let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
+
+    assert!(
+        matches!(patch.work.as_slice(), [Work::Push { sha, .. }] if sha == SHA),
+        "{:?}",
+        patch.work
+    );
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, review::NO_REVIEWERS_SET), 1);
+    // R8: the step strip reads the step as skipped.
+    assert!(review::none_ran(item_of(&next)));
+}
+
+#[test]
+fn a_critical_finding_is_a_fix_round_then_checks_then_review() {
+    let (state, inbox) = running_reviewed(&[claude()]);
+    let state = with_rows(&state, json!({"checks": ["npm test"]}));
+    let checking = apply_at(&state, &inbox, &ready(SHA))
+        .unwrap()
+        .state
+        .unwrap();
+    let pass = |sha: &str| {
+        super::result(
+            START,
+            WorkOutcome::ChecksRan {
+                item: item_id(ITEM),
+                sha: sha.to_owned(),
+                result: ChecksResult::Passed,
+                ignored: None,
+                changed: None,
+            },
+        )
+    };
+    let in_review = apply_at(&checking, &inbox, &pass(SHA))
+        .unwrap()
+        .state
+        .unwrap();
+
+    let patch = apply_at(
+        &in_review,
+        &inbox,
+        &reviewed(SHA, by_claude(vec![minor(), critical()])),
+    )
+    .unwrap();
+
+    let text = resumed_with(&patch);
+    assert!(
+        text.starts_with("fix: review at 3f9a2c1. Findings:\n"),
+        "{text}"
+    );
+    assert!(text.contains("[R1] Critical src/a.rs:12 (claude) the lock leaks"));
+    assert!(
+        !text.contains("a long name"),
+        "a Minor finding does not block"
+    );
+    let fixing = patch.state.unwrap();
+    assert_eq!(
+        lines_of(&fixing, ITEM, "review found 2 (1 blocking) at 3f9a2c1"),
+        1
+    );
+    assert_eq!(lines_of(&fixing, ITEM, "review round 1 sent"), 1);
+    let item = item_of(&fixing);
+    assert_eq!(item.step, Some(FlowStep::FixRound));
+    // R7: a review round before the PR is the Review step's, not the Checks'.
+    assert!(review::in_its_round(item));
+    assert_eq!(worker_of(&fixing, ITEM).state, WorkerState::Working);
+
+    // The agent's `FIXED:` runs the checks, then the review again.
+    let fixed = ended(&format!("Fixed the lock.\nFIXED: {FIXED_SHA}"));
+    let checks_again = apply_at(&resumed_fix(fixing), &inbox, &fixed).unwrap();
+    assert!(
+        matches!(checks_again.work.as_slice(), [Work::RunChecks { sha, .. }] if sha == FIXED_SHA),
+        "{:?}",
+        checks_again.work
+    );
+    let review_again = apply_at(&checks_again.state.unwrap(), &inbox, &pass(FIXED_SHA)).unwrap();
+    assert_eq!(review_again.work, vec![run_review(FIXED_SHA, 1)]);
+}
+
+#[test]
+fn a_minor_finding_goes_to_the_pr_body_only() {
+    let (state, inbox) = reviewing(&[claude()]);
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![minor()]))).unwrap();
+
+    assert!(
+        matches!(patch.work.as_slice(), [Work::Push { sha, .. }] if sha == SHA),
+        "{:?}",
+        patch.work
+    );
+    let next = patch.state.unwrap();
+    assert_eq!(
+        lines_of(&next, ITEM, "review found 1 (0 blocking) at 3f9a2c1"),
+        1
+    );
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+    let pushed = super::result(
+        START,
+        WorkOutcome::Pushed {
+            item: item_id(ITEM),
+            outcome: PushOutcome::Pushed {
+                branch: "worktree-gh-15".to_owned(),
+                head: format!("{SHA}000000000000000000000000000000000"),
+            },
+        },
+    );
+    let opened = apply_at(&next, &inbox, &pushed).unwrap();
+    let body = opened
+        .work
+        .iter()
+        .find_map(|work| match work {
+            Work::OpenPr { body, .. } => Some(body.as_str()),
+            _ => None,
+        })
+        .expect("the PR opens");
+    assert!(
+        body.ends_with("## Review notes\n\n- Minor `src/b.rs:3` (claude): a long name"),
+        "{body}"
+    );
+}
+
+#[test]
+fn rounds_end_in_one_escalation_then_a_block() {
+    let (mut state, inbox) = reviewing(&[claude()]);
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    item.add_line(&now(), review::round_line(1));
+    item.add_line(&now(), review::round_line(2));
+
+    // Past the Setup's two rounds: the Item's one escalation.
+    let escalated = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![critical()]))).unwrap();
+    assert!(starts_a_worker(&escalated), "{:?}", escalated.work);
+    let next = escalated.state.unwrap();
+    assert_eq!(
+        lines_of(
+            &next,
+            ITEM,
+            "escalated for the review: Critical src/a.rs:12 the lock leaks"
+        ),
+        1
+    );
+    assert_eq!(review::running_at(item_of(&next)), None);
+
+    // With no escalation left: the block, with RETRY.
+    let spent = no_escalation(state);
+    let blocked = apply_at(&spent, &inbox, &reviewed(SHA, by_claude(vec![critical()]))).unwrap();
+    assert!(!starts_a_worker(&blocked), "{:?}", blocked.work);
+    let next = blocked.state.unwrap();
+    let item = item_of(&next);
+    assert_eq!(item.class, Class::Blocked);
+    assert_eq!(
+        item.next.as_deref(),
+        Some("review still finds: Critical src/a.rs:12 the lock leaks")
+    );
+    // No escalation started: no line claims one (fix round 1, Minor 1).
+    assert_eq!(
+        lines_of(
+            &next,
+            ITEM,
+            "escalated for the review: Critical src/a.rs:12 the lock leaks"
+        ),
+        0
+    );
+    // The escalated session's rounds spent: the block, not a second escalation.
+    let (spent_again, inbox_again) = spent_after_escalation();
+    let blocked_again = apply_at(
+        &spent_again,
+        &inbox_again,
+        &reviewed(SHA, by_claude(vec![critical()])),
+    )
+    .unwrap();
+    assert!(!starts_a_worker(&blocked_again), "{:?}", blocked_again.work);
+    assert_eq!(
+        item_of(blocked_again.state.as_ref().unwrap()).class,
+        Class::Blocked
+    );
+
+    // `retry` reviews again; the rounds count from it.
+    let (doc_id, retry) = command("retry", Some(ITEM));
+    let patch = taken_patch(&next, &inbox, &doc_id, &retry);
+    assert_eq!(patch.work, vec![run_review(SHA, 0)]);
+    let retried = patch.state.unwrap();
+    assert_eq!(lines_of(&retried, ITEM, review::REVIEW_AGAIN), 1);
+    assert_eq!(item_of(&retried).step, Some(FlowStep::Review));
+    assert_eq!(review::rounds_in_a_row(item_of(&retried)), 0);
+}
+
+/// The escalated session after its own two rounds: the next blocking finding blocks.
+fn spent_after_escalation() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = reviewing(&[claude()]);
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    for line in [
+        review::round_line(1),
+        review::round_line(2),
+        review::escalated_line(&critical()),
+        review::round_line(1),
+        review::round_line(2),
+    ] {
+        item.add_line(&now(), line);
+    }
+    (state, inbox)
+}
+
+#[test]
+fn a_reviewer_that_fails_twice_asks_go_on_without_it() {
+    let (state, inbox) = reviewing(&[claude(), codex()]);
+    let result = ReviewResult {
+        reviewers: vec![
+            found("claude", vec![minor()]),
+            ReviewerRun::NotRun(NotRun {
+                name: "codex".to_owned(),
+                reason: "codex not found on this machine's PATH".to_owned(),
+            }),
+        ],
+    };
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, result)).unwrap();
+
+    assert_eq!(patch.asked, vec![qid("review-acme-demo-15-1")]);
+    assert!(patch.work.is_empty(), "{:?}", patch.work);
+    let asking = patch.state.unwrap();
+    assert_eq!(
+        asking.questions[&qid("review-acme-demo-15-1")].text(),
+        "The reviewer codex did not run: codex not found on this machine's PATH. Go on \
+         without it?"
+    );
+    assert_eq!(item_of(&asking).step, Some(FlowStep::Review));
+
+    // Yes: the other reviewer's findings count, the Item goes on.
+    let (doc_id, yes) = answer_to(&asking, &qid("review-acme-demo-15-1"), "Yes");
+    let went_on = taken_patch(&asking, &inbox, &doc_id, &yes);
+    assert!(
+        matches!(went_on.work.as_slice(), [Work::Push { .. }]),
+        "{:?}",
+        went_on.work
+    );
+    let next = went_on.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review goes on without codex"), 1);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+
+    // No: blocked with the reason, and `retry` reviews again.
+    let (doc_id, no) = answer_to(&asking, &qid("review-acme-demo-15-1"), "No");
+    let stopped = taken_patch(&asking, &inbox, &doc_id, &no).state.unwrap();
+    let item = item_of(&stopped);
+    assert_eq!(item.class, Class::Blocked);
+    assert_eq!(
+        item.next.as_deref(),
+        Some("review did not run: codex: codex not found on this machine's PATH")
+    );
+    let (doc_id, retry) = command("retry", Some(ITEM));
+    assert_eq!(
+        taken_patch(&stopped, &inbox, &doc_id, &retry).work,
+        vec![run_review(SHA, 0)]
+    );
+}
+
+/// Review Focus 4 (the P1 minor): an end at the reviewed commit counts the round, and an end
+/// whose text repeats the last one acted on is acted on once its new turn is known to have run,
+/// never left waiting; the old tail read before that changes nothing.
+#[test]
+fn a_fixed_at_the_same_sha_counts_the_round() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let state = no_escalation(state);
+    let fixing = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![critical()])))
+        .unwrap()
+        .state
+        .unwrap();
+    let no_change = format!("The lock is fine as it is.\nFIXED: {SHA}");
+
+    // Round 1's end at the same commit: no reviewer runs again, the same findings come back.
+    let again = apply_at(&resumed_fix(fixing), &inbox, &ended(&no_change)).unwrap();
+    let known = match again.work.as_slice() {
+        [
+            Work::RunReview {
+                sha,
+                known: Some(known),
+                round: 1,
+                ..
+            },
+        ] if sha == SHA => known.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(known, by_claude(vec![critical()]));
+    let round_two = apply_at(&again.state.unwrap(), &inbox, &reviewed(SHA, known)).unwrap();
+    assert!(resumed_with(&round_two).starts_with("fix: review at 3f9a2c1."));
+    let waiting = resumed_fix(round_two.state.unwrap());
+    assert_eq!(lines_of(&waiting, ITEM, "review round 2 sent"), 1);
+
+    // Round 2's end repeats round 1's text. Its old tail, read before the new turn ran, is
+    // not acted on.
+    assert_eq!(apply_at(&waiting, &inbox, &ended(&no_change)), None);
+    // Once the row was read working, the same text is the new turn's end: acted on.
+    let working = apply_at(
+        &waiting,
+        &inbox,
+        &polled(row_of("working", Some("busy"), None), "", None),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    let acted = apply_at(&working, &inbox, &ended(&no_change)).unwrap();
+    let known = match acted.work.as_slice() {
+        [
+            Work::RunReview {
+                known: Some(known), ..
+            },
+        ] => known.clone(),
+        other => panic!("the end is acted on: {other:?}"),
+    };
+    // Past the rounds with no escalation left: the block, never a silent wait.
+    let blocked = apply_at(&acted.state.unwrap(), &inbox, &reviewed(SHA, known))
+        .unwrap()
+        .state
+        .unwrap();
+    assert_eq!(item_of(&blocked).class, Class::Blocked);
+    assert!(
+        item_of(&blocked)
+            .next
+            .as_deref()
+            .is_some_and(|next| next.starts_with(review::REVIEW_STILL_FINDS))
+    );
+}
+
+/// A fix round's resume whose `Resumed` landed: past the grace, the same text is a new turn.
+#[test]
+fn a_repeated_end_past_the_resumes_grace_is_acted_on() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let fixing = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![critical()])))
+        .unwrap()
+        .state
+        .unwrap();
+    let text = format!("Title: Sort the list\n\nIt sorts by name.\nREADY: {SHA}");
+    let mut landed = resumed_fix(fixing);
+    landed
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .fix_turn
+        .as_mut()
+        .unwrap()
+        .landed_at = Some(at("2026-11-01T11:00:00.000Z"));
+
+    // The same `READY:` text as the end the review ran on: acted on, its round counted.
+    let patch = apply_at(&landed, &inbox, &ended(&text)).unwrap();
+
+    assert!(
+        matches!(
+            patch.work.as_slice(),
+            [Work::RunReview { known: Some(_), .. }]
+        ),
+        "{:?}",
+        patch.work
+    );
+}
+
+#[test]
+fn under_the_guard_it_is_a_would_line() {
+    let (state, inbox) = running_reviewed(&[claude(), codex()]);
+
+    let patch = in_context_guarded(&now(), &[], true, |ctx| {
+        apply(&state, &inbox, &ready(SHA), ctx)
+    })
+    .unwrap();
+
+    assert!(
+        !patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::RunReview { .. })),
+        "{:?}",
+        patch.work
+    );
+    assert!(
+        matches!(patch.work.as_slice(), [Work::Push { .. }]),
+        "{:?}",
+        patch.work
+    );
+    let next = patch.state.unwrap();
+    assert_eq!(
+        lines_of(&next, ITEM, "would review 3f9a2c1 with claude, codex"),
+        1
+    );
+    assert!(review::none_ran(item_of(&next)));
+    // The guard's hold is no pass: without the guard the same commit is reviewed.
+    assert!(!review::done_at(item_of(&next), SHA, false));
+    assert!(review::done_at(item_of(&next), SHA, true));
+}
+
+#[test]
+fn a_late_review_changes_nothing() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let passed = apply_at(&state, &inbox, &reviewed(SHA, by_claude(Vec::new())))
+        .unwrap()
+        .state
+        .unwrap();
+
+    assert_eq!(
+        apply_at(&passed, &inbox, &reviewed(SHA, by_claude(vec![critical()]))),
+        None
+    );
+}
+
+#[test]
+fn a_reconcile_runs_the_review_again() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let rows = crate::domain::agents::parse_rows(
+        &json!([{"id": "fake-acme-demo-15", "sessionId": "session-acme-demo-15",
+            "name": "gh-15", "cwd": "/code/demo", "kind": "background", "startedAt": 2_000,
+            "status": "idle", "state": "done"}])
+        .to_string(),
+    )
+    .unwrap()
+    .rows;
+    let reconcile = super::result(
+        START,
+        WorkOutcome::Reconciled {
+            host: local(),
+            rows,
+            clones: BTreeMap::from([(
+                RepoName::new("acme/demo").unwrap(),
+                PathBuf::from("/code/demo"),
+            )]),
+            again: true,
+        },
+    );
+
+    let patch = apply_at(&state, &inbox, &reconcile).unwrap();
+
+    assert!(patch.work.contains(&run_review(SHA, 0)), "{:?}", patch.work);
+}
+
+/// Fact F5: a PR bot that could not run answers `COMMENTED` with no thread and its reason as
+/// the text. One line says so, once; it is never an approval.
+#[test]
+fn a_bots_not_started_review_is_a_line_not_an_approval() {
+    let (mut state, inbox) = running();
+    let it = state.items.get_mut(&item_id(ITEM)).unwrap();
+    it.class = Class::InReview;
+    it.next = Some(String::new());
+    it.pr = Some(crate::domain::item::Pr::opened(31));
+    it.worker.as_mut().unwrap().state = WorkerState::Done;
+    let read = crate::domain::pr_facts::examples::read_of_edited_case("ready to merge", |pr| {
+        let head = pr["headRefOid"].clone();
+        pr["latestReviews"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "state": "COMMENTED", "submittedAt": "2026-11-01T11:00:00Z",
+                "commit": {"oid": head},
+                "author": {"login": "copilot-pull-request-reviewer", "__typename": "Bot",
+                    "id": "BOT_1"},
+                "body": "The job was not started because recent GitHub Actions payments have \
+                         failed. Check your billing."
+            }));
+    });
+    let crate::domain::pr_facts::PrRead::Open(facts) = &read else {
+        panic!("{read:?}");
+    };
+    assert!(
+        !facts
+            .approved_on_head
+            .contains(&"copilot-pull-request-reviewer".to_owned())
+    );
+    let outcome = super::result(
+        START,
+        WorkOutcome::PrRead {
+            item: item_id(ITEM),
+            number: 31,
+            read: Ok(read.clone()),
+        },
+    );
+
+    let next = apply_at(&state, &inbox, &outcome).unwrap().state.unwrap();
+
+    let line = "copilot-pull-request-reviewer did not review: The job was not started because \
+                recent GitHub Actions payments have failed.";
+    assert_eq!(lines_of(&next, ITEM, line), 1);
+    let again = apply_at(&next, &inbox, &outcome).and_then(|patch| patch.state);
+    assert_eq!(
+        lines_of(again.as_ref().unwrap_or(&next), ITEM, line),
+        1,
+        "once"
+    );
+}
+
+/// Fix round 1 (Important 1): a review the write guard held runs once the guard is off: the
+/// `retry` of the held publish reviews the commit first, and never pushes it unreviewed.
+#[test]
+fn a_held_review_runs_before_the_push_once_the_guard_is_off() {
+    let (state, inbox) = running_reviewed(&[claude()]);
+    let guarded = in_context_guarded(&now(), &[], true, |ctx| {
+        apply(&state, &inbox, &ready(SHA), ctx)
+    })
+    .unwrap();
+    let mut held = guarded.state.unwrap();
+    // The guard held the publish too (`publish::PUBLISH_HELD`, its own tests).
+    held.items.get_mut(&item_id(ITEM)).unwrap().next =
+        Some(crate::domain::publish::PUBLISH_HELD.to_owned());
+    let (doc_id, retry) = command("retry", Some(ITEM));
+
+    let patch = taken_patch(&held, &inbox, &doc_id, &retry);
+
+    assert_eq!(patch.work, vec![run_review(SHA, 0)]);
+    let next = patch.state.unwrap();
+    let item = item_of(&next);
+    assert_eq!(item.step, Some(FlowStep::Review));
+    assert_eq!(lines_of(&next, ITEM, review::REVIEW_AGAIN), 1);
+    // Its pass then publishes.
+    let passed = apply_at(&next, &inbox, &reviewed(SHA, by_claude(Vec::new()))).unwrap();
+    assert!(
+        matches!(passed.work.as_slice(), [Work::Push { sha, .. }] if sha == SHA),
+        "{:?}",
+        passed.work
+    );
+}
+
+/// Fix round 1 (Minor 6): a Setup with no `review` row runs the built-in default, one Claude
+/// reviewer on another model.
+#[test]
+fn the_default_setup_runs_the_claude_reviewer() {
+    let (state, mut inbox) = running();
+    inbox.retain(|_, doc| !matches!(doc, InboxDoc::Flows { .. }));
+    let state = flows_set_before_the_start(&state, &inbox);
+
+    let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
+
+    assert_eq!(patch.work, vec![run_review(SHA, 0)]);
+}
+
+/// Fix round 1 (Minor 6, the spec's done-when): the second reviewer's Critical finding, the
+/// first finding nothing, comes back as the fix round, named by its reviewer.
+#[test]
+fn a_second_reviewers_critical_finding_is_the_round() {
+    let (state, inbox) = reviewing(&[claude(), codex()]);
+    let result = ReviewResult {
+        reviewers: vec![
+            found("claude", Vec::new()),
+            found("codex", vec![critical()]),
+        ],
+    };
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, result)).unwrap();
+
+    assert!(
+        resumed_with(&patch).contains("[R1] Critical src/a.rs:12 (codex) the lock leaks"),
+        "{}",
+        resumed_with(&patch)
+    );
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 1 sent"), 1);
+}

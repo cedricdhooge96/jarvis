@@ -1,0 +1,18 @@
+# Pick issues (D13): the first page of a repository's open issues as a search finds them. The
+# query names the repository and `is:issue is:open`; the user's filters and text are in the
+# `query` variable, never in this text. Each hit names its repository: a search's text can reach
+# another one, whose hits the read drops.
+query PickIssues($query: String!, $first: Int!) {
+  search(type: ISSUE, query: $query, first: $first) {
+    issueCount
+    nodes {
+      __typename
+      ... on Issue {
+        number title repository { nameWithOwner }
+        labels(first: 10) { nodes { name } }
+        assignees(first: 1) { nodes { login } }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

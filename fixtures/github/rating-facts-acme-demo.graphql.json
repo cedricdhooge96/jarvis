@@ -1,0 +1,712 @@
+{
+  "graphql": "ReadRatingFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 101,
+        "withProject": false
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 101,
+              "url": "https://github.com/acme/demo/issues/101",
+              "title": "Invoices",
+              "body": "Send each customer one invoice a month.\n\nNumber the invoices per calendar year.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "__typename": "User",
+                      "login": "reviewer-a"
+                    },
+                    "body": "Per calendar year or per fiscal year?"
+                  },
+                  {
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "github-actions"
+                    },
+                    "body": "This issue has had no activity for 14 days."
+                  },
+                  {
+                    "author": null,
+                    "body": "Calendar year, as the body says."
+                  }
+                ]
+              },
+              "parent": {
+                "number": 100,
+                "title": "Billing v2",
+                "body": "Billing moves to the new ledger: invoices, invoice PDFs and payment reminders.",
+                "url": "https://github.com/acme/demo/issues/100"
+              },
+              "blockedBy": {
+                "nodes": [
+                  {
+                    "number": 104,
+                    "state": "CLOSED",
+                    "url": "https://github.com/acme/demo/issues/104",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "assignees": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/41",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "feat/invoices",
+                    "number": 41
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 101
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 101,
+              "url": "https://github.com/acme/demo/issues/101",
+              "title": "Invoices",
+              "body": "Send each customer one invoice a month.\n\nNumber the invoices per calendar year.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "__typename": "User",
+                      "login": "reviewer-a"
+                    },
+                    "body": "Per calendar year or per fiscal year?"
+                  },
+                  {
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "github-actions"
+                    },
+                    "body": "This issue has had no activity for 14 days."
+                  },
+                  {
+                    "author": null,
+                    "body": "Calendar year, as the body says."
+                  }
+                ]
+              },
+              "parent": {
+                "number": 100,
+                "title": "Billing v2",
+                "body": "Billing moves to the new ledger: invoices, invoice PDFs and payment reminders.",
+                "url": "https://github.com/acme/demo/issues/100"
+              },
+              "blockedBy": {
+                "nodes": [
+                  {
+                    "number": 104,
+                    "state": "CLOSED",
+                    "url": "https://github.com/acme/demo/issues/104",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "assignees": {
+                      "nodes": []
+                    }
+                  }
+                ]
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/41",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "feat/invoices",
+                    "number": 41
+                  }
+                ]
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme9"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "release-9",
+                          "field": {
+                            "name": "Release"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 8.0,
+                          "field": {
+                            "name": "Size"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldTextValue",
+                          "text": "Invoices",
+                          "field": {
+                            "name": "Title"
+                          }
+                        },
+                        null,
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "release-12",
+                          "field": {
+                            "name": "Release"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldNumberValue",
+                          "number": 3.0,
+                          "field": {
+                            "name": "Size"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldDateValue",
+                          "date": "2026-12-01",
+                          "field": {
+                            "name": "Due"
+                          }
+                        },
+                        {
+                          "__typename": "ProjectV2ItemFieldIterationValue",
+                          "title": "Iteration 4",
+                          "field": {
+                            "name": "Iteration"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 24
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": null
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        },
+        "errors": [
+          {
+            "type": "NOT_FOUND",
+            "path": [
+              "repository",
+              "issue"
+            ],
+            "locations": [
+              {
+                "line": 3,
+                "column": 5
+              }
+            ],
+            "message": "Could not resolve to an Issue with the number of 24."
+          }
+        ]
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 17
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 17,
+              "url": "https://github.com/acme/demo/issues/17",
+              "title": "Store audit entries",
+              "body": "A table for audit entries with an index on the user and the time. Entries are never updated or deleted.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": {
+                "number": 18,
+                "title": "Audit trail",
+                "body": "The umbrella for the audit trail: storing the entries and showing them.",
+                "url": "https://github.com/acme/demo/issues/18"
+              },
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "Todo",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 19
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 19,
+              "url": "https://github.com/acme/demo/issues/19",
+              "title": "Paginate the report list",
+              "body": "The report list loads every report at once. Load 50 at a time with a cursor.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/42",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "feat/19-paginate",
+                    "number": 42,
+                    "title": "Paginate the report list",
+                    "body": "Loads 50 reports a page with a cursor. The list keeps its sort order.",
+                    "files": {
+                      "nodes": [
+                        {
+                          "path": "src/reports/list.ts",
+                          "additions": 40,
+                          "deletions": 12
+                        },
+                        {
+                          "path": "src/reports/list.test.ts",
+                          "additions": 55,
+                          "deletions": 0
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 20
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 20,
+              "url": "https://github.com/acme/demo/issues/20",
+              "title": "Cache the dashboard query",
+              "body": "The dashboard runs the same aggregate query on every load. Cache it for a minute.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/43",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "feat/20-cache",
+                    "number": 43
+                  }
+                ]
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Progress",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 22
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 22,
+              "url": "https://github.com/acme/demo/issues/22",
+              "title": "Speed up the search index",
+              "body": "Rebuilding the search index takes 40 minutes. Index only the documents that changed.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Progress",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 13
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 13,
+              "url": "https://github.com/acme/demo/issues/13",
+              "title": "Retry failed uploads",
+              "body": "An upload that fails on a network error is retried three times with back-off before the user sees an error.",
+              "issueType": {
+                "name": "Feature"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": [
+                  {
+                    "number": 30,
+                    "state": "CLOSED",
+                    "url": "https://github.com/acme/demo/issues/30",
+                    "repository": {
+                      "nameWithOwner": "acme/demo"
+                    },
+                    "assignees": {
+                      "nodes": [
+                        {
+                          "login": "reviewer-a"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "On Hold",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "demo",
+        "number": 21
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 21,
+              "url": "https://github.com/acme/demo/issues/21",
+              "title": "Document the export API",
+              "body": "The export endpoints have no reference page. Write one with an example per format.",
+              "issueType": {
+                "name": "Task"
+              },
+              "state": "OPEN",
+              "comments": {
+                "nodes": []
+              },
+              "parent": null,
+              "blockedBy": {
+                "nodes": []
+              },
+              "closedByPullRequestsReferences": {
+                "nodes": []
+              },
+              "projectItems": {
+                "nodes": [
+                  {
+                    "project": {
+                      "id": "PVT_kwDOAcme7"
+                    },
+                    "fieldValues": {
+                      "nodes": [
+                        {
+                          "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                          "name": "In Review",
+                          "field": {
+                            "name": "Status"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-11-01T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

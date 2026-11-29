@@ -1,0 +1,161 @@
+---
+source: engine/tests/run_rate.rs
+expression: "json!({\n    \"rated\": rated, \"questions\": asked, \"gate\":\n    gate(&settled).unwrap()[\"rows\"],\n})"
+---
+gate:
+  - flow: quick-fix
+    flows:
+      - - feature
+        - Feature
+      - - quick-fix
+        - Quick fix
+      - - quick-task
+        - Quick task
+      - - research
+        - Research
+      - - brainstorm
+        - Brainstorm
+    follows: ~
+    host: This machine
+    inBatch: ~
+    item: acme-demo-22
+    questionFirst: false
+    resumes: true
+    risk: none
+    size: one
+    startsNow: false
+    tier: c2/medium
+    title: Speed up the search index
+  - flow: feature
+    flows:
+      - - feature
+        - Feature
+      - - quick-fix
+        - Quick fix
+      - - quick-task
+        - Quick task
+      - - research
+        - Research
+      - - brainstorm
+        - Brainstorm
+    follows: ~
+    host: This machine
+    inBatch: ~
+    item: acme-demo-20
+    questionFirst: false
+    resumes: true
+    risk: none
+    size: one
+    startsNow: false
+    tier: c2/medium
+    title: Cache the dashboard query
+  - flow: feature
+    flows:
+      - - feature
+        - Feature
+      - - quick-fix
+        - Quick fix
+      - - quick-task
+        - Quick task
+      - - research
+        - Research
+      - - brainstorm
+        - Brainstorm
+    follows: ~
+    host: This machine
+    inBatch: ~
+    item: acme-demo-17
+    questionFirst: true
+    resumes: false
+    risk: none
+    size: few
+    startsNow: false
+    tier: c2/high
+    title: Store audit entries
+  - flow: quick-fix
+    flows:
+      - - feature
+        - Feature
+      - - quick-fix
+        - Quick fix
+      - - quick-task
+        - Quick task
+      - - research
+        - Research
+      - - brainstorm
+        - Brainstorm
+    follows: ~
+    host: This machine
+    inBatch: ~
+    item: acme-api-5
+    questionFirst: false
+    resumes: false
+    risk: none
+    size: one
+    startsNow: true
+    tier: c2/medium
+    title: Rate-limit the public endpoints
+  - flow: feature
+    flows:
+      - - feature
+        - Feature
+      - - quick-fix
+        - Quick fix
+      - - quick-task
+        - Quick task
+      - - research
+        - Research
+      - - brainstorm
+        - Brainstorm
+    follows: 42
+    host: This machine
+    inBatch: ~
+    item: acme-demo-19
+    questionFirst: false
+    resumes: false
+    risk: none
+    size: one
+    startsNow: false
+    tier: c2/medium
+    title: Paginate the report list
+questions:
+  acme-demo-17-1:
+    item: acme-demo-17
+    options:
+      - Keep them
+      - Delete them with the user
+    question: Should the audit table keep entries of deleted users?
+    recommended: "Yes: an audit trail outlives the account."
+  acme-demo-17-2:
+    item: acme-demo-17
+    options:
+      - UTC
+      - "The user's time zone"
+    question: Which time zone do the entry times use?
+    recommended: "UTC, as the other tables store it."
+rated:
+  - class: in-review
+    flow: ~
+    id: acme-demo-19
+    tier: c2/medium
+    tldr: "The fake rater rated acme/demo#19. Done when the fake's check passes."
+  - class: resume
+    flow: quick-fix
+    id: acme-demo-22
+    tier: c2/medium
+    tldr: "The fake rater rated acme/demo#22. Done when the fake's check passes."
+  - class: resume
+    flow: ~
+    id: acme-demo-20
+    tier: c2/medium
+    tldr: "The fake rater rated acme/demo#20. Done when the fake's check passes."
+  - class: todo
+    flow: feature
+    id: acme-demo-17
+    tier: c2/high
+    tldr: "Store each audit entry in its own table, indexed on the user and the time. Entries are written once and never updated or deleted. Done when the table, its index and the writer exist with tests."
+  - class: todo
+    flow: quick-fix
+    id: acme-api-5
+    tier: c2/medium
+    tldr: "The fake rater rated acme/api#5. Done when the fake's check passes."
