@@ -23,6 +23,7 @@ import {
   SERVER,
   SERVER_IMAGE,
   serverArgs,
+  siteSlug,
   sumsText,
 } from "./clean-linux/run.mjs";
 import { sums } from "./release/sums.mjs";
@@ -97,7 +98,22 @@ test("the clean machine shares only the server's network: its one way out is the
   assert.ok(args.includes("--name") && args.includes(CLIENT));
   assert.ok(args.includes(IMAGE));
   assert.ok(args.includes(`JARVIS_INSTALL_BASE=${BASE}`));
+  assert.ok(args.includes(`INSTALL_URL=${BASE}/install.sh`));
   assert.match(BASE, /^http:\/\/127\.0\.0\.1:\d+$/, "install.sh takes plain http only on 127.0.0.1");
+});
+
+test("against the public site the clean machine has the network and runs the command a user types, with no override", () => {
+  const args = clientArgs("https://owner.github.io/name");
+  assert.ok(!args.includes("--network"), "the default network: GitHub is reachable");
+  assert.ok(args.includes("INSTALL_URL=https://owner.github.io/name/install.sh"));
+  assert.ok(!args.some((arg) => arg.startsWith("JARVIS_INSTALL_BASE")), "install.sh reads the public release as a user's does");
+  assert.ok(!args.includes("--publish") && !args.includes("--privileged") && !args.includes("--device"));
+});
+
+test("the public site's address names the repository its release comes from", () => {
+  assert.equal(siteSlug("https://owner.github.io/name"), "owner/name");
+  assert.equal(siteSlug("https://owner.github.io/name/"), "owner/name");
+  assert.throws(() => siteSlug("https://example.com/name"), /github\.io/);
 });
 
 test("the image is a clean desktop user: ubuntu 24.04 pinned, xvfb, dbus-x11, curl, a user, and no git, gh, claude or FUSE", () => {
@@ -190,6 +206,11 @@ test("each check fails on its own fault", () => {
   assert.equal(result(swap("usr/bin/jarvis-shell", "usr/bin/other"), "app starts"), "FAIL");
   assert.equal(result(swap("jarvis-engine serve", "other"), "engine up"), "FAIL");
   assert.equal(result(swap("starting the engine", "the shell could not start"), "engine up"), "FAIL");
+  // Against the public site the network is the way in, so it must be reached.
+  const online = (text) => judge(parseEvidence(text), { sum: "a".repeat(64), online: true });
+  assert.equal(result(online(EVIDENCE), "network reached"), "FAIL");
+  assert.equal(result(online(EVIDENCE.replace("unreachable", "reached")), "network reached"), "PASS");
+  assert.ok(!online(EVIDENCE).some((row) => row.check === "no way out"));
   // No evidence at all (the container never got there) fails, never passes.
   assert.ok(judge({}, { sum: "a".repeat(64) }).every((row) => row.result === "FAIL"));
 });

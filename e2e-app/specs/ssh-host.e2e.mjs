@@ -107,6 +107,15 @@ function tunnelLog() {
   }
 }
 
+/** The dev servers started in acme/demo's clone on the host, oldest first: the pids `server.mjs` appends to `served.pids`. */
+function servedPids() {
+  try {
+    return readFileSync(join(SITE.clone, "served.pids"), "utf8").split("\n").filter(Boolean).map(Number);
+  } catch {
+    return [];
+  }
+}
+
 /** Whether something listens on `127.0.0.1:<port>`. */
 function listening(port) {
   return new Promise((done) => {
@@ -233,8 +242,13 @@ describe("an ssh host on the stub ssh: added through its test, a Worker there, a
     await openSettings("hosts");
     await recordHostStates();
     await expect((await sshRow()).$("[data-part='host-state']")).toHaveText(/^connected$/i);
+    // The reconcile started acme/demo's dev server through this helper.
+    const [server] = await waitUntil(() => servedPids().length === 1 && servedPids(), { message: "the dev server on acme-box" });
 
-    process.kill(helper, "SIGKILL");
+    // The cut as a real link's end reaches the helper: `sshd` hangs up, so the helper's stdin ends
+    // and it stops its calls. SIGTERM takes that same path (Ruling B-T3a). Not SIGKILL: no real cut
+    // kills the remote helper, and a killed helper leaves its dev server running for good.
+    process.kill(helper, "SIGTERM");
 
     const states = await waitUntil(
       async () => {
@@ -259,6 +273,10 @@ describe("an ssh host on the stub ssh: added through its test, a Worker there, a
     expect(history("acme-demo-17").filter((line) => line.startsWith("adopted "))).toEqual([]);
     expect(bgStarts("gh-17")).toHaveLength(1);
     expect(openQuestions("text", "acme-demo-17").map(([id]) => id)).toEqual([asked]);
+    // The cut ends the old helper's dev server, as a real link's end does (its stdin's end); the new
+    // helper serves its own, which ends with the app. None outlives the session.
+    await waitUntil(() => !isAlive(server), { message: `the old helper's dev server ${server} ended with the cut` });
+    await waitUntil(() => servedPids().length === 2 && isAlive(servedPids()[1]), { message: "the new helper's own dev server" });
   });
 
   it("the answer reaches gh-17 on the new helper; its QA: line asks the qa card and opens one tunnel with the verbatim argv, which the answer ends", async () => {

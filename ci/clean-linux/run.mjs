@@ -5,6 +5,7 @@
 // launcher and the start checked, each line PASS or FAIL with its evidence. The controller alone runs it.
 //
 //   node ci/clean-linux/run.mjs [--rebuild]
+//   node ci/clean-linux/run.mjs --site https://<owner>.github.io/<name>   (Task 19 Step 5: the public release, online)
 //
 // - The bundle: `target/clean-linux/bundle/Jarvis_<version>_amd64.AppImage`, built from this checkout's HEAD (a
 //   `git archive`: committed files only) when it is missing, when it was built from another commit, or with
@@ -133,9 +134,23 @@ export function serverArgs(dir) {
   return ["run", "--detach", "--rm", "--name", SERVER, "--network", "none", "--volume", `${dir}:/srv:ro`, SERVER_IMAGE, "node", "-e", SERVE_JS];
 }
 
-/** `docker` arguments of the clean machine: the server's network namespace only, its script on stdin. */
-export function clientArgs() {
-  return ["run", "--rm", "--interactive", "--name", CLIENT, "--network", `container:${SERVER}`, "--shm-size", "256m", "--env", `JARVIS_INSTALL_BASE=${BASE}`, IMAGE, "bash", "-s"];
+/**
+ * `docker` arguments of the clean machine, its script on stdin. With no `site`: the server's network namespace only,
+ * install.sh pointed at the local release. With a `site` (Task 19 Step 5): the default network and the public page's
+ * `install.sh` as a user types it, with no override, so it downloads the public release from GitHub.
+ */
+export function clientArgs(site) {
+  const reach = site
+    ? ["--env", `INSTALL_URL=${site.replace(/\/$/, "")}/install.sh`]
+    : ["--network", `container:${SERVER}`, "--env", `JARVIS_INSTALL_BASE=${BASE}`, "--env", `INSTALL_URL=${BASE}/install.sh`];
+  return ["run", "--rm", "--interactive", "--name", CLIENT, ...reach, "--shm-size", "256m", IMAGE, "bash", "-s"];
+}
+
+/** The `owner/name` a public page `https://<owner>.github.io/<name>` serves the release of. */
+export function siteSlug(site) {
+  const found = /^https:\/\/([^./]+)\.github\.io\/([^/]+)\/?$/.exec(site);
+  if (!found) throw new Error(`${site} is no https://<owner>.github.io/<name> page`);
+  return `${found[1]}/${found[2]}`;
 }
 
 /** What the clean machine runs, as `me`: the facts before, the install as a user types it, then the facts after. */
@@ -154,7 +169,7 @@ export DISPLAY=:99
 eval "$(dbus-launch --sh-syntax)"
 sleep 2
 section install
-curl -fsSL "$JARVIS_INSTALL_BASE/install.sh" | sh 2>&1
+curl -fsSL "$INSTALL_URL" | sh 2>&1
 echo "exit $?"
 waited=0
 while [ "$waited" -lt ${ENGINE_WAIT} ] && ! pgrep -f '/jarvis-engine( |$)' >/dev/null; do sleep 1; waited=$((waited + 1)); done
@@ -190,8 +205,11 @@ export function parseEvidence(text) {
   return evidence;
 }
 
-/** The checks of (a), each `{check, result: PASS|FAIL, evidence}`, from the clean machine's `evidence` and the served AppImage's `sum`. */
-export function judge(evidence, { sum }) {
+/**
+ * The checks of (a), each `{check, result: PASS|FAIL, evidence}`, from the clean machine's `evidence` and the served
+ * AppImage's `sum`. `online` (against the public site): the network must be reached, not refused.
+ */
+export function judge(evidence, { sum, online = false }) {
   const lines = (key) => evidence[key] ?? [];
   const row = (check, pass, words) => ({ check, result: pass ? "PASS" : "FAIL", evidence: words || "no evidence: the container printed nothing here" });
   const tools = lines("tools");
@@ -206,7 +224,9 @@ export function judge(evidence, { sum }) {
   const clean = ["no git", "no gh", "no claude", "no libfuse.so.2", "no /dev/fuse"];
   return [
     row("clean machine", clean.every((line) => tools.includes(line)) && tools.length === clean.length, tools.join("; ")),
-    row("no way out", lines("network").join("") === "unreachable", lines("network").length > 0 ? `https://github.com from the container: ${lines("network").join(" ")}` : ""),
+    online
+      ? row("network reached", lines("network").join("") === "reached", lines("network").length > 0 ? `https://github.com from the container: ${lines("network").join(" ")}` : "")
+      : row("no way out", lines("network").join("") === "unreachable", lines("network").length > 0 ? `https://github.com from the container: ${lines("network").join(" ")}` : ""),
     row(
       "install.sh ran",
       install.at(-1) === "exit 0" && install.includes("Checking the download… ok") && install.some((line) => line.startsWith("Done.")),
@@ -256,9 +276,49 @@ function bundle(version, head, rebuild) {
   return join(out, appImageName(version, readdirSync(out)));
 }
 
-function main(argv) {
-  const rebuild = argv.includes("--rebuild");
+/** The clean machine's run: its output printed, then each check, written to `target/clean-linux/results.txt`; exits 1 on a FAIL. */
+function runClient(args, { sum, online }, after = () => {}) {
+  docker(["build", "--tag", IMAGE, HERE], { stdio: ["ignore", "inherit", "inherit"] });
+  spawnSync("docker", ["rm", "--force", CLIENT], { stdio: "ignore" });
+  let output = "";
+  try {
+    const run = spawnSync("docker", args, { input: CLIENT_SCRIPT, encoding: "utf8", timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
+    output = `${run.stdout ?? ""}`;
+    if (run.stderr) process.stderr.write(run.stderr);
+    console.log("--- the clean machine's output ---");
+    console.log(output.trimEnd());
+    after();
+  } finally {
+    spawnSync("docker", ["rm", "--force", CLIENT, SERVER], { stdio: "ignore" });
+  }
+  const rows = judge(parseEvidence(output), { sum, online });
+  console.log("--- results ---");
+  for (const each of rows) console.log(resultLine(each));
+  mkdirSync(join(REPO, "target", "clean-linux"), { recursive: true });
+  writeFileSync(join(REPO, "target", "clean-linux", "results.txt"), `${rows.map(resultLine).join("\n")}\n`);
+  process.exit(rows.every((each) => each.result === "PASS") ? 0 : 1);
+}
+
+/**
+ * Task 19 Step 5: `curl -fsSL <site>/install.sh | sh` as a user types it, against the public release of the committed
+ * version. The AppImage's sum to compare is the release's own `SHA256SUMS` line, read from GitHub.
+ */
+async function publicRun(site, version) {
+  const name = `Jarvis_${version}_amd64.AppImage`;
+  const url = `https://github.com/${siteSlug(site)}/releases/download/v${version}/SHA256SUMS`;
+  const answer = await fetch(url);
+  if (!answer.ok) throw new Error(`${url}: HTTP ${answer.status}`);
+  const line = (await answer.text()).split("\n").find((each) => each.endsWith(`  ${name}`));
+  if (!line) throw new Error(`${url} has no line for ${name}`);
+  console.log(`public release v${version}: ${line}`);
+  runClient(clientArgs(site), { sum: line.slice(0, 64), online: true });
+}
+
+async function main(argv) {
   const version = JSON.parse(readFileSync(join(REPO, "shell", "tauri.conf.json"), "utf8")).version;
+  const siteAt = argv.indexOf("--site");
+  if (siteAt !== -1) return publicRun(argv[siteAt + 1] ?? "", version);
+  const rebuild = argv.includes("--rebuild");
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO, encoding: "utf8" }).trim();
   const appImage = bundle(version, head, rebuild);
   console.log(`bundle ${appImage} (${statSync(appImage).mtime.toISOString()}), built from ${head.slice(0, 8)}`);
@@ -274,32 +334,21 @@ function main(argv) {
   writeFileSync(join(release, "SHA256SUMS"), sums);
   const sum = sums.slice(0, 64);
 
-  docker(["build", "--tag", IMAGE, HERE], { stdio: ["ignore", "inherit", "inherit"] });
   spawnSync("docker", ["rm", "--force", CLIENT, SERVER], { stdio: "ignore" });
   docker(serverArgs(release));
-  let output = "";
-  try {
-    for (let tries = 0; !docker(["logs", SERVER]).includes("listening"); tries += 1) {
-      if (tries > 50) throw new Error("the release server did not listen");
-      execFileSync("sleep", ["0.2"]);
+  for (let tries = 0; !docker(["logs", SERVER]).includes("listening"); tries += 1) {
+    if (tries > 50) {
+      spawnSync("docker", ["rm", "--force", SERVER], { stdio: "ignore" });
+      throw new Error("the release server did not listen");
     }
-    const run = spawnSync("docker", clientArgs(), { input: CLIENT_SCRIPT, encoding: "utf8", timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
-    output = `${run.stdout ?? ""}`;
-    if (run.stderr) process.stderr.write(run.stderr);
-    console.log("--- the clean machine's output ---");
-    console.log(output.trimEnd());
+    execFileSync("sleep", ["0.2"]);
+  }
+  runClient(clientArgs(), { sum, online: false }, () => {
     console.log("--- what the release server served ---");
     console.log(docker(["logs", SERVER]).trimEnd());
-  } finally {
-    spawnSync("docker", ["rm", "--force", CLIENT, SERVER], { stdio: "ignore" });
-  }
-  const rows = judge(parseEvidence(output), { sum });
-  console.log("--- results ---");
-  for (const each of rows) console.log(resultLine(each));
-  writeFileSync(join(REPO, "target", "clean-linux", "results.txt"), `${rows.map(resultLine).join("\n")}\n`);
-  process.exit(rows.every((each) => each.result === "PASS") ? 0 : 1);
+  });
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  main(process.argv.slice(2));
+  await main(process.argv.slice(2));
 }

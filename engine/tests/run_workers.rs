@@ -7525,6 +7525,62 @@ fn served_in(folder: &std::path::Path) -> Vec<u32> {
         .collect()
 }
 
+/// I8 on an ssh machine: the dev server the engine started on `box` ends with the engine, even
+/// an engine killed with no clean-up. The helper's stdin ends with the engine's process (as
+/// `sshd` hangs up on a closed link), so the helper stops its calls' groups (TERM, the grace,
+/// KILL) and no server is left.
+#[test]
+fn a_box_dev_server_ends_with_a_killed_engine() {
+    let site = Site::new();
+    let fake = fake();
+    let dev = DevServer::new(&site);
+    site.worker_as(
+        "gh-17",
+        Some(&json!({"turns": [{"delayMs": 60000, "text": "READY: abc1234"}]})),
+    );
+    let (mut engine, box_clone) = common::with_box(&site, &fake);
+    common::trust(&site, &box_clone);
+    fs::copy(
+        site.path("code/demo/server.mjs"),
+        box_clone.join("server.mjs"),
+    )
+    .unwrap();
+    engine.set_up(&dev.setup("server.mjs"));
+    engine.start_with(START_ID, 1);
+    let settled = engine.settled(START_ID);
+    let card = common::gate(&settled).unwrap();
+    let id = "1793534400005-answer-g";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "answer", "question": "b1-1", "questionAskedAt": card["askedAt"],
+        "answer": "Start", "attachments": [],
+        "rows": [{"item": "acme-demo-17", "tier": null, "host": "box", "flow": "feature"}],
+        "at": "2026-11-01T12:06:00.000Z", "doneAt": null, "note": null}}));
+    engine.logged_line(|line| line.contains("serve: the dev server started"));
+    // The log line can come before the server wrote its pid.
+    let deadline = std::time::Instant::now() + WAIT;
+    while served_in(&box_clone).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no server on box");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let [server] = served_in(&box_clone)[..] else {
+        panic!("one server on box: {:?}", served_in(&box_clone));
+    };
+
+    engine.kill();
+
+    // The helper's grace, and a margin for its exit.
+    let deadline = std::time::Instant::now()
+        + jarvis_engine::helper::server::GRACE
+        + std::time::Duration::from_secs(5);
+    while !testkit::proc::gone(server) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server {server} on box outlived the engine"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Review I3 of P3 Task 7a: the dev server of an Item whose start card row picked `box` is
 /// checked and started on `box` (its own check, never "already checked" for the repository),
 /// and the check its `QA:` line asks after that server died runs on `box` too; nothing serves in
