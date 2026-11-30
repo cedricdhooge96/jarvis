@@ -708,7 +708,7 @@ fn planned_on(
     item.flow = Some(crate::domain::FlowId::new(flow).unwrap());
     item.flow_run = None;
     let copy = crate::domain::flow::of_item(&state, &inbox, &state.items[&item_id(ITEM)]);
-    state.items.get_mut(&item_id(ITEM)).unwrap().flow_run = Some(Box::new(copy));
+    state.items.get_mut(&item_id(ITEM)).unwrap().flow_run = Some(std::sync::Arc::new(copy));
     (state, inbox)
 }
 

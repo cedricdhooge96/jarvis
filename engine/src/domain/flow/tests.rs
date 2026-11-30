@@ -1386,3 +1386,212 @@ fn the_flows_view_says_the_value_below_set_here() {
     assert_eq!(view.label_rules_below.source, FlowSource::RepoFile);
     assert_eq!(view.label_rules_below.value[0].label, "docs");
 }
+
+/// The HUD's fake engine shows these views (`fixtures/flow-views.json`, P6 Task 1, Ruling P5-R43):
+/// the default flows and My defaults, and each named case's views over its taken docs. The fake
+/// restates no flow rule; these tests hold its data equal to the engine's own answers.
+const FLOW_VIEWS: &str = include_str!("../../../../fixtures/flow-views.json");
+
+/// Where [`FLOW_VIEWS`] is, for `JARVIS_BLESS_FLOW_VIEWS=1`, which writes the engine's views there.
+const FLOW_VIEWS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/flow-views.json");
+
+/// A repository no case's doc names: what a case's `otherRepos` view is computed for.
+const OTHER_REPO: &str = "example/no-flows-doc";
+
+/// The engine's flows (one view per repository of `repos`) and My defaults over `entries`, the
+/// inbox entries of a case, each `{id, ...doc}`, and `files`, the flow files it holds accepted
+/// (`HudState.flow_files`, by repository; null: none).
+fn views_over(entries: &[Value], files: &Value, repos: &[String]) -> (Value, Value) {
+    let docs = inbox(
+        entries
+            .iter()
+            .map(|entry| {
+                let id = entry["id"].as_str().unwrap();
+                let mut doc = entry.clone();
+                doc.as_object_mut().unwrap().remove("id");
+                (id, serde_json::from_value(doc).unwrap())
+            })
+            .collect(),
+    );
+    let state = HudState {
+        flow_files: serde_json::from_value(files.clone()).unwrap_or_default(),
+        ..HudState::default()
+    };
+    let flows: serde_json::Map<String, Value> = repos
+        .iter()
+        .map(|repo| {
+            let name = RepoName::new(repo.as_str()).unwrap();
+            let view = serde_json::to_value(flows_of(&state, &docs, &name)).unwrap();
+            (repo.clone(), view)
+        })
+        .collect();
+    (
+        Value::Object(flows),
+        serde_json::to_value(my_defaults_view(&docs)).unwrap(),
+    )
+}
+
+/// The views of the golden file, each once: a view equal to one already listed takes its name.
+/// The file writes each view but the two defaults as its changes from its default ([`changes`]).
+#[derive(Default)]
+struct ViewTable(serde_json::Map<String, Value>);
+
+impl ViewTable {
+    /// The name of `view` in the table, listed under `name` when no equal view is.
+    fn name_of(&mut self, name: String, view: Value) -> Value {
+        let known = self
+            .0
+            .iter()
+            .find(|(_, listed)| **listed == view)
+            .map(|(known, _)| known.clone());
+        Value::String(known.unwrap_or_else(|| {
+            self.0.insert(name.clone(), view);
+            name
+        }))
+    }
+}
+
+/// The golden file as the engine computes it: `defaults` over no doc, each case over its own
+/// docs, every view once in `views` and named where it is used.
+fn flow_views_now(golden: &Value) -> Value {
+    let mut table = ViewTable::default();
+    let demo = "acme/demo".to_owned();
+    let (defaults, mine) = views_over(&[], &Value::Null, std::slice::from_ref(&demo));
+    let defaults = json!({
+        "repoFlows": table.name_of("defaults/repo".to_owned(), defaults[&demo].clone()),
+        "myDefaults": table.name_of("defaults/myDefaults".to_owned(), mine),
+    });
+    let mut cases = serde_json::Map::new();
+    for (name, case) in golden["cases"].as_object().into_iter().flatten() {
+        let entries = case["inbox"].as_array().cloned().unwrap_or_default();
+        let repos: Vec<String> = case["repoFlows"]
+            .as_object()
+            .map(|flows| flows.keys().cloned().collect())
+            .unwrap_or_default();
+        let files = &case["flowFiles"];
+        let (flows, mine) = views_over(&entries, files, &repos);
+        let named: serde_json::Map<String, Value> = repos
+            .iter()
+            .map(|repo| {
+                let view = table.name_of(format!("{name}/{repo}"), flows[repo].clone());
+                (repo.clone(), view)
+            })
+            .collect();
+        // Any repository no doc of the case names: its view has My defaults' layer only.
+        let (other, _) = views_over(
+            &entries,
+            files,
+            std::slice::from_ref(&OTHER_REPO.to_owned()),
+        );
+        let other = table.name_of(format!("{name}/other"), other[OTHER_REPO].clone());
+        let mine = table.name_of(format!("{name}/myDefaults"), mine);
+        let mut now = json!({ "inbox": entries, "repoFlows": named, "otherRepos": other, "myDefaults": mine });
+        if !files.is_null() {
+            now["flowFiles"] = files.clone();
+        }
+        cases.insert(name.clone(), now);
+    }
+    // The two defaults whole; every other view as the changes from its default.
+    let views: serde_json::Map<String, Value> = table
+        .0
+        .iter()
+        .map(|(name, view)| {
+            if name.starts_with("defaults/") {
+                return (name.clone(), view.clone());
+            }
+            let base = if view.get("permissionMode").is_some() {
+                "defaults/myDefaults"
+            } else {
+                "defaults/repo"
+            };
+            let mut set = Vec::new();
+            changes(&table.0[base], view, &mut Vec::new(), &mut set);
+            (name.clone(), json!({ "base": base, "set": set }))
+        })
+        .collect();
+    json!({ "about": golden["about"], "defaults": defaults, "cases": cases, "views": views })
+}
+
+/// The changes that make `base` into `now`, each `[path, value]`, in order: a value that differs,
+/// each item a longer list adds (set at the index past the end), or a whole object whose keys
+/// differ or a list that is shorter. The HUD's `fixtureViews.ts` applies them.
+fn changes(base: &Value, now: &Value, path: &mut Vec<Value>, out: &mut Vec<Value>) {
+    match (base, now) {
+        _ if base == now => {}
+        (Value::Object(was), Value::Object(is)) if was.keys().eq(is.keys()) => {
+            for (key, value) in is {
+                path.push(Value::String(key.clone()));
+                changes(&was[key], value, path, out);
+                path.pop();
+            }
+        }
+        (Value::Array(was), Value::Array(is)) if was.len() <= is.len() => {
+            for (index, new) in is.iter().enumerate() {
+                path.push(json!(index));
+                match was.get(index) {
+                    Some(old) => changes(old, new, path, out),
+                    None => out.push(json!([path.clone(), new])),
+                }
+                path.pop();
+            }
+        }
+        _ => out.push(json!([path.clone(), now])),
+    }
+}
+
+/// `JARVIS_BLESS_FLOW_VIEWS=1` writes the engine's views into the golden file (a new case's
+/// `repoFlows` names its repositories, each with any value): each view on one line, the rest
+/// indented.
+fn bless_flow_views(now: &Value) -> bool {
+    if std::env::var_os("JARVIS_BLESS_FLOW_VIEWS").is_none() {
+        return false;
+    }
+    let pretty = |value: &Value| {
+        serde_json::to_string_pretty(value)
+            .unwrap()
+            .replace('\n', "\n  ")
+    };
+    let views: Vec<String> = now["views"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, view)| format!("    {}: {}", Value::String(name.clone()), view))
+        .collect();
+    let text = format!(
+        "{{\n  \"about\": {},\n  \"defaults\": {},\n  \"cases\": {},\n  \"views\": {{\n{}\n  }}\n}}\n",
+        now["about"],
+        pretty(&now["defaults"]),
+        pretty(&now["cases"]),
+        views.join(",\n"),
+    );
+    std::fs::write(FLOW_VIEWS_PATH, text).unwrap();
+    true
+}
+
+#[test]
+fn the_fixture_defaults_equal_the_engines_defaults() {
+    let golden: Value = serde_json::from_str(FLOW_VIEWS).unwrap();
+    let now = flow_views_now(&golden);
+    if bless_flow_views(&now) {
+        return;
+    }
+    for which in ["repoFlows", "myDefaults"] {
+        let view =
+            |file: &Value| file["views"][file["defaults"][which].as_str().unwrap_or("")].clone();
+        assert_eq!(
+            view(&golden),
+            view(&now),
+            "fixtures/flow-views.json's default {which} is not the engine's: run this test with JARVIS_BLESS_FLOW_VIEWS=1"
+        );
+    }
+}
+
+#[test]
+fn each_fixture_flow_case_is_the_engines_view() {
+    let golden: Value = serde_json::from_str(FLOW_VIEWS).unwrap();
+    let now = flow_views_now(&golden);
+    assert_eq!(
+        golden, now,
+        "fixtures/flow-views.json is not the engine's views: run the flow tests with JARVIS_BLESS_FLOW_VIEWS=1"
+    );
+}

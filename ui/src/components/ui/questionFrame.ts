@@ -36,6 +36,23 @@ export const QUESTION_RULE: Record<AskKind, string> = {
   setup: "border-edge",
 };
 
+/**
+ * The glow of a Question that takes an answer, in its kind's colour (`flow.css` `.st-cb` and `.st-bbreathe`: a
+ * box-shadow in `--card-glow`, 2.4 s, a permission's 1.2 s): an open card's (`Card`), and its kind's chip in a phone's
+ * Needs you list (`NeedsYouList`, board 7.6). The wearer stops it with reduced motion.
+ */
+export const QUESTION_GLOW: Record<AskKind, string> = {
+  start: "animate-card-glow [--card-glow:var(--color-state-start)]",
+  question: "animate-card-glow [--card-glow:var(--color-state-question)]",
+  permission: "animate-card-glow-fast [--card-glow:var(--color-state-permission)]",
+  plan: "animate-card-glow [--card-glow:var(--color-state-plan)]",
+  report: "animate-card-glow [--card-glow:var(--color-state-report)]",
+  design: "animate-card-glow [--card-glow:var(--color-state-design)]",
+  qa: "animate-card-glow [--card-glow:var(--color-state-qa)]",
+  merge: "animate-card-glow [--card-glow:var(--color-state-merge)]",
+  setup: "animate-card-glow [--card-glow:var(--color-state-setup)]",
+};
+
 /** The ink of a Question's head in its kind's colour: a card's label and time, a closed row's heading and mark. */
 export const QUESTION_INK: Record<AskKind, string> = {
   start: "text-state-start",

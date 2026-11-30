@@ -58,8 +58,8 @@ function harness({ fixture = seeded({ batch: LIVE }), gateway = GATEWAY_OFF, fai
   return { transport, hook, readView, stage };
 }
 
-/** One write the hook made: a doc it added, or a `gateway.set`'s toggle and port. */
-type Write = { req: string; doc: InboxDoc } | { req: string; gateway: [boolean, number] };
+/** One write the hook made: a doc it added, or a `gateway.set`'s switch, port and pair by itself. */
+type Write = { req: string; doc: InboxDoc } | { req: string; gateway: [boolean | undefined, number | undefined, boolean | undefined] };
 
 /** The writes the hook made: each doc it added and each `gateway.set`, in order. */
 function writes(sent: readonly Request[]): Write[] {
@@ -67,7 +67,7 @@ function writes(sent: readonly Request[]): Write[] {
     if (request.type === "inbox.add") {
       return [{ req: request.req, doc: request.doc }];
     }
-    return request.type === "gateway.set" ? [{ req: request.req, gateway: [request.enabled, request.port] }] : [];
+    return request.type === "gateway.set" ? [{ req: request.req, gateway: [request.enabled, request.port, request.pairByItself] }] : [];
   });
 }
 
@@ -100,7 +100,7 @@ describe("useSettingsDraft", () => {
   test("Apply sends the steps in order, each with a fresh req, and each settled key leaves the draft", async () => {
     const { transport, hook, stage, readView } = harness();
     await waitFor(() => expect(hook.result.current.mode).toBeNull());
-    stage("remote.enabled", true);
+    stage("remote.pairByItself", false);
     stage("repo:acme/demo:workerCeiling", "c2/high");
     stage("repo:acme/api:workerFloor", "c2/medium");
 
@@ -113,12 +113,12 @@ describe("useSettingsDraft", () => {
     expect(sent.map((write) => ("doc" in write ? [write.doc.kind, "repo" in write.doc ? write.doc.repo : null] : ["gateway.set", write.gateway]))).toEqual([
       ["repoSettings", "acme/api"],
       ["repoSettings", "acme/demo"],
-      ["gateway.set", [true, 18765]],
+      ["gateway.set", [undefined, undefined, false]],
     ]);
     expect(new Set(sent.map(({ req }) => req)).size).toBe(3);
     expect(applied).toBe(true);
     expect([hook.result.current.mode, hook.result.current.draft.size, hook.result.current.busy]).toEqual(["applied", 0, false]);
-    expect(hook.result.current.changes.map(({ label }) => label)).toEqual(["Lowest model", "Highest model", "Remote HUD"]);
+    expect(hook.result.current.changes.map(({ label }) => label)).toEqual(["Lowest model", "Highest model", "Pair by itself"]);
     expect(liveOf(readView(), FLOOR)).toBe("c2/medium");
   });
 
@@ -126,13 +126,13 @@ describe("useSettingsDraft", () => {
   test("a reply that is not ok stops the run with its message, and keeps the change", async () => {
     const { hook, stage } = harness({ failNext: "invalid" });
     await waitFor(() => expect(hook.result.current.mode).toBeNull());
-    stage("remote.port", 18800);
+    stage("remote.pairByItself", false);
 
     await act(async () => {
       await hook.result.current.apply();
     });
 
-    expect([hook.result.current.mode, hook.result.current.notes, hook.result.current.draft.size]).toEqual(["failed", ["Not applied: Port: injected failure."], 1]);
+    expect([hook.result.current.mode, hook.result.current.notes, hook.result.current.draft.size]).toEqual(["failed", ["Not applied: Pair by itself: injected failure."], 1]);
   });
 
   test("a send that throws stops the run with its message", async () => {

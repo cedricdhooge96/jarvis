@@ -1759,6 +1759,45 @@ mod tests {
         found
     }
 
+    /// The files a source mounts as a test module of their own: each `mod <name>;` after
+    /// `#[cfg(test)]` and its other attributes, the file its `#[path = "…"]` names, else
+    /// `<name>.rs`.
+    fn test_module_files(source: &str) -> Vec<String> {
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        let mut files = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            if *line != "#[cfg(test)]" {
+                continue;
+            }
+            let mut named = None;
+            for next in &lines[at + 1..] {
+                if !next.starts_with("#[") {
+                    if let Some(module) = next
+                        .strip_prefix("mod ")
+                        .and_then(|rest| rest.strip_suffix(';'))
+                    {
+                        files.push(named.unwrap_or_else(|| format!("{module}.rs")));
+                    }
+                    break;
+                }
+                if let Some(path) = next
+                    .strip_prefix("#[path = \"")
+                    .and_then(|rest| rest.strip_suffix("\"]"))
+                {
+                    named = Some(path.to_owned());
+                }
+            }
+        }
+        files
+    }
+
+    /// A file mounted as a test module is found, through its `#[path]` or by its name.
+    #[test]
+    fn a_test_module_of_its_own_file_is_found() {
+        let source = "mod shipped;\n#[cfg(test)]\n#[path = \"cost.rs\"]\nmod cost;\n\n#[cfg(test)]\nmod more;\n#[cfg(test)]\nmod tests {\n}\n";
+        assert_eq!(test_module_files(source), ["cost.rs", "more.rs"]);
+    }
+
     /// The check refuses a path join or push, and lets a separator join and a list push through.
     #[test]
     fn the_path_join_check_refuses_a_path_join_and_a_path_push() {
@@ -1800,18 +1839,29 @@ mod tests {
         let mut joins = Vec::new();
         let mut read = 0;
         for folder in ["work", "stdio"] {
-            for entry in std::fs::read_dir(src.join(folder)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|extension| extension == "rs") {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    read += 1;
-                    joins.extend(path_joins(&text).into_iter().map(|line| {
-                        format!(
-                            "{folder}/{}: {line}",
-                            path.file_name().unwrap().to_string_lossy()
-                        )
-                    }));
+            let files: Vec<_> = std::fs::read_dir(src.join(folder))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+                .collect();
+            let tests: Vec<String> = files
+                .iter()
+                .flat_map(|path| test_module_files(&std::fs::read_to_string(path).unwrap()))
+                .collect();
+            for path in files {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if tests.contains(&name) {
+                    // A test module in a file of its own, such as `writer.rs`'s
+                    // `#[cfg(test)] #[path = "snapshot_cost.rs"] mod snapshot_cost;`.
+                    continue;
                 }
+                let text = std::fs::read_to_string(&path).unwrap();
+                read += 1;
+                joins.extend(
+                    path_joins(&text)
+                        .into_iter()
+                        .map(|line| format!("{folder}/{name}: {line}")),
+                );
             }
         }
         assert!(read > 20, "the walk found only {read} files");

@@ -2,10 +2,11 @@ import { waitFor, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../../index.css";
+import { flowCase } from "../../transport/fixtureViews";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import { emptyFlowPatch, emptyLayer, emptyPatch } from "../../model/flowLayers";
 import { atWindow, PHONE_WINDOW } from "../test-support";
-import { cleanUp, flowsDoc, flowsDocsSent, openFlows, SET_HERE } from "./flows-test-support";
+import { cleanUp, flowsDoc, flowsDocsSent, IMPLEMENT_SET_HERE, openFlows, SET_HERE } from "./flows-test-support";
 
 afterEach(cleanUp);
 
@@ -83,6 +84,8 @@ test("research_and_brainstorm_show_no_your_step_rows", async () => {
 
 test("a_setting_waits_for_apply", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
+  app.transport.showOnTake(flowCase("FlowsTab: a_setting_waits_for_apply"));
 
   await userEvent.click(within(card("claim")).getByRole("switch", { name: "Step 4 Claim on the board" }));
   // Staged: the switch is gold and the Apply bar counts it; nothing is sent yet.
@@ -103,6 +106,7 @@ test("a_setting_waits_for_apply", async () => {
 
 test("a flip keeps the full prompt set here: prompt.get reads it back before the doc goes", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
 
   await userEvent.click(within(card("claim")).getByRole("switch", { name: "Step 4 Claim on the board" }));
   await apply();
@@ -211,13 +215,14 @@ test("+ New flow copies the selected flow under a typed name, at once", async ()
   expect(flow?.kind).toBe("code");
   // A copy of Quick fix: its values SET HERE (D24), its plan card three fields.
   expect(flow?.steps.plan?.options).toMatchObject({ kind: "plan", wordLimit: 57 });
-  await waitFor(() => expect(flowsPage().querySelector(`[data-flow-tab="${id}"]`)?.textContent).toBe("Docs only"));
+  // The engine then lists it (`flow::flows_of`); a user flow's tab from the engine's view: the tests of DOCS_ONLY below.
 });
 
 const DOCS_ONLY: FlowLayer = { ...emptyLayer(), flows: { f1: { ...emptyFlowPatch(), name: "Docs only", kind: "code" } } };
 
 test("a user flow's menu deletes it after a confirm, at once (Ruling R5)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(DOCS_ONLY)] });
+  app.transport.showOnTake(flowCase("FlowsTab: a user flow's menu deletes it after a confirm, at once (Ruling R5)"));
   // A built-in flow has no Delete flow.
   expect(flowsPage().querySelector("[data-action=flow-menu]")).toBeNull();
   await userEvent.click(flowsPage().querySelector<HTMLElement>('[data-flow-tab="f1"]')!);
@@ -233,7 +238,9 @@ test("a user flow's menu deletes it after a confirm, at once (Ruling R5)", async
 });
 
 test("a staged edit of a deleted flow leaves the draft: the Apply bar holds no line for it (Task 14's carry)", async () => {
-  await openFlows({ inbox: [flowsDoc(DOCS_ONLY)] });
+  const app = await openFlows({ inbox: [flowsDoc(DOCS_ONLY)] });
+  // The engine's views once the delete is taken: the same as the menu's delete above.
+  app.transport.showOnTake(flowCase("FlowsTab: a user flow's menu deletes it after a confirm, at once (Ruling R5)"));
   await userEvent.click(flowsPage().querySelector<HTMLElement>('[data-flow-tab="f1"]')!);
   // A switch of the user flow staged, then the flow deleted.
   await userEvent.click(within(card("claim")).getByRole("switch", { name: "Step 4 Claim on the board" }));
@@ -265,6 +272,7 @@ test("a remote tab has no Delete flow (D17)", async () => {
 
 test("+ New flow copies the source's full prompts, read back first (D24)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
 
   await userEvent.click(within(flowsPage()).getByRole("button", { name: "+ New flow" }));
   await userEvent.type(within(flowsPage()).getByRole("textbox", { name: "New flow's name" }), "Docs only");

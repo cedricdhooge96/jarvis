@@ -1,13 +1,15 @@
 import { waitFor, within } from "@testing-library/react";
 import planReviewerText from "../../../../engine/prompts/review-plan.md?raw";
 import workerText from "../../../../engine/prompts/worker.md?raw";
+import workerFrame from "../../../../engine/prompts/worker.frame.md?raw";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../../index.css";
+import { flowCase } from "../../transport/fixtureViews";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { Request } from "../../protocol/generated/Request";
 import { emptyFlowPatch, emptyLayer, emptyPatch } from "../../model/flowLayers";
-import { cleanUp, flowsDoc, flowsDocsSent, mineDoc, openFlows, SET_HERE } from "./flows-test-support";
+import { cleanUp, flowsDoc, flowsDocsSent, IMPLEMENT_BUILT_IN, IMPLEMENT_SET_HERE, mineDoc, openFlows, PLAN_BUILT_IN, PLAN_REVIEWER_BUILT_IN, promptAt, SET_HERE } from "./flows-test-support";
 
 afterEach(cleanUp);
 
@@ -36,6 +38,7 @@ async function openPrompt(step: string): Promise<void> {
 
 test("the_prompt_editor_loads_its_text_with_prompt_get", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await openPrompt("implement");
 
   // A page of the Flows tab, not a dialog: the breadcrumb names where it is, and the text came with prompt.get.
@@ -54,7 +57,8 @@ test("the_prompt_editor_loads_its_text_with_prompt_get", async () => {
 });
 
 test("the_prompt_editor_shows_the_frame_read_only", async () => {
-  await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await openPrompt("implement");
 
   // D15: the engine's frame before and after the text, read only, its placeholders in it.
@@ -75,6 +79,7 @@ test("the_prompt_editor_shows_the_frame_read_only", async () => {
 
 test("SAVE stages the text into the draft; Apply sends it, with no read-back over it", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await openPrompt("implement");
 
   await userEvent.clear(text());
@@ -94,6 +99,9 @@ test("SAVE stages the text into the draft; Apply sends it, with no read-back ove
 
 test("reset_prompt_goes_back_one_layer", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_BUILT_IN }, { below: true });
+  app.transport.showOnTake(flowCase("PromptEditor: reset_prompt_goes_back_one_layer"));
   await openPrompt("implement");
 
   // My defaults sets no prompt here, so Reset goes back to the default; it is an unsaved change until SAVE.
@@ -115,6 +123,8 @@ test("reset_prompt_goes_back_one_layer", async () => {
 
 test("a staged Reset stays when the editor opens again (I1)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_BUILT_IN }, { below: true });
   await openPrompt("implement");
   await userEvent.click(within(editor()).getByRole("button", { name: "Reset to default" }));
   await waitFor(() => expect(editor().querySelector("[data-part=reset-note]")).toBeTruthy());
@@ -135,6 +145,8 @@ test("a staged Reset stays when the editor opens again (I1)", async () => {
 test("Reset names My defaults when My defaults sets the prompt, and shows its text (I2)", async () => {
   const mine = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { implement: { ...emptyPatch(), prompt: "Implement it the team's way." } } } } };
   const app = await openFlows({ inbox: [mineDoc({ flows: mine }), flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
+  app.transport.setReply("prompt.get", { ok: true, result: promptAt("Implement it the team's way.", "myDefault") }, { below: true });
   await openPrompt("implement");
 
   await userEvent.click(within(editor()).getByRole("button", { name: "Reset to my default" }));
@@ -150,6 +162,8 @@ test("Reset names My defaults when My defaults sets the prompt, and shows its te
 
 test("SAVE on step 5 stages each tab the user changed (M2)", async () => {
   const app = await openFlows();
+  app.transport.setReply("prompt.get", { ok: true, result: PLAN_BUILT_IN }, { step: "plan", which: "main" });
+  app.transport.setReply("prompt.get", { ok: true, result: PLAN_REVIEWER_BUILT_IN }, { step: "plan", which: "planReviewer" });
   await openPrompt("plan");
   // The editor starts from the built-in text (no layer sets one): replace it.
   await userEvent.clear(text());
@@ -168,7 +182,8 @@ test("SAVE on step 5 stages each tab the user changed (M2)", async () => {
 });
 
 test("Your instructions show read only after the text, edited in the step panel (Ruling R6)", async () => {
-  await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await openPrompt("implement");
   const block = editor().querySelector<HTMLElement>("[data-part=instructions-block]")!;
   expect(block.textContent).toMatch(/Use the rules in docs\/clean-code\.md\./);
@@ -180,6 +195,7 @@ test("Your instructions show read only after the text, edited in the step panel 
 
 test("Undo puts back the text the editor held at SAVE (M7)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await openPrompt("implement");
   await userEvent.clear(text());
   await userEvent.type(text(), "A new way.");
@@ -193,8 +209,11 @@ test("Undo puts back the text the editor held at SAVE (M7)", async () => {
 
 test("a migrated prompt over 64 KiB holds every Apply until the editor shortens it", async () => {
   const long = "x".repeat(65 * 1024 + 100);
-  const layer: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { implement: { ...emptyPatch(), prompt: long } } } } };
+  // The snapshot carries no prompt text (cut 8): the HUD learns the size from the read-back below, the text the engine holds.
+  const layer: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { implement: { ...emptyPatch(), prompt: "A migrated prompt." } } } } };
   const app = await openFlows({ inbox: [flowsDoc(layer)] });
+  // The engine reads the prompt set here back (`prompt::view`).
+  app.transport.setReply("prompt.get", { ok: true, result: { editable: long, frame: workerFrame, source: "setHere" } });
 
   // An unrelated change: the read-back finds the prompt too large, names it and sends nothing.
   await userEvent.click(within(flowsPage().querySelector<HTMLElement>('[data-step-card="claim"]')!).getByRole("switch"));
@@ -222,6 +241,8 @@ test("a migrated prompt over 64 KiB holds every Apply until the editor shortens 
 
 test("step 5 has a tab per prompt: the planner's and the plan reviewer's, each its own text", async () => {
   const app = await openFlows();
+  app.transport.setReply("prompt.get", { ok: true, result: PLAN_BUILT_IN }, { step: "plan", which: "main" });
+  app.transport.setReply("prompt.get", { ok: true, result: PLAN_REVIEWER_BUILT_IN }, { step: "plan", which: "planReviewer" });
   await openPrompt("plan");
 
   const tabs = within(editor()).getByRole("tablist", { name: "Step 5's prompts" });
@@ -240,7 +261,8 @@ test("step 5 has a tab per prompt: the planner's and the plan reviewer's, each i
 });
 
 test("a remote tab reads the full prompt: no Save, no Reset, the text in a read-only block (D17)", async () => {
-  await openFlows({ inbox: [flowsDoc(SET_HERE)], role: "remote" });
+  const app = await openFlows({ inbox: [flowsDoc(SET_HERE)], role: "remote" });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await openPrompt("implement");
 
   expect(editor().querySelector("[data-part=prompt-lock]")?.textContent).toBe("Read only here. Edit the full prompt at the desktop.");

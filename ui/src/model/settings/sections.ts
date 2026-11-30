@@ -4,7 +4,7 @@
  * Pure: no React, no transport.
  */
 import type { HostView } from "../../protocol/generated/HostView";
-import { PAIR_LEAD } from "../gateway";
+import { remoteStage } from "../gateway";
 import { githubTone, hostDown, hostNeedsYou } from "../machines";
 import { toolsNeedYou } from "../toolRows";
 import { repoRowsOf } from "../repoSettings";
@@ -103,16 +103,19 @@ function remoteState({ gateway }: SettingsView): SectionState {
   if (gateway === null) {
     return { state: "not read yet", tone: "plain" };
   }
-  if (!gateway.enabled) {
-    return { state: "off · no listener", tone: "plain" };
+  // Board 7.4's rail line: "on · 1 paired device"; a serve that failed, or the listener's error, in red.
+  const devices = gateway.devices.length === 0 ? "no paired device" : counted(gateway.devices.length, "paired device");
+  const stage = remoteStage(gateway);
+  if (stage.kind === "off") {
+    return { state: `off · ${devices}`, tone: "plain" };
   }
   if (gateway.error !== null) {
     return { state: gateway.error, tone: "danger" };
   }
-  const devices = gateway.devices.length === 0 ? "no device" : counted(gateway.devices.length, "device");
-  return gateway.listening
-    ? { state: `on · 127.0.0.1:${gateway.port} · ${devices}`, tone: "good" }
-    : { state: `on · starting on 127.0.0.1:${gateway.port}`, tone: "plain" };
+  if (stage.kind === "failed") {
+    return { state: `Tailscale: ${stage.reason}`, tone: "danger" };
+  }
+  return stage.kind === "starting" || !gateway.listening ? { state: "on · starting", tone: "plain" } : { state: `on · ${devices}`, tone: "good" };
 }
 
 function aboutState({ engineVersion, github }: SettingsView): SectionState {
@@ -154,7 +157,7 @@ const SECTIONS: readonly SectionEntry[] = [
   // Board 3.11's rail: My defaults under Repositories, the layer for every repository (D23).
   { id: "myDefaults", group: "WORKSPACE", label: "My defaults", keywords: ["defaults", "flows", "permissions", "models", "all repositories"], stateOf: myDefaultsState },
   { id: "limits", group: "RUNNING", label: "Limits and usage", keywords: ["limits", "agents", "workers", "usage", "holds"], stateOf: limitsState },
-  { id: "remote", group: "ACCESS", label: "Remote HUD", keywords: ["gateway", "phone", "pair", "devices", "listener", "port", "revoke"], guarded: "gateway", stateOf: remoteState },
+  { id: "remote", group: "ACCESS", label: "Remote HUD", keywords: ["gateway", "phone", "pair", "devices", "tailscale", "qr code", "revoke"], guarded: "gateway", stateOf: remoteState },
   { id: "about", group: "APP", label: "About", keywords: ["version", "engine", "github", "protocol", "data folder", "log", "agent windows", "usage"], stateOf: aboutState },
   // A remote tab cannot quit the desktop: its way out, in Quit's place, signs this browser out (`WebTransport.forget`).
   { id: "quit", group: "APP", label: quitHead("desktop").title, remoteLabel: quitHead("remote").title, keywords: ["quit", "restart", "engine"], remoteKeywords: ["sign out", "forget", "token"], stateOf: quitState },
@@ -207,7 +210,7 @@ const LEADS: Record<Exclude<SectionId, "quit">, string> = {
   repositories: "What Jarvis may do by itself in each repository. A value marked SET HERE differs from the default.",
   myDefaults: "The layer under every repository: flows, permissions and models. A repository's own value wins over it.",
   hosts: "Where agents may run. The same cards as in setup. Tick a machine to let agents run there.",
-  remote: "Opens this HUD to browsers you paired. The engine listens on this machine's loopback only; you put Tailscale in front of it.",
+  remote: "Opens this HUD on your phone and your other devices, through Tailscale. Jarvis listens on this computer's loopback only.",
   about: "What is running.",
 };
 
@@ -229,11 +232,10 @@ export function quitHead(role: Role): { title: string; lead: string } {
 /** A section's second step's head (S-e): where it is, as its heading, and what to do, as its lead. */
 export const STEP_HEADS = {
   "add-ssh": { title: "Machines › Add SSH machine", lead: "Type an alias of your ssh config. Add opens only for the alias whose test passed." },
-  pair: { title: "Remote HUD › Pair a device", lead: PAIR_LEAD },
 } as const;
 
-/** The sections with a second step: Machines' Add SSH machine, the Remote HUD's Pair a device. */
-export type StepSection = Extract<SectionId, "hosts" | "remote">;
+/** The sections with a second step: Machines' Add SSH machine (the Remote HUD's Pair a device went in P6: its QR code shows in place). */
+export type StepSection = Extract<SectionId, "hosts">;
 
 /**
  * Whether `section`'s second step shows: its own state holds it `open` and `role` may change the

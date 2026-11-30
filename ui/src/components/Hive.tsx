@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useRef, useState, type CSSProperties, type Ref, type RefObject } from "react";
+import { Fragment, memo, useEffect, useId, useRef, useState, type CSSProperties, type Ref, type RefObject } from "react";
 import type { ItemId } from "../protocol/generated/ItemId";
 import { wordLines } from "../model/cell";
 import {
@@ -215,14 +215,26 @@ export const Hive = memo(function Hive({ hexes, usage, requests, selectedId, fli
     >
       {/* Board 7.6: on a phone the head is one line, the usage after the counts, then OPEN ▾ in the caption's look. */}
       <div className="flex items-center gap-3 max-wide:border-t max-wide:border-edge max-wide:pt-2" data-part="hive-label">
-        {/* It shrinks before the toggle does: a long head (a pending request's count) breaks between its groups. */}
+        {/*
+          It shrinks before the toggle does: a long head (a pending request's count) breaks between its groups, each
+          group whole with its "·" (board 7.6), so no word runs under the toggle. The space before each "·" is outside
+          the groups: it is where the line may break.
+        */}
         <div className="min-w-0 flex-1">
           <Label as="p" size="small">
-            <span className="whitespace-nowrap">Hive · {count.join(" · ")}</span>
+            <span className="whitespace-nowrap">Hive · {count[0]}</span>
+            {count.slice(1).map((group) => (
+              <Fragment key={group}>
+                {" "}
+                <span className="whitespace-nowrap">· {group}</span>
+              </Fragment>
+            ))}
             {usage ? (
-              <span className={`whitespace-nowrap ${NARROW_ONLY}`}>
-                {" · "}
-                <UsageLine usage={usage} />
+              <span className={NARROW_ONLY}>
+                {" "}
+                <span className="whitespace-nowrap">
+                  · <UsageLine usage={usage} />
+                </span>
               </span>
             ) : null}
           </Label>

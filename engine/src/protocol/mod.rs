@@ -27,11 +27,12 @@ use crate::domain::repo_setup;
 use crate::domain::routing::ModelClass;
 use crate::domain::rules;
 use crate::domain::step_strip::{self, StepStrip};
+use crate::domain::tailnet::{Channel, TailnetFacts};
 use crate::domain::tools::ToolAction;
 use crate::domain::{
     BatchId, BatchState, CliAgent, DeviceId, GatewayStatus, GithubSignIn, GithubState, HoldLine,
     HostConfig, HostKind, HostList, HostName, HostState, HudState, InboxDoc, InboxEntry, ItemId,
-    Machine, RepoName, account_fit,
+    Machine, PairingAsk, RepoName, account_fit,
 };
 use crate::host::protocol::Probe;
 use crate::host::{HostCandidate, HostFacts};
@@ -40,7 +41,8 @@ use crate::store::{Snapshot, StoreError};
 pub use event::{
     BatchView, ClassLabels, CloneState, CloneView, DeviceView, ErrorCode, Event, FirstLaunchView,
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
-    ProtocolError, Reply, RepoChoice, RepoView, SnapshotFrame, SourcePreview,
+    PairingAskView, ProtocolError, Reply, RepoChoice, RepoView, ServeView, SnapshotFrame,
+    SourcePreview, TailscaleView,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
 pub use gateway_req::GatewayReqId;
@@ -50,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -91,6 +93,20 @@ pub(crate) struct GatewayLive {
     pub error: Option<String>,
     /// The devices that hold a socket on it now, as its last report of the newest start said.
     pub connected: BTreeSet<DeviceId>,
+    /// The way Tailscale's requests come in (D17), from the program the last read found;
+    /// `loopback` until a read found one that gives the socket.
+    pub channel: Channel,
+    /// Why the channel is `loopback` where the program would give the socket (D1: a socket
+    /// path over the system's limit); shown as the gateway's `error` while no listener error
+    /// stands.
+    pub channel_note: Option<String>,
+    /// What the engine last read of the desktop's Tailscale (D9); none read (Tailscale
+    /// `missing`) until the first read.
+    pub tailnet: TailnetFacts,
+    /// Jarvis's own serve handler (D7, D8).
+    pub serve: ServeView,
+    /// The open pairing asks, in the order they came (D15): Task 10 makes them; none until then.
+    pub asks: Vec<PairingAsk>,
 }
 
 impl GatewayLive {
@@ -293,7 +309,25 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
             enabled: snapshot.gateway.settings.enabled,
             port: snapshot.gateway.settings.port(),
             listening: live.gateway.listening,
-            error: live.gateway.error.clone(),
+            error: live
+                .gateway
+                .error
+                .clone()
+                .or_else(|| live.gateway.channel_note.clone()),
+            pair_by_itself: snapshot.gateway.pair_by_itself,
+            channel: live.gateway.channel,
+            tailscale: tailscale_view(&live.gateway.tailnet, &live.gateway.serve),
+            asks: live
+                .gateway
+                .asks
+                .iter()
+                .map(|ask| PairingAskView {
+                    id: ask.id.clone(),
+                    name: ask.name.clone(),
+                    asked_at: ask.asked_at.clone(),
+                    expires_at: ask.expires_at.clone(),
+                })
+                .collect(),
             devices: snapshot
                 .gateway
                 .devices
@@ -302,6 +336,7 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
                     connected: live.gateway.connected.contains(&device.id),
                     id: device.id,
                     name: device.name,
+                    paired_by: device.paired_by,
                     paired_at: device.paired_at,
                     last_seen_at: device.last_seen_at,
                 })
@@ -356,6 +391,19 @@ fn proposal_of(host: &HostConfig, live: &Live) -> machine_setup::TickProposal {
         host.kind == HostKind::Local,
         probe.map(|probe| probe.claude.is_some()),
     )
+}
+
+/// The desktop's Tailscale as the snapshot shows it (D9): what the engine last read, with
+/// Jarvis's own serve handler. The login is the desktop's; a remote device's writer leaves it
+/// out (`stdio::writer`).
+fn tailscale_view(facts: &TailnetFacts, serve: &ServeView) -> TailscaleView {
+    TailscaleView {
+        state: facts.state.clone(),
+        dns_name: facts.dns_name.clone(),
+        login: facts.login.clone(),
+        tagged: facts.tagged,
+        serve: serve.clone(),
+    }
 }
 
 /// The WSL candidates with Jarvis's own tick proposal on each (D3, P5-C6): `proposed` where the
@@ -784,7 +832,8 @@ mod tests {
     use crate::domain::{BatchId, BatchState, HoldLine, StartWait};
     use crate::domain::{
         Device, DeviceId, DeviceName, GatewaySettings, GatewayStatus, HostConfig, HostKind,
-        HostList, HostName, HostSettings, HostState, InboxDoc, InboxId, ItemId, Timestamp, Token,
+        HostList, HostName, HostSettings, HostState, InboxDoc, InboxId, ItemId, PairedBy,
+        Timestamp, Token,
     };
     use crate::host::protocol::Probe;
     use crate::host::{HostEvent, HostFacts};
@@ -857,10 +906,22 @@ mod tests {
                 json!({"type":"gateway.set","req":"r","enabled":true,"port":18765}),
                 "gateway.set",
             ),
+            (json!({"type":"gateway.pair","req":"r"}), "gateway.pair"),
             (
-                json!({"type":"gateway.pair","req":"r","name":"Pixel 9"}),
-                "gateway.pair",
+                json!({"type":"gateway.set","req":"r","enabled":true,"port":18765,"pairByItself":false}),
+                "gateway.set",
             ),
+            (
+                json!({"type":"gateway.set","req":"r","pairByItself":false}),
+                "gateway.set",
+            ),
+            (
+                json!({"type":"gateway.answer","req":"r","ask":"5e1f0a2b3c4d6e7f","pair":true}),
+                "gateway.answer",
+            ),
+            (json!({"type":"remote.on","req":"r"}), "remote.on"),
+            (json!({"type":"remote.off","req":"r"}), "remote.off"),
+            (json!({"type":"remote.check","req":"r"}), "remote.check"),
             (
                 json!({"type":"gateway.revoke","req":"r","device":"00000000000000a1"}),
                 "gateway.revoke",
@@ -935,8 +996,12 @@ mod tests {
             json!({"type":"host.test","req":"r","kind":{"type":"local"},"settings":{
                 "claudePath":null,"ghPath":null,"cloneRoots":[],"qaAddress":null,"agentsAtOnce":2}}),
             json!({"type":"gateway.set","req":"r","enabled":true,"port":18765}),
-            json!({"type":"gateway.pair","req":"r","name":"Pixel 9"}),
+            json!({"type":"gateway.pair","req":"r"}),
             json!({"type":"gateway.revoke","req":"r","device":"00000000000000a1"}),
+            json!({"type":"gateway.answer","req":"r","ask":"5e1f0a2b3c4d6e7f","pair":false}),
+            json!({"type":"remote.on","req":"r"}),
+            json!({"type":"remote.off","req":"r"}),
+            json!({"type":"remote.check","req":"r"}),
             json!({"type":"issues.list","req":"r","repo":"acme/demo","search":null,
                 "assignedToMe":true,"label":null,"milestone":null}),
             json!({"type":"source.preview","req":"r","source":{"type":"epic","ref":"acme/demo#40"}}),
@@ -1658,6 +1723,42 @@ mod tests {
         Ok(())
     }
 
+    /// User-flow P6 (the plan's "Interfaces of the wire"): the HUD's samples of the gateway on
+    /// Tailscale and of a pairing ask read as the engine's types and write back the same.
+    #[test]
+    fn the_new_samples_round_trip() -> TestResult {
+        let gateway: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/gateway-view-tailscale.json"
+        ))?;
+        let view: super::GatewayView = serde_json::from_value(gateway.clone())?;
+        assert_eq!(serde_json::to_value(&view)?, gateway);
+        assert_eq!(view.channel, crate::domain::tailnet::Channel::Socket);
+        assert!(matches!(view.tailscale.serve, super::ServeView::On { .. }));
+        assert_eq!(
+            view.devices
+                .iter()
+                .map(|device| device.paired_by)
+                .collect::<Vec<_>>(),
+            [PairedBy::Code, PairedBy::Itself]
+        );
+        let ask: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/samples/pairing-ask.json"))?;
+        let read: super::PairingAskView = serde_json::from_value(ask.clone())?;
+        assert_eq!(serde_json::to_value(&read)?, ask);
+        assert_eq!(gateway["asks"][0], ask, "the view's ask is the sample's");
+        for serve in [
+            json!({"kind": "off"}),
+            json!({"kind": "starting"}),
+            json!({"kind": "on", "url": "https://desk.tail-example.invalid/"}),
+            json!({"kind": "failed", "reason": "Serve is not enabled on your tailnet.",
+                "link": "https://login.example.invalid/f/serve", "command": null}),
+        ] {
+            let read: super::ServeView = serde_json::from_value(serve.clone())?;
+            assert_eq!(serde_json::to_value(&read)?, serve);
+        }
+        Ok(())
+    }
+
     /// Spec §5.3: the snapshot shows each device's id, name and times, the same for every
     /// client; its token hash stays in the store.
     #[test]
@@ -1665,10 +1766,11 @@ mod tests {
         let dir = TempDir::new()?;
         let mut store = Store::seed(dir.path(), fixture("stopped")?)?;
         let token = Token::from_bytes([0x5a; 32]);
-        store.set_gateway(GatewaySettings::new(true, 18800)?)?;
+        store.set_gateway(GatewaySettings::new(true, 18800)?, None)?;
         store.pair_device(Device {
             id: DeviceId::new("00000000000000a1")?,
             name: DeviceName::new("Pixel 9")?,
+            paired_by: PairedBy::Code,
             token_hash: token.hash(),
             paired_at: Timestamp::new("2026-11-09T12:00:00.000Z")?,
             last_seen_at: Timestamp::new("2026-11-09T12:01:30.000Z")?,
@@ -2123,6 +2225,7 @@ mod tests {
         store.pair_device(Device {
             id: id.clone(),
             name: DeviceName::new("Pixel 9")?,
+            paired_by: PairedBy::Code,
             token_hash: Token::from_bytes([0x5a; 32]).hash(),
             paired_at: Timestamp::new("2026-11-09T12:00:00.000Z")?,
             last_seen_at: Timestamp::new("2026-11-09T12:00:00.000Z")?,
@@ -2359,6 +2462,15 @@ mod tests {
         (
             11,
             "ffa932855d41f1243cec4fe09558ff19ed1bff7a10fe13e8a2640d43b13f4cca",
+        ),
+        // User-flow P6 (Task 6): the Remote HUD on the wire: `GatewayView`'s `pairByItself`,
+        // `channel`, `tailscale` and `asks`, `DeviceView.pairedBy`, `GatewayPairResult.url`,
+        // `gateway.set`'s `pairByItself`, `gateway.pair`'s optional `name`, `gateway.answer`,
+        // `remote.on` and `remote.off`; Task 9 added `remote.check`. A later P6 task that changes an exported type updates
+        // this row's hash (the plan's Global Constraints: one row for the merged branch).
+        (
+            12,
+            "b7b56430e3dfcb46a700ff9aafedf3d5a22907e0675812c9cbf14d2aebb8c83f",
         ),
     ];
 

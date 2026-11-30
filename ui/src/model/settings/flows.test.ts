@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
-import { myDefaultsOf, repoFlowsOf } from "../../transport/flowRules";
+import { flowCase, flowViewsOf, type FixtureFlows } from "../../transport/fixtureViews";
 import { emptyFlowPatch, emptyLayer, emptyPatch } from "../flowLayers";
 import { canonicalJson } from "./setupRows";
 import {
@@ -35,9 +35,14 @@ const at = "2026-11-18T09:30:00.000Z";
 const flowsDoc = (layer: FlowLayer): InboxEntry => ({ id: "1-flows-site", kind: "flows", repo: REPO, layer, at, doneAt: at, note: null }) as InboxEntry;
 const mineDoc = (fields: Record<string, unknown>): InboxEntry => ({ id: "0-myDefaults", kind: "myDefaults", at, doneAt: at, note: null, ...fields }) as InboxEntry;
 
-/** Settings' view of acme/site with `inbox` taken, its flows and My defaults as the fake engine resolves them. */
+/** Settings' view of acme/site with `inbox` taken and `flows`, the engine's views. */
+function viewOver(inbox: InboxEntry[], flows: FixtureFlows) {
+  return viewOf({ batchRepos: [REPO], inbox, flows: { [REPO]: flows.repos[REPO] ?? flows.other }, myDefaults: flows.myDefaults });
+}
+
+/** Settings' view of acme/site with `inbox` taken, its flows and My defaults as the engine shows them (`fixtures/flow-views.json`). */
 function viewWith(inbox: InboxEntry[] = []) {
-  return viewOf({ batchRepos: [REPO], inbox, flows: { [REPO]: repoFlowsOf(inbox, REPO) }, myDefaults: myDefaultsOf(inbox) });
+  return viewOver(inbox, flowViewsOf(inbox));
 }
 
 const SET_HERE: FlowLayer = {
@@ -253,18 +258,9 @@ describe("own steps on a remote tab (D17, I3)", () => {
 });
 
 describe("the layer below SET HERE comes from the engine (Ruling R41)", () => {
-  const settings = { on: true, decides: "automatic" as const, model: null, instructions: null, prompt: null, runWhen: { kind: "always" as const }, ifFails: "stop" as const, options: { kind: "checks" as const, fixRounds: 3 } };
-  // The accepted flow file: Manual QA off, Merge and After the merge off, one own command step.
-  const FILE: FlowLayer = {
-    ...emptyLayer(),
-    flows: {
-      feature: {
-        ...emptyFlowPatch(),
-        steps: { qa: { ...emptyPatch(), on: false }, merge: { ...emptyPatch(), on: false }, afterMerge: { ...emptyPatch(), on: false } },
-        own: [{ id: "o1", point: "afterImplement", kind: { kind: "command", command: "npm run lint" }, name: "Lint", settings }],
-      },
-    },
-  };
+  // The case's accepted flow file (`fixtures/flow-views.json`): Manual QA off, Merge and After the merge off, one own
+  // command step, Lint (`npm run lint`) after implement.
+  const FILE_CASE = "acme/site's own layer over an accepted flow file";
   // This repository sets them on again and has no own step.
   const HERE: FlowLayer = {
     ...emptyLayer(),
@@ -273,7 +269,7 @@ describe("the layer below SET HERE comes from the engine (Ruling R41)", () => {
   /** acme/site with an accepted flow file `FILE` under its own layer `HERE`, as the engine sends it. */
   function viewWithFile() {
     const inbox = [flowsDoc(HERE)];
-    return viewOf({ batchRepos: [REPO], inbox, flows: { [REPO]: repoFlowsOf(inbox, REPO, FILE) }, myDefaults: myDefaultsOf(inbox) });
+    return viewOver(inbox, flowCase(FILE_CASE));
   }
 
   test("Reset says it goes back to the flow file's value", () => {

@@ -1066,16 +1066,27 @@ fn a_first_start_lists_the_local_host_with_its_clone_roots_and_github_ok() {
 }
 
 /// Remote Part B, Task 3: a first start shows the gateway off on 18765 with no device;
-/// `gateway.set` commits and the store is written at schema 7; `gateway.pair` answers a code
-/// and commits nothing; revoking an unknown device is `not_found`.
+/// `gateway.set` commits and the store is written at today's schema; `gateway.pair` answers a
+/// code and commits nothing; revoking an unknown device is `not_found`. User-flow P6: PAIR
+/// answers `not_found` until Task 10.
 #[test]
 fn the_gateway_requests_through_stdin() {
     let dir = TempDir::new().unwrap();
-    let mut engine = Engine::serve(dir.path(), &[]);
+    // The gateway goes on here: a `tailscale` that is not there, so its reads (at a start, on
+    // the 60 s tick) can never reach this machine's own (Task 9 review, Minor 1).
+    let absent = dir.path().join("no-tailscale");
+    let mut engine = Engine::serve(
+        dir.path(),
+        &["--dev", "--tailscale-program", absent.to_str().unwrap()],
+    );
     let (snapshot, _) = engine.hello();
     assert_eq!(
         snapshot["gateway"],
-        json!({"enabled": false, "port": 18765, "listening": false, "error": null, "devices": []})
+        json!({"enabled": false, "port": 18765, "listening": false, "error": null,
+            "pairByItself": true, "channel": "loopback",
+            "tailscale": {"state": {"kind": "missing"}, "dnsName": null, "login": null,
+                "tagged": false, "serve": {"kind": "off"}},
+            "asks": [], "devices": []})
     );
 
     engine.send(&json!({"type": "gateway.set", "req": "s", "enabled": true, "port": 18800}));
@@ -1088,14 +1099,14 @@ fn the_gateway_requests_through_stdin() {
     );
     let stored: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("store.json")).unwrap()).unwrap();
-    assert_eq!(stored["schema"], 10);
+    assert_eq!(stored["schema"], 11);
 
     // The gateway task reports its status (here "no web root": the test passes none) on its
     // own schedule, as a snapshot with no commit. Wait for it, so it cannot land in the
     // pairing's reply and read as a commit.
     engine.until_gateway_error("no web root");
 
-    engine.send(&json!({"type": "gateway.pair", "req": "p", "name": "Pixel 9"}));
+    engine.send(&json!({"type": "gateway.pair", "req": "p"}));
     let (snapshots, reply) = engine.until_reply();
     assert_eq!(snapshots, Vec::<Value>::new(), "a pairing commits nothing");
     assert_eq!(
@@ -1107,6 +1118,20 @@ fn the_gateway_requests_through_stdin() {
     engine.send(&json!({"type": "gateway.revoke", "req": "v", "device": "00000000000000a1"}));
     let (_, reply) = engine.until_reply();
     assert_eq!(reply["error"]["code"], "not_found", "{reply}");
+
+    // `remote.on` and `remote.off` run Tailscale since Task 9: `engine/tests/tailnet.rs` runs
+    // them on the fake, never here, where the engine would search for this machine's own.
+    engine.send(
+        &json!({"type": "gateway.answer", "req": "a", "ask": "5e1f0a2b3c4d6e7f", "pair": true}),
+    );
+    let (snapshots, reply) = engine.until_reply();
+    assert_eq!(reply["req"], "a", "{reply}");
+    assert_eq!(reply["error"]["code"], "not_found", "{reply}");
+    assert_eq!(
+        snapshots,
+        Vec::<Value>::new(),
+        "gateway.answer commits nothing"
+    );
 }
 
 #[test]

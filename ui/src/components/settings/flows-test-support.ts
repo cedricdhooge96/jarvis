@@ -8,7 +8,14 @@ import { expect } from "vitest";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
+import type { PromptView } from "../../protocol/generated/PromptView";
 import type { Request } from "../../protocol/generated/Request";
+import planText from "../../../../engine/prompts/plan.md?raw";
+import planFrame from "../../../../engine/prompts/plan.frame.md?raw";
+import planReviewerText from "../../../../engine/prompts/review-plan.md?raw";
+import planReviewerFrame from "../../../../engine/prompts/review-plan.frame.md?raw";
+import workerText from "../../../../engine/prompts/worker.md?raw";
+import workerFrame from "../../../../engine/prompts/worker.frame.md?raw";
 import { emptyFlowPatch, emptyLayer, emptyPatch } from "../../model/flowLayers";
 import type { FixtureIssue } from "../../transport/fixture";
 import { DESKTOP_WINDOW, mountApp, openSettings, resizeWindow, SAMPLES, seeded, unmountAll, type Mounted } from "../test-support";
@@ -47,6 +54,18 @@ export const SET_HERE: FlowLayer = {
     },
   },
 };
+
+/**
+ * The engine's `prompt.get` answers the tests read (`PromptView`, `prompt::view`, which `engine/src/domain/prompt/tests.rs`
+ * pins), each set by its test with `setReply`: step 7's prompt SET_HERE sets, step 7's and step 5's built-in texts, and
+ * a text at My defaults. Example answers in the wire's type, not checked against the engine.
+ */
+export const IMPLEMENT_SET_HERE = { editable: "Implement the issue my way.", frame: workerFrame, source: "setHere" } satisfies PromptView;
+export const IMPLEMENT_BUILT_IN = { editable: workerText, frame: workerFrame, source: "default" } satisfies PromptView;
+export const PLAN_BUILT_IN = { editable: planText, frame: planFrame, source: "default" } satisfies PromptView;
+export const PLAN_REVIEWER_BUILT_IN = { editable: planReviewerText, frame: planReviewerFrame, source: "default" } satisfies PromptView;
+export const promptAt = (editable: string, source: PromptView["source"], frame: string = workerFrame): PromptView => ({ editable, frame, source });
+export { planReviewerFrame, workerFrame };
 
 export const flowsDocsSent = (app: Mounted) =>
   app.transport.sent.flatMap((request: Request) => (request.type === "inbox.add" && request.doc.kind === "flows" ? [request.doc as Extract<InboxDoc, { kind: "flows" }>] : []));

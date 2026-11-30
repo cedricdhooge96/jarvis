@@ -29,6 +29,7 @@ import type { Request } from "../protocol/generated/Request";
 import type { Clock } from "../store/clock";
 import type { TransitionEvent } from "../store/transitions";
 import { FixtureTransport, loadFixture, type FixtureBoard, type FixtureIssue, type FixtureName, type StripFixture } from "../transport/fixture";
+import type { FixtureFlows } from "../transport/fixtureViews";
 import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { ShellApi } from "../transport/shell";
 import type { ErrorCode } from "../protocol/generated/ErrorCode";
@@ -203,6 +204,18 @@ export function recordingPlayer() {
 /** A transport that keeps every request it was sent, and can hold its writes in flight. */
 export class RecordingTransport extends FixtureTransport {
   readonly sent: Request[] = [];
+  /** The views the engine shows once it takes the next `flows` or `myDefaults` doc (`showOnTake`); none: they stay. */
+  #viewsOnTake: FixtureFlows | null = null;
+
+  /**
+   * The flows views the engine shows with the next `flows` or `myDefaults` doc taken (a case of
+   * `fixtures/flow-views.json`, `flowCase`), set at that doc's commit as the engine's snapshot would carry them. A
+   * test that reads the views after its Apply names them; with none, the views stay as they were.
+   */
+  showOnTake(flows: FixtureFlows): void {
+    this.#viewsOnTake = structuredClone(flows);
+  }
+
   #held: (() => void)[] | null = null;
   #early: (() => void)[] | null = null;
 
@@ -296,12 +309,22 @@ export class RecordingTransport extends FixtureTransport {
     }
     const held = this.#held;
     if (held) {
-      return new Promise((resolve) => held.push(() => resolve(super.send(request))));
+      return new Promise((resolve) => held.push(() => resolve(this.#forward(request))));
     }
     const early = this.#early;
     if (early && request.type === "inbox.add") {
-      early.push(() => void super.send(request));
+      early.push(() => void this.#forward(request));
       return Promise.resolve({ req: request.req, ok: true, rev: 0 });
+    }
+    return this.#forward(request);
+  }
+
+  /** Sends `request` on; a `flows` or `myDefaults` doc first shows the views a test named for it (`showOnTake`). */
+  #forward(request: Request): Promise<Reply> {
+    const views = this.#viewsOnTake;
+    if (views !== null && request.type === "inbox.add" && (request.doc.kind === "flows" || request.doc.kind === "myDefaults")) {
+      this.#viewsOnTake = null;
+      this.setFlows(views);
     }
     return super.send(request);
   }

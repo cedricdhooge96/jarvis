@@ -12,7 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use jarvis_engine::domain::AssetId;
 use jarvis_engine::protocol::gate::{Source, admit};
-use jarvis_engine::protocol::{ErrorCode, RelayFrame, Request, SHELL_REQ_PREFIX};
+use jarvis_engine::protocol::{ErrorCode, Request, SHELL_REQ_PREFIX};
 use jarvis_engine::store::AssetMeta;
 use percent_encoding::percent_decode_str;
 use tauri::http::HeaderMap;
@@ -41,14 +41,14 @@ const UNKNOWN_TYPE: &str = "application/octet-stream";
     clippy::needless_pass_by_value,
     reason = "Tauri hands command arguments over by value"
 )]
-pub fn engine_subscribe(channel: Channel<RelayFrame>, sink: State<'_, Arc<ChannelSink>>) {
+pub fn engine_subscribe(channel: Channel, sink: State<'_, Arc<ChannelSink>>) {
     sink.replace(channel);
 }
 
 /// Makes `channel` the HUD's one channel for notification clicks, replacing any earlier one: each
 /// click on a notification sends its Question's id there, and a click that came before this
 /// subscribe is sent now, once ([`NotificationClicks`]). Its own channel, never the engine's
-/// `Channel<RelayFrame>` (a generated type), and no Tauri event (the capability file grants
+/// channel (of `RelayFrame` text, a generated type), and no Tauri event (the capability file grants
 /// none, on purpose). Allowed to the window as every app command is: `build.rs` sets no
 /// `AppManifest::commands`.
 #[tauri::command]

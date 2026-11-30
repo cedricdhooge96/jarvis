@@ -32,9 +32,10 @@ export type TextLinkProps = {
   open?: OpenLink;
   /**
    * `text` (default): a link in running text; `label`: mono capitals with no underline (the MERGE? card's links);
-   * `inline`: a link inside a list line, its phone 44px box kept but not grown into the line.
+   * `inline`: a link inside a list line, its phone 44px box kept but not grown into the line; `button`: an outlined
+   * button's look, a link that is a section's action (board 7.4's GET TAILSCALE).
    */
-  look?: "text" | "label" | "inline";
+  look?: "text" | "label" | "inline" | "button";
   children: ReactNode;
 };
 
@@ -44,7 +45,7 @@ export type TextLinkProps = {
  */
 function TextLinkRoot({ href, open = openLink, look = "text", children }: TextLinkProps) {
   return (
-    <a href={href} className={textLink({ look })} {...followHandlers(href, open)}>
+    <a href={href} className={look === "button" ? outlinedLook() : textLink({ look })} {...followHandlers(href, open)}>
       {children}
     </a>
   );

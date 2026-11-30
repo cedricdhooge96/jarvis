@@ -121,12 +121,15 @@ function MonoChipOutcome({ outcome, ...span }: MonoChipOutcomeProps) {
   );
 }
 
+const STATE_LOOKS = { danger: "outcome-blocked", attention: "source-attention", success: "source-success" } as const;
+
 /**
- * A machine's state beside its name in a list (board 0.1's chip: mono capitals; parity M4): `danger` a machine that is
- * gone, `attention` one the user must tick. No touch target.
+ * A state beside its name in a list (board 0.1's chip: mono capitals; parity M4): `danger` a machine that is gone,
+ * `attention` one the user must tick or a device the user confirmed, `success` what holds by itself (board 7.4:
+ * Tailscale found, a device paired by itself). No touch target.
  */
-function MonoChipState({ tone, ...span }: SpanProps & { tone: "danger" | "attention" }) {
-  return <span {...span} className={chipBox({ look: tone === "danger" ? "outcome-blocked" : "source-attention", size: "inline" })} />;
+function MonoChipState({ tone, ...span }: SpanProps & { tone: keyof typeof STATE_LOOKS }) {
+  return <span {...span} className={chipBox({ look: STATE_LOOKS[tone], size: "inline" })} />;
 }
 
 /** Board 3.6's cyan `This repo` badge: a step holds a value set at this layer (`data-part="this-repo"`). No touch target. */

@@ -1,8 +1,8 @@
 //! The store: the Jarvis state in one JSON file, written atomically, plus the attachment bytes.
 //!
 //! `store.json` is `{schema, rev, hud, inbox, assets, hosts, gateway}`; the bytes of an
-//! attachment live in `assets/<id>`. An older file is read as schema 10 and written as schema
-//! 10 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
+//! attachment live in `assets/<id>`. An older file is read as schema 11 and written as schema
+//! 11 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
 //! and 2 lose their `chase` command docs, schema 1 to 3 gain the gateway, off and with no
 //! device, schema 1 to 4 gain `skills`, with no override, schema 1 to 5 lose their
 //! `profiles` (user-flow P1: each repository is set up again) and keep the Run's repositories
@@ -17,7 +17,9 @@
 //! repository, each Item's Track into its flow, and lose `skills` ([`p4`]), and schema 1 to 9
 //! (user-flow P5) read each host's `agents` as on and each Setup with no `machines` row (the Tie
 //! `All`), and a workspace with a batch, a connected repository or a second host has passed
-//! setup at the migration's time (`migrate_p5`, D1): no first launch for an existing user. Every change is one commit: the whole file is
+//! setup at the migration's time (`migrate_p5`, D1): no first launch for an existing user, and
+//! schema 1 to 10 (user-flow P6) read each paired device as paired with a code and the gateway's
+//! "pair by itself" at its default (`migrate_p6`). Every change is one commit: the whole file is
 //! rewritten through a temp file and a rename (see [`file`]), and the `rev` rises by one. The store is a plain
 //! value; the engine's actor owns it, so there is one writer and no lock. Beside it,
 //! `routing.jsonl` ([`routing_log`]) takes each commit's routing events, appended once the
@@ -61,7 +63,10 @@ pub use clock::{Clock, FixedClock, SystemClock};
 pub use fixture::Fixture;
 
 /// The file layout version `store.json` carries.
-const SCHEMA: u32 = 10;
+const SCHEMA: u32 = 11;
+/// The layout before the Remote HUD over Tailscale (user-flow P5): no device's `pairedBy`, no
+/// gateway's `pairByItself`. It is read, and written as [`SCHEMA`] by the next commit.
+const SCHEMA_BEFORE_REMOTE_HUD: u32 = 10;
 /// The layout before the first launch (user-flow P4): no `setupPassed`, no host's `agents`, no
 /// Setup's `machines` row. It is read, and written as [`SCHEMA`] by the next commit.
 const SCHEMA_BEFORE_FIRST_LAUNCH: u32 = 9;
@@ -251,6 +256,9 @@ pub struct Store {
     dir: PathBuf,
     clock: Arc<dyn Clock>,
     data: StoreFile,
+    /// Test only: while set, [`Store::pair_device`] fails as a full disk would.
+    #[cfg(test)]
+    pair_fails: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Store {
@@ -280,6 +288,8 @@ impl Store {
             dir: dir.to_owned(),
             clock,
             data,
+            #[cfg(test)]
+            pair_fails: Arc::default(),
         })
     }
 
@@ -317,6 +327,8 @@ impl Store {
             dir: dir.to_owned(),
             clock: Arc::new(FixedClock(fixture.now)),
             data,
+            #[cfg(test)]
+            pair_fails: Arc::default(),
         };
         store.persist(&store.data)?;
         file::remove_stale_asset_tmps(&dir.join(ASSETS_DIR))?;
@@ -428,12 +440,28 @@ impl Store {
         &self.data.gateway
     }
 
-    /// Replaces the gateway's settings, in one commit; the same settings again commit too.
+    /// The data folder this store lives in.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Replaces the gateway's settings, and "pair by itself" when `pair_by_itself` is some, in
+    /// one commit; the same settings again commit too.
     ///
     /// # Errors
     /// [`StoreError::Io`].
-    pub fn set_gateway(&mut self, settings: GatewaySettings) -> Result<Commit, StoreError> {
-        self.commit(|data| data.gateway.settings = settings)
+    pub fn set_gateway(
+        &mut self,
+        settings: GatewaySettings,
+        pair_by_itself: Option<bool>,
+    ) -> Result<Commit, StoreError> {
+        self.commit(|data| {
+            data.gateway.settings = settings;
+            if let Some(on) = pair_by_itself {
+                data.gateway.pair_by_itself = on;
+            }
+        })
     }
 
     /// Adds a paired device, in one commit.
@@ -441,7 +469,17 @@ impl Store {
     /// # Errors
     /// [`StoreError::Io`].
     pub fn pair_device(&mut self, device: Device) -> Result<Commit, StoreError> {
+        #[cfg(test)]
+        if self.pair_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(io::Error::other("the test fails the pairing's commit").into());
+        }
         self.commit(|data| data.gateway.devices.push(device))
+    }
+
+    /// Test only: the switch that makes [`Store::pair_device`] fail while it is set.
+    #[cfg(test)]
+    pub(crate) fn pair_fails(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.pair_fails)
     }
 
     /// Forgets device `id` and its token hash, in one commit.
@@ -859,6 +897,7 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
         Some(schema) if schema == u64::from(SCHEMA) => {
             return Err(typed.unwrap_or_else(|| "the store does not read".to_owned()));
         }
+        Some(schema) if schema == u64::from(SCHEMA_BEFORE_REMOTE_HUD) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_FIRST_LAUNCH) => {}
         Some(schema) if schema == u64::from(SCHEMA_WITH_TRACKS) => {}
         Some(schema) if schema == u64::from(SCHEMA_WITH_RUN) => {}
@@ -902,7 +941,10 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
     };
     let value = if before_p4 { migrate_p4(value) } else { value };
     let mut file = StoreFile::deserialize(&value).map_err(|error| error.to_string())?;
-    migrate_p5(&mut file, now);
+    if schema.is_some_and(|schema| schema < u64::from(SCHEMA_BEFORE_REMOTE_HUD)) {
+        migrate_p5(&mut file, now);
+    }
+    migrate_p6(&mut file);
     if before_p4 {
         flows_after_p4(&mut file.hud, &file.inbox);
     }
@@ -944,10 +986,22 @@ fn migrate_p5(file: &mut StoreFile, now: &Timestamp) {
     if used && hud.workspace.setup_passed.is_none() {
         hud.workspace.setup_passed = Some(now.clone());
     }
-    file.schema = SCHEMA;
     tracing::info!(
         passed = used,
         "store.json read as schema 10: every machine may run agents, every repository runs on all machines"
+    );
+}
+
+/// Schema 10 to 11 (user-flow P6, the plan's store migration), on the typed file: each paired
+/// device reads `pairedBy: code` and the gateway `pairByItself` at
+/// [`crate::domain::PAIR_BY_ITSELF_DEFAULT`] (their serde defaults), so every device keeps its
+/// token and its name (Review Focus 5).
+fn migrate_p6(file: &mut StoreFile) {
+    file.schema = SCHEMA;
+    tracing::info!(
+        devices = file.gateway.devices.len(),
+        pair_by_itself = file.gateway.pair_by_itself,
+        "store.json read as schema 11: each paired device paired with a code"
     );
 }
 
@@ -1512,7 +1566,7 @@ mod tests {
     fn committed(dir: &Path) -> Value {
         let mut store = Store::open(dir, Arc::new(SystemClock)).unwrap();
         let settings = store.gateway().settings;
-        store.set_gateway(settings).unwrap();
+        store.set_gateway(settings, None).unwrap();
         serde_json::from_str(&std::fs::read_to_string(dir.join("store.json")).unwrap()).unwrap()
     }
 
@@ -1524,7 +1578,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 10);
+        assert_eq!(saved["schema"], 11);
         assert_eq!(saved.get("profiles"), None, "{saved}");
         assert_eq!(saved["hud"].get("run"), None);
         assert_eq!(saved["inbox"], old["inbox"], "the inbox is kept");
@@ -1579,7 +1633,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 10);
+        assert_eq!(saved["schema"], 11);
         assert_eq!(saved.get("profiles"), None);
         assert!(
             saved.get("skills").is_none(),
@@ -1652,7 +1706,7 @@ mod tests {
             old["hud"]["items"]["acme-demo-101"]["worker"]
         );
         drop(store);
-        assert_eq!(committed(dir.path())["schema"], 10);
+        assert_eq!(committed(dir.path())["schema"], 11);
     }
 
     /// User-flow P2 Task 1: a stored `copilot` row (a `repoSetup` doc's, a proposal's) reads
@@ -1862,7 +1916,7 @@ mod tests {
         assert_eq!((begin.batch.as_str(), begin.resumed), ("run", true));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 10);
+        assert_eq!(saved["schema"], 11);
         assert_eq!(saved["hud"].get("run"), None);
         for key in [
             "maxRatings",
@@ -2201,7 +2255,7 @@ mod tests {
         assert!(hosts.iter().all(|host| host.settings.agents));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 10);
+        assert_eq!(saved["schema"], 11);
         assert!(
             saved["hosts"]
                 .as_array()
@@ -2257,6 +2311,75 @@ mod tests {
         let dir = folder_with(&bare);
         let store = Store::open(dir.path(), clock).unwrap();
         assert_eq!(store.state().workspace.setup_passed, None);
+    }
+
+    /// A schema-10 `store.json` that the P5 engine wrote (it opened `schema-9-p4.json`, turned the
+    /// gateway on and paired two devices of invented names); its keys went through a `Value`, so
+    /// they are sorted and the file is not byte-equal to a P5 build's own.
+    const SCHEMA_10_P5: &str = include_str!("../../../fixtures/stores/schema-10-p5.json");
+
+    /// User-flow P6 (Review Focus 5): every device of a P5 store keeps its id, name and token
+    /// hash, and reads as paired with a code; the next commit writes schema 11.
+    #[test]
+    fn a_p5_store_opens_with_each_device_paired_with_a_code() {
+        let old: Value = serde_json::from_str(SCHEMA_10_P5).unwrap();
+        assert_eq!(old["schema"], 10);
+        let (dir, store) = opened(&old);
+        let devices = &store.gateway().devices;
+        assert_eq!(devices.len(), 2);
+        for (device, stored) in devices
+            .iter()
+            .zip(old["gateway"]["devices"].as_array().unwrap())
+        {
+            assert_eq!(device.paired_by, crate::domain::PairedBy::Code);
+            assert_eq!(device.id.as_str(), stored["id"]);
+            assert_eq!(device.name.as_str(), stored["name"]);
+            assert_eq!(device.token_hash.as_str(), stored["tokenHash"]);
+        }
+        drop(store);
+        let saved = committed(dir.path());
+        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["gateway"]["devices"][0]["pairedBy"], "code");
+        assert_eq!(saved["gateway"]["devices"][1]["pairedBy"], "code");
+    }
+
+    /// The plan's store migration: a P5 store has "pair by itself" on. The default awaits the
+    /// user's Task 5 ruling (`PAIR_BY_ITSELF_DEFAULT`): a flip is that line and this test.
+    #[test]
+    fn a_p5_store_has_pair_by_itself_on() {
+        let old: Value = serde_json::from_str(SCHEMA_10_P5).unwrap();
+        assert!(old["gateway"].get("pairByItself").is_none());
+        let (dir, store) = opened(&old);
+        assert!(store.gateway().pair_by_itself);
+        drop(store);
+        assert_eq!(committed(dir.path())["gateway"]["pairByItself"], true);
+    }
+
+    /// Schema 10 to 11 is the P6 step alone: a P5 store still in its first launch (no
+    /// `setupPassed`, though it has a batch and two hosts) stays there.
+    #[test]
+    fn a_p5_store_in_its_first_launch_stays_in_it() {
+        let mut old: Value = serde_json::from_str(SCHEMA_10_P5).unwrap();
+        old["hud"]["workspace"]
+            .as_object_mut()
+            .unwrap()
+            .remove("setupPassed");
+        let (_dir, store) = opened(&old);
+        assert_eq!(store.state().workspace.setup_passed, None);
+    }
+
+    /// `gateway.set`'s switch: given, it commits with the settings; absent, the stored one
+    /// stays.
+    #[test]
+    fn the_switch_changes_only_when_given() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), Arc::new(SystemClock)).unwrap();
+        let settings = super::GatewaySettings::new(true, 18800).unwrap();
+        store.set_gateway(settings, Some(false)).unwrap();
+        assert!(!store.gateway().pair_by_itself);
+        store.set_gateway(settings, None).unwrap();
+        assert!(!store.gateway().pair_by_itself);
+        assert_eq!(committed(dir.path())["gateway"]["pairByItself"], false);
     }
 
     /// D1: a new data folder shows the first launch.

@@ -1,8 +1,14 @@
 //! One WebSocket per browser at `/ws` (the socket's contract, `docs/hud-contract.md`).
 //!
 //! The upgrade passes the listener's state, the Origin rule and the socket limits. Then the
-//! first message, a token or a pairing code within [`FIRST_MESSAGE_WAIT`]; nothing more until
-//! the shell's `hello` produced the first snapshot; then the snapshots and the socket's own
+//! first message within [`FIRST_MESSAGE_WAIT`]: a token, a join or a pairing code; nothing more
+//! until the shell's `hello` produced the first snapshot. User-flow P6 (Task 10): a join goes to
+//! the actor as a `JoinTicket` (the way it came, whether its Unix socket peer is Tailscale's
+//! process, and only on the Tailscale-only channel Tailscale's headers; [`Arrival`]) and pairs
+//! by itself or closes `4403 not by itself`; a code goes to the actor and, when it is right,
+//! makes a pairing ask: the socket says `asked`, leaves the unauthenticated count, and waits
+//! for PAIR, DENY or its 10 minutes, telling the actor however the wait ends. Then the
+//! snapshots and the socket's own
 //! replies, written by the same [`Writer`] logic as stdout (its remote form: a snapshot without
 //! the desktop's ssh aliases, P5-R16), each send cut once no byte of it
 //! went out for [`SEND_WAIT`], and a ping every [`PING_EVERY`]: a socket from which no byte
@@ -11,25 +17,31 @@
 //! flight included.
 
 use std::io;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{ConnectInfo, State};
+use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
-use super::traffic::Traffic;
+use super::traffic::{Peer, Traffic};
 use super::{FIRST_MESSAGE_WAIT, Listening, PING_EVERY, SEND_WAIT, Slot, http};
-use crate::domain::{DeviceAuth, DeviceId, DeviceName, Token, TokenHash};
+use crate::domain::PAIRING_TTL_MS;
+use crate::domain::tailnet::{Channel, peer_is_tailscale};
+use crate::domain::{DeviceAuth, TokenHash};
 use crate::protocol::{
     ErrorCode, Event, ProtocolError, Reply, Request, SEND_LIMIT, unread_request,
 };
-use crate::stdio::{Connection, FrameSink, PairAnswer, Secret, Writer};
+use crate::stdio::{
+    Connection, FrameSink, GatewayPort, JoinTicket, Paired, Secret, Verdict, Writer,
+};
 
 /// How long a close frame may take before the socket is simply dropped.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
@@ -43,13 +55,17 @@ const FIRST_MESSAGE_LIMIT: usize = 4096;
 pub(super) async fn upgrade(
     State(state): State<Arc<Listening>>,
     ConnectInfo(traffic): ConnectInfo<Traffic>,
+    ConnectInfo(peer): ConnectInfo<Option<Peer>>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     if state.closed() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    if let Err(reason) = http::upgrade_allowed(&headers, state.port) {
+    let dns_name = state.dns_name();
+    if let Err(reason) =
+        http::upgrade_allowed(&headers, state.port, state.channel, dns_name.as_deref())
+    {
         tracing::warn!(
             reason,
             origin = %http::seen_header(&headers, "origin"),
@@ -63,15 +79,75 @@ pub(super) async fn upgrade(
         tracing::info!("an upgrade is refused: the gateway has no socket free");
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
+    let arrival = Arrival::of(&headers, state.channel, peer);
     // The slot moves into the socket's task, so a failed upgrade frees it too.
     upgrade
         .max_message_size(SEND_LIMIT)
         .max_frame_size(SEND_LIMIT)
-        .on_upgrade(move |socket| serve(socket, state, slot, traffic))
+        .on_upgrade(move |socket| serve(socket, state, slot, traffic, arrival))
 }
 
-async fn serve(mut socket: WebSocket, state: Arc<Listening>, mut slot: Slot, traffic: Traffic) {
-    if let Some(close) = session(&mut socket, &state, &mut slot, traffic).await {
+/// The longest `User-Agent` kept for a device's name: the fixed lists need far less.
+const USER_AGENT_LIMIT: usize = 512;
+
+/// What an upgrade brought beside its socket, for a join and an ask (D1, D3, D6): the peer of
+/// the Tailscale-only channel's socket, and the headers Tailscale set there. On the loopback
+/// port no `Tailscale-*` or `X-Forwarded-For` header is read at all: there it neither admits
+/// nor refuses.
+#[derive(Debug, Default)]
+pub(super) struct Arrival {
+    peer: Option<Peer>,
+    /// Each `Tailscale-User-Login` value (the channel's only); a value that is not text counts
+    /// as one that names no login.
+    logins: Vec<String>,
+    /// The one address `X-Forwarded-For` names (the channel's only).
+    source: Option<IpAddr>,
+    /// The `User-Agent`, for the name alone.
+    user_agent: Option<String>,
+}
+
+impl Arrival {
+    fn of(headers: &HeaderMap, channel: Channel, peer: Option<Peer>) -> Self {
+        let user_agent = headers
+            .get(USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .map(|text| text.chars().take(USER_AGENT_LIMIT).collect());
+        if channel != Channel::Socket {
+            return Self {
+                user_agent,
+                ..Self::default()
+            };
+        }
+        let logins = headers
+            .get_all("tailscale-user-login")
+            .iter()
+            .map(|value| value.to_str().unwrap_or_default().to_owned())
+            .collect();
+        let mut forwarded = headers.get_all("x-forwarded-for").iter();
+        let source = match (forwarded.next(), forwarded.next()) {
+            (Some(value), None) => value
+                .to_str()
+                .ok()
+                .and_then(|text| text.trim().parse::<IpAddr>().ok()),
+            _ => None,
+        };
+        Self {
+            peer,
+            logins,
+            source,
+            user_agent,
+        }
+    }
+}
+
+async fn serve(
+    mut socket: WebSocket,
+    state: Arc<Listening>,
+    mut slot: Slot,
+    traffic: Traffic,
+    arrival: Arrival,
+) {
+    if let Some(close) = session(&mut socket, &state, &mut slot, traffic, arrival).await {
         tracing::debug!(code = close.code, reason = %close.reason, "a socket closes");
         let frame = CloseFrame {
             code: close.code,
@@ -110,6 +186,12 @@ impl Close {
     /// `4403`: the pairing was refused, the reason its text.
     fn pairing(reason: impl Into<String>) -> Self {
         Self::new(4403, reason)
+    }
+
+    /// `4403 not by itself`: a join that does not pair by itself (D3), whatever the reason, so
+    /// a client learns nothing of the desktop's Tailscale; the tab shows the QR path.
+    fn not_by_itself() -> Self {
+        Self::pairing("not by itself")
     }
 
     /// `4408`: no first message in time.
@@ -167,6 +249,7 @@ async fn session<S: Incoming + Outgoing + Send>(
     state: &Listening,
     slot: &mut Slot,
     traffic: Traffic,
+    arrival: Arrival,
 ) -> Option<Close> {
     let mut open = state.open.clone();
     let first = tokio::select! {
@@ -206,10 +289,16 @@ async fn session<S: Incoming + Outgoing + Send>(
                 None => return Some(Close::token("token")),
             }
         }
-        Ok(First::Pair(code)) => match pair(socket, state, code, &mut open).await {
+        Ok(First::Join) => match join(socket, state, arrival, &mut open).await {
             Ok(device) => device,
             Err(close) => return close,
         },
+        Ok(First::Pair(code)) => {
+            match ask(socket, state, slot, code, arrival.user_agent, &mut open).await {
+                Ok(device) => device,
+                Err(close) => return close,
+            }
+        }
     };
     slot.authenticate();
     // Counted until this function returns, however the socket ends.
@@ -261,12 +350,14 @@ pub(super) async fn first_message(
 enum First {
     /// `{token, protocol}`: a paired device connects.
     Token(Secret),
-    /// `{pair, protocol}`: a browser pairs with the code shown at home.
+    /// `{join: true, protocol}`: a browser with no token tries to pair by itself (D3).
+    Join,
+    /// `{pair, protocol}`: a browser sends the code of its pair address, or one typed (D5).
     Pair(Secret),
 }
 
 /// The first message read: the engine's protocol first ([`Close::reload`] for any other, or
-/// none), then a token or a code ([`Close::token`] for neither).
+/// none), then a token, a join or a code ([`Close::token`] for none of them).
 fn read_first(text: &str, protocol: u32) -> Result<First, Close> {
     let value: Value = serde_json::from_str(text).map_err(|_| Close::reload())?;
     if value.get("protocol").and_then(Value::as_u64) != Some(u64::from(protocol)) {
@@ -275,29 +366,53 @@ fn read_first(text: &str, protocol: u32) -> Result<First, Close> {
     if let Some(token) = value.get("token").and_then(Value::as_str) {
         return Ok(First::Token(Secret::new(token)));
     }
+    if value.get("join").and_then(Value::as_bool) == Some(true) {
+        return Ok(First::Join);
+    }
     if let Some(code) = value.get("pair").and_then(Value::as_str) {
         return Ok(First::Pair(Secret::new(code)));
     }
     Err(Close::token("token"))
 }
 
-/// Hands the actor the code; on a good one sends `{"type": "paired", "token"}` and returns
-/// the new device. `Err(None)` when the client went.
-async fn pair<S: Outgoing>(
+/// The pid `--tailscale-peer-pid`'s file names now (D1, debug only): read at each join, as the
+/// fake's proxy writes its own when `serve` starts it.
+async fn named_pid(state: &Listening) -> Option<i32> {
+    let file = state.clients.peer_pid_file.as_ref()?;
+    let text = tokio::fs::read_to_string(file).await.ok()?;
+    text.trim().parse().ok()
+}
+
+/// Hands the actor a join (D3); when it pairs by itself, sends `paired` and returns the new
+/// device. Anything else is `4403 not by itself`. `Err(None)` when the client went.
+async fn join<S: Outgoing>(
     socket: &mut S,
     state: &Listening,
-    code: Secret,
+    arrival: Arrival,
     open: &mut watch::Receiver<()>,
 ) -> Result<DeviceAuth, Option<Close>> {
+    let peer_is_tailscale = match arrival.peer {
+        Some(peer) if state.channel == Channel::Socket => {
+            peer_is_tailscale(peer.uid, state.own_uid, peer.pid, named_pid(state).await)
+        }
+        _ => false,
+    };
+    let ticket = JoinTicket {
+        channel: state.channel,
+        peer_is_tailscale,
+        logins: arrival.logins,
+        source: arrival.source,
+        user_agent: arrival.user_agent,
+    };
     let (answer, mut answered) = oneshot::channel();
-    if !state.clients.port.pair(code, answer).await {
+    if !state.clients.port.join(ticket, answer).await {
         return Err(Some(Close::engine_gone()));
     }
     let answer = tokio::select! {
         biased;
         _ = open.changed() => {
-            // Closed now, so the actor either sees no one take its answer and forgets the
-            // device itself, or already handed it over: then it is read here and forgotten.
+            // As a PAIR that comes as the listener goes: an answer handed over is read here,
+            // and its device forgotten.
             answered.close();
             if let Ok(Ok((_, id, _))) = answered.try_recv() {
                 let _ = state.clients.port.revoke(id).await;
@@ -306,8 +421,120 @@ async fn pair<S: Outgoing>(
         }
         answer = &mut answered => answer,
     };
-    let (token, id, name) = paired(answer).map_err(Some)?;
-    let message = json!({"type": "paired", "token": token.as_str()}).to_string();
+    match answer {
+        Ok(Ok(device)) => deliver(socket, state, device).await,
+        Ok(Err(refusal)) => {
+            tracing::info!(?refusal, "a join does not pair by itself");
+            Err(Some(Close::not_by_itself()))
+        }
+        Err(_) => Err(Some(Close::pairing("failed"))),
+    }
+}
+
+/// Hands the actor the code (D5). A right one makes a pairing ask: the socket says `asked`,
+/// leaves the unauthenticated count (at most [`MAX_ASKS`](crate::domain::MAX_ASKS) asks bound it), and waits for PAIR
+/// or DENY for the ask's 10 minutes; PAIR sends `paired` and returns the new device. Every way
+/// the wait ends tells the actor, so no ask outlives its socket. `Err(None)` when the client
+/// went.
+async fn ask<S: Incoming + Outgoing>(
+    socket: &mut S,
+    state: &Listening,
+    slot: &mut Slot,
+    code: Secret,
+    user_agent: Option<String>,
+    open: &mut watch::Receiver<()>,
+) -> Result<DeviceAuth, Option<Close>> {
+    let port = &state.clients.port;
+    let (asked, mut answered) = oneshot::channel();
+    let (verdict, mut decided) = oneshot::channel();
+    if !port.ask(code, user_agent, asked, verdict).await {
+        return Err(Some(Close::engine_gone()));
+    }
+    let answer = tokio::select! {
+        biased;
+        _ = open.changed() => {
+            answered.close();
+            if let Ok(Ok((id, _))) = answered.try_recv() {
+                forget_paired(port, &mut decided).await;
+                let _ = port.ask_ended(id).await;
+            }
+            return Err(Some(Close::away()));
+        }
+        answer = &mut answered => answer,
+    };
+    let (id, name) = match answer {
+        Ok(Ok(asked)) => asked,
+        Ok(Err(refusal)) => return Err(Some(Close::pairing(refusal.to_string()))),
+        Err(_) => return Err(Some(Close::pairing("failed"))),
+    };
+    slot.authenticate();
+    let ended = |close: Option<Close>| {
+        let id = id.clone();
+        async move {
+            let _ = port.ask_ended(id).await;
+            Err::<DeviceAuth, _>(close)
+        }
+    };
+    let message = json!({"type": "asked", "ask": id.as_str(), "name": name.as_str()}).to_string();
+    match tokio::time::timeout(
+        SEND_WAIT,
+        socket.send_message(Message::Text(message.into())),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => return ended(None).await,
+        Err(_) => return ended(Some(Close::too_slow())).await,
+    }
+    let deadline = Instant::now() + ASK_WAIT;
+    loop {
+        tokio::select! {
+            biased;
+            _ = open.changed() => {
+                forget_paired(port, &mut decided).await;
+                return ended(Some(Close::away())).await;
+            }
+            verdict = &mut decided => return match verdict {
+                Ok(Verdict::Paired(device)) => deliver(socket, state, device).await,
+                Ok(Verdict::Denied) => Err(Some(Close::pairing("denied"))),
+                // The ask ended at the engine: a new start of the gateway, `remote.off`.
+                Err(_) => Err(Some(Close::away())),
+            },
+            () = tokio::time::sleep_until(deadline) => {
+                forget_paired(port, &mut decided).await;
+                return ended(Some(Close::pairing("expired"))).await;
+            }
+            message = socket.next_message() => {
+                if matches!(message, None | Some(Message::Close(_))) {
+                    forget_paired(port, &mut decided).await;
+                    return ended(None).await;
+                }
+            }
+        }
+    }
+}
+
+/// How long a socket waits for PAIR on its ask: as long as the ask lives (D15).
+const ASK_WAIT: Duration = Duration::from_millis(PAIRING_TTL_MS.unsigned_abs());
+
+/// Closes the verdict's way, so the actor sees nobody take a PAIR from now on and forgets the
+/// device itself; a PAIR already handed over is read here and its device forgotten (RB-26).
+async fn forget_paired(port: &GatewayPort, decided: &mut oneshot::Receiver<Verdict>) {
+    decided.close();
+    if let Ok(Verdict::Paired((_, id, _))) = decided.try_recv() {
+        let _ = port.revoke(id).await;
+    }
+}
+
+/// Sends a device that just paired its token, `{"type": "paired", "token", "name"}`, and
+/// returns it; a token that did not reach the socket has the actor forget the device (RB-26).
+async fn deliver<S: Outgoing>(
+    socket: &mut S,
+    state: &Listening,
+    (token, id, name): Paired,
+) -> Result<DeviceAuth, Option<Close>> {
+    let message =
+        json!({"type": "paired", "token": token.as_str(), "name": name.as_str()}).to_string();
     let unsent = match tokio::time::timeout(
         SEND_WAIT,
         socket.send_message(Message::Text(message.into())),
@@ -332,19 +559,6 @@ async fn pair<S: Outgoing>(
         id,
         name,
     })
-}
-
-/// The actor's answer to a code: the device, or the refusal's text as `4403`'s reason. An
-/// answer dropped unsent (the token could not be drawn, or the device not committed) is
-/// `4403` "failed".
-fn paired(
-    answer: Result<PairAnswer, oneshot::error::RecvError>,
-) -> Result<(Token, DeviceId, DeviceName), Close> {
-    match answer {
-        Ok(Ok(device)) => Ok(device),
-        Ok(Err(refusal)) => Err(Close::pairing(refusal.to_string())),
-        Err(_) => Err(Close::pairing("failed")),
-    }
 }
 
 /// What closes a device's socket at once, whatever it is doing.
@@ -620,20 +834,23 @@ mod tests {
     use std::time::Duration;
 
     use axum::extract::ws::Message;
-    use tokio::sync::{oneshot, watch};
+    use tokio::sync::watch;
 
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        Close, Device, First, FrameSink as _, Incoming, Outgoing, SocketSink, Stop, first_message,
-        pair, paired, read_first,
+        Arrival, Close, Device, First, FrameSink as _, Incoming, Outgoing, SocketSink, Stop, ask,
+        deliver, first_message, join, read_first,
     };
-    use crate::domain::{DeviceAuth, DeviceId, DeviceName, PairRefusal, Token, TokenHash};
-    use crate::gateway::traffic::Traffic;
+    use crate::domain::tailnet::{Channel, JoinRefusal};
+    use crate::domain::{AskId, DeviceAuth, DeviceId, DeviceName, PairRefusal, Token, TokenHash};
+    use crate::gateway::traffic::{Peer, Traffic};
     use crate::gateway::{Clients, FIRST_MESSAGE_WAIT, Listening, PING_EVERY, SEND_WAIT, Slots};
     use crate::protocol::PROTOCOL_VERSION;
-    use crate::stdio::{Connections, GatewayMessage, GatewayPort, Published, Secret, Writer};
+    use crate::stdio::{
+        Connections, GatewayMessage, GatewayPort, Published, Secret, Verdict, Writer,
+    };
 
     /// A socket that never says or takes anything.
     struct Silent;
@@ -844,6 +1061,8 @@ mod tests {
         let connections = Arc::new(Connections::default());
         let state = Listening {
             port: 18765,
+            channel: crate::domain::tailnet::Channel::Loopback,
+            own_uid: None,
             root: PathBuf::new(),
             clients: Clients {
                 port,
@@ -853,6 +1072,7 @@ mod tests {
                 slots: Arc::new(Slots::default()),
                 presence: Arc::default(),
                 protocol: PROTOCOL_VERSION,
+                peer_pid_file: None,
             },
             open: held.open.subscribe(),
         };
@@ -1008,6 +1228,16 @@ mod tests {
             read_first(&format!(r#"{{"pair": "ABCD2345", "protocol": {v}}}"#), v),
             Ok(First::Pair(Secret::new("ABCD2345")))
         );
+        assert_eq!(
+            read_first(&format!(r#"{{"join": true, "protocol": {v}}}"#), v),
+            Ok(First::Join)
+        );
+        assert_eq!(
+            read_first(&format!(r#"{{"join": false, "protocol": {v}}}"#), v)
+                .unwrap_err()
+                .code,
+            4401
+        );
         for reload in [
             format!(r#"{{"token": "ab", "protocol": {}}}"#, v - 1),
             r#"{"token": "ab"}"#.to_owned(),
@@ -1022,6 +1252,24 @@ mod tests {
                 .code,
             4401
         );
+    }
+
+    /// Review Focus 5: a P5 tab (protocol 11) that comes back to a P6 engine, with its token,
+    /// its code or a join, gets `4400` and reloads into the new HUD, its token kept.
+    #[test]
+    fn a_protocol_11_first_message_closes_4400() {
+        for first in [
+            r#"{"token": "ab", "protocol": 11}"#,
+            r#"{"pair": "ABCD2345", "protocol": 11}"#,
+            r#"{"join": true, "protocol": 11}"#,
+        ] {
+            let close = read_first(first, PROTOCOL_VERSION).unwrap_err();
+            assert_eq!(
+                (close.code, close.reason.as_str()),
+                (4400, "reload"),
+                "{first}"
+            );
+        }
     }
 
     /// A token or a code read from a first message never shows in a log line.
@@ -1052,18 +1300,79 @@ mod tests {
         }
     }
 
-    /// Pairs over `socket` with an actor that takes the code, and returns what the gateway
-    /// told the actor after the pairing, and the pairing's outcome.
-    async fn pair_over(socket: &mut impl Outgoing) -> (Option<GatewayMessage>, bool) {
-        pair_over_closing(socket, false).await
+    impl Incoming for Gone {
+        fn next_message(&mut self) -> impl Future<Output = Option<Message>> {
+            std::future::ready(None)
+        }
     }
 
-    /// [`pair_over`]; with `close_listener`, the listener closes as the answer comes, before
-    /// the socket's task reads it.
-    async fn pair_over_closing(
-        socket: &mut impl Outgoing,
-        close_listener: bool,
-    ) -> (Option<GatewayMessage>, bool) {
+    /// A phone that takes every frame and keeps its text frames, and says nothing, or ends at
+    /// once after its first frame went out when it `leaves`.
+    #[derive(Default)]
+    struct Recorder {
+        sent: Vec<String>,
+        leaves: bool,
+    }
+
+    impl Incoming for Recorder {
+        async fn next_message(&mut self) -> Option<Message> {
+            if self.leaves && !self.sent.is_empty() {
+                return None;
+            }
+            std::future::pending().await
+        }
+    }
+
+    impl Outgoing for Recorder {
+        fn send_message(
+            &mut self,
+            message: Message,
+        ) -> impl Future<Output = Result<(), axum::Error>> {
+            if let Message::Text(text) = message {
+                self.sent.push(text.to_string());
+            }
+            std::future::ready(Ok(()))
+        }
+    }
+
+    /// What the actor does with an ask in these tests, once it said `asked`.
+    #[derive(Debug, Clone, Copy)]
+    enum Then {
+        /// PAIR.
+        Pair,
+        /// DENY.
+        Deny,
+        /// Nothing: the ask waits.
+        Wait,
+        /// The ask ends at the engine (a new start, `remote.off`): its verdict's sender goes.
+        End,
+        /// PAIR, as the listener goes.
+        PairAsTheListenerGoes,
+    }
+
+    fn the_ask() -> AskId {
+        AskId::from_bytes([3; 8])
+    }
+
+    fn safari() -> DeviceName {
+        DeviceName::new("Safari on iPhone").unwrap()
+    }
+
+    fn just_paired() -> (Token, DeviceId, DeviceName) {
+        (
+            Token::from_bytes([7; 32]),
+            DeviceId::from_bytes([2; 8]),
+            safari(),
+        )
+    }
+
+    /// Sends a code over `socket` to an actor that refuses it with `refusal`, or makes an ask
+    /// and does `then`; what the gateway told the actor after the code, and how the ask ended.
+    async fn ask_over<S: Incoming + Outgoing>(
+        socket: &mut S,
+        refusal: Option<PairRefusal>,
+        then: Then,
+    ) -> (Vec<GatewayMessage>, Result<DeviceAuth, Option<Close>>) {
         let (port, mut heard) = GatewayPort::recording();
         let (state, _device, (held, _snapshots)) =
             device_on_a_listener_to(port, Traffic::default());
@@ -1073,33 +1382,178 @@ mod tests {
             queue: _queue,
         } = held;
         let actor = tokio::spawn(async move {
-            let Some(GatewayMessage::Pair { answer, .. }) = heard.recv().await else {
-                panic!("no pairing reached the actor");
+            let Some(GatewayMessage::Ask { asked, verdict, .. }) = heard.recv().await else {
+                panic!("no code reached the actor");
             };
-            let device = (
-                Token::from_bytes([7; 32]),
-                DeviceId::from_bytes([2; 8]),
-                DeviceName::new("Pixel 9").unwrap(),
-            );
-            answer.send(Ok(device)).unwrap();
-            let _listener = (!close_listener).then_some(listener);
-            tokio::time::timeout(2 * SEND_WAIT, heard.recv())
-                .await
-                .ok()
-                .flatten()
+            let mut listener = Some(listener);
+            let mut waiting = None;
+            if let Some(refusal) = refusal {
+                asked.send(Err(refusal)).unwrap();
+            } else {
+                asked.send(Ok((the_ask(), safari()))).unwrap();
+                match then {
+                    Then::Pair => verdict.send(Verdict::Paired(just_paired())).unwrap(),
+                    Then::Deny => verdict.send(Verdict::Denied).unwrap(),
+                    Then::Wait => waiting = Some(verdict),
+                    Then::End => drop(verdict),
+                    Then::PairAsTheListenerGoes => {
+                        verdict.send(Verdict::Paired(just_paired())).unwrap();
+                        listener = None;
+                    }
+                }
+            }
+            let mut told = Vec::new();
+            while let Some(message) = heard.recv().await {
+                told.push(message);
+            }
+            drop((listener, waiting));
+            told
         });
+        let mut slot = state.clients.slots.take().unwrap();
         let mut open = state.open.clone();
 
-        let paired = pair(socket, &state, Secret::new("ABCD2345"), &mut open).await;
+        let asked = ask(
+            socket,
+            &state,
+            &mut slot,
+            Secret::new("ABCD2345"),
+            None,
+            &mut open,
+        )
+        .await;
 
-        (actor.await.unwrap(), paired.is_ok())
+        drop(state);
+        (actor.await.unwrap(), asked)
+    }
+
+    /// D5, D15: a right code says `asked` with the ask and the name; PAIR sends the token and
+    /// the name, and the socket goes on as the new device's.
+    #[tokio::test(start_paused = true)]
+    async fn a_right_code_says_asked_and_pair_sends_the_token() {
+        let mut phone = Recorder::default();
+
+        let (told, asked) = ask_over(&mut phone, None, Then::Pair).await;
+
+        assert_eq!(asked.unwrap().id, DeviceId::from_bytes([2; 8]));
+        let sent: Vec<serde_json::Value> = phone
+            .sent
+            .iter()
+            .map(|text| serde_json::from_str(text).unwrap())
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                serde_json::json!({"type": "asked", "ask": the_ask().as_str(),
+                    "name": "Safari on iPhone"}),
+                serde_json::json!({"type": "paired", "token": "07".repeat(32),
+                    "name": "Safari on iPhone"}),
+            ]
+        );
+        assert!(told.is_empty(), "{told:?}");
+    }
+
+    /// D15: DENY closes the asking socket `4403 denied`.
+    #[tokio::test(start_paused = true)]
+    async fn deny_closes_the_asking_socket_4403_denied() {
+        let (told, asked) = ask_over(&mut Recorder::default(), None, Then::Deny).await;
+
+        assert_eq!(asked.unwrap_err(), Some(Close::pairing("denied")));
+        assert!(told.is_empty(), "{told:?}");
+    }
+
+    /// D15: an ask waits its 10 minutes for PAIR, then the socket closes `4403 expired` and the
+    /// actor hears of it.
+    #[tokio::test(start_paused = true)]
+    async fn an_ask_ends_after_ten_minutes() {
+        let started = tokio::time::Instant::now();
+
+        let (told, asked) = ask_over(&mut Recorder::default(), None, Then::Wait).await;
+
+        assert_eq!(asked.unwrap_err(), Some(Close::pairing("expired")));
+        assert_eq!(started.elapsed(), Duration::from_secs(600));
+        assert!(
+            matches!(told.as_slice(), [GatewayMessage::AskEnded(id)] if *id == the_ask()),
+            "{told:?}"
+        );
+    }
+
+    /// D15: a socket that goes while its ask waits ends the ask.
+    #[tokio::test(start_paused = true)]
+    async fn an_ask_ends_when_its_socket_closes() {
+        let mut leaves = Recorder {
+            leaves: true,
+            ..Recorder::default()
+        };
+
+        let (told, asked) = ask_over(&mut leaves, None, Then::Wait).await;
+
+        assert_eq!(asked.unwrap_err(), None);
+        assert!(
+            matches!(told.as_slice(), [GatewayMessage::AskEnded(id)] if *id == the_ask()),
+            "{told:?}"
+        );
+    }
+
+    /// An ask the engine ended (a new start, `remote.off`) closes its socket as the gateway's.
+    #[tokio::test(start_paused = true)]
+    async fn an_ask_the_engine_ended_closes_its_socket() {
+        let (_, asked) = ask_over(&mut Recorder::default(), None, Then::End).await;
+
+        assert_eq!(asked.unwrap_err(), Some(Close::away()));
+    }
+
+    /// A code the actor refuses closes `4403` with the refusal's word, `busy` included.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_code_closes_4403_with_its_reason() {
+        for (refusal, word) in [
+            (PairRefusal::TooManyTries, "too many tries"),
+            (PairRefusal::Busy, "busy"),
+            (PairRefusal::Wrong, "wrong"),
+        ] {
+            let mut phone = Recorder::default();
+            let (told, asked) = ask_over(&mut phone, Some(refusal), Then::Wait).await;
+
+            assert_eq!(asked.unwrap_err(), Some(Close::pairing(word)));
+            assert!(phone.sent.is_empty(), "no `asked`: {:?}", phone.sent);
+            assert!(told.is_empty(), "{told:?}");
+        }
+    }
+
+    /// RB-26: PAIR handed over as the listener goes is read, and its device forgotten; the ask
+    /// ends.
+    #[tokio::test(start_paused = true)]
+    async fn a_device_paired_as_the_listener_goes_is_revoked() {
+        let (told, asked) =
+            ask_over(&mut Recorder::default(), None, Then::PairAsTheListenerGoes).await;
+
+        assert_eq!(asked.unwrap_err(), Some(Close::away()));
+        assert!(
+            matches!(
+                told.as_slice(),
+                [GatewayMessage::Revoke(id), GatewayMessage::AskEnded(_)]
+                    if *id == DeviceId::from_bytes([2; 8])
+            ),
+            "{told:?}"
+        );
+    }
+
+    /// Sends a device that just paired its token over `socket`; what the gateway told the actor,
+    /// and whether the device stands.
+    async fn deliver_over(socket: &mut impl Outgoing) -> (Option<GatewayMessage>, bool) {
+        let (port, mut heard) = GatewayPort::recording();
+        let (state, _device, _held) = device_on_a_listener_to(port, Traffic::default());
+
+        let delivered = deliver(socket, &state, just_paired()).await;
+
+        drop(state);
+        (heard.recv().await, delivered.is_ok())
     }
 
     /// RB-26: a socket gone before its token is written leaves no device with a token nobody
     /// holds: the gateway has the actor forget it.
     #[tokio::test(start_paused = true)]
     async fn a_device_whose_token_could_not_be_sent_is_revoked() {
-        let (told, paired) = pair_over(&mut Gone).await;
+        let (told, paired) = deliver_over(&mut Gone).await;
 
         assert!(!paired);
         assert!(
@@ -1111,26 +1565,7 @@ mod tests {
     /// The same for a socket that took no byte of its token in `SEND_WAIT`.
     #[tokio::test(start_paused = true)]
     async fn a_device_whose_token_was_not_taken_in_time_is_revoked() {
-        let (told, paired) = pair_over(&mut Silent).await;
-
-        assert!(!paired);
-        assert!(
-            matches!(&told, Some(GatewayMessage::Revoke(id)) if *id == DeviceId::from_bytes([2; 8])),
-            "{told:?}"
-        );
-    }
-
-    /// The listener closing as the answer comes: the socket's task takes the close first, and
-    /// the answer the actor did hand over is not dropped unread; its device is revoked.
-    #[tokio::test(start_paused = true)]
-    async fn a_device_answered_as_the_listener_closes_is_revoked() {
-        let mut phone = Phone {
-            traffic: Traffic::default(),
-            answers: true,
-            pings: Arc::default(),
-        };
-
-        let (told, paired) = pair_over_closing(&mut phone, true).await;
+        let (told, paired) = deliver_over(&mut Silent).await;
 
         assert!(!paired);
         assert!(
@@ -1142,33 +1577,102 @@ mod tests {
     /// A token that went out keeps its device: nothing is revoked.
     #[tokio::test(start_paused = true)]
     async fn a_device_whose_token_was_sent_is_kept() {
-        let mut phone = Phone {
-            traffic: Traffic::default(),
-            answers: true,
-            pings: Arc::default(),
-        };
-
-        let (told, paired) = pair_over(&mut phone).await;
+        let (told, paired) = deliver_over(&mut Recorder::default()).await;
 
         assert!(paired);
         assert!(told.is_none(), "{told:?}");
     }
 
-    #[test]
-    fn a_refused_code_closes_4403_with_its_reason() {
-        let refused = paired(Ok(Err(PairRefusal::TooManyTries))).unwrap_err();
-        assert_eq!(refused, Close::pairing("too many tries"));
+    fn header_map(pairs: &[(&'static str, &str)]) -> axum::http::HeaderMap {
+        let mut headers = axum::http::HeaderMap::new();
+        for (name, value) in pairs {
+            headers.append(*name, value.parse().unwrap());
+        }
+        headers
     }
 
-    /// Carried from Task 3's review: an answer the actor dropped unsent fails the pairing.
-    #[tokio::test]
-    async fn a_pairing_the_actor_dropped_unanswered_closes_4403_failed() {
-        let (answer, answered) = oneshot::channel();
-        drop(answer);
+    /// D3, Review Focus 1: on the loopback port no `Tailscale-*` or `X-Forwarded-For` header is
+    /// read, so a forged login there reaches nothing; on the channel each is read as sent.
+    #[test]
+    fn a_header_on_the_tcp_listener_is_not_read() {
+        let headers = header_map(&[
+            ("tailscale-user-login", "user@example.invalid"),
+            ("x-forwarded-for", "100.64.0.2"),
+            ("user-agent", "Mozilla/5.0 (iPhone) Safari/604.1"),
+        ]);
+        let peer = Some(Peer {
+            uid: 0,
+            pid: Some(7),
+        });
+
+        let tcp = Arrival::of(&headers, Channel::Loopback, peer);
+        let socket = Arrival::of(&headers, Channel::Socket, peer);
 
         assert_eq!(
-            paired(answered.await).unwrap_err(),
-            Close::pairing("failed")
+            (tcp.logins.len(), tcp.source, tcp.peer),
+            (0, None, None),
+            "{tcp:?}"
         );
+        assert_eq!(
+            tcp.user_agent.as_deref(),
+            Some("Mozilla/5.0 (iPhone) Safari/604.1")
+        );
+        assert_eq!(socket.logins, ["user@example.invalid"]);
+        assert_eq!(socket.source, Some("100.64.0.2".parse().unwrap()));
+        assert_eq!(socket.peer, peer);
+    }
+
+    /// D3: an `X-Forwarded-For` that is not one address names no source.
+    #[test]
+    fn a_forwarded_list_names_no_source() {
+        for pairs in [
+            vec![("x-forwarded-for", "100.64.0.2, 100.64.0.3")],
+            vec![
+                ("x-forwarded-for", "100.64.0.2"),
+                ("x-forwarded-for", "100.64.0.3"),
+            ],
+            vec![("x-forwarded-for", "desk")],
+        ] {
+            let arrival = Arrival::of(&header_map(&pairs), Channel::Socket, None);
+            assert_eq!(arrival.source, None, "{pairs:?}");
+        }
+    }
+
+    /// D3: a join the actor refuses, for any reason, closes `4403 not by itself`; one it drops
+    /// unanswered closes `4403 failed`.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_join_closes_4403_not_by_itself() {
+        for answer in [Some(JoinRefusal::OtherLogin), None] {
+            let (port, mut heard) = GatewayPort::recording();
+            let (state, _device, _held) = device_on_a_listener_to(port, Traffic::default());
+            let actor = tokio::spawn(async move {
+                let Some(GatewayMessage::Join { ticket, answer: to }) = heard.recv().await else {
+                    panic!("no join reached the actor");
+                };
+                if let Some(refusal) = answer {
+                    to.send(Err(refusal)).unwrap();
+                }
+                ticket
+            });
+            let mut open = state.open.clone();
+
+            let joined = join(
+                &mut Recorder::default(),
+                &state,
+                Arrival::default(),
+                &mut open,
+            )
+            .await;
+
+            let ticket = actor.await.unwrap();
+            assert_eq!(ticket.channel, Channel::Loopback);
+            assert!(!ticket.peer_is_tailscale, "no peer on the loopback port");
+            let expected = if answer.is_some() {
+                Close::not_by_itself()
+            } else {
+                Close::pairing("failed")
+            };
+            assert_eq!(joined.unwrap_err(), Some(expected));
+        }
     }
 }

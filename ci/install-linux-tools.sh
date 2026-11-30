@@ -2,7 +2,7 @@
 # The Linux build tools the `helpers-linux` job needs and GitHub's own ubuntu runner lacks: musl-tools
 # (the x86_64 musl helper), and zig with cargo-zigbuild (the aarch64 musl helper: `ring` and `cc`
 # need a C cross compiler there, and zig is one). A tool already on the runner is left alone, so on
-# a runner whose image bakes them in (ci/runners/linux/Dockerfile in the private repository) this
+# a runner whose image bakes them in (a self-hosted runner's Dockerfile) this
 # script only prints their versions. The pins below are the image's, and ci/workflows.test.mjs
 # checks that the two files name the same ones. Each download is checked against its SHA-256
 # before it is unpacked. Needs sudo for /usr/local/bin and apt, as the hosted runner has.

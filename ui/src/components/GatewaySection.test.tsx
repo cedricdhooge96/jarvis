@@ -1,19 +1,18 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { renderUnicode } from "uqr";
 import "../index.css";
-import { usePairing } from "../hooks/usePairing";
+import { DEVICE_MAY_LINE, NO_TAILSCALE_LINE, PAIR_BY_ITSELF_NOTE, PAIRS_AGAIN_LINE, QR_LINE, TAILSCALE_DOWNLOAD, WINDOWS_PAIR_LINE } from "../model/gateway";
 import { READ_ONLY_TAG, readOnlyLine } from "../model/role";
 import { historyTime } from "../model/time";
 import type { DeviceView } from "../protocol/generated/DeviceView";
 import type { ErrorCode } from "../protocol/generated/ErrorCode";
 import type { GatewayView } from "../protocol/generated/GatewayView";
-import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
-import { GATEWAY_OFF } from "../transport/fixture";
-import { GatewaySection } from "./GatewaySection";
-import { Button } from "./ui/Button";
-import { DESKTOP_WINDOW, manualClock, mountApp, openSettings, PHONE_WINDOW, seeded, settingsDialog, unmountAll, type Mounted } from "./test-support";
+import { FIXTURE_PAIRING_CODE, GATEWAY_OFF } from "../transport/fixture";
+import { DESKTOP_WINDOW, mountApp, openSettings, seeded, settingsDialog, unmountAll, type Mounted } from "./test-support";
+import { QR_BORDER } from "./ui/QrCode";
 
 afterEach(unmountAll);
 afterEach(() => page.viewport(...DESKTOP_WINDOW));
@@ -21,109 +20,338 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const PHONE: DeviceView = { id: "00000000000000a1", name: "Phone", pairedAt: "2026-10-30T09:00:00Z", lastSeenAt: "2026-10-30T09:59:00Z", connected: false };
-const LAPTOP: DeviceView = { id: "00000000000000b2", name: "Laptop", pairedAt: "2026-10-29T08:00:00Z", lastSeenAt: "2026-10-29T18:30:00Z", connected: false };
-const WITH_DEVICES: GatewayView = { ...GATEWAY_OFF, devices: [PHONE, LAPTOP] };
-const LISTENING: GatewayView = { ...GATEWAY_OFF, enabled: true, listening: true };
-const LISTENING_WITH_DEVICES: GatewayView = { ...LISTENING, devices: [PHONE, LAPTOP] };
-/** The device the tests pair, as the engine lists it once it took the code. */
-const PIXEL: DeviceView = { id: "00000000000000c3", name: "Pixel 9", pairedAt: "2026-10-30T10:00:00Z", lastSeenAt: "2026-10-30T10:00:00Z", connected: true };
+/** Invented values with the reserved suffix (global constraints: no private value, never a real tailnet name). */
+const LOGIN = "user@example.invalid";
+const DNS_NAME = "desk.tail-example.invalid";
+const ADDRESS = `https://${DNS_NAME}`;
+const PAIR_URL = `${ADDRESS}/#pair=${FIXTURE_PAIRING_CODE}`;
 
-/** A harness's engine, which never restarts. */
-const FIRST_GENERATION = () => 1;
+const PHONE: DeviceView = { id: "00000000000000a1", name: "Safari on iPhone", pairedBy: "itself", pairedAt: "2026-10-30T09:00:00Z", lastSeenAt: "2026-10-30T09:59:00Z", connected: false };
+const LAPTOP: DeviceView = { id: "00000000000000b2", name: "Chrome on Windows", pairedBy: "code", pairedAt: "2026-10-29T08:00:00Z", lastSeenAt: "2026-10-29T18:30:00Z", connected: false };
 
-const hud = () => document.querySelector<HTMLElement>("[data-hud]")!;
+/** Off, Tailscale found and signed in, on Mac or Linux (the Tailscale-only channel). */
+const FOUND: GatewayView = { ...GATEWAY_OFF, channel: "socket", tailscale: { state: { kind: "running" }, dnsName: DNS_NAME, login: LOGIN, tagged: false, serve: { kind: "off" } } };
+/** On, served at the desktop's address. */
+const SERVED: GatewayView = { ...FOUND, enabled: true, listening: true, tailscale: { ...FOUND.tailscale, serve: { kind: "on", url: ADDRESS } } };
+
 const section = () => document.querySelector<HTMLElement>("[data-part=gateway]")!;
 const part = (name: string) => section().querySelector<HTMLElement>(`[data-part=${name}]`);
 const action = (name: string) => section().querySelector<HTMLButtonElement>(`[data-action=${name}]`);
-const toggle = () => within(section()).getByRole("switch") as HTMLButtonElement;
-const portField = () => within(section()).getByRole("textbox", { name: "Port" }) as HTMLInputElement;
-const nameField = () => within(section()).getByRole("textbox", { name: "Device name" }) as HTMLInputElement;
-const openPair = () => action("open-pair")!;
 const deviceRow = (name: string) => section().querySelector<HTMLElement>(`[data-device="${name}"]`)!;
-const markOf = (label: string) => within(section()).getByRole("group", { name: label }).querySelector("[data-part=mark], [data-part=staged-mark]")?.textContent;
-
 const bar = () => document.querySelector<HTMLElement>("[data-part=apply-bar]");
-const apply = () => userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
-const gatewayRequests = (app: Mounted) => app.transport.sent.filter((request: Request) => request.type.startsWith("gateway."));
+/** The Remote HUD's writes the section sent: RE-CHECK's reads (`remote.check`) left out. */
+const remoteRequests = (app: Mounted) => app.transport.sent.filter((request: Request) => (request.type.startsWith("gateway.") || request.type.startsWith("remote.")) && request.type !== "remote.check");
+const checkRequests = (app: Mounted) => app.transport.sent.filter((request: Request) => request.type === "remote.check");
 const pairRequests = (app: Mounted) => app.transport.sent.filter((request: Request) => request.type === "gateway.pair");
 
-/** Mounts the HUD on an empty workspace and opens Settings' Remote HUD, as `role` (the desktop by default). */
-async function openGateway(options: { gateway?: GatewayView; role?: "desktop" | "remote"; failNext?: ErrorCode } = {}): Promise<Mounted> {
-  const app = mountApp({ fixture: seeded({ batch: null }), ...options });
-  await waitFor(() => expect(hud().dataset["state"]).toBe("waiting"));
+/** The QR code's dark modules as rows of `█` and `░`, read back from its path (`QrCode`). */
+function drawnQr(): string {
+  const svg = within(section()).getByRole("img", { name: "QR code to pair a phone" });
+  const size = Number(svg.getAttribute("viewBox")?.split(" ")[2]);
+  const rows = Array.from({ length: size }, () => Array.from({ length: size }, () => "░"));
+  for (const [, x, y] of (svg.querySelector("[data-part=qr-modules]")?.getAttribute("d") ?? "").matchAll(/M(\d+) (\d+)h1v1h-1z/g)) {
+    rows[Number(y)]![Number(x)] = "█";
+  }
+  return rows.map((row) => row.join("")).join("\n");
+}
+
+type Open = { gateway?: GatewayView; role?: "desktop" | "remote"; failNext?: ErrorCode; pairUrl?: string | null };
+
+/**
+ * Mounts the HUD on an empty workspace with `gateway`, gives the fake engine's `gateway.pair` its reply (a code good
+ * for 10 minutes from the HUD's clock, at `pairUrl`), and opens Settings' Remote HUD as `role`.
+ */
+async function openGateway({ gateway = GATEWAY_OFF, role, failNext, pairUrl = PAIR_URL }: Open = {}): Promise<Mounted> {
+  const app = mountApp({ fixture: seeded({ batch: null }), gateway, ...(role === undefined ? {} : { role }), ...(failNext === undefined ? {} : { failNext }) });
+  app.transport.setReply("gateway.pair", { ok: true, result: { code: FIXTURE_PAIRING_CODE, expiresAt: new Date(app.clock.now() + 10 * 60_000).toISOString(), url: pairUrl } });
+  app.transport.setReply("remote.check", { ok: true });
+  await waitFor(() => expect(document.querySelector<HTMLElement>("[data-hud]")?.dataset["state"]).toBe("waiting"));
   await openSettings("remote");
   return app;
 }
 
-/** Opens Pair a device and pairs `name`; resolves once its code shows. */
-async function pairAs(name: string): Promise<void> {
-  await userEvent.click(openPair());
-  await userEvent.type(nameField(), `${name}{Enter}`);
-  await waitFor(() => expect(part("pair-code")).not.toBeNull());
-}
-
 describe("the Remote HUD section, off", () => {
-  test("its toggle is off on the default port, each row saying what holds, and stages turning it on with what that does", async () => {
+  test("no_tailscale_explains_and_links_to_the_download", async () => {
     const app = await openGateway();
-    expect(section().closest("dialog")).toBe(settingsDialog());
     expect(within(section()).getByRole("heading", { name: "Remote HUD" })).toBeTruthy();
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
-    // Named by its setting; its word follows its state (M3).
-    expect([toggle().textContent, within(section()).getByRole("switch", { name: "Remote HUD" })]).toEqual(["Off", toggle()]);
-    expect(portField().value).toBe("18765");
-    expect(markOf("Remote HUD")).toBe("default · no listener");
-    expect(part("gateway-state")?.textContent).toBe("no listener");
-    expect(markOf("Port")).toBe("default · 1024 or higher");
-
-    await userEvent.click(toggle());
-
-    expect([toggle().getAttribute("aria-checked"), toggle().textContent, toggle().dataset["tone"]]).toEqual(["true", "On", "staged"]);
-    expect(markOf("Remote HUD")).toBe("STAGED · was off · no listener until Apply");
-    // The mark says what Apply will do; the state stays, saying what is true now.
-    expect(part("gateway-state")?.textContent).toBe("no listener");
-    expect(bar()?.querySelector("[data-part=summary]")?.textContent).toBe("Remote HUD: off → on (starts a listener on 127.0.0.1:18765)");
-    expect(gatewayRequests(app)).toEqual([]);
-
-    await apply();
-
-    await waitFor(() => expect(gatewayRequests(app)).toEqual([{ type: "gateway.set", req: expect.any(String), enabled: true, port: 18765 }]));
-    await waitFor(() => expect(part("gateway-state")?.textContent).toBe("starting…"));
-    expect(markOf("Remote HUD")).toBe("set here · default off · starting…");
-    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(part("tailscale-line")?.textContent).toBe(NO_TAILSCALE_LINE);
+    const link = within(section()).getByRole("link", { name: "Get Tailscale" });
+    expect(link.getAttribute("href")).toBe(TAILSCALE_DOWNLOAD);
+    // No address, no QR code, no turn-on, and the switch cannot turn it on.
+    expect([part("address"), part("qr-code"), action("remote-on")]).toEqual([null, null, null]);
+    const toggle = within(section()).getByRole("switch", { name: "Open Jarvis on your phone" }) as HTMLButtonElement;
+    expect([toggle.getAttribute("aria-checked"), toggle.disabled]).toEqual(["false", true]);
+    expect(within(section()).getByRole("button", { name: "Re-check" })).toBe(action("remote-check"));
+    expect(remoteRequests(app)).toEqual([]);
   });
 
-  test("shows the set-up's three steps, the command naming the live port, or the one staged", async () => {
-    await openGateway({ gateway: { ...GATEWAY_OFF, port: 18800 } });
-    const setUp = part("set-up")!;
-    expect([...setUp.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
-      "1. Turn it on and Apply. The engine listens on 127.0.0.1 only.",
-      "2. On this PC: tailscale serve --bg 18800",
-      "3. Pair a device here, open the tailnet address on it, type the code.",
-    ]);
-    expect(setUp.textContent?.toUpperCase()).toContain("SET UP, 3 STEPS");
+  // Board 7.4, Ruling P6-R5 (Task 9): the section reads Tailscale once as it opens, and RE-CHECK reads it again.
+  test("re_check_sends_remote_check", async () => {
+    const app = await openGateway();
+    await waitFor(() => expect(checkRequests(app)).toEqual([{ type: "remote.check", req: expect.any(String) }]));
 
-    await userEvent.clear(portField());
-    await userEvent.type(portField(), "19000");
-    expect(part("set-up-command")?.textContent).toBe("tailscale serve --bg 19000");
-    // A port the engine would refuse names the live one still.
-    await userEvent.clear(portField());
-    await userEvent.type(portField(), "80");
-    expect(part("set-up-command")?.textContent).toBe("tailscale serve --bg 18800");
+    await userEvent.click(within(section()).getByRole("button", { name: "Re-check" }));
+
+    await waitFor(() => expect(checkRequests(app)).toHaveLength(2));
+    expect(remoteRequests(app)).toEqual([]);
+    expect(bar()).toBeNull();
   });
 
-  test("Pair a device is shut while off, says when it opens, and the devices are kept", async () => {
-    const app = await openGateway({ gateway: WITH_DEVICES });
-    expect(within(section()).getByRole("group", { name: "Paired devices · pair and revoke act at once" }).contains(openPair())).toBe(true);
-    expect(openPair().getAttribute("aria-disabled")).toBe("true");
-    expect(part("pair-opens")?.textContent).toBe("Pairing opens once the listener is up. Off keeps your devices; on again needs no new pairing.");
-    // The shut button names why: its description is that line.
-    expect(openPair().getAttribute("aria-describedby")).toBe(part("pair-opens")!.id);
-    expect(part("pair-opens")!.id).not.toBe("");
-    expect([...section().querySelectorAll<HTMLElement>("[data-device]")].map((row) => row.dataset["device"])).toEqual(["Phone", "Laptop"]);
-    await userEvent.click(openPair(), { force: true });
-    expect(part("pair")).toBeNull();
-    expect(gatewayRequests(app)).toEqual([]);
+  test("a remote client has no re_check and sends none", async () => {
+    const app = await openGateway({ role: "remote" });
+    expect(within(section()).queryByRole("button", { name: "Re-check" })).toBeNull();
+    expect(checkRequests(app)).toEqual([]);
+  });
+
+  test("tailscale_found_shows_turn_on_with_tailscale", async () => {
+    await openGateway({ gateway: FOUND });
+    expect(part("tailscale-line")?.textContent).toBe("Tailscale found on this computer");
+    expect(part("tailscale-found")?.textContent).toBe("Found");
+    expect(within(section()).queryByRole("link", { name: "Get Tailscale" })).toBeNull();
+    expect(within(section()).getByRole("button", { name: "Turn on with Tailscale" })).toBe(action("remote-on"));
+    expect(part("turn-on-line")?.textContent).toBe("Jarvis runs the serve command itself.");
+    expect(action("remote-off")).toBeNull();
+  });
+
+  test("turn_on_sends_remote_on", async () => {
+    const app = await openGateway({ gateway: FOUND });
+    app.transport.setReply("remote.on", { ok: true });
+    await userEvent.click(action("remote-on")!);
+    await waitFor(() => expect(remoteRequests(app)).toEqual([{ type: "remote.on", req: expect.any(String) }]));
+    // An action, not a setting: nothing waits for Apply.
+    expect(bar()).toBeNull();
+
+    // The switch line sends the same action; on, it is TURN OFF.
+    act(() => app.transport.setGateway(SERVED));
+    await waitFor(() => expect(within(section()).getByRole("switch", { name: "Open Jarvis on your phone" }).getAttribute("aria-checked")).toBe("true"));
+    app.transport.setReply("remote.off", { ok: true });
+    await userEvent.click(within(section()).getByRole("switch", { name: "Open Jarvis on your phone" }));
+    await waitFor(() => expect(remoteRequests(app).filter(({ type }) => type.startsWith("remote."))).toEqual([{ type: "remote.on", req: expect.any(String) }, { type: "remote.off", req: expect.any(String) }]));
+  });
+
+  test("a refused turn-on says why, in the section and the notice", async () => {
+    await openGateway({ gateway: FOUND });
+    await userEvent.click(action("remote-on")!);
+    await waitFor(() => expect(part("remote-reasons")?.textContent).toBe("the fixture has no reply for remote.on"));
+    expect(screen.getByTestId("banner").textContent).toBe("Turn on not sent: the fixture has no reply for remote.on");
+  });
+
+  test("an off Remote HUD on a store that was on keeps TURN OFF, whatever Tailscale says", async () => {
+    const app = await openGateway({ gateway: { ...GATEWAY_OFF, enabled: true, listening: true } });
+    expect(part("gateway-state")?.textContent).toBe("listening on 127.0.0.1:18765");
+    app.transport.setReply("remote.off", { ok: true });
+    await userEvent.click(within(section()).getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(remoteRequests(app)).toEqual([{ type: "remote.off", req: expect.any(String) }]));
+  });
+});
+
+describe("the Remote HUD section, on", () => {
+  // Final review I4: a v0.3.0 store on, with Jarvis's old loopback handler, reads serve `off` on a Mac.
+  test("on with tailscale running and serve off offers turn on with tailscale beside turn off", async () => {
+    const app = await openGateway({ gateway: { ...FOUND, enabled: true, listening: true } });
+    expect(within(section()).getByRole("button", { name: "Turn off" })).toBe(action("remote-off"));
+    expect(within(section()).getByRole("button", { name: "Turn on with Tailscale" })).toBe(action("remote-on"));
+    expect(part("turn-on-line")?.textContent).toBe("Jarvis runs the serve command itself.");
+    app.transport.setReply("remote.on", { ok: true });
+    await userEvent.click(action("remote-on")!);
+    await waitFor(() => expect(remoteRequests(app)).toEqual([{ type: "remote.on", req: expect.any(String) }]));
+  });
+
+  test("serve_failed_shows_tailscales_words_and_its_link", async () => {
+    const link = "https://login.tail-example.invalid/f/serve?node=n1";
+    await openGateway({ gateway: { ...SERVED, tailscale: { ...SERVED.tailscale, serve: { kind: "failed", reason: "Serve is not enabled on your tailnet.", link, command: "sudo tailscale set --operator=$USER" } } } });
+    const failed = part("serve-failed")!;
+    expect(failed.getAttribute("role")).toBe("alert");
+    expect(failed.textContent).toContain("Serve is not enabled on your tailnet.");
+    expect(within(section()).getByRole("link", { name: "Open Tailscale's page" }).getAttribute("href")).toBe(link);
+    expect(part("serve-command")?.textContent).toBe("sudo tailscale set --operator=$USER");
+    expect(getComputedStyle(failed).borderTopColor).toBe("rgb(255, 90, 102)");
+    // A serve that failed makes no QR code.
+    expect(part("qr-code")).toBeNull();
+    expect(within(section()).getByRole("button", { name: "Turn off" })).toBeTruthy();
+  });
+
+  test("the_pair_card_shows_under_the_qr_code_in_settings", async () => {
+    const app = await openGateway({ gateway: SERVED });
+    await waitFor(() => expect(part("qr-code")).not.toBeNull());
+    const now = app.clock.now();
+    const ask = { id: "k1", name: "Safari on iPhone", askedAt: new Date(now - 60_000).toISOString(), expiresAt: new Date(now + 9 * 60_000).toISOString() };
+
+    // The phone pressed Pair while the user looks at the QR code: the modal dialog shows the card itself (Ruling P6-R6).
+    act(() => app.transport.setGateway({ ...SERVED, asks: [ask] }));
+
+    await waitFor(() => expect(section().querySelector("[data-part=pair-card]")).not.toBeNull());
+    const card = section().querySelector<HTMLElement>("[data-part=pair-card]")!;
+    expect(part("qr-code")!.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(card).getByRole("heading", { name: "Safari on iPhone asks to pair." })).toBeVisible();
+    // No live region here: the HUD's mount names the ask, once.
+    expect(section().querySelector("[role=status][data-part=pair-announce]")).toBeNull();
+    app.transport.setReply("gateway.answer", { ok: true });
+    await userEvent.click(within(card).getByRole("button", { name: "Pair" }));
+    await waitFor(() => expect(app.transport.sent.filter((request: Request) => request.type === "gateway.answer")).toEqual([expect.objectContaining({ ask: "k1", pair: true })]));
+  });
+
+  test("on_shows_the_address_and_a_qr_code_that_holds_the_pair_url", async () => {
+    const app = await openGateway({ gateway: SERVED });
+    expect(part("address")?.textContent).toBe(ADDRESS);
+    expect(within(section()).getByRole("button", { name: "Copy the address" })).toBeTruthy();
+    // The code is asked once, by itself, with no name (D5), and the picture holds the engine's pair address.
+    await waitFor(() => expect(part("qr-code")).not.toBeNull());
+    expect(pairRequests(app)).toEqual([{ type: "gateway.pair", req: expect.any(String) }]);
+    expect(drawnQr()).toBe(renderUnicode(PAIR_URL, { ecc: "M", border: QR_BORDER, blackChar: "█", whiteChar: "░" }));
+    expect(part("qr-line")?.textContent).toBe(QR_LINE);
+    // The code in two groups, for a device with no camera.
+    expect(part("pair-code")?.textContent).toBe("ABCD 2345");
+
+    const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await userEvent.click(within(section()).getByRole("button", { name: "Copy the address" }));
+    expect(written).toHaveBeenCalledWith(ADDRESS);
+  });
+
+  test("with no pair address yet the code shows in two groups and no picture", async () => {
+    await openGateway({ gateway: SERVED, pairUrl: null });
+    await waitFor(() => expect(part("pair-code")?.textContent).toBe("ABCD 2345"));
+    expect(part("qr-code")).toBeNull();
+  });
+
+  test("the_qr_code_counts_down_ten_minutes_and_offers_a_new_one", async () => {
+    const app = await openGateway({ gateway: SERVED });
+    await waitFor(() => expect(part("pair-countdown")?.textContent).toBe("Good for 10:00 · single use"));
+    act(() => app.clock.advance(4 * 60_000));
+    await waitFor(() => expect(part("pair-countdown")?.textContent).toBe("Good for 6:00 · single use"));
+    expect(action("new-qr-code")).toBeNull();
+
+    act(() => app.clock.advance(6 * 60_000));
+
+    await waitFor(() => expect(part("qr-code")).toBeNull());
+    expect([part("pair-code"), part("pair-countdown")]).toEqual([null, null]);
+    expect(part("qr-expired")?.textContent).toBe("The QR code expired.");
+    // Never a second ask by itself: the user asks for the new one.
+    expect(pairRequests(app)).toHaveLength(1);
+    // The engine's next code, good for 10 minutes from now.
+    app.transport.setReply("gateway.pair", { ok: true, result: { code: "EFGH6789", expiresAt: new Date(app.clock.now() + 10 * 60_000).toISOString(), url: `${ADDRESS}/#pair=EFGH6789` } });
+    await userEvent.click(within(section()).getByRole("button", { name: "New QR code" }));
+    await waitFor(() => expect(part("pair-code")?.textContent).toBe("EFGH 6789"));
+    expect(part("qr-code")).not.toBeNull();
+    expect(pairRequests(app)).toHaveLength(2);
+  });
+
+  test("once a device paired with the code, or the engine restarted, New QR code asks for the next one", async () => {
+    const app = await openGateway({ gateway: SERVED });
+    await waitFor(() => expect(part("pair-code")).not.toBeNull());
+    act(() => app.transport.setGateway({ ...SERVED, devices: [{ ...LAPTOP, connected: true }] }));
+    await waitFor(() => expect(part("pair-code")).toBeNull());
+    await userEvent.click(within(section()).getByRole("button", { name: "New QR code" }));
+    await waitFor(() => expect(part("pair-code")).not.toBeNull());
+    expect(pairRequests(app)).toHaveLength(2);
+
+    act(() => app.transport.restart());
+    await waitFor(() => expect(part("pair-code")).toBeNull());
+    expect(within(section()).getByRole("button", { name: "New QR code" })).toBeTruthy();
+    expect(pairRequests(app)).toHaveLength(2);
+  });
+
+  test("a refused code is asked for no more by itself; New QR code asks again", async () => {
+    const app = await openGateway({ gateway: SERVED, failNext: "invalid" });
+    await waitFor(() => expect(part("pair-reasons")?.textContent).toBe("injected failure"));
+    expect(pairRequests(app)).toHaveLength(1);
+    await userEvent.click(within(section()).getByRole("button", { name: "New QR code" }));
+    await waitFor(() => expect(part("qr-code")).not.toBeNull());
+    expect(pairRequests(app)).toHaveLength(2);
+  });
+
+  test("there_is_no_this_network_only_address", async () => {
+    await openGateway({ gateway: SERVED });
+    await waitFor(() => expect(part("qr-code")).not.toBeNull());
+    expect(section().textContent?.toLowerCase()).not.toContain("this network only");
+    // The one address is Tailscale's: no loopback or local network address to open on another device.
+    expect(section().querySelectorAll("[data-part=address]")).toHaveLength(1);
+    expect(part("address")?.textContent).not.toMatch(/127\.0\.0\.1|localhost|192\.168\./);
+  });
+
+  test("there_is_no_device_name_field", async () => {
+    await openGateway({ gateway: SERVED });
+    await waitFor(() => expect(part("qr-code")).not.toBeNull());
+    expect(within(section()).queryByRole("textbox")).toBeNull();
+    expect([action("open-pair"), part("device-name"), part("pair")]).toEqual([null, null, null]);
+  });
+
+  test("pair_by_itself_waits_for_apply", async () => {
+    const app = await openGateway({ gateway: SERVED });
+    const row = within(section()).getByRole("group", { name: "Pair by itself" });
+    expect(row.textContent).toContain(`Devices on your Tailscale, signed in as ${LOGIN}: pair by themselves`);
+    expect(part("pair-by-itself-note")?.textContent).toBe(PAIR_BY_ITSELF_NOTE);
+    const toggle = within(row).getByRole("switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    await userEvent.click(toggle);
+
+    expect([toggle.getAttribute("aria-checked"), toggle.dataset["tone"]]).toEqual(["false", "staged"]);
+    expect(bar()?.querySelector("[data-part=summary]")?.textContent).toBe("Pair by itself: on → off");
+    expect(remoteRequests(app).filter(({ type }) => type === "gateway.set")).toEqual([]);
+
+    await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+
+    // The switch alone goes: turning the Remote HUD on and off is an action (D7), which an Apply never undoes.
+    await waitFor(() => expect(remoteRequests(app).filter(({ type }) => type === "gateway.set")).toEqual([{ type: "gateway.set", req: expect.any(String), pairByItself: false }]));
+  });
+
+  test("on_windows_pair_by_itself_says_each_device_waits_for_pair", async () => {
+    await openGateway({ gateway: { ...SERVED, channel: "loopback" } });
+    expect(part("pair-by-itself-windows")?.textContent).toBe(WINDOWS_PAIR_LINE);
+    // The setting stays (a Changed or Search link lands on it), but the line in its place says no device pairs by itself.
+    expect(within(section()).getByRole("group", { name: "Pair by itself" })).toBeTruthy();
+    expect(part("pair-by-itself-note")).toBeNull();
+  });
+});
+
+describe("the paired devices", () => {
+  test("a_device_paired_by_itself_says_so", async () => {
+    const app = await openGateway({ gateway: { ...SERVED, devices: [{ ...PHONE, connected: true }, LAPTOP] } });
+    expect([...section().querySelectorAll<HTMLElement>("[data-device]")].map((row) => row.dataset["device"])).toEqual(["Safari on iPhone", "Chrome on Windows"]);
+    const itself = deviceRow("Safari on iPhone").querySelector<HTMLElement>("[data-part=paired-by]")!;
+    const confirmed = deviceRow("Chrome on Windows").querySelector<HTMLElement>("[data-part=paired-by]")!;
+    expect([itself.textContent, confirmed.textContent]).toEqual(["paired by itself", "confirmed by you"]);
+    // Colour says who acted (board 0.1): green by itself, gold where the user confirmed.
+    expect([getComputedStyle(itself).color, getComputedStyle(confirmed).color]).toEqual(["rgb(91, 227, 154)", "rgb(242, 184, 75)"]);
+    expect(deviceRow("Safari on iPhone").querySelector("[data-part=connected-now]")?.textContent).toBe(" · connected now");
+    const now = app.clock.now();
+    expect(deviceRow("Chrome on Windows").querySelector("[data-part=device-times]")?.textContent).toBe(`paired ${historyTime(LAPTOP.pairedAt, now)} · last seen ${historyTime(LAPTOP.lastSeenAt, now)}`);
+    expect(part("device-may")?.textContent).toBe(DEVICE_MAY_LINE);
+  });
+
+  test("revoke_of_a_device_paired_by_itself_says_it_pairs_again", async () => {
+    const app = await openGateway({ gateway: { ...SERVED, devices: [PHONE, LAPTOP] } });
+    await userEvent.click(within(deviceRow("Safari on iPhone")).getByRole("button", { name: "Revoke Safari on iPhone" }));
+    const ask = screen.getByRole("dialog", { name: "Revoke Safari on iPhone?" });
+    expect(ask.querySelector("[data-part=confirm-detail]")?.textContent).toBe(PAIRS_AGAIN_LINE);
+    await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+
+    // A device confirmed by the user pairs not again: no such line.
+    await userEvent.click(within(deviceRow("Chrome on Windows")).getByRole("button", { name: "Revoke Chrome on Windows" }));
+    const other = screen.getByRole("dialog", { name: "Revoke Chrome on Windows?" });
+    expect(other.querySelector("[data-part=confirm-detail]")).toBeNull();
+    await userEvent.click(within(other).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(remoteRequests(app).filter(({ type }) => type === "gateway.revoke")).toEqual([{ type: "gateway.revoke", req: expect.any(String), device: LAPTOP.id }]));
+    await waitFor(() => expect(section().querySelector('[data-device="Chrome on Windows"]')).toBeNull());
+  });
+
+  test("with the switch off, REVOKE of a device paired by itself says nothing of pairing again", async () => {
+    await openGateway({ gateway: { ...SERVED, pairByItself: false, devices: [PHONE] } });
+    await userEvent.click(within(deviceRow("Safari on iPhone")).getByRole("button", { name: "Revoke Safari on iPhone" }));
+    expect(screen.getByRole("dialog", { name: "Revoke Safari on iPhone?" }).querySelector("[data-part=confirm-detail]")).toBeNull();
+  });
+
+  test("a refused Revoke keeps its row and shows the engine's reason", async () => {
+    const app = await openGateway({ gateway: { ...FOUND, devices: [LAPTOP] } });
+    // After the read the section makes as it opens.
+    await waitFor(() => expect(checkRequests(app)).toHaveLength(1));
+    app.transport.failNext("not_found");
+    await userEvent.click(within(deviceRow("Chrome on Windows")).getByRole("button", { name: "Revoke Chrome on Windows" }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Chrome on Windows?" })).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(part("gateway-reasons")?.textContent).toBe("injected failure"));
+    expect(deviceRow("Chrome on Windows")).toBeTruthy();
+    expect(screen.getByTestId("banner").textContent).toBe("Revoke not sent: injected failure");
   });
 
   test("with no device it says so", async () => {
@@ -132,488 +360,32 @@ describe("the Remote HUD section, off", () => {
   });
 });
 
-describe("the Remote HUD section, on", () => {
-  test("each row's line: listening, the port's floor and what a new one does; no set-up; Pair a device opens", async () => {
-    await openGateway({ gateway: LISTENING });
-    expect(markOf("Remote HUD")).toBe("set here · default off · listening on 127.0.0.1:18765");
-    expect(markOf("Port")).toBe("default · 1024 or higher · a new port closes every socket");
-    expect(part("set-up")).toBeNull();
-    expect(openPair().getAttribute("aria-disabled")).toBeNull();
-    expect(openPair().getAttribute("aria-describedby")).toBeNull();
-    expect(openPair().textContent).toBe("Pair a device");
-    expect(part("pair-opens")).toBeNull();
-  });
-
-  test("a staged off keeps the live state beside its mark: still starting, not listening", async () => {
-    await openGateway({ gateway: { ...LISTENING, listening: false } });
-    await userEvent.click(toggle());
-    expect(markOf("Remote HUD")).toBe("STAGED · was on · starting… until Apply");
-    expect(part("gateway-state")?.textContent).toBe("starting…");
-  });
-
-  test("a staged off of a listening gateway says it listens until Apply", async () => {
-    await openGateway({ gateway: LISTENING });
-    await userEvent.click(toggle());
-    expect(markOf("Remote HUD")).toBe("STAGED · was on · listening on 127.0.0.1:18765 until Apply");
-    expect(part("gateway-state")?.textContent).toBe("listening on 127.0.0.1:18765");
-  });
-
-  test("the gateway's error is the section's banner, above the rows", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    act(() => app.transport.setGateway({ ...GATEWAY_OFF, enabled: true, error: "no web root" }));
-    await waitFor(() => expect(part("gateway-state")?.textContent).toBe("The Remote HUD cannot start: no web root. Rebuild the app so the HUD's files are beside it."));
-    const banner = part("gateway-state")!;
-    expect(banner.getAttribute("role")).toBe("alert");
-    expect(banner.compareDocumentPosition(toggle()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(markOf("Remote HUD")).toBe("set here · default off · not listening");
-    expect(openPair().getAttribute("aria-disabled")).toBe("true");
-  });
-
-  test("a new port is staged with the toggle as it is; a port the engine would refuse says so before Apply", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await userEvent.clear(portField());
-    await userEvent.type(portField(), "80{Enter}");
-    expect(within(section()).getByText("Enter a port from 1024 to 65535.")).toBeTruthy();
-    expect(gatewayRequests(app)).toEqual([]);
-    expect(settingsDialog().open).toBe(true);
-
-    await userEvent.clear(portField());
-    await userEvent.type(portField(), "18800");
-    expect(within(section()).queryByText("Enter a port from 1024 to 65535.")).toBeNull();
-    expect(bar()?.querySelector("[data-part=summary]")?.textContent).toBe("Port: 18765 → 18800 (a new port: the listener moves)");
-    await apply();
-
-    await waitFor(() => expect(gatewayRequests(app)).toEqual([{ type: "gateway.set", req: expect.any(String), enabled: true, port: 18800 }]));
-    await waitFor(() => expect(part("gateway-state")?.textContent).toBe("starting…"));
-    expect(portField().value).toBe("18800");
-  });
-
-  test("a port and the toggle staged together go as one gateway.set", async () => {
-    const app = await openGateway();
-    await userEvent.clear(portField());
-    await userEvent.type(portField(), "18800");
-    await userEvent.click(toggle());
-
-    await apply();
-
-    await waitFor(() => expect(app.store.getSnapshot().snapshot?.gateway).toMatchObject({ enabled: true, port: 18800 }));
-    expect(gatewayRequests(app).map((request) => request.type === "gateway.set" && [request.enabled, request.port])).toEqual([[true, 18800]]);
-  });
-
-  test("a refused gateway.set fails the bar with the engine's reason and keeps the port staged", async () => {
-    const app = await openGateway({ failNext: "invalid" });
-    await userEvent.clear(portField());
-    await userEvent.type(portField(), "18800");
-
-    await apply();
-
-    await waitFor(() => expect(bar()?.querySelector("[data-part=reason]")?.textContent).toBe("Not applied: Port: injected failure."));
-    expect(portField().value).toBe("18800");
-    expect(app.store.getSnapshot().snapshot?.gateway.port).toBe(18765);
-  });
-});
-
-describe("Pair a device, the section's second step", () => {
-  test("opens on its name field in place of the rows, says where it is and what to do, and Cancel goes back", async () => {
-    const app = await openGateway({ gateway: LISTENING_WITH_DEVICES });
-    await userEvent.click(openPair());
-
-    // The step's own head: where it is as its heading, what to do as its lead, said once (S-e).
-    expect(within(section()).getByRole("heading", { name: "Remote HUD › Pair a device" })).toBeTruthy();
-    expect(section().querySelectorAll("[data-part=pair-lead]")).toHaveLength(1);
-    expect(part("pair-lead")?.textContent).toBe(
-      "Open this machine's tailnet address on the new device and type the code there. One code at a time: a new one replaces this one.",
-    );
-    expect(document.activeElement).toBe(nameField());
-    expect(within(section()).queryByRole("switch")).toBeNull();
-    expect(openPair()).toBeNull();
-    // The devices stay below the step.
-    expect([...section().querySelectorAll<HTMLElement>("[data-device]")].map((row) => row.dataset["device"])).toEqual(["Phone", "Laptop"]);
-
-    await userEvent.click(action("cancel-pair")!);
-    expect(part("pair")).toBeNull();
-    expect(document.activeElement).toBe(openPair());
-    expect(gatewayRequests(app)).toEqual([]);
-  });
-
-  test("takes a device name, then shows its code in two groups, what it is for, and counts it down", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await userEvent.click(openPair());
-    await userEvent.click(action("pair-device")!);
-    expect(within(section()).getByText("A device name is 1 to 64 characters, not blank, with no control character.")).toBeTruthy();
-    expect(gatewayRequests(app)).toEqual([]);
-
-    await userEvent.type(nameField(), "Pixel 9{Enter}");
-
-    await waitFor(() => expect(gatewayRequests(app)).toEqual([{ type: "gateway.pair", req: expect.any(String), name: "Pixel 9" }]));
-    await waitFor(() => expect(part("pair-code")?.textContent).toBe("ABCD 2345"));
-    expect(part("pair-for")?.textContent).toBe('Code for "Pixel 9"');
-    expect(part("pair-countdown")?.textContent).toBe("Good for 5:00 · single use");
-    expect(part("pair-next")?.textContent).toContain("this step closes");
-    expect(settingsDialog().open).toBe(true);
-
-    act(() => app.clock.advance(61_000));
-    expect(part("pair-countdown")?.textContent).toBe("Good for 3:59 · single use");
-  });
-
-  test("a listener that went since the step opened sends no Pair", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await userEvent.click(openPair());
-    act(() => app.transport.setGateway({ ...LISTENING, listening: false, error: "Address already in use (os error 98)" }));
-    await waitFor(() => expect(action("pair-device")?.getAttribute("aria-disabled")).toBe("true"));
-    // The step says why: the gateway's error is its banner there too.
-    expect(part("gateway-state")?.textContent).toBe("Address already in use (os error 98)");
-    expect(part("pair")).not.toBeNull();
-    await userEvent.type(nameField(), "Pixel 9{Enter}");
-    await userEvent.click(action("pair-device")!, { force: true });
-    expect(pairRequests(app)).toEqual([]);
-  });
-
-  test("Copy puts the code on the clipboard; New code pairs the same name again", async () => {
-    const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-
-    await userEvent.click(action("copy-pair-code")!);
-    expect(written).toHaveBeenCalledWith("ABCD2345");
-
-    await userEvent.click(action("new-pair-code")!);
-    await waitFor(() => expect(pairRequests(app).map((request) => request.type === "gateway.pair" && request.name)).toEqual(["Pixel 9", "Pixel 9"]));
-    // The engine's second code is another: the new one shows.
-    await waitFor(() => expect(part("pair-code")?.textContent).toBe("EFGH 6789"));
-    await userEvent.click(action("copy-pair-code")!);
-    expect(written).toHaveBeenLastCalledWith("EFGH6789");
-  });
-
-  test("while a new code is on its way the old one shows no more, nor Copy: the engine replaces it on receipt", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    const release = app.transport.hold();
-    await userEvent.click(action("new-pair-code")!);
-
-    await waitFor(() => expect(part("pair-code")).toBeNull());
-    expect(action("copy-pair-code")).toBeNull();
-    expect(part("pair-replacing")?.textContent).toBe('Getting a new code for "Pixel 9"…');
-    expect(part("pair-for")?.textContent).toBe('Code for "Pixel 9"');
-
-    await act(async () => release());
-    await waitFor(() => expect(part("pair-code")?.textContent).toBe("EFGH 6789"));
-    expect(part("pair-replacing")).toBeNull();
-  });
-
-  test("a refused new code shows the one the engine still holds again", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    app.transport.failNext("invalid");
-    await userEvent.click(action("new-pair-code")!);
-    await waitFor(() => expect(part("pair-reasons")?.textContent).toBe("injected failure"));
-    expect(part("pair-code")?.textContent).toBe("ABCD 2345");
-  });
-
-  test("a copy the browser refuses says so in the notice", async () => {
-    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
-    await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    await userEvent.click(action("copy-pair-code")!);
-    await waitFor(() => expect(screen.getByTestId("banner").textContent).toContain("The code was not copied"));
-  });
-
-  test("Cancel drops the code: the step opens again on its name field", async () => {
-    await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    await userEvent.click(action("cancel-pair")!);
-    await userEvent.click(openPair());
-    expect(part("pair-code")).toBeNull();
-    expect(nameField()).toBeTruthy();
-  });
-
-  test("the code goes at its expiry and is not kept", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-
-    act(() => app.clock.advance(5 * 60_000));
-
-    await waitFor(() => expect(part("pair-code")).toBeNull());
-    expect(part("pair-countdown")).toBeNull();
-    expect(nameField()).toBeTruthy();
-    // It says why, and holds no code.
-    expect(part("pair-expired")?.textContent).toBe("The code for Pixel 9 expired; pair again for a new one.");
-    await userEvent.click(action("cancel-pair")!);
-    await userEvent.click(openPair());
-    expect(part("pair-code")).toBeNull();
-    // Leaving the step cleared the note.
-    expect(part("pair-expired")).toBeNull();
-  });
-
-  test("the expiry's note goes at the next Pair", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    act(() => app.clock.advance(5 * 60_000));
-    await waitFor(() => expect(part("pair-expired")).not.toBeNull());
-    // Held: the fake engine's clock does not move, so its next code would be born expired.
-    const release = app.transport.hold();
-    await userEvent.type(nameField(), "Pixel 9{Enter}");
-    await waitFor(() => expect(action("pair-device")?.textContent).toBe("Pairing…"));
-    expect(part("pair-expired")).toBeNull();
-    await act(async () => release());
-  });
-
-  test("an engine restart drops the code: the new engine never held it", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-
-    act(() => app.transport.restart());
-
-    await waitFor(() => expect(part("pair-code")).toBeNull());
-    expect(nameField()).toBeTruthy();
-    expect(part("pair-expired")).toBeNull();
-  });
-
-  test("the code goes when the gateway goes off, and on again brings it not back", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-
-    act(() => app.transport.setGateway(GATEWAY_OFF));
-    await waitFor(() => expect(part("pair")).toBeNull());
-    act(() => app.transport.setGateway(LISTENING));
-
-    await waitFor(() => expect(openPair().getAttribute("aria-disabled")).toBeNull());
-    await userEvent.click(openPair());
-    expect(part("pair-code")).toBeNull();
-    expect(nameField()).toBeTruthy();
-  });
-
-  test("once the device paired with it the step closes by itself, the list shows it connected, and a revoke brings no code back", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-
-    act(() => app.transport.setGateway({ ...LISTENING, devices: [PIXEL] }));
-
-    await waitFor(() => expect(part("pair")).toBeNull());
-    expect(part("pair-code")).toBeNull();
-    expect(part("paired")?.textContent).toBe("Pixel 9 is paired.");
-    expect(deviceRow("Pixel 9").querySelector("[data-part=connected-now]")?.textContent).toBe(" · connected now");
-    expect(document.activeElement).toBe(openPair());
-
-    act(() => app.transport.setGateway(LISTENING));
-    await waitFor(() => expect(part("no-devices")).not.toBeNull());
-    await userEvent.click(openPair());
-    expect(part("pair-code")).toBeNull();
-    expect(part("paired")).toBeNull();
-  });
-
-  test("a device of another name that came meanwhile is not this code's", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    act(() => app.transport.setGateway({ ...LISTENING, devices: [{ ...PIXEL, name: "Laptop" }] }));
-    await waitFor(() => expect(deviceRow("Laptop")).toBeTruthy());
-    expect(part("pair-code")?.textContent).toBe("ABCD 2345");
-  });
-
-  test("Settings closed drops the code, and a reply that lands after the close shows none", async () => {
-    const app = await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    await userEvent.click(settingsDialog().querySelector<HTMLElement>("[data-action=close-dialog]")!);
-    await openSettings("remote");
-    expect(part("pair")).toBeNull();
-    await userEvent.click(openPair());
-    expect(part("pair-code")).toBeNull();
-
-    const release = app.transport.hold();
-    await userEvent.clear(nameField());
-    await userEvent.type(nameField(), "Tablet{Enter}");
-    await userEvent.click(settingsDialog().querySelector<HTMLElement>("[data-action=close-dialog]")!);
-    await act(async () => release());
-    await openSettings("remote");
-    await userEvent.click(openPair());
-    expect(part("pair-code")).toBeNull();
-    expect(action("pair-device")?.textContent).toBe("Pair");
-  });
-
-  test("a malformed pair result shows why, in the section and the notice, and no code", async () => {
-    // The engine's reply breaks the contract: no code, no expiry.
-    const send = (request: Request) => Promise.resolve<Reply>({ req: request.req, ok: true, rev: 1, result: { code: 12 } });
-    const notices: (string | null)[] = [];
-    const onNotice = (text: string | null) => notices.push(text);
-    const clock = manualClock("2026-10-30T10:00:00Z");
-    function Harness() {
-      const pairing = usePairing({ send, onNotice, gateway: LISTENING, clock, readGeneration: FIRST_GENERATION });
-      return <GatewaySection gateway={LISTENING} settings={[]} onStage={() => {}} send={send} clock={clock} role="desktop" pairing={pairing} onNotice={onNotice} />;
-    }
-    render(<Harness />);
-    await userEvent.click(openPair());
-    await userEvent.type(nameField(), "Pixel 9{Enter}");
-    await waitFor(() => expect(part("pair-reasons")?.textContent).toBe("the engine's pairing code is malformed"));
-    expect(part("pair-code")).toBeNull();
-    expect(notices.at(-1)).toBe("Pair not sent: the engine's pairing code is malformed");
-  });
-
-  test("on the phone the step is a screen with its own Back, which keeps the code; Escape leaves the step first", async () => {
-    await page.viewport(...PHONE_WINDOW);
-    await openGateway({ gateway: LISTENING });
-    await pairAs("Pixel 9");
-    expect(settingsDialog().querySelector("[data-action=back-to-sections]")).toBeNull();
-    expect(within(settingsDialog().querySelector<HTMLElement>(":scope > div")!).getByRole("heading", { name: "Pair a device" })).toBeTruthy();
-    expect(part("pair")?.textContent).not.toContain("Remote HUD › Pair a device");
-
-    await userEvent.click(settingsDialog().querySelector<HTMLElement>("[data-action=back-to-remote]")!);
-    expect(part("pair")).toBeNull();
-    expect(settingsDialog().querySelector("[data-action=back-to-sections]")).not.toBeNull();
-    await userEvent.click(openPair());
-    expect(part("pair-code")?.textContent).toBe("ABCD 2345");
-
-    await userEvent.keyboard("{Escape}");
-    expect([settingsDialog().open, part("pair"), part("pair-code")]).toEqual([true, null, null]);
-    expect(settingsDialog().querySelector("[data-action=back-to-sections]")).not.toBeNull();
-    await userEvent.keyboard("{Escape}");
-    expect(section()).toBeNull();
-  });
-});
-
-describe("the paired devices", () => {
-  test("each with when it was paired and last seen, connected now while it holds a socket; Revoke asks first, then revokes it", async () => {
-    const app = await openGateway({ gateway: { ...LISTENING, devices: [{ ...PHONE, connected: true }, LAPTOP] } });
-    expect([...section().querySelectorAll<HTMLElement>("[data-device]")].map((row) => row.dataset["device"])).toEqual(["Phone", "Laptop"]);
-    // The viewer's clock: "hh:mm" today, the weekday first within the week (`historyTime`).
-    const now = app.clock.now();
-    expect(deviceRow("Phone").querySelector("[data-part=device-times]")?.textContent).toBe(
-      `paired ${historyTime(PHONE.pairedAt, now)} · last seen ${historyTime(PHONE.lastSeenAt, now)}`,
-    );
-    expect(deviceRow("Laptop").querySelector("[data-part=device-times]")?.textContent).toBe(
-      `paired ${historyTime(LAPTOP.pairedAt, now)} · last seen ${historyTime(LAPTOP.lastSeenAt, now)}`,
-    );
-    expect(deviceRow("Phone").querySelector("[data-part=connected-now]")?.textContent).toBe(" · connected now");
-    expect(deviceRow("Laptop").querySelector("[data-part=connected-now]")).toBeNull();
-
-    await userEvent.click(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    const ask = screen.getByRole("dialog", { name: "Revoke Phone?" }) as HTMLDialogElement;
-    expect(ask.open).toBe(true);
-    await userEvent.click(within(ask).getByRole("button", { name: "Revoke" }));
-
-    await waitFor(() => expect(gatewayRequests(app)).toEqual([{ type: "gateway.revoke", req: expect.any(String), device: PHONE.id }]));
-    await waitFor(() => expect(section().querySelector('[data-device="Phone"]')).toBeNull());
-  });
-
-  test("a Revoke on its way says so on its row's button until the row goes", async () => {
-    const app = await openGateway({ gateway: WITH_DEVICES });
-    const release = app.transport.hold();
-    await userEvent.click(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Phone?" })).getByRole("button", { name: "Revoke" }));
-    const revoke = within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" });
-    await waitFor(() => expect([revoke.textContent, revoke.getAttribute("aria-disabled")]).toEqual(["Revoking…", "true"]));
-    // A second press asks nothing while the first is on its way.
-    await userEvent.click(revoke, { force: true });
-    expect(screen.queryByRole("dialog", { name: "Revoke Phone?" })).toBeNull();
-    act(release);
-    await waitFor(() => expect(section().querySelector('[data-device="Phone"]')).toBeNull());
-    expect(gatewayRequests(app).filter((request) => request.type === "gateway.revoke")).toHaveLength(1);
-  });
-
-  test("after a Revoke the focus goes to the next row's Revoke, and with none left to Pair a device", async () => {
-    await openGateway({ gateway: LISTENING_WITH_DEVICES });
-    await userEvent.click(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Phone?" })).getByRole("button", { name: "Revoke" }));
-    await waitFor(() => expect(section().querySelector('[data-device="Phone"]')).toBeNull());
-    expect(document.activeElement).toBe(within(deviceRow("Laptop")).getByRole("button", { name: "Revoke Laptop" }));
-
-    await userEvent.click(within(deviceRow("Laptop")).getByRole("button", { name: "Revoke Laptop" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Laptop?" })).getByRole("button", { name: "Revoke" }));
-    await waitFor(() => expect(part("no-devices")).not.toBeNull());
-    expect(document.activeElement).toBe(openPair());
-  });
-
-  test("while off, the last Revoke hands the focus to the shut Pair a device, which opens nothing", async () => {
-    const app = await openGateway({ gateway: { ...GATEWAY_OFF, devices: [PHONE] } });
-    await userEvent.click(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Phone?" })).getByRole("button", { name: "Revoke" }));
-    await waitFor(() => expect(part("no-devices")).not.toBeNull());
-    expect(document.activeElement).toBe(openPair());
-    await userEvent.keyboard("{Enter}");
-    expect(part("pair")).toBeNull();
-    expect(pairRequests(app)).toEqual([]);
-  });
-
-  test("a refused Revoke keeps the focus on its own Revoke, whose row stays, and shows the engine's reason", async () => {
-    await openGateway({ gateway: WITH_DEVICES, failNext: "not_found" });
-    await userEvent.click(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Phone?" })).getByRole("button", { name: "Revoke" }));
-    await waitFor(() => expect(part("gateway-reasons")?.textContent).toBe("injected failure"));
-    expect(document.activeElement).toBe(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    expect(screen.getByTestId("banner").textContent).toBe("Revoke not sent: injected failure");
-  });
-});
-
-describe("the paired devices under the pairing step", () => {
-  test("a refused Revoke shows the engine's reason there too", async () => {
-    await openGateway({ gateway: LISTENING_WITH_DEVICES, failNext: "not_found" });
-    await userEvent.click(openPair());
-    await userEvent.click(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Phone?" })).getByRole("button", { name: "Revoke" }));
-    await waitFor(() => expect(part("gateway-reasons")?.textContent).toBe("injected failure"));
-    expect(part("pair")).not.toBeNull();
-  });
-
-  test("the last Revoke from under the step hands the focus to the step's name field", async () => {
-    await openGateway({ gateway: { ...LISTENING, devices: [PHONE] } });
-    await userEvent.click(openPair());
-    await userEvent.click(within(deviceRow("Phone")).getByRole("button", { name: "Revoke Phone" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Revoke Phone?" })).getByRole("button", { name: "Revoke" }));
-    await waitFor(() => expect(part("no-devices")).not.toBeNull());
-    expect(document.activeElement).toBe(nameField());
+describe("the gateway's error", () => {
+  test("is the section's banner", async () => {
+    await openGateway({ gateway: { ...SERVED, listening: false, error: "no web root" } });
+    expect(part("gateway-state")?.getAttribute("role")).toBe("alert");
+    expect(part("gateway-state")?.textContent).toBe("The Remote HUD cannot start: no web root. Rebuild the app so the HUD's files are beside it.");
   });
 });
 
 describe("the Remote HUD section on a remote client", () => {
-  test("it is read-only: on or off and the port as text, the state and the devices, no control, and the lock's line", async () => {
-    const app = await openGateway({ role: "remote", gateway: { ...LISTENING_WITH_DEVICES, devices: [{ ...PHONE, connected: true }, LAPTOP] } });
-    const controls = [...section().querySelectorAll("button, input, [role=switch]")].filter((control) => control.closest("dialog") === section().closest("dialog"));
+  test("a_remote_tab_shows_the_section_read_only_and_no_qr_code", async () => {
+    const app = await openGateway({ role: "remote", gateway: { ...SERVED, tailscale: { ...SERVED.tailscale, login: null }, devices: [{ ...PHONE, connected: true }, LAPTOP] } });
+    const controls = [...section().querySelectorAll("button, input, a, [role=switch]")].filter((control) => control.closest("dialog") === section().closest("dialog"));
     expect(controls).toEqual([]);
     expect([part("read-only-tag")?.textContent, part("read-only")?.textContent]).toEqual([READ_ONLY_TAG, readOnlyLine("gateway")]);
-    expect(section().querySelector("svg")).not.toBeNull();
-    expect(within(section()).getByText("Remote HUD", { selector: "dt" }).nextElementSibling?.textContent).toBe("on");
-    expect(within(section()).getByText("Port", { selector: "dt" }).nextElementSibling?.textContent).toBe("18765");
-    expect(part("gateway-state")?.textContent).toBe("listening on 127.0.0.1:18765");
-    expect(openPair()).toBeNull();
-    expect(part("set-up")).toBeNull();
-    expect([...section().querySelectorAll<HTMLElement>("[data-device]")].map((row) => row.dataset["device"])).toEqual(["Phone", "Laptop"]);
-    // Connected now reads the same from anywhere; the tab's own device is not marked (the gateway gives it no name).
-    expect(deviceRow("Phone").querySelector("[data-part=connected-now]")?.textContent).toBe(" · connected now");
-    expect([...section().querySelectorAll("[data-device]")].map((row) => row.textContent?.toLowerCase()).join(" ")).not.toContain("this device");
-    expect(gatewayRequests(app)).toEqual([]);
+    expect(part("remote-state")?.textContent).toBe("on");
+    expect(part("address")?.textContent).toBe(ADDRESS);
+    // No QR code, no code, and nothing asked: a remote device may not read another device's code (D4).
+    expect([part("qr-code"), part("pair-code")]).toEqual([null, null]);
+    expect(remoteRequests(app)).toEqual([]);
+    expect(deviceRow("Safari on iPhone").querySelector("[data-part=paired-by]")?.textContent).toBe("paired by itself");
+    expect(settingsDialog().textContent).not.toContain(LOGIN);
   });
 
-  test("the gateway's error is its banner there too", async () => {
-    await openGateway({ role: "remote", gateway: { ...LISTENING, listening: false, error: "Address already in use (os error 98)" } });
-    expect(part("gateway-state")?.getAttribute("role")).toBe("alert");
-    expect(part("gateway-state")?.textContent).toBe("Address already in use (os error 98)");
-  });
-
-  test("a step left open shows nothing to pair from: no step, no code, nothing sent", async () => {
-    const send = vi.fn((request: Request) => Promise.resolve<Reply>({ req: request.req, ok: true, rev: 1, result: { code: "ABCD2345", expiresAt: "2026-10-30T10:05:00Z" } }));
-    const clock = manualClock("2026-10-30T10:00:00Z");
-    function Harness() {
-      const pairing = usePairing({ send, onNotice: () => {}, gateway: LISTENING, clock, readGeneration: FIRST_GENERATION });
-      return (
-        <>
-          <Button data-testid="open-step" onClick={pairing.show}>
-            Open
-          </Button>
-          <GatewaySection gateway={LISTENING} settings={[]} onStage={() => {}} send={send} clock={clock} role="remote" pairing={pairing} onNotice={() => {}} />
-        </>
-      );
-    }
-    render(<Harness />);
-    await userEvent.click(screen.getByTestId("open-step"));
-    expect(part("pair")).toBeNull();
-    expect(section().querySelector("input")).toBeNull();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  test("the desktop has no lock and every control", async () => {
-    await openGateway({ gateway: LISTENING });
+  test("the desktop has no lock", async () => {
+    await openGateway({ gateway: FOUND });
     expect(part("read-only")).toBeNull();
-    expect(toggle().disabled).toBe(false);
-    expect(portField().disabled).toBe(false);
-    expect(openPair().getAttribute("aria-disabled")).toBeNull();
+    expect(action("remote-on")).not.toBeNull();
   });
 });

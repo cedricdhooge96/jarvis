@@ -4,7 +4,7 @@ import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Question } from "../protocol/generated/Question";
 import type { SnapshotFrame } from "../protocol/generated/SnapshotFrame";
 import { byTime, openQuestions, replyIndex, replyTo, unseenIds } from "./question";
-import { defaultMyDefaults } from "../transport/flowRules";
+import { defaultMyDefaults } from "../transport/fixtureViews";
 
 const ASKED = "2026-10-30T10:00:00.000Z";
 
@@ -20,7 +20,7 @@ const question: Question = {
 };
 
 function frame(questions: Record<string, Question>, inbox: InboxEntry[] = []): SnapshotFrame {
-  return { rev: 1, engineVersion: "0.4.0", state: { workspace: workspaceOfBatch(null), items: {}, questions }, inbox, hosts: [], hostCandidates: [], github: { state: "ok" }, gateway: { enabled: false, port: 18765, listening: false, error: null, devices: [] }, classes: { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" }, flows: {}, myDefaults: defaultMyDefaults(), repos: [], strips: {}, itemViews: {}, batchViews: {}, reports: {}, holds: [] };
+  return { rev: 1, engineVersion: "0.4.0", state: { workspace: workspaceOfBatch(null), items: {}, questions }, inbox, hosts: [], hostCandidates: [], github: { state: "ok" }, gateway: { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] }, classes: { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" }, flows: {}, myDefaults: defaultMyDefaults(), repos: [], strips: {}, itemViews: {}, batchViews: {}, reports: {}, holds: [] };
 }
 
 const reply = { at: ASKED, doneAt: null, note: null };

@@ -12,7 +12,7 @@ use jarvis_engine::serve::{ServeError, ServeOptions, default_data_dir, serve};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
-const USAGE: &str = "usage: jarvis-engine --version\n       jarvis-engine serve [--data-dir <dir>] [--helpers-dir <dir>] [--web-root <dir>] [--seed <fixture>] [--dev] [--protocol <n>] [--github-url <url>] [--github-poll-floor <seconds>] [--write-guard] [--wsl-program <path>] [--install-base <url>]\n       jarvis-engine host [--login-env]";
+const USAGE: &str = "usage: jarvis-engine --version\n       jarvis-engine serve [--data-dir <dir>] [--helpers-dir <dir>] [--web-root <dir>] [--seed <fixture>] [--dev] [--protocol <n>] [--github-url <url>] [--github-poll-floor <seconds>] [--write-guard] [--wsl-program <path>] [--install-base <url>] [--tailscale-program <path>] [--tailscale-peer-pid <file>]\n       jarvis-engine host [--login-env]";
 
 /// What the command line asks for.
 enum Command {
@@ -175,6 +175,10 @@ fn parse_host(args: impl Iterator<Item = OsString>) -> Result<Command, ServeErro
     Ok(Command::Host { login_env })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per flag, each a line or two"
+)]
 fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<ServeOptions, ServeError> {
     let mut data_dir = None;
     let mut helpers_dir = HelpersDir::default();
@@ -187,6 +191,8 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<ServeOptions,
     let mut wsl_program = None;
     let mut write_guard = false;
     let mut install_base = None;
+    let mut tailscale_program = None;
+    let mut tailscale_peer_pid = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--data-dir") => data_dir = Some(PathBuf::from(value(&mut args, "--data-dir")?)),
@@ -236,6 +242,12 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<ServeOptions,
                 wsl_program = Some(PathBuf::from(value(&mut args, "--wsl-program")?));
             }
             Some("--write-guard") => write_guard = true,
+            Some("--tailscale-program") => {
+                tailscale_program = Some(PathBuf::from(value(&mut args, "--tailscale-program")?));
+            }
+            Some("--tailscale-peer-pid") => {
+                tailscale_peer_pid = Some(PathBuf::from(value(&mut args, "--tailscale-peer-pid")?));
+            }
             Some("--install-base") => {
                 let text = value(&mut args, "--install-base")?;
                 let url = text
@@ -270,6 +282,8 @@ fn parse_serve(mut args: impl Iterator<Item = OsString>) -> Result<ServeOptions,
         github_poll_floor,
         write_guard,
         install_base,
+        tailscale_program,
+        tailscale_peer_pid,
     })
 }
 

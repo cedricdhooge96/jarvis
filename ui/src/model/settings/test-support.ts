@@ -24,6 +24,10 @@ export const gatewayOf = (fields: Partial<GatewayView> = {}): GatewayView => ({
   port: 18765,
   listening: false,
   error: null,
+  pairByItself: true,
+  channel: "loopback",
+  tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } },
+  asks: [],
   devices: [],
   ...fields,
 });
@@ -32,7 +36,7 @@ export const gatewayOf = (fields: Partial<GatewayView> = {}): GatewayView => ({
 export const deviceOf = (name: string, connected = false): DeviceView => ({
   id: `dev-${name}` as DeviceId,
   name,
-  pairedAt: "2026-11-10T09:00:00Z",
+  pairedBy: "code", pairedAt: "2026-11-10T09:00:00Z",
   lastSeenAt: "2026-11-10T09:00:00Z",
   connected,
 });

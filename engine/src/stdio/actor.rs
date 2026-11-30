@@ -54,7 +54,22 @@
 //! `gateway.revoke`, a device's pairing code, its sightings and the listener's reports. It
 //! holds the one pending pairing in memory, draws every code, token and device id from the OS's
 //! random source (the domain stays pure), and republishes the gateway's settings and devices on
-//! their `watch`es after each commit that changes them.
+//! their `watch`es after each commit that changes them. User-flow P6 (Task 6, the wire):
+//! `gateway.set` also sets "pair by itself", which is no new start, and keeps each field it
+//! leaves out. Task 10: a code a device sends makes a pairing ask (at most 4, named from the
+//! browser by `domain::device_name_of`, memory only, ended by PAIR or DENY on
+//! `gateway.answer`, its socket, its 10 minutes, a new start or `remote.off`); a join is judged
+//! by `domain::tailnet` on one fresh `tailscale status` read the waiting joins share, and a
+//! device that pairs by itself is a desktop `notify`. Task 9: `remote.on`, `remote.off` and `remote.check` hand their
+//! Tailscale work to the [`remote`](super::remote) task and answer when its outcome comes
+//! back; a turn-on commits the gateway on only once `serve` ran or Jarvis's handler was there
+//! (a refusal changes nothing), a turn-off commits it off. Tailscale's facts and Jarvis's
+//! serve handler are live facts (D9), read at the start while the Remote HUD is on, at each
+//! request and on the 60 s tick while on. The gateway's start carries the Tailscale-only
+//! channel's socket (`<data>/remote/gateway.sock`) while on with the `socket` channel; a path
+//! over the system's limit gives the loopback channel and says why (D1). On that channel the
+//! actor binds the socket before `serve` names it (`gateway::prepare_socket`, review I2) and
+//! hands it to the gateway (`SocketHandoff`); one that cannot be made refuses the turn-on.
 //!
 //! The machines (user-flow P5 Task 2): `hosts.set` refuses a list that ticks a machine signed
 //! in to GitHub as another account (`domain::tick_refusals`, D5), and the actor reads the
@@ -66,18 +81,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
+use super::remote::{Done, Judge, RemoteCommand, RemoteOutcome};
 use super::tool_runs::{self, ToolRuns};
 use super::{
-    BatchResults, Config, EngineMessage, GatewayMessage, GatewayStart, Inbound, Published,
+    AskAnswer, BatchResults, Config, EngineMessage, GatewayMessage, GatewayStart, Inbound,
+    JoinAnswer, JoinTicket, Paired, Published, Verdict,
 };
 use crate::domain::CloneCandidate;
 use crate::domain::HudState;
@@ -106,16 +124,21 @@ use crate::domain::rules::{
     WorkResult,
 };
 use crate::domain::start_card;
+use crate::domain::tailnet::{
+    Channel, JoinRefusal, ServeTarget, TailnetFacts, may_pair_by_itself, may_read_for_a_join,
+    parse_status,
+};
 use crate::domain::tools::{SignInCode, Tool, ToolAction, ToolActionKind, ToolActionState};
 use crate::domain::worker::{
     FollowedWorker, Role, StartKind, WorkerName, followed_workers, resumed_tier_of, start_facts,
     tail_of, tier_of,
 };
 use crate::domain::{
-    AssetId, Attachment, BatchId, Device, DeviceAuth, DeviceId, DeviceName, GatewaySettings,
+    AskId, AssetId, Attachment, BatchId, Device, DeviceAuth, DeviceId, DeviceName, GatewaySettings,
     GithubState, HostConfig, HostKind, HostList, HostName, HostSettings, InboxDoc, InboxId,
-    IssueKey, ItemId, ItemNumber, OwnStepId, PairRefusal, Pairing, PairingCode, QuestionId,
-    RepoName, Source, Token, question_title, tick_refusals,
+    IssueKey, ItemId, ItemNumber, OwnStepId, PairRefusal, PairedBy, Pairing, PairingAsk,
+    PairingCode, QuestionId, RepoName, Source, Timestamp, Token, device_name_of, may_ask, pair_url,
+    question_title, tick_refusals,
 };
 use crate::domain::{design, design_check, flow, flow_file, flow_history};
 use crate::github::ReadError;
@@ -123,10 +146,11 @@ use crate::github::pick::{PickFilter, Previewed};
 use crate::host::{HostEvent, Hosts};
 use crate::protocol::{
     CloneState, ErrorCode, Event, GatewayPairResult, HostTestResult, IssueList, IssueRow, Live,
-    ProtocolError, Reply, Request, SnapshotFrame, SourcePreview, to_wire,
+    ProtocolError, Reply, Request, ServeView, SnapshotFrame, SourcePreview, to_wire,
 };
 use crate::serve::ServeError;
 use crate::store::{AssetMeta, Store, StoreError};
+use crate::tailnet::Tailnet;
 use crate::work::{
     BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, PlanReviewOrder,
     PurgeOrder, QaOrder, QueuedDoc, RaterBook, RaterSetup, RelayOrder, ResumeOrder, Runner,
@@ -1179,6 +1203,13 @@ fn plan_review_order(store: &Store, item: &ItemId, round: u8) -> Option<PlanRevi
 /// (`work::design_check`), never in its first line (Task 8 fix round 2, I6b).
 const REQUEST_ISSUE: &str = "none (a HUD request: its text is in the data below)";
 
+/// How long a join's fresh `tailscale status` read may take (D3): past it the waiting joins
+/// pair nothing. Shorter than the seam's 10 s, as a browser waits on it.
+const JOIN_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// A Unix socket's path must be shorter than this, in bytes (D1): `sun_path` is 104 bytes on
+/// macOS and 108 on Linux, its last one the ending zero.
+const SOCKET_PATH_LIMIT: usize = if cfg!(target_os = "macos") { 104 } else { 108 };
+
 /// The [`DesignCheckOrder`] of Item `item`'s PR #`number` at `head`: the PR's, the issue's
 /// and the parent's URLs, the design (`design_check::design_of` of `design::design_value`)
 /// and the file name of its local copy the store knows (the copy a check fetched before,
@@ -1381,6 +1412,12 @@ pub(super) struct Outputs {
     pub settings: watch::Sender<GatewayStart>,
     /// The paired devices the gateway lets in.
     pub devices: watch::Sender<Arc<[DeviceAuth]>>,
+    /// The Remote HUD's Tailscale task's commands (`super::remote`).
+    pub remote: mpsc::UnboundedSender<RemoteCommand>,
+    /// The desktop's Tailscale, for the channel its program gives (a look on disk, no call).
+    pub tailnet: Arc<dyn Tailnet>,
+    /// Where a socket bound before `serve` waits for the gateway (review I2).
+    pub socket_handoff: crate::gateway::SocketHandoff,
 }
 
 /// `N` bytes of the OS's random source.
@@ -1415,6 +1452,13 @@ pub(super) struct Actor {
     /// The one pending pairing (`gateway.pair`'s), in memory only: a new one replaces it, and a
     /// restart forgets it.
     pairing: Option<Pairing>,
+    /// The way to each pairing ask's socket, for PAIR or DENY (D15), by ask; the open asks
+    /// themselves are the live `gateway.asks`. A way the socket ended stays until its socket
+    /// says so (`AskEnded`).
+    verdicts: BTreeMap<AskId, oneshot::Sender<Verdict>>,
+    /// The joins that wait for the fresh `tailscale status` read (D3): one read runs while any
+    /// waits, and all of them are judged on it.
+    joins: Vec<(JoinTicket, oneshot::Sender<JoinAnswer>)>,
     /// The installs that run (user-flow P5, D6), by machine and tool (`tool_runs`).
     tool_runs: ToolRuns,
     /// The clones Jarvis made that landed and that the machine's scan has not found yet (D11):
@@ -1423,6 +1467,12 @@ pub(super) struct Actor {
     /// The repositories whose push right is being read now (D13, P5-C15): a second read of
     /// one waits for the first's answer, so a start and a connect never read it twice.
     access_reads: BTreeSet<RepoName>,
+    /// The Remote HUD's Tailscale task (Task 9).
+    remote: mpsc::UnboundedSender<RemoteCommand>,
+    /// The desktop's Tailscale, for its channel.
+    tailnet: Arc<dyn Tailnet>,
+    /// Where a socket bound before `serve` waits for the gateway (review I2).
+    socket_handoff: crate::gateway::SocketHandoff,
 }
 
 impl Actor {
@@ -1448,9 +1498,14 @@ impl Actor {
             gateway_settings: outputs.settings,
             devices: outputs.devices,
             pairing: None,
+            verdicts: BTreeMap::new(),
+            joins: Vec::new(),
             tool_runs: ToolRuns::default(),
             clones_landed: BTreeSet::new(),
             access_reads: BTreeSet::new(),
+            remote: outputs.remote,
+            tailnet: outputs.tailnet,
+            socket_handoff: outputs.socket_handoff,
         };
         actor.read_ssh_aliases();
         actor
@@ -1482,6 +1537,10 @@ impl Actor {
     /// the engine must stop.
     pub(super) fn run(mut self, mut requests: mpsc::Receiver<Inbound>) -> Ended {
         self.resume();
+        // D9: Tailscale is read at the start while the Remote HUD is on.
+        if self.store.gateway().settings.enabled {
+            self.read_tailscale(None);
+        }
         while let Some(inbound) = requests.blocking_recv() {
             let handled = match inbound {
                 Inbound::Request(request) => self.handle(*request),
@@ -1703,14 +1762,38 @@ impl Actor {
             }
             Request::RepoClone { req, repo, host } => return self.clone_again(req, &repo, &host),
             Request::GithubRepos { req, query } => self.look_up(req, Lookup::Repos(query)),
-            Request::GatewaySet { req, enabled, port } => {
-                let outcome = self.set_gateway(enabled, port);
+            Request::GatewaySet {
+                req,
+                enabled,
+                port,
+                pair_by_itself,
+            } => {
+                let outcome = self.set_gateway(enabled, port, pair_by_itself);
                 self.answer(req, before, outcome)?;
             }
-            Request::GatewayPair { req, name } => {
-                let outcome = self.ask_pairing(name);
+            Request::GatewayPair { req } => {
+                let outcome = self.ask_pairing();
                 self.answer(req, before, outcome)?;
             }
+            Request::GatewayAnswer { req, ask, pair } => return self.answer_ask(req, &ask, pair),
+            Request::RemoteOn { req } => {
+                self.update_channel(self.tailnet.channel());
+                if let Err(refusal) = self.prepare_socket() {
+                    return self.reply(Some(req), Err(refusal));
+                }
+                let judge = self.judge();
+                let _ = self.remote.send(RemoteCommand::On { req, judge });
+                // The section shows the turn-on under way until its outcome lands.
+                if !matches!(self.live.gateway.serve, ServeView::On { .. }) {
+                    self.live.gateway.serve = ServeView::Starting;
+                    self.publish_live();
+                }
+            }
+            Request::RemoteOff { req } => {
+                let judge = self.judge();
+                let _ = self.remote.send(RemoteCommand::Off { req, judge });
+            }
+            Request::RemoteCheck { req } => self.read_tailscale(Some(req)),
             Request::GatewayRevoke { req, device } => {
                 let outcome = self
                     .store
@@ -1924,6 +2007,14 @@ impl Actor {
                     self.read_unknown_access();
                 }
             }
+            EngineMessage::Remote(outcome) => return self.remote_done(*outcome),
+            EngineMessage::RemoteTick => {
+                if self.store.gateway().settings.enabled {
+                    self.read_tailscale(None);
+                }
+                return Ok(());
+            }
+            EngineMessage::JoinRead(read) => return self.joins_read(&read),
             EngineMessage::CandidatesFound(candidates) => {
                 if self.live.host_candidates == candidates {
                     return Ok(());
@@ -2221,33 +2312,50 @@ impl Actor {
         Ok(())
     }
 
-    /// Commits the gateway's new settings; a change ends what the old ones' listener showed,
-    /// and the gateway reads the new ones.
-    fn set_gateway(&mut self, enabled: bool, port: u16) -> Outcome {
-        let settings = GatewaySettings::new(enabled, port)
-            .map_err(|refusal| wire(&StoreError::Invalid(refusal.to_string())))?;
+    /// Commits the gateway's new settings and, when given, "pair by itself"; a field left out
+    /// stays as stored, so the section's Apply (the switch alone) never undoes a `remote.on` in
+    /// flight. A change of the settings ends what the old ones' listener showed, and the
+    /// gateway reads the new ones. A change of the switch alone is no new start (D7).
+    fn set_gateway(
+        &mut self,
+        enabled: Option<bool>,
+        port: Option<u16>,
+        pair_by_itself: Option<bool>,
+    ) -> Outcome {
+        let stored = self.store.gateway().settings;
+        let settings = GatewaySettings::new(
+            enabled.unwrap_or(stored.enabled),
+            port.unwrap_or(stored.port()),
+        )
+        .map_err(|refusal| wire(&StoreError::Invalid(refusal.to_string())))?;
         self.store
-            .set_gateway(settings)
+            .set_gateway(settings, pair_by_itself)
             .map_err(|error| wire(&error))?;
         self.republish_gateway();
         Ok(None)
     }
 
-    /// Makes the pending pairing of a device to be called `name`, replacing any before it, and
-    /// answers with its code. Nothing is stored.
-    fn ask_pairing(&mut self, name: String) -> Outcome {
-        let name = DeviceName::new(name)
-            .map_err(|refusal| wire(&StoreError::Invalid(refusal.to_string())))?;
+    /// Makes the pending pairing, replacing any before it, and answers with its code, good for
+    /// 10 minutes, and the pair address the QR code shows (D5): none while Tailscale gives no
+    /// DNS name. Nothing is stored.
+    fn ask_pairing(&mut self) -> Outcome {
         let bits = random::<5>().map_err(|error| {
             error_of(
                 ErrorCode::Io,
                 &format!("the system's random source failed: {error}"),
             )
         })?;
-        let pairing = Pairing::new(name, &self.store.now(), PairingCode::from_bits(bits));
+        let pairing = Pairing::new(&self.store.now(), PairingCode::from_bits(bits));
         let result = GatewayPairResult {
             code: pairing.code().as_str().to_owned(),
             expires_at: pairing.expires_at().clone(),
+            url: self
+                .live
+                .gateway
+                .tailnet
+                .dns_name
+                .as_deref()
+                .map(|dns_name| pair_url(dns_name, pairing.code())),
         };
         self.pairing = Some(pairing);
         serde_json::to_value(result)
@@ -2258,25 +2366,17 @@ impl Actor {
     /// Takes what the gateway asks or tells besides its clients' requests.
     fn gateway(&mut self, message: GatewayMessage) {
         match message {
-            GatewayMessage::Pair { code, answer } => {
-                let paired = self.pair(code.expose());
-                let committed = paired.as_ref().is_ok_and(Option::is_some);
-                match paired {
-                    Ok(Some(device)) => {
-                        // No socket took the token (its listener went while it waited): nobody
-                        // holds it, so the device it would sign in is forgotten at once.
-                        if let Err(Ok((_, id, _))) = answer.send(Ok(device)) {
-                            self.forget_device(&id);
-                        }
-                    }
-                    Err(refusal) => {
-                        let _ = answer.send(Err(refusal));
-                    }
-                    // No answer: the gateway closes the socket without a token.
-                    Ok(None) => {}
-                }
-                if committed && self.greeted {
-                    self.publish();
+            GatewayMessage::Join { ticket, answer } => self.take_join(ticket, answer),
+            GatewayMessage::Ask {
+                code,
+                user_agent,
+                asked,
+                verdict,
+            } => self.open_ask(code.expose(), user_agent.as_deref(), asked, verdict),
+            GatewayMessage::AskEnded(id) => {
+                self.verdicts.remove(&id);
+                if self.end_ask(&id).is_some() {
+                    self.publish_live();
                 }
             }
             GatewayMessage::Seen(id) => match self.store.device_seen(&id, &self.store.now()) {
@@ -2318,6 +2418,257 @@ impl Actor {
         }
     }
 
+    /// Takes a join (D3). One that the channel, its peer, its login header or the switch
+    /// refuses is answered at once and reads nothing. The others wait for one fresh `tailscale
+    /// status` read, started here when none runs: joins that come while it runs share it.
+    fn take_join(&mut self, ticket: JoinTicket, answer: oneshot::Sender<JoinAnswer>) {
+        let logins: Vec<&str> = ticket.logins.iter().map(String::as_str).collect();
+        let switch_on = self.store.gateway().pair_by_itself;
+        if let Err(refusal) =
+            may_read_for_a_join(ticket.channel, ticket.peer_is_tailscale, &logins, switch_on)
+        {
+            tracing::info!(?refusal, "a join pairs nothing by itself");
+            let _ = answer.send(Err(refusal));
+            return;
+        }
+        let reading = !self.joins.is_empty();
+        self.joins.push((ticket, answer));
+        if reading {
+            return;
+        }
+        let tailnet = Arc::clone(&self.tailnet);
+        let queue = self.batches.queue.clone();
+        tokio::spawn(async move {
+            // Dropped at the wait's end, the call's child is killed (`kill_on_drop`).
+            let read = match tokio::time::timeout(JOIN_READ_WAIT, tailnet.status()).await {
+                Ok(Ok(text)) => parse_status(&text),
+                Ok(Err(error)) => Err(error.failure().reason),
+                Err(_) => Err(format!(
+                    "tailscale status did not answer in {} s",
+                    JOIN_READ_WAIT.as_secs()
+                )),
+            };
+            if let Some(queue) = queue.upgrade() {
+                let message = EngineMessage::JoinRead(read);
+                let _ = queue.send(Inbound::Engine(message)).await;
+            }
+        });
+    }
+
+    /// Judges every waiting join on the fresh read (D3): one that passes `may_pair_by_itself`
+    /// pairs by itself; a failed read pairs none of them (no fall back on an older read). The
+    /// read is a fresh fact for the section too (D9). Each device that paired by itself is
+    /// announced on the desktop: one notification "<name> paired by itself" (D15; its click
+    /// shows the window, as no Question is open for it).
+    fn joins_read(&mut self, read: &Result<TailnetFacts, String>) -> Result<(), ServeError> {
+        let before = self.store.rev();
+        let live_before = self.live.gateway.clone();
+        let joins = std::mem::take(&mut self.joins);
+        match read {
+            Ok(facts) => self.live.gateway.tailnet = facts.clone(),
+            Err(reason) => tracing::warn!(%reason, "a join's tailscale status read failed"),
+        }
+        let mut announced = Vec::new();
+        for (ticket, answer) in joins {
+            let logins: Vec<&str> = ticket.logins.iter().map(String::as_str).collect();
+            let judged = read
+                .as_ref()
+                .map_err(|_| JoinRefusal::StatusUnread)
+                .and_then(|facts| {
+                    may_pair_by_itself(
+                        facts,
+                        ticket.channel,
+                        ticket.peer_is_tailscale,
+                        &logins,
+                        ticket.source,
+                        self.store.gateway().pair_by_itself,
+                    )
+                });
+            if let Err(refusal) = judged {
+                tracing::info!(?refusal, "a join pairs nothing by itself");
+                let _ = answer.send(Err(refusal));
+                continue;
+            }
+            // No answer when the device could not be committed: the socket closes `failed`.
+            let Some((token, id, name)) = self.pair_by_itself(ticket.user_agent.as_deref()) else {
+                continue;
+            };
+            // Announced only when its socket still waits for the answer; one that closed since
+            // is forgotten here, unnamed. A socket that then fails to send the token revokes
+            // its device itself (`GatewayPort::revoke`), after this announcement.
+            let announce = (id.clone(), name.clone());
+            match answer.send(Ok((token, id, name))) {
+                Ok(()) => announced.push(announce),
+                Err(Ok((_, id, _))) => {
+                    self.forget_device(&id);
+                }
+                Err(Err(_)) => {}
+            }
+        }
+        if self.store.rev() != before {
+            self.publish();
+        } else if self.live.gateway != live_before {
+            self.publish_live();
+        }
+        for (id, name) in announced {
+            let Ok(question) = QuestionId::new(format!("paired-{id}")) else {
+                continue;
+            };
+            self.send(Event::Notify {
+                question,
+                title: format!("{name} paired by itself"),
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Pairs a device by itself (D3, D18): named from its browser by the fixed lists (D6); the
+    /// oldest device paired by itself under the same name goes once 8 of them are paired. The
+    /// new device commits first and the oldest goes after, so a commit that fails replaces
+    /// nobody (its name is read as if the oldest were gone already). None when the device
+    /// could not be committed.
+    fn pair_by_itself(&mut self, user_agent: Option<&str>) -> Option<Paired> {
+        let base = device_name_of(user_agent, &[]);
+        let replaced = self.store.gateway().replaced_by_a_join(&base);
+        let name = device_name_of(user_agent, &self.taken_names_but(replaced.as_ref()));
+        let paired = self.commit_device(name, PairedBy::Itself)?;
+        if let Some(oldest) = replaced {
+            match self.store.revoke_device(&oldest) {
+                Ok(_) => {
+                    tracing::info!(device = %oldest, "a device paired by itself is replaced");
+                    self.republish_gateway();
+                }
+                Err(error) => {
+                    tracing::warn!(device = %oldest, %error, "a device paired by itself stays");
+                }
+            }
+        }
+        Some(paired)
+    }
+
+    /// The names a new device may not take (D6): every paired device's and every open ask's.
+    fn taken_names(&self) -> Vec<DeviceName> {
+        self.taken_names_but(None)
+    }
+
+    /// [`Self::taken_names`], but the name of device `left_out` (one that is about to go) is
+    /// free.
+    fn taken_names_but(&self, left_out: Option<&DeviceId>) -> Vec<DeviceName> {
+        let paired = self
+            .store
+            .gateway()
+            .devices
+            .iter()
+            .filter(|device| Some(&device.id) != left_out)
+            .map(|device| &device.name);
+        let asked = self.live.gateway.asks.iter().map(|ask| &ask.name);
+        paired.chain(asked).cloned().collect()
+    }
+
+    /// Takes a code a device sent (D5, D15): with [`MAX_ASKS`] asks open it is `busy` and the
+    /// code is not read; else a right code for the pending pairing makes a pairing ask, named
+    /// from the browser (D6), which waits for PAIR. A wrong code makes nothing.
+    fn open_ask(
+        &mut self,
+        code: &str,
+        user_agent: Option<&str>,
+        asked: oneshot::Sender<AskAnswer>,
+        verdict: oneshot::Sender<Verdict>,
+    ) {
+        let now = self.store.now();
+        let expired = self.drop_expired_asks(&now);
+        let made = may_ask(&self.live.gateway.asks).and_then(|()| {
+            self.pairing
+                .as_mut()
+                .ok_or(PairRefusal::Wrong)?
+                .try_code(code, &now)
+        });
+        if let Err(refusal) = made {
+            let _ = asked.send(Err(refusal));
+            if expired {
+                self.publish_live();
+            }
+            return;
+        }
+        let Ok(bits) = random::<8>() else {
+            tracing::warn!("the system's random source failed: no ask made");
+            return;
+        };
+        let id = AskId::from_bytes(bits);
+        let name = device_name_of(user_agent, &self.taken_names());
+        if asked.send(Ok((id.clone(), name.clone()))).is_ok() {
+            self.live
+                .gateway
+                .asks
+                .push(PairingAsk::new(id.clone(), name, &now));
+            self.verdicts.insert(id, verdict);
+        }
+        self.publish_live();
+    }
+
+    /// `gateway.answer` (D4, D15): PAIR pairs the asking device "with a code" and hands its
+    /// socket the token; DENY closes it `4403 denied`. Either ends the ask. An ask that ended,
+    /// or is past its 10 minutes, is `not_found`.
+    fn answer_ask(&mut self, req: String, ask: &AskId, pair: bool) -> Result<(), ServeError> {
+        let before = self.store.rev();
+        let expired = self.drop_expired_asks(&self.store.now());
+        // An ask past its 10 minutes keeps its way to the socket: the socket's own timer ends it
+        // `expired` and says so.
+        let open = self
+            .end_ask(ask)
+            .and_then(|ended| Some((ended, self.verdicts.remove(ask)?)));
+        let Some((ended, verdict)) = open else {
+            if expired {
+                self.publish_live();
+            }
+            let refusal = error_of(ErrorCode::NotFound, &format!("no open pairing ask {ask}"));
+            return self.reply(Some(req), Err(refusal));
+        };
+        let outcome = if pair {
+            match self.commit_device(ended.name, PairedBy::Code) {
+                Some(paired) => {
+                    // The socket closed meanwhile: nobody holds the token (RB-26).
+                    if let Err(Verdict::Paired((_, id, _))) = verdict.send(Verdict::Paired(paired))
+                    {
+                        self.forget_device(&id);
+                    }
+                    Ok(None)
+                }
+                None => Err(error_of(ErrorCode::Io, &"the device could not be paired")),
+            }
+        } else {
+            let _ = verdict.send(Verdict::Denied);
+            Ok(None)
+        };
+        if self.store.rev() == before {
+            self.publish_live();
+        }
+        self.answer(req, before, outcome).map(drop)
+    }
+
+    /// Removes ask `id` from the open ones; the ask, when it was open.
+    fn end_ask(&mut self, id: &AskId) -> Option<PairingAsk> {
+        let asks = &mut self.live.gateway.asks;
+        let at = asks.iter().position(|ask| ask.id == *id)?;
+        Some(asks.remove(at))
+    }
+
+    /// Removes the asks past their 10 minutes from the open ones (their sockets end them at the
+    /// same time, and say so); whether any went.
+    fn drop_expired_asks(&mut self, now: &Timestamp) -> bool {
+        let asks = &mut self.live.gateway.asks;
+        let before = asks.len();
+        asks.retain(|ask| ask.waits_at(now));
+        asks.len() != before
+    }
+
+    /// Ends every ask (D15): a new start of the gateway, `remote.off`. Each socket sees its
+    /// verdict's way go and closes.
+    fn end_every_ask(&mut self) {
+        self.live.gateway.asks.clear();
+        self.verdicts.clear();
+    }
+
     /// Forgets device `id`, which paired but whose token never reached its socket (RB-26), and
     /// hands the gateway the devices left; whether that committed (`false` when the device is
     /// gone already).
@@ -2336,60 +2687,215 @@ impl Actor {
         }
     }
 
-    /// Takes a pairing code a device typed against the pending pairing: on a good one, a new
-    /// token and device id, the device committed with the token's hash, and the token handed
-    /// back. `Ok(None)` when the token could not be drawn or the device not committed: no
+    /// Commits a new device called `name`, with a new token and id, and hands the gateway the
+    /// devices; none when the token could not be drawn or the device not committed, so no
     /// token goes out whose hash the store does not hold.
-    fn pair(&mut self, code: &str) -> Result<Option<(Token, DeviceId, DeviceName)>, PairRefusal> {
+    fn commit_device(&mut self, name: DeviceName, paired_by: PairedBy) -> Option<Paired> {
         let now = self.store.now();
-        let pairing = self.pairing.as_mut().ok_or(PairRefusal::Wrong)?;
-        pairing.try_code(code, &now)?;
-        let name = pairing.name().clone();
         let (token, id) = match (random::<32>(), random::<8>()) {
             (Ok(token), Ok(id)) => (Token::from_bytes(token), DeviceId::from_bytes(id)),
             (Err(error), _) | (_, Err(error)) => {
                 tracing::warn!(%error, "the system's random source failed: no device paired");
-                return Ok(None);
+                return None;
             }
         };
         let device = Device {
             id: id.clone(),
             name: name.clone(),
+            paired_by,
             token_hash: token.hash(),
             paired_at: now.clone(),
             last_seen_at: now,
         };
         if let Err(error) = self.store.pair_device(device) {
             tracing::warn!(%error, "a paired device did not commit");
-            return Ok(None);
+            return None;
         }
         self.republish_gateway();
-        tracing::info!(device = %id, "a device paired");
-        Ok(Some((token, id, name)))
+        tracing::info!(device = %id, ?paired_by, "a device paired");
+        Some((token, id, name))
+    }
+
+    /// The Tailscale-only channel's socket: `<data>/remote/gateway.sock` (D1).
+    fn socket_path(&self) -> PathBuf {
+        crate::gateway::socket_path(self.store.dir())
+    }
+
+    /// The socket the gateway listens on beside its port: while it is on and the channel is
+    /// `socket`.
+    fn socket(&self) -> Option<PathBuf> {
+        (self.store.gateway().settings.enabled && self.live.gateway.channel == Channel::Socket)
+            .then(|| self.socket_path())
+    }
+
+    /// The channel of the program found now (D17), the socket's when its path fits the
+    /// system's limit (D1); else `loopback`, with the line that says why.
+    fn update_channel(&mut self, found: Option<Channel>) {
+        let (channel, note) = match found {
+            Some(Channel::Socket) => {
+                let path = self.socket_path();
+                if path.as_os_str().len() < SOCKET_PATH_LIMIT {
+                    (Channel::Socket, None)
+                } else {
+                    (
+                        Channel::Loopback,
+                        Some(format!(
+                            "The socket path {} is longer than {} bytes. Jarvis serves on the loopback port: a new device waits for PAIR.",
+                            path.display(),
+                            SOCKET_PATH_LIMIT - 1
+                        )),
+                    )
+                }
+            }
+            Some(Channel::Loopback) | None => (Channel::Loopback, None),
+        };
+        self.live.gateway.channel = channel;
+        self.live.gateway.channel_note = note;
+    }
+
+    /// Binds the Tailscale-only channel's socket before `serve` names it (review I2), when the
+    /// channel is `socket` and the gateway does not serve that socket already; the gateway
+    /// takes it once the turn-on commits. A socket that cannot be made stops the turn-on before
+    /// Tailscale is touched.
+    fn prepare_socket(&mut self) -> Result<(), ProtocolError> {
+        if self.live.gateway.channel != Channel::Socket {
+            return Ok(());
+        }
+        let path = self.socket_path();
+        if self.gateway_settings.borrow().socket.as_ref() == Some(&path) {
+            return Ok(());
+        }
+        let mut handoff = self
+            .socket_handoff
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A turn-on still in flight bound it already: a second one serves the same socket
+        // (re-review 1, issue 1).
+        if handoff
+            .as_ref()
+            .is_some_and(|prepared| prepared.path() == path)
+        {
+            return Ok(());
+        }
+        let prepared = crate::gateway::prepare_socket(&path).map_err(|reason| {
+            error_of(
+                ErrorCode::Invalid,
+                &format!(
+                    "Jarvis cannot make its socket for Tailscale: {reason}. Nothing changed in Tailscale."
+                ),
+            )
+        })?;
+        *handoff = Some(prepared);
+        Ok(())
+    }
+
+    /// Jarvis's serve target and what tells its handler, as the actor knows them now.
+    fn judge(&self) -> Judge {
+        let port = self.store.gateway().settings.port();
+        Judge {
+            target: match self.live.gateway.channel {
+                Channel::Socket => ServeTarget::Socket(self.socket_path()),
+                Channel::Loopback => ServeTarget::Loopback(port),
+            },
+            gateway_port: port,
+            served: matches!(self.live.gateway.serve, ServeView::On { .. }),
+        }
+    }
+
+    /// Reads Tailscale (D9): its status, and Jarvis's serve handler while the Remote HUD is
+    /// on; `req` (a `remote.check`) is answered once the read is in.
+    fn read_tailscale(&mut self, req: Option<String>) {
+        self.update_channel(self.tailnet.channel());
+        let judge = self.store.gateway().settings.enabled.then(|| self.judge());
+        let _ = self.remote.send(RemoteCommand::Read { req, judge });
+    }
+
+    /// Folds in what a Tailscale command came to, and answers its request: a turn-on that
+    /// served commits the gateway on, a turn-off commits it off; a refusal changes nothing
+    /// stored.
+    fn remote_done(&mut self, outcome: RemoteOutcome) -> Result<(), ServeError> {
+        let before = self.store.rev();
+        let live_before = self.live.gateway.clone();
+        self.update_channel(outcome.channel);
+        if let Some(facts) = outcome.facts {
+            self.live.gateway.tailnet = facts;
+        }
+        if let Some(serve) = outcome.serve {
+            self.live.gateway.serve = serve;
+        }
+        let commit = match (outcome.done, &outcome.result) {
+            (Done::On, Ok(())) => Some(true),
+            (Done::Off, _) => Some(false),
+            (Done::Read, _) if outcome.funnel_off => Some(false),
+            _ => None,
+        };
+        let mut stored = Ok(());
+        if let Some(enabled) = commit {
+            let settings = self.store.gateway().settings;
+            if settings.enabled != enabled {
+                stored = GatewaySettings::new(enabled, settings.port())
+                    .map_err(|refusal| wire(&StoreError::Invalid(refusal.to_string())))
+                    .and_then(|settings| {
+                        self.store
+                            .set_gateway(settings, None)
+                            .map(drop)
+                            .map_err(|error| wire(&error))
+                    });
+            }
+        }
+        // `remote.off` ends every pairing ask (D15), whatever the gateway was.
+        if outcome.done == Done::Off {
+            self.end_every_ask();
+        }
+        // A turn-on that did not commit leaves no socket bound for it (its file goes).
+        if outcome.done == Done::On && commit.is_none() {
+            self.socket_handoff
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+        }
+        // A channel the read changed is a new start too (the socket comes or goes).
+        self.republish_gateway();
+        if self.store.rev() == before && self.live.gateway != live_before {
+            self.publish_live();
+        }
+        let Some(req) = outcome.req else {
+            return Ok(());
+        };
+        let answer = stored.and(
+            outcome
+                .result
+                .map(|()| None)
+                .map_err(|failure| error_of(ErrorCode::Invalid, &failure.reason)),
+        );
+        self.answer(req, before, answer).map(drop)
     }
 
     /// Hands the gateway the settings and devices the store holds now, each only when it
     /// changed. New settings are a new start: what the old ones' listener showed ends, and a
-    /// report of an older start is dropped from now on.
+    /// report of an older start is dropped from now on, and every pairing ask ends (its
+    /// listener closes, or its socket may no longer be the one Tailscale serves).
     fn republish_gateway(&mut self) {
-        let gateway = self.store.gateway();
-        let settings = gateway.settings;
+        let socket = self.socket();
+        let settings = self.store.gateway().settings;
         let mut started = None;
         self.gateway_settings.send_if_modified(|was| {
-            if was.settings == settings {
+            if was.settings == settings && was.socket == socket {
                 return false;
             }
             *was = GatewayStart {
                 start_no: was.start_no + 1,
                 settings,
+                socket,
             };
             started = Some(was.start_no);
             true
         });
         if let Some(start_no) = started {
             self.live.gateway.reset(start_no);
+            self.end_every_ask();
         }
-        let auths = gateway.auths();
+        let auths = self.store.gateway().auths();
         self.devices.send_if_modified(|was| {
             let changed = **was != *auths;
             if changed {

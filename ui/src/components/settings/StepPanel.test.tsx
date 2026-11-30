@@ -2,10 +2,11 @@ import { waitFor, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../../index.css";
+import { flowCase } from "../../transport/fixtureViews";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import { emptyFlowPatch, emptyLayer, emptyPatch } from "../../model/flowLayers";
-import { cleanUp, flowsDoc, flowsDocsSent, openFlows, SET_HERE } from "./flows-test-support";
+import { cleanUp, flowsDoc, flowsDocsSent, openFlows, planReviewerFrame, promptAt, SET_HERE } from "./flows-test-support";
 
 afterEach(cleanUp);
 
@@ -93,6 +94,7 @@ test("reset_goes_up_one_layer", async () => {
   const mine: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { merge: { ...emptyPatch(), options: { kind: "merge", method: "rebase", missingApprovals: "ask" } } } } } };
   const here: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { merge: { ...emptyPatch(), options: { kind: "merge", method: "merge", missingApprovals: "ask" } } } } } };
   const app = await openFlows({ inbox: [mineDoc({ flows: mine }), flowsDoc(here)] });
+  app.transport.showOnTake(flowCase("StepPanel: reset_goes_up_one_layer (2)"));
   await select("merge");
 
   const merge = row("Merge");
@@ -217,6 +219,8 @@ test("a value the engine refuses: the Apply bar says it refused 1 of 1 with its 
   await userEvent.type(within(cherry).getByRole("textbox", { name: "Cherry-pick by the field" }), "Release");
   await userEvent.type(within(cherry).getByRole("textbox", { name: "Its pattern" }), "^v(\\d+");
   await userEvent.type(within(cherry).getByRole("textbox", { name: "Onto the branch" }), "release/$1");
+  // The engine's refusal (`flow::refusal`'s cherry-pick pattern, which its tests pin), in its words.
+  app.transport.refuseNext("inbox.add", "invalid", "feature: cherryPick pattern is not a valid pattern: unclosed group");
   await apply();
 
   await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("The engine refused 1 of 1"));
@@ -244,6 +248,8 @@ const planOptionsSent = (app: Awaited<ReturnType<typeof openFlows>>) => planSent
 
 test("Rulings R4, R29: a Reset of the Plan card drops only the options; the plan reviewer's prompt keeps its own key", async () => {
   const app = await openFlows({ inbox: [flowsDoc(REVIEWER_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: promptAt("Review the plan my way.", "setHere", planReviewerFrame) });
+  app.transport.showOnTake(flowCase("StepPanel: Rulings R4, R29: a Reset of the Plan card drops only the options; the plan reviewer's prompt keeps its own key (2)"));
   await select("plan");
 
   await userEvent.click(within(row("Plan card")).getByRole("button", { name: /Reset/ }));

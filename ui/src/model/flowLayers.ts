@@ -5,8 +5,8 @@
  * one before: the HUD writes the whole layer back (`model/settings/flows.ts`). The snapshot's form of a flow
  * (`FlowView`) carries no prompt text, only where one is set. A code flow's own steps sit in its `steps` after their
  * point's step, numbered from their place (`7a`, `7b`: D13, D14, the engine's `ordered`); `ownAllowed` is D13's table.
- * The fixture transport resolves its snapshot with the same rules, each value with the value under the scope's own
- * layer (`viewOfFlow`'s `below`, Ruling R41); Settings reads that value from the snapshot, never from these rules. The fixed values (Rulings R7, R8) are the engine's tables: `fixedDecides` (who decides)
+ * Settings reads each value's layer under SET HERE from the snapshot (`StepView.below`, Ruling R41), never from these
+ * rules; the fixture transport shows the engine's own views (`transport/fixtureViews.ts`), so it resolves nothing here. The fixed values (Rulings R7, R8) are the engine's tables: `fixedDecides` (who decides)
  * and `takesIfFails` (which steps have a failure path). Pure: no React, no transport.
  */
 import flowsJson from "../../../fixtures/flows.json";
@@ -21,8 +21,6 @@ import type { FlowSource } from "../protocol/generated/FlowSource";
 import type { FlowView } from "../protocol/generated/FlowView";
 import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
-import type { LabelRule } from "../protocol/generated/LabelRule";
-import type { Layered } from "../protocol/generated/Layered";
 import type { OwnPoint } from "../protocol/generated/OwnPoint";
 import type { OwnStep } from "../protocol/generated/OwnStep";
 import type { OwnStepKind } from "../protocol/generated/OwnStepKind";
@@ -268,36 +266,10 @@ export function resolveFlow(id: FlowId, layers: readonly SourcedLayer[]): Resolv
   return { id: flow.id, name: nameAndKind.name, kind, steps, own: flow.own, ownSource };
 }
 
-/** Every flow id `layers` hold: the built-in ones, then the user flows in the order the layers name them (`flow_ids`). */
-export function flowIds(layers: readonly SourcedLayer[]): FlowId[] {
-  const ids = [...BUILT_IN_FLOWS];
-  for (const { layer } of layers) {
-    for (const id of Object.keys(layer.flows).toSorted()) {
-      if (!ids.includes(id)) {
-        ids.push(id);
-      }
-    }
-  }
-  return ids;
-}
-
-/** Every flow `layers` resolve, in `flowIds`' order. */
-export function resolveAll(layers: readonly SourcedLayer[]): ResolvedFlow[] {
-  return flowIds(layers).flatMap((id) => {
-    const flow = resolveFlow(id, layers);
-    return flow === null ? [] : [flow];
-  });
-}
-
 /** A step's settings with no prompt text, and where each prompt set comes from (`without_prompts`). */
 function withoutPrompts(settings: StepSettings, sources: StepSources): { settings: StepSettings; promptSet: FlowSource | null; reviewerPromptSet: FlowSource | null } {
   const { prompt, reviewerPrompt, ...rest } = settings;
   return { settings: { ...structuredClone(rest), prompt: null }, promptSet: prompt === null ? null : sources.prompt, reviewerPromptSet: (reviewerPrompt ?? null) === null ? null : sources.reviewerPrompt };
-}
-
-/** The flow `id` of `kind` as the layers `below` resolve it; a user flow they do not hold is its kind's base (`below_of`, Ruling R41). */
-export function belowOf(id: FlowId, kind: FlowKind, below: readonly SourcedLayer[]): ResolvedFlow | null {
-  return resolveFlow(id, below) ?? resolveFlow(id, [{ source: "default", layer: { ...emptyLayer(), flows: { [id]: { ...emptyFlowPatch(), kind } } } }]);
 }
 
 /**
@@ -331,16 +303,6 @@ export function viewOfFlow(flow: ResolvedFlow, below: ResolvedFlow | null = flow
   };
 }
 
-/** The label rules `layers` give, whole from the newest layer that sets them. */
-export function labelRulesOf(layers: readonly SourcedLayer[]): Layered<LabelRule[]> {
-  for (const { source, layer } of [...layers].reverse()) {
-    if (layer.labelRules !== null) {
-      return { value: structuredClone(layer.labelRules), source };
-    }
-  }
-  return { value: [], source: "default" };
-}
-
 type Of<K extends InboxDoc["kind"]> = Extract<InboxEntry, { kind: K }>;
 
 /** The newest taken doc of `inbox` that `pick` keeps (`byTaking`: the one the engine took last). */
@@ -365,20 +327,12 @@ export function newestFlowsDoc(inbox: Iterable<InboxEntry>, repo: string): Of<"f
   return newestTaken(inbox, (entry): entry is Of<"flows"> => entry.kind === "flows" && entry.repo.toLowerCase() === wanted);
 }
 
-/**
- * The layers over the built-in flows, lowest first: My defaults', then the flow file the fake engine holds accepted for
- * `repo` (`file`), then `repo`'s own when one is named (`layers_of`).
- */
-export function layersOf(inbox: Iterable<InboxEntry>, repo: string | null, file: FlowLayer | null = null): SourcedLayer[] {
+/** The layers over the built-in flows, lowest first: My defaults', then `repo`'s own when one is named (`layers_of`). */
+export function layersOf(inbox: Iterable<InboxEntry>, repo: string | null): SourcedLayer[] {
   const entries = [...inbox];
+  const mine = newestMyDefaultsDoc(entries)?.flows;
   const here = repo === null ? undefined : newestFlowsDoc(entries, repo)?.layer;
-  return [...layersBelow(entries, repo === null ? null : file), ...(here === undefined ? [] : [{ source: "setHere" as const, layer: here }])];
-}
-
-/** The layers under a repository's own, lowest first: My defaults', then its accepted flow file (`layers_below`). */
-export function layersBelow(inbox: Iterable<InboxEntry>, file: FlowLayer | null = null): SourcedLayer[] {
-  const mine = newestMyDefaultsDoc(inbox)?.flows;
-  return [...(mine === undefined ? [] : [{ source: "myDefault" as const, layer: mine }]), ...(file === null ? [] : [{ source: "repoFile" as const, layer: file }])];
+  return [...(mine === undefined ? [] : [{ source: "myDefault" as const, layer: mine }]), ...(here === undefined ? [] : [{ source: "setHere" as const, layer: here }])];
 }
 
 /** `layer` with no prompt text: each step's full prompt and step 5's plan reviewer's (its own key, R29) left out (`scrub_prompts`). */

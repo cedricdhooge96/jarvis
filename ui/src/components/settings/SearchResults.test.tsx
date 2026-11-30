@@ -29,21 +29,20 @@ const sectionLinks = () => [...document.querySelectorAll<HTMLElement>("[data-act
 
 test("the settings found are link rows with no Use default, and the sections found are links to them", async () => {
   const view = viewOf();
-  const port = settingsOf(view).find((each) => each.key === "remote.port")!;
+  const pairByItself = settingsOf(view).find((each) => each.key === "remote.pairByItself")!;
   const opened: string[] = [];
-  render(<SearchResults query="port" {...resultsOf(view, "port", stage(EMPTY_DRAFT, port, 18800))} onOpen={(key) => opened.push(key)} onOpenSection={(id) => opened.push(id)} />);
+  render(<SearchResults query="tailscale" {...resultsOf(view, "tailscale", stage(EMPTY_DRAFT, pairByItself, false))} onOpen={(key) => opened.push(key)} onOpenSection={(id) => opened.push(id)} />);
 
-  expect(screen.getByRole("region", { name: '2 settings match "port"' }).dataset["part"]).toBe("search-results");
-  // The dev server's port of a repository's Setup, and the Remote HUD's.
-  expect(links()).toEqual(["setup:acme/demo:devServer", "remote.port"]);
-  const row = document.querySelector<HTMLElement>('[data-setting-link="remote.port"]')!;
-  expect([row.querySelector("[data-part=crumb]")?.textContent, row.querySelector("[data-part=staged-mark]")?.textContent]).toEqual(["REMOTE HUD", "18765 → 18800"]);
+  expect(screen.getByRole("region", { name: '1 setting matches "tailscale"' }).dataset["part"]).toBe("search-results");
+  expect(links()).toEqual(["remote.pairByItself"]);
+  const row = document.querySelector<HTMLElement>('[data-setting-link="remote.pairByItself"]')!;
+  expect([row.querySelector("[data-part=crumb]")?.textContent, row.querySelector("[data-part=staged-mark]")?.textContent]).toEqual(["REMOTE HUD", "on → off"]);
   expect(row.querySelector("[data-action=use-default]")).toBeNull();
   expect(sectionLinks()).toEqual(["remote"]);
 
-  await userEvent.click(within(row).getByRole("button", { name: /Port/ }));
+  await userEvent.click(within(row).getByRole("button", { name: /Pair by itself/ }));
   await userEvent.click(document.querySelector<HTMLElement>("[data-action=open-section][data-section=remote]")!);
-  expect(opened).toEqual(["remote.port", "remote"]);
+  expect(opened).toEqual(["remote.pairByItself", "remote"]);
 });
 
 test("a section with no setting is found by its word", () => {

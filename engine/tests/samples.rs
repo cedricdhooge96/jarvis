@@ -49,8 +49,11 @@ fn sample_through(name: &str, original: &Value) -> Result<Value, Box<dyn Error>>
         through::<Usage>(original)
     } else if name == "host-test-result.json" {
         through::<HostTestResult>(original)
-    } else if name == "gateway-view.json" {
+    } else if name.starts_with("gateway-view") {
         through::<GatewayView>(original)
+    } else if name == "pairing-ask.json" {
+        // An open pairing ask, as `GatewayView.asks` holds it (user-flow P6).
+        through::<jarvis_engine::protocol::PairingAskView>(original)
     } else if name == "repo-choices.json" {
         // `github.repos`'s result (user-flow P5, C10).
         through::<Vec<jarvis_engine::protocol::RepoChoice>>(original)

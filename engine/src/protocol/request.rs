@@ -8,8 +8,8 @@ use super::{ErrorCode, ProtocolError};
 use crate::domain::flow::{PromptWhich, StepKey};
 use crate::domain::tools::{SignInCode, Tool};
 use crate::domain::{
-    AssetId, DeviceId, FlowId, HostConfig, HostKind, HostName, HostSettings, InboxDoc, InboxId,
-    Source,
+    AskId, AssetId, DeviceId, FlowId, HostConfig, HostKind, HostName, HostSettings, InboxDoc,
+    InboxId, Source,
 };
 use crate::store::AssetMeta;
 
@@ -211,26 +211,77 @@ pub enum Request {
         /// Its path overrides and clone folders.
         settings: HostSettings,
     },
-    /// Turns the gateway on or off, on `port`. `invalid` for a port below 1024. Off keeps the
-    /// paired devices; on again needs no new pairing.
+    /// Turns the gateway on or off, on `port`, and sets "pair by itself" (D7). `invalid` for a
+    /// port below 1024. Off keeps the paired devices; on again needs no new pairing. A change
+    /// of `pairByItself` alone closes no socket. Each field left out stays as stored: the
+    /// Remote HUD section's Apply sends `pairByItself` alone, so it never undoes a `remote.on`
+    /// in flight (TURN ON is an action, D7); `enabled` and `port` are for the e2e harness and a
+    /// port conflict.
     #[serde(rename = "gateway.set")]
     GatewaySet {
         /// The caller's request id.
         req: String,
-        /// Whether it listens.
-        enabled: bool,
-        /// The loopback port it listens on.
-        port: u16,
+        /// Whether it listens; absent: as stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        enabled: Option<bool>,
+        /// The loopback port it listens on; absent: as stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        port: Option<u16>,
+        /// Whether a join by the desktop's own Tailscale user on the Tailscale-only channel
+        /// pairs by itself; absent: as stored.
+        #[serde(
+            rename = "pairByItself",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional)]
+        pair_by_itself: Option<bool>,
     },
-    /// Asks for a pairing code for a device to be called `name`; the reply's `result` is
-    /// `GatewayPairResult`. It replaces any pending code. `invalid` for a name the device name
-    /// rule refuses.
+    /// Asks for a pairing code; the reply's `result` is `GatewayPairResult` (the code, when it
+    /// ends, 10 minutes on, and the pair address the QR code shows, D5). It replaces any
+    /// pending code. The device's name comes from its browser, by the fixed lists (D6), when
+    /// its code makes an ask.
     #[serde(rename = "gateway.pair")]
     GatewayPair {
         /// The caller's request id.
         req: String,
-        /// The device's name; text, so a refusal can word a bad one.
-        name: String,
+    },
+    /// PAIR or DENY on a PAIR card (D4, D15): `pair` true pairs the asking device, false closes
+    /// its socket `4403 denied`. From the desktop or a paired device; `not_found` for an ask
+    /// that ended.
+    #[serde(rename = "gateway.answer")]
+    GatewayAnswer {
+        /// The caller's request id.
+        req: String,
+        /// The ask.
+        ask: AskId,
+        /// PAIR (true) or DENY (false).
+        pair: bool,
+    },
+    /// TURN ON WITH TAILSCALE (D7): an action, not a setting. The engine reads Tailscale, runs
+    /// `serve` for its channel unless Jarvis's handler is there already (D8), then turns the
+    /// gateway on. `invalid` with D8's or D14's line, and nothing changed, when it cannot.
+    /// Desktop only.
+    #[serde(rename = "remote.on")]
+    RemoteOn {
+        /// The caller's request id.
+        req: String,
+    },
+    /// TURN OFF (D7): removes Jarvis's own serve handler (D8) and turns the gateway off.
+    /// Desktop only.
+    #[serde(rename = "remote.off")]
+    RemoteOff {
+        /// The caller's request id.
+        req: String,
+    },
+    /// RE-CHECK (board 7.4): reads Tailscale now, whether the Remote HUD is on or off, and
+    /// answers `ok` once `gateway.tailscale` shows the read. Desktop only.
+    #[serde(rename = "remote.check")]
+    RemoteCheck {
+        /// The caller's request id.
+        req: String,
     },
     /// Forgets a paired device and its token: its sockets close. `not_found` for an id no
     /// device has.
@@ -357,7 +408,7 @@ pub enum Request {
 }
 
 /// Every request's `type`, as the frames name them.
-pub const REQUEST_TYPES: [&str; 29] = [
+pub const REQUEST_TYPES: [&str; 33] = [
     "hello",
     "inbox.add",
     "inbox.withdraw",
@@ -378,6 +429,10 @@ pub const REQUEST_TYPES: [&str; 29] = [
     "gateway.set",
     "gateway.pair",
     "gateway.revoke",
+    "gateway.answer",
+    "remote.on",
+    "remote.off",
+    "remote.check",
     "issues.list",
     "source.preview",
     "tool.install",
@@ -437,6 +492,10 @@ impl Request {
             Self::GatewaySet { .. } => "gateway.set",
             Self::GatewayPair { .. } => "gateway.pair",
             Self::GatewayRevoke { .. } => "gateway.revoke",
+            Self::GatewayAnswer { .. } => "gateway.answer",
+            Self::RemoteOn { .. } => "remote.on",
+            Self::RemoteOff { .. } => "remote.off",
+            Self::RemoteCheck { .. } => "remote.check",
             Self::IssuesList { .. } => "issues.list",
             Self::SourcePreview { .. } => "source.preview",
             Self::ToolInstall { .. } => "tool.install",
@@ -473,6 +532,10 @@ impl Request {
             | Self::GatewaySet { req, .. }
             | Self::GatewayPair { req, .. }
             | Self::GatewayRevoke { req, .. }
+            | Self::GatewayAnswer { req, .. }
+            | Self::RemoteOn { req }
+            | Self::RemoteOff { req }
+            | Self::RemoteCheck { req }
             | Self::IssuesList { req, .. }
             | Self::SourcePreview { req, .. }
             | Self::ToolInstall { req, .. }
@@ -508,6 +571,10 @@ impl Request {
             | Self::GatewaySet { req: id, .. }
             | Self::GatewayPair { req: id, .. }
             | Self::GatewayRevoke { req: id, .. }
+            | Self::GatewayAnswer { req: id, .. }
+            | Self::RemoteOn { req: id }
+            | Self::RemoteOff { req: id }
+            | Self::RemoteCheck { req: id }
             | Self::IssuesList { req: id, .. }
             | Self::SourcePreview { req: id, .. }
             | Self::ToolInstall { req: id, .. }
@@ -547,6 +614,16 @@ impl Request {
             }
             Self::GatewayRevoke { .. } => {
                 Some("gateway.revoke forgets a paired device; revoke one at the desktop")
+            }
+            // User-flow P6 (D4, §10 rule 7): the switch changes the desktop's Tailscale.
+            Self::RemoteOn { .. } => {
+                Some("remote.on turns the Remote HUD on; turn it on at the desktop")
+            }
+            Self::RemoteOff { .. } => {
+                Some("remote.off turns the Remote HUD off; turn it off at the desktop")
+            }
+            Self::RemoteCheck { .. } => {
+                Some("remote.check reads the desktop's Tailscale; check it at the desktop")
             }
             Self::DevApply { .. } => Some("dev.apply is the desktop's debug seam"),
             // User-flow P5 (Global Constraints, §10 rule 7): what changes a machine stays the
@@ -588,7 +665,9 @@ impl Request {
             | Self::PromptGet { .. }
             | Self::HostRescan { .. }
             | Self::IssuesList { .. }
-            | Self::SourcePreview { .. } => None,
+            | Self::SourcePreview { .. }
+            // D4: a paired device may press PAIR or DENY on a PAIR card (spec §5.7).
+            | Self::GatewayAnswer { .. } => None,
         }
     }
 }

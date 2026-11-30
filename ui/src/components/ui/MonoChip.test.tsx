@@ -126,3 +126,9 @@ test("MonoChip.State says a machine's state in board 0.1's capitals: red when go
   expect([getComputedStyle(gone).textTransform, getComputedStyle(unticked).textTransform]).toEqual(["uppercase", "uppercase"]);
   expect(getComputedStyle(gone).color).not.toBe(getComputedStyle(unticked).color);
 });
+
+test("MonoChip.State in green says a state that holds by itself: Tailscale found, a device paired by itself (board 7.4)", () => {
+  render(<MonoChip.State tone="success">paired by itself</MonoChip.State>);
+  const chip = screen.getByText("paired by itself");
+  expect([getComputedStyle(chip).color, getComputedStyle(chip).borderTopColor, getComputedStyle(chip).textTransform]).toEqual(["rgb(91, 227, 154)", "rgb(91, 227, 154)", "uppercase"]);
+});

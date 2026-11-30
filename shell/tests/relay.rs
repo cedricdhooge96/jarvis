@@ -7,28 +7,42 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jarvis_engine::protocol::{RelayFrame, RelayPayload};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-/// The frames one channel received, in order, as the UI would parse them.
+/// The texts one channel received, in order, as the UI would read them.
 #[derive(Clone, Default)]
-struct Received(Arc<Mutex<Vec<RelayFrame>>>);
+struct Received(Arc<Mutex<Vec<String>>>);
 
 impl Received {
-    fn channel(&self) -> Channel<RelayFrame> {
-        let frames = Arc::clone(&self.0);
+    fn channel(&self) -> Channel {
+        let texts = Arc::clone(&self.0);
         Channel::new(move |body: InvokeResponseBody| {
-            let frame: RelayFrame = body.deserialize()?;
-            frames
+            let InvokeResponseBody::Json(text) = body else {
+                panic!("the relay sends JSON text only");
+            };
+            texts
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(frame);
+                .push(text);
             Ok(())
         })
     }
 
-    fn frames(&self) -> Vec<RelayFrame> {
+    fn texts(&self) -> Vec<String> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The frames, each text parsed as the UI parses it.
+    #[expect(
+        clippy::expect_used,
+        reason = "a test helper; allow-expect-in-tests covers only #[test] fns"
+    )]
+    fn frames(&self) -> Vec<RelayFrame> {
+        self.texts()
+            .iter()
+            .map(|text| serde_json::from_str(text).expect("each text is a RelayFrame"))
+            .collect()
     }
 }
 
@@ -49,7 +63,9 @@ mod relay {
         EngineState, EngineStatus, Event, GatewayView, RelayFrame, RelayPayload, Reply, Request,
         SnapshotFrame,
     };
-    use jarvis_shell::engine::{ChannelSink, EngineControl, FrameSink, LaunchSpec, Supervisor};
+    use jarvis_shell::engine::{
+        ChannelSink, EngineControl, FrameSink, LaunchSpec, SnapshotLine, Supervisor,
+    };
     use jarvis_shell::notify::Notice;
     use serde_json::json;
     use tokio::time::{Instant, sleep};
@@ -187,6 +203,31 @@ mod relay {
         let received = Received::default();
         sink.replace(received.channel());
         assert_eq!(received.frames(), [status(2, EngineState::Restarting)]);
+    }
+
+    /// A subscribe after the snapshot gets the very text the engine wrote, in its envelope: the
+    /// shell never parsed it (its `state` here is no `HudState`), so nothing changed it.
+    #[test]
+    fn a_late_subscriber_gets_the_last_snapshot_unchanged() {
+        let sink = ChannelSink::default();
+        let line = r#"{"type":"snapshot","rev":3,"state":"NOT A STATE","note":"é \u00e9 \" kept"}"#;
+        let kept = SnapshotLine::of_engine_line(1, line).unwrap();
+        let first = Received::default();
+        sink.replace(first.channel());
+        sink.deliver(status(1, EngineState::Ready));
+        sink.deliver_snapshot(kept.clone());
+
+        let late = Received::default();
+        sink.replace(late.channel());
+        let texts = late.texts();
+        assert_eq!(texts.len(), 2, "status, then snapshot: {texts:#?}");
+        assert_eq!(texts[1], kept.text());
+        assert_eq!(
+            texts[1],
+            r#"{"generation":1,"frame":{"kind":"event","type":"snapshot","rev":3,"state":"NOT A STATE","note":"é \u00e9 \" kept"}}"#
+        );
+        assert_eq!(first.texts()[1], texts[1], "the live send is the same text");
+        assert_eq!(sink.last_snapshot(), Some(kept));
     }
 
     #[test]

@@ -30,7 +30,6 @@ on:
       - "docs/**"
       - "*.md"
       - ".claude/**"
-      - "ci/runners/README.md"
       - "ui/src/components/ui/README.md"
   workflow_dispatch:
     inputs:

@@ -2,14 +2,9 @@ import cloneFolderCases from "../../../fixtures/clone-folder-cases.json" with { 
 import claudeWaits from "../../../fixtures/samples/tool-action-claude-waits.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import mergeCases from "../../../fixtures/merge-cases.json";
+import type { DeviceView } from "../protocol/generated/DeviceView";
 import type { HostSettings } from "../protocol/generated/HostSettings";
 import type { HostTestResult } from "../protocol/generated/HostTestResult";
-import type { FlowLayer } from "../protocol/generated/FlowLayer";
-import type { FlowPreview } from "../protocol/generated/FlowPreview";
-import type { FlowsExport } from "../protocol/generated/FlowsExport";
-import type { FlowsImport } from "../protocol/generated/FlowsImport";
-import type { FlowsSaved } from "../protocol/generated/FlowsSaved";
-import type { FlowVersion } from "../protocol/generated/FlowVersion";
 import type { HudState } from "../protocol/generated/HudState";
 import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
@@ -22,14 +17,10 @@ import type { StartRow } from "../protocol/generated/StartRow";
 import { PROTOCOL_VERSION } from "../protocol/version";
 import { LOCAL_HOST } from "./localHost";
 import type { HostView } from "../protocol/generated/HostView";
-import { FIXTURE_NAMES, FIXTURE_NEW_PAIRING_CODE, FIXTURE_PAIRING_CODE, FixturePairing, FixtureTransport, fakeCloneFolder, GATEWAY_OFF, loadFixture } from "./fixture";
+import { FIXTURE_DEVICE_NAME, FIXTURE_NAMES, FIXTURE_PAIRING_CODE, FixturePairing, FixtureTransport, fakeCloneFolder, GATEWAY_OFF, loadFixture } from "./fixture";
 import { NOT_A_CODE, pairRefusalText } from "../model/pairing";
-import { emptyFlowPatch, emptyLayer, emptyPatch } from "../model/flowLayers";
-import reviewFrame from "../../../engine/prompts/review.frame.md?raw";
-import reviewText from "../../../engine/prompts/review.md?raw";
-import workerText from "../../../engine/prompts/worker.md?raw";
-import planReviewerText from "../../../engine/prompts/review-plan.md?raw";
-import planReviewerFrame from "../../../engine/prompts/review-plan.frame.md?raw";
+import { emptyLayer } from "../model/flowLayers";
+import { defaultMyDefaults, defaultRepoFlows, flowCase } from "./fixtureViews";
 
 /** A workspace with no batch, no Item, no Question and no inbox doc. */
 const EMPTY = { now: "2026-10-30T10:00:00.000Z", hud: { workspace: { batches: {}, looseBeganAt: null, paused: null }, items: {}, questions: {} }, inbox: [] };
@@ -93,44 +84,53 @@ describe("FixtureTransport", () => {
     ]);
     expect(snapshot.hostCandidates).toEqual([]);
     expect(snapshot.github).toEqual({ state: "ok" });
-    expect(snapshot.gateway).toEqual({ enabled: false, port: 18765, listening: false, error: null, devices: [] });
+    expect(snapshot.gateway).toEqual({ enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] });
   });
 
   describe("the gateway, as the engine's rules", () => {
-    test("gateway.set commits the settings and refuses a port below 1024", async () => {
+    test("gateway.set stores what it carries, the switch too, and one without the switch is refused by name", async () => {
       const transport = new FixtureTransport(loadFixture("working"));
       const frames = recorder(transport);
-      const low = await transport.send({ type: "gateway.set", req: "g1", enabled: true, port: 80 });
-      expect([low.ok, low.error?.code]).toEqual([false, "invalid"]);
+      const bare = await transport.send({ type: "gateway.set", req: "g1", enabled: true, port: 18765 });
+      expect([bare.ok, bare.error]).toEqual([false, { code: "invalid", message: "the fixture has no reply for a gateway.set without pairByItself" }]);
 
-      const set = await transport.send({ type: "gateway.set", req: "g2", enabled: true, port: 18800 });
+      const set = await transport.send({ type: "gateway.set", req: "g2", enabled: true, port: 18800, pairByItself: false });
 
       expect(set.ok).toBe(true);
-      expect(lastSnapshot(frames).gateway).toMatchObject({ enabled: true, port: 18800, listening: false });
+      expect(lastSnapshot(frames).gateway).toMatchObject({ enabled: true, port: 18800, pairByItself: false, listening: false });
+
+      // The section's Apply sends the switch alone: the stored on and port stay, as the engine keeps them.
+      const alone = await transport.send({ type: "gateway.set", req: "g3", pairByItself: true });
+
+      expect(alone.ok).toBe(true);
+      expect(lastSnapshot(frames).gateway).toMatchObject({ enabled: true, port: 18800, pairByItself: true });
     });
 
-    test("gateway.pair answers an 8-letter code good for 5 minutes, and a bad name is invalid", async () => {
+    test("gateway.pair, gateway.answer, remote.on and remote.off answer a driver's reply, and change nothing", async () => {
       const transport = new FixtureTransport(loadFixture("working"));
-      const reply = await transport.send({ type: "gateway.pair", req: "p1", name: "Pixel 9" });
-      expect(reply.result).toEqual({ code: expect.stringMatching(/^[0-9A-HJKMNP-TV-Z]{8}$/), expiresAt: "2026-10-30T10:05:00.000Z" });
-      const bad = await transport.send({ type: "gateway.pair", req: "p2", name: "a\nb" });
-      expect(bad.error?.code).toBe("invalid");
-    });
-
-    test("each gateway.pair's code differs from the one before, as the engine's new code replaces the last", async () => {
-      const transport = new FixtureTransport(loadFixture("working"));
-      const codes = [];
-      for (const req of ["p1", "p2", "p3"]) {
-        codes.push(((await transport.send({ type: "gateway.pair", req, name: "Pixel 9" })).result as { code: string }).code);
+      const frames = recorder(transport);
+      for (const type of ["gateway.pair", "remote.on", "remote.off"] as const) {
+        expect((await transport.send({ type, req: `${type}-1` })).error).toEqual({ code: "invalid", message: `the fixture has no reply for ${type}` });
       }
-      expect(codes).toEqual([FIXTURE_PAIRING_CODE, FIXTURE_NEW_PAIRING_CODE, FIXTURE_PAIRING_CODE]);
+      const code = { code: FIXTURE_PAIRING_CODE, expiresAt: "2026-10-30T10:10:00.000Z", url: `https://desk.tail-example.invalid/#pair=${FIXTURE_PAIRING_CODE}` };
+      transport.setReply("gateway.pair", { ok: true, result: code });
+      transport.setReply("remote.on", { ok: true });
+      expect((await transport.send({ type: "gateway.pair", req: "p1" })).result).toEqual(code);
+      expect((await transport.send({ type: "remote.on", req: "r1" })).ok).toBe(true);
+      const answer = { type: "gateway.answer", req: "a1", ask: "k1", pair: true } as const;
+      expect((await transport.send(answer)).error).toEqual({ code: "invalid", message: "the fixture has no reply for gateway.answer" });
+      transport.setReply("gateway.answer", { ok: true }, { ask: "k1", pair: true });
+      expect((await transport.send({ ...answer, req: "a2" })).ok).toBe(true);
+      expect((await transport.send({ ...answer, req: "a3", pair: false })).ok).toBe(false);
+      expect(lastSnapshot(frames).gateway).toEqual(GATEWAY_OFF);
     });
 
     test("failNext refuses the next request with that code", async () => {
       const transport = new FixtureTransport(loadFixture("working"));
+      transport.setReply("gateway.pair", { ok: true, result: { code: FIXTURE_PAIRING_CODE, expiresAt: "2026-10-30T10:10:00.000Z", url: null } });
       transport.failNext("invalid");
-      expect((await transport.send({ type: "gateway.pair", req: "p1", name: "Pixel 9" })).error?.code).toBe("invalid");
-      expect((await transport.send({ type: "gateway.pair", req: "p2", name: "Pixel 9" })).ok).toBe(true);
+      expect((await transport.send({ type: "gateway.pair", req: "p1" })).error?.code).toBe("invalid");
+      expect((await transport.send({ type: "gateway.pair", req: "p2" })).ok).toBe(true);
     });
 
     test("gateway.revoke of an unknown device is not_found", async () => {
@@ -140,7 +140,7 @@ describe("FixtureTransport", () => {
     });
 
     test("gateway.revoke of a seeded device commits the list without it", async () => {
-      const phone = { id: "00000000000000a1", name: "Phone", pairedAt: "2026-10-30T09:00:00Z", lastSeenAt: "2026-10-30T09:59:00Z", connected: false };
+      const phone: DeviceView = { id: "00000000000000a1", name: "Phone", pairedBy: "code", pairedAt: "2026-10-30T09:00:00Z", lastSeenAt: "2026-10-30T09:59:00Z", connected: false };
       const transport = new FixtureTransport(loadFixture("working"), { gateway: { ...GATEWAY_OFF, devices: [phone] } });
       const frames = recorder(transport);
       expect(lastSnapshot(frames).gateway.devices).toEqual([phone]);
@@ -154,7 +154,7 @@ describe("FixtureTransport", () => {
       const frames = recorder(transport);
       transport.setGateway({ ...GATEWAY_OFF, enabled: true, listening: true });
       expect(lastSnapshot(frames).gateway).toMatchObject({ enabled: true, listening: true, error: null });
-      await transport.send({ type: "gateway.set", req: "g1", enabled: true, port: 18800 });
+      await transport.send({ type: "gateway.set", req: "g1", enabled: true, port: 18800, pairByItself: true });
       expect(lastSnapshot(frames).gateway).toMatchObject({ enabled: true, port: 18800, listening: false, error: null });
     });
 
@@ -435,22 +435,20 @@ describe("FixtureTransport", () => {
     expect(bad).toMatchObject({ ok: false, error: { code: "invalid", message: "not a repository: demo" } });
   });
 
-  test("a second doc of one setting is stamped after the first, as the engine's take_time (W3)", async () => {
+  // The fake's clock stands still at `now`, so it stamps each doc it takes 1 ms after the one before: the doc sent last
+  // is the newest, as on the engine (whose own stamping rule, `take_time`, its tests pin).
+  test("each doc the fake takes is stamped after the one it took before", async () => {
     const transport = new FixtureTransport(loadFixture("working"));
     const frames = recorder(transport);
     const ahead: InboxDoc = { kind: "repoSettings", repo: "acme/demo", workerCeiling: "c2/high", at: "2026-11-07T10:01:00.000Z", doneAt: null, note: null };
-    const behind: InboxDoc = { ...ahead, repo: "Acme/Demo", workerCeiling: "c2/medium", at: "2026-11-07T10:00:00.000Z" };
-    const other: InboxDoc = { ...ahead, repo: "acme/api", at: "2026-11-07T10:00:30.000Z" };
+    const behind: InboxDoc = { ...ahead, workerCeiling: "c2/medium", at: "2026-11-07T10:00:00.000Z" };
 
     expect(await transport.send(inboxAdd("r1", "1793354460000-repoSettings-a", ahead))).toMatchObject({ ok: true });
     expect(await transport.send(inboxAdd("r2", "1793354400000-repoSettings-b", behind))).toMatchObject({ ok: true });
-    expect(await transport.send(inboxAdd("r3", "1793354430000-repoSettings-c", other))).toMatchObject({ ok: true });
 
-    const doneAt = (id: string) => lastSnapshot(frames).inbox.find((entry) => entry.id === id)?.doneAt;
-    const first = doneAt("1793354460000-repoSettings-a");
-    expect(first).not.toBeNull();
-    expect(Date.parse(doneAt("1793354400000-repoSettings-b") ?? "")).toBe(Date.parse(first ?? "") + 1);
-    expect(doneAt("1793354430000-repoSettings-c")).toBe(first);
+    const doneAt = (id: string) => Date.parse(lastSnapshot(frames).inbox.find((entry) => entry.id === id)?.doneAt ?? "");
+    expect(doneAt("1793354460000-repoSettings-a")).toBeGreaterThanOrEqual(Date.parse(transport.now));
+    expect(doneAt("1793354400000-repoSettings-b")).toBe(doneAt("1793354460000-repoSettings-a") + 1);
   });
 
 
@@ -633,6 +631,16 @@ describe("FixturePairing, the pair screen on a fixture page", () => {
     expect(new FixturePairing({ outOfDate: false }).pairingView()).toEqual({ kind: "pairing", sending: false, problem: null });
   });
 
+  test("starts on the code of the address for `?pair=scanned`; Pair makes the ask, which waits for PAIR; Try again after an end shows the field", () => {
+    const pairing = new FixturePairing({ scanned: true });
+    expect(pairing.pairingView()).toEqual({ kind: "scanned", sending: false, problem: null });
+    pairing.pairScanned();
+    expect(pairing.pairingView()).toEqual({ kind: "asked", name: FIXTURE_DEVICE_NAME });
+    pairing.show({ kind: "ended", problem: pairRefusalText("denied") });
+    pairing.tryAgain();
+    expect(pairing.pairingView()).toEqual({ kind: "pairing", sending: false, problem: null });
+  });
+
   test("a remote fixture page that skips the pair screen starts linked", () => {
     expect(new FixturePairing({ linked: true }).pairingView()).toEqual({ kind: "linked" });
   });
@@ -649,363 +657,101 @@ describe("FixturePairing, the pair screen on a fixture page", () => {
     pairing.pair(FIXTURE_PAIRING_CODE);
     expect(pairing.pairingView()).toEqual({ kind: "linked" });
   });
-
-  test("its code is the one the fake engine's gateway.pair answers", async () => {
-    const reply = await new FixtureTransport(loadFixture("working")).send({ type: "gateway.pair", req: "p1", name: "Phone" });
-    expect((reply.result as { code: string }).code).toBe(FIXTURE_PAIRING_CODE);
-  });
 });
 
-// User-flow P4 Task 1: the skills went (D15); the snapshot carries each repository's flows and My defaults, with no
-// prompt's text; the flow requests answer in the engine's shape and words (Task 15: flow.preview, flows.history,
-// flows.compare, flows.export, from the taken flows docs).
-describe("FixtureTransport flows, as the engine's", () => {
-  const flowsDoc = (layer: FlowLayer, at = "2026-10-30T10:00:00.000Z"): InboxDoc => ({ kind: "flows", repo: "acme/demo", layer, at, doneAt: null, note: null });
-  test("an accepted flow file is the layer under a repository's own: each value says the value below SET HERE (Ruling R41)", () => {
-    const fixture = loadFixture("working");
-    const repo = "acme/demo";
-    // A taken `flows` doc names the repository: its own layer, empty.
-    const own = { id: "1793354400000-flows-a", ...flowsDoc({ shared: null, flows: {}, labelRules: null, deleted: [] }), doneAt: "2026-10-30T10:00:00.000Z" } as InboxEntry;
-    const file: FlowLayer = { shared: null, flows: { feature: { name: null, kind: null, steps: { qa: { on: false, decides: null, model: null, instructions: null, prompt: null, runWhen: null, ifFails: null, options: null } }, own: null } }, labelRules: [{ label: "docs", flow: "quick-fix" }], deleted: [] };
-    const snapshot = lastSnapshot(recorder(new FixtureTransport({ ...fixture, inbox: [...fixture.inbox, own], flowFiles: { [repo]: file } })));
-    const shown = snapshot.flows[repo]!;
-    const qa = shown.flows.find(({ id }) => id === "feature")!.steps.find(({ key }) => key === "qa")!;
-    expect([qa.settings.on, qa.sources.on]).toEqual([false, "repoFile"]);
-    expect([qa.below?.settings.on, qa.below?.sources.on]).toEqual([false, "repoFile"]);
-    expect(shown.labelRulesBelow).toEqual({ value: [{ label: "docs", flow: "quick-fix" }], source: "repoFile" });
-  });
-
-  test("each connected repository has the five built-in flows, My defaults its defaults, and no prompt text travels", () => {
-    const snapshot = lastSnapshot(recorder(new FixtureTransport(loadFixture("working"))));
-
-    expect(snapshot).not.toHaveProperty("skills");
-    expect(Object.keys(snapshot.flows)).toEqual(snapshot.repos.map(({ repo }) => repo));
-    for (const { flows, labelRules, file } of Object.values(snapshot.flows)) {
-      expect(flows!.map(({ id, kind }) => [id, kind])).toEqual([
-        ["feature", "code"],
-        ["quick-fix", "code"],
-        ["quick-task", "code"],
-        ["research", "research"],
-        ["brainstorm", "brainstorm"],
-      ]);
-      expect([labelRules, file]).toEqual([{ value: [], source: "default" }, null]);
+// User-flow P6 Task 1 (finding S-U1, Ruling P5-R43): the fake engine restates no flow rule. Its snapshot shows the
+// engine's own views (`fixtures/flow-views.json`, which the engine's test holds equal), and the flow requests answer
+// only what a driver set; the engine's tests pin each rule (`flow::verdicts`, `flow::refusal`, `flow_file`,
+// `flow_history`, `prompt::view`, the settings refusals).
+describe("FixtureTransport flows: the engine's views and the replies a driver sets", () => {
+  test("the_fixture_restates_no_rule", () => {
+    const sources = import.meta.glob(["./*.ts", "!./*.test.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+    expect(Object.keys(sources)).toContain("./fixture.ts");
+    for (const [path, text] of Object.entries(sources)) {
+      // No module that restates an engine rule: the three the fake had (P5-R43) are gone, and none may come back.
+      expect(text, path).not.toMatch(/from "\.\/(flowRules|flowFileFake|settingsRules)"/);
+      // No rule of the flows defined here: the preview's verdicts, the refusals of a flows doc, the layering of `flow_of`.
+      expect(text, path).not.toMatch(/function (previewOf|flowsRefusal|remoteFlowsRefusal|resolveAll|flowVersions|compareWithDefault|importOf|restoreOf|promptOf|settingsRefusal|repoSetupRefusal|shownAllowList)\b/);
+      expect(text, path).not.toMatch(/\b(resolveFlow|resolveAll|layersOf|layersBelow|belowOf|viewOfFlow)\(/);
     }
-    const feature = snapshot.myDefaults.flows.find(({ id }) => id === "feature")!;
-    expect(feature.steps.map(({ number }) => number)).toEqual(["1", "2", "3", "4", "4b", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]);
-    expect(feature.steps.filter(({ required }) => required).map(({ key }) => key)).toEqual(["issue", "rate", "workspace", "implement", "publish", "cleanUp"]);
-    expect([snapshot.myDefaults.permissionMode, snapshot.myDefaults.workerFloor, snapshot.myDefaults.workerCeiling]).toEqual([
-      { value: "safeAuto", source: { kind: "default" } },
-      { value: "c1/medium", source: { kind: "default" } },
-      { value: "c3/high", source: { kind: "default" } },
-    ]);
-    // The snapshot says whether a full prompt is set, never its text.
-    const steps = [...snapshot.myDefaults.flows, ...Object.values(snapshot.flows).flatMap((repo) => repo!.flows)].flatMap((flow) => flow.steps);
-    expect(steps.every(({ settings, promptSet, reviewerPromptSet }) => settings.prompt === null && promptSet === null && reviewerPromptSet === null)).toBe(true);
-    expect(steps.every(({ settings }) => settings.reviewerPrompt === undefined)).toBe(true);
   });
 
-  test("flow.preview walks a flow on an issue in the engine's words, and commits nothing (board 3.7, D22)", async () => {
-    // The parity state connects acme/demo; its #102 is board 3.7's issue, with no rating yet and no dev server.
-    const transport = new FixtureTransport(loadFixture("parity"));
-    const before = (await transport.send({ type: "hello", req: "h", protocol: PROTOCOL_VERSION })).rev;
-    const reply = await transport.send({ type: "flow.preview", req: "f1", repo: "acme/demo", flow: "feature", ref: "#102" });
-
-    expect(reply).toMatchObject({ ok: true, rev: before });
-    const preview = (reply as { result: FlowPreview }).result;
-    expect(preview.title).toBe("#102 Add CSV export");
-    const row = (key: string) => preview.rows.find((each) => each.key === key);
-    expect([row("issue"), row("start"), row("plan"), row("qa"), row("merge")].map((each) => [each?.number, each?.name, each?.verdict])).toEqual([
-      ["1", "Read or create the issue", { kind: "runs" }],
-      ["3", "Start", { kind: "asksYou", why: "you start it" }],
-      // No rating on the Item: a rule that reads one depends on it (D22).
-      ["5", "Plan", { kind: "dependsOn", why: "the rating: runs when the rating asks for a plan" }],
-      ["10", "Manual QA", { kind: "skipped", why: "no dev server" }],
-      ["13", "Merge", { kind: "asksYou", why: "your Yes" }],
-    ]);
-    expect(preview.needsYou).toEqual(["Start", "Merge"]);
-    // The engine's refusals: a repository not connected, an issue it does not know, a flow it does not have.
-    expect(await transport.send({ type: "flow.preview", req: "f2", repo: "acme/none", flow: "feature", ref: "#1" })).toMatchObject({ ok: false, error: { code: "invalid", message: "not a connected repository: acme/none" } });
-    expect(await transport.send({ type: "flow.preview", req: "f3", repo: "acme/demo", flow: "feature", ref: "acme/other#1" })).toMatchObject({ ok: false, error: { code: "invalid", message: "not an issue of acme/demo: acme/other#1" } });
-    expect(await transport.send({ type: "flow.preview", req: "f4", repo: "acme/demo", flow: "f9", ref: "#102" })).toMatchObject({ ok: false, error: { code: "not_found", message: "acme/demo has no flow f9" } });
-    expect(await transport.send({ type: "flow.preview", req: "f5", repo: "acme/demo", flow: "feature", ref: "#999" })).toMatchObject({ ok: false, error: { code: "not_found", message: "no issue acme/demo#999" } });
+  test("a_request_with_no_canned_reply_is_refused_by_name", async () => {
+    const transport = new FixtureTransport(loadFixture("working"));
+    const requests: Request[] = [
+      { type: "flow.preview", req: "a", repo: "acme/demo", flow: "feature", ref: "#102" },
+      { type: "flows.history", req: "b", repo: "acme/demo" },
+      { type: "flows.compare", req: "c", repo: "acme/demo", flow: "feature" },
+      { type: "flows.export", req: "d", repo: "acme/demo", flow: null },
+      { type: "flows.import", req: "e", repo: "acme/demo", text: "{}" },
+      { type: "flows.restore", req: "f", repo: "acme/demo", version: "1-flows-demo" },
+      { type: "flows.save", req: "g", repo: "acme/demo" },
+      { type: "prompt.get", req: "h", repo: "acme/demo", flow: "feature", step: "implement", which: "main" },
+    ];
+    const before = transport.inbox();
+    for (const request of requests) {
+      expect(await transport.send(request), request.type).toMatchObject({ ok: false, rev: 1, error: { code: "invalid", message: `the fixture has no reply for ${request.type}` } });
+    }
+    expect(transport.inbox()).toEqual(before);
   });
 
-  test("flows.history, flows.compare and flows.export answer from the taken flows docs, in the engine's keys", async () => {
-    const transport = new FixtureTransport(loadFixture("parity"));
-    const first: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { qa: { ...emptyPatch(), on: false } } } } };
-    const second: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { qa: { ...emptyPatch(), on: false }, checks: { ...emptyPatch(), ifFails: "retry" } } } } };
-    await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(first, "2026-10-30T10:00:00.000Z")));
-    await transport.send(inboxAdd("b", "2-flows-demo", flowsDoc(second, "2026-10-30T11:00:00.000Z")));
+  test("a set reply answers each request of its kind; the newest that matches wins, and nothing commits", async () => {
+    const transport = new FixtureTransport(loadFixture("working"));
+    const implement = { editable: "Implement it.", frame: "{editable}", source: "default" };
+    const review = { editable: "Review it.", frame: "{editable}", source: "setHere" };
+    transport.setReply("prompt.get", { ok: true, result: implement });
+    transport.setReply("prompt.get", { ok: true, result: review }, { step: "review" });
+    transport.setReply("flows.history", { ok: false, error: { code: "not_found", message: "no such repository" } });
+    const get = (step: string) => transport.send({ type: "prompt.get", req: step, repo: "acme/demo", flow: "feature", step, which: "main" } as Request);
 
-    const history = await transport.send({ type: "flows.history", req: "h", repo: "acme/demo" });
-    expect((history as { result: FlowVersion[] }).result.map(({ doc, by, changes }) => [doc, by, changes])).toEqual([
-      ["2-flows-demo", "desktop", [{ key: "feature.checks.ifFails", step: "checks", from: "stop", to: "retry" }]],
-      ["1-flows-demo", "desktop", [{ key: "feature.qa.on", step: "qa", from: "on", to: "off" }]],
-    ]);
-    expect(await transport.send({ type: "flows.compare", req: "c", repo: "acme/demo", flow: "feature" })).toMatchObject({
-      ok: true,
-      result: [
-        { key: "feature.checks.ifFails", step: "checks", from: "stop", to: "retry" },
-        { key: "feature.qa.on", step: "qa", from: "on", to: "off" },
-      ],
-    });
-    const exported = await transport.send({ type: "flows.export", req: "e", repo: "acme/demo", flow: null });
-    expect((exported as { result: FlowsExport }).result.text).toBe('{\n  "jarvis": 1,\n  "flows": {\n    "feature": {\n      "steps": {\n        "checks": {\n          "ifFails": "retry"\n        },\n        "qa": {\n          "on": false\n        }\n      }\n    }\n  }\n}\n');
-    expect(await transport.send({ type: "flows.compare", req: "x", repo: "acme/demo", flow: "f9" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await get("implement")).toMatchObject({ ok: true, rev: 1, result: implement });
+    expect(await get("review")).toMatchObject({ ok: true, rev: 1, result: review });
+    expect(await transport.send({ type: "flows.history", req: "h", repo: "acme/demo" })).toMatchObject({ ok: false, error: { code: "not_found", message: "no such repository" } });
+    transport.setFlowsSave({ ok: true, result: { branch: "jarvis/flows-0123456789ab", number: 57, url: "https://github.com/acme/demo/pull/57", held: [] } });
+    expect(await transport.send({ type: "flows.save", req: "s", repo: "acme/demo" })).toMatchObject({ ok: true, result: { number: 57 } });
   });
 
-  test("flows.import answers the engine's FlowsImport: the changes from now, each new command, what it left out and the layer; or the line", async () => {
-    const transport = new FixtureTransport(loadFixture("parity"));
-    const docs: FlowLayer = { ...emptyLayer(), flows: { f1: { ...emptyFlowPatch(), name: "Docs only", kind: "code" } } };
-    await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(docs)));
-    const file = {
-      jarvis: 1,
-      flows: {
-        feature: { own: [{ id: "o1", point: "afterImplement", kind: { kind: "command", command: "pnpm audit --prod" }, name: "Audit", settings: { on: true, decides: "automatic", runWhen: { kind: "always" }, ifFails: "stop", options: { kind: "none" } } }] },
-        f1: { name: "Spikes", kind: "research" },
-      },
-    };
-    const reply = await transport.send({ type: "flows.import", req: "i", repo: "acme/demo", text: JSON.stringify(file, null, 2) });
-    expect(reply.ok).toBe(true);
-    const read = reply.result as Extract<FlowsImport, { changes: unknown }>;
-    expect(read.changes).toEqual([{ key: "feature.own", step: "o1", from: null, to: "Command · pnpm audit --prod after Implement" }]);
-    expect(read.newCommands).toEqual(["pnpm audit --prod"]);
-    // Ruling R36: the file's f1 names another kind than the local f1: left out, named, the local flow kept.
-    expect(read.leftOut).toEqual(["Spikes in the file has the id of your flow Docs only, with another kind"]);
-    expect(read.layer?.flows["f1"]).toMatchObject({ name: "Docs only", kind: "code" });
-    expect(read.layer?.flows["feature"]?.own?.[0]?.id).toBe("o1");
-    // Nothing commits: a read.
-    expect(reply.rev).toBe((await transport.send({ type: "flows.history", req: "h", repo: "acme/demo" })).rev);
-
-    expect((await transport.send({ type: "flows.import", req: "j", repo: "acme/demo", text: '{\n  "jarvis": 1,\n  "flows": {},\n  "allowList": []\n}\n' })).result).toEqual({ line: 4, why: '"allowList": a flow file holds no permission or allow list' });
-    expect((await transport.send({ type: "flows.import", req: "k", repo: "acme/demo", text: '{\n  "jarvis": 1,\n  "flows": {\n' })).result).toMatchObject({ line: 4 });
-    expect(await transport.send({ type: "flows.import", req: "l", repo: "acme/none", text: "{}" })).toMatchObject({ ok: false, error: { code: "invalid", message: "not a connected repository: acme/none" } });
+  test("the snapshot shows the engine's default views, or the case of the fixture's docs, for each repository", () => {
+    const plain = lastSnapshot(recorder(new FixtureTransport(loadFixture("working"))));
+    expect(plain.myDefaults).toEqual(defaultMyDefaults());
+    for (const view of Object.values(plain.flows)) {
+      expect(view).toEqual(defaultRepoFlows());
+    }
+    // `parity` holds a `flows` doc of acme/site and a `myDefaults` doc: the engine's views of them.
+    const parity = lastSnapshot(recorder(new FixtureTransport(loadFixture("parity"))));
+    const views = flowCase("parity");
+    expect(parity.flows["acme/site"]).toEqual(views.repos["acme/site"]);
+    expect(parity.flows["acme/demo"]).toEqual(views.other);
+    expect(parity.myDefaults).toEqual(views.myDefaults);
   });
 
-  test("flows.import compares over every layer, as the engine's change_from_now: My defaults included", async () => {
-    const transport = new FixtureTransport(loadFixture("parity"));
-    const qaOff: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { qa: { ...emptyPatch(), on: false } } } } };
-    const mine = { kind: "myDefaults", flows: qaOff, at: "2026-10-30T09:00:00.000Z", doneAt: null, note: null } as InboxDoc;
-    expect(await transport.send(inboxAdd("m", "1-myDefaults-a", mine))).toMatchObject({ ok: true });
-    const docs: FlowLayer = { ...emptyLayer(), flows: { f1: { ...emptyFlowPatch(), name: "Docs only", kind: "code" } } };
-    await transport.send(inboxAdd("a", "2-flows-demo", flowsDoc(docs)));
-
-    // A value equal to the one My defaults give is no change; a label rule naming the local flow is kept and named.
-    const file = { jarvis: 1, flows: { feature: { steps: { qa: { on: false } } } }, labelRules: [{ label: "docs", flow: "f1" }] };
-    const read = (await transport.send({ type: "flows.import", req: "i", repo: "acme/demo", text: JSON.stringify(file, null, 2) })).result as Extract<FlowsImport, { changes: unknown }>;
-    expect(read.changes).toEqual([{ key: "labelRules.docs", step: null, from: null, to: "f1" }]);
-    expect(read.layer?.labelRules).toEqual([{ label: "docs", flow: "f1" }]);
-
-    // The engine's rules of the flows, over My defaults: refused at line 1 with the reason.
-    const broken = { jarvis: 1, flows: { feature: { steps: { publish: { on: false } } } } };
-    expect((await transport.send({ type: "flows.import", req: "j", repo: "acme/demo", text: JSON.stringify(broken, null, 2) })).result).toMatchObject({ line: 1, why: expect.stringMatching(/^feature: step 11 Open the PR is Required and cannot be off; /) });
+  test("a docs set with no case of the golden file is an error that names its docs", () => {
+    const doc = { id: "1-flows-nowhere", kind: "flows", repo: "acme/demo", layer: { ...emptyLayer(), labelRules: [{ label: "held-by-no-case", flow: "feature" }] }, at: EMPTY.now, doneAt: EMPTY.now, note: null } as InboxEntry;
+    expect(() => new FixtureTransport({ ...structuredClone(EMPTY), inbox: [doc] })).toThrow(/no case of fixtures\/flow-views\.json holds the docs 1-flows-nowhere/);
   });
 
-  test("flows.restore answers the change from now to a saved version; a restores doc takes that version's whole layer, prompts included", async () => {
-    const transport = new FixtureTransport(loadFixture("parity"));
-    const first: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { implement: { ...emptyPatch(), prompt: "Old way." } } } } };
-    const second: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { qa: { ...emptyPatch(), on: false } } }, f1: { ...emptyFlowPatch(), name: "Docs only", kind: "code" } } };
-    await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(first, "2026-10-30T10:00:00.000Z")));
-    await transport.send(inboxAdd("b", "2-flows-demo", flowsDoc(second, "2026-10-30T11:00:00.000Z")));
-
-    const reply = await transport.send({ type: "flows.restore", req: "r", repo: "acme/demo", version: "1-flows-demo" });
-    expect(reply.result).toEqual({
-      changes: [
-        { key: "feature.implement.prompt", step: "implement", from: null, to: "set" },
-        { key: "feature.qa.on", step: "qa", from: "off", to: "on" },
-        { key: "f1", step: null, from: "Docs only", to: null },
-      ],
-      newCommands: ["prompt of Implement, tests first"],
-      leftOut: [],
-    });
-    expect(await transport.send({ type: "flows.restore", req: "s", repo: "acme/demo", version: "9-flows-demo" })).toMatchObject({ ok: false, error: { code: "not_found", message: "acme/demo has no saved version 9-flows-demo" } });
-
-    // The mark: whatever layer the doc carries, the engine takes the version's.
-    expect(await transport.send(inboxAdd("c", "3-flows-demo", { ...flowsDoc(second, "2026-10-30T12:00:00.000Z"), restores: "1-flows-demo" } as InboxDoc))).toMatchObject({ ok: true });
-    const taken = transport.inbox().find((entry) => entry.id === "3-flows-demo");
-    expect(taken?.kind === "flows" ? [taken.layer.flows["f1"], taken.layer.flows["feature"]?.steps.qa] : null).toEqual([undefined, undefined]);
-    const read = await transport.send({ type: "prompt.get", req: "p", repo: "acme/demo", flow: "feature", step: "implement", which: "main" });
-    expect(read.result).toMatchObject({ editable: "Old way.", source: "setHere" });
-    expect(await transport.send(inboxAdd("d", "4-flows-demo", { ...flowsDoc(second, "2026-10-30T13:00:00.000Z"), restores: "9-flows-demo" } as InboxDoc))).toMatchObject({ ok: false, error: { code: "not_found" } });
-  });
-
-  test("flows.save answers FlowsSaved, or the engine's refusal; a remote device may not send it", async () => {
-    const transport = new FixtureTransport(loadFixture("parity"));
-    const saved = await transport.send({ type: "flows.save", req: "s", repo: "acme/demo" });
-    expect(saved).toMatchObject({ ok: true, result: { number: expect.any(Number), held: [] } });
-    const result = saved.result as FlowsSaved;
-    expect(result.branch).toMatch(/^jarvis\/flows-[0-9a-f]{12}$/);
-    expect(result.url).toBe(`https://github.com/acme/demo/pull/${result.number}`);
-
-    // A driver sets what the engine answers next: the write guard's lines, or a refusal.
-    transport.setFlowsSave({ ok: true, result: { branch: "jarvis/flows-<commit>", number: null, url: null, held: ["would push jarvis/flows-<commit>", "would open a PR for jarvis/flows-<commit>"] } });
-    expect((await transport.send({ type: "flows.save", req: "t", repo: "acme/demo" })).result).toMatchObject({ number: null, held: ["would push jarvis/flows-<commit>", "would open a PR for jarvis/flows-<commit>"] });
-    transport.setFlowsSave({ ok: false, error: { code: "invalid", message: "the repository already has this flow file" } });
-    expect(await transport.send({ type: "flows.save", req: "u", repo: "acme/demo" })).toMatchObject({ ok: false, error: { code: "invalid", message: "the repository already has this flow file" } });
-    expect(await transport.send({ type: "flows.save", req: "v", repo: "acme/none" })).toMatchObject({ ok: false, error: { code: "invalid", message: "not a connected repository: acme/none" } });
-
-    const remote = new FixtureTransport(loadFixture("parity"), { device: "Phone" });
-    expect(await remote.send({ type: "flows.save", req: "w", repo: "acme/demo" })).toMatchObject({
-      ok: false,
-      error: { code: "invalid", message: "flows.save pushes with the desktop user's credentials; save to the repository at the desktop" },
-    });
-  });
-
-  const PROMPT: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { implement: { ...emptyPatch(), prompt: "My way.", instructions: "Mine." } } } } };
-
-  test("a taken flows doc is the repository's whole layer: SET HERE in the snapshot, its prompt out of it, prompt.get reads it", async () => {
+  test("a sent flows doc is listed and changes no view; a driver shows the next view with setFlows, at a new rev", async () => {
     const transport = new FixtureTransport(loadFixture("working"));
     const frames = recorder(transport);
-    expect(await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(PROMPT)))).toMatchObject({ ok: true });
+    const doc: InboxDoc = { kind: "flows", repo: "acme/demo", layer: emptyLayer(), at: EMPTY.now, doneAt: null, note: null };
+    expect(await transport.send(inboxAdd("a", "1793354400000-flows-a", doc))).toMatchObject({ ok: true, rev: 2 });
+    expect(lastSnapshot(frames).inbox.find((entry) => entry.id === "1793354400000-flows-a")).toMatchObject({ kind: "flows", note: null });
+    // The engine would list acme/demo now (a taken doc names it); the fake lists the repositories its views name.
+    expect(lastSnapshot(frames).flows["acme/demo"]).toBeUndefined();
 
-    const snapshot = lastSnapshot(frames);
-    const implement = snapshot.flows["acme/demo"]!.flows[0]!.steps.find(({ key }) => key === "implement")!;
-    expect([implement.settings.instructions, implement.sources.instructions, implement.settings.prompt, implement.promptSet]).toEqual(["Mine.", "setHere", null, "setHere"]);
-    const entry = snapshot.inbox.find(({ id }) => id === "1-flows-demo") as Extract<InboxEntry, { kind: "flows" }>;
-    expect(entry.layer.flows["feature"]?.steps.implement?.prompt).toBeNull();
-    expect(await transport.send({ type: "prompt.get", req: "p", repo: "acme/demo", flow: "feature", step: "implement", which: "main" })).toMatchObject({ ok: true, result: { editable: "My way.", source: "setHere" } });
-
-    // A newer doc that leaves the prompt out resets it, as the engine's whole layer does.
-    expect(await transport.send(inboxAdd("b", "2-flows-demo", flowsDoc(emptyLayer(), "2026-10-30T10:01:00.000Z")))).toMatchObject({ ok: true });
-    expect(await transport.send({ type: "prompt.get", req: "q", repo: "acme/demo", flow: "feature", step: "implement", which: "main" })).toMatchObject({ ok: true, result: { editable: workerText, source: "default" } });
+    const views = flowCase("parity");
+    transport.setFlows({ ...views, repos: { "acme/demo": views.repos["acme/site"]! } });
+    expect(lastSnapshot(frames).rev).toBe(3);
+    expect(lastSnapshot(frames).flows["acme/demo"]).toEqual(views.repos["acme/site"]);
+    expect(lastSnapshot(frames).myDefaults).toEqual(views.myDefaults);
   });
 
-  test("a flows doc with a plan reviewer's prompt over 64 KiB is invalid with its reason line, not too_large (Rulings R29, R30)", async () => {
+  test("failNext refuses the next request with the engine's words a driver gives", async () => {
     const transport = new FixtureTransport(loadFixture("working"));
-    const layer: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { plan: { ...emptyPatch(), reviewerPrompt: "x".repeat(64 * 1024 + 1) } } } } };
-    const reply = await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(layer)));
-    expect(reply).toMatchObject({ ok: false, error: { code: "invalid" } });
-    expect((reply.error?.message ?? "").split("\n")).toContain("feature step 5: a full prompt is over 64 KiB");
-  });
-
-  test("a flows doc that switches off a needed or a Required step is invalid, every reason one per line", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const layer: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { merge: { ...emptyPatch(), on: false }, publish: { ...emptyPatch(), on: false } } } } };
-    const reply = await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(layer)));
-    expect(reply).toMatchObject({ ok: false, error: { code: "invalid" } });
-    expect(reply.error?.message.split("\n")).toEqual([
-      "feature: step 11 Open the PR is Required and cannot be off",
-      "feature: step 12 Follow CI and reviews needs step 11 Open the PR, which is off",
-      "feature: step 14 After the merge needs step 13 Merge, which is off",
-    ]);
-  });
-
-  test("deleting_a_flow_a_rule_names_is_refused", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const made: FlowLayer = { ...emptyLayer(), flows: { f1: { ...emptyFlowPatch(), name: "Docs only", kind: "code" } }, labelRules: [{ label: "docs", flow: "f1" }] };
-    expect(await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(made)))).toMatchObject({ ok: true });
-
-    // D3: a user flow a label rule names cannot be deleted; the refusal names the rule.
-    const deleted: FlowLayer = { ...made, flows: {}, deleted: ["f1"] };
-    const reply = await transport.send(inboxAdd("b", "2-flows-demo", flowsDoc(deleted, "2026-10-30T10:01:00.000Z")));
-    expect(reply).toMatchObject({ ok: false, error: { code: "invalid" } });
-    expect(reply.error?.message.split("\n")).toContain('f1 cannot be deleted: the label rule "docs" names it');
-    // A built-in flow is never deleted, only reset; a rule to a flow the repository lacks is refused.
-    const builtIn = await transport.send(inboxAdd("c", "3-flows-demo", flowsDoc({ ...emptyLayer(), deleted: ["feature"], labelRules: [{ label: "x", flow: "f9" }] }, "2026-10-30T10:02:00.000Z")));
-    expect(builtIn.error?.message.split("\n")).toEqual(["feature: a built-in flow cannot be deleted, only reset", 'the label rule "x" names f9, which is deleted']);
-  });
-
-  const OWN_SETTINGS = { on: true, decides: "automatic" as const, model: null, instructions: null, prompt: null, runWhen: { kind: "always" as const }, ifFails: "stop" as const, options: { kind: "checks" as const, fixRounds: 3 } };
-
-  test("an own step the engine refuses: its type at a point it may not take, a text over 4 KiB", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const layer: FlowLayer = {
-      ...emptyLayer(),
-      flows: {
-        feature: {
-          ...emptyFlowPatch(),
-          own: [
-            { id: "o1", point: "afterPlan", kind: { kind: "command", command: "npm run lint" }, name: "Lint", settings: OWN_SETTINGS },
-            { id: "o2", point: "afterImplement", kind: { kind: "gate", question: "x".repeat(5000) }, name: "Ask", settings: OWN_SETTINGS },
-          ],
-        },
-      },
-    };
-    const reply = await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(layer)));
-    expect(reply.error?.message.split("\n")).toEqual(["feature Ask: its text is over 4 KiB", "feature: Lint is a command, which cannot run after the plan"]);
-  });
-
-  test("own steps are in the flow's steps after their point, numbered from their place (D14)", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const frames = recorder(transport);
-    const layer: FlowLayer = {
-      ...emptyLayer(),
-      flows: {
-        feature: {
-          ...emptyFlowPatch(),
-          own: [
-            { id: "o4", point: "afterImplement", kind: { kind: "command", command: "npm run lint" }, name: "Lint", settings: OWN_SETTINGS },
-            { id: "o2", point: "afterImplement", kind: { kind: "freshAgent", text: "Check the tests." }, name: "Tests", settings: OWN_SETTINGS },
-          ],
-        },
-      },
-    };
-    expect(await transport.send(inboxAdd("a", "1-flows-demo", flowsDoc(layer)))).toMatchObject({ ok: true });
-    const steps = lastSnapshot(frames).flows["acme/demo"]!.flows[0]!.steps;
-    const at = steps.findIndex(({ key }) => key === "implement");
-    expect(steps.slice(at, at + 4).map(({ key, number, name }) => [key, number, name])).toEqual([
-      ["implement", "7", "Implement, tests first"],
-      ["o4", "7a", "Lint"],
-      ["o2", "7b", "Tests"],
-      ["checks", "8", "Checks"],
-    ]);
-  });
-
-  test("prompt.get answers the engine's frame beside the editable text (Task 10: `<name>.frame.md`)", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const reply = await transport.send({ type: "prompt.get", req: "p", repo: "acme/demo", flow: "feature", step: "review", which: "main" });
-    // No layer sets one: the built-in text, from the default (as the engine's `prompt::view`).
-    expect(reply.result).toEqual({ editable: reviewText, frame: reviewFrame, source: "default" });
-  });
-
-  test("prompt.get refuses not_found in the engine's own words", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const refusal = async (repo: string, flow: string, step: string, which: "main" | "planReviewer") => {
-      const reply = await transport.send({ type: "prompt.get", req: "p", repo, flow, step, which });
-      return reply.ok ? null : reply.error;
-    };
-    expect(await refusal("acme", "feature", "review", "main")).toMatchObject({ code: "not_found", message: "acme is not a repository or @mine" });
-    expect(await refusal("acme/demo", "f9", "review", "main")).toMatchObject({ code: "not_found", message: "there is no flow f9" });
-    expect(await refusal("acme/demo", "research", "review", "main")).toMatchObject({ code: "not_found", message: "research has no step review" });
-    expect(await refusal("acme/demo", "feature", "checks", "main")).toMatchObject({ code: "not_found", message: "step checks of feature has no full prompt" });
-    expect(await refusal("acme/demo", "feature", "review", "planReviewer")).toMatchObject({ code: "not_found", message: "step review of feature has no full prompt" });
-  });
-
-  test("prompt.get reads the plan reviewer's own key and source, @mine with no below, and an own step's text (as the engine)", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const mine: InboxDoc = {
-      kind: "myDefaults",
-      flows: {
-        ...emptyLayer(),
-        flows: {
-          feature: { ...emptyFlowPatch(), steps: { plan: { ...emptyPatch(), reviewerPrompt: "Doubt a plan with no test." } } },
-          f1: { ...emptyFlowPatch(), name: "Docs only", kind: "code", own: [{ id: "o1", point: "afterImplement", name: "Check", kind: { kind: "freshAgent", text: "Check it." }, settings: { on: true, decides: "automatic", model: null, instructions: null, prompt: "Own words.", runWhen: { kind: "always" }, ifFails: "stop", options: { kind: "none" } } }] },
-        },
-      },
-      at: "2026-10-30T10:00:00.000Z",
-      doneAt: null,
-      note: null,
-    } as InboxDoc;
-    expect(await transport.send(inboxAdd("a", "1-myDefaults", mine))).toMatchObject({ ok: true });
-    const get = async (repo: string, flow: string, step: string, which: "main" | "planReviewer") => (await transport.send({ type: "prompt.get", req: "p", repo, flow, step, which })).result;
-    expect(await get("acme/demo", "feature", "plan", "planReviewer")).toEqual({ editable: "Doubt a plan with no test.", frame: planReviewerFrame, source: "myDefault" });
-    expect(await get("@mine", "feature", "plan", "planReviewer")).toEqual({ editable: "Doubt a plan with no test.", frame: planReviewerFrame, source: "myDefault" });
-    expect(await get("@mine", "f1", "o1", "main")).toEqual({ editable: "Own words.", frame: "{editable}", source: "myDefault" });
-    // Below My defaults: the built-in text.
-    const below = await transport.send({ type: "prompt.get", req: "p", repo: "@mine", flow: "feature", step: "plan", which: "planReviewer", below: true } as Request);
-    expect(below.result).toEqual({ editable: planReviewerText, frame: planReviewerFrame, source: "default" });
-  });
-
-  test("a myDefaults doc sets My defaults, and a repository's bounds read it under its own", async () => {
-    const transport = new FixtureTransport(loadFixture("working"));
-    const frames = recorder(transport);
-    const doc: InboxDoc = { kind: "myDefaults", workerCeiling: "c2/high", permissionMode: "ask", at: "2026-10-30T10:00:00.000Z", doneAt: null, note: null };
-    expect(await transport.send(inboxAdd("a", "1-myDefaults", doc))).toMatchObject({ ok: true });
-    const snapshot = lastSnapshot(frames);
-    expect([snapshot.myDefaults.workerCeiling, snapshot.myDefaults.permissionMode]).toEqual([
-      { value: "c2/high", source: { kind: "myDefault" } },
-      { value: "ask", source: { kind: "myDefault" } },
-    ]);
+    const doc: InboxDoc = { kind: "flows", repo: "acme/demo", layer: emptyLayer(), at: EMPTY.now, doneAt: null, note: null };
+    transport.failNext("invalid", "feature: step 11 Open the PR is Required and cannot be off");
+    expect(await transport.send(inboxAdd("a", "1793354400000-flows-a", doc))).toMatchObject({ ok: false, error: { code: "invalid", message: "feature: step 11 Open the PR is Required and cannot be off" } });
+    expect(await transport.send(inboxAdd("b", "1793354400000-flows-a", doc))).toMatchObject({ ok: true });
   });
 });
 
@@ -1354,14 +1100,11 @@ describe("ratings and the usage rules on the fake engine (final fix wave I2, Rul
     }) as unknown as typeof EMPTY;
   const settingsDoc = (fields: Record<string, unknown>): InboxDoc => ({ kind: "settings", at: EMPTY.now, doneAt: null, note: null, ...fields }) as InboxDoc;
 
-  test("a settings doc takes rateAskAbove 1 to 999 and usage rules 1 to 100, as the engine's gate", async () => {
+  // The ranges of a `settings` doc are the engine's gate (`InboxDoc::validate`, its tests): the fake takes the doc.
+  test("a settings doc is taken at once, with no note", async () => {
     const transport = new FixtureTransport(structuredClone(EMPTY));
-    const add = (req: string, fields: Record<string, unknown>) => transport.send(inboxAdd(req, `1793354400000-settings-${req}`, settingsDoc(fields)));
-    expect(await add("a0", { rateAskAbove: 0 })).toMatchObject({ ok: false, error: { code: "invalid", message: "rateAskAbove must be 1 to 999, not 0" } });
-    expect(await add("a1", { rateAskAbove: 1000 })).toMatchObject({ ok: false, error: { code: "invalid", message: "rateAskAbove must be 1 to 999, not 1000" } });
-    expect(await add("a2", { usageRules: { askAbove: 101, holdAbove: 95 } })).toMatchObject({ ok: false, error: { code: "invalid", message: "a usage rule's percent must be 1 to 100, not 101" } });
-    expect(await add("a3", { usageRules: { askAbove: null, holdAbove: 90 }, rateAskAbove: 25 })).toMatchObject({ ok: true });
-    expect(transport.inbox().find((entry) => entry.kind === "settings")).toMatchObject({ rateAskAbove: 25, doneAt: EMPTY.now });
+    expect(await transport.send(inboxAdd("a3", "1793354400000-settings-a3", settingsDoc({ usageRules: { askAbove: null, holdAbove: 90 }, rateAskAbove: 25 })))).toMatchObject({ ok: true });
+    expect(transport.inbox().find((entry) => entry.kind === "settings")).toMatchObject({ rateAskAbove: 25, doneAt: EMPTY.now, note: null });
   });
 
   test("an unrated Item whose rating the fixture sends is ratingInFlight; a rated one is not, nor one the driver takes out", () => {

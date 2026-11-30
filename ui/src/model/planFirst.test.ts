@@ -3,7 +3,7 @@ import type { InboxId } from "../protocol/generated/InboxId";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { Rating } from "../protocol/generated/Rating";
 import type { RunWhen } from "../protocol/generated/RunWhen";
-import { defaultRepoFlows } from "../transport/flowRules";
+import { defaultRepoFlows } from "../transport/fixtureViews";
 import { flowPlanOf, planFirstLine, planFirstOf, planWhenOf, type Flows } from "./planFirst";
 import type { StoredCommand, StoredItem } from "./types";
 

@@ -5,7 +5,8 @@
 //! [`Writer`] logic is the same for both: the newest snapshot not yet written goes before
 //! each reply. A paired device's writer ([`Writer::remote`]) leaves the desktop's ssh aliases
 //! out of each snapshot (user-flow P5, P5-R16), and each install's and sign-in's code, address
-//! and tail (P5-R34), and each Worker's pending work, which can hold the text of a resume.
+//! and tail (P5-R34), each Worker's pending work, which can hold the text of a resume, and the
+//! desktop's Tailscale login (user-flow P6, D9).
 
 use std::collections::HashMap;
 use std::io;
@@ -17,7 +18,8 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::watch;
 
 use super::Published;
-use crate::protocol::{Event, GatewayReqId, SnapshotFrame};
+use crate::domain::tailnet::TailnetState;
+use crate::protocol::{Event, GatewayReqId, ServeView, SnapshotFrame};
 
 /// How many replies may wait for one connection; one more drops it and closes the connection
 /// (Ruling RB-5): the router never waits for a socket.
@@ -157,8 +159,18 @@ impl Writer {
 /// (a remote device may not start, answer or cancel them, and the tool prints the code and the
 /// address in its output). A Worker's `pending` work goes too: a pending resume holds the text
 /// that goes on the Worker's stdin, and the desktop's frame keeps it for the engine's tests only.
+/// The desktop's Tailscale login goes (D9), and a failed serve's link (it names the node, M3).
 fn for_remote(frame: &mut SnapshotFrame) {
     frame.ssh_aliases = Vec::new();
+    frame.gateway.tailscale.login = None;
+    // P5-R34: a sign-in address is the desktop's to open.
+    if let TailnetState::NeedsLogin { url } = &mut frame.gateway.tailscale.state {
+        *url = None;
+    }
+    // A failed serve's link names the desktop's node, and is the desktop's to open (M3).
+    if let ServeView::Failed { link, .. } = &mut frame.gateway.tailscale.serve {
+        *link = None;
+    }
     for worker in frame
         .state
         .items
@@ -291,6 +303,10 @@ impl Drop for Connection {
         self.connections.queues().remove(&self.number);
     }
 }
+
+#[cfg(test)]
+#[path = "snapshot_cost.rs"]
+mod snapshot_cost;
 
 #[cfg(test)]
 mod tests {
@@ -433,6 +449,80 @@ mod tests {
                 .count()
         };
         assert_eq!((pending(&desktop), pending(&remote)), (1, 0));
+    }
+
+    /// User-flow P6 (D9, as P5-R16): a paired device's snapshot has no Tailscale login; the
+    /// desktop's keeps it, and both keep the rest of the view.
+    #[test]
+    fn the_remote_snapshot_has_no_tailscale_login() {
+        let mut desktop = SnapshotFrame::clone(&frame(1));
+        desktop.gateway.tailscale.login = Some("user@example.invalid".to_owned());
+        desktop.gateway.tailscale.dns_name = Some("desk.tail-example.invalid".to_owned());
+        let mut remote = desktop.clone();
+
+        super::for_remote(&mut remote);
+
+        assert_eq!(remote.gateway.tailscale.login, None);
+        assert_eq!(
+            remote.gateway.tailscale.dns_name.as_deref(),
+            Some("desk.tail-example.invalid")
+        );
+        let text = serde_json::to_string(&remote).unwrap();
+        assert!(!text.contains("user@example.invalid"), "{text}");
+        assert_eq!(
+            desktop.gateway.tailscale.login.as_deref(),
+            Some("user@example.invalid")
+        );
+    }
+
+    /// P5-R34 (Task 9): a paired device's snapshot has no Tailscale sign-in address; the
+    /// desktop's keeps it.
+    #[test]
+    fn the_remote_snapshot_has_no_tailscale_sign_in_address() {
+        let mut desktop = SnapshotFrame::clone(&frame(1));
+        desktop.gateway.tailscale.state = crate::domain::tailnet::TailnetState::NeedsLogin {
+            url: Some("https://login.tailscale.com/a/example".to_owned()),
+        };
+        let mut remote = desktop.clone();
+
+        super::for_remote(&mut remote);
+
+        assert_eq!(
+            remote.gateway.tailscale.state,
+            crate::domain::tailnet::TailnetState::NeedsLogin { url: None }
+        );
+        assert!(matches!(
+            &desktop.gateway.tailscale.state,
+            crate::domain::tailnet::TailnetState::NeedsLogin { url: Some(_) }
+        ));
+    }
+
+    /// Final review M3: a failed serve's link holds the desktop's node id; a paired device's
+    /// snapshot has none, and keeps the reason.
+    #[test]
+    fn the_remote_snapshot_has_no_serve_failure_link() {
+        let mut desktop = SnapshotFrame::clone(&frame(1));
+        desktop.gateway.tailscale.serve = crate::protocol::ServeView::Failed {
+            reason: "Serve is not enabled on your tailnet.".to_owned(),
+            link: Some("https://login.tailscale.com/f/serve?node=nExample1".to_owned()),
+            command: None,
+        };
+        let mut remote = desktop.clone();
+
+        super::for_remote(&mut remote);
+
+        assert_eq!(
+            remote.gateway.tailscale.serve,
+            crate::protocol::ServeView::Failed {
+                reason: "Serve is not enabled on your tailnet.".to_owned(),
+                link: None,
+                command: None,
+            }
+        );
+        assert!(matches!(
+            &desktop.gateway.tailscale.serve,
+            crate::protocol::ServeView::Failed { link: Some(_), .. }
+        ));
     }
 
     /// Two commits published and queued before the writer runs: the snapshots coalesce, and

@@ -11,7 +11,7 @@ const CEILING = "repo:acme/demo:workerCeiling";
 
 describe("settingElementId", () => {
   test("a row's element id is its key with every non-alphanumeric as a dash", () => {
-    expect(settingElementId("remote.port")).toBe("setting-remote-port");
+    expect(settingElementId("remote.pairByItself")).toBe("setting-remote-pairByItself");
     expect(settingElementId("repo:acme/my.repo:workerCeiling")).toBe("setting-repo-acme-my-repo-workerCeiling");
   });
 });
@@ -43,23 +43,20 @@ describe("shownSettings", () => {
   });
 
   test("Use default staged on the Remote HUD follows the default: the draft holds its default's value, not none", () => {
-    const view = viewOf({ gateway: gatewayOf({ enabled: true, port: 18800 }) });
-    const draft = ["remote.enabled", "remote.port"].reduce((each, key) => stage(each, settingOf(view, key), null), EMPTY_DRAFT);
+    const view = viewOf({ gateway: gatewayOf({ enabled: true, pairByItself: false }) });
+    const draft = stage(EMPTY_DRAFT, settingOf(view, "remote.pairByItself"), null);
     const rows = shownSettings(settingsOf(view), draft, changesOf(view, draft));
 
-    expect(rows.filter((row) => row.tone === "staged").map((row) => [row.setting.key, row.followsDefault])).toEqual([
-      ["remote.enabled", true],
-      ["remote.port", true],
-    ]);
+    expect(rows.filter((row) => row.tone === "staged").map((row) => [row.setting.key, row.value, row.followsDefault])).toEqual([["remote.pairByItself", true, true]]);
   });
 
   test("a live value that moved under a staged one is named, and the staged value stays (Review Focus 2)", () => {
     const view = viewOf();
-    const draft = stage(EMPTY_DRAFT, settingOf(view, "remote.port"), 18766);
-    const moved = viewOf({ gateway: gatewayOf({ port: 18767 }) });
-    const row = shownSettings(settingsOf(moved), draft, changesOf(moved, draft)).find((each) => each.setting.key === "remote.port")!;
+    const draft = stage(EMPTY_DRAFT, settingOf(view, FLOOR), "c3/medium");
+    const moved = viewOf({ inbox: [repoDoc("acme/demo", { workerFloor: "c2/medium" })] });
+    const row = shownSettings(settingsOf(moved), draft, changesOf(moved, draft)).find((each) => each.setting.key === FLOOR)!;
 
-    expect([row.value, row.elsewhere]).toEqual([18766, "18767"]);
+    expect([row.value, row.elsewhere]).toEqual(["c3/medium", "sonnet, medium"]);
   });
 });
 
@@ -70,16 +67,16 @@ describe("a link row's value (Changed and Search, S10)", () => {
     const rows = shownSettings(settingsOf(view), EMPTY_DRAFT, []);
     const of = (key: string) => rows.find((row) => row.setting.key === key)!.line;
 
-    expect([of(CEILING), of(FLOOR), of("remote.port")]).toEqual(["sonnet, high", "haiku, medium", "18765"]);
+    expect([of(CEILING), of(FLOOR), of("remote.pairByItself")]).toEqual(["sonnet, high", "haiku, medium", "on"]);
   });
 
   test("a staged one reads old → staged, Use default as the default's words", () => {
     const view = viewOf({ inbox: [repoDoc("acme/demo", { workerFloor: "c2/medium" })] });
-    const draft = stage(stage(EMPTY_DRAFT, settingOf(view, FLOOR), null), settingOf(view, "remote.port"), 18766);
+    const draft = stage(stage(EMPTY_DRAFT, settingOf(view, FLOOR), null), settingOf(view, "remote.pairByItself"), false);
     const rows = shownSettings(settingsOf(view), draft, changesOf(view, draft));
     const of = (key: string) => rows.find((row) => row.setting.key === key)!.line;
 
-    expect([of(FLOOR), of("remote.port")]).toEqual(["sonnet, medium → default (haiku, medium)", "18765 → 18766"]);
+    expect([of(FLOOR), of("remote.pairByItself")]).toEqual(["sonnet, medium → default (haiku, medium)", "on → off"]);
   });
 });
 
@@ -120,7 +117,7 @@ describe("unsendable", () => {
 
   test("a pair already crossed in the store holds no unrelated Apply, and says the ceiling wins", () => {
     const crossed = viewOf({ inbox: [repoDoc("acme/demo", { workerFloor: "c3/high", workerCeiling: "c2/high" })] });
-    const other = stage(EMPTY_DRAFT, settingOf(crossed, "remote.port"), 18766);
+    const other = stage(EMPTY_DRAFT, settingOf(crossed, "remote.pairByItself"), false);
     const line = (of: typeof other) => boundsLine(shownSettings(settingsOf(crossed), of, changesOf(crossed, of)), "acme/demo", crossed.classes);
 
     expect(unsendable(crossed, other)).toEqual([]);

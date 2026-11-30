@@ -1,6 +1,7 @@
-//! The gateway (Remote Part B, spec §5.2): only while the stored toggle is on, a listener on
-//! `127.0.0.1` that serves the built HUD ([`http`]) and one WebSocket per paired browser at
-//! `/ws` ([`ws`]), each socket another client of the one actor.
+//! The gateway (Remote Part B, spec §5.2): only while the Remote HUD is on (the stored `enabled`,
+//! set by `remote.on`/`remote.off` or `gateway.set`), a listener on `127.0.0.1` that serves the
+//! built HUD ([`http`]) and one WebSocket per paired browser at `/ws` ([`ws`]), each socket
+//! another client of the one actor.
 //!
 //! [`run`] is one task: it binds and unbinds as the settings change and reports each start
 //! through [`GatewayPort::changed`], and, while a listener is up, which devices hold a socket on
@@ -8,6 +9,17 @@
 //! actor only through the port (requests, pairing codes, sightings, reports) and reads it only
 //! through `watch`es (settings, devices, snapshots) and its connections' queues, which the writer
 //! fills by `try_send`: the actor never waits for the gateway, so no browser can stop the engine.
+//!
+//! User-flow P6 (Task 9, D1): while the start names a socket (on Mac and Linux, with the Remote
+//! HUD on), a second listener serves the same router on that Unix socket, the Tailscale-only
+//! channel `tailscale serve` proxies to. Its folder (`<data>/remote/`) is made owner-only
+//! (`0700`), any old file at the path is removed before the bind, and the file is removed when
+//! that listener goes (a new start without it, the gateway off, the engine's end). A change of
+//! the socket alone keeps the loopback listener. Each listener's handlers know their
+//! [`Channel`]. Task 10: the socket's listener knows the engine's own uid (its file's owner), so a
+//! join there can tell Tailscale's process from another of the user's (D1), reads the
+//! `--tailscale-peer-pid` file at each join, and its upgrade's Origin must be the desktop's
+//! Tailscale address (T3).
 //!
 //! The socket's contract is `docs/hud-contract.md`'s.
 
@@ -32,8 +44,9 @@ use tokio::task::JoinHandle;
 pub use http::CSP;
 use server::Limits;
 
+use crate::domain::tailnet::Channel;
 use crate::domain::{DeviceAuth, DeviceId, GatewaySettings, GatewayStatus};
-use crate::stdio::{Connections, GatewayLink, GatewayPort, Published};
+use crate::stdio::{Connections, GatewayLink, GatewayPort, GatewayStart, Published};
 
 /// The longest a socket may take to send its first message.
 pub const FIRST_MESSAGE_WAIT: Duration = Duration::from_secs(10);
@@ -79,6 +92,9 @@ pub struct GatewayOptions {
     pub web_root: Option<PathBuf>,
     /// The protocol a socket's first message must name: the shell's.
     pub protocol: u32,
+    /// A debug engine's `--tailscale-peer-pid`: the file that names the one peer that counts
+    /// as Tailscale's on the Tailscale-only channel (D1), read at each join.
+    pub peer_pid_file: Option<PathBuf>,
 }
 
 /// Binds and unbinds as `link`'s settings change, until the actor is gone.
@@ -94,6 +110,7 @@ pub async fn run(link: GatewayLink, options: GatewayOptions) {
         devices,
         snapshots,
         connections,
+        socket_handoff,
     } = link;
     let clients = Clients {
         port,
@@ -103,14 +120,17 @@ pub async fn run(link: GatewayLink, options: GatewayOptions) {
         slots: Arc::new(Slots::default()),
         presence: Arc::new(Presence::default()),
         protocol: options.protocol,
+        peer_pid_file: options.peer_pid_file.clone(),
     };
     let mut present = clients.presence.subscribe();
     let mut applied: Option<GatewaySettings> = None;
     let mut listener: Option<Listener> = None;
+    let mut socket: Option<(PathBuf, Listener)> = None;
     let mut status: Option<GatewayStatus> = None;
     let mut retry = BIND_RETRY_FIRST;
     'run: loop {
-        let start = *settings.borrow_and_update();
+        let start = settings.borrow_and_update().clone();
+        bind_socket(&start, &options, &clients, &socket_handoff, &mut socket).await;
         // A listener kept under the same settings stays (RB-19); with none, a new start, the
         // same settings again included, is a new try at once.
         if listener.is_none() || applied != Some(start.settings) {
@@ -191,6 +211,47 @@ pub async fn run(link: GatewayLink, options: GatewayOptions) {
     if let Some(old) = listener {
         old.unbind().await;
     }
+    if let Some((_, old)) = socket {
+        old.unbind().await;
+    }
+}
+
+/// Listens on the start's socket while the gateway is on, and on no other: the old socket's
+/// listener goes first (its file with it). A socket that cannot be made is a warning: the
+/// loopback port serves all the same.
+async fn bind_socket(
+    start: &GatewayStart,
+    options: &GatewayOptions,
+    clients: &Clients,
+    handoff: &SocketHandoff,
+    socket: &mut Option<(PathBuf, Listener)>,
+) {
+    let wanted = start
+        .socket
+        .as_ref()
+        .filter(|_| start.settings.enabled && options.web_root.is_some());
+    if socket.as_ref().map(|(path, _)| path) == wanted {
+        return;
+    }
+    if let Some((_, old)) = socket.take() {
+        old.unbind().await;
+    }
+    // A socket the actor bound before `serve` (review I2); one not wanted is dropped, its file
+    // with it.
+    let prepared = handoff
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(path) = wanted else {
+        return;
+    };
+    match listen_socket(path, prepared, start.settings.port(), options, clients).await {
+        Ok(bound) => {
+            tracing::info!(path = %path.display(), "the gateway listens on the Tailscale-only channel");
+            *socket = Some((path.clone(), bound));
+        }
+        Err(reason) => tracing::warn!(%reason, "the Tailscale-only channel does not listen"),
+    }
 }
 
 /// Binds by `settings` when they are on: the status to report, none when off; the listener goes
@@ -248,6 +309,8 @@ struct Clients {
     /// The devices that hold a socket now.
     presence: Arc<Presence>,
     protocol: u32,
+    /// A debug engine's `--tailscale-peer-pid` file, read at each join (D1).
+    peer_pid_file: Option<PathBuf>,
 }
 
 /// One listener's state, shared by its handlers.
@@ -255,6 +318,12 @@ struct Clients {
 struct Listening {
     /// The gateway's port, which a direct upgrade's `Host` must name.
     port: u16,
+    /// The way its connections came (D1): the loopback port, or the Tailscale-only channel. A
+    /// join pairs by itself on the channel only, and only there are Tailscale's headers read.
+    channel: Channel,
+    /// The engine's own uid, as the owner of the channel's socket file (none on the loopback
+    /// port): a peer of this uid is another program of the user's, never Tailscale's (D1).
+    own_uid: Option<u32>,
     /// The web root, canonical.
     root: PathBuf,
     clients: Clients,
@@ -265,6 +334,17 @@ struct Listening {
 impl Listening {
     fn closed(&self) -> bool {
         self.open.has_changed().is_err()
+    }
+
+    /// The desktop's DNS name on the tailnet, as the newest snapshot shows Tailscale (the
+    /// Origin rule on the channel, T3): none before the first snapshot or while Tailscale
+    /// gives none.
+    fn dns_name(&self) -> Option<String> {
+        self.clients
+            .snapshots
+            .borrow()
+            .as_ref()
+            .and_then(|frame| frame.gateway.tailscale.dns_name.clone())
     }
 }
 
@@ -304,10 +384,199 @@ async fn listen(
     let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|error| format!("cannot listen on 127.0.0.1:{port}: {error}"))?;
+    Ok(serve_on(
+        tcp,
+        root,
+        port,
+        (Channel::Loopback, None),
+        clients,
+        None,
+    ))
+}
+
+/// The Tailscale-only channel's socket, bound and not yet served: `remote.on` binds it before
+/// `serve` names it (review I2), so a socket that cannot be made stops the turn-on before
+/// Tailscale is touched; the gateway takes it from the [`SocketHandoff`] when the start names
+/// its path. Dropped untaken, its file goes, unless a newer socket is bound there since.
+#[derive(Debug)]
+pub struct PreparedSocket {
+    path: PathBuf,
+    #[cfg(unix)]
+    listener: Option<std::os::unix::net::UnixListener>,
+    /// The socket's file, with the guard that removes it only while it is this socket's: a
+    /// second turn-on's socket bound at the same path since stays (re-review 1, issue 1).
+    #[cfg(unix)]
+    file: Option<SocketFile>,
+}
+
+impl PreparedSocket {
+    /// The socket's path.
+    #[must_use]
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+/// The Tailscale-only channel's folder in the data folder (D1): owner-only, made fresh by
+/// [`prepare_socket`].
+const SOCKET_FOLDER: &str = "remote";
+/// The Tailscale-only channel's socket in [`SOCKET_FOLDER`].
+const SOCKET_NAME: &str = "gateway.sock";
+
+/// The Tailscale-only channel's socket in the data folder `data`: `<data>/remote/gateway.sock`
+/// (D1). A path of the controller's own machine, so it is joined here, not in `stdio/`.
+#[must_use]
+pub fn socket_path(data: &std::path::Path) -> PathBuf {
+    data.join(SOCKET_FOLDER).join(SOCKET_NAME)
+}
+
+/// Where the actor leaves a socket it bound for the gateway to serve.
+pub type SocketHandoff = Arc<Mutex<Option<PreparedSocket>>>;
+
+/// Binds the Tailscale-only channel's socket at `path`, fresh, in an owner-only folder (D1):
+/// the folder made and set to `0700`, any old file at the path removed, then the bind.
+///
+/// # Errors
+/// Why the socket cannot be made, with its path.
+#[cfg(unix)]
+pub fn prepare_socket(path: &std::path::Path) -> Result<PreparedSocket, String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = path.parent().ok_or("the socket has no folder")?;
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("cannot make {} owner-only: {error}", folder.display()))?;
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("cannot remove the old {}: {error}", path.display())),
+    }
+    let listener = std::os::unix::net::UnixListener::bind(path)
+        .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+        .map_err(|error| format!("cannot listen on {}: {error}", path.display()))?;
+    Ok(PreparedSocket {
+        path: path.to_owned(),
+        listener: Some(listener),
+        file: Some(SocketFile::new(path.to_owned())),
+    })
+}
+
+/// No Unix socket on this system (D2).
+///
+/// # Errors
+/// Always.
+#[cfg(not(unix))]
+pub fn prepare_socket(_path: &std::path::Path) -> Result<PreparedSocket, String> {
+    Err("no Unix socket on this system".to_owned())
+}
+
+/// Serves the Tailscale-only channel's socket at `path`: the one `prepared` (the actor's,
+/// bound before `serve`) when it is for that path, else one bound now.
+#[cfg(unix)]
+async fn listen_socket(
+    path: &std::path::Path,
+    prepared: Option<PreparedSocket>,
+    port: u16,
+    options: &GatewayOptions,
+    clients: &Clients,
+) -> Result<Listener, String> {
+    let root = options.web_root.as_ref().ok_or("no web root")?;
+    let root = tokio::fs::canonicalize(root)
+        .await
+        .map_err(|error| format!("the web root {}: {error}", root.display()))?;
+    let mut prepared = match prepared.filter(|prepared| prepared.path == path) {
+        Some(prepared) => prepared,
+        None => prepare_socket(path)?,
+    };
+    let listener = prepared.listener.take().ok_or("the socket was taken")?;
+    let file = prepared.file.take();
+    // The socket's file is the engine's own, made by its bind: its owner is the engine's uid.
+    let own_uid = {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::symlink_metadata(path).ok().map(|meta| meta.uid())
+    };
+    let unix = tokio::net::UnixListener::from_std(listener)
+        .map_err(|error| format!("cannot listen on {}: {error}", path.display()))?;
+    Ok(serve_on(
+        server::Acceptor::Unix(unix),
+        root,
+        port,
+        (Channel::Socket, own_uid),
+        clients,
+        file,
+    ))
+}
+
+/// No Unix socket on this system (D2): the loopback port only.
+#[cfg(not(unix))]
+#[expect(
+    clippy::unused_async,
+    reason = "the Unix one awaits, and the start awaits either one"
+)]
+async fn listen_socket(
+    _path: &std::path::Path,
+    _prepared: Option<PreparedSocket>,
+    _port: u16,
+    _options: &GatewayOptions,
+    _clients: &Clients,
+) -> Result<Listener, String> {
+    Err("no Unix socket on this system".to_owned())
+}
+
+/// The socket's file, removed when the socket that made it goes, however it goes: only while
+/// the file at the path is still this listener's (a socket bound there since by a new turn-on
+/// stays).
+#[derive(Debug)]
+struct SocketFile(PathBuf, Option<(u64, u64)>);
+
+impl SocketFile {
+    #[cfg(unix)]
+    fn new(path: PathBuf) -> Self {
+        let id = file_id(&path);
+        Self(path, id)
+    }
+}
+
+/// The file's device and inode, on Unix.
+fn file_id(path: &std::path::Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::symlink_metadata(path)
+            .ok()
+            .map(|meta| (meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        if self.1.is_some() && file_id(&self.0) == self.1 {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// Serves the web root and `/ws` on `acceptor`, its handlers told `channel` and, on the
+/// channel's socket, the engine's own uid.
+fn serve_on(
+    acceptor: impl Into<server::Acceptor>,
+    root: PathBuf,
+    port: u16,
+    (channel, own_uid): (Channel, Option<u32>),
+    clients: &Clients,
+    file: Option<SocketFile>,
+) -> Listener {
     let (open, closed) = watch::channel(());
     let shutdown = closed.clone();
     let state = Arc::new(Listening {
         port,
+        channel,
+        own_uid,
         root,
         clients: clients.clone(),
         open: closed,
@@ -317,8 +586,13 @@ async fn listen(
         .fallback(http::static_file)
         .layer(map_response(http::security_headers))
         .with_state(state);
-    let serving = tokio::spawn(server::serve(tcp, app, LIMITS, shutdown));
-    Ok(Listener { open, serving })
+    let acceptor = acceptor.into();
+    let serving = tokio::spawn(async move {
+        // The file goes with the task: at an unbind, and when the runtime drops it.
+        let _file = file;
+        server::serve(acceptor, app, LIMITS, shutdown).await;
+    });
+    Listener { open, serving }
 }
 
 /// The sockets open now, as counted against [`MAX_UNAUTHENTICATED`] and [`MAX_SOCKETS`].
@@ -476,6 +750,7 @@ mod tests {
             let (settings, settings_rx) = watch::channel(GatewayStart {
                 start_no: 1,
                 settings: GatewaySettings::new(true, port).unwrap(),
+                socket: None,
             });
             let (devices, devices_rx) = watch::channel(Arc::from(Vec::new()));
             let (snapshots, snapshots_rx) = watch::channel(None);
@@ -485,10 +760,12 @@ mod tests {
                 devices: devices_rx,
                 snapshots: snapshots_rx,
                 connections: Arc::default(),
+                socket_handoff: super::SocketHandoff::default(),
             };
             let options = GatewayOptions {
                 web_root: Some(web.path().to_owned()),
                 protocol: PROTOCOL_VERSION,
+                peer_pid_file: None,
             };
             tokio::spawn(run(link, options));
             Self {
@@ -643,6 +920,56 @@ mod tests {
             slots.take().is_some(),
             "an authenticated socket frees its waiting place"
         );
+    }
+
+    /// Re-review 1, issue 1: a prepared socket dropped after a second one was bound at its path
+    /// leaves the second one's file.
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_prepared_socket_leaves_a_newer_one() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("remote").join("gateway.sock");
+        let first = super::prepare_socket(&path).unwrap();
+        let second = super::prepare_socket(&path).unwrap();
+
+        drop(first);
+
+        assert!(path.exists(), "the second socket's file stays");
+        drop(second);
+        assert!(
+            !path.exists(),
+            "a socket dropped untaken takes its own file"
+        );
+    }
+
+    /// Re-review 1, issue 3: the socket file's guard removes the file only while it is still
+    /// the one it was made for.
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_file_leaves_a_socket_bound_after_it() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("gateway.sock");
+        let old = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let file = super::SocketFile::new(path.clone());
+        std::fs::remove_file(&path).unwrap();
+        let _new = std::os::unix::net::UnixListener::bind(&path).unwrap();
+
+        drop(file);
+        drop(old);
+
+        assert!(path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_socket_file_of_a_listener_goes_with_it() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("gateway.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+
+        drop(super::SocketFile::new(path.clone()));
+
+        assert!(!path.exists());
     }
 
     #[test]

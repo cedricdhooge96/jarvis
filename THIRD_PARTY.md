@@ -38,6 +38,8 @@ no reserved name.
 
 - `shell/icons/**`: made by this project from `shell/icons/source/app-icon.svg` and
   `tray-template.svg`, with `tauri icon`.
+- `.claude/skills/tauri-v2/**`: an agent skill written by this project from the Tauri crates and
+  docs; `SOURCE.md` says where each fact comes from.
 - `fixtures/github-prs/settings.png`: a 4×4 test image made by this project.
 - The HUD's fonts in `ui/` come from the `@fontsource` npm packages at build time; the
   repository holds no copy of them.

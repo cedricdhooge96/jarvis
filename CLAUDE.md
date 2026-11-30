@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this repository is
 
 The Jarvis app: Rust + Tauri v2 + React (`engine/`, `shell/`, `ui/`, `fixtures/`, `testkit/`,
-`e2e-app/`). Each repository has a setup (`engine/src/domain/repo_setup.rs`); profiles are
-gone (P1). Load the
+`e2e-app/`, and beside them `site/`, `ci/`, `scripts/` and `docs/`). Each repository that Jarvis
+works in has a setup (`engine/src/domain/repo_setup.rs`). Load the
 `jarvis-app` skill before any change (it wins over the language skills;
 `.claude/rules/jarvis-app.md` lists the skills per folder, and every subagent brief must name
 them). What the engine and the HUD exchange: `docs/hud-contract.md`.
@@ -14,16 +14,23 @@ them). What the engine and the HUD exchange: `docs/hud-contract.md`.
 ## Architecture
 
 ```
-engine/   Rust lib + `jarvis-engine` bin: store, Run rules, Workers; JSON-line frames on stdin/stdout
+engine/   Rust lib + `jarvis-engine` bin: store, workspace and batch rules, Workers, the gateway
+          (Remote HUD), the Tailscale seam; JSON-line frames on stdin/stdout
 shell/    Tauri v2: window, tray, notifications, supervises the engine as a sidecar child
 ui/       React 19 + TS + Vite + Tailwind v4: the HUD, over a Transport seam
 fixtures/ JSON states and golden cases shared by the engine and the UI
-testkit/  test-only fakes (`fake-github`, `fake-claude`, `fake-reviewer`, `fake-installer`, `stub-ssh`), never bundled
+testkit/  test-only fakes (`fake-github`, `fake-claude`, `fake-reviewer`, `fake-installer`, `fake-tailscale`, `stub-ssh`), never bundled
 e2e-app/  WebdriverIO + tauri-driver specs against the built debug app
+site/     the install page (GitHub Pages) and the install scripts
+ci/       CI scripts and their tests
+scripts/  repository scripts (the version, the fresh public repository) and their tests
+docs/     the HUD contract, the dev environment, the design specs and the plans
 ```
 
 - UI ↔ shell is Tauri IPC; shell ↔ engine is the engine's stdin/stdout. No listener unless the
-  user opens the gateway toggle (a paired browser's HUD); never beyond loopback.
+  Remote HUD is on (TURN ON WITH TAILSCALE, `remote.on`). Then the engine listens on `127.0.0.1`
+  and, on Mac and Linux, on a Unix socket in its data folder. It never binds another address.
+  Tailscale Serve carries the HUD to the user's tailnet; Jarvis never turns on Funnel.
   Stdout carries frames only; logs go to stderr. The engine exits on stdin EOF; a data-folder
   lock stops a second engine.
 - `engine/src/domain/` holds pure rules (`rules.rs`, `dispatch.rs`, `relay.rs`, `qa.rs`,
@@ -42,7 +49,7 @@ Full facts (build order, tool paths, real-service rules): `docs/dev-env.md`.
 
 ```bash
 node shell/scripts/stage-engine.mjs          # before any cargo gate (tauri-build needs the sidecar)
-cargo build -p testkit --bins                # fake-github, fake-claude, fake-reviewer, fake-installer, stub-ssh
+cargo build -p testkit --bins                # fake-github, fake-claude, fake-reviewer, fake-installer, fake-tailscale, stub-ssh
 cargo fmt --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo nextest run -p jarvis-engine --lib rules          # one module
@@ -70,7 +77,7 @@ shell after it, and after any engine change, before an e2e run.
 
 ## The development loop (subagent-driven)
 
-- The loop is superpowers:subagent-driven-development's own (the user, 2026-11-16): its model
+- The loop is superpowers:subagent-driven-development's own (the maintainer's decision, 2026-11-16): its model
   choice per task, its task review (spec and quality), its fix loop with a scoped re-review per
   round, and its final review.
 - Briefs: `.superpowers/sdd/<plan>/implementer-common.md` / `reviewer-common.md` (local only), the task section,
@@ -84,20 +91,19 @@ shell after it, and after any engine change, before an e2e run.
 
 ## Repository rules
 
-- **Design parity (the user, 2026-11-16).** Every HUD change of the user-flow phases (MVP, P1
+- **Design parity (the maintainer's decision, 2026-11-16).** Every HUD change of the user-flow phases (MVP, P1
   to P6) matches the design canvas "Jarvis user flow"
   (<https://claude.ai/artifact/HtbWVw2mDJQ2YcLZ8csKpV>, the author's private page: ask for access): the board of its screen and the state
   system of board 0.1 (colour says who acts, the word says what, motion says how urgent). A
   task names its board; its review compares desktop (1440×900) and phone (390×844)
-  screenshots with the board. "On today's screen" in a plan does not exempt it.
+  screenshots with the board. "On today's screen" in a plan does not exempt it. Outside
+  contributors: match the existing screens; the maintainer checks the change against the boards.
 
 - No organisation names anywhere in the repo (it may go public).
 - Rust is pinned to the exact latest stable (`rust-toolchain.toml` = `rust-version` in the root
   `Cargo.toml`, bumped together); Node is LTS (`.nvmrc`, `ui/package.json` engines). Look up a crate
   or npm API the repo does not yet use with context7.
-- One workflow set serves the private and the public repository. Each job's runner is a repository
-  variable (`RUNS_ON_LINUX`, `RUNS_ON_MAC`, `RUNS_ON_WINDOWS`), GitHub's own runner when it is unset;
-  the private repository sets its self-hosted labels (its runner notes are not in this repository), and no workflow names
-  them. CI runs every e2e spec on each push that changes more than documentation (a push of only
+- Each job's runner is a repository variable (`RUNS_ON_LINUX`, `RUNS_ON_MAC`, `RUNS_ON_WINDOWS`);
+  unset, it is GitHub's own runner. No workflow names a self-hosted label. CI runs every e2e spec on each push that changes more than documentation (a push of only
   documentation, the list in `app.yml`'s `paths-ignore`, runs the root `npm test` alone, `docs.yml`); the `windows` job runs on a push
-  to main and on dispatch, not on a feature branch (the user, 2026-11-29).
+  to main and on dispatch, not on a feature branch (the maintainer's decision, 2026-11-29).

@@ -159,6 +159,7 @@ impl Engine {
             host_events,
             github,
             runner: Arc::clone(&runner) as Arc<dyn Runner>,
+            tailnet: Arc::new(jarvis_engine::tailnet::NoTailnet),
         };
         let config = Config {
             dev: false,

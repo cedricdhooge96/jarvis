@@ -6,6 +6,7 @@ import { inboxId } from "../model/inboxDocs";
 import { inboxRepoSettings } from "../model/repoSettings";
 import { settingElementId } from "../model/settings/rows";
 import { repoDoc } from "../model/settings/test-support";
+import type { GatewayView } from "../protocol/generated/GatewayView";
 import { PROTOCOL_VERSION } from "../protocol/version";
 import { FIXTURE_ENGINE_VERSION } from "../transport/fixture";
 import { DESKTOP_WINDOW, FIXED_NOW, mountApp, openSection, openSettings, PHONE_WINDOW, resizeWindow, SAMPLES, seeded, settingsDialog as dialog, unmountAll } from "./test-support";
@@ -21,15 +22,19 @@ afterEach(async () => {
 const SEED = seeded({ items: { "acme-demo-101": SAMPLES.item }, questions: { "acme-demo-101-1": SAMPLES.choice } });
 
 /** A gateway that is on but could not listen: the Remote HUD section needs the user. */
-const GATEWAY_FAILED = { enabled: true, port: 18765, listening: false, error: "no web root", devices: [] };
+const GATEWAY_FAILED: GatewayView = { enabled: true, port: 18765, listening: false, error: "no web root", pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
 
 /** A listening gateway with one paired device. */
-const GATEWAY_PAIRED = {
+const GATEWAY_PAIRED: GatewayView = {
   enabled: true,
   port: 18765,
   listening: true,
   error: null,
-  devices: [{ id: "a1b2c3d4e5f60718", name: "Phone", pairedAt: "2026-10-28T09:00:00Z", lastSeenAt: "2026-10-28T09:40:00Z", connected: false }],
+  pairByItself: true,
+  channel: "socket",
+  tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } },
+  asks: [],
+  devices: [{ id: "a1b2c3d4e5f60718", name: "Phone", pairedBy: "code", pairedAt: "2026-10-28T09:00:00Z", lastSeenAt: "2026-10-28T09:40:00Z", connected: false }],
 };
 
 const row = (id: string) => dialog().querySelector<HTMLButtonElement>(`[data-action=open-section][data-section=${id}]`)!;
@@ -301,22 +306,21 @@ describe("a section that left the page", () => {
     await waitFor(() => expect(screen.getByTestId("banner").textContent).toBe("Hosts not sent: injected failure"));
   });
 
-  test("a Pair whose reply lands after another section opened shows its code on return", async () => {
+  test("a QR code whose reply lands after another section opened shows on return, and is not asked again", async () => {
     await page.viewport(...DESKTOP_WINDOW);
-    const app = mountApp({ fixture: SEED, gateway: GATEWAY_PAIRED });
-    await openSettings("remote");
-    await userEvent.click(within(dialog()).getByRole("button", { name: "Pair a device" }));
-    await userEvent.type(within(dialog()).getByRole("textbox", { name: "Device name" }), "Tablet");
+    const served: GatewayView = { ...GATEWAY_PAIRED, tailscale: { ...GATEWAY_PAIRED.tailscale, state: { kind: "running" }, serve: { kind: "on", url: "https://desk.tail-example.invalid" } } };
+    const app = mountApp({ fixture: SEED, gateway: served });
+    app.transport.setReply("gateway.pair", { ok: true, result: { code: "ABCD2345", expiresAt: new Date(app.clock.now() + 10 * 60_000).toISOString(), url: "https://desk.tail-example.invalid/#pair=ABCD2345" } });
     const release = app.transport.hold();
-    await userEvent.click(within(dialog()).getByRole("button", { name: "Pair" }));
+    await openSettings("remote");
 
     await userEvent.click(row("limits"));
     await act(async () => release());
     await userEvent.click(row("remote"));
 
-    // The section shows again on its step, holding the code.
+    // The section shows again, holding the code.
     await waitFor(() => expect(dialog().querySelector("[data-part=pair-code]")?.textContent).toBe("ABCD 2345"));
-    expect(dialog().querySelector("[data-part=pair-for]")?.textContent).toBe('Code for "Tablet"');
+    expect(app.transport.sent.filter((request) => request.type === "gateway.pair")).toHaveLength(1);
   });
 });
 
@@ -573,7 +577,7 @@ describe("staged changes and the Apply bar", () => {
     await openSettings("repositories");
     await stepUp();
     await openSection("remote");
-    await userEvent.click(within(dialog()).getByRole("switch", { name: "Remote HUD" }));
+    await userEvent.click(within(dialog()).getByRole("switch", { name: "Pair by itself" }));
     const release = app.transport.hold();
     await userEvent.click(barButton("apply-settings"));
     const busy = barButton("apply-settings").textContent;
@@ -697,7 +701,7 @@ describe("staged changes and the Apply bar", () => {
     await openSettings("repositories");
     await stepUp();
     await openSection("remote");
-    await userEvent.click(within(dialog()).getByRole("switch", { name: "Remote HUD" }));
+    await userEvent.click(within(dialog()).getByRole("switch", { name: "Pair by itself" }));
     const release = app.transport.hold();
     await userEvent.click(barButton("apply-settings"));
 
@@ -707,7 +711,7 @@ describe("staged changes and the Apply bar", () => {
 
     expect(bar()).toBeNull();
     expect(sentKinds(app)).toEqual(["repoSettings"]);
-    expect(within(dialog()).getByRole("switch", { name: "Remote HUD" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog()).getByRole("switch", { name: "Pair by itself" }).getAttribute("aria-checked")).toBe("true");
   });
 
   test("a live value moved by another device: the row says changed elsewhere, and Apply sends the staged value (Review Focus 2)", async () => {
@@ -738,8 +742,8 @@ describe("Changed from default and Search (S9, S10)", () => {
     batch: { ...SAMPLES.batch, state: "working", repos: ["acme/api", "acme/demo"] },
     inbox: [repoDoc("acme/api", { workerFloor: "c2/medium" }), repoDoc("acme/demo", { workerCeiling: "c2/high" }, "2026-11-10T09:01:00.000Z")],
   });
-  /** The Remote HUD on, on a port of its own. */
-  const GATEWAY_MOVED = { enabled: true, port: 18800, listening: true, error: null, devices: [] };
+  /** The Remote HUD on, on a port of its own, pair by itself off its default. */
+  const GATEWAY_MOVED: GatewayView = { enabled: true, port: 18800, listening: true, error: null, pairByItself: false, channel: "socket", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
   const links = () => [...main().querySelectorAll<HTMLElement>("[data-setting-link]")].map((each) => each.dataset["settingLink"]);
   const link = (key: string) => main().querySelector<HTMLElement>(`[data-setting-link="${key}"]`)!;
   const pressLink = (key: string) => userEvent.click(link(key).querySelector<HTMLElement>("button")!);
@@ -752,15 +756,14 @@ describe("Changed from default and Search (S9, S10)", () => {
     await page.viewport(...DESKTOP_WINDOW);
     mountApp({ fixture: TWO_REPOS, gateway: GATEWAY_MOVED });
     await openSettings("remote");
-    await userEvent.click(within(dialog()).getByRole("switch", { name: "Remote HUD" }));
+    await userEvent.click(within(dialog()).getByRole("switch", { name: "Pair by itself" }));
 
     await openSection("changed");
 
-    expect(links()).toEqual(["repo:acme/api:workerFloor", "repo:acme/demo:workerCeiling", "remote.enabled", "remote.port"]);
-    expect(row("changed").querySelector("[data-part=count]")!.textContent).toBe("4");
-    expect(link("remote.enabled").querySelector("[data-part=staged-mark]")?.textContent).toBe("on → off");
+    expect(links()).toEqual(["repo:acme/api:workerFloor", "repo:acme/demo:workerCeiling", "remote.pairByItself"]);
+    expect(row("changed").querySelector("[data-part=count]")!.textContent).toBe("3");
+    expect(link("remote.pairByItself").querySelector("[data-part=staged-mark]")?.textContent).toBe("off → on");
     expect(link("repo:acme/api:workerFloor").querySelector("[data-part=crumb]")?.textContent).toBe("REPOSITORIES › acme/api");
-    expect(link("remote.port").querySelector("[data-part=mark]")?.textContent).toBe("18800");
   });
 
   test("a press opens the setting's section with its row focused, a repository's rule on its repository's tab", async () => {
@@ -852,25 +855,25 @@ describe("Changed from default and Search (S9, S10)", () => {
 
     await userEvent.click(results()!.querySelector<HTMLElement>("[data-action=open-section][data-section=hosts]")!);
     const opened = { sections: shownSections(), search: searchField().value };
-    await userEvent.type(searchField(), "port");
-    await pressLink("remote.port");
+    await userEvent.type(searchField(), "by itself");
+    await pressLink("remote.pairByItself");
 
     expect(opened).toEqual({ sections: ["hosts"], search: "" });
     expect(shownSections()).toEqual(["gateway"]);
     expect(searchField().value).toBe("");
-    expect(document.activeElement).toBe(document.getElementById(settingElementId("remote.port")));
+    expect(document.activeElement).toBe(document.getElementById(settingElementId("remote.pairByItself")));
   });
 
-  test("with the Remote HUD off its port's link still lands on the port's row", async () => {
+  test("with the Remote HUD off and no Tailscale its pair by itself link still lands on its row", async () => {
     await page.viewport(...DESKTOP_WINDOW);
     mountApp({ fixture: SEED });
     await openSettings();
-    await userEvent.type(searchField(), "port");
+    await userEvent.type(searchField(), "by itself");
 
-    await pressLink("remote.port");
+    await pressLink("remote.pairByItself");
 
     expect(shownSections()).toEqual(["gateway"]);
-    expect(document.activeElement).toBe(document.getElementById(settingElementId("remote.port")));
+    expect(document.activeElement).toBe(document.getElementById(settingElementId("remote.pairByItself")));
   });
 
   test("a search that finds nothing says so; one of blanks alone shows the section", async () => {
@@ -906,7 +909,7 @@ describe("Changed from default and Search (S9, S10)", () => {
       const app = mountApp({ fixture: TWO_REPOS, gateway: GATEWAY_MOVED, role });
       await openSettings("changed");
       const changed = links();
-      await userEvent.type(searchField(), "port");
+      await userEvent.type(searchField(), "by itself");
       const searched = links();
       const before = sentCount(app);
       if (role === "remote") {
@@ -918,9 +921,9 @@ describe("Changed from default and Search (S9, S10)", () => {
     }
 
     expect(found).toEqual({
-      // "port" finds each repository's dev server too (its Setup), on either role; the Remote HUD's port only on the desktop.
-      desktop: { changed: ["repo:acme/api:workerFloor", "repo:acme/demo:workerCeiling", "remote.enabled", "remote.port"], searched: ["setup:acme/api:devServer", "setup:acme/demo:devServer", "remote.port"], sent: 0 },
-      remote: { changed: ["repo:acme/api:workerFloor", "repo:acme/demo:workerCeiling"], searched: ["setup:acme/api:devServer", "setup:acme/demo:devServer"], sent: 0 },
+      // The Remote HUD's pair by itself only on the desktop.
+      desktop: { changed: ["repo:acme/api:workerFloor", "repo:acme/demo:workerCeiling", "remote.pairByItself"], searched: ["remote.pairByItself"], sent: 0 },
+      remote: { changed: ["repo:acme/api:workerFloor", "repo:acme/demo:workerCeiling"], searched: [], sent: 0 },
     });
   });
 

@@ -12,7 +12,6 @@ import { shownSettings, unsendable } from "./rows";
 import { settingsOf, type Setting, type SettingValue } from "./settings";
 import { commandRefusal, commandText, NONE, pageOfSetupRow, REPO_PAGES, reviewWire, SETUP_ROWS, setupKey, setupSettingsOf, setupWire, stagedSetup } from "./setupRows";
 import { viewOf } from "./test-support";
-import { remoteSetupRefusal } from "../../transport/settingsRules";
 import type { SettingsView } from "./view";
 
 const NOW = Date.parse("2026-11-18T10:00:00.000Z");
@@ -292,8 +291,8 @@ describe("the rows of protocol 8", () => {
 
     test("a remote Apply of an unrelated row is taken: its list is the newest doc's", () => {
       const shown = asked("remote");
-      const doc = setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) }));
-      expect(remoteSetupRefusal([earlier], doc)).toBeNull();
+      // The engine takes it (its remote rule, `tests/gateway.rs`): the list it writes back is the newest doc's.
+      expect(setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) })).rows.allowList).toEqual(earlier.rows.allowList);
     });
   });
 
@@ -343,16 +342,6 @@ describe("an old stored runner prefix", () => {
 describe("the Tie is a Setup row of its own page (D10, P5 Task 9)", () => {
   const TIE = { kind: "order" as const, machines: ["Ubuntu", "build-box"] };
   const tied = (role: "desktop" | "remote" = "desktop") => view({ role, repos: [{ ...SITE, setup: { ...SITE.setup, machines: { value: TIE, source: { kind: "setHere" } } } }] });
-  const earlier = {
-    id: "1-repoSetup-tie",
-    kind: "repoSetup",
-    repo: REPO,
-    rows: { ...EMPTY_ROWS, filesToCopy: [".env.local"], machines: TIE, cleared: ["prTemplate"] },
-    at: "2026-11-18T09:00:00.000Z",
-    doneAt: "2026-11-18T09:00:01.000Z",
-    note: null,
-  } as Extract<InboxEntry, { kind: "repoSetup" }>;
-
   test("the_setup_doc_writes_the_tie_back_on_the_desktop", () => {
     const shown = tied();
     expect(setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) })).rows.machines).toEqual(TIE);
@@ -361,15 +350,14 @@ describe("the Tie is a Setup row of its own page (D10, P5 Task 9)", () => {
   test("the_setup_doc_writes_the_tie_back_from_a_remote_device, so the engine takes it", () => {
     const shown = tied("remote");
     const doc = setupDocOf(shown, chosen(shown, { reviewers: stagedSetup({ kind: "none" }) }));
+    // The engine takes a doc whose Tie is the newest doc's (its remote rule, `tests/gateway.rs`).
     expect(doc.rows.machines).toEqual(TIE);
-    expect(remoteSetupRefusal([earlier], doc)).toBeNull();
   });
 
-  test("a remote tab may not change the Tie: it reads only, and a changed one is refused in the engine's words", () => {
+  // A changed Tie the engine refuses in its words (`repo_setup::TIE_AT_THE_DESKTOP`, `tests/gateway.rs`).
+  test("a remote tab may not change the Tie: it reads only", () => {
     const shown = tied("remote");
     expect(settingOf(shown, "machines").offer?.values).toEqual([]);
-    const doc = { ...earlier, rows: { ...earlier.rows, machines: { kind: "all" as const } } };
-    expect(remoteSetupRefusal([earlier], doc)).toBe("changing the machines a repository runs on is done at the desktop");
   });
 
   test("a Tie at its default is not written: the doc leaves the row out", () => {

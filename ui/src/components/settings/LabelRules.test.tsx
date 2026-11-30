@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "vitest";
 import "../../index.css";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import { emptyFlowPatch, emptyLayer } from "../../model/flowLayers";
-import { cleanUp, flowsDoc, flowsDocsSent, openFlows, SET_HERE } from "./flows-test-support";
+import { cleanUp, flowsDoc, flowsDocsSent, IMPLEMENT_SET_HERE, openFlows, SET_HERE } from "./flows-test-support";
 
 afterEach(cleanUp);
 
@@ -73,6 +73,7 @@ test("a remote tab changes the label rules too: they are choices, not what runs 
 
 test("a label-rule change carries a full prompt set here back (Ruling R4)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await userEvent.click(within(rules()).getByRole("button", { name: "Change" }));
   await userEvent.click(within(rules()).getByRole("button", { name: "+ Add rule" }));
   await userEvent.type(within(rules()).getByRole("textbox", { name: "Label of rule 1" }), "bug");

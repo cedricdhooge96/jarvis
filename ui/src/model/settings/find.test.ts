@@ -7,13 +7,13 @@ import { settingsOf } from "./settings";
 const keys = (settings: readonly { key: string }[]) => settings.map((setting) => setting.key);
 
 describe("changedFromDefault", () => {
-  test("lists the rules set here and the Remote HUD off their default (S9)", () => {
+  test("lists the rules set here and the Remote HUD's pair by itself off its default (S9)", () => {
     const view = viewOf({
       inbox: [repoDoc("acme/demo", { workerFloor: "c1/medium" })],
-      gateway: gatewayOf({ enabled: true }),
+      gateway: gatewayOf({ enabled: true, pairByItself: false }),
     });
 
-    expect(keys(changedFromDefault(view, EMPTY_DRAFT))).toEqual(["repo:acme/demo:workerFloor", "remote.enabled"]);
+    expect(keys(changedFromDefault(view, EMPTY_DRAFT))).toEqual(["repo:acme/demo:workerFloor", "remote.pairByItself"]);
   });
 
   test("a staged setting is listed too, even one at its default", () => {
@@ -41,7 +41,7 @@ describe("changedFromDefault", () => {
   });
 
   test("a remote tab's list has no Remote HUD row (Review Focus 5)", () => {
-    expect(changedFromDefault(viewOf({ role: "remote", gateway: gatewayOf({ enabled: true, port: 18800 }) }), EMPTY_DRAFT)).toEqual([]);
+    expect(changedFromDefault(viewOf({ role: "remote", gateway: gatewayOf({ enabled: true, pairByItself: false }) }), EMPTY_DRAFT)).toEqual([]);
   });
 });
 
@@ -68,9 +68,11 @@ describe("search", () => {
   test("a word finds what has a word that starts with it, so a word half typed finds and a word inside another does not", () => {
     expect(search(viewOf(), "merg").sections).toEqual(["repositories"]);
     expect(keys(search(viewOf(), "ceil").settings)).toEqual(["repo:acme/demo:workerCeiling"]);
-    // "port" is no Import: Profiles is not found by it. It finds the dev server's port of a repository's Setup.
-    expect(search(viewOf(), "port").sections).toEqual(["remote"]);
-    expect(keys(search(viewOf(), "port").settings)).toEqual(["setup:acme/demo:devServer", "remote.port"]);
+    // "port" is no Import: Profiles is not found by it. It finds the dev server's port of a repository's Setup; the
+    // Remote HUD has no port row since P6 (D10).
+    expect(search(viewOf(), "port").sections).toEqual([]);
+    expect(keys(search(viewOf(), "port").settings)).toEqual(["setup:acme/demo:devServer"]);
+    expect(keys(search(viewOf(), "tails").settings)).toEqual(["remote.pairByItself"]);
   });
 
   test("a repository's name finds its rules, typed whole or in part", () => {
@@ -114,8 +116,8 @@ describe("search", () => {
   });
 
   test("a remote tab finds no Remote HUD setting (Review Focus 5)", () => {
-    expect(keys(search(viewOf(), "port").settings)).toEqual(["setup:acme/demo:devServer", "remote.port"]);
-    expect(keys(search(viewOf({ role: "remote" }), "port").settings)).toEqual(["setup:acme/demo:devServer"]);
+    expect(keys(search(viewOf(), "by itself").settings)).toEqual(["remote.pairByItself"]);
+    expect(keys(search(viewOf({ role: "remote" }), "by itself").settings)).toEqual([]);
   });
 });
 

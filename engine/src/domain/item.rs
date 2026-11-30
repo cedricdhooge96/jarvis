@@ -866,10 +866,12 @@ pub struct Item {
     #[ts(optional)]
     pub flow_proposed: Option<String>,
     /// Engine-only: the flow as it was resolved at the Item's first start (D3), so a change of
-    /// the flow does not change a run in flight; the user's RETRY reads it again.
+    /// the flow does not change a run in flight; the user's RETRY reads it again. Shared, not
+    /// copied, by each clone of the state (P6 Task 2, finding P10): it holds the flow's prompt
+    /// texts, and every snapshot clones the state only to drop it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
-    pub flow_run: Option<Box<super::flow::ResolvedFlow>>,
+    pub flow_run: Option<std::sync::Arc<super::flow::ResolvedFlow>>,
     /// Engine-only (P4 Task 4, D10): the step whose Ask me card holds its work, with the work it
     /// holds and the work its Run it let through; none while no card asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]

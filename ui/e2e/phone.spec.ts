@@ -171,12 +171,13 @@ test("a press shows on each button variant and on a hex, with no hover on a touc
   await openHud(page, "working", "desktop");
   expect(await page.evaluate(() => matchMedia("(hover: none)").matches), "the touch project has no hover").toBe(true);
   await page.getByTestId("hex-acme-demo-101").click();
-  // `ghost` is the one variant no screen shows today; `pressed.test.tsx` presses it.
+  // `ghost` is the one variant no screen shows today, and `attention` none on a phone since its Needs you list took the
+  // line of the other Items' names (board 7.6): `pressed.test.tsx` presses both. The list's row is pressed here.
   const controls: Record<string, Locator> = {
     primary: page.locator("[data-action=approve]").first(),
     secondary: page.getByTestId("add-work"),
     link: page.locator("[data-action=toggle-brief]"),
-    attention: page.locator("[data-action=select]", { hasText: /^demo-\d+$/ }).first(),
+    "needs-you row": page.locator("[data-action=open-ask]").first(),
     // Stop went with the `stop` command (user-flow P3 Task 1): a permission card's Deny is the danger variant here.
     danger: page.locator("[data-action=approve][data-decision=deny]").first(),
     hex: page.getByTestId("hex-acme-demo-106"),
@@ -576,4 +577,89 @@ test("the pair screen: empty, refused, too many tries, expired, a code on its wa
   await open(page, "working", "&pair=out-of-date");
   await expect(page.locator("[data-view=pair]").getByRole("alert")).toBeVisible();
   await sweep(page, "pair-out-of-date");
+});
+
+/*
+ * Board 7.6 "Phone: the HUD" (user-flow P6 Task 13): what the board draws and the phone lacked. Its DECIDED line: on a
+ * phone the NEEDS YOU list first, then the open card, the hive folded below; then the line on what a phone may do; and
+ * when the desktop is not reached, "Jarvis is not reached. Last data 10:00." What today's phone has that the board does
+ * not draw (+ New batch, the batch chips, the Batches list, the reactor) comes from other boards and stays.
+ */
+
+/** The page's top of `locator`, in CSS px from the page's top. */
+const pageTop = (locator: Locator) => locator.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
+
+/** Opens `working` as a remote tab with its hive folded under its head, as a fresh phone does. */
+async function openFolded(page: Page): Promise<void> {
+  await openHud(page, "working");
+  const toggle = page.locator("[data-action=toggle-hive]");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.evaluate(() => window.scrollTo(0, 0));
+}
+
+test("on a phone, Needs you comes first, then the open card, then the folded hive", async ({ page }) => {
+  await openFolded(page);
+  // `working` asks five cards: #105's QA plan, and #101's permission prompt and three Questions.
+  const needsYou = page.locator("[data-part=needs-you]");
+  await expect(needsYou).toBeVisible();
+  await expect(needsYou.getByText("Needs you (5)", { exact: true })).toBeVisible();
+  const rows = needsYou.locator("[data-action=open-ask]");
+  await expect(rows).toHaveCount(5);
+  // One compact row per card: the kind's chip, then the title on one line.
+  const qa = rows.and(page.locator("[data-question='acme-demo-105-1']"));
+  await expect(qa.locator("[data-part=ask-kind]")).toHaveText("QA");
+  await expect(qa.locator("[data-part=ask-title]")).toHaveText("#105 Add keyboard shortcuts to the run list");
+  for (const row of await rows.all()) {
+    const { height } = (await row.boundingBox())!;
+    expect(height, "a row is one line").toBeLessThanOrEqual(48);
+  }
+  // The board's one list: no second line of Item names above the cards.
+  await expect(page.getByText("Open questions on")).toBeHidden();
+  // The list, then the open card, then the hive's head.
+  const firstCard = page.locator("[data-part=question] > article").first();
+  expect(await pageTop(needsYou), "the list before the open card").toBeLessThan(await pageTop(firstCard));
+  expect(await pageTop(firstCard), "the open card before the hive").toBeLessThan(await pageTop(page.locator("[data-part=hive-label]")));
+  expect(await pageTop(needsYou), "the list on the first screen").toBeLessThan(PHONE.height);
+  await sweep(page, "needs-you", { part: needsYou });
+  await sweep(page, "phone-hud");
+  // A row opens its card: #105's QA plan, another Item's, comes into view.
+  await qa.click();
+  await expect(page.getByTestId("question-acme-demo-105-1")).toBeInViewport();
+});
+
+test("the folded hive's head never runs under its Open ▾, a request's count with it", async ({ page }) => {
+  await openFolded(page);
+  const head = page.locator("[data-part=hive-label]");
+  await expect(head.locator("p")).toHaveText(/^Hive · \d+ items · 1 request · 5h 64% · 7d 38%$/);
+  const overlap = await head.evaluate((element) => {
+    const toggle = element.querySelector("[data-action=toggle-hive]")!.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element.querySelector("p")!);
+    return [...range.getClientRects()].some((rect) => rect.width > 0 && rect.right > toggle.left + 0.5 && rect.bottom > toggle.top && rect.top < toggle.bottom);
+  });
+  expect(overlap, "no word of the head under the toggle").toBe(false);
+  await sweep(page, "hive-head-request", { part: head });
+});
+
+test("a remote phone says what it may do, under the folded hive", async ({ page }) => {
+  await openFolded(page);
+  const line = page.getByText("This phone may answer cards, allow or deny, message and pause. Machines, permission lists and model limits stay on the desktop.", { exact: true });
+  await expect(line).toBeVisible();
+  expect(await pageTop(line), "the line under the hive's head").toBeGreaterThan(await pageTop(page.locator("[data-part=hive-label]")));
+  await line.scrollIntoViewIfNeeded();
+  await sweep(page, "may-line");
+  // The desktop's own window, as narrow, is no phone: no such line.
+  await openHud(page, "working", "desktop");
+  await expect(page.getByText(/^This phone may/)).toHaveCount(0);
+});
+
+test("a remote phone that loses the desktop says Jarvis is not reached, with the time of its last data", async ({ page }) => {
+  await openHud(page, "working");
+  await devHook(page, "emitStatus", { state: "restarting", message: "connection lost", stderrTail: [] });
+  const banner = page.getByTestId("engine-status");
+  await expect(banner).toContainText("Jarvis is not reached");
+  // The fixture's clock is 10:00 (UTC, the project's time zone): its snapshot is the last data.
+  await expect(banner).toContainText("Last data 10:00.");
+  await sweep(page, "not-reached", { view: true });
 });

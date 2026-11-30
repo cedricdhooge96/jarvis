@@ -1,6 +1,6 @@
 import { createContext, Fragment, use, useId, type ComponentProps, type ReactNode } from "react";
 import type { AskKind } from "../../model/ask";
-import { QUESTION_FRAME, QUESTION_INK, QUESTION_RULE } from "./questionFrame";
+import { QUESTION_FRAME, QUESTION_GLOW, QUESTION_INK, QUESTION_RULE } from "./questionFrame";
 import { recipe } from "./recipe";
 import { draftBox } from "./draftBox";
 import { FOCUS_RING } from "./focusRing";
@@ -33,15 +33,7 @@ const card = recipe({
     move: {
       still: "",
       enter: "animate-card-enter",
-      start: "animate-card-glow [--card-glow:var(--color-state-start)]",
-      question: "animate-card-glow [--card-glow:var(--color-state-question)]",
-      permission: "animate-card-glow-fast [--card-glow:var(--color-state-permission)]",
-      plan: "animate-card-glow [--card-glow:var(--color-state-plan)]",
-      report: "animate-card-glow [--card-glow:var(--color-state-report)]",
-      design: "animate-card-glow [--card-glow:var(--color-state-design)]",
-      qa: "animate-card-glow [--card-glow:var(--color-state-qa)]",
-      merge: "animate-card-glow [--card-glow:var(--color-state-merge)]",
-      setup: "animate-card-glow [--card-glow:var(--color-state-setup)]",
+      ...QUESTION_GLOW,
     },
   },
   defaults: { kind: "question", move: "still" },

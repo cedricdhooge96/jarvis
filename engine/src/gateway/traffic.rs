@@ -5,6 +5,7 @@
 //! and the accept loop (`server`) hands the count to the socket's handler through
 //! `ConnectInfo` ([`Traffic`]): a send is cut when no byte went out for a whole wait, not when
 //! a large frame takes long (Ruling RB-23), and a ping is unanswered when no byte came in.
+//! A connection is a TCP or a Unix stream ([`Stream`], user-flow P6 Task 9).
 
 use std::io;
 use std::pin::Pin;
@@ -52,19 +53,119 @@ fn as_u64(bytes: usize) -> u64 {
     u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
+/// The process at the other end of a Unix socket connection, as the kernel says at accept
+/// (`peer_cred`, T10): what tells Tailscale's process from another of the user's (D1). A TCP
+/// connection has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Peer {
+    /// Its user id.
+    pub uid: u32,
+    /// Its process id, where the system gives one.
+    pub pid: Option<i32>,
+}
+
+/// An accepted connection: on the loopback port, or on the Tailscale-only channel's Unix
+/// socket (user-flow P6, D1).
+pub(super) enum Stream {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixStream),
+}
+
+impl From<TcpStream> for Stream {
+    fn from(stream: TcpStream) -> Self {
+        Self::Tcp(stream)
+    }
+}
+
+#[cfg(unix)]
+impl From<tokio::net::UnixStream> for Stream {
+    fn from(stream: tokio::net::UnixStream) -> Self {
+        Self::Unix(stream)
+    }
+}
+
+impl AsyncRead for Stream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_read(cx, buf),
+            #[cfg(unix)]
+            Self::Unix(io) => Pin::new(io).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for Stream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_write(cx, buf),
+            #[cfg(unix)]
+            Self::Unix(io) => Pin::new(io).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_write_vectored(cx, bufs),
+            #[cfg(unix)]
+            Self::Unix(io) => Pin::new(io).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            Self::Tcp(io) => io.is_write_vectored(),
+            #[cfg(unix)]
+            Self::Unix(io) => io.is_write_vectored(),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_flush(cx),
+            #[cfg(unix)]
+            Self::Unix(io) => Pin::new(io).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Tcp(io) => Pin::new(io).poll_shutdown(cx),
+            #[cfg(unix)]
+            Self::Unix(io) => Pin::new(io).poll_shutdown(cx),
+        }
+    }
+}
+
 /// An accepted connection that counts what it reads and writes, holding its place under the
 /// gateway's cap on open connections until it is dropped: an upgraded socket keeps it too.
 pub(super) struct Counted {
-    io: TcpStream,
+    io: Stream,
     traffic: Traffic,
     _permit: OwnedSemaphorePermit,
 }
 
 impl Counted {
     /// `io`, counted in `traffic`, open under `permit`.
-    pub(super) fn new(io: TcpStream, traffic: Traffic, permit: OwnedSemaphorePermit) -> Self {
+    pub(super) fn new(
+        io: impl Into<Stream>,
+        traffic: Traffic,
+        permit: OwnedSemaphorePermit,
+    ) -> Self {
         Self {
-            io,
+            io: io.into(),
             traffic,
             _permit: permit,
         }

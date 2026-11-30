@@ -146,15 +146,9 @@ export function SettingsDialog({ open, at = null, onClose, returnFocus, view, re
   const [landed, setLanded] = useState<SettingKey | null>(null);
   // Results replace the section only for a query with a word: blanks alone show the section.
   const searching = queryWords(query).length > 0;
-  // A section shows its second step (Hosts' Add SSH machine, the Remote HUD's Pair a device): its own
-  // Back stands in for the section's, and Escape leaves it first, keeping what it holds.
-  // Which section's step shows: the one shown, by `stepShows`; with no gateway the Remote HUD shows no GatewaySection, so no step.
-  const step =
-    showing === "hosts" && stepShows("hosts", sshAdd.open, view.role)
-      ? sshAdd
-      : showing === "remote" && view.gateway !== null && stepShows("remote", pairing.open, view.role)
-        ? pairing
-        : null;
+  // A section shows its second step (Hosts' Add SSH machine): its own Back stands in for the section's, and Escape
+  // leaves it first, keeping what it holds.
+  const step = showing === "hosts" && stepShows("hosts", sshAdd.open, view.role) ? sshAdd : null;
   const [wasOpen, setWasOpen] = useState(false);
   const [wasWide, setWasWide] = useState(wide);
   // What shows is decided at these two moments only, so a section that turns red later moves nothing:

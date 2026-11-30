@@ -1,0 +1,16 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "desk.tail-example.invalid:443": {
+      "Handlers": {
+        "/": {
+          "Proxy": "unix:/home/user/.local/share/jarvis/remote/gateway.sock"
+        }
+      }
+    }
+  }
+}

@@ -22,7 +22,7 @@ const link = (key: string) => document.querySelector<HTMLElement>(`[data-setting
 const links = () => [...document.querySelectorAll<HTMLElement>("[data-setting-link]")].map((each) => each.dataset["settingLink"]);
 
 test("each setting off its default or staged is a link row: its crumb, label and value, old → staged when staged, and Use default", async () => {
-  const view = viewOf({ inbox: [repoDoc("acme/demo", { workerCeiling: "c2/high" })], gateway: gatewayOf({ enabled: true }) });
+  const view = viewOf({ inbox: [repoDoc("acme/demo", { workerCeiling: "c2/high" })], gateway: gatewayOf({ pairByItself: false }) });
   const floor = settingsOf(view).find((each) => each.key === "repo:acme/demo:workerFloor")!;
   const draft = stage(EMPTY_DRAFT, floor, "c2/medium");
   const opened: string[] = [];
@@ -30,17 +30,17 @@ test("each setting off its default or staged is a link row: its crumb, label and
   render(<ChangedSection settings={changedOf(view, draft)} onOpen={(key) => opened.push(key)} onUseDefault={(key) => defaulted.push(key)} />);
 
   expect(screen.getByRole("region", { name: "Changed from default" }).dataset["part"]).toBe("changed");
-  expect(links()).toEqual(["repo:acme/demo:workerFloor", "repo:acme/demo:workerCeiling", "remote.enabled"]);
+  expect(links()).toEqual(["repo:acme/demo:workerFloor", "repo:acme/demo:workerCeiling", "remote.pairByItself"]);
   const ceiling = link("repo:acme/demo:workerCeiling");
   expect(ceiling.querySelector("[data-part=crumb]")?.textContent).toBe("REPOSITORIES › acme/demo");
   expect(ceiling.querySelector("[data-part=label]")?.textContent).toBe("Highest model");
   expect(ceiling.querySelector("[data-part=mark]")?.textContent).toBe("sonnet, high");
   expect(link("repo:acme/demo:workerFloor").querySelector("[data-part=staged-mark]")?.textContent).toBe("default (haiku, medium) → sonnet, medium");
-  expect(link("remote.enabled").querySelector("[data-part=mark]")?.textContent).toBe("on");
+  expect(link("remote.pairByItself").querySelector("[data-part=mark]")?.textContent).toBe("off");
 
   await userEvent.click(within(ceiling).getByRole("button", { name: /^REPOSITORIES › acme\/demo Highest model/ }));
-  await userEvent.click(within(link("remote.enabled")).getByRole("button", { name: "Use default for Remote HUD" }));
-  expect([opened, defaulted]).toEqual([["repo:acme/demo:workerCeiling"], ["remote.enabled"]]);
+  await userEvent.click(within(link("remote.pairByItself")).getByRole("button", { name: "Use default for Pair by itself" }));
+  expect([opened, defaulted]).toEqual([["repo:acme/demo:workerCeiling"], ["remote.pairByItself"]]);
   // No control of the setting itself here (S10): the links and Use default are all it has.
   expect(document.querySelectorAll("[role=radio], [role=switch], input")).toHaveLength(0);
 });
@@ -53,13 +53,13 @@ test("a row staged to its default already has no Use default to press", () => {
   expect(link("repo:acme/demo:workerFloor").querySelector("[data-action=use-default]")).toBeNull();
 });
 
-test("the Remote HUD's port staged back to its default reads 18800 → 18765 and has no Use default left to press", () => {
-  const view = viewOf({ gateway: gatewayOf({ port: 18800 }) });
-  const port = settingsOf(view).find((each) => each.key === "remote.port")!;
-  render(<ChangedSection settings={changedOf(view, stage(EMPTY_DRAFT, port, null))} onOpen={() => undefined} onUseDefault={() => undefined} />);
+test("the Remote HUD's pair by itself staged back to its default reads off → on and has no Use default left to press", () => {
+  const view = viewOf({ gateway: gatewayOf({ pairByItself: false }) });
+  const pairByItself = settingsOf(view).find((each) => each.key === "remote.pairByItself")!;
+  render(<ChangedSection settings={changedOf(view, stage(EMPTY_DRAFT, pairByItself, null))} onOpen={() => undefined} onUseDefault={() => undefined} />);
 
-  expect(link("remote.port").querySelector("[data-part=staged-mark]")?.textContent).toBe("18800 → 18765");
-  expect(link("remote.port").querySelector("[data-action=use-default]")).toBeNull();
+  expect(link("remote.pairByItself").querySelector("[data-part=staged-mark]")?.textContent).toBe("off → on");
+  expect(link("remote.pairByItself").querySelector("[data-action=use-default]")).toBeNull();
 });
 
 test("with nothing changed it says so in one line", () => {

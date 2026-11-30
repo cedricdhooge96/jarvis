@@ -1,13 +1,18 @@
 // The remote HUD end to end (spec §6, Part B; Ruling RB-14): a real engine's gateway on the
-// fakes, the production UI it serves, and Chromium as two paired devices. One engine and its batch
-// for the whole file, so the cases run in order, each on what the one before left.
+// fakes, the production UI it serves, and Chromium as two paired devices on loopback, each paired
+// with a code and PAIR on the desktop (user-flow P6: a tab first tries to pair by itself, which
+// loopback refuses). One engine and its batch for the whole file, so the cases run in order, each
+// on what the one before left.
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { Engine, engineLogTail, makeSite, PROTOCOL, removeSite, runToPermission, type Site } from "./engine.ts";
 
 /** gh-17's pending Bash call (`fixtures/claude-relay/workers/gh-17.json`). */
 const COMMAND = "npm install --save-exact left-pad";
-const LAPTOP = "Laptop";
-const PHONE = "Phone";
+/** The two browsers: each device is named from its `User-Agent` (D6), no name is typed. */
+const LAPTOP_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const PHONE_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const LAPTOP = "Chrome on Mac";
+const PHONE = "Chrome on Android";
 /** Where the transport keeps the device's token (`ui/src/transport/web.ts`). */
 const TOKEN_KEY = "jarvisHud.gatewayToken";
 
@@ -28,9 +33,9 @@ function base(): string {
   return `http://127.0.0.1:${site.port}`;
 }
 
-/** A tab in a fresh browser profile (its own `localStorage`), watched for CSP violations. */
-async function newTab(name: string): Promise<Page> {
-  const made = await browserRef.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: "UTC" });
+/** A tab in a fresh browser profile (its own `localStorage`) of `userAgent`, watched for CSP violations. */
+async function newTab(name: string, userAgent: string): Promise<Page> {
+  const made = await browserRef.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: "UTC", userAgent });
   contexts.push(made);
   // Init scripts run outside the page's CSP: each violation is logged where the listener below reads it.
   await made.addInitScript(() => {
@@ -48,17 +53,24 @@ async function newTab(name: string): Promise<Page> {
   return page;
 }
 
-/** Pairs `page` as the device `name`: the code from `gateway.pair` at home, typed on the pair screen alone. */
+/**
+ * Pairs `page`, which the gateway names `name` from its browser: its join refused on loopback, the
+ * code from `gateway.pair` at home typed on the pair screen alone, then PAIR on the desktop.
+ */
 async function pairAs(page: Page, name: string): Promise<void> {
-  const code = await engine.pair(name);
+  const { code } = await engine.pair();
   await page.goto(`${base()}/`);
   const screen = page.locator("[data-view='pair']");
-  await expect(screen).toBeVisible();
-  // The code only: the name was given at home (Ruling RB-3).
+  // The code only: no name is typed (D6).
+  await expect(screen.locator("input[name='code']")).toBeVisible();
   await expect(screen.locator("input")).toHaveCount(1);
   // As a person types it off the desktop: in lower case, with a space in the middle.
   await screen.locator("input[name='code']").fill(`${code.slice(0, 4)} ${code.slice(4)}`.toLowerCase());
   await screen.locator("form[data-action='pair'] button[type='submit']").click();
+  // A right code waits for PAIR (D15), with the name the gateway gave it.
+  await expect(screen.locator("[data-step='asked']")).toContainText(name);
+  const ask = await engine.answerAsk(true);
+  expect(ask.name).toBe(name);
   await expect(page.locator("[data-hud]")).toBeVisible();
   await expect(screen).toHaveCount(0);
 }
@@ -136,8 +148,8 @@ test.beforeAll(async ({ browser }) => {
   site = await makeSite();
   engine = await Engine.start(site);
   await engine.listen();
-  laptop = await newTab(LAPTOP);
-  phone = await newTab(PHONE);
+  laptop = await newTab(LAPTOP, LAPTOP_AGENT);
+  phone = await newTab(PHONE, PHONE_AGENT);
 });
 
 /** Whether a case failed: the site's folder, with the engine's log, is then kept for the reader. */
@@ -181,7 +193,7 @@ test("the gateway serves the built HUD with its CSP, nosniff and no-cache on /",
   expect(asset.headers()["x-content-type-options"]).toBe("nosniff");
 });
 
-test("the laptop pairs with the code alone and sees the HUD", async () => {
+test("the laptop pairs with the code and PAIR, and sees the HUD", async () => {
   await pairAs(laptop, LAPTOP);
   expect(await tokenOf(laptop)).toMatch(/^[0-9a-f]{64}$/);
   await engine.waitFor((snapshot) => snapshot.gateway.devices.some((device) => device.name === LAPTOP), "the laptop paired");
@@ -314,7 +326,7 @@ test("the toggle off and on again: both tabs lose the gateway (1001), come back 
     await expect(page.locator("[data-view='pair']")).toHaveCount(0);
   }
   expect(await Promise.all([tokenOf(laptop), tokenOf(phone)])).toEqual(tokens);
-  expect(engine.snapshot?.gateway.devices.map((device) => device.name).sort()).toEqual([LAPTOP, PHONE]);
+  expect(engine.snapshot?.gateway.devices.map((device) => device.name).sort()).toEqual([LAPTOP, PHONE].sort());
 });
 
 test("a revoke closes the laptop's tab onto the pair screen at once; the phone stays", async () => {
@@ -333,7 +345,7 @@ test("an old tab's protocol is closed 4400, and the engine runs on", async () =>
   expect(old.close).toBe(4400);
 
   expect(engine.running).toBe(true);
-  const reply = await engine.call({ type: "gateway.pair", name: "After" });
+  const reply = await engine.call({ type: "gateway.pair" });
   expect(reply.ok).toBe(true);
   // The phone's own socket is untouched.
   await expect(phone.locator("[data-view='pair']")).toHaveCount(0);

@@ -4,7 +4,25 @@ import { afterEach, describe, expect, test } from "vitest";
 import "../../index.css";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import { emptyFlowPatch, emptyLayer, emptyPatch } from "../../model/flowLayers";
-import { cleanUp, flowsDoc, flowsDocsSent, openFlows, SET_HERE, SITE } from "./flows-test-support";
+import { cleanUp, flowsDoc, flowsDocsSent, IMPLEMENT_SET_HERE, openFlows, SET_HERE, SITE } from "./flows-test-support";
+import { flowCase } from "../../transport/fixtureViews";
+import {
+  COMPARE_RETRY_QA_OFF,
+  EXPORT_NO_FLOWS,
+  EXPORT_QA_OFF,
+  EXPORT_QA_ON,
+  HISTORY_PROMPTED_THEN_RETRY,
+  HISTORY_QA_OFF_THEN_RETRY,
+  IMPORT_ALLOW_LIST_REFUSED,
+  IMPORT_AUDIT,
+  IMPORT_KEEPS_PROMPTS,
+  IMPORT_LEFT_OUT,
+  PREVIEW_AUDIT_ON_102,
+  PREVIEW_CLAIM_ASKS_102,
+  RESTORE_PROMPTED,
+  RESTORE_QA_OFF,
+  SAVED_PR_57,
+} from "./flow-replies";
 
 /*
  * The flow builder's tools row (board 3.6) and its pages: Preview on an issue (board 3.7, D22), Compare with default
@@ -48,6 +66,7 @@ test("the tools row is board 3.6's: Preview on an issue, Compare with default, H
 
 test("the_preview_shows_will_run_will_ask_and_skipped_with_reasons", async () => {
   const app = await openFlows({ issues: ISSUES, inbox: [flowsDoc(AUDIT)] });
+  app.transport.setReply("flow.preview", { ok: true, result: PREVIEW_AUDIT_ON_102 });
   await open("Preview on an issue");
   await userEvent.type(within(tool()).getByRole("textbox", { name: "Issue" }), "#102");
   await userEvent.click(within(tool()).getByRole("button", { name: "Preview" }));
@@ -73,7 +92,8 @@ test("the_preview_shows_will_run_will_ask_and_skipped_with_reasons", async () =>
 
 test("the_preview_counts_the_moments_that_need_you", async () => {
   const claimAsks: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { claim: { ...emptyPatch(), decides: "askMe" } } } } };
-  await openFlows({ issues: ISSUES, inbox: [flowsDoc(claimAsks)] });
+  const app = await openFlows({ issues: ISSUES, inbox: [flowsDoc(claimAsks)] });
+  app.transport.setReply("flow.preview", { ok: true, result: PREVIEW_CLAIM_ASKS_102 });
   await open("Preview on an issue");
   await userEvent.type(within(tool()).getByRole("textbox", { name: "Issue" }), "acme/site#102");
   await userEvent.click(within(tool()).getByRole("button", { name: "Preview" }));
@@ -84,7 +104,8 @@ test("the_preview_counts_the_moments_that_need_you", async () => {
 });
 
 test("the preview says why it could not read: an issue the repository does not have", async () => {
-  await openFlows({ issues: ISSUES });
+  const app = await openFlows({ issues: ISSUES });
+  app.transport.setReply("flow.preview", { ok: false, error: { code: "not_found", message: "no issue acme/site#999" } });
   await open("Preview on an issue");
   await userEvent.type(within(tool()).getByRole("textbox", { name: "Issue" }), "#999");
   await userEvent.click(within(tool()).getByRole("button", { name: "Preview" }));
@@ -92,7 +113,8 @@ test("the preview says why it could not read: an issue the repository does not h
 });
 
 test("compare_lists_each_change_from_default", async () => {
-  await openFlows({ inbox: [flowsDoc(RETRY)] });
+  const app = await openFlows({ inbox: [flowsDoc(RETRY)] });
+  app.transport.setReply("flows.compare", { ok: true, result: COMPARE_RETRY_QA_OFF });
   await open("Compare with default");
 
   const list = await waitFor(() => within(tool()).getByRole("list", { name: "2 differences from the default" }));
@@ -103,6 +125,8 @@ test("compare_lists_each_change_from_default", async () => {
 test("history_restores_a_version_as_a_staged_change: the engine's diff from now before the Yes, then the restores mark (Ruling R9)", async () => {
   const PROMPTED: FlowLayer = { ...emptyLayer(), flows: { feature: { ...emptyFlowPatch(), steps: { qa: { ...emptyPatch(), on: false }, implement: { ...emptyPatch(), prompt: "The old way." } } } } };
   const app = await openFlows({ inbox: [flowsDoc(PROMPTED, FIRST_AT), flowsDoc(RETRY, SECOND_AT)] });
+  app.transport.setReply("flows.history", { ok: true, result: HISTORY_PROMPTED_THEN_RETRY });
+  app.transport.setReply("flows.restore", { ok: true, result: RESTORE_PROMPTED });
   await open("History");
 
   const versions = await waitFor(() => {
@@ -140,20 +164,23 @@ test("history_restores_a_version_as_a_staged_change: the engine's diff from now 
 
   const promptReads = () => app.transport.sent.filter((request) => request.type === "prompt.get").length;
   const readsBefore = promptReads();
+  // The engine's views with the restored version taken (`fixtures/flow-views.json`).
+  app.transport.showOnTake(flowCase("FlowTools: history_restores_a_version_as_a_staged_change: the engine's diff from now before the Yes, then the restores mark (Ruling R9) (2)"));
   await apply();
   await waitFor(() => expect(flowsDocsSent(app)).toHaveLength(1));
   const doc = flowsDocsSent(app)[0]!;
   expect(doc.restores).toBe(`${Date.parse(FIRST_AT)}-flows-site`);
   // The engine builds the restored layer, prompts included: the HUD reads no prompt back for it.
   expect(promptReads()).toBe(readsBefore);
-  const taken = app.transport.inbox().find((entry) => entry.kind === "flows" && entry.restores === doc.restores);
-  expect(taken?.kind === "flows" && [taken.layer.flows["feature"]?.steps.qa?.on, taken.layer.flows["feature"]?.steps.checks?.ifFails ?? null]).toEqual([false, null]);
+  // The engine takes the version's whole layer (`tests/serve.rs`' the_flow_requests_answer_and_a_restore_takes_the_whole_version).
   await waitFor(() => expect(bar()?.textContent ?? "").toMatch(/applied/));
   expect(tool().querySelector("[data-part=restore-staged]")).toBeNull();
 });
 
 test("a restore goes alone: a value staged beside it holds the Apply (the engine takes the version's whole layer)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(QA_OFF, FIRST_AT), flowsDoc(RETRY, SECOND_AT)] });
+  app.transport.setReply("flows.history", { ok: true, result: HISTORY_QA_OFF_THEN_RETRY });
+  app.transport.setReply("flows.restore", { ok: true, result: RESTORE_QA_OFF });
   // A switch staged first: Stage the restore says at once that a restore goes alone.
   await userEvent.click(within(flowsPage()).getByRole("switch", { name: "Step 10 Manual QA" }));
   await open("History");
@@ -174,6 +201,7 @@ test("a restore goes alone: a value staged beside it holds the Apply (the engine
 
 test("a restore the engine cannot answer says why, and stages nothing", async () => {
   const app = await openFlows({ inbox: [flowsDoc(QA_OFF, FIRST_AT), flowsDoc(RETRY, SECOND_AT)] });
+  app.transport.setReply("flows.history", { ok: true, result: HISTORY_QA_OFF_THEN_RETRY });
   await open("History");
   const versions = await waitFor(() => {
     const listed = [...tool().querySelectorAll<HTMLElement>("[data-part=version]")];
@@ -188,7 +216,8 @@ test("a restore the engine cannot answer says why, and stages nothing", async ()
 });
 
 test("export_gives_the_file_text", async () => {
-  await openFlows({ inbox: [flowsDoc(QA_OFF)] });
+  const app = await openFlows({ inbox: [flowsDoc(QA_OFF)] });
+  app.transport.setReply("flows.export", { ok: true, result: EXPORT_QA_OFF });
   await open("Export");
 
   const text = '{\n  "jarvis": 1,\n  "flows": {\n    "feature": {\n      "steps": {\n        "qa": {\n          "on": false\n        }\n      }\n    }\n  }\n}\n';
@@ -217,6 +246,8 @@ const FILE = JSON.stringify(
 
 test("import_shows_the_diff_before_apply: the engine reads the file and answers its changes, before the Yes (Ruling R9)", async () => {
   const app = await openFlows();
+  app.transport.setReply("flows.import", { ok: true, result: IMPORT_ALLOW_LIST_REFUSED }, { text: '{\n  "jarvis": 1,\n  "allowList": []\n}' });
+  app.transport.setReply("flows.import", { ok: true, result: IMPORT_AUDIT }, { text: FILE });
   await open("Import");
   const field = within(tool()).getByRole("textbox", { name: "The flow file" });
 
@@ -250,6 +281,7 @@ test("import_shows_the_diff_before_apply: the engine reads the file and answers 
 test("an import names each flow the engine left out, and keeps the local flow (Rulings R32, R36)", async () => {
   const DOCS_ONLY: FlowLayer = { ...emptyLayer(), flows: { fdocs: { ...emptyFlowPatch(), name: "Docs only", kind: "code" } } };
   const app = await openFlows({ inbox: [flowsDoc(DOCS_ONLY)] });
+  app.transport.setReply("flows.import", { ok: true, result: IMPORT_LEFT_OUT });
   await open("Import");
   await userEvent.fill(within(tool()).getByRole("textbox", { name: "The flow file" }), JSON.stringify({ jarvis: 1, flows: { fdocs: { name: "Spikes", kind: "research" } } }, null, 2));
   await userEvent.click(within(tool()).getByRole("button", { name: "Read the file" }));
@@ -264,6 +296,8 @@ test("an import names each flow the engine left out, and keeps the local flow (R
 
 test("an import keeps the full prompts set here where the file sets none (Ruling R4)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("flows.import", { ok: true, result: IMPORT_KEEPS_PROMPTS });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await open("Import");
   await userEvent.fill(within(tool()).getByRole("textbox", { name: "The flow file" }), FILE);
   await userEvent.click(within(tool()).getByRole("button", { name: "Read the file" }));
@@ -275,7 +309,8 @@ test("an import keeps the full prompts set here where the file sets none (Ruling
 });
 
 test("a_remote_tab_has_no_accept_import_or_save: no Import, no Restore, no Save to the repository (D17)", async () => {
-  await openFlows({ inbox: [flowsDoc(QA_OFF, FIRST_AT), flowsDoc(RETRY, SECOND_AT)], role: "remote" });
+  const app = await openFlows({ inbox: [flowsDoc(QA_OFF, FIRST_AT), flowsDoc(RETRY, SECOND_AT)], role: "remote" });
+  app.transport.setReply("flows.history", { ok: true, result: HISTORY_QA_OFF_THEN_RETRY });
   expect(within(tools()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Preview on an issue", "Compare with default", "History", "Export"]);
   expect(tools().querySelector("[data-action=save-to-repository]")).toBeNull();
 
@@ -291,6 +326,8 @@ describe("Save to the repository (D19, Ruling R35)", () => {
 
   test("the link opens the Save page and sends nothing: it shows what goes, then its one button sends flows.save", async () => {
     const app = await openFlows({ inbox: [flowsDoc(QA_OFF)] });
+    app.transport.setReply("flows.export", { ok: true, result: EXPORT_QA_OFF });
+    app.transport.setFlowsSave({ ok: true, result: SAVED_PR_57 });
     // Board 3.6: "Repository file: none · Save to the repository", the link after the chip.
     const chip = tools().querySelector<HTMLElement>("[data-part=repo-file]")!;
     expect(chip.nextElementSibling?.textContent).toBe("Save to the repository");
@@ -320,6 +357,7 @@ describe("Save to the repository (D19, Ruling R35)", () => {
 
   test("with flow changes staged: a gold Apply first line, and the button is off (Save writes the flows in use)", async () => {
     const app = await openFlows({ inbox: [flowsDoc(QA_OFF)] });
+    app.transport.setReply("flows.export", { ok: true, result: EXPORT_QA_OFF });
     await userEvent.click(within(flowsPage()).getByRole("switch", { name: "Step 10 Manual QA" }));
     await waitFor(() => expect(bar()).toBeTruthy());
     await openSave();
@@ -335,7 +373,8 @@ describe("Save to the repository (D19, Ruling R35)", () => {
   });
 
   test("the Save page is its repository's: another repository's Flows tab opens on its step list", async () => {
-    await openFlows({ more: { "acme/web": SITE["acme/site"] } });
+    const app = await openFlows({ more: { "acme/web": SITE["acme/site"] } });
+    app.transport.setReply("flows.export", { ok: true, result: EXPORT_NO_FLOWS });
     await openSave();
     await waitFor(() => expect(tool().dataset["tool"]).toBe("Save to the repository"));
     await userEvent.click(section().querySelector<HTMLElement>('[data-repo-tab="acme/web"]')!);
@@ -344,13 +383,17 @@ describe("Save to the repository (D19, Ruling R35)", () => {
   });
 
   test("after Apply the page reads what Save would write again, and its button waits for that read", async () => {
-    await openFlows({ inbox: [flowsDoc(QA_OFF)] });
+    const app = await openFlows({ inbox: [flowsDoc(QA_OFF)] });
+    app.transport.setReply("flows.export", { ok: true, result: EXPORT_QA_OFF });
     await userEvent.click(within(flowsPage()).getByRole("switch", { name: "Step 10 Manual QA" }));
     await openSave();
     await waitFor(() => expect(tool().querySelector("[data-part=export-text]")?.textContent).toContain('"on": false'));
     const button = within(tool()).getByRole("button", { name: "Save to the repository" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
 
+    // The engine's answers once the change is taken: its views, and the flow file it would write.
+    app.transport.showOnTake(flowCase("FlowTools: Save to the repository (D19, Ruling R35) > after Apply the page reads what Save would write again, and its button waits for that read"));
+    app.transport.setReply("flows.export", { ok: true, result: EXPORT_QA_ON });
     await apply();
     // The first moment the button can send, the text is the flows it would write: the applied ones.
     await waitFor(() => expect(button.disabled).toBe(false));
@@ -359,6 +402,7 @@ describe("Save to the repository (D19, Ruling R35)", () => {
 
   test("under the write guard: nothing was written, and its would lines", async () => {
     const app = await openFlows();
+    app.transport.setReply("flows.export", { ok: true, result: EXPORT_NO_FLOWS });
     app.transport.setFlowsSave({ ok: true, result: { branch: "jarvis/flows-<commit>", number: null, url: null, held: ["would push jarvis/flows-<commit>", "would open a PR for jarvis/flows-<commit>"] } });
     await openSave();
     await send();
@@ -368,6 +412,7 @@ describe("Save to the repository (D19, Ruling R35)", () => {
 
   test("the engine's refusals say why: the same file, no git name or email; Export only offers Export", async () => {
     const app = await openFlows();
+    app.transport.setReply("flows.export", { ok: true, result: EXPORT_NO_FLOWS });
     const refusedWith = async (message: string) => {
       app.transport.setFlowsSave({ ok: false, error: { code: "invalid", message } });
       await openSave();

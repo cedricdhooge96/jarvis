@@ -98,11 +98,11 @@ mod simulate {
     use std::sync::Arc;
 
     use jarvis_engine::domain::{HudState, IdError, QuestionId};
-    use jarvis_engine::protocol::{Event, RelayFrame, RelayPayload, Request};
+    use jarvis_engine::protocol::{Event, RelayPayload, Request};
     use serde_json::{Value, json};
     use tauri::{AppHandle, Manager};
 
-    use crate::engine::{ChannelSink, EngineControl, SendError, Supervisor};
+    use crate::engine::{ChannelSink, EngineControl, SendError, SnapshotLine, Supervisor};
 
     /// The fixture, read at compile time: it is the one the engine and UI tests use, and
     /// the binary needs no repository at run time.
@@ -169,9 +169,9 @@ mod simulate {
         Ok((id, patch))
     }
 
-    /// The state of the last snapshot the engine sent.
-    pub(super) fn last_state(frame: Option<RelayFrame>) -> Option<HudState> {
-        match frame?.frame {
+    /// The state of the last snapshot the engine sent, parsed from its kept text on demand.
+    pub(super) fn last_state(snapshot: Option<SnapshotLine>) -> Option<HudState> {
+        match snapshot?.frame()?.frame {
             RelayPayload::Event(Event::Snapshot(snapshot)) => Some(snapshot.state),
             RelayPayload::Event(_) | RelayPayload::Engine(_) => None,
         }

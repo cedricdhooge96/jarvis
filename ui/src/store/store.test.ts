@@ -11,7 +11,7 @@ import type { Request } from "../protocol/generated/Request";
 import { FixtureTransport, GATEWAY_OFF, loadFixture } from "../transport/fixture";
 import type { Transport } from "../transport/transport";
 import { createStore, EngineUnavailableError } from "./store";
-import { defaultMyDefaults } from "../transport/flowRules";
+import { defaultMyDefaults } from "../transport/fixtureViews";
 
 const EMPTY_HUD: HudState = { workspace: workspaceOfBatch(null), items: {}, questions: {} };
 

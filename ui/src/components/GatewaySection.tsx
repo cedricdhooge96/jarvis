@@ -1,63 +1,66 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { PairingState } from "../hooks/usePairing";
 import { useSendLock } from "../hooks/useSendLock";
 import {
-  DEFAULT_OFF,
-  deviceNameError,
   connectedNow,
+  DEVICE_MAY_LINE,
   gatewayErrorLine,
   gatewayState,
   groupedCode,
-  mayPair,
-  NOT_LISTENING,
-  PAIR_OPENS_LINE,
-  pairExpiredLine,
-  pairReplacingLine,
+  PAIR_BY_ITSELF_NOTE,
+  pairByItselfWords,
   pairCountdown,
-  portNote,
-  portOf,
-  setUpCommand,
-  UNTIL_APPLY,
-  untilApply,
+  pairedByWords,
+  PAIRS_AGAIN_LINE,
+  QR_LINE,
+  remoteAction,
+  remoteActions,
+  remoteStage,
+  tailscaleLine,
+  TURN_ON_LINE,
+  WINDOWS_PAIR_LINE,
+  type RemoteAction,
+  type RemoteStage,
 } from "../model/gateway";
 import { isReadOnly, readOnlyNote, type Role } from "../model/role";
-import { sectionLead, STEP_HEADS, stepShows } from "../model/settings/sections";
+import { sectionLead } from "../model/settings/sections";
 import type { ShownSetting } from "../model/settings/rows";
-import { REMOTE_ENABLED_KEY, REMOTE_PORT_KEY, type SettingKey, type SettingValue } from "../model/settings/settings";
+import { REMOTE_PAIR_BY_ITSELF_KEY, type SettingKey, type SettingValue } from "../model/settings/settings";
 import { historyTime } from "../model/time";
 import type { DeviceView } from "../protocol/generated/DeviceView";
 import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { Clock } from "../store/clock";
 import { errorText, replyError, type Send } from "./send";
+import { SettingsPairCards } from "./PairCard";
 import { ShownSettingRow } from "./settings/ShownSettingRow";
-import { ActionsRow } from "./ui/ActionsRow";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
+import { CardHead } from "./ui/CardHead";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Dialog } from "./ui/Dialog";
-import { FactList } from "./ui/FactList";
 import { Ink } from "./ui/Ink";
 import { MonoChip } from "./ui/MonoChip";
 import { OneTimeCode } from "./ui/OneTimeCode";
-import { CardHead } from "./ui/CardHead";
 import { Pane } from "./ui/Pane";
+import { QrCode } from "./ui/QrCode";
 import { ReasonList } from "./ui/ReasonList";
+import { Cluster, Stack } from "./ui/Stack";
 import { Switch } from "./ui/Switch";
-import { TextField } from "./ui/TextField";
+import { TextLink } from "./ui/TextLink";
 
 export type GatewaySectionProps = {
-  /** The snapshot's gateway: its settings, the listener's last report and the paired devices. */
+  /** The snapshot's gateway: the listener, the desktop's Tailscale, Jarvis's serve handler and the paired devices. */
   gateway: GatewayView;
-  /** The toggle and the port as their rows show them; none on a remote client, which only reads them. */
+  /** "Pair by itself" as its row shows it; none on a remote client, which only reads it. */
   settings: readonly ShownSetting[];
-  /** Stages the toggle or the port; the Apply bar sends one `gateway.set`. */
+  /** Stages "pair by itself"; the Apply bar sends one `gateway.set`. */
   onStage(key: SettingKey, value: SettingValue): void;
   send: Send;
-  /** The HUD's clock: a pairing code's countdown reads it, and the devices' times are told by it. */
+  /** The HUD's clock: the QR code's countdown reads it, and the devices' times are told by it. */
   clock: Clock;
-  /** The HUD's role: a remote client sees the gateway but changes it only on the desktop (spec §5.2). */
+  /** The HUD's role: a remote client sees the section but changes it only on the desktop (§10 rule 7, D4). */
   role: Role;
-  /** Pair a device, the section's second step: its open, request, code and reasons, held by the HUD (`usePairing`). */
+  /** The QR code's code: its ask, the code and its reasons, held by the HUD (`usePairing`). */
   pairing: PairingState;
   /**
    * The HUD's notice: each refusal shows there too, so one that lands after the section left the
@@ -67,63 +70,110 @@ export type GatewaySectionProps = {
 };
 
 /** What a copy that the browser refused says in the notice. */
-const COPY_REFUSED = "The code was not copied: the browser refused the clipboard. Type it from the screen.";
+const COPY_REFUSED = "Not copied: the browser refused the clipboard. Type it from the screen.";
+
+/** Each action's words: its button, and the notice of a refusal. */
+const ACTION_WORDS = { "remote.on": { button: "Turn on with Tailscale", refused: "Turn on not sent" }, "remote.off": { button: "Turn off", refused: "Turn off not sent" } } as const;
 
 /**
- * Settings' Remote HUD section (Remote Part B, spec §5.2, §5.3; Settings spec §6): the toggle of the
- * engine's loopback listener and its port as staged rows (the Apply bar sends them), each with its
- * line (the listener's state, what Apply does); the gateway's error, when it has one, as the
- * section's banner; while off, the set-up's three steps with the port's command. Then the paired
- * devices under Pair a device: each with "connected now" while it holds a socket, when it was
- * paired and last seen, and Revoke (asked first). Pair and Revoke act at once, a refusal listing the
- * engine's reasons.
+ * Settings' Remote HUD section (user-flow P6, board 7.4; spec §5.7). The switch line "Open Jarvis on your phone"
+ * shows whether the Remote HUD is on and acts at once: TURN ON WITH TAILSCALE sends `remote.on`, TURN OFF `remote.off`
+ * (D7: they change Tailscale's config, which no Apply stages); the HUD holds no "switched on" state of its own. Then
+ * Tailscale's pane: its state (D12 with GET TAILSCALE, D14's lines with Tailscale's link), the turn-on or turn-off,
+ * and once served the address with Copy and the one-time QR code of the engine's pair address with its countdown and
+ * the code in two groups (D5), asked by itself once per time it is served, and under it the PAIR cards of the open asks (Ruling P6-R6:
+ * Settings is modal, so the HUD's cards behind it cannot be pressed); then "pair by itself" (a staged setting,
+ * D7; on the loopback channel D2's line in its place). Then the paired devices, each "paired by itself" or "confirmed
+ * by you" (Ruling P6-R4) with REVOKE (asked first; D18's line for one that pairs again by itself), and what a paired
+ * device may do.
  *
- * Pair a device is the section's second step (`pairing`): the name, then the code in two groups of
- * four with its countdown, Copy, New code and Cancel, the devices below. At the wide breakpoint it
- * takes the section's place above the devices; below it, a screen of its own with Back. It closes by
- * itself once the device paired.
- *
- * A remote client only reads it (`isReadOnly`): whether it is on and its port as text, its state and
- * the devices, with the lock's line and no toggle, field, Pair or Revoke. Its own device is not
- * marked: the gateway's `paired` answer gives the tab a token and no name.
+ * A remote client only reads it (`isReadOnly`): on or off, Tailscale's line, the address and the devices, with the
+ * lock's line, no control, no QR code and no ask for a code (D4); it shows the PAIR cards, which a paired device may press.
  */
 export function GatewaySection({ gateway, settings, onStage, send, clock, role, pairing, onNotice }: GatewaySectionProps) {
   const reqPrefix = useId();
-  const pairOpensId = useId();
   const sends = useRef(0);
   const [reasons, setReasons] = useState<string[]>([]);
+  const [actionReasons, setActionReasons] = useState<string[]>([]);
+  const [acting, setActing] = useState<RemoteAction>(null);
+  // RE-CHECK's `remote.check` on its way (board 7.4, Ruling P6-R5).
+  const [checking, setChecking] = useState(false);
+  const checkedOnOpen = useRef(false);
   // The device Revoke asks about; it keeps its name while the question closes.
   const [revoking, setRevoking] = useState<{ device: DeviceView | null; isAsking: boolean }>({ device: null, isAsking: false });
   const revokeFocus = useRef<HTMLElement | null>(null);
   // The devices whose revoke is on its way: the row's Revoke says so until the row goes.
   const revokes = useSendLock();
-  // Each row's Revoke and Pair a device: where the focus goes once a revoked row leaves.
+  // Each row's Revoke and the switch: where the focus goes once a revoked row leaves.
   const revokeButtons = useRef(new Map<string, HTMLButtonElement>());
-  const openPairRef = useRef<HTMLButtonElement>(null);
-  const stepRef = useRef<HTMLElement>(null);
-  const enabled = settings.find(({ setting }) => setting.key === REMOTE_ENABLED_KEY);
-  const port = settings.find(({ setting }) => setting.key === REMOTE_PORT_KEY);
+  const switchRef = useRef<HTMLButtonElement>(null);
   const readOnly = isReadOnly(role, "gateway");
-  // A remote client has no Remote HUD setting to stage: it reads them.
-  const rows = readOnly || enabled === undefined || port === undefined ? null : { enabled, port };
-  const state = gatewayState(gateway);
-  const stepShown = stepShows("remote", pairing.open, role);
-  // Whether the step showed at the last render: the focus follows it in and out.
-  const stepWas = useRef(stepShown);
+  const pairByItself = readOnly ? undefined : settings.find(({ setting }) => setting.key === REMOTE_PAIR_BY_ITSELF_KEY);
+  const stage = remoteStage(gateway);
+  const action = remoteAction(gateway);
+  const served = stage.kind === "on";
+  const { pairing: code, asked, sending: asking, pair } = pairing;
 
-  // The step's focus moves, whatever shut it (Cancel, Back, a pairing that took, Escape in Settings):
-  // in, its first field or button; out, Pair a device. A section shown with the step open moves nothing.
+  // Served on the desktop: the QR code's code is asked for by itself, once (`asked`), so a refusal or an expiry never loops.
   useEffect(() => {
-    if (stepWas.current === stepShown) {
+    if (!readOnly && served && code === null && !asked && !asking) {
+      void pair();
+    }
+  }, [readOnly, served, code, asked, asking, pair]);
+
+  async function act(type: Exclude<RemoteAction, null>) {
+    if (acting !== null) {
       return;
     }
-    stepWas.current = stepShown;
-    if (stepShown) {
-      stepRef.current?.querySelector<HTMLElement>("input, button")?.focus();
-    } else {
-      openPairRef.current?.focus();
+    sends.current += 1;
+    setActing(type);
+    let refused: string[];
+    try {
+      const reply = await send({ type, req: `${reqPrefix}-${sends.current}` });
+      refused = reply.ok ? [] : replyError(reply).split("\n");
+    } catch (error) {
+      refused = [errorText(error)];
     }
-  }, [stepShown]);
+    setActing(null);
+    setActionReasons(refused);
+    onNotice(refused.length === 0 ? null : `${ACTION_WORDS[type].refused}: ${refused.join("; ")}`);
+  }
+
+  /** `remote.check`: the engine reads Tailscale now, on or off, and the snapshot shows it (Task 9). */
+  async function check() {
+    if (checking) {
+      return;
+    }
+    sends.current += 1;
+    setChecking(true);
+    let refused: string[];
+    try {
+      const reply = await send({ type: "remote.check", req: `${reqPrefix}-${sends.current}` });
+      refused = reply.ok ? [] : replyError(reply).split("\n");
+    } catch (error) {
+      refused = [errorText(error)];
+    }
+    setChecking(false);
+    setActionReasons(refused);
+    onNotice(refused.length === 0 ? null : `Re-check not sent: ${refused.join("; ")}`);
+  }
+
+  // The section opened on the desktop: Tailscale is read once, so an off section shows what is there now (the engine
+  // reads it by itself only while the Remote HUD is on, D9).
+  useEffect(() => {
+    if (!readOnly && !checkedOnOpen.current) {
+      checkedOnOpen.current = true;
+      void check();
+    }
+  });
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      onNotice(COPY_REFUSED);
+    }
+  }
 
   async function revokeDevice(device: DeviceView): Promise<boolean> {
     sends.current += 1;
@@ -143,7 +193,7 @@ export function GatewaySection({ gateway, settings, onStage, send, clock, role, 
   function revoke() {
     const { device } = revoking;
     // The question returns the focus to the device's Revoke; once the revoke went through, its row is
-    // gone, and the focus moves on to the next row's Revoke, else Pair a device. A refused one keeps it.
+    // gone, and the focus moves on to the next row's Revoke, else the switch. A refused one keeps it.
     setRevoking({ device, isAsking: false });
     if (device && revokes.start(device.id)) {
       const others = gateway.devices.filter(({ id }) => id !== device.id);
@@ -151,167 +201,135 @@ export function GatewaySection({ gateway, settings, onStage, send, clock, role, 
       void revokeDevice(device).then((went) => {
         revokes.finish(device.id);
         if (went) {
-          // With the step open there is no Pair a device: its first field or button takes it.
-          const home = openPairRef.current ?? stepRef.current?.querySelector<HTMLElement>("input, button");
-          ((next && revokeButtons.current.get(next.id)) ?? home)?.focus();
+          ((next && revokeButtons.current.get(next.id)) ?? switchRef.current)?.focus();
         }
       });
     }
   }
 
-  const devices = (
-    <DeviceList
-      gateway={gateway}
-      devices={gateway.devices}
-      clock={clock}
-      readOnly={readOnly}
-      revokes={revokes}
-      revokeButtons={revokeButtons}
-      onRevoke={(device, button) => {
-        revokeFocus.current = button;
-        setRevoking({ device, isAsking: true });
-      }}
-    />
-  );
-  const step = stepShown ? <PairStep stepRef={stepRef} gateway={gateway} pairing={pairing} clock={clock} onNotice={onNotice} /> : null;
-  // The gateway's error is the section's banner; the listener's other states are its toggle's line.
+  const line = tailscaleLine(gateway);
+  // The listener's error is the section's banner; its other states are a line in Tailscale's pane.
   const error =
     gateway.enabled && gateway.error !== null ? (
       <Banner tone="danger" role="alert" data-part="gateway-state">
         {gatewayErrorLine(gateway.error)}
       </Banner>
     ) : null;
+  const tailscale = (
+    <Stack gap="normal">
+      <Cluster>
+        <Pane.Note tone={line.tone} data-part="tailscale-line">
+          {line.text}
+        </Pane.Note>
+        {line.chip === null ? null : (
+          <MonoChip.State tone="success" data-part="tailscale-found">
+            {line.chip}
+          </MonoChip.State>
+        )}
+        {readOnly ? null : (
+          <Button variant="secondary" data-action="remote-check" aria-disabled={checking || undefined} onClick={() => void check()}>
+            Re-check
+          </Button>
+        )}
+      </Cluster>
+      {line.link === null || readOnly ? null : (
+        <Cluster>
+          <TextLink look="button" href={line.link.href}>
+            {line.link.words}
+          </TextLink>
+        </Cluster>
+      )}
+    </Stack>
+  );
 
-  // Why a Revoke was refused: under the step too, whose devices keep their Revoke.
-  const revokeReasons = <ReasonList reasons={reasons} data-part="gateway-reasons" />;
+  const paneBody = (
+    <Stack gap="loose">
+      {tailscale}
+      {readOnly ? null : <RemoteActions actions={remoteActions(gateway)} acting={acting} onAct={(type) => void act(type)} />}
+      <ReasonList reasons={actionReasons} data-part="remote-reasons" />
+      <ServeStage stage={stage} gateway={gateway} readOnly={readOnly} onCopy={(text) => void copy(text)} />
+      {served && !readOnly ? <QrPairing pairing={pairing} clock={clock} /> : null}
+      {/*
+        Ruling P6-R6: the PAIR cards under the QR code too, as Settings is a modal dialog and the HUD's cards behind it
+        cannot be pressed while the phone scans. Settings has no write lock of its own: a send while the engine
+        restarts is refused on the card, which says so.
+      */}
+      <SettingsPairCards gateway={gateway} clock={clock} send={send} writable />
+
+      {/* "Pair by itself" always shows, so a Changed or Search link lands on its row; on the loopback channel D2's line says why it pairs nothing by itself. */}
+      {pairByItself === undefined ? (
+        <Pane.Note tone="plain" data-part="pair-by-itself">{`${pairByItselfWords(gateway.tailscale.login)}: ${gateway.pairByItself ? "on" : "off"}`}</Pane.Note>
+      ) : (
+        <ShownSettingRow shown={pairByItself} hint={pairByItselfWords(gateway.tailscale.login)}>
+          <Switch
+            checked={pairByItself.value === true}
+            tone={pairByItself.tone === "staged" ? "staged" : "live"}
+            label={pairByItself.value === true ? "On" : "Off"}
+            aria-label="Pair by itself"
+            data-action="pair-by-itself"
+            onCheckedChange={(on) => onStage(REMOTE_PAIR_BY_ITSELF_KEY, on)}
+          />
+        </ShownSettingRow>
+      )}
+      {gateway.channel === "loopback" ? (
+        <Pane.Note tone="muted" data-part="pair-by-itself-windows">
+          {WINDOWS_PAIR_LINE}
+        </Pane.Note>
+      ) : (
+        <Pane.Note tone="muted" data-part="pair-by-itself-note">
+          {PAIR_BY_ITSELF_NOTE}
+        </Pane.Note>
+      )}
+    </Stack>
+  );
 
   return (
-    <Dialog.Section
-      look="page"
-      // The step has its own head: where it is, and what to do (S-e).
-      title={stepShown ? STEP_HEADS.pair.title : "Remote HUD"}
-      lead={stepShown ? <span data-part="pair-lead">{STEP_HEADS.pair.lead}</span> : sectionLead("remote")}
-      data-part="gateway"
-      readOnly={readOnlyNote(role, "gateway")}
-    >
-      {step !== null ? (
-        <>
-          {/* The phone: the step is a screen of its own; Settings' head bar holds its Back, which keeps its code. */}
-          {/* A listener that failed meanwhile says why Pair no longer sends. */}
-          {error}
-          {step}
-          {revokeReasons}
-          <Pane.Label>Paired devices</Pane.Label>
-          {devices}
-        </>
+    <Dialog.Section look="page" title="Remote HUD" lead={sectionLead("remote")} data-part="gateway" readOnly={readOnlyNote(role, "gateway")}>
+      {error}
+      {readOnly ? (
+        <Pane.Note tone="plain" data-part="remote-state">
+          {gateway.enabled ? "on" : "off"}
+        </Pane.Note>
       ) : (
-        <>
-          {error}
-          {rows === null ? (
-            <>
-              <FactList look="rows">
-                <FactList.Item term="Remote HUD">{gateway.enabled ? "on" : "off"}</FactList.Item>
-                <FactList.Item term="Port" kind="code">
-                  {String(gateway.port)}
-                </FactList.Item>
-              </FactList>
-              {error === null ? (
-                <Pane.Note tone="muted" role="status" data-part="gateway-state">
-                  {state.text}
-                </Pane.Note>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <ShownSettingRow
-                shown={rows.enabled}
-                note={
-                  // Staged, the mark says what Apply will do and the state what is true until then.
-                  rows.enabled.tone === "staged" ? (
-                    error === null ? (
-                      <>
-                        <span role="status" data-part="gateway-state">
-                          {state.text}
-                        </span>
-                        {` ${UNTIL_APPLY}`}
-                      </>
-                    ) : (
-                      untilApply(NOT_LISTENING)
-                    )
-                  ) : (
-                    <>
-                      {rows.enabled.tone === "set" ? `${DEFAULT_OFF} · ` : null}
-                      {error === null ? (
-                        <span role="status" data-part="gateway-state">
-                          {state.text}
-                        </span>
-                      ) : (
-                        NOT_LISTENING
-                      )}
-                    </>
-                  )
-                }
-              >
-                <Switch
-                  checked={rows.enabled.value === true}
-                  tone={rows.enabled.tone === "staged" ? "staged" : "live"}
-                  label={rows.enabled.value === true ? "On" : "Off"}
-                  aria-label="Remote HUD"
-                  data-action="gateway-toggle"
-                  onCheckedChange={(on) => onStage(REMOTE_ENABLED_KEY, on)}
-                />
-              </ShownSettingRow>
-              <ShownSettingRow shown={rows.port} note={portNote(gateway)}>
-                <TextField
-                  label="Port"
-                  labelLook="hidden"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={rows.port.value === null ? "" : String(rows.port.value)}
-                  error={rows.port.refusal}
-                  data-part="gateway-port"
-                  onChange={(event) => onStage(REMOTE_PORT_KEY, event.currentTarget.value)}
-                />
-              </ShownSettingRow>
-              {gateway.enabled ? null : <SetUp port={portOf(String(rows.port.value ?? "")) ?? gateway.port} />}
-            </>
-          )}
-          {revokeReasons}
-          {pairing.paired === null || readOnly ? null : <Pane.Note tone="success" role="status" data-part="paired">{`${pairing.paired} is paired.`}</Pane.Note>}
-          {readOnly ? (
-            <Pane.Label>Paired devices</Pane.Label>
-          ) : (
-            <>
-              <ActionsRow subject="Paired devices" verbs={["pair", "revoke"]}>
-                {/* Shut, it keeps the focus a last Revoke hands it: `aria-disabled`, its press guarded. */}
-                <Button
-                  ref={openPairRef}
-                  variant="primary"
-                  data-action="open-pair"
-                  aria-disabled={!mayPair(gateway) || undefined}
-                  aria-describedby={mayPair(gateway) ? undefined : pairOpensId}
-                  onClick={() => {
-                    if (mayPair(gateway)) {
-                      pairing.show();
-                    }
-                  }}
-                >
-                  Pair a device
-                </Button>
-              </ActionsRow>
-              {mayPair(gateway) ? null : (
-                <Pane.Note tone="muted" id={pairOpensId} data-part="pair-opens">
-                  {PAIR_OPENS_LINE}
-                </Pane.Note>
-              )}
-            </>
-          )}
-          {devices}
-        </>
+        <Switch
+          ref={switchRef}
+          checked={gateway.enabled}
+          label="Open Jarvis on your phone"
+          aria-label="Open Jarvis on your phone"
+          data-action="remote-switch"
+          // Off with no Tailscale running there is nothing to turn on: the pane below says what to do.
+          disabled={action === null}
+          aria-busy={acting !== null || undefined}
+          onCheckedChange={() => {
+            if (action !== null) {
+              void act(action);
+            }
+          }}
+        />
       )}
+      {/* Served, the pane wears the accent's edge: Jarvis serves it (board 7.4, board 0.1's cyan). */}
+      {served ? <Pane.Selected data-part="tailscale">{paneBody}</Pane.Selected> : <Pane as="div" data-part="tailscale">{paneBody}</Pane>}
+      <ReasonList reasons={reasons} data-part="gateway-reasons" />
+      <Pane.Label>Paired devices</Pane.Label>
+      <DeviceList
+        gateway={gateway}
+        clock={clock}
+        readOnly={readOnly}
+        revokes={revokes}
+        revokeButtons={revokeButtons}
+        onRevoke={(device, button) => {
+          revokeFocus.current = button;
+          setRevoking({ device, isAsking: true });
+        }}
+      />
+      <Pane.Note tone="muted" data-part="device-may">
+        {DEVICE_MAY_LINE}
+      </Pane.Note>
       <ConfirmDialog
         open={revoking.isAsking}
         title={`Revoke ${revoking.device?.name ?? ""}?`}
+        // D18: Tailscale's headers name no device, so one that paired by itself pairs again while the switch is on.
+        {...(revoking.device?.pairedBy === "itself" && gateway.pairByItself ? { detail: PAIRS_AGAIN_LINE } : {})}
         confirmLabel="Revoke"
         tone="danger"
         onConfirm={revoke}
@@ -323,204 +341,141 @@ export function GatewaySection({ gateway, settings, onStage, send, clock, role, 
   );
 }
 
-/** The set-up while the gateway is off: three steps, the second the command that serves `port` on the tailnet. */
-function SetUp({ port }: { port: number }) {
-  return (
-    <Pane as="div" data-part="set-up">
-      <Pane.Label>Set up, 3 steps</Pane.Label>
-      <Pane.Note tone="plain">1. Turn it on and Apply. The engine listens on 127.0.0.1 only.</Pane.Note>
-      <Pane.Note tone="plain">
-        {"2. On this PC: "}
-        <MonoChip data-part="set-up-command">{setUpCommand(port)}</MonoChip>
-      </Pane.Note>
-      <Pane.Note tone="plain">3. Pair a device here, open the tailnet address on it, type the code.</Pane.Note>
-    </Pane>
-  );
-}
-
-type DeviceListProps = {
-  /** The gateway: a device reads connected now only while it listens. */
-  gateway: GatewayView;
-  devices: readonly DeviceView[];
-  clock: Clock;
-  readOnly: boolean;
-  /** The revokes on their way: the row's Revoke says so. */
-  revokes: ReturnType<typeof useSendLock>;
-  /** Each row's Revoke, by device id: the focus's next place once a revoked row leaves. */
-  revokeButtons: RefObject<Map<string, HTMLButtonElement>>;
-  onRevoke(device: DeviceView, button: HTMLButtonElement): void;
-};
-
-/** The paired devices, a row each: its name, "connected now" while it holds a socket, when it was paired and last seen, and Revoke. */
-function DeviceList({ gateway, devices, clock, readOnly, revokes, revokeButtons, onRevoke }: DeviceListProps) {
-  if (devices.length === 0) {
-    return (
-      <Pane.Note tone="muted" data-part="no-devices">
-        No paired device
-      </Pane.Note>
-    );
+/**
+ * TURN ON WITH TAILSCALE with its line while off (only with Tailscale running), TURN OFF while on, and both while on with
+ * Tailscale running and no serve handler of Jarvis's (final review I4); each acts at once.
+ */
+function RemoteActions({ actions, acting, onAct }: { actions: Array<Exclude<RemoteAction, null>>; acting: RemoteAction; onAct(type: Exclude<RemoteAction, null>): void }) {
+  if (actions.length === 0) {
+    return null;
   }
-  return (
-    <Pane.List>
-      {devices.map((device) => (
-        <Pane.Row key={device.id} data-device={device.name}>
-          {/* The name as the user typed it; Revoke at the line's end, under it on a short line. */}
-          <CardHead>
-            <CardHead.Name>
-              {device.name}
-              {connectedNow(device, gateway) ? (
-                <Ink tone="success" data-part="connected-now">
-                  {" · connected now"}
-                </Ink>
-              ) : null}
-            </CardHead.Name>
-            {readOnly ? null : (
-              <CardHead.Actions>
-                <Button
-                  variant="danger"
-                  aria-label={`Revoke ${device.name}`}
-                  data-action="revoke-device"
-                  aria-disabled={revokes.has(device.id) || undefined}
-                  ref={(button) => {
-                    if (button) {
-                      revokeButtons.current.set(device.id, button);
-                    }
-                    return () => {
-                      revokeButtons.current.delete(device.id);
-                    };
-                  }}
-                  onClick={(event) => {
-                    if (!revokes.has(device.id)) {
-                      onRevoke(device, event.currentTarget);
-                    }
-                  }}
-                >
-                  {revokes.has(device.id) ? "Revoking…" : "Revoke"}
-                </Button>
-              </CardHead.Actions>
-            )}
-          </CardHead>
-          <Pane.Note tone="muted" data-part="device-times">
-            {`paired ${historyTime(device.pairedAt, clock.now())} · last seen ${historyTime(device.lastSeenAt, clock.now())}`}
-          </Pane.Note>
-        </Pane.Row>
-      ))}
-    </Pane.List>
+  const buttons = actions.map((action) => (
+    <Button key={action} variant={action === "remote.on" ? "primary" : "secondary"} data-action={action === "remote.on" ? "remote-on" : "remote-off"} aria-disabled={acting !== null || undefined} onClick={() => onAct(action)}>
+      {ACTION_WORDS[action].button}
+    </Button>
+  ));
+  return actions.includes("remote.on") ? (
+    <Stack gap="tight">
+      <Cluster>{buttons}</Cluster>
+      <Pane.Note tone="muted" data-part="turn-on-line">
+        {TURN_ON_LINE}
+      </Pane.Note>
+    </Stack>
+  ) : (
+    <Cluster>{buttons}</Cluster>
   );
 }
 
-/** Enter in a field of Settings' form would submit it: the field sends on its own. */
-function onEnter(send: (text: string) => void) {
-  return (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      send(event.currentTarget.value);
-    }
-  };
-}
-
-type PairStepProps = {
-  stepRef: RefObject<HTMLElement | null>;
-  gateway: GatewayView;
-  pairing: PairingState;
-  clock: Clock;
-  onNotice(text: string | null): void;
-};
+type ServeStageProps = { stage: RemoteStage; gateway: GatewayView; readOnly: boolean; onCopy(text: string): void };
 
 /**
- * Pair a device, the section's second step: the device's name (given here, at home, Ruling RB-3) and
- * Pair, then its one-time code, large and in two groups of four, with its countdown; Copy, New code
- * (the same name again: the engine replaces the code) and Cancel, and what happens next.
+ * Where the Remote HUD stands while on: the address Tailscale serves with Copy (cyan: Jarvis serves it), serve starting,
+ * a serve that failed in red with Tailscale's words, its link and its command with Copy (D14), or the loopback
+ * listener's line alone (a P5 store's, with no serve). Nothing while off.
  */
-function PairStep({ stepRef, gateway, pairing, clock, onNotice }: PairStepProps) {
-  const { pairing: code, sending, reasons, expired } = pairing;
-  const [name, setName] = useState("");
-  const [nameError, setNameError] = useState<string | null>(null);
-
-  function pair(typed: string) {
-    const problem = deviceNameError(typed);
-    setNameError(problem);
-    // The listener may have gone since the step opened: Pair then sends nothing.
-    if (problem === null && !sending && mayPair(gateway)) {
-      void pairing.pair(typed);
-    }
-  }
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      onNotice(COPY_REFUSED);
-    }
-  }
-
-  // Cancel drops the code here only: the engine keeps it until it expires or a new Pair replaces it.
-  const cancel = (
-    <Button data-action="cancel-pair" onClick={pairing.cancel}>
-      Cancel
-    </Button>
-  );
-
-  return (
-    <Pane as="div" ref={stepRef as RefObject<HTMLDivElement | null>} data-part="pair">
-      {code === null ? (
-        <>
-          <TextField
-            label="Device name"
-            placeholder="the phone or laptop to pair"
-            autoComplete="off"
-            value={name}
-            error={nameError}
-            data-part="device-name"
-            onChange={(event) => setName(event.currentTarget.value)}
-            onKeyDown={onEnter(pair)}
-          />
-          {expired === null ? null : (
-            <Pane.Note tone="muted" role="status" data-part="pair-expired">
-              {pairExpiredLine(expired)}
-            </Pane.Note>
+function ServeStage({ stage, gateway, readOnly, onCopy }: ServeStageProps) {
+  switch (stage.kind) {
+    case "off":
+      return null;
+    case "listening":
+      return gateway.error === null ? (
+        <Pane.Note tone="muted" role="status" data-part="gateway-state">
+          {gatewayState(gateway).text}
+        </Pane.Note>
+      ) : null;
+    case "starting":
+      return (
+        <Pane.Note tone="muted" role="status" data-part="serve-starting">
+          Tailscale starts to serve the HUD…
+        </Pane.Note>
+      );
+    case "failed":
+      return (
+        <Banner tone="danger" role="alert" as="div" data-part="serve-failed">
+          <span>{`Tailscale did not serve the HUD: ${stage.reason}`}</span>
+          {stage.link === null || readOnly ? null : (
+            <Cluster>
+              <TextLink look="button" href={stage.link}>
+                {"Open Tailscale's page"}
+              </TextLink>
+            </Cluster>
           )}
-          <ReasonList reasons={reasons} data-part="pair-reasons" />
-          <Pane.Actions>
-            <Button variant="primary" data-action="pair-device" aria-disabled={sending || !mayPair(gateway)} onClick={() => pair(name)}>
-              {sending ? "Pairing…" : "Pair"}
-            </Button>
-            {cancel}
-          </Pane.Actions>
-        </>
-      ) : (
-        <>
-          <Pane.Label data-part="pair-for">{`Code for "${code.name}"`}</Pane.Label>
-          {/* New code on its way: the engine replaces this code on receipt, so it shows no more, nor Copy. */}
-          {sending ? (
-            <Pane.Note tone="muted" role="status" data-part="pair-replacing">
-              {pairReplacingLine(code.name)}
-            </Pane.Note>
-          ) : (
-            <>
-              <OneTimeCode data-part="pair-code">{groupedCode(code.code)}</OneTimeCode>
-              <PairCountdown expiresAt={code.expiresAt} clock={clock} />
-            </>
+          {stage.command === null ? null : (
+            <Cluster>
+              <MonoChip data-part="serve-command">{stage.command}</MonoChip>
+              {readOnly ? null : (
+                <Button aria-label="Copy the command" data-action="copy-serve-command" onClick={() => onCopy(stage.command ?? "")}>
+                  Copy
+                </Button>
+              )}
+            </Cluster>
           )}
-          <ReasonList reasons={reasons} data-part="pair-reasons" />
-          <Pane.Actions>
-            {sending ? null : (
-              <Button data-action="copy-pair-code" onClick={() => void copy(code.code)}>
+        </Banner>
+      );
+    case "on":
+      return (
+        <Stack gap="tight">
+          <Pane.Label>Address</Pane.Label>
+          <Cluster>
+            <Ink tone="progress" face="mono" data-part="address">
+              {stage.url}
+            </Ink>
+            {readOnly ? null : (
+              <Button aria-label="Copy the address" data-action="copy-address" onClick={() => onCopy(stage.url)}>
                 Copy
               </Button>
             )}
-            <Button data-action="new-pair-code" aria-disabled={sending} onClick={() => pair(code.name)}>
-              {sending ? "Pairing…" : "New code"}
-            </Button>
-            {cancel}
-          </Pane.Actions>
-          <Pane.Label>What happens next</Pane.Label>
-          <Pane.Note tone="muted" data-part="pair-next">
-            {`Once ${code.name} takes the code, it opens the HUD on its own token, this step closes and the device shows below. A wrong code costs one of its tries.`}
+          </Cluster>
+        </Stack>
+      );
+  }
+}
+
+/**
+ * The one-time QR code (D5, board 7.4): the engine's pair address as a picture (none while the engine gives no address),
+ * what it is for, the code in two groups for a device with no camera, and its countdown; once no code holds after an ask
+ * (it expired, was spent, the engine restarted, or the ask was refused), New QR code. A new code replaces the one before.
+ */
+function QrPairing({ pairing, clock }: { pairing: PairingState; clock: Clock }) {
+  const { pairing: code, sending, expired, asked, reasons, pair } = pairing;
+  if (code !== null) {
+    return (
+      <Cluster>
+        {code.url === null ? null : <QrCode value={code.url} label="QR code to pair a phone" />}
+        <Stack gap="tight">
+          <Pane.Note tone="muted" data-part="qr-line">
+            {QR_LINE}
           </Pane.Note>
-        </>
+          <OneTimeCode size="row" data-part="pair-code">
+            {groupedCode(code.code)}
+          </OneTimeCode>
+          <PairCountdown expiresAt={code.expiresAt} clock={clock} />
+        </Stack>
+      </Cluster>
+    );
+  }
+  return (
+    <Stack gap="tight">
+      {sending ? (
+        <Pane.Note tone="muted" role="status" data-part="qr-making">
+          Making a QR code…
+        </Pane.Note>
+      ) : null}
+      {expired ? (
+        <Pane.Note tone="muted" role="status" data-part="qr-expired">
+          The QR code expired.
+        </Pane.Note>
+      ) : null}
+      <ReasonList reasons={reasons} data-part="pair-reasons" />
+      {/* Once a code was asked and none holds (it expired, a device paired with it, the engine restarted, or the ask was refused), the user asks for the next one. */}
+      {sending || !asked ? null : (
+        <Cluster>
+          <Button data-action="new-qr-code" onClick={() => void pair()}>
+            New QR code
+          </Button>
+        </Cluster>
       )}
-    </Pane>
+    </Stack>
   );
 }
 
@@ -531,5 +486,81 @@ function PairCountdown({ expiresAt, clock }: { expiresAt: string; clock: Clock }
     <Pane.Note tone="attention" data-part="pair-countdown">
       {pairCountdown(expiresAt, now)}
     </Pane.Note>
+  );
+}
+
+type DeviceListProps = {
+  /** The gateway: its devices, and a device reads connected now only while it listens. */
+  gateway: GatewayView;
+  clock: Clock;
+  readOnly: boolean;
+  /** The revokes on their way: the row's Revoke says so. */
+  revokes: ReturnType<typeof useSendLock>;
+  /** Each row's Revoke, by device id: the focus's next place once a revoked row leaves. */
+  revokeButtons: RefObject<Map<string, HTMLButtonElement>>;
+  onRevoke(device: DeviceView, button: HTMLButtonElement): void;
+};
+
+/** The paired devices, a row each: its name, how it paired, "connected now" while it holds a socket, when it was paired and last seen, and Revoke. */
+function DeviceList({ gateway, clock, readOnly, revokes, revokeButtons, onRevoke }: DeviceListProps) {
+  if (gateway.devices.length === 0) {
+    return (
+      <Pane.Note tone="muted" data-part="no-devices">
+        No paired device
+      </Pane.Note>
+    );
+  }
+  return (
+    <Pane.List>
+      {gateway.devices.map((device) => {
+        const by = pairedByWords(device);
+        return (
+          <Pane.Row key={device.id} data-device={device.name}>
+            {/* The name from the engine's fixed lists (D6); Revoke at the line's end, under it on a short line. */}
+            <CardHead>
+              <CardHead.Name>
+                {device.name}
+                {connectedNow(device, gateway) ? (
+                  <Ink tone="success" data-part="connected-now">
+                    {" · connected now"}
+                  </Ink>
+                ) : null}
+              </CardHead.Name>
+              <CardHead.Actions>
+                <MonoChip.State tone={by.tone} data-part="paired-by">
+                  {by.words}
+                </MonoChip.State>
+                {readOnly ? null : (
+                  <Button
+                    variant="danger"
+                    aria-label={`Revoke ${device.name}`}
+                    data-action="revoke-device"
+                    aria-disabled={revokes.has(device.id) || undefined}
+                    ref={(button) => {
+                      if (button) {
+                        revokeButtons.current.set(device.id, button);
+                      }
+                      return () => {
+                        revokeButtons.current.delete(device.id);
+                      };
+                    }}
+                    onClick={(event) => {
+                      if (!revokes.has(device.id)) {
+                        onRevoke(device, event.currentTarget);
+                      }
+                    }}
+                  >
+                    {revokes.has(device.id) ? "Revoking…" : "Revoke"}
+                  </Button>
+                )}
+              </CardHead.Actions>
+            </CardHead>
+            <Pane.Note tone="muted" data-part="device-times">
+              {`paired ${historyTime(device.pairedAt, clock.now())} · last seen ${historyTime(device.lastSeenAt, clock.now())}`}
+            </Pane.Note>
+          </Pane.Row>
+        );
+      })}
+    </Pane.List>
   );
 }

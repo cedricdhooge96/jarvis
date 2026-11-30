@@ -126,6 +126,8 @@ describe("Paste links", () => {
     // One button: an empty `repoSetup` doc connects it, as Settings' Set up does; Jarvis reads its Setup.
     await waitFor(() => expect(docsOf(app.transport.sent, "repoSetup")).toHaveLength(1));
     expect(docsOf(app.transport.sent, "repoSetup")[0]).toMatchObject({ repo: "acme/other", rows: EMPTY_SETUP });
+    // The engine connects it (`setup_card::doc_taken`, which its tests pin): its entry, unset until its read.
+    app.transport.apply({ repos: { "acme/other": { state: "unset", proposal: null, connectedAt: app.transport.now } } });
     await waitFor(() => expect(within(understood()).getByRole("combobox", { name: "Flow for #4" })).toBeTruthy());
     expect(dialog().open).toBe(true);
     await userEvent.click(within(dialog()).getByRole("button", { name: "Add 1" }));

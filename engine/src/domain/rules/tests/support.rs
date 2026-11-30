@@ -1269,7 +1269,7 @@ pub(super) fn flows_set_before_the_start(
                 .clone()
                 .unwrap_or_else(crate::domain::FlowId::feature),
         );
-        state.items.get_mut(&id).unwrap().flow_run = Some(Box::new(flow));
+        state.items.get_mut(&id).unwrap().flow_run = Some(std::sync::Arc::new(flow));
     }
     state
 }

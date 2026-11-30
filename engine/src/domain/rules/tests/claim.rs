@@ -477,7 +477,7 @@ fn a_new_batchs_first_start_takes_a_new_copy_of_the_flow() {
         &crate::domain::FlowId::feature(),
     );
     let item = before.items.get_mut(&item_id(ITEM)).unwrap();
-    item.flow_run = Some(Box::new(old.clone()));
+    item.flow_run = Some(std::sync::Arc::new(old.clone()));
     item.retried_steps = vec![crate::domain::flow_step::BuiltInStep::Checks];
     let (state, mut inbox) = begin(&before, "2-start-b");
     super::flow_steps::set_step(&mut inbox, "feature", "review", &json!({"on": false}));

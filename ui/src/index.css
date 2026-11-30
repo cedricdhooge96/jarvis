@@ -59,6 +59,8 @@
    * Darker than a tint that would show by itself, so a press also turns an edge or the hex's ring.
    */
   --color-cyan-deep: #10303e;
+  /* The QR code's light ground (board 7.4): a camera reads dark modules on white. */
+  --color-white: #ffffff;
   /* What a modal dialog lays over the page. */
   --color-scrim: rgb(5 9 15 / 0.72);
 
@@ -184,6 +186,9 @@
   --color-reactor-housing: var(--color-housing);
   --color-reactor-shell: var(--color-core-shell);
   --color-scrollbar-thumb: var(--color-edge);
+  /* Component: the QR code's ground and modules (board 7.4), the one light part of the HUD, so any phone's camera reads it. */
+  --color-qr-ground: var(--color-white);
+  --color-qr-module: var(--color-field);
   --color-scrollbar-track: var(--color-surface-page);
 
   --font-body: "Chakra Petch", "Segoe UI", system-ui, sans-serif;

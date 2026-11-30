@@ -2197,7 +2197,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-shell"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -4778,8 +4778,12 @@ name = "testkit"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "fd-lock",
  "form_urlencoded",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "rustix",
  "serde",
  "serde_json",

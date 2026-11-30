@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Request } from "../protocol/generated/Request";
-import { engineHeadline, isReadOnly, maySend, mayAnswer, READ_ONLY_TAG, readOnlyLine, roleOf } from "./role";
+import { engineHeadline, isReadOnly, lastDataLine, maySend, mayAnswer, READ_ONLY_TAG, readOnlyLine, roleOf } from "./role";
 
 /** Every request the engine refuses from a remote client (`Request::remote_allowed`). */
 const DESKTOP_ONLY_REQUESTS: Request["type"][] = [
@@ -9,6 +9,9 @@ const DESKTOP_ONLY_REQUESTS: Request["type"][] = [
   "gateway.set",
   "gateway.pair",
   "gateway.revoke",
+  "remote.on",
+  "remote.off",
+  "remote.check",
   "dev.apply",
 ];
 
@@ -20,6 +23,7 @@ const ANYWHERE_REQUESTS: Request["type"][] = [
   "asset.get",
   "asset.delete",
   "host.rescan",
+  "gateway.answer",
   "flow.preview",
   "flows.export",
   "flows.history",
@@ -81,9 +85,20 @@ describe("the engine banner's headline", () => {
 
   test("a remote tab names its connection to the desktop, and its own page when out of date", () => {
     expect(engineHeadline("starting", "remote")).toBe("Connecting to the desktop…");
-    expect(engineHeadline("restarting", "remote")).toBe("Reconnecting to the desktop…");
+    // Board 7.6's FAILS line: the desktop is off or asleep.
+    expect(engineHeadline("restarting", "remote")).toBe("Jarvis is not reached.");
     expect(engineHeadline("stopped", "remote")).toBe("Engine stopped");
     expect(engineHeadline("out-of-date", "remote")).toBe("Page out of date");
+  });
+});
+
+describe("the time of a remote tab's last data (board 7.6)", () => {
+  test("is said at the minute, in the page's time zone", () => {
+    expect(lastDataLine(Date.parse("2026-10-30T10:00:42.000Z"))).toMatch(/^Last data \d\d:\d\d\.$/);
+  });
+
+  test("says nothing before any data came", () => {
+    expect(lastDataLine(null)).toBeNull();
   });
 });
 

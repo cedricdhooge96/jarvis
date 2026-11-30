@@ -16,8 +16,8 @@ use jarvis_engine::domain::repo_settings::OtherPrs;
 use jarvis_engine::domain::routing::{Clamped, RoutingEvent, RoutingLine};
 use jarvis_engine::domain::{
     AssetId, Device, DeviceId, DeviceName, FlowId, Gateway, GatewaySettings, HostConfig, HostKind,
-    HostList, HostName, HostSettings, HudState, InboxDoc, InboxId, ItemId, Patch, QuestionId,
-    RepoName, Timestamp, Token,
+    HostList, HostName, HostSettings, HudState, InboxDoc, InboxId, ItemId, PairedBy, Patch,
+    QuestionId, RepoName, Timestamp, Token,
 };
 use jarvis_engine::helper::clones::default_roots;
 use jarvis_engine::store::{AssetMeta, Clock, Fixture, Store, StoreError, SystemClock};
@@ -234,11 +234,11 @@ fn corrupt_store_is_unreadable_and_bytes_unchanged() -> TestResult {
 fn store_of_another_schema_is_unreadable_and_bytes_unchanged() -> TestResult {
     let dir = TempDir::new()?;
     let path = dir.path().join("store.json");
-    let original = br#"{"schema": 11, "rev": 8}"#;
+    let original = br#"{"schema": 12, "rev": 8}"#;
     fs::write(&path, original)?;
     let outcome = Store::open(dir.path(), clock());
     assert!(
-        matches!(&outcome, Err(StoreError::Unreadable { reason, .. }) if reason.contains("schema 11")),
+        matches!(&outcome, Err(StoreError::Unreadable { reason, .. }) if reason.contains("schema 12")),
         "{:?}",
         outcome.err()
     );
@@ -379,7 +379,7 @@ fn a_schema_1_store_reaches_schema_7() -> TestResult {
 
     store.add_inbox(id("1793353560000-settings-ab12"), settings(2, &Value::Null))?;
     let on_disk: Value = serde_json::from_slice(&fs::read(&path)?)?;
-    assert_eq!(on_disk["schema"], 10);
+    assert_eq!(on_disk["schema"], 11);
     assert!(
         on_disk.get("skills").is_none(),
         "the skills went into the flows (P4)"
@@ -437,7 +437,7 @@ fn the_next_commit_writes_schema_7() -> TestResult {
 
     store.add_inbox(id("1793353560000-settings-ab12"), settings(2, &Value::Null))?;
     let on_disk: Value = serde_json::from_slice(&fs::read(&path)?)?;
-    assert_eq!(on_disk["schema"], 10);
+    assert_eq!(on_disk["schema"], 11);
     Ok(())
 }
 
@@ -462,7 +462,7 @@ fn a_schema_4_store_opens_with_no_skill_overrides() -> TestResult {
     assert_eq!(fs::read(&path)?, bytes, "opening writes nothing");
     store.add_inbox(id("1793353560000-settings-ab12"), settings(2, &Value::Null))?;
     let on_disk: Value = serde_json::from_slice(&fs::read(&path)?)?;
-    assert_eq!(on_disk["schema"], 10);
+    assert_eq!(on_disk["schema"], 11);
     assert!(on_disk.get("skills").is_none());
     Ok(())
 }
@@ -487,11 +487,12 @@ fn a_schema_3_store_reaches_schema_7() -> TestResult {
     assert_eq!(store.gateway(), &Gateway::default());
     store.add_inbox(id("1793353560000-settings-ab12"), settings(2, &Value::Null))?;
     let on_disk: Value = serde_json::from_slice(&fs::read(&path)?)?;
-    assert_eq!(on_disk["schema"], 10);
+    assert_eq!(on_disk["schema"], 11);
     assert!(on_disk.get("skills").is_none());
     assert_eq!(
         on_disk["gateway"],
-        json!({"settings": {"enabled": false, "port": 18765}, "devices": []})
+        json!({"settings": {"enabled": false, "port": 18765}, "pairByItself": true,
+            "devices": []})
     );
     Ok(())
 }
@@ -515,7 +516,7 @@ fn store_with_old_tier_words() -> Result<(TempDir, Vec<u8>), Box<dyn Error>> {
     drop(store);
     let path = dir.path().join("store.json");
     let mut old: Value = serde_json::from_slice(&fs::read(&path)?)?;
-    assert_eq!(old["schema"], 10);
+    assert_eq!(old["schema"], 11);
     let items = old["hud"]["items"].as_object_mut().unwrap();
     for (id, n, word) in [
         ("acme-demo-102", 102, "sonnet/medium"),
@@ -572,7 +573,7 @@ fn an_unknown_stored_tier_word_reads_as_none_and_the_store_opens() -> TestResult
     assert_eq!(unknown.get("rating"), None);
     store.add_inbox(id("1793353560000-settings-ab12"), settings(2, &Value::Null))?;
     let on_disk: Value = serde_json::from_slice(&fs::read(dir.path().join("store.json"))?)?;
-    assert_eq!(on_disk["schema"], 10);
+    assert_eq!(on_disk["schema"], 11);
     assert_eq!(on_disk["hud"]["items"]["acme-demo-105"]["tier"], "c2/high");
     assert_eq!(
         on_disk["hud"]["items"]["acme-demo-105"]["rating"]["tier"],
@@ -747,10 +748,11 @@ fn a_store_of_each_older_schema_opens_with_the_gateway_off_and_no_device() -> Te
         );
         store.add_inbox(id("1793353560000-settings-ab12"), settings(2, &Value::Null))?;
         let on_disk: Value = serde_json::from_slice(&fs::read(&path)?)?;
-        assert_eq!(on_disk["schema"], 10, "schema {schema}");
+        assert_eq!(on_disk["schema"], 11, "schema {schema}");
         assert_eq!(
             on_disk["gateway"],
-            json!({"settings": {"enabled": false, "port": 18765}, "devices": []}),
+            json!({"settings": {"enabled": false, "port": 18765}, "pairByItself": true,
+                "devices": []}),
             "schema {schema}"
         );
     }
@@ -773,6 +775,7 @@ fn device(id: &str, token: &Token, at: &str) -> Device {
     Device {
         id: DeviceId::new(id).unwrap(),
         name: DeviceName::new("Pixel 9").unwrap(),
+        paired_by: PairedBy::Code,
         token_hash: token.hash(),
         paired_at: Timestamp::new(at).unwrap(),
         last_seen_at: Timestamp::new(at).unwrap(),
@@ -784,7 +787,7 @@ fn set_gateway_commits_the_settings() -> TestResult {
     let (dir, mut store) = seeded()?;
     let settings = GatewaySettings::new(true, 18800)?;
 
-    let commit = store.set_gateway(settings)?;
+    let commit = store.set_gateway(settings, None)?;
 
     assert_eq!(commit.rev, 2);
     let reopened = Store::open(dir.path(), clock())?;

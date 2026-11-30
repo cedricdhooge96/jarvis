@@ -1,6 +1,10 @@
 //! The gateway's accept loop: each connection served by hyper's HTTP/1 with a header read
 //! timeout, at most a fixed number open at once (RB-26).
 //!
+//! It accepts on the loopback port or on the Tailscale-only channel's Unix socket ([`Acceptor`],
+//! user-flow P6 Task 9); a connection is the same either way, but that on the socket the kernel
+//! names its peer (`peer_cred`, Task 10), which each request carries as `ConnectInfo<Option<Peer>>`.
+//!
 //! It replaces `axum::serve`, which sets no hyper timer (so hyper's header read timeout never
 //! runs) and has no cap on open connections: a local process could open connections that never
 //! send a request until the engine ran out of file descriptors. The router stays axum's.
@@ -34,7 +38,42 @@ use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 use tower::ServiceExt as _;
 
-use super::traffic::{Counted, Traffic};
+use super::traffic::{Counted, Peer, Stream, Traffic};
+
+/// What a [`serve`] accepts on: the loopback port, or the Tailscale-only channel's Unix socket
+/// (user-flow P6, D1). Dropping it frees the port; the socket's file is the gateway's to remove.
+pub(super) enum Acceptor {
+    Tcp(TcpListener),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixListener),
+}
+
+impl From<TcpListener> for Acceptor {
+    fn from(listener: TcpListener) -> Self {
+        Self::Tcp(listener)
+    }
+}
+
+impl Acceptor {
+    /// The next connection, and on the Unix socket its peer (D1): a peer the kernel does not
+    /// name is none, which pairs nothing by itself.
+    async fn accept(&self) -> io::Result<(Stream, Option<Peer>)> {
+        match self {
+            Self::Tcp(listener) => listener
+                .accept()
+                .await
+                .map(|(stream, _)| (stream.into(), None)),
+            #[cfg(unix)]
+            Self::Unix(listener) => listener.accept().await.map(|(stream, _)| {
+                let peer = stream.peer_cred().ok().map(|cred| Peer {
+                    uid: cred.uid(),
+                    pid: cred.pid(),
+                });
+                (stream.into(), peer)
+            }),
+        }
+    }
+}
 
 /// How a [`serve`] bounds its connections.
 #[derive(Debug, Clone, Copy)]
@@ -52,11 +91,12 @@ pub(super) struct Limits {
 /// and returns once all have ended. Each request carries its connection's [`Traffic`] as
 /// `ConnectInfo<Traffic>`. Dropping the future (an aborted task) drops every connection.
 pub(super) async fn serve(
-    tcp: TcpListener,
+    tcp: impl Into<Acceptor>,
     app: Router,
     limits: Limits,
     mut shutdown: watch::Receiver<()>,
 ) {
+    let tcp: Acceptor = tcp.into();
     let permits = Arc::new(Semaphore::new(limits.max_connections));
     let mut connections = JoinSet::new();
     let (closing, closed) = watch::channel(());
@@ -76,8 +116,8 @@ pub(super) async fn serve(
             _ = shutdown.changed() => break,
             accepted = tcp.accept() => accepted,
         };
-        let stream = match accepted {
-            Ok((stream, _)) => stream,
+        let (stream, peer) = match accepted {
+            Ok(stream) => stream,
             Err(error) => {
                 if accept_failed(&error, &mut shutdown).await {
                     continue;
@@ -87,7 +127,13 @@ pub(super) async fn serve(
         };
         let traffic = Traffic::default();
         let io = Counted::new(stream, traffic.clone(), permit);
-        connections.spawn(connection(io, traffic, app.clone(), limits, closed.clone()));
+        connections.spawn(connection(
+            io,
+            (traffic, peer),
+            app.clone(),
+            limits,
+            closed.clone(),
+        ));
     }
     drop(tcp);
     drop(closing);
@@ -97,19 +143,20 @@ pub(super) async fn serve(
 /// One connection: HTTP/1 with upgrades, closed when no request head comes within the header
 /// wait or the gateway writes it no byte for the stall wait, and shut down gracefully once `closing`'s sender
 /// goes. Hyper's connection future ends at an upgrade, which hands the socket on: the stall
-/// watch ends with it.
+/// watch ends with it. Each request carries the connection's [`Traffic`] and its [`Peer`] (none
+/// on TCP) as `ConnectInfo`.
 async fn connection(
     io: Counted,
-    traffic: Traffic,
+    (traffic, peer): (Traffic, Option<Peer>),
     app: Router,
     limits: Limits,
     mut closing: watch::Receiver<()>,
 ) {
     let watched = traffic.clone();
     let service = service_fn(move |mut request: hyper::Request<Incoming>| {
-        request
-            .extensions_mut()
-            .insert(ConnectInfo(traffic.clone()));
+        let extensions = request.extensions_mut();
+        extensions.insert(ConnectInfo(traffic.clone()));
+        extensions.insert(ConnectInfo(peer));
         app.clone().oneshot(request)
     });
     let mut builder = http1::Builder::new();
