@@ -126,8 +126,51 @@ impl Engine {
         stdin.flush().unwrap();
     }
 
+    /// The next frame, whatever it is. A live fact (a host's probe, a request's task waiting for
+    /// a host) publishes a snapshot at any moment after `hello`, so a read that expects a reply
+    /// goes through [`Engine::reply`], [`Engine::snapshot_then_reply`] or
+    /// [`Engine::reply_committing_nothing`], never through this.
     fn next(&self) -> Value {
         self.next_within(READ_TIMEOUT)
+    }
+
+    /// The next reply, past the snapshots (and the `notify` frames) before it.
+    fn reply(&self) -> Value {
+        self.until_reply().1
+    }
+
+    /// The next reply to a request that commits nothing: every snapshot before it is a live
+    /// fact's, with the state and the inbox of `before` (the newest snapshot the test holds).
+    /// With no snapshot between, the reply's `rev` is `before`'s; a live fact may raise it, but
+    /// never past the newest snapshot written before the reply.
+    fn reply_committing_nothing(&self, before: &Value) -> Value {
+        let (snapshots, reply) = self.until_reply();
+        for snapshot in &snapshots {
+            assert_eq!(
+                (&snapshot["state"], &snapshot["inbox"]),
+                (&before["state"], &before["inbox"]),
+                "only a live fact's snapshot before {reply}: {snapshot}"
+            );
+        }
+        let rev = reply["rev"].as_u64();
+        match snapshots.last() {
+            None => assert_eq!(reply["rev"], before["rev"], "{reply}"),
+            Some(newest) => assert!(
+                before["rev"].as_u64() <= rev && rev <= newest["rev"].as_u64(),
+                "{before} {newest} {reply}"
+            ),
+        }
+        reply
+    }
+
+    /// The next frame that is not a snapshot.
+    fn next_past_snapshots(&self) -> Value {
+        loop {
+            let frame = self.next();
+            if frame["type"] != "snapshot" {
+                return frame;
+            }
+        }
     }
 
     /// Reads frames up to the next reply: the last snapshot before it, which holds its commit
@@ -165,9 +208,14 @@ impl Engine {
     /// writer writes the newest snapshot first, so a reply follows its commit's snapshot or a
     /// newer one.
     fn until_reply(&self) -> (Vec<Value>, Value) {
+        self.until_reply_within(READ_TIMEOUT)
+    }
+
+    /// [`Engine::until_reply`], each frame waited for up to `timeout`.
+    fn until_reply_within(&self, timeout: Duration) -> (Vec<Value>, Value) {
         let mut snapshots = Vec::new();
         loop {
-            let frame = self.next();
+            let frame = self.next_within(timeout);
             match frame["type"].as_str() {
                 Some("snapshot") => snapshots.push(frame),
                 Some("reply") => return (snapshots, frame),
@@ -440,6 +488,8 @@ fn hello_with_protocol_1_is_a_mismatch_and_exit_3() {
     let dir = TempDir::new().unwrap();
     let mut engine = Engine::serve(dir.path(), &[]);
     engine.send(&json!({"type": "hello", "req": "h", "protocol": 1}));
+    // The first frame on purpose: nothing is published before hello's snapshot, and a
+    // mismatched hello has none.
     let reply = engine.next();
     assert_eq!(reply["error"]["code"], "protocol", "{reply}");
     assert_eq!(engine.wait().code(), Some(3));
@@ -472,15 +522,12 @@ fn inbox_add_resend_replies_ok_at_current_rev_without_snapshot() {
     let mut engine = Engine::serve(dir.path(), &[]);
     engine.hello();
     engine.send(&settings_add("r-1", "1793353560000-settings-ab12", 3));
-    let first = engine.next();
-    let first_reply = engine.next();
+    let (first, _) = engine.snapshot_then_reply();
     engine.send(&settings_add("r-2", "1793353560000-settings-ab12", 3));
-    let again = engine.next();
-    assert_eq!(again["type"], "reply", "a resend commits nothing: {again}");
+    // A resend commits nothing.
+    let again = engine.reply_committing_nothing(&first);
     assert_eq!(again["req"], "r-2");
     assert_eq!(again["ok"], true);
-    assert_eq!(again["rev"], first["rev"]);
-    assert_eq!(first_reply["rev"], first["rev"]);
 }
 
 /// W3: two devices write the `settings` doc and a repository's `repoSettings` doc, each stamping
@@ -646,11 +693,10 @@ fn inbox_add_with_a_usage_rule_or_agents_at_once_out_of_range_is_invalid_and_com
             "1793353560000-settings-ab12",
             max_workers,
         ));
-        let reply = engine.next();
-        assert_eq!(reply["type"], "reply", "no snapshot for a refusal: {reply}");
+        // No snapshot for a refusal.
+        let reply = engine.reply_committing_nothing(&hello);
         assert_eq!(reply["ok"], false);
         assert_eq!(reply["error"]["code"], "invalid", "{reply}");
-        assert_eq!(reply["rev"], hello["rev"]);
     }
     engine.send(
         &json!({"type": "inbox.add", "req": "r-s", "id": "1793353560000-start-cd34",
@@ -658,8 +704,7 @@ fn inbox_add_with_a_usage_rule_or_agents_at_once_out_of_range_is_invalid_and_com
                 "name": null, "newItems": "ask",
                 "agentsAtOnce": 9, "at": "2026-10-30T10:00:00.000Z", "doneAt": null, "note": null}}),
     );
-    let reply = engine.next();
-    assert_eq!(reply["type"], "reply", "{reply}");
+    let reply = engine.reply_committing_nothing(&hello);
     assert_eq!(reply["req"], "r-s", "{reply}");
     assert_eq!(reply["error"]["code"], "invalid", "{reply}");
 }
@@ -682,7 +727,7 @@ fn second_engine_on_same_dir_exits_5() {
     assert_eq!(second.wait().code(), Some(5));
     // The first one is untouched.
     first.send(&settings_add("r-1", "1793353560000-settings-ab12", 2));
-    assert_eq!(first.next()["type"], "snapshot");
+    first.snapshot_then_reply();
 }
 
 #[test]
@@ -707,8 +752,7 @@ fn line_over_32_mib_gets_too_large_with_null_req_and_engine_lives() {
     let mut line = vec![b'x'; 32 * MIB + 1];
     line.push(b'\n');
     engine.send_raw(&line);
-    let reply = engine.next();
-    assert_eq!(reply["type"], "reply", "{reply}");
+    let reply = engine.reply();
     assert_eq!(reply["req"], Value::Null);
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["error"]["code"], "too_large", "{reply}");
@@ -722,8 +766,7 @@ fn non_json_line_gets_protocol_error_and_engine_lives() {
     let mut engine = Engine::serve(dir.path(), &[]);
     engine.hello();
     engine.send_raw(b"this is not json\n");
-    let reply = engine.next();
-    assert_eq!(reply["type"], "reply", "{reply}");
+    let reply = engine.reply();
     assert_eq!(reply["req"], Value::Null);
     assert_eq!(reply["error"]["code"], "protocol", "{reply}");
     let (_, after) = engine.hello();
@@ -736,7 +779,7 @@ fn unknown_request_type_echoes_its_req() {
     let mut engine = Engine::serve(dir.path(), &[]);
     engine.hello();
     engine.send(&json!({"type": "inbox.shout", "req": "r-x"}));
-    let reply = engine.next();
+    let reply = engine.reply();
     assert_eq!(reply["req"], "r-x", "{reply}");
     assert_eq!(reply["error"]["code"], "protocol", "{reply}");
 }
@@ -747,12 +790,11 @@ fn dev_apply_refused_without_dev_flag() {
     let mut engine = Engine::serve(dir.path(), &[]);
     let (hello, _) = engine.hello();
     engine.send(&json!({"type": "dev.apply", "req": "d", "patch": {"run": null}}));
-    let reply = engine.next();
-    assert_eq!(reply["type"], "reply", "no snapshot for a refusal: {reply}");
+    // No snapshot for a refusal.
+    let reply = engine.reply_committing_nothing(&hello);
     assert_eq!(reply["req"], "d");
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["error"]["code"], "protocol", "{reply}");
-    assert_eq!(reply["rev"], hello["rev"]);
 }
 
 #[test]
@@ -769,11 +811,9 @@ fn dev_apply_new_question_emits_notify_with_title() {
     let question: Value = serde_json::from_str(&fs::read_to_string(sample).unwrap()).unwrap();
     engine.send(&json!({"type": "dev.apply", "req": "d",
         "patch": {"questions": {"acme-demo-101-9": question}}}));
-    let snapshot = engine.next();
-    let reply = engine.next();
-    let notify = engine.next();
-    assert_eq!(snapshot["type"], "snapshot", "{snapshot}");
-    assert_eq!(snapshot["rev"], rev + 1);
+    // The commit's snapshot (or a newer one), then the reply, then the notify.
+    let (_, reply) = engine.snapshot_then_reply();
+    let notify = engine.next_past_snapshots();
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["rev"], rev + 1);
     assert_eq!(
@@ -789,7 +829,7 @@ fn dev_apply_of_an_invalid_state_is_invalid() {
     let mut engine = Engine::serve(dir.path(), &["--dev"]);
     engine.hello();
     engine.send(&json!({"type": "dev.apply", "req": "d", "patch": {"items": 7}}));
-    let reply = engine.next();
+    let reply = engine.reply();
     assert_eq!(reply["error"]["code"], "invalid", "{reply}");
 }
 
@@ -802,17 +842,15 @@ fn asset_get_returns_base64_of_put() {
     let base64 = STANDARD.encode(&bytes);
     engine.send(&json!({"type": "asset.put", "req": "p",
         "asset": {"id": "a-1", "name": "é 🎉.png", "contentType": "image/png"}, "base64": base64}));
-    let snapshot = engine.next();
-    let put = engine.next();
-    assert_eq!(snapshot["type"], "snapshot");
+    // The commit's snapshot (or a newer one) before the reply.
+    let (_, put) = engine.snapshot_then_reply();
     assert_eq!(
         put["result"],
         json!({"id": "a-1", "name": "é 🎉.png", "contentType": "image/png", "sizeBytes": 256})
     );
-    assert_eq!(put["rev"], snapshot["rev"]);
 
     engine.send(&json!({"type": "asset.get", "req": "g", "id": "a-1"}));
-    let got = engine.next();
+    let got = engine.reply();
     assert_eq!(got["req"], "g", "{got}");
     assert_eq!(
         got["result"],
@@ -833,11 +871,11 @@ fn asset_put_of_19_9_mib_round_trips_through_stdio() {
     engine.send(&json!({"type": "asset.put", "req": "p",
         "asset": {"id": "big", "name": "big.bin", "contentType": "application/octet-stream"},
         "base64": base64}));
-    assert_eq!(engine.next_within(LARGE_READ_TIMEOUT)["type"], "snapshot");
-    let put = engine.next_within(LARGE_READ_TIMEOUT);
+    let (snapshots, put) = engine.until_reply_within(LARGE_READ_TIMEOUT);
+    assert!(!snapshots.is_empty(), "a snapshot before {}", put["error"]);
     assert_eq!(put["result"]["sizeBytes"], size, "{}", put["error"]);
     engine.send(&json!({"type": "asset.get", "req": "g", "id": "big"}));
-    let got = engine.next_within(LARGE_READ_TIMEOUT);
+    let (_, got) = engine.until_reply_within(LARGE_READ_TIMEOUT);
     assert_eq!(got["result"]["base64"].as_str(), Some(base64.as_str()));
     eprintln!("19.9 MiB put and get took {:?}", started.elapsed());
 }
@@ -849,7 +887,7 @@ fn asset_put_of_bad_base64_is_invalid() {
     engine.hello();
     engine.send(&json!({"type": "asset.put", "req": "p",
         "asset": {"id": "a-1", "name": "x", "contentType": "image/png"}, "base64": "!!"}));
-    let reply = engine.next();
+    let reply = engine.reply();
     assert_eq!(reply["error"]["code"], "invalid", "{reply}");
 }
 
@@ -859,16 +897,13 @@ fn asset_delete_reports_whether_there_was_one() {
     let mut engine = Engine::serve(dir.path(), &[]);
     engine.hello();
     engine.send(&json!({"type": "asset.delete", "req": "d0", "id": "a-1"}));
-    let missing = engine.next();
+    let missing = engine.reply();
     assert_eq!(missing["result"], json!({"deleted": false}), "{missing}");
     engine.send(&json!({"type": "asset.put", "req": "p",
         "asset": {"id": "a-1", "name": "x", "contentType": "text/plain"}, "base64": "AAEC"}));
-    engine.next();
-    engine.next();
+    engine.snapshot_then_reply();
     engine.send(&json!({"type": "asset.delete", "req": "d1", "id": "a-1"}));
-    let snapshot = engine.next();
-    let deleted = engine.next();
-    assert_eq!(snapshot["type"], "snapshot");
+    let (_, deleted) = engine.snapshot_then_reply();
     assert_eq!(deleted["result"], json!({"deleted": true}), "{deleted}");
 }
 
@@ -885,7 +920,8 @@ fn inbox_withdraw_commits_and_missing_is_not_found() {
     assert_eq!(reply["ok"], true);
     engine
         .send(&json!({"type": "inbox.withdraw", "req": "w2", "id": "1793353560000-request-ab12"}));
-    assert_eq!(engine.next()["error"]["code"], "not_found");
+    let reply = engine.reply();
+    assert_eq!(reply["error"]["code"], "not_found", "{reply}");
 }
 
 #[test]
@@ -1079,11 +1115,10 @@ fn hosts_set_without_a_local_host_is_invalid() {
     let mut engine = Engine::serve(dir.path(), &[]);
     let (hello, _) = engine.hello();
     engine.send(&hosts_set("s", &[ssh_host("acme-box")]));
-    let reply = engine.next();
-    assert_eq!(reply["type"], "reply", "a refusal commits nothing: {reply}");
+    // A refusal commits nothing.
+    let reply = engine.reply_committing_nothing(&hello);
     assert_eq!(reply["error"]["code"], "invalid", "{reply}");
     assert_eq!(reply["error"]["message"], "the list has no local host");
-    assert_eq!(reply["rev"], hello["rev"]);
 }
 
 #[test]
@@ -1146,10 +1181,8 @@ fn host_rescan_of_an_unknown_host_is_not_found() {
     let mut engine = Engine::serve(dir.path(), &[]);
     let (hello, _) = engine.hello();
     engine.send(&json!({"type": "host.rescan", "req": "r", "name": "globex-box"}));
-    let reply = engine.next();
-    assert_eq!(reply["type"], "reply", "{reply}");
+    let reply = engine.reply_committing_nothing(&hello);
     assert_eq!(reply["error"]["code"], "not_found", "{reply}");
-    assert_eq!(reply["rev"], hello["rev"]);
 }
 
 /// A fact that changes nothing (the same probe, logins and clones again) publishes nothing.
