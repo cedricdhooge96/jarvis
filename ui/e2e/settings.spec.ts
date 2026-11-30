@@ -303,6 +303,10 @@ test.describe("at 1440 × 900", () => {
 
   test("staged, Changed, Search and applied", async ({ page }) => {
     await openHud(page, "working", "desktop");
+    // acme/demo connected and confirmed, as the engine holds a repository whose Items run: the `repoSetup` doc Apply
+    // sends lies over it (the fake reads the stored layer). The fake no longer connects a repository on that doc
+    // (P6 Task 1, Ruling P5-R43: it restates no engine rule), so without this the Reviewers change did not settle.
+    await devHook(page, "apply", { repos: { "acme/demo": { state: "confirmed", proposal: null, connectedAt: readFixture("working").now } } });
     await stageTwo(page, "desktop");
     // Settings fills the 1440 × 900 window, and the rail's sections fit it: it does not scroll (S11).
     expect(await dialogOf(page).boundingBox()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });

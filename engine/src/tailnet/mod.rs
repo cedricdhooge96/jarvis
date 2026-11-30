@@ -217,7 +217,8 @@ async fn run(program: &Path, args: &[String], timeout: Duration) -> CallResult {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|error| {
+    // Through `host::spawn`, off the runtime's thread, as every start of the controller.
+    let mut child = crate::host::spawn(command).await.map_err(|error| {
         CallError::Failed(CallFailure::said(format!(
             "tailscale did not start: {error}"
         )))

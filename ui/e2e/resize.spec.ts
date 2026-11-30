@@ -162,7 +162,11 @@ test("at 1440 the hive and the right column scroll to the window's edges, with t
         questions: rect("[data-part=right-column]"),
         questionsScroll: questions.scrollHeight > questions.clientHeight,
         panel: rect("[data-part=tldr]"),
-        cards: [...document.querySelector("[data-part=question]")!.children].map((child) => child.getBoundingClientRect().toJSON() as DOMRect),
+        // The cards in the column's flow: not the PAIR cards' visually hidden live region (`sr-only`, absolute, 1px),
+        // nor the phone's Needs you list, which the wide layout hides (P6 Tasks 12 and 13).
+        cards: [...document.querySelector("[data-part=question]")!.children]
+          .filter((child) => child.checkVisibility() && getComputedStyle(child).position !== "absolute")
+          .map((child) => child.getBoundingClientRect().toJSON() as DOMRect),
         cellsLeft: Math.min(...cells.map(({ left }) => left)),
         lastCellBottom: Math.max(...cells.map(({ bottom }) => bottom)),
         hiveColumn: rect("[data-part=hive-col]"),

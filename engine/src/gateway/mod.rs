@@ -417,6 +417,19 @@ impl PreparedSocket {
     }
 }
 
+/// The Tailscale-only channel's folder in the data folder (D1): owner-only, made fresh by
+/// [`prepare_socket`].
+const SOCKET_FOLDER: &str = "remote";
+/// The Tailscale-only channel's socket in [`SOCKET_FOLDER`].
+const SOCKET_NAME: &str = "gateway.sock";
+
+/// The Tailscale-only channel's socket in the data folder `data`: `<data>/remote/gateway.sock`
+/// (D1). A path of the controller's own machine, so it is joined here, not in `stdio/`.
+#[must_use]
+pub fn socket_path(data: &std::path::Path) -> PathBuf {
+    data.join(SOCKET_FOLDER).join(SOCKET_NAME)
+}
+
 /// Where the actor leaves a socket it bound for the gateway to serve.
 pub type SocketHandoff = Arc<Mutex<Option<PreparedSocket>>>;
 

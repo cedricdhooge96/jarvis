@@ -1203,11 +1203,6 @@ fn plan_review_order(store: &Store, item: &ItemId, round: u8) -> Option<PlanRevi
 /// (`work::design_check`), never in its first line (Task 8 fix round 2, I6b).
 const REQUEST_ISSUE: &str = "none (a HUD request: its text is in the data below)";
 
-/// The Tailscale-only channel's folder in the data folder (D1): owner-only, made fresh by the
-/// gateway.
-const SOCKET_FOLDER: &str = "remote";
-/// The Tailscale-only channel's socket in [`SOCKET_FOLDER`].
-const SOCKET_NAME: &str = "gateway.sock";
 /// How long a join's fresh `tailscale status` read may take (D3): past it the waiting joins
 /// pair nothing. Shorter than the seam's 10 s, as a browser waits on it.
 const JOIN_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -2371,7 +2366,7 @@ impl Actor {
     /// Takes what the gateway asks or tells besides its clients' requests.
     fn gateway(&mut self, message: GatewayMessage) {
         match message {
-            GatewayMessage::Join { ticket, answer } => self.join(ticket, answer),
+            GatewayMessage::Join { ticket, answer } => self.take_join(ticket, answer),
             GatewayMessage::Ask {
                 code,
                 user_agent,
@@ -2426,7 +2421,7 @@ impl Actor {
     /// Takes a join (D3). One that the channel, its peer, its login header or the switch
     /// refuses is answered at once and reads nothing. The others wait for one fresh `tailscale
     /// status` read, started here when none runs: joins that come while it runs share it.
-    fn join(&mut self, ticket: JoinTicket, answer: oneshot::Sender<JoinAnswer>) {
+    fn take_join(&mut self, ticket: JoinTicket, answer: oneshot::Sender<JoinAnswer>) {
         let logins: Vec<&str> = ticket.logins.iter().map(String::as_str).collect();
         let switch_on = self.store.gateway().pair_by_itself;
         if let Err(refusal) =
@@ -2723,7 +2718,7 @@ impl Actor {
 
     /// The Tailscale-only channel's socket: `<data>/remote/gateway.sock` (D1).
     fn socket_path(&self) -> PathBuf {
-        self.store.dir().join(SOCKET_FOLDER).join(SOCKET_NAME)
+        crate::gateway::socket_path(self.store.dir())
     }
 
     /// The socket the gateway listens on beside its port: while it is on and the channel is
