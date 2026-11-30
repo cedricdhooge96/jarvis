@@ -75,6 +75,34 @@ Notes on (b):
   history in that folder during the try.
 - Not proven here: a refused Claude Code code (B6b, Minor 11), and the window as a person sees it (xvfb).
 
+## Going public (Task 19)
+
+- **Step 4, 2026-11-30.** The first public release is v0.3.0 (public repository cedricdhooge96/jarvis, run 46337774006:
+  helpers, the three bundles, publish and pages all green). GitHub Pages serves the install page from GitHub Actions at
+  `https://cedricdhooge96.github.io/jarvis`; `curl -fsSL <site>/install.sh` serves the script (HTTP 200). One signature
+  checked against the public half in `shell/tauri.conf.json`: `Jarvis_0.3.0_x64-setup.exe.sig`, key id
+  `cf2c649588a11708`, file signature PASS, global signature PASS. `latest.json` names v0.3.0 and the public repository's
+  assets for darwin-aarch64, linux-x86_64 and windows-x86_64.
+- **Ruling P5-R54 (Step 6).** No last release from the private repository: the public repository has a new updater key,
+  so D18 condition 2 does not hold. The user reinstalls each own machine with the public install command
+  (the checklist's "Your own machines"), then revokes the private release token.
+- **Step 5 (a), 2026-11-30**, `node ci/clean-linux/run.mjs --site https://cedricdhooge96.github.io/jarvis`, the clean
+  container online, the command as a user types it, with no override:
+
+  | Check | Result | Evidence |
+  | --- | --- | --- |
+  | clean machine | PASS | no git, gh, claude, libfuse.so.2 or /dev/fuse |
+  | network reached | PASS | https://github.com reached from the container |
+  | install.sh ran | PASS | "Jarvis v0.3.0 for WSL (x86_64)", "Checking the download… ok", "Done. Jarvis updates itself from now on.", exit 0 |
+  | AppImage in place, checksum verified | PASS | `9a9f8d2a…87e6837d`, the release's SHA256SUMS line; mode 755 |
+  | launcher | PASS | `Exec=env APPIMAGE_EXTRACT_AND_RUN=1 "/home/me/.local/bin/Jarvis.AppImage"` |
+  | app starts | PASS | the AppImage runs |
+  | engine up | PASS | `jarvis-engine serve`, "starting the engine" |
+
+  The script says "for WSL" because the container runs on this PC's WSL kernel; a real Ubuntu says Linux.
+- **Step 5 (b)** (acceptance-p5 on the installed public build, with the real sign-ins): waits for the user, who finishes
+  the sign-ins in the browser.
+
 ## Known items
 
 - **R26 (board difference).** A tool row that needs the user (not installed, not signed in) is gold with its button,
