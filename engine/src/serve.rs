@@ -18,6 +18,7 @@ use crate::host::{HelpersDir, Hosts, HostsOptions};
 use crate::protocol::PROTOCOL_VERSION;
 use crate::stdio::{self, Config, Sources};
 use crate::store::{Fixture, Store, StoreError, SystemClock};
+use crate::tailnet::CliTailnet;
 use crate::work::BoardRunner;
 
 /// The file a running engine holds a write lock on, in its data folder.
@@ -62,6 +63,14 @@ pub struct ServeOptions {
     /// addresses (`--install-base`, the fake installer's; user-flow P5). Only with `dev`, and a
     /// release helper refuses it too.
     pub install_base: Option<Url>,
+    /// The `tailscale` program to run instead of searching for one (`--tailscale-program`,
+    /// `fake-tailscale` in the tests; user-flow P6, D11): a path that is not there is no
+    /// Tailscale. Only with `dev`.
+    pub tailscale_program: Option<PathBuf>,
+    /// The file that holds the one pid that counts as Tailscale's on the Tailscale-only
+    /// channel (`--tailscale-peer-pid`, the fake's proxy writes it; D1, read at each join). Only
+    /// with `dev`.
+    pub tailscale_peer_pid: Option<PathBuf>,
 }
 
 /// Why `serve` stopped. Each variant has its exit code; see the [`ExitCode`] conversion.
@@ -144,6 +153,12 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
         if opts.install_base.is_some() {
             return Err(ServeError::Usage("--install-base needs --dev".to_owned()));
         }
+        if opts.tailscale_program.is_some() {
+            return Err(usage("--tailscale-program needs --dev"));
+        }
+        if opts.tailscale_peer_pid.is_some() {
+            return Err(usage("--tailscale-peer-pid needs --dev"));
+        }
     }
     // Refused before the data folder is touched, like the seams above.
     let github_options = github_options(&opts)?;
@@ -193,10 +208,12 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
         runner: Arc::new(BoardRunner::new(github, hosts.tokens())),
         hosts,
         host_events,
+        tailnet: Arc::new(CliTailnet::new(opts.tailscale_program.clone())),
     };
     let gateway_options = GatewayOptions {
         web_root: opts.web_root.clone(),
         protocol,
+        peer_pid_file: opts.tailscale_peer_pid.clone(),
     };
     // The gateway's task ends with the runtime, as the engine does on stdin's end.
     stdio::run_with_gateway(
@@ -339,6 +356,8 @@ mod tests {
             github_poll_floor: floor,
             write_guard: false,
             install_base: None,
+            tailscale_program: None,
+            tailscale_peer_pid: None,
         }
     }
 

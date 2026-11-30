@@ -48,7 +48,7 @@ import { hiveColumns, hiveColumnsWithin, hivePositions, hiveWidth } from "./geom
 import { inboxAnswer, inboxApproval, inboxCommand, inboxId, inboxMessage, inboxRequest, inboxClarify } from "./inboxDocs";
 import { isQaCard, qaAnswer, qaMarksOf, qaNextOpen, qaProgress, questionCard, type PermissionCard, type QaCard, type QaMark } from "./questionCard";
 import { mayWithdraw, requestRepoLink, requestCell, requestKind, shownRequests } from "./request";
-import { questionLists, questionRow, questionsFor, canClarify } from "./questionColumn";
+import { needsYouRows, questionLists, questionRow, questionsFor, canClarify } from "./questionColumn";
 import type { GateWords, QuestionDoc, QuestionReply, QuestionStatus, RequestStatus, StoredMessage, StoredQuestion } from "./types";
 
 type Of<K extends InboxDoc["kind"]> = Extract<InboxDoc, { kind: K }>;
@@ -2244,5 +2244,43 @@ describe("each cell word's accessible name", () => {
     expect(cellName(hex)).toBe(`WORKING · FIXING, acme-demo-101, ${item.title}`);
     const waiting = hexFor(itemWith({ worker: null }));
     expect(cellName(waiting)).toMatch(/^ON OTHERS · REVIEWER, acme-demo-101, .+, review waiting, design pass, on reviewer-a$/);
+  });
+});
+
+describe("needsYouRows (board 7.6)", () => {
+  type Fields = { kind?: Question["kind"]; status?: QuestionStatus; question?: string; askedAt?: string };
+  const asked = (id: string, item: string | null, fields: Fields = {}) => ({
+    id,
+    item,
+    status: "open" as QuestionStatus,
+    kind: "choice" as Question["kind"],
+    question: `Which way for ${id}?` as string | undefined,
+    askedAt: "2026-11-02T10:00:00.000Z",
+    answeredAt: null,
+    dismissedAt: null,
+    ...fields,
+  });
+  const items = new Map([
+    ["acme-demo-102", { repo: "acme/demo", n: 102, title: "Add CSV export" }],
+    ["acme-demo-105", { repo: "acme/demo", n: 105, title: "Fix the login loop" }],
+  ]);
+
+  test("one row per open card, in the cards' order: its ask's kind, and its Item's number and title", () => {
+    const questions = [
+      asked("acme-demo-102-plan-1", "acme-demo-102", { kind: "plan", askedAt: "2026-11-02T09:00:00.000Z" }),
+      asked("acme-demo-105-1", "acme-demo-105", { kind: "permission", question: undefined }),
+      asked("acme-demo-102-2", "acme-demo-102", { status: "answered" }),
+    ];
+
+    expect(needsYouRows(questions, items)).toEqual([
+      { id: "acme-demo-105-1", item: "acme-demo-105", kind: "permission", title: "#105 Fix the login loop" },
+      { id: "acme-demo-102-plan-1", item: "acme-demo-102", kind: "plan", title: "#102 Add CSV export" },
+    ]);
+  });
+
+  test("a card of no Item, or of an Item not on the board, is titled by its question", () => {
+    const rows = needsYouRows([asked("setup-acme--api", null), asked("gone-1", "acme-gone-1")], items);
+
+    expect(rows.map(({ title }) => title)).toEqual(["Which way for setup-acme--api?", "Which way for gone-1?"]);
   });
 });

@@ -14,4 +14,5 @@ pub mod protocol;
 pub mod serve;
 pub mod stdio;
 pub mod store;
+pub mod tailnet;
 pub mod work;

@@ -112,10 +112,14 @@ test("the_page_says_the_download_is_checked_against_the_releases_checksums", () 
 test("the_page_names_no_real_repository", () => {
   const github = [...HTML.matchAll(/github\.com\/([^"'\s<]*)/g)].map((match) => match[1]);
   assert.ok(github.length > 0, "the page links the releases");
-  for (const path of github) assert.match(path, /^__JARVIS_SLUG__\//, `github.com/${path}`);
+  for (const path of github) assert.match(path, /^__JARVIS_SLUG__(?:\/|$)/, `github.com/${path}`);
   assert.ok(!/\.github\.io/.test(HTML), "the page's own address is filled at publish time");
   const placeholders = new Set(HTML.match(/__JARVIS_[A-Z]+__/g));
   assert.deepEqual([...placeholders].sort(), ["__JARVIS_SITE__", "__JARVIS_SLUG__"]);
+});
+
+test("the_page_links_its_source_code_and_names_its_licence", () => {
+  assert.match(HTML, /<footer><a href="https:\/\/github\.com\/__JARVIS_SLUG__">Source code<\/a> · MIT licence<\/footer>/);
 });
 
 test("the_page_is_plain_html_and_css", () => {

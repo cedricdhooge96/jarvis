@@ -1,0 +1,19 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "desk.tail-example.invalid:443": {
+      "Handlers": {
+        "/blog": {
+          "Proxy": "http://127.0.0.1:3000"
+        }
+      }
+    }
+  },
+  "AllowFunnel": {
+    "desk.tail-example.invalid:443": true
+  }
+}

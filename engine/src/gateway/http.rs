@@ -19,6 +19,7 @@ use axum::http::{Method, StatusCode, Uri};
 use axum::response::{IntoResponse as _, Response};
 
 use super::Listening;
+use crate::domain::tailnet::Channel;
 
 /// The CSP of every answer: `shell/tauri.conf.json`'s `csp` less the `ipc:` sources, which
 /// only the Tauri window has, plus `frame-ancestors 'none'` (Ruling RB-7). A test holds it
@@ -154,11 +155,36 @@ fn cache_control(relative: &Path) -> &'static str {
 /// `X-Forwarded-Host`, `Host` a loopback name with the gateway's port, which ends DNS
 /// rebinding for direct access. A header sent twice, or a comma-joined `X-Forwarded-Host`,
 /// is refused.
-pub(super) fn upgrade_allowed(headers: &HeaderMap, port: u16) -> Result<(), &'static str> {
+///
+/// On the Tailscale-only channel (user-flow P6, T3) no `Host` is loopback: Tailscale's `serve`
+/// proxies the desktop's tailnet address there. The Origin must be `https://<the desktop's DNS
+/// name>` (`dns_name`, the live Tailscale view's, its last dot dropped), or equal
+/// `X-Forwarded-Host`, read as above.
+pub(super) fn upgrade_allowed(
+    headers: &HeaderMap,
+    port: u16,
+    channel: Channel,
+    dns_name: Option<&str>,
+) -> Result<(), &'static str> {
     let origin = one(headers, &ORIGIN)?.ok_or("an upgrade needs an Origin")?;
     let (origin, default_port) =
         origin_authority(origin).ok_or("the Origin is not an http(s) origin")?;
     let forwarded = HeaderName::from_static("x-forwarded-host");
+    if channel == Channel::Socket {
+        let named =
+            dns_name.is_some_and(|name| authority(name.trim_end_matches('.'), ":443") == origin);
+        if default_port == ":443" && named {
+            return Ok(());
+        }
+        return match one(headers, &forwarded)? {
+            Some(forwarded)
+                if !forwarded.contains(',') && authority(forwarded, default_port) == origin =>
+            {
+                Ok(())
+            }
+            _ => Err("the Origin is not the desktop's Tailscale address"),
+        };
+    }
     if let Some(forwarded) = one(headers, &forwarded)? {
         if forwarded.contains(',') {
             return Err("the forwarded host is a list");
@@ -262,6 +288,7 @@ mod tests {
     use super::{
         CSP, cache_control, origin_authority, relative_path, seen_header, upgrade_allowed,
     };
+    use crate::domain::tailnet::Channel;
 
     /// Ruling RB-7: the gateway's CSP is the Tauri window's less its `ipc:` sources, plus
     /// `frame-ancestors 'none'`.
@@ -416,7 +443,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                upgrade_allowed(&headers(&pairs), port).is_ok(),
+                upgrade_allowed(&headers(&pairs), port, Channel::Loopback, None).is_ok(),
                 allowed,
                 "{pairs:?}"
             );
@@ -470,9 +497,70 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                upgrade_allowed(&headers(&pairs), 18765).is_ok(),
+                upgrade_allowed(&headers(&pairs), 18765, Channel::Loopback, None).is_ok(),
                 allowed,
                 "{pairs:?}"
+            );
+        }
+    }
+
+    /// T3 on the Tailscale-only channel: the Origin is the desktop's Tailscale address (its
+    /// DNS name, the last dot dropped) or the forwarded host; a loopback Host passes nothing.
+    #[test]
+    fn the_origin_rule_on_the_channel() {
+        let dns = Some("desk.tail-example.invalid.");
+        for (allowed, pairs, dns) in [
+            (
+                true,
+                vec![
+                    ("host", "desk.tail-example.invalid"),
+                    ("origin", "https://desk.tail-example.invalid"),
+                ],
+                dns,
+            ),
+            (
+                true,
+                vec![
+                    ("host", "localhost"),
+                    ("x-forwarded-host", "desk.tail-example.invalid"),
+                    ("origin", "https://desk.tail-example.invalid"),
+                ],
+                None,
+            ),
+            (
+                false,
+                vec![
+                    ("host", "127.0.0.1:18765"),
+                    ("origin", "http://127.0.0.1:18765"),
+                ],
+                dns,
+            ),
+            (
+                false,
+                vec![
+                    ("host", "desk.tail-example.invalid"),
+                    ("origin", "http://desk.tail-example.invalid"),
+                ],
+                dns,
+            ),
+            (
+                false,
+                vec![
+                    ("host", "desk.tail-example.invalid"),
+                    ("origin", "https://evil.example"),
+                ],
+                dns,
+            ),
+            (
+                false,
+                vec![("origin", "https://desk.tail-example.invalid")],
+                None,
+            ),
+        ] {
+            assert_eq!(
+                upgrade_allowed(&headers(&pairs), 18765, Channel::Socket, dns).is_ok(),
+                allowed,
+                "{pairs:?} {dns:?}"
             );
         }
     }

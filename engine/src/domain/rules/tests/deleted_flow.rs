@@ -97,7 +97,7 @@ fn dig_running() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let item = state.items.get_mut(&item_id(ITEM)).unwrap();
     item.flow = Some(dig());
     item.flow_proposed = None;
-    item.flow_run = Some(Box::new(copy));
+    item.flow_run = Some(std::sync::Arc::new(copy));
     (state, inbox)
 }
 

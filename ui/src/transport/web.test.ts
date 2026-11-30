@@ -4,7 +4,7 @@ import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import type { RelayFrame } from "../protocol/generated/RelayFrame";
 import type { Request } from "../protocol/generated/Request";
 import { PROTOCOL_VERSION } from "../protocol/version";
-import { NOT_A_CODE, PAGE_OUT_OF_DATE_TEXT, PAIRING_UNANSWERED, TOKEN_FORGOTTEN } from "../model/pairing";
+import { NOT_A_CODE, PAGE_OUT_OF_DATE_TEXT, PAIRING_UNANSWERED, pairRefusalText, TOKEN_FORGOTTEN } from "../model/pairing";
 import { createStore, EngineUnavailableError } from "../store/store";
 import { GATEWAY_OFF } from "./fixture";
 import {
@@ -16,6 +16,7 @@ import {
   RECONNECT_WAITS_MS,
   REPLY_WAIT_MS,
   SUSPECT_AFTER_HIDDEN_MS,
+  takeFragment,
   TOKEN_KEY,
   wakeEvents,
   WebTransport,
@@ -76,8 +77,10 @@ class FakeSocket {
 const SHORT_WAKE: Wake = { kind: "shown", hiddenMs: 0 };
 
 /** The page around the transport: its sockets, its storage and its wake events. */
-function fakePage(stored: string | null = TOKEN, storage: "ok" | "blocked" = "ok") {
+function fakePage(stored: string | null = TOKEN, storage: "ok" | "blocked" = "ok", fragment = "") {
   const sockets: FakeSocket[] = [];
+  /** How many times the transport read the address's fragment. */
+  const fragmentReads = { count: 0 };
   const kept = new Map<string, string>();
   if (stored !== null) {
     kept.set(TOKEN_KEY, stored);
@@ -108,6 +111,10 @@ function fakePage(stored: string | null = TOKEN, storage: "ok" | "blocked" = "ok
       };
     },
     storage: tokens,
+    takeFragment() {
+      fragmentReads.count += 1;
+      return fragment;
+    },
     onWake(listener) {
       wakeListeners.add(listener);
       return () => wakeListeners.delete(listener);
@@ -117,6 +124,16 @@ function fakePage(stored: string | null = TOKEN, storage: "ok" | "blocked" = "ok
     transport,
     sockets,
     kept,
+    fragmentReads,
+    /** The gateway refuses the tab's join (`4403 not by itself`): the QR path shows. */
+    refuseJoin() {
+      const socket = sockets.at(-1);
+      if (!socket) {
+        throw new Error("no join socket opened");
+      }
+      socket.open();
+      socket.close(4403, "not by itself");
+    },
     wake(wake: Wake = SHORT_WAKE) {
       for (const listener of wakeListeners) {
         listener(wake);
@@ -444,12 +461,13 @@ describe("a wake that may find a dead socket the browser still calls open", () =
   test("a socket on its way to a pairing is kept, so its code is not lost", () => {
     const page = fakePage(null);
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.socket.open();
     vi.advanceTimersByTime(60_000);
     page.wake({ kind: "online" });
     expect(page.socket.closedByPage).toBe(false);
-    expect(page.sockets).toHaveLength(1);
+    expect(page.sockets).toHaveLength(2);
   });
 
   test("an out-of-date page stays closed", () => {
@@ -751,33 +769,175 @@ describe("close codes", () => {
 });
 
 describe("pairing", () => {
-  test("with no token the pair screen shows and no socket opens", () => {
+  test("a_tab_with_no_token_tries_join_first", () => {
+    const page = fakePage(null);
+    expect(page.transport.pairingView()).toEqual({ kind: "joining" });
+    // The pair screen alone starts it: the HUD (and its store) is not there yet.
+    page.transport.subscribePairing(() => {});
+    expect(page.sockets).toHaveLength(1);
+    page.socket.open();
+    expect(page.socket.messages).toEqual([{ join: true, protocol: PROTOCOL_VERSION }]);
+
+    page.socket.push({ type: "paired", token: OTHER_TOKEN, name: "Safari on iPhone" });
+
+    expect(page.kept.get(TOKEN_KEY)).toBe(OTHER_TOKEN);
+    expect(page.transport.pairingView()).toEqual({ kind: "linked" });
+    frames(page.transport);
+    expect(page.sockets).toHaveLength(1);
+  });
+
+  test("a join is tried once per page: a wake, a back-off or a second subscribe sends no second one", () => {
     const page = fakePage(null);
     frames(page.transport);
-    page.wake();
-    vi.advanceTimersByTime(60_000);
+    page.transport.subscribePairing(() => {});
+    page.refuseJoin();
+    page.wake({ kind: "online" });
+    vi.advanceTimersByTime(600_000);
+    expect(page.sockets).toHaveLength(1);
+  });
+
+  test("not_by_itself_shows_the_code_from_the_address", () => {
+    const page = fakePage(null, "ok", "#pair=abcd2345");
+    frames(page.transport);
+
+    page.refuseJoin();
+
+    expect(page.transport.pairingView()).toEqual({ kind: "scanned", sending: false, problem: null });
+    // The code is never sent by itself: it works once, and the user presses Pair (board 7.5).
+    vi.advanceTimersByTime(600_000);
+    expect(page.sockets).toHaveLength(1);
+    page.transport.pairScanned();
+    expect(page.transport.pairingView()).toEqual({ kind: "scanned", sending: true, problem: null });
+    page.socket.open();
+    expect(page.socket.messages).toEqual([{ pair: "ABCD2345", protocol: PROTOCOL_VERSION }]);
+  });
+
+  test("the_fragment_is_removed_after_it_is_read", () => {
+    const page = fakePage(TOKEN, "ok", "#pair=ABCD2345");
+    frames(page.transport);
+    page.transport.subscribePairing(() => {});
+    page.wake({ kind: "online" });
+    expect(page.fragmentReads.count).toBe(1);
+
+    const replaced: string[] = [];
+    const location = { hash: "#pair=ABCD2345", pathname: "/", search: "?x=1" };
+    const history = {
+      state: { kept: true },
+      replaceState(state: unknown, _unused: string, url?: string | URL | null) {
+        expect(state).toEqual({ kept: true });
+        replaced.push(String(url));
+        location.hash = "";
+      },
+    };
+    expect(takeFragment(location, history)).toBe("#pair=ABCD2345");
+    expect(replaced).toEqual(["/?x=1"]);
+    expect(takeFragment(location, history)).toBe("");
+    expect(replaced).toHaveLength(1);
+  });
+
+  test("with_no_fragment_the_code_field_shows", () => {
+    const page = fakePage(null);
+    frames(page.transport);
+    page.refuseJoin();
     expect(page.transport.pairingView()).toEqual({ kind: "pairing", sending: false, problem: null });
-    expect(page.sockets).toEqual([]);
+  });
+
+  test("an engine that knows no join (it closes 4401) shows the QR path, not 'no longer paired'", () => {
+    const page = fakePage(null);
+    const seen = frames(page.transport);
+    page.socket.open();
+    page.socket.close(4401, "token");
+    expect(page.transport.pairingView()).toEqual({ kind: "pairing", sending: false, problem: null });
+    expect(seen.at(-1)?.frame).not.toMatchObject({ state: "stopped" });
+  });
+
+  test("a join closed 4400 says the page is out of date", () => {
+    const page = fakePage(null);
+    frames(page.transport);
+    page.socket.open();
+    page.socket.close(4400, "reload");
+    expect(page.transport.pairingView()).toEqual({ kind: "out-of-date" });
+  });
+
+  test("asked_shows_waiting_for_pair_with_the_name", () => {
+    const page = fakePage(null, "ok", "#pair=ABCD2345");
+    frames(page.transport);
+    page.refuseJoin();
+    page.transport.pairScanned();
+    page.socket.open();
+
+    page.socket.push({ type: "asked", ask: "k1", name: "Safari on iPhone" });
+
+    expect(page.transport.pairingView()).toEqual({ kind: "asked", name: "Safari on iPhone" });
+    page.socket.push({ type: "paired", token: OTHER_TOKEN, name: "Safari on iPhone" });
+    expect(page.transport.pairingView()).toEqual({ kind: "linked" });
+    expect(page.kept.get(TOKEN_KEY)).toBe(OTHER_TOKEN);
+    expect(page.sockets).toHaveLength(2);
+  });
+
+  test("denied_and_expired_offer_try_again", () => {
+    for (const reason of ["denied", "expired"]) {
+      const page = fakePage(null, "ok", "#pair=ABCD2345");
+      frames(page.transport);
+      page.refuseJoin();
+      page.transport.pairScanned();
+      page.socket.open();
+      page.socket.push({ type: "asked", ask: "k1", name: "Safari on iPhone" });
+
+      page.socket.close(4403, reason);
+
+      expect(page.transport.pairingView()).toEqual({ kind: "ended", problem: pairRefusalText(reason) });
+      vi.advanceTimersByTime(600_000);
+      expect(page.sockets).toHaveLength(2);
+      // Try again: the code field, with no problem; the used code is not sent again.
+      page.transport.tryAgain();
+      expect(page.transport.pairingView()).toEqual({ kind: "pairing", sending: false, problem: null });
+      page.transport.pairScanned();
+      expect(page.sockets).toHaveLength(2);
+    }
+  });
+
+  test("an ask whose socket drops with no answer ends: Try again", () => {
+    const page = fakePage(null);
+    frames(page.transport);
+    page.refuseJoin();
+    page.transport.pair("ABCD2345");
+    page.socket.open();
+    page.socket.push({ type: "asked", ask: "k1", name: "Safari on iPhone" });
+    page.socket.close(1006);
+    expect(page.transport.pairingView()).toEqual({ kind: "ended", problem: PAIRING_UNANSWERED });
   });
 
   test("a stored token that is not 64 hex characters is no token", () => {
     const page = fakePage("nope");
     frames(page.transport);
-    expect(page.transport.pairingView()).toEqual({ kind: "pairing", sending: false, problem: null });
-    expect(page.sockets).toEqual([]);
+    expect(page.transport.pairingView()).toEqual({ kind: "joining" });
+    expect(page.socket.handlers).toBeDefined();
+    page.socket.open();
+    expect(page.socket.messages).toEqual([{ join: true, protocol: PROTOCOL_VERSION }]);
   });
 
   test("text that is no code is refused here, with no socket", () => {
     const page = fakePage(null);
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3M");
     expect(page.transport.pairingView()).toEqual({ kind: "pairing", sending: false, problem: NOT_A_CODE });
-    expect(page.sockets).toEqual([]);
+    expect(page.sockets).toHaveLength(1);
+  });
+
+  test("a code typed during the join waits: nothing is sent until the join is refused", () => {
+    const page = fakePage(null);
+    frames(page.transport);
+    page.transport.pair("7K3MQR9X");
+    expect(page.sockets).toHaveLength(1);
+    expect(page.transport.pairingView()).toEqual({ kind: "joining" });
   });
 
   test("a code is sent as the first message; the answer's token is kept and the same socket goes on", () => {
     const page = fakePage(null);
     const seen = frames(page.transport);
+    page.refuseJoin();
     const views: unknown[] = [];
     page.transport.subscribePairing(() => views.push(page.transport.pairingView()));
 
@@ -792,12 +952,13 @@ describe("pairing", () => {
     expect(page.kept.get(TOKEN_KEY)).toBe(OTHER_TOKEN);
     expect(views.at(-1)).toEqual({ kind: "linked" });
     expect(seen.at(-1)).toMatchObject({ frame: { type: "snapshot", rev: 1 } });
-    expect(page.sockets).toHaveLength(1);
+    expect(page.sockets).toHaveLength(2);
   });
 
   test("a send before the gateway's paired answer is refused, not sent on the pairing socket", async () => {
     const page = fakePage(null);
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.socket.open();
     await expect(page.transport.send(withdraw)).resolves.toMatchObject({ ok: false, error: { code: "engine_restarted" } });
@@ -807,14 +968,16 @@ describe("pairing", () => {
   test("a second press while a code is on its way opens no second socket", () => {
     const page = fakePage(null);
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.transport.pair("7K3MQR9X");
-    expect(page.sockets).toHaveLength(1);
+    expect(page.sockets).toHaveLength(2);
   });
 
   test("4403 shows the refusal in plain words; the code is not sent again until the user does", () => {
     const page = fakePage(null);
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.socket.open();
 
@@ -823,19 +986,20 @@ describe("pairing", () => {
     expect(page.transport.pairingView()).toEqual({
       kind: "pairing",
       sending: false,
-      problem: "That code was used already. Make a new one on the desktop.",
+      problem: "That code was used already. Make a new one in Settings, Remote HUD.",
     });
     page.wake();
     vi.advanceTimersByTime(600_000);
-    expect(page.sockets).toHaveLength(1);
+    expect(page.sockets).toHaveLength(2);
 
     page.transport.pair("ABCDEFGH");
-    expect(page.sockets).toHaveLength(2);
+    expect(page.sockets).toHaveLength(3);
   });
 
   test("4400 on a pairing says the page is out of date there, and no code is sent again", () => {
     const page = fakePage(null);
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.socket.open();
 
@@ -844,12 +1008,13 @@ describe("pairing", () => {
     expect(page.transport.pairingView()).toEqual({ kind: "out-of-date" });
     page.transport.pair("ABCDEFGH");
     expect(page.transport.pairingView()).toEqual({ kind: "out-of-date" });
-    expect(page.sockets).toHaveLength(1);
+    expect(page.sockets).toHaveLength(2);
   });
 
   test("a paired answer whose token is not 64 hex closes that socket and asks the user to try again", () => {
     const page = fakePage(null);
     const seen = frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.socket.open();
 
@@ -862,22 +1027,24 @@ describe("pairing", () => {
     page.socket.close(1000);
     expect(seen).toHaveLength(count);
     page.transport.pair("7K3MQR9X");
-    expect(page.sockets).toHaveLength(2);
+    expect(page.sockets).toHaveLength(3);
   });
 
   test("a pairing whose socket drops with no answer asks the user to try again", () => {
     const page = fakePage(null);
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.socket.close(1006);
     expect(page.transport.pairingView()).toEqual({ kind: "pairing", sending: false, problem: PAIRING_UNANSWERED });
     vi.advanceTimersByTime(600_000);
-    expect(page.sockets).toHaveLength(1);
+    expect(page.sockets).toHaveLength(2);
   });
 
   test("with storage blocked the token lives for the session: a reconnect sends it", () => {
     const page = fakePage(null, "blocked");
     frames(page.transport);
+    page.refuseJoin();
     page.transport.pair("7K3MQR9X");
     page.socket.open();
     page.socket.push({ type: "paired", token: OTHER_TOKEN });

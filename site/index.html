@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  The install page (plan P5, D21; board 2.1 of the design canvas "Jarvis user flow"). Plain HTML
+  The install page. Plain HTML
   and CSS with the HUD's tokens (ui/src/index.css), and one small script: it picks the visitor's
   tab and copies the line. `__JARVIS_SITE__` (this page's address) and `__JARVIS_SLUG__` (the
   repository) are filled when pages.yml publishes the page (ci/release/fill.mjs); the committed
@@ -55,6 +55,8 @@
   main { max-width: 720px; margin: 0 auto; padding: 72px 16px 64px; display: flex; flex-direction: column; gap: 18px; }
   h1 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 30px; letter-spacing: .14em; color: var(--color-cyan); }
   .tagline { margin: 0; font-size: 18px; }
+  .lead { margin: 0; color: var(--color-muted); }
+  footer { margin-top: 8px; font-size: 13px; color: var(--color-muted); }
   .label { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--color-muted); }
   .mono { font-family: var(--font-mono); }
 
@@ -118,8 +120,9 @@
 <main>
   <h1>JARVIS</h1>
   <p class="tagline">One screen to direct many coding agents.</p>
+  <p class="lead">Jarvis runs Claude Code agents on your GitHub issues, and you follow them on your computer or your phone.</p>
 
-  <p id="phone" class="line ask" hidden><span class="word">On a phone or tablet</span><span>Open this page on the computer you want Jarvis on.</span></p>
+  <p id="phone" class="line ask" hidden><span class="word">On a phone or tablet</span><span>Open this page on the computer you want Jarvis on. To use Jarvis on your phone, install it on your computer and turn on the Remote HUD.</span></p>
 
   <div class="tabs" role="tablist" aria-label="Your system">
     <button type="button" role="tab" id="tab-mac" aria-controls="panel" aria-selected="true" data-tab="mac" data-command="curl -fsSL __JARVIS_SITE__/install.sh | sh" data-needs="Needs a Mac with Apple silicon (M1 or later) and macOS 11.3 or later.">Mac</button>
@@ -139,6 +142,7 @@
       <a href="https://github.com/__JARVIS_SLUG__/releases/latest">Download the file yourself</a>
       <a href="#what">What the script does</a>
     </div>
+    <p class="note">You also need a GitHub account and a Claude plan that includes Claude Code. At the first start, Jarvis can install <code>gh</code> and <code>claude</code> for you.</p>
   </div>
 
   <section id="what" aria-labelledby="what-title">
@@ -181,7 +185,7 @@ Starting Jarvis…
       <li>A second run updates Jarvis in place and keeps your data.</li>
     </ul>
     <dl class="systems">
-      <dt>Mac</dt><dd>Installs the app. No Gatekeeper dialog.</dd>
+      <dt>Mac</dt><dd>Installs the app. macOS shows no download warning, because the script downloads the app.</dd>
       <dt>Linux / WSL</dt><dd>Installs the AppImage and a launcher entry.</dd>
       <dt>Windows</dt><dd>Runs the installer for the current user.</dd>
     </dl>
@@ -189,6 +193,7 @@ Starting Jarvis…
     <p class="note">An old Windows PowerShell that says it cannot make a secure channel: run <code>[Net.ServicePointManager]::SecurityProtocol = 'Tls12'</code> first, in the same window.</p>
     <p class="note">Read the scripts: <a href="__JARVIS_SITE__/install.sh">install.sh</a> · <a href="__JARVIS_SITE__/install.ps1">install.ps1</a></p>
   </section>
+  <footer><a href="https://github.com/__JARVIS_SLUG__">Source code</a> · MIT licence</footer>
 </main>
 <script>
   "use strict";

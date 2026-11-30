@@ -2,8 +2,8 @@
 import type { Timestamp } from "./Timestamp";
 
 /**
- * The `result` of a `gateway.pair` reply: the code to type on the device, and when it stops
- * pairing.
+ * The `result` of a `gateway.pair` reply: the code to type on the device, when it stops
+ * pairing, and the pair address the QR code shows (D5).
  */
 export type GatewayPairResult = { 
 /**
@@ -11,6 +11,11 @@ export type GatewayPairResult = {
  */
 code: string, 
 /**
- * The first instant the code no longer pairs: 5 minutes on.
+ * The first instant the code no longer pairs: 10 minutes on.
  */
-expiresAt: Timestamp, };
+expiresAt: Timestamp, 
+/**
+ * `https://<the desktop's DNS name>/#pair=<code>`: the code in the fragment, which the
+ * browser never sends to a server. Null while Tailscale has no DNS name.
+ */
+url: string | null, };

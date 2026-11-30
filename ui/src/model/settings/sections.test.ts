@@ -116,11 +116,15 @@ describe("sectionRows", () => {
     expect(rowOf(sectionRows(viewOf({ hosts: [off] }), EMPTY_DRAFT), "hosts")).toMatchObject({ tone: "good", mark: null });
   });
 
-  test("Remote HUD: on with its address and devices, off with no listener, or the gateway's error, which needs you", () => {
-    const on = gatewayOf({ enabled: true, listening: true, devices: [deviceOf("phone"), deviceOf("laptop")] });
+  test("Remote HUD: board 7.4's line, on with its paired devices, off, a serve that failed, or the gateway's error, which needs you", () => {
+    const on = gatewayOf({ enabled: true, listening: true, devices: [deviceOf("phone")] });
 
-    expect(rowOf(sectionRows(viewOf({ gateway: on }), EMPTY_DRAFT), "remote")).toMatchObject({ state: "on · 127.0.0.1:18765 · 2 devices", tone: "good" });
-    expect(rowOf(sectionRows(viewOf(), EMPTY_DRAFT), "remote")).toMatchObject({ state: "off · no listener", tone: "plain", mark: null });
+    expect(rowOf(sectionRows(viewOf({ gateway: on }), EMPTY_DRAFT), "remote")).toMatchObject({ state: "on · 1 paired device", tone: "good" });
+    expect(rowOf(sectionRows(viewOf({ gateway: { ...on, devices: [deviceOf("phone"), deviceOf("laptop")] } }), EMPTY_DRAFT), "remote")).toMatchObject({ state: "on · 2 paired devices" });
+    expect(rowOf(sectionRows(viewOf({ gateway: { ...on, listening: false } }), EMPTY_DRAFT), "remote")).toMatchObject({ state: "on · starting", tone: "plain" });
+    expect(rowOf(sectionRows(viewOf(), EMPTY_DRAFT), "remote")).toMatchObject({ state: "off · no paired device", tone: "plain", mark: null });
+    const failed = { ...on, tailscale: { ...on.tailscale, serve: { kind: "failed", reason: "Serve is not enabled on your tailnet.", link: null, command: null } } } as const;
+    expect(rowOf(sectionRows(viewOf({ gateway: failed }), EMPTY_DRAFT), "remote")).toMatchObject({ state: "Tailscale: Serve is not enabled on your tailnet.", tone: "danger", mark: "needs" });
     expect(rowOf(sectionRows(viewOf({ gateway: gatewayOf({ enabled: true, error: "no web root" }) }), EMPTY_DRAFT), "remote")).toMatchObject({
       state: "no web root",
       tone: "danger",
@@ -158,13 +162,13 @@ describe("sectionRows", () => {
 
   test("a staged change marks its section with the count, over needs you", () => {
     const view = viewOf({ gateway: gatewayOf({ enabled: true, error: "address in use" }) });
-    const [enabled, port] = settingsOf(view).filter((setting) => setting.section === "remote");
-    if (!enabled || !port) {
+    const [pairByItself] = settingsOf(view).filter((setting) => setting.section === "remote");
+    if (!pairByItself) {
       throw new Error("no gateway settings");
     }
-    const draft = stage(stage(EMPTY_DRAFT, enabled, false), port, 18800);
+    const draft = stage(EMPTY_DRAFT, pairByItself, false);
 
-    expect(rowOf(sectionRows(view, draft), "remote")).toMatchObject({ mark: "staged", staged: 2, tone: "danger" });
+    expect(rowOf(sectionRows(view, draft), "remote")).toMatchObject({ mark: "staged", staged: 1, tone: "danger" });
     expect(rowOf(sectionRows(view, draft), "limits")).toMatchObject({ mark: null, staged: 0 });
   });
 
@@ -192,24 +196,21 @@ describe("firstSection", () => {
   test("a draft a forced close kept opens on the first section that holds a staged change, before one that needs you (Ruling SP-11)", () => {
     // Hosts needs you, and comes before the Remote HUD in the rail.
     const view = viewOf({ hosts: [hostOf("ubuntu", { type: "unreachable", since: "2026-11-10T09:00:00Z", reason: "gone" })], gateway: gatewayOf({ enabled: true }) });
-    const enabled = settingsOf(view).find((setting) => setting.key === "remote.enabled")!;
+    const pairByItself = settingsOf(view).find((setting) => setting.key === "remote.pairByItself")!;
 
     expect(firstSection(sectionRows(view, EMPTY_DRAFT))).toBe("hosts");
-    expect(firstSection(sectionRows(view, stage(EMPTY_DRAFT, enabled, false)))).toBe("remote");
+    expect(firstSection(sectionRows(view, stage(EMPTY_DRAFT, pairByItself, false)))).toBe("remote");
   });
 });
 
 describe("stepShows", () => {
   test("a section's second step shows while it is open, on the desktop", () => {
     expect(stepShows("hosts", true, "desktop")).toBe(true);
-    expect(stepShows("remote", true, "desktop")).toBe(true);
     expect(stepShows("hosts", false, "desktop")).toBe(false);
-    expect(stepShows("remote", false, "desktop")).toBe(false);
   });
 
-  test("a remote tab reads Hosts and the Remote HUD: no step shows, open or not", () => {
+  test("a remote tab reads Hosts: no step shows, open or not", () => {
     expect(stepShows("hosts", true, "remote")).toBe(false);
-    expect(stepShows("remote", true, "remote")).toBe(false);
   });
 });
 

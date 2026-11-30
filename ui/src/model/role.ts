@@ -8,6 +8,7 @@
 import type { EngineState } from "../protocol/generated/EngineState";
 import type { RepoSettings } from "../protocol/generated/RepoSettings";
 import type { Request } from "../protocol/generated/Request";
+import { clockTime } from "./time";
 
 export type Role = "desktop" | "remote";
 
@@ -16,13 +17,19 @@ export function roleOf(hasShell: boolean): Role {
   return hasShell ? "desktop" : "remote";
 }
 
-/** The requests the engine refuses from a remote client: the hosts, the gateway and the dev seam. */
+/**
+ * The requests the engine refuses from a remote client: the hosts, the gateway, the Remote HUD's switch (user-flow
+ * P6, D4) and the dev seam. A paired device may answer a PAIR card (`gateway.answer`).
+ */
 const DESKTOP_ONLY_REQUESTS: ReadonlySet<Request["type"]> = new Set<Request["type"]>([
   "hosts.set",
   "host.test",
   "gateway.set",
   "gateway.pair",
   "gateway.revoke",
+  "remote.on",
+  "remote.off",
+  "remote.check",
   "dev.apply",
 ]);
 
@@ -64,7 +71,7 @@ export const REMOVE_AT_THE_DESKTOP = "Removing work that is not pushed is done a
 /** The Settings sections whose changes the engine refuses from a remote client, and those changes. */
 const SECTION_CHANGES = {
   hosts: ["hosts.set", "host.test"],
-  gateway: ["gateway.set", "gateway.pair", "gateway.revoke"],
+  gateway: ["gateway.set", "gateway.pair", "gateway.revoke", "remote.on", "remote.off", "remote.check"],
 } as const satisfies Record<string, readonly Request["type"][]>;
 
 export type GuardedSection = keyof typeof SECTION_CHANGES;
@@ -97,6 +104,13 @@ export function readOnlyNote(role: Role, section: GuardedSection): { tag: string
   return isReadOnly(role, section) ? { tag: READ_ONLY_TAG, line: readOnlyLine(section) } : null;
 }
 
+/**
+ * What a phone may do here, as board 7.6 says it under the folded hive (§10 rule 7): a remote tab on a phone's screen
+ * shows it; the desktop's own window does not.
+ */
+export const PHONE_MAY_LINE =
+  "This phone may answer cards, allow or deny, message and pause. Machines, permission lists and model limits stay on the desktop.";
+
 /** The engine banner's headline in each state but `ready`. */
 const DESKTOP_HEADLINES: Record<Exclude<EngineState, "ready">, string> = {
   starting: "Starting the engine…",
@@ -111,10 +125,16 @@ const DESKTOP_HEADLINES: Record<Exclude<EngineState, "ready">, string> = {
  */
 const REMOTE_HEADLINES: Record<Exclude<EngineState, "ready">, string> = {
   starting: "Connecting to the desktop…",
-  restarting: "Reconnecting to the desktop…",
+  // Board 7.6's FAILS line: the desktop is off or asleep, or its link went; the tab tries again by itself.
+  restarting: "Jarvis is not reached.",
   stopped: "Engine stopped",
   "out-of-date": "Page out of date",
 };
+
+/** When a remote tab's last data came (board 7.6: "Last data 10:00."): its latest snapshot's time; none before any came. */
+export function lastDataLine(at: number | null): string | null {
+  return at === null ? null : `Last data ${clockTime(new Date(at).toISOString())}.`;
+}
 
 /** What the engine banner says in `state`, in `role`'s words. */
 export function engineHeadline(state: Exclude<EngineState, "ready">, role: Role): string {

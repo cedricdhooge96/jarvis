@@ -83,6 +83,7 @@ pub mod setup_detect;
 mod slice;
 pub(crate) mod start_card;
 pub mod step_strip;
+pub mod tailnet;
 mod template;
 pub(crate) mod text;
 pub mod tools;
@@ -104,10 +105,12 @@ pub use cli_agent::{
     AgentCall, AgentEnv, AgentOutput, AgentResult, CliAgent, HostTools, ToolPolicy, UsageWindows,
     UsdCap,
 };
+pub(crate) use gateway::PAIRING_TTL_MS;
 pub use gateway::{
-    DEFAULT_GATEWAY_PORT, Device, DeviceAuth, DeviceId, DeviceIdError, DeviceName, DeviceNameError,
-    Gateway, GatewaySettings, GatewayStatus, PairRefusal, Pairing, PairingCode, PortRefusal, Token,
-    TokenHash,
+    AskId, AskIdError, DEFAULT_GATEWAY_PORT, Device, DeviceAuth, DeviceId, DeviceIdError,
+    DeviceName, DeviceNameError, Gateway, GatewaySettings, GatewayStatus, MAX_ASKS,
+    PAIR_BY_ITSELF_DEFAULT, PairRefusal, PairedBy, Pairing, PairingAsk, PairingCode, PortRefusal,
+    Token, TokenHash, device_name_of, may_ask, pair_url,
 };
 pub use github::{
     BackOff, CallKind, FoundIssue, GithubState, IssueComment, Opened, Resource, TOKEN_REFUSED,

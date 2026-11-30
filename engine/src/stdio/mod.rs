@@ -20,9 +20,13 @@
 //!   its sockets is a [`Connection`]: the writer routes a reply under a `web<conn>-` id to it
 //!   (Ruling RB-5), and the socket writes the snapshots and its replies with the same
 //!   [`Writer`] logic stdout has. [`run_with_gateway`] hands it all out.
+//! - The Remote HUD's Tailscale calls (user-flow P6, Task 9) run in one task beside the actor
+//!   ([`remote`]), one at a time, behind [`Sources::tailnet`]; their outcomes come back on the
+//!   same queue.
 
 mod actor;
 mod reader;
+mod remote;
 mod tool_runs;
 mod writer;
 
@@ -31,6 +35,7 @@ pub(crate) use writer::{FrameSink, Writer};
 
 use std::collections::BTreeSet;
 use std::io;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -39,8 +44,9 @@ use tokio::task::JoinError;
 
 use tokio::sync::oneshot;
 
+use crate::domain::tailnet::{Channel, JoinRefusal, TailnetFacts};
 use crate::domain::{
-    BatchId, DeviceAuth, DeviceId, DeviceName, GatewaySettings, GatewayStatus, GithubState,
+    AskId, BatchId, DeviceAuth, DeviceId, DeviceName, GatewaySettings, GatewayStatus, GithubState,
     HostName, InboxDoc, PairRefusal, RepoName, TestStep, Token, Work, WorkResult,
 };
 use crate::host::{HostCandidate, HostEvent, Hosts, wsl};
@@ -173,6 +179,14 @@ enum EngineMessage {
         /// The action.
         action: crate::domain::tools::ToolAction,
     },
+    /// What a Tailscale command came to (user-flow P6, Task 9): the facts read, Jarvis's serve
+    /// handler, and the answer to its request.
+    Remote(Box<remote::RemoteOutcome>),
+    /// The Remote HUD's 60 s tick (D9): a read while it is on.
+    RemoteTick,
+    /// The fresh `tailscale status` read the waiting joins share (D3): the facts, or why it
+    /// failed or timed out (each of those joins then pairs nothing).
+    JoinRead(Result<TailnetFacts, String>),
     /// The workspace's executor ended while the engine serves (final review M3): a panic, or its
     /// loop's end, and why. The engine stops with an error (exit 1, which the shell restarts):
     /// with no executor no Item's work would run while the HUD looked alive.
@@ -208,11 +222,23 @@ impl std::fmt::Debug for Secret {
 /// What the gateway asks or tells the actor, besides a client's requests ([`GatewayPort`]).
 #[derive(Debug)]
 pub(crate) enum GatewayMessage {
-    /// A device typed `code` on its pair screen; the answer goes to `answer`.
-    Pair {
-        code: Secret,
-        answer: oneshot::Sender<PairAnswer>,
+    /// A browser with no token asks to pair by itself (D3); the answer goes to `answer`.
+    Join {
+        ticket: JoinTicket,
+        answer: oneshot::Sender<JoinAnswer>,
     },
+    /// A device sent `code` (its pair address's, or typed); whether that made a pairing ask
+    /// goes to `asked`, and PAIR or DENY on it later to `verdict` (D5, D15). A `verdict` sender
+    /// dropped unsent means the ask ended otherwise (a new start, `remote.off`).
+    Ask {
+        code: Secret,
+        user_agent: Option<String>,
+        asked: oneshot::Sender<AskAnswer>,
+        verdict: oneshot::Sender<Verdict>,
+    },
+    /// Ask `0` ended at its socket: the socket closed, its listener went, or its 10 minutes
+    /// passed.
+    AskEnded(AskId),
     /// Device `0` connected or sent a request.
     Seen(DeviceId),
     /// Device `0` paired, but its socket never got its token: it is forgotten (RB-26).
@@ -229,9 +255,53 @@ pub(crate) enum GatewayMessage {
     },
 }
 
-/// The answer to a pairing code: the new device's token, id and name, or why not. No answer
-/// (the sender dropped) means the engine could not draw the token or commit the device.
-pub type PairAnswer = Result<(Token, DeviceId, DeviceName), PairRefusal>;
+/// A device just paired: its token (sent once, on its socket), its id and its name.
+pub type Paired = (Token, DeviceId, DeviceName);
+
+/// The answer to a join: the device paired by itself, or why not (`4403 not by itself`). No
+/// answer (the sender dropped) means the engine could not draw the token or commit the device.
+pub type JoinAnswer = Result<Paired, JoinRefusal>;
+
+/// The answer to a pairing code: the ask it made and the device's name to be, or why not.
+pub type AskAnswer = Result<(AskId, DeviceName), PairRefusal>;
+
+/// PAIR or DENY on a pairing ask (`gateway.answer`).
+#[derive(Debug)]
+pub enum Verdict {
+    /// PAIR: the device is paired.
+    Paired(Paired),
+    /// DENY: its socket closes `4403 denied`.
+    Denied,
+}
+
+/// What a join brings beside its first message (D1, D3): the way it came, whether its peer is
+/// Tailscale's process, and, on the Tailscale-only channel only, the headers Tailscale set. On
+/// the loopback port no `Tailscale-*` or `X-Forwarded-For` header is read: `logins` is empty and
+/// `source` none. Its `Debug` shows no login (a private value).
+#[derive(Clone, PartialEq, Eq)]
+pub struct JoinTicket {
+    /// The way it came.
+    pub channel: Channel,
+    /// Whether the socket's peer is Tailscale's process (`domain::tailnet::peer_is_tailscale`).
+    pub peer_is_tailscale: bool,
+    /// Each `Tailscale-User-Login` value, as sent.
+    pub logins: Vec<String>,
+    /// The client's address `X-Forwarded-For` names, when it is one address.
+    pub source: Option<IpAddr>,
+    /// The upgrade's `User-Agent`, for the device's name only (D6).
+    pub user_agent: Option<String>,
+}
+
+impl std::fmt::Debug for JoinTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JoinTicket")
+            .field("channel", &self.channel)
+            .field("peer_is_tailscale", &self.peer_is_tailscale)
+            .field("logins", &self.logins.len())
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
 
 /// Where the gateway sends what its clients ask: the actor's own queue, so a remote client's
 /// request is ordered with every other request and fact, as a Run's result is.
@@ -304,10 +374,33 @@ impl GatewayPort {
         Ok(self.0.send(message).await.is_ok())
     }
 
-    /// Hands the actor a code a device typed; its answer comes on `answer`. `false` once the
-    /// actor is gone.
-    pub async fn pair(&self, code: Secret, answer: oneshot::Sender<PairAnswer>) -> bool {
-        let message = Inbound::Gateway(GatewayMessage::Pair { code, answer });
+    /// Hands the actor a join (D3); its answer comes on `answer`. `false` once the actor is gone.
+    pub async fn join(&self, ticket: JoinTicket, answer: oneshot::Sender<JoinAnswer>) -> bool {
+        let message = Inbound::Gateway(GatewayMessage::Join { ticket, answer });
+        self.0.send(message).await.is_ok()
+    }
+
+    /// Hands the actor a code a device sent; whether it made an ask comes on `asked`, PAIR or
+    /// DENY on `verdict`. `false` once the actor is gone.
+    pub async fn ask(
+        &self,
+        code: Secret,
+        user_agent: Option<String>,
+        asked: oneshot::Sender<AskAnswer>,
+        verdict: oneshot::Sender<Verdict>,
+    ) -> bool {
+        let message = Inbound::Gateway(GatewayMessage::Ask {
+            code,
+            user_agent,
+            asked,
+            verdict,
+        });
+        self.0.send(message).await.is_ok()
+    }
+
+    /// Tells the actor ask `id` ended at its socket. `false` once the actor is gone.
+    pub async fn ask_ended(&self, id: AskId) -> bool {
+        let message = Inbound::Gateway(GatewayMessage::AskEnded(id));
         self.0.send(message).await.is_ok()
     }
 
@@ -350,12 +443,16 @@ impl GatewayPort {
 /// a new start, numbered by the actor, so a report of a listener of older settings, however
 /// late it comes, is told from the new one's (`GatewayLive`), and settings that went A, B and
 /// back to A still make a new start the gateway reports again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayStart {
     /// The start's number, one more for each change of the settings; the first is 1.
     pub start_no: u64,
     /// The settings to listen by.
     pub settings: GatewaySettings,
+    /// The Tailscale-only channel's Unix socket to listen on beside the loopback port, while
+    /// the gateway is on and the channel is `socket` (D1, Mac and Linux): `<data>/remote/
+    /// gateway.sock`. None: the loopback port only.
+    pub socket: Option<std::path::PathBuf>,
 }
 
 /// What the gateway stands on: its way to the actor, the settings and paired devices the
@@ -373,6 +470,9 @@ pub struct GatewayLink {
     pub snapshots: watch::Receiver<Published>,
     /// Its sockets, each with the queue its replies are routed to.
     pub connections: Arc<Connections>,
+    /// The Tailscale-only channel's socket the actor bound before `serve` (review I2), which
+    /// the gateway serves once a start names its path.
+    pub socket_handoff: crate::gateway::SocketHandoff,
 }
 
 /// Where a Run's task sends its results: the actor's own queue, so a result is ordered with
@@ -430,6 +530,8 @@ pub struct Sources {
     pub github: watch::Receiver<GithubState>,
     /// What each Run is handed to: `serve`'s [`BoardRunner`](crate::work::BoardRunner).
     pub runner: Arc<dyn Runner>,
+    /// The desktop's Tailscale (D11): `serve`'s [`CliTailnet`](crate::tailnet::CliTailnet).
+    pub tailnet: Arc<dyn crate::tailnet::Tailnet>,
 }
 
 /// Serves `store` over `input` and `output` until `input` ends (`Ok`) or the engine must
@@ -472,16 +574,19 @@ where
     let (settings_tx, settings) = watch::channel(GatewayStart {
         start_no: 1,
         settings: store.gateway().settings,
+        socket: None,
     });
     let (devices_tx, devices) = watch::channel(Arc::from(store.gateway().auths()));
     let (snapshot_tx, snapshot_rx) = watch::channel::<Published>(None);
     let connections = Arc::new(Connections::default());
+    let socket_handoff = crate::gateway::SocketHandoff::default();
     gateway(GatewayLink {
         port: GatewayPort(request_tx.clone()),
         settings,
         devices,
         snapshots: snapshot_rx.clone(),
         connections: Arc::clone(&connections),
+        socket_handoff: Arc::clone(&socket_handoff),
     });
     let (event_tx, event_rx) = mpsc::channel(EVENT_QUEUE);
 
@@ -495,6 +600,13 @@ where
     }
     // The actor holds its own queue weakly: it closes once every source is gone.
     let batches_queue = request_tx.downgrade();
+    let (remote_tx, remote_rx) = mpsc::unbounded_channel();
+    let tailnet = Arc::clone(&sources.tailnet);
+    tokio::spawn(remote::run(
+        sources.tailnet,
+        remote_rx,
+        request_tx.downgrade(),
+    ));
     let reader = tokio::spawn(async move {
         let read = reader::run(input, request_tx.clone()).await;
         let _ = request_tx.send(Inbound::InputEnded).await;
@@ -511,6 +623,9 @@ where
             events: event_tx,
             settings: settings_tx,
             devices: devices_tx,
+            remote: remote_tx,
+            tailnet,
+            socket_handoff,
         },
     );
     let actor = tokio::task::spawn_blocking(move || actor.run(request_rx));
@@ -589,7 +704,10 @@ mod gateway_tests {
     use tokio::io::{ReadHalf, WriteHalf};
     use tokio::sync::{mpsc, oneshot, watch};
 
-    use super::{Config, GatewayLink, PairAnswer, Secret, Sources, run_with_gateway};
+    use super::{
+        AskAnswer, Config, GatewayLink, JoinTicket, Paired, Secret, Sources, Verdict,
+        run_with_gateway,
+    };
     use crate::domain::{DeviceId, GatewayStatus, GithubState, PairRefusal, Timestamp, TokenHash};
     use crate::host::Hosts;
     use crate::protocol::gate::Refusal;
@@ -598,6 +716,8 @@ mod gateway_tests {
     use crate::work::{BatchResults, BatchStart, BatchTask, Runner, WorkCommand};
 
     const NOW: &str = "2026-11-09T12:00:00.000Z";
+    /// A phone's browser: "Chrome on Android" (D6).
+    const PHONE: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
 
     /// A clock the test moves.
     struct Moving(Mutex<Timestamp>);
@@ -696,6 +816,10 @@ mod gateway_tests {
         _github: watch::Sender<GithubState>,
         /// The served engine, until a test awaits its end.
         served: Option<tokio::task::JoinHandle<Result<(), crate::serve::ServeError>>>,
+        /// The device `remote` sends as, once paired.
+        remote_device: Option<(DeviceId, crate::domain::DeviceName)>,
+        /// While set, the store's pairing commit fails as a full disk would.
+        pair_fails: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Engine {
@@ -705,9 +829,22 @@ mod gateway_tests {
 
         /// [`Engine::start`] with the tasks of `runner`.
         async fn start_with(runner: Arc<dyn Runner>) -> Self {
+            Self::start_full(runner, Arc::new(crate::tailnet::NoTailnet)).await
+        }
+
+        /// [`Engine::start`] on `tailnet`.
+        async fn start_on(tailnet: Arc<dyn crate::tailnet::Tailnet>) -> Self {
+            Self::start_full(Arc::new(NoRuns), tailnet).await
+        }
+
+        async fn start_full(
+            runner: Arc<dyn Runner>,
+            tailnet: Arc<dyn crate::tailnet::Tailnet>,
+        ) -> Self {
             let dir = TempDir::new().unwrap();
             let clock = Arc::new(Moving(Mutex::new(Timestamp::new(NOW).unwrap())));
             let store = Store::open(dir.path(), Arc::clone(&clock) as Arc<dyn Clock>).unwrap();
+            let pair_fails = store.pair_fails();
             let (host_tx, host_events) = mpsc::channel(8);
             let (github_tx, github) = watch::channel(GithubState::Ok);
             let sources = Sources {
@@ -715,6 +852,7 @@ mod gateway_tests {
                 host_events,
                 github,
                 runner,
+                tailnet,
             };
             let config = Config {
                 dev: false,
@@ -745,6 +883,8 @@ mod gateway_tests {
                 reqs: 0,
                 _github: github_tx,
                 served: Some(served),
+                remote_device: None,
+                pair_fails,
             };
             let hello = engine
                 .call(json!({"type": "hello", "protocol": PROTOCOL_VERSION}))
@@ -788,19 +928,40 @@ mod gateway_tests {
             self.reply_to(&req).await
         }
 
-        /// `gateway.pair`'s code for a device to be called `name`.
-        async fn code_for(&mut self, name: &str) -> String {
-            let reply = self
-                .call(json!({"type": "gateway.pair", "name": name}))
-                .await;
+        /// `gateway.pair`'s code.
+        async fn code_for(&mut self) -> String {
+            let reply = self.call(json!({"type": "gateway.pair"})).await;
             assert_eq!(reply["ok"], true, "{reply}");
             reply["result"]["code"].as_str().unwrap().to_owned()
         }
 
-        async fn try_code(&self, code: &str) -> PairAnswer {
-            let (answer, answered) = oneshot::channel();
-            assert!(self.link.port.pair(Secret::new(code), answer).await);
-            answered.await.expect("an answer")
+        /// Sends `code` as a phone's browser does; the ask it made, and where PAIR or DENY on
+        /// it comes.
+        async fn ask(&self, code: &str) -> (AskAnswer, oneshot::Receiver<Verdict>) {
+            let (asked, answered) = oneshot::channel();
+            let (verdict, decided) = oneshot::channel();
+            assert!(
+                self.link
+                    .port
+                    .ask(Secret::new(code), Some(PHONE.to_owned()), asked, verdict)
+                    .await
+            );
+            (answered.await.expect("an answer"), decided)
+        }
+
+        /// Sends `code` and presses PAIR on the ask it made: the device paired, or why no ask
+        /// was made.
+        async fn try_code(&mut self, code: &str) -> Result<Paired, PairRefusal> {
+            let (asked, decided) = self.ask(code).await;
+            let (ask, _) = asked?;
+            let reply = self
+                .call(json!({"type": "gateway.answer", "ask": ask, "pair": true}))
+                .await;
+            assert_eq!(reply["ok"], true, "{reply}");
+            match decided.await.expect("a verdict") {
+                Verdict::Paired(paired) => Ok(paired),
+                Verdict::Denied => panic!("PAIR was pressed"),
+            }
         }
 
         /// Waits until a snapshot passes `check`.
@@ -824,37 +985,261 @@ mod gateway_tests {
             self.link.settings.borrow().start_no
         }
 
-        /// Sends `request` as connection `conn`, of device "Pixel 9" paired now, would.
+        /// Sends `request` as connection `conn`, of device "Chrome on Android" paired now,
+        /// would.
         async fn remote(&mut self, conn: u64, request: Value) -> Result<bool, Refusal> {
             let request: Request = serde_json::from_value(request).unwrap();
-            let code = self.code_for("Pixel 9").await;
-            let (_, id, name) = self.try_code(&code).await.unwrap();
+            let (id, name) = if let Some(device) = self.remote_device.clone() {
+                device
+            } else {
+                let code = self.code_for().await;
+                let (_, id, name) = self.try_code(&code).await.unwrap();
+                self.remote_device = Some((id.clone(), name.clone()));
+                (id, name)
+            };
             self.link.port.request(conn, &id, &name, request).await
         }
     }
 
+    /// D5: 10 minutes; no pair address while Tailscale gives no DNS name.
     #[tokio::test]
-    async fn a_pairing_reply_is_an_8_letter_code_good_for_5_minutes() {
+    async fn a_pairing_reply_is_an_8_letter_code_good_for_10_minutes() {
         let mut engine = Engine::start().await;
-        let reply = engine
-            .call(json!({"type": "gateway.pair", "name": "Pixel 9"}))
-            .await;
+        let reply = engine.call(json!({"type": "gateway.pair"})).await;
         let code = reply["result"]["code"].as_str().unwrap();
         assert_eq!(code.len(), 8);
-        assert_eq!(reply["result"]["expiresAt"], "2026-11-09T12:05:00.000Z");
+        assert_eq!(reply["result"]["expiresAt"], "2026-11-09T12:10:00.000Z");
+        assert_eq!(reply["result"]["url"], Value::Null, "{reply}");
         assert!(
             !engine.store_text().contains(code),
             "the code is never stored"
         );
     }
 
+    /// Review Focus 4: the code is in the desktop's reply alone. A scan of every snapshot
+    /// after `gateway.pair`, a commit's and a `hello`'s, finds it nowhere.
     #[tokio::test]
-    async fn a_pairing_name_the_rule_refuses_is_invalid() {
+    async fn no_snapshot_holds_a_pairing_code() {
         let mut engine = Engine::start().await;
-        let reply = engine
-            .call(json!({"type": "gateway.pair", "name": "a\nb"}))
+        let reply = engine.call(json!({"type": "gateway.pair"})).await;
+        let code = reply["result"]["code"].as_str().unwrap().to_owned();
+        let mut snapshots = Vec::new();
+        for request in [
+            json!({"type": "gateway.set", "enabled": false, "port": 18800}),
+            json!({"type": "hello", "protocol": crate::protocol::PROTOCOL_VERSION}),
+        ] {
+            engine.call(request).await;
+            snapshots.push(engine.snapshot.to_string());
+        }
+        assert_eq!(snapshots.len(), 2);
+        for text in snapshots {
+            assert!(
+                text.contains("\"port\":18800"),
+                "a snapshot after the pair: {text}"
+            );
+            assert!(!text.contains(&code), "{text}");
+            assert!(!text.contains(&code.to_ascii_lowercase()), "{text}");
+        }
+    }
+
+    /// D5, D15: a right code makes an ask named from the browser (D6), with no code in it;
+    /// PAIR pairs the device "with a code" and ends the ask.
+    #[tokio::test]
+    async fn a_right_code_makes_an_ask_and_pair_answers_it() {
+        let mut engine = Engine::start().await;
+        let code = engine.code_for().await;
+
+        let (asked, decided) = engine.ask(&code).await;
+        let (ask, name) = asked.unwrap();
+
+        assert_eq!(name.as_str(), "Chrome on Android");
+        let asking = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["asks"][0]["id"] == ask.as_str())
             .await;
-        assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+        assert_eq!(
+            asking["gateway"]["asks"],
+            json!([{"id": ask.as_str(), "name": "Chrome on Android",
+                "askedAt": NOW, "expiresAt": "2026-11-09T12:10:00.000Z"}])
+        );
+        assert!(!asking.to_string().contains(&code), "no code in a snapshot");
+        assert_eq!(engine.link.devices.borrow().len(), 0, "not paired yet");
+
+        let reply = engine
+            .call(json!({"type": "gateway.answer", "ask": ask.as_str(), "pair": true}))
+            .await;
+
+        assert_eq!(reply["ok"], true, "{reply}");
+        let Verdict::Paired((_, id, paired)) = decided.await.unwrap() else {
+            panic!("paired")
+        };
+        assert_eq!(paired.as_str(), "Chrome on Android");
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["devices"][0]["id"] == id.as_str())
+            .await;
+        assert_eq!(snapshot["gateway"]["devices"][0]["pairedBy"], "code");
+        assert_eq!(snapshot["gateway"]["asks"], json!([]));
+        let again = engine
+            .call(json!({"type": "gateway.answer", "ask": ask.as_str(), "pair": true}))
+            .await;
+        assert_eq!(again["error"]["code"], "not_found", "{again}");
+    }
+
+    /// D15: DENY ends the ask and pairs nothing; the socket closes `4403 denied` (`gateway::ws`).
+    #[tokio::test]
+    async fn deny_ends_the_ask_and_pairs_nothing() {
+        let mut engine = Engine::start().await;
+        let code = engine.code_for().await;
+        let (asked, decided) = engine.ask(&code).await;
+        let (ask, _) = asked.unwrap();
+
+        let reply = engine
+            .call(json!({"type": "gateway.answer", "ask": ask.as_str(), "pair": false}))
+            .await;
+
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(matches!(decided.await, Ok(Verdict::Denied)));
+        assert_eq!(engine.snapshot["gateway"]["asks"], json!([]));
+        assert_eq!(engine.link.devices.borrow().len(), 0);
+    }
+
+    /// Review Focus 4: a wrong code makes no ask, so no PAIR card.
+    #[tokio::test]
+    async fn a_wrong_code_makes_no_ask() {
+        let mut engine = Engine::start().await;
+        engine.code_for().await;
+        let rev = engine.snapshot["rev"].clone();
+
+        let (asked, _) = engine.ask("WRONG000").await;
+
+        assert_eq!(asked.err(), Some(PairRefusal::Wrong));
+        let flushed = engine
+            .call(json!({"type": "inbox.withdraw", "id": "1793353560000-doc-ab12"}))
+            .await;
+        assert_eq!(flushed["error"]["code"], "not_found");
+        assert_eq!(engine.snapshot["rev"], rev, "no snapshot for it");
+        assert_eq!(engine.snapshot["gateway"]["asks"], json!([]));
+    }
+
+    /// D15, Review Focus 4: at most 4 asks at once; the fifth is `busy`, and its code is not
+    /// read (it stays good).
+    #[tokio::test]
+    async fn a_fifth_ask_is_4403_busy() {
+        let mut engine = Engine::start().await;
+        let mut waiting = Vec::new();
+        for _ in 0..4 {
+            let code = engine.code_for().await;
+            let (asked, decided) = engine.ask(&code).await;
+            asked.unwrap();
+            waiting.push(decided);
+        }
+        let code = engine.code_for().await;
+
+        let (asked, _) = engine.ask(&code).await;
+
+        assert_eq!(asked.err(), Some(PairRefusal::Busy));
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["asks"][3].is_object())
+            .await;
+        assert_eq!(snapshot["gateway"]["asks"].as_array().unwrap().len(), 4);
+        let names: Vec<&str> = snapshot["gateway"]["asks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|ask| ask["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Chrome on Android",
+                "Chrome on Android 2",
+                "Chrome on Android 3",
+                "Chrome on Android 4"
+            ],
+            "an open ask's name is taken (D6)"
+        );
+    }
+
+    /// D15: an ask its socket ended (closed, or its 10 minutes passed there) leaves at once.
+    #[tokio::test]
+    async fn an_ask_ends_when_its_socket_closes() {
+        let mut engine = Engine::start().await;
+        let code = engine.code_for().await;
+        let (asked, _decided) = engine.ask(&code).await;
+        let (ask, _) = asked.unwrap();
+        engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["asks"][0].is_object())
+            .await;
+
+        assert!(engine.link.port.ask_ended(ask.clone()).await);
+
+        engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["asks"] == json!([]))
+            .await;
+        let late = engine
+            .call(json!({"type": "gateway.answer", "ask": ask.as_str(), "pair": true}))
+            .await;
+        assert_eq!(late["error"]["code"], "not_found", "{late}");
+    }
+
+    /// D15: past its 10 minutes an ask answers `not_found`, PAIR included.
+    #[tokio::test]
+    async fn an_ask_past_its_ten_minutes_pairs_nothing() {
+        let mut engine = Engine::start().await;
+        let code = engine.code_for().await;
+        let (asked, _decided) = engine.ask(&code).await;
+        let (ask, _) = asked.unwrap();
+        engine.set_now("2026-11-09T12:10:00.000Z");
+
+        let late = engine
+            .call(json!({"type": "gateway.answer", "ask": ask.as_str(), "pair": true}))
+            .await;
+
+        assert_eq!(late["error"]["code"], "not_found", "{late}");
+        assert_eq!(engine.link.devices.borrow().len(), 0);
+    }
+
+    /// Carried item 2: a new start of the gateway (here a new port) ends every ask; its socket
+    /// sees its verdict's sender go.
+    #[tokio::test]
+    async fn a_new_start_ends_every_ask() {
+        let mut engine = Engine::start().await;
+        let code = engine.code_for().await;
+        let (asked, decided) = engine.ask(&code).await;
+        asked.unwrap();
+
+        engine
+            .call(json!({"type": "gateway.set", "enabled": true, "port": 18800}))
+            .await;
+
+        assert!(decided.await.is_err(), "the ask ended with no verdict");
+        assert_eq!(engine.snapshot["gateway"]["asks"], json!([]));
+    }
+
+    /// D7, carried item 1: a `gateway.set` of the switch alone is no new start, so it closes
+    /// no socket; its absent `enabled` and `port` stay as stored.
+    #[tokio::test]
+    async fn a_switch_only_set_is_no_new_start() {
+        let mut engine = Engine::start().await;
+        engine
+            .call(json!({"type": "gateway.set", "enabled": true, "port": 18800}))
+            .await;
+        let start_no = engine.start_no();
+
+        let reply = engine
+            .call(json!({"type": "gateway.set", "pairByItself": false}))
+            .await;
+
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(engine.start_no(), start_no);
+        let gateway = &engine.snapshot["gateway"];
+        assert_eq!(
+            (
+                &gateway["enabled"],
+                &gateway["port"],
+                &gateway["pairByItself"]
+            ),
+            (&json!(true), &json!(18800), &json!(false))
+        );
     }
 
     /// The token comes back once; the store and the devices `watch` hold its hash only, and
@@ -862,11 +1247,11 @@ mod gateway_tests {
     #[tokio::test]
     async fn a_good_code_pairs_a_device_whose_token_is_stored_only_hashed() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
+        let code = engine.code_for().await;
 
         let (token, id, name) = engine.try_code(&code.to_ascii_lowercase()).await.unwrap();
 
-        assert_eq!(name.as_str(), "Pixel 9");
+        assert_eq!(name.as_str(), "Chrome on Android");
         assert_eq!(token.as_str().len(), 64);
         let devices = engine.link.devices.borrow().clone();
         assert_eq!(devices.len(), 1);
@@ -880,7 +1265,10 @@ mod gateway_tests {
         let snapshot = engine
             .snapshot_where(|snapshot| snapshot["gateway"]["devices"][0]["id"] == id.as_str())
             .await;
-        assert_eq!(snapshot["gateway"]["devices"][0]["name"], "Pixel 9");
+        assert_eq!(
+            snapshot["gateway"]["devices"][0]["name"],
+            "Chrome on Android"
+        );
         assert!(!snapshot.to_string().contains(token.hash().as_str()));
         assert_eq!(
             engine.try_code(&code).await.err(),
@@ -892,8 +1280,8 @@ mod gateway_tests {
     #[tokio::test]
     async fn a_new_pairing_replaces_the_pending_one() {
         let mut engine = Engine::start().await;
-        let first = engine.code_for("Pixel 9").await;
-        let second = engine.code_for("Tablet").await;
+        let first = engine.code_for().await;
+        let second = engine.code_for().await;
 
         if first != second {
             assert_eq!(
@@ -901,13 +1289,12 @@ mod gateway_tests {
                 Some(PairRefusal::Wrong)
             );
         }
-        let (_, _, name) = engine.try_code(&second).await.unwrap();
-        assert_eq!(name.as_str(), "Tablet");
+        assert!(engine.try_code(&second).await.is_ok());
     }
 
     #[tokio::test]
     async fn a_code_with_no_pairing_pending_is_wrong() {
-        let engine = Engine::start().await;
+        let mut engine = Engine::start().await;
         assert_eq!(
             engine.try_code("ABCD2345").await.err(),
             Some(PairRefusal::Wrong)
@@ -917,7 +1304,7 @@ mod gateway_tests {
     #[tokio::test]
     async fn five_wrong_codes_then_the_right_one_is_refused() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
+        let code = engine.code_for().await;
         for _ in 0..5 {
             assert_eq!(
                 engine.try_code("--------").await.err(),
@@ -931,10 +1318,10 @@ mod gateway_tests {
     }
 
     #[tokio::test]
-    async fn a_code_after_5_minutes_is_expired() {
+    async fn a_code_after_10_minutes_is_expired() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
-        engine.set_now("2026-11-09T12:05:00.000Z");
+        let code = engine.code_for().await;
+        engine.set_now("2026-11-09T12:10:00.000Z");
         assert_eq!(
             engine.try_code(&code).await.err(),
             Some(PairRefusal::Expired)
@@ -944,7 +1331,7 @@ mod gateway_tests {
     #[tokio::test]
     async fn a_revoked_device_leaves_the_watch_and_the_store() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
+        let code = engine.code_for().await;
         let (token, id, _) = engine.try_code(&code).await.unwrap();
         assert_eq!(engine.link.devices.borrow().len(), 1);
 
@@ -962,24 +1349,280 @@ mod gateway_tests {
         assert_eq!(again["error"]["code"], "not_found", "{again}");
     }
 
-    /// RB-26: a pairing whose answer no socket takes (the listener closed while it waited)
-    /// leaves no device behind with a token nobody holds.
+    /// RB-26: PAIR on an ask whose socket no longer takes the token (it closed while PAIR was
+    /// on its way) leaves no device behind with a token nobody holds.
     #[tokio::test]
-    async fn a_pairing_whose_answer_nobody_takes_stores_no_device() {
+    async fn a_pair_whose_token_nobody_takes_stores_no_device() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
-        let (answer, answered) = oneshot::channel();
-        drop(answered);
+        let code = engine.code_for().await;
+        let (asked, decided) = engine.ask(&code).await;
+        let (ask, _) = asked.unwrap();
+        drop(decided);
 
-        assert!(engine.link.port.pair(Secret::new(code), answer).await);
-        let revoke = engine
-            .call(json!({"type": "gateway.revoke", "device": "00000000000000a1"}))
+        let reply = engine
+            .call(json!({"type": "gateway.answer", "ask": ask.as_str(), "pair": true}))
             .await;
 
-        assert_eq!(revoke["error"]["code"], "not_found", "{revoke}");
+        assert_eq!(reply["ok"], true, "{reply}");
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["devices"] == json!([]))
+            .await;
+        assert_eq!(snapshot["gateway"]["asks"], json!([]));
         assert_eq!(engine.link.devices.borrow().len(), 0);
-        assert!(!engine.store_text().contains("Pixel 9"));
-        assert_eq!(engine.snapshot["gateway"]["devices"], json!([]));
+        assert!(!engine.store_text().contains("Chrome on Android"));
+    }
+
+    /// A tailnet whose `status` waits until a test lets it go, and counts its reads (D3).
+    struct HeldTailnet {
+        reads: std::sync::atomic::AtomicUsize,
+        go: tokio::sync::Semaphore,
+        fails: bool,
+    }
+
+    impl HeldTailnet {
+        fn new(fails: bool) -> Self {
+            Self {
+                reads: std::sync::atomic::AtomicUsize::new(0),
+                go: tokio::sync::Semaphore::new(0),
+                fails,
+            }
+        }
+    }
+
+    impl crate::tailnet::Tailnet for HeldTailnet {
+        fn channel(&self) -> Option<crate::domain::tailnet::Channel> {
+            Some(crate::domain::tailnet::Channel::Socket)
+        }
+
+        fn status(&self) -> crate::tailnet::Call<'_> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                let _permit = self.go.acquire().await;
+                if self.fails {
+                    return Err(crate::tailnet::CallError::Failed(
+                        crate::domain::tailnet::CallFailure::said("stopped"),
+                    ));
+                }
+                Ok(json!({"BackendState": "Running",
+                    "Self": {"UserID": 1, "DNSName": "desk.tail-example.invalid.",
+                        "TailscaleIPs": ["100.64.0.1"]},
+                    "User": {"1": {"LoginName": "user@example.invalid"}}})
+                .to_string())
+            })
+        }
+
+        fn serve_status(&self) -> crate::tailnet::Call<'_> {
+            Box::pin(async { Ok("{}".to_owned()) })
+        }
+
+        fn serve_on(
+            &self,
+            _target: &crate::domain::tailnet::ServeTarget,
+        ) -> crate::tailnet::Call<'_> {
+            Box::pin(async { Ok(String::new()) })
+        }
+
+        fn serve_off(&self) -> crate::tailnet::Call<'_> {
+            Box::pin(async { Ok(String::new()) })
+        }
+    }
+
+    /// A join as Tailscale's proxy brings it on the socket, from the desktop user's phone.
+    fn joining() -> JoinTicket {
+        JoinTicket {
+            channel: crate::domain::tailnet::Channel::Socket,
+            peer_is_tailscale: true,
+            logins: vec!["user@example.invalid".to_owned()],
+            source: Some("100.64.0.2".parse().unwrap()),
+            user_agent: Some(PHONE.to_owned()),
+        }
+    }
+
+    /// D3: joins that come while the fresh `status` read runs share its result: ten joins at
+    /// once, one read.
+    #[tokio::test]
+    async fn ten_joins_at_once_read_status_once() {
+        let tailnet = Arc::new(HeldTailnet::new(false));
+        let mut engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let mut answers = Vec::new();
+        for _ in 0..10 {
+            let (answer, answered) = oneshot::channel();
+            assert!(engine.link.port.join(joining(), answer).await);
+            answers.push(answered);
+        }
+        // Every join is on the actor's queue before the read may end: a call behind them.
+        engine
+            .call(json!({"type": "inbox.withdraw", "id": "1793353560000-doc-ab12"}))
+            .await;
+
+        tailnet.go.add_permits(10);
+
+        for answered in answers {
+            assert!(within_5_s(answered).await.unwrap().is_ok());
+        }
+        assert_eq!(tailnet.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // D18: the ninth and tenth "Chrome on Android" replaced the oldest two.
+        let devices = engine
+            .snapshot_where(|snapshot| {
+                snapshot["gateway"]["devices"]
+                    .as_array()
+                    .is_some_and(|devices| devices.len() == 8)
+            })
+            .await;
+        let names: Vec<&str> = devices["gateway"]["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|device| device["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"Chrome on Android"), "{names:?}");
+        assert_eq!(engine.link.devices.borrow().len(), 8);
+    }
+
+    /// Task 10 review, Minor 2 (D18): a ninth device by itself whose commit fails replaces
+    /// nobody: the oldest stays in the store and in the gateway's devices.
+    #[tokio::test]
+    async fn a_ninth_join_whose_device_does_not_commit_keeps_the_oldest() {
+        let tailnet = Arc::new(HeldTailnet::new(false));
+        tailnet.go.add_permits(100);
+        let engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let mut ids = Vec::new();
+        for _ in 0..8 {
+            let (answer, answered) = oneshot::channel();
+            assert!(engine.link.port.join(joining(), answer).await);
+            let (_, id, _) = within_5_s(answered).await.unwrap().unwrap();
+            ids.push(id);
+        }
+        engine
+            .pair_fails
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let (answer, answered) = oneshot::channel();
+        assert!(engine.link.port.join(joining(), answer).await);
+
+        assert!(
+            within_5_s(answered).await.is_err(),
+            "no token for a device the store does not hold"
+        );
+        let store = engine.store_text();
+        for id in &ids {
+            assert!(store.contains(id.as_str()), "{id} is still paired");
+        }
+        assert_eq!(engine.link.devices.borrow().len(), 8);
+    }
+
+    /// Task 10 review, Minor 3 (D3): a join whose `status` read never answers pairs nothing
+    /// once the join's 5 s wait ran out, on tokio's paused clock.
+    #[tokio::test(start_paused = true)]
+    async fn a_join_whose_status_read_never_answers_is_status_unread_at_5_s() {
+        let tailnet = Arc::new(HeldTailnet::new(false));
+        let engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let (answer, mut answered) = oneshot::channel();
+        let started = tokio::time::Instant::now();
+
+        assert!(engine.link.port.join(joining(), answer).await);
+
+        // The actor's blocking thread holds tokio's auto-advance: the clock moves 100 ms at a
+        // time, with a real pause after each for the timeout's hops to land.
+        let judged = loop {
+            match answered.try_recv() {
+                Ok(judged) => break judged,
+                Err(oneshot::error::TryRecvError::Empty) => {}
+                Err(error) => panic!("the join was dropped: {error}"),
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "no answer in 10 s"
+            );
+            tokio::time::advance(Duration::from_millis(100)).await;
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
+                .await
+                .unwrap();
+        };
+
+        assert_eq!(
+            judged.err(),
+            Some(crate::domain::tailnet::JoinRefusal::StatusUnread)
+        );
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_secs(5) && waited < Duration::from_secs(6),
+            "{waited:?}"
+        );
+        assert_eq!(tailnet.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(engine.link.devices.borrow().len(), 0);
+    }
+
+    /// D3: a join whose fresh `status` read fails pairs nothing (no fall back on the last read).
+    #[tokio::test]
+    async fn a_join_when_status_cannot_be_read_pairs_nothing() {
+        let tailnet = Arc::new(HeldTailnet::new(true));
+        tailnet.go.add_permits(10);
+        let engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let (answer, answered) = oneshot::channel();
+
+        assert!(engine.link.port.join(joining(), answer).await);
+
+        assert_eq!(
+            within_5_s(answered).await.unwrap().err(),
+            Some(crate::domain::tailnet::JoinRefusal::StatusUnread)
+        );
+        assert_eq!(engine.link.devices.borrow().len(), 0);
+    }
+
+    /// D3: a join the channel, peer or header checks refuse runs no `tailscale status`.
+    #[tokio::test]
+    async fn a_join_on_loopback_reads_no_status() {
+        let tailnet = Arc::new(HeldTailnet::new(false));
+        tailnet.go.add_permits(10);
+        let engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let (answer, answered) = oneshot::channel();
+        let ticket = JoinTicket {
+            channel: crate::domain::tailnet::Channel::Loopback,
+            ..joining()
+        };
+
+        assert!(engine.link.port.join(ticket, answer).await);
+
+        assert_eq!(
+            within_5_s(answered).await.unwrap().err(),
+            Some(crate::domain::tailnet::JoinRefusal::NotOnChannel)
+        );
+        assert_eq!(tailnet.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// D15, carried item 4: a device that pairs by itself is listed "paired by itself", and the
+    /// desktop gets one notification "<name> paired by itself".
+    #[tokio::test]
+    async fn a_pair_by_itself_is_announced_on_the_desktop() {
+        let tailnet = Arc::new(HeldTailnet::new(false));
+        tailnet.go.add_permits(10);
+        let mut engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let (answer, answered) = oneshot::channel();
+
+        assert!(engine.link.port.join(joining(), answer).await);
+
+        let (_, id, name) = within_5_s(answered).await.unwrap().unwrap();
+        assert_eq!(name.as_str(), "Chrome on Android");
+        let notify = loop {
+            let frame = engine.next().await;
+            if frame["type"] == "notify" {
+                break frame;
+            }
+        };
+        assert_eq!(
+            notify,
+            json!({"type": "notify", "question": format!("paired-{id}"),
+                "title": "Chrome on Android paired by itself"})
+        );
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["devices"][0]["id"] == id.as_str())
+            .await;
+        assert_eq!(snapshot["gateway"]["devices"][0]["pairedBy"], "itself");
+        assert_eq!(
+            snapshot["gateway"]["tailscale"]["login"], "user@example.invalid",
+            "the join's read is a fresh fact too (D9)"
+        );
     }
 
     /// RB-26: the gateway forgets a device whose `paired` message it could not send, through
@@ -987,7 +1630,7 @@ mod gateway_tests {
     #[tokio::test]
     async fn a_device_the_gateway_revokes_leaves_the_watch_and_the_store() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
+        let code = engine.code_for().await;
         let (token, id, _) = engine.try_code(&code).await.unwrap();
         engine
             .snapshot_where(|snapshot| snapshot["gateway"]["devices"][0]["id"] == id.as_str())
@@ -1032,7 +1675,7 @@ mod gateway_tests {
     #[tokio::test]
     async fn a_device_seen_within_a_minute_commits_nothing() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
+        let code = engine.code_for().await;
         let (_, id, _) = engine.try_code(&code).await.unwrap();
         let paired = engine
             .snapshot_where(|snapshot| snapshot["gateway"]["devices"][0].is_object())
@@ -1169,7 +1812,7 @@ mod gateway_tests {
     #[tokio::test]
     async fn a_connected_report_shows_and_an_older_starts_or_an_off_gateways_is_dropped() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
+        let code = engine.code_for().await;
         let (_, id, _) = engine.try_code(&code).await.unwrap();
         engine
             .call(json!({"type": "gateway.set", "enabled": true, "port": 18765}))
@@ -1249,7 +1892,7 @@ mod gateway_tests {
     #[tokio::test]
     async fn a_request_of_a_device_revoked_meanwhile_is_refused_and_writes_nothing() {
         let mut engine = Engine::start().await;
-        let code = engine.code_for("Pixel 9").await;
+        let code = engine.code_for().await;
         let (_, id, name) = engine.try_code(&code).await.unwrap();
         let mut connection = engine.link.connections.open();
         let revoked = engine
@@ -1395,7 +2038,7 @@ mod gateway_tests {
         let doc = &store["inbox"]["1793353560000-doc-ab12"];
         assert_eq!(
             (&doc["kind"], &doc["via"]),
-            (&json!("approval"), &json!("Pixel 9")),
+            (&json!("approval"), &json!("Chrome on Android")),
             "{doc}"
         );
     }
@@ -1433,7 +2076,7 @@ mod gateway_tests {
         let store: Value = serde_json::from_str(&engine.store_text()).unwrap();
         assert_eq!(
             store["inbox"]["1795860000000-repoSetup-r"]["via"],
-            json!("Pixel 9")
+            json!("Chrome on Android")
         );
         let entry = &store["hud"]["repos"]["acme/demo"];
         assert!(entry.is_object(), "connected: {store}");
@@ -1477,7 +2120,7 @@ mod gateway_tests {
         let doc = &store["inbox"]["1793353560000-doc-ab12"];
         assert_eq!(
             (&doc["kind"], &doc["via"]),
-            (&json!("planAnswer"), &json!("Pixel 9")),
+            (&json!("planAnswer"), &json!("Chrome on Android")),
             "{doc}"
         );
     }
@@ -1540,6 +2183,130 @@ mod gateway_tests {
         assert_eq!(snapshot["gateway"]["port"], 18765);
     }
 
+    /// A tailnet in memory whose login a test changes: running, its handler Jarvis's once
+    /// served. Its program is a Windows one (the loopback channel), so no socket is made.
+    #[derive(Default)]
+    struct MemoryTailnet {
+        login: Mutex<String>,
+        served: Mutex<Option<String>>,
+    }
+
+    impl crate::tailnet::Tailnet for MemoryTailnet {
+        fn channel(&self) -> Option<crate::domain::tailnet::Channel> {
+            Some(crate::domain::tailnet::Channel::Loopback)
+        }
+
+        fn status(&self) -> crate::tailnet::Call<'_> {
+            let login = self.login.lock().unwrap().clone();
+            Box::pin(async move {
+                Ok(json!({"BackendState": "Running",
+                    "Self": {"UserID": 1, "DNSName": "desk.tail-example.invalid.",
+                        "TailscaleIPs": ["100.64.0.1"]},
+                    "User": {"1": {"LoginName": login}}})
+                .to_string())
+            })
+        }
+
+        fn serve_status(&self) -> crate::tailnet::Call<'_> {
+            let served = self.served.lock().unwrap().clone();
+            Box::pin(async move {
+                Ok(served.map_or_else(
+                    || "{}".to_owned(),
+                    |target| {
+                        json!({"TCP": {"443": {"HTTPS": true}},
+                            "Web": {"desk.tail-example.invalid:443":
+                                {"Handlers": {"/": {"Proxy": target}}}}})
+                        .to_string()
+                    },
+                ))
+            })
+        }
+
+        fn serve_on(
+            &self,
+            target: &crate::domain::tailnet::ServeTarget,
+        ) -> crate::tailnet::Call<'_> {
+            let argv = crate::domain::tailnet::serve_on_argv(target);
+            *self.served.lock().unwrap() = argv.last().cloned();
+            Box::pin(async { Ok(String::new()) })
+        }
+
+        fn serve_off(&self) -> crate::tailnet::Call<'_> {
+            *self.served.lock().unwrap() = None;
+            Box::pin(async { Ok(String::new()) })
+        }
+    }
+
+    /// Review Focus 3, D9: while the Remote HUD is on, the section follows a change of the
+    /// desktop's login within 60 s (the read on the tick), on tokio's paused clock.
+    #[tokio::test(start_paused = true)]
+    async fn the_view_follows_a_login_change_within_60_s() {
+        let tailnet = Arc::new(MemoryTailnet::default());
+        *tailnet.login.lock().unwrap() = "user@example.invalid".to_owned();
+        let mut engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let on = engine.call(json!({"type": "remote.on"})).await;
+        assert_eq!(on["ok"], true, "{on}");
+        assert_eq!(
+            engine.snapshot["gateway"]["tailscale"]["login"],
+            "user@example.invalid"
+        );
+
+        *tailnet.login.lock().unwrap() = "other@example.invalid".to_owned();
+        let started = tokio::time::Instant::now();
+
+        // The actor's blocking thread holds tokio's auto-advance: the clock moves a second at
+        // a time, with a real pause after each for the read's hops to land.
+        let followed =
+            |snapshot: &Value| snapshot["gateway"]["tailscale"]["login"] == "other@example.invalid";
+        while !followed(&engine.snapshot) {
+            assert!(
+                started.elapsed() < Duration::from_secs(120),
+                "no read within 120 s"
+            );
+            tokio::time::advance(Duration::from_secs(1)).await;
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(30)))
+                .await
+                .unwrap();
+            while let Ok(line) =
+                tokio::time::timeout(Duration::ZERO, engine.lines.next_line()).await
+            {
+                let frame: Value = serde_json::from_str(&line.unwrap().unwrap()).unwrap();
+                if frame["type"] == "snapshot" {
+                    engine.snapshot = frame;
+                }
+            }
+        }
+
+        assert!(
+            started.elapsed() <= Duration::from_secs(60),
+            "{:?}",
+            started.elapsed()
+        );
+        let snapshot = engine.snapshot.clone();
+        assert_eq!(
+            snapshot["gateway"]["tailscale"]["serve"],
+            json!({"kind": "on", "url": "https://desk.tail-example.invalid/"})
+        );
+    }
+
+    /// D9: while the Remote HUD is off, the tick reads nothing.
+    #[tokio::test(start_paused = true)]
+    async fn the_tick_reads_nothing_while_off() {
+        let tailnet = Arc::new(MemoryTailnet::default());
+        let mut engine = Engine::start_on(Arc::clone(&tailnet) as _).await;
+        let rev = engine.snapshot["rev"].clone();
+
+        *tailnet.login.lock().unwrap() = "other@example.invalid".to_owned();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(50)))
+            .await
+            .unwrap();
+        let check = engine.call(json!({"type": "gateway.pair"})).await;
+
+        assert_eq!(check["ok"], true, "{check}");
+        assert_eq!(engine.snapshot["rev"], rev, "no read published a snapshot");
+    }
+
     #[test]
     fn a_device_id_on_the_wire_is_its_text() {
         let id = DeviceId::from_bytes([1; 8]);
@@ -1562,16 +2329,39 @@ mod tests {
     /// A pairing code a device typed never shows in a log line, however the message is printed.
     #[test]
     fn a_pair_message_debug_prints_no_code() {
-        let (answer, _answered) = oneshot::channel();
-        let message = GatewayMessage::Pair {
+        let (asked, _answered) = oneshot::channel();
+        let (verdict, _decided) = oneshot::channel();
+        let message = GatewayMessage::Ask {
             code: Secret::new("7K3MQR9X"),
-            answer,
+            user_agent: None,
+            asked,
+            verdict,
         };
 
         let printed = format!("{message:?}");
 
         assert!(!printed.contains("7K3MQR9X"), "{printed}");
         assert!(printed.contains("Secret(..)"), "{printed}");
+    }
+
+    /// A join's ticket prints no login: a private value (Global Constraints).
+    #[test]
+    fn a_join_message_debug_prints_no_login() {
+        let (answer, _answered) = oneshot::channel();
+        let message = GatewayMessage::Join {
+            ticket: super::JoinTicket {
+                channel: crate::domain::tailnet::Channel::Socket,
+                peer_is_tailscale: true,
+                logins: vec!["user@example.invalid".to_owned()],
+                source: None,
+                user_agent: None,
+            },
+            answer,
+        };
+
+        let printed = format!("{message:?}");
+
+        assert!(!printed.contains("user@example.invalid"), "{printed}");
     }
 
     #[tokio::test]

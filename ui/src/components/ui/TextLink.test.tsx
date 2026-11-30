@@ -80,6 +80,20 @@ test("TextLink's label look is board 6.1's link: mono cyan capitals with no unde
   expect(opened).toEqual(["https://github.com/acme/demo/pull/120"]);
 });
 
+test("TextLink's button look is board 7.4's GET TAILSCALE: an outlined button's look, still opened outside the HUD", () => {
+  const opened: string[] = [];
+  render(
+    <TextLink href="https://tailscale.com/download" look="button" open={(url) => opened.push(url)}>
+      Get Tailscale
+    </TextLink>,
+  );
+  const link = screen.getByRole("link", { name: "Get Tailscale" });
+  const look = getComputedStyle(link);
+  expect([look.borderTopStyle, look.borderTopColor, look.textDecorationLine]).toEqual(["solid", "rgb(79, 216, 255)", "none"]);
+  fireEvent.click(link);
+  expect(opened).toEqual(["https://tailscale.com/download"]);
+});
+
 test("an inline TextLink in a list line keeps a 44px touch target on a phone without growing its line (a made part's #51)", async () => {
   render(
     <ul style={{ width: "300px", lineHeight: "22px", fontSize: "14px" }}>

@@ -17,8 +17,7 @@ import { stage, type Draft } from "./draft";
 import {
   currentOf,
   descriptorOf,
-  REMOTE_ENABLED_KEY,
-  REMOTE_PORT_KEY,
+  REMOTE_PAIR_BY_ITSELF_KEY,
   repoKeyOf,
   sameValue,
   settingsOf,
@@ -63,7 +62,8 @@ function liveStaged(view: SettingsView, draft: Draft): { setting: Setting; value
  * The steps that apply `draft` at `now`: a `repoSettings` doc per repository by name (its whole
  * layer: the staged keys over the live ones), then a `repoSetup` doc per repository (its whole Setup layer with
  * the staged rows over it, `setupDoc`), then Limits and usage's `hosts.set` and `settings` doc (`limitsApplySteps`), then
- * `gateway.set` (the toggle and the port together).
+ * `gateway.set` (pair by itself alone: turning it on and off are actions, D7, so the Apply never undoes a turn-on in
+ * flight; the engine keeps the stored switch and port).
  * A key whose setting went away is never sent, so a target with only such keys has no step.
  */
 export function applySteps(view: SettingsView, draft: Draft, now: number): ApplyStep[] {
@@ -124,8 +124,7 @@ export function applySteps(view: SettingsView, draft: Draft, now: number): Apply
 
   const remote = staged.filter(({ setting }) => setting.section === "remote").map(({ setting }) => setting.key);
   const { gateway } = view;
-  const enabled = valueOf(REMOTE_ENABLED_KEY);
-  const port = valueOf(REMOTE_PORT_KEY);
+  const pairByItself = valueOf(REMOTE_PAIR_BY_ITSELF_KEY);
   const gatewayStep: ApplyStep[] =
     remote.length === 0 || gateway === null
       ? []
@@ -136,8 +135,7 @@ export function applySteps(view: SettingsView, draft: Draft, now: number): Apply
               kind: "request",
               request: {
                 type: "gateway.set",
-                enabled: typeof enabled === "boolean" ? enabled : gateway.enabled,
-                port: typeof port === "number" ? port : gateway.port,
+                pairByItself: typeof pairByItself === "boolean" ? pairByItself : gateway.pairByItself,
               },
             },
           },

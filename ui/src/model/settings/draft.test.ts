@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { PORT_RANGE } from "../gateway";
-import { deviceOf, gatewayOf, repoDoc, viewOf } from "./test-support";
-import { changesOf, choose, EMPTY_DRAFT, refusal, stage, type Draft } from "./draft";
+import { gatewayOf, repoDoc, viewOf } from "./test-support";
+import { changesOf, choose, EMPTY_DRAFT, refusal, stage } from "./draft";
 import { settingsOf, type Setting } from "./settings";
 import type { SettingsView } from "./view";
 
@@ -14,21 +13,22 @@ const settingOf = (view: SettingsView, key: string): Setting => {
 };
 
 const FLOOR = "repo:acme/demo:workerFloor";
+const PAIR = "remote.pairByItself";
 
 describe("stage", () => {
   test("a staged value is a change, with the live value it was staged over", () => {
     const view = viewOf();
-    const draft = stage(EMPTY_DRAFT, settingOf(view, "remote.port"), 18766);
+    const draft = stage(EMPTY_DRAFT, settingOf(view, PAIR), false);
 
-    expect([...draft]).toEqual([["remote.port", { value: 18766, seen: 18765 }]]);
+    expect([...draft]).toEqual([[PAIR, { value: false, seen: true }]]);
   });
 
   test("staging the live value back removes the change", () => {
     const view = viewOf();
-    const port = settingOf(view, "remote.port");
+    const pair = settingOf(view, PAIR);
 
-    expect(stage(stage(EMPTY_DRAFT, port, 18766), port, 18765).size).toBe(0);
-    expect(stage(EMPTY_DRAFT, port, 18765).size).toBe(0);
+    expect(stage(stage(EMPTY_DRAFT, pair, false), pair, true).size).toBe(0);
+    expect(stage(EMPTY_DRAFT, pair, true).size).toBe(0);
   });
 
   test("Use default on a value set here that equals the default is a change", () => {
@@ -48,11 +48,10 @@ describe("stage", () => {
     expect([...draft]).toEqual([[FLOOR, { value: "c1/medium", seen: null }]]);
   });
 
-  test("Use default of the Remote HUD stages the default's value: no request unsets it", () => {
-    const view = viewOf({ gateway: gatewayOf({ enabled: true, port: 18800 }) });
+  test("Use default of pair by itself stages the default's value, on: no request unsets it", () => {
+    const view = viewOf({ gateway: gatewayOf({ pairByItself: false }) });
 
-    expect(stage(EMPTY_DRAFT, settingOf(view, "remote.enabled"), null).get("remote.enabled")).toEqual({ value: false, seen: true });
-    expect(stage(EMPTY_DRAFT, settingOf(view, "remote.port"), null).get("remote.port")).toEqual({ value: 18765, seen: 18800 });
+    expect(stage(EMPTY_DRAFT, settingOf(view, PAIR), null).get(PAIR)).toEqual({ value: true, seen: false });
   });
 
 });
@@ -78,14 +77,14 @@ describe("choose", () => {
     const view = viewOf();
 
     expect([...choose(EMPTY_DRAFT, settingOf(view, FLOOR), "c2/medium")]).toEqual([[FLOOR, { value: "c2/medium", seen: null }]]);
-    expect([...choose(EMPTY_DRAFT, settingOf(view, "remote.port"), 18766)]).toEqual([["remote.port", { value: 18766, seen: 18765 }]]);
+    expect([...choose(EMPTY_DRAFT, settingOf(view, PAIR), false)]).toEqual([[PAIR, { value: false, seen: true }]]);
   });
 });
 
 describe("changesOf", () => {
   test("a change reads label: old → new, in the registry's order", () => {
     const view = viewOf();
-    const draft = stage(stage(EMPTY_DRAFT, settingOf(view, "remote.port"), 18766), settingOf(view, FLOOR), "c2/medium");
+    const draft = stage(stage(EMPTY_DRAFT, settingOf(view, PAIR), false), settingOf(view, FLOOR), "c2/medium");
 
     expect(changesOf(view, draft)).toEqual([
       {
@@ -98,7 +97,7 @@ describe("changesOf", () => {
         elsewhere: null,
         gone: false,
       },
-      { key: "remote.port", section: "remote", label: "Port", from: "18765", to: "18766", consequence: null, elsewhere: null, gone: false },
+      { key: PAIR, section: "remote", label: "Pair by itself", from: "on", to: "off", consequence: null, elsewhere: null, gone: false },
     ]);
   });
 
@@ -111,62 +110,20 @@ describe("changesOf", () => {
   });
 
 
-  test("turning the Remote HUD on starts a listener on its port, the staged one too", () => {
-    const view = viewOf();
-    const on = stage(EMPTY_DRAFT, settingOf(view, "remote.enabled"), true);
+  test("pair by itself closes no socket: its change names no consequence (D7)", () => {
+    const view = viewOf({ gateway: gatewayOf({ enabled: true, listening: true }) });
 
-    expect(changesOf(view, on)[0]?.consequence).toBe("starts a listener on 127.0.0.1:18765");
-    expect(changesOf(view, stage(on, settingOf(view, "remote.port"), 18800)).map((change) => change.consequence)).toEqual([
-      "starts a listener on 127.0.0.1:18800",
-      null,
-    ]);
-  });
-
-  test("turning it off, or a new port while on, closes the connected devices' sockets, not the paired ones'", () => {
-    const view = viewOf({ gateway: gatewayOf({ enabled: true, listening: true, devices: [deviceOf("phone", true), deviceOf("laptop", true), deviceOf("tablet")] }) });
-
-    expect(changesOf(view, stage(EMPTY_DRAFT, settingOf(view, "remote.enabled"), false))[0]?.consequence).toBe("stops the listener and closes 2 devices' sockets");
-    expect(changesOf(view, stage(EMPTY_DRAFT, settingOf(view, "remote.port"), 18800))[0]?.consequence).toBe("a new port closes 2 devices' sockets");
-  });
-
-  test("one connected device is named singular", () => {
-    const view = viewOf({ gateway: gatewayOf({ enabled: true, listening: true, devices: [deviceOf("phone", true), deviceOf("laptop")] }) });
-
-    expect(changesOf(view, stage(EMPTY_DRAFT, settingOf(view, "remote.enabled"), false))[0]?.consequence).toBe("stops the listener and closes 1 device's sockets");
-  });
-
-  test("with no device connected the consequence closes no sockets: the listener stops, or moves", () => {
-    const view = viewOf({ gateway: gatewayOf({ enabled: true, listening: true, devices: [deviceOf("phone")] }) });
-
-    expect(changesOf(view, stage(EMPTY_DRAFT, settingOf(view, "remote.enabled"), false))[0]?.consequence).toBe("stops the listener");
-    expect(changesOf(view, stage(EMPTY_DRAFT, settingOf(view, "remote.port"), 18800))[0]?.consequence).toBe("a new port: the listener moves");
-  });
-
-  test("a new port while off has no consequence", () => {
-    const view = viewOf();
-
-    expect(changesOf(view, stage(EMPTY_DRAFT, settingOf(view, "remote.port"), 18800))[0]?.consequence).toBeNull();
+    expect(changesOf(view, stage(EMPTY_DRAFT, settingOf(view, PAIR), false))[0]?.consequence).toBeNull();
   });
 
   test("an empty draft has no change", () => {
-    expect(changesOf(viewOf(), EMPTY_DRAFT as Draft)).toEqual([]);
+    expect(changesOf(viewOf(), EMPTY_DRAFT)).toEqual([]);
   });
 });
 
 describe("refusal", () => {
   const view = viewOf();
 
-
-  test("a port the engine would refuse", () => {
-    const port = settingOf(view, "remote.port");
-
-    expect(refusal(port, 80)).toBe(PORT_RANGE);
-    expect(refusal(port, "18800")).toBeNull();
-  });
-
-  test("Use default of the port is never refused: it stages the default port", () => {
-    expect(refusal(settingOf(view, "remote.port"), null)).toBeNull();
-  });
 
   test("a rule takes only its own values, or its default", () => {
     const floor = settingOf(view, FLOOR);

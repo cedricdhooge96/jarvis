@@ -4,6 +4,7 @@ import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import type { InboxId } from "../../protocol/generated/InboxId";
 import type { SnapshotFrame } from "../../protocol/generated/SnapshotFrame";
+import type { LadderStep } from "../../protocol/generated/LadderStep";
 import { fromStore } from "../fromStore";
 import { appliedHeading, applySteps, inverse, refusedHeading, settled, stagedHeading, stopLines, undoneHeading, type ApplyStep } from "./apply";
 import { EMPTY_DRAFT, stage, type Draft } from "./draft";
@@ -40,14 +41,14 @@ describe("applySteps", () => {
   test("one step per target: each repoSettings doc by repository name, gateway.set last; no settings doc (Ruling R4)", () => {
     const view = viewOf({ batchRepos: LIVE });
     const draft = staged(view, {
-      "remote.enabled": true,
+      "remote.pairByItself": false,
       "repo:acme/tools:workerFloor": "c2/medium",
       "repo:acme/demo:workerCeiling": "c2/high",
     });
 
     const steps = applySteps(view, draft, NOW);
 
-    expect(steps.map((step) => step.keys)).toEqual([["repo:acme/demo:workerCeiling"], ["repo:acme/tools:workerFloor"], ["remote.enabled"]]);
+    expect(steps.map((step) => step.keys)).toEqual([["repo:acme/demo:workerCeiling"], ["repo:acme/tools:workerFloor"], ["remote.pairByItself"]]);
     expect(steps.map((step) => (step.send.kind === "doc" ? step.send.doc.kind : step.send.request.type))).toEqual([
       "repoSettings",
       "repoSettings",
@@ -69,17 +70,17 @@ describe("applySteps", () => {
     });
   });
 
-  test("gateway.set takes the toggle and the port together, the staged half over the live one", () => {
+  test("gateway.set sends pair by itself alone: turning it on and off are actions, and a turn-on in flight stays (D7)", () => {
     const view = viewOf({ gateway: gatewayOf({ enabled: true, port: 18800 }) });
 
-    expect(applySteps(view, staged(view, { "remote.port": 18801 }), NOW)).toEqual([
-      { keys: ["remote.port"], send: { kind: "request", request: { type: "gateway.set", enabled: true, port: 18801 } } },
+    expect(applySteps(view, staged(view, { "remote.pairByItself": false }), NOW)).toEqual([
+      { keys: ["remote.pairByItself"], send: { kind: "request", request: { type: "gateway.set", pairByItself: false } } },
     ]);
   });
 
 
   test("a remote tab, or a view with no gateway, sends no gateway.set (Review Focus 5)", () => {
-    const draft = staged(viewOf(), { "remote.enabled": true, "remote.port": 18800 });
+    const draft = staged(viewOf(), { "remote.pairByItself": false });
 
     expect(applySteps(viewOf({ role: "remote" }), draft, NOW)).toEqual([]);
     expect(applySteps(viewOf({ gateway: null }), draft, NOW)).toEqual([]);
@@ -136,16 +137,16 @@ describe("settled", () => {
     });
   });
 
-  test("gateway.set settles on the stored toggle and port, whether or not it listens yet", () => {
+  test("gateway.set settles on the stored switch, whether or not it listens yet", () => {
     const view = viewOf();
-    const draft = staged(view, { "remote.enabled": true });
+    const draft = staged(view, { "remote.pairByItself": false });
     const [step] = applySteps(view, draft, NOW);
     if (!step) {
       throw new Error("no step");
     }
 
-    expect(settled(viewOf({ gateway: gatewayOf({ enabled: true, listening: false, error: "address in use" }) }), step, draft)).toEqual({
-      left: ["remote.enabled"],
+    expect(settled(viewOf({ gateway: gatewayOf({ pairByItself: false, enabled: true, listening: false, error: "address in use" }) }), step, draft)).toEqual({
+      left: ["remote.pairByItself"],
       reason: null,
     });
   });
@@ -155,14 +156,14 @@ describe("settled", () => {
 describe("inverse", () => {
   test("Undo stages the values the applied changes replaced", () => {
     const before = viewOf({ inbox: [repoDoc("acme/demo", { workerCeiling: "c2/high" })] });
-    const applied = staged(before, { "remote.port": 18766, "repo:acme/demo:workerFloor": "c2/medium", "repo:acme/demo:workerCeiling": null });
-    const after = viewOf({ gateway: gatewayOf({ port: 18766 }), inbox: [repoDoc("acme/demo", { workerFloor: "c2/medium" }, "2026-11-10T10:00:00.000Z")] });
+    const applied = staged(before, { "remote.pairByItself": false, "repo:acme/demo:workerFloor": "c2/medium", "repo:acme/demo:workerCeiling": null });
+    const after = viewOf({ gateway: gatewayOf({ pairByItself: false }), inbox: [repoDoc("acme/demo", { workerFloor: "c2/medium" }, "2026-11-10T10:00:00.000Z")] });
 
     const { draft, cannot, elsewhere } = inverse(after, applied, before);
 
     expect(elsewhere).toEqual([]);
     expect([...draft]).toEqual([
-      ["remote.port", { value: 18765, seen: 18766 }],
+      ["remote.pairByItself", { value: true, seen: false }],
       ["repo:acme/demo:workerFloor", { value: null, seen: "c2/medium" }],
       ["repo:acme/demo:workerCeiling", { value: "c2/high", seen: null }],
     ]);
@@ -201,39 +202,42 @@ describe("inverse", () => {
   });
 
   test("Undo puts back what the Apply replaced, not what was seen at staging: a value another device set meanwhile", () => {
-    const staging = viewOf({ gateway: gatewayOf({ port: 18765 }) });
-    const applied = staged(staging, { "remote.port": 18767 });
-    // Another device set 18766 before this Apply; the Apply then made it 18767.
-    const before = viewOf({ gateway: gatewayOf({ port: 18766 }) });
-    const after = viewOf({ gateway: gatewayOf({ port: 18767 }) });
+    const floor = (value: LadderStep, at = "2026-11-10T09:00:00.000Z") => viewOf({ inbox: [repoDoc("acme/demo", { workerFloor: value }, at)] });
+    const staging = floor("c1/medium");
+    const applied = staged(staging, { "repo:acme/demo:workerFloor": "c3/medium" });
+    // Another device set sonnet before this Apply; the Apply then made it opus.
+    const before = floor("c2/medium", "2026-11-10T09:30:00.000Z");
+    const after = floor("c3/medium", "2026-11-10T10:00:00.000Z");
 
     expect(inverse(after, applied, before)).toEqual({
-      draft: new Map([["remote.port", { value: 18766, seen: 18767 }]]),
+      draft: new Map([["repo:acme/demo:workerFloor", { value: "c2/medium", seen: "c3/medium" }]]),
       cannot: [],
-      elsewhere: ["Port went back to 18766, which another device had set."],
+      elsewhere: ["Lowest model went back to sonnet, medium, which another device had set."],
     });
   });
 
   test("a value another device set after the Apply is written over, and Undo says so", () => {
-    const before = viewOf({ gateway: gatewayOf({ port: 18765 }) });
-    const applied = staged(before, { "remote.port": 18767 });
-    // The Apply made it 18767; another device then set 18766.
-    const after = viewOf({ gateway: gatewayOf({ port: 18766 }) });
+    const floor = (value: LadderStep, at = "2026-11-10T09:00:00.000Z") => viewOf({ inbox: [repoDoc("acme/demo", { workerFloor: value }, at)] });
+    const before = floor("c1/medium");
+    const applied = staged(before, { "repo:acme/demo:workerFloor": "c3/medium" });
+    // The Apply made it opus; another device then set sonnet.
+    const after = floor("c2/medium", "2026-11-10T10:30:00.000Z");
 
     expect(inverse(after, applied, before)).toEqual({
-      draft: new Map([["remote.port", { value: 18765, seen: 18766 }]]),
+      draft: new Map([["repo:acme/demo:workerFloor", { value: "c1/medium", seen: "c2/medium" }]]),
       cannot: [],
-      elsewhere: ["Port went back to 18765 over 18766, which another device set after the Apply."],
+      elsewhere: ["Lowest model went back to haiku, medium over sonnet, medium, which another device set after the Apply."],
     });
   });
 
   test("a value another device set that Undo leaves as it is is not named: it sends nothing for it", () => {
-    const staging = viewOf({ gateway: gatewayOf({ port: 18765 }) });
-    const applied = staged(staging, { "remote.port": 18767 });
-    const before = viewOf({ gateway: gatewayOf({ port: 18766 }) });
+    const floor = (value: LadderStep, at = "2026-11-10T09:00:00.000Z") => viewOf({ inbox: [repoDoc("acme/demo", { workerFloor: value }, at)] });
+    const staging = floor("c1/medium");
+    const applied = staged(staging, { "repo:acme/demo:workerFloor": "c3/medium" });
+    const before = floor("c2/medium", "2026-11-10T09:30:00.000Z");
 
-    // Since the Apply another device put back 18766: nothing to send.
-    expect(inverse(viewOf({ gateway: gatewayOf({ port: 18766 }) }), applied, before)).toEqual({ draft: EMPTY_DRAFT, cannot: [], elsewhere: [] });
+    // Since the Apply another device put back sonnet: nothing to send.
+    expect(inverse(floor("c2/medium", "2026-11-10T10:30:00.000Z"), applied, before)).toEqual({ draft: EMPTY_DRAFT, cannot: [], elsewhere: [] });
   });
 
 

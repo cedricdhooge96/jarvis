@@ -7,6 +7,9 @@
 //! a subscribe swaps the channel and replays under the one lock that delivery takes, so no
 //! frame can slip to the old channel between the two.
 //!
+//! A snapshot is kept and sent as the text the engine wrote ([`SnapshotLine`], finding P9): a
+//! subscribe replays that same text, and only the debug tray parses it, on demand.
+//!
 //! A `notify` frame also hands its Question and title to the notifier, after the sink's lock is
 //! released: the OS notification API is never called with the lock held.
 
@@ -14,10 +17,10 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use jarvis_engine::protocol::{Event, RelayFrame, RelayPayload, Reply};
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::{mpsc, oneshot};
 
-use super::FrameSink;
+use super::{FrameSink, SnapshotLine};
 use crate::notify::Notice;
 
 /// Holds the UI's current `Channel` and relays every frame to it in order.
@@ -31,12 +34,13 @@ pub struct ChannelSink {
 
 #[derive(Default)]
 struct Inner {
-    /// The UI's channel; `None` until the first subscribe.
-    channel: Option<Channel<RelayFrame>>,
+    /// The UI's channel; `None` until the first subscribe. It takes JSON text, so a snapshot
+    /// goes as the engine wrote it.
+    channel: Option<Channel>,
     /// The last status, which carries the current generation.
     status: Option<RelayFrame>,
     /// The last snapshot, stamped with the generation it came from.
-    snapshot: Option<RelayFrame>,
+    snapshot: Option<SnapshotLine>,
     /// The shell's own requests waiting for their reply, by `req`.
     waiters: HashMap<String, oneshot::Sender<Reply>>,
 }
@@ -56,19 +60,17 @@ impl ChannelSink {
     /// sends it the current status, and the last snapshot when it belongs to the current
     /// generation. During a restart the snapshot is the ended generation's, so only the
     /// status goes.
-    pub fn replace(&self, channel: Channel<RelayFrame>) {
+    pub fn replace(&self, channel: Channel) {
         let mut inner = self.lock();
-        let replay = inner
-            .status
-            .iter()
-            .chain(inner.snapshot.as_ref().filter(|snapshot| {
-                inner
-                    .status
-                    .as_ref()
-                    .is_some_and(|status| status.generation == snapshot.generation)
-            }));
-        for frame in replay {
-            send(&channel, frame.clone());
+        if let Some(status) = &inner.status {
+            send(&channel, status);
+            if let Some(snapshot) = inner
+                .snapshot
+                .as_ref()
+                .filter(|snapshot| snapshot.generation() == status.generation)
+            {
+                send_text(&channel, snapshot.text());
+            }
         }
         inner.channel = Some(channel);
     }
@@ -76,7 +78,7 @@ impl ChannelSink {
     /// The last snapshot relayed, stamped with the generation it came from, which may have
     /// ended.
     #[must_use]
-    pub fn last_snapshot(&self) -> Option<RelayFrame> {
+    pub fn last_snapshot(&self) -> Option<SnapshotLine> {
         self.lock().snapshot.clone()
     }
 
@@ -110,22 +112,36 @@ impl FrameSink for ChannelSink {
             _ => None,
         };
         // The lock is released when `relay` returns, before the notifier hears of it.
-        self.relay(frame);
+        self.relay(&frame);
         if let (Some(notifier), Some(notice)) = (&self.notifier, notice)
             && notifier.send(notice).is_err()
         {
             log::warn!("no notifier is listening: a question was not announced");
         }
     }
+
+    fn deliver_snapshot(&self, snapshot: SnapshotLine) {
+        let mut inner = self.lock();
+        if let Some(channel) = &inner.channel {
+            send_text(channel, snapshot.text());
+        }
+        inner.snapshot = Some(snapshot);
+    }
 }
 
 impl ChannelSink {
-    /// Records `frame` and relays it to the UI, under the lock.
-    fn relay(&self, frame: RelayFrame) {
+    /// Records `frame` and relays it to the UI, under the lock. A typed snapshot (the debug
+    /// tray's, a test's) is encoded once and kept as text, as the engine's are.
+    fn relay(&self, frame: &RelayFrame) {
+        if matches!(frame.frame, RelayPayload::Event(Event::Snapshot(_))) {
+            if let Some(snapshot) = SnapshotLine::of_frame(frame) {
+                self.deliver_snapshot(snapshot);
+            }
+            return;
+        }
         let mut inner = self.lock();
         match &frame.frame {
             RelayPayload::Engine(_) => inner.status = Some(frame.clone()),
-            RelayPayload::Event(Event::Snapshot(_)) => inner.snapshot = Some(frame.clone()),
             RelayPayload::Event(Event::Reply(reply)) => {
                 if let Some(waiter) = reply.req.as_ref().and_then(|req| inner.waiters.remove(req)) {
                     // The command may have given up waiting; then the reply has no reader.
@@ -133,7 +149,7 @@ impl ChannelSink {
                     return;
                 }
             }
-            RelayPayload::Event(Event::Notify { .. }) => {}
+            RelayPayload::Event(Event::Snapshot(_) | Event::Notify { .. }) => {}
         }
         if let Some(channel) = &inner.channel {
             send(channel, frame);
@@ -141,8 +157,19 @@ impl ChannelSink {
     }
 }
 
-fn send(channel: &Channel<RelayFrame>, frame: RelayFrame) {
-    if let Err(error) = channel.send(frame) {
+fn send(channel: &Channel, frame: &RelayFrame) {
+    match serde_json::to_string(frame) {
+        Ok(text) => send_body(channel, text),
+        Err(error) => log::error!("could not encode a frame for the UI: {error}"),
+    }
+}
+
+fn send_text(channel: &Channel, text: &str) {
+    send_body(channel, text.to_owned());
+}
+
+fn send_body(channel: &Channel, text: String) {
+    if let Err(error) = channel.send(InvokeResponseBody::Json(text)) {
         log::warn!("could not relay a frame to the UI: {error}");
     }
 }

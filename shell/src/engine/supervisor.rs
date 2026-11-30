@@ -7,6 +7,10 @@
 //! `hello` timeout): the requests still waiting for a reply are then failed with
 //! `engine_restarted`, stamped with the ending generation, and the number moves on. Every
 //! status after that carries the new number, which the next child takes.
+//!
+//! A line is read first only up to its `type`: a snapshot, the one large frame, goes on as the
+//! text the engine wrote ([`SnapshotLine`], finding P9), with no parse of its state; every other
+//! frame is parsed whole, for its `req`.
 
 use std::collections::VecDeque;
 use std::process::Stdio;
@@ -50,7 +54,79 @@ pub trait FrameSink: Send + Sync {
     /// Takes one frame. It is called with the supervisor's lock held, which keeps the frames
     /// in order, so it must not call back into the supervisor.
     fn deliver(&self, frame: RelayFrame);
+    /// Takes one snapshot, as the engine wrote it; called as [`FrameSink::deliver`] is.
+    fn deliver_snapshot(&self, snapshot: SnapshotLine);
 }
+
+/// A snapshot frame as the UI receives it, kept as text (P6 Task 2, finding P9): the engine's
+/// line inside its [`RelayFrame`] envelope, so the shell relays it with no parse of its state,
+/// no clone and no second encode. A clone shares the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotLine {
+    generation: u32,
+    /// The whole `RelayFrame` JSON: `{"generation":…,"frame":{"kind":"event","type":"snapshot",…}}`.
+    text: Arc<str>,
+}
+
+impl SnapshotLine {
+    /// `line`, the engine's `snapshot` frame (a JSON object), in `generation`'s envelope; `None`
+    /// when it is no JSON object.
+    #[must_use]
+    pub fn of_engine_line(generation: u32, line: &str) -> Option<Self> {
+        let members = line.trim().strip_prefix('{')?;
+        let text =
+            format!("{{\"generation\":{generation},\"frame\":{{\"kind\":\"event\",{members}}}");
+        Some(Self {
+            generation,
+            text: text.into(),
+        })
+    }
+
+    /// `frame` encoded, for a snapshot the shell itself holds typed (the debug tray's, a
+    /// test's); `None` when it does not encode.
+    #[must_use]
+    pub fn of_frame(frame: &RelayFrame) -> Option<Self> {
+        let text = serde_json::to_string(frame)
+            .inspect_err(|error| log::error!("could not encode a snapshot: {error}"))
+            .ok()?;
+        Some(Self {
+            generation: frame.generation,
+            text: text.into(),
+        })
+    }
+
+    /// The engine generation it came from.
+    #[must_use]
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// The `RelayFrame` text the UI receives.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The frame, parsed on demand (the debug tray reads its state); `None` when the text does
+    /// not read as one.
+    #[must_use]
+    pub fn frame(&self) -> Option<RelayFrame> {
+        serde_json::from_str(&self.text)
+            .inspect_err(|error| log::warn!("a kept snapshot does not read as a frame: {error}"))
+            .ok()
+    }
+}
+
+/// What the shell reads of each stdout line before it decides to parse it: the frame's `type`.
+#[derive(serde::Deserialize)]
+struct Envelope<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: std::borrow::Cow<'a, str>,
+}
+
+/// The `type` of the engine's `snapshot` frame (`Event::Snapshot`); a test pins it to the
+/// engine's own encoding.
+const SNAPSHOT_TYPE: &str = "snapshot";
 
 /// Why a request was not forwarded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -125,7 +201,8 @@ impl Supervisor {
     /// The last snapshot, stamped with the generation it came from, which may have ended.
     #[must_use]
     pub fn snapshot(&self) -> Option<RelayFrame> {
-        self.shared.lock().snapshot.clone()
+        let kept = self.shared.lock().snapshot.clone();
+        kept?.frame()
     }
 
     fn command(&self, command: Command) {
@@ -189,7 +266,7 @@ struct State {
     /// The current generation: the running child's, or the next child's when none runs.
     generation: u32,
     status: EngineStatus,
-    snapshot: Option<RelayFrame>,
+    snapshot: Option<SnapshotLine>,
     stderr: VecDeque<String>,
     /// The running child's stdin, through its writer task. Dropping it closes stdin.
     child: Option<mpsc::UnboundedSender<String>>,
@@ -247,12 +324,25 @@ impl Shared {
     }
 
     /// Relays one stdout line of `generation`'s child, unless that generation has ended.
+    /// A snapshot is relayed as the engine wrote it, read only up to its `type` ([`SnapshotLine`]);
+    /// every other frame is small and parsed whole, for its `req`.
     fn on_stdout(&self, generation: u32, line: &str) -> Line {
-        let event: Event = match serde_json::from_str(line) {
-            Ok(event) => event,
+        let envelope: Envelope<'_> = match serde_json::from_str(line) {
+            Ok(envelope) => envelope,
             Err(error) => {
                 log::warn!("engine stdout line is not a frame ({error}): {line:.200}");
                 return Line::Other;
+            }
+        };
+        let event = if envelope.kind == SNAPSHOT_TYPE {
+            None
+        } else {
+            match serde_json::from_str::<Event>(line) {
+                Ok(event) => Some(event),
+                Err(error) => {
+                    log::warn!("engine stdout line is not a frame ({error}): {line:.200}");
+                    return Line::Other;
+                }
             }
         };
         let mut state = self.lock();
@@ -260,6 +350,14 @@ impl Shared {
             log::debug!("dropped a frame of ended engine generation {generation}");
             return Line::Other;
         }
+        let Some(event) = event else {
+            // The envelope read the line whole, so it is one JSON object.
+            if let Some(snapshot) = SnapshotLine::of_engine_line(generation, line) {
+                state.snapshot = Some(snapshot.clone());
+                self.sink.deliver_snapshot(snapshot);
+            }
+            return Line::Other;
+        };
         match event {
             Event::Reply(reply) if reply.req.as_deref() == Some(&hello_req(generation)) => {
                 if reply.ok {
@@ -268,14 +366,8 @@ impl Shared {
                 }
                 log::warn!("the engine refused hello: {:?}", reply.error);
             }
-            Event::Snapshot(snapshot) => {
-                let frame = RelayPayload::Event(Event::Snapshot(snapshot));
-                state.snapshot = Some(RelayFrame {
-                    generation,
-                    frame: frame.clone(),
-                });
-                self.deliver(&state, frame);
-            }
+            // A snapshot's `type` sent it the text way above; a typed one cannot get here.
+            Event::Snapshot(_) => {}
             Event::Reply(reply) => {
                 if let Some(req) = &reply.req
                     && let Some(at) = state.pending.iter().position(|pending| pending == req)
@@ -628,5 +720,178 @@ fn exit_text(code: Option<i32>) -> String {
     match code {
         Some(code) => format!("the engine exited with code {code}"),
         None => "the engine was ended by a signal".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use jarvis_engine::protocol::{
+        EngineState, EngineStatus, Event, RelayFrame, RelayPayload, Reply,
+    };
+    use serde_json::{Value, json};
+
+    use super::{FrameSink, Shared, SnapshotLine, State};
+
+    /// What the sink was handed, in order.
+    #[derive(Default)]
+    struct Recorder {
+        frames: Mutex<Vec<RelayFrame>>,
+        snapshots: Mutex<Vec<SnapshotLine>>,
+    }
+
+    impl FrameSink for Recorder {
+        fn deliver(&self, frame: RelayFrame) {
+            self.frames
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(frame);
+        }
+
+        fn deliver_snapshot(&self, snapshot: SnapshotLine) {
+            self.snapshots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(snapshot);
+        }
+    }
+
+    fn shared(recorder: &Arc<Recorder>, pending: &[&str]) -> Shared {
+        Shared {
+            sink: Arc::clone(recorder) as Arc<dyn FrameSink>,
+            state: Mutex::new(State {
+                generation: 1,
+                status: EngineStatus {
+                    state: EngineState::Ready,
+                    message: None,
+                    stderr_tail: Vec::new(),
+                },
+                snapshot: None,
+                stderr: VecDeque::new(),
+                child: None,
+                pending: pending.iter().map(|&req| req.to_owned()).collect(),
+            }),
+        }
+    }
+
+    /// An engine `snapshot` line whose `state` is no `HudState`, so a typed parse of it fails.
+    /// Its `type` is the engine's own encoding: it pins `SNAPSHOT_TYPE`.
+    fn snapshot_line_with_no_state() -> String {
+        let mut line = serde_json::to_value(super::tests_support::empty_snapshot(7)).unwrap();
+        line["state"] = json!("NOT A STATE");
+        line.to_string()
+    }
+
+    #[test]
+    fn the_shell_relays_a_snapshot_without_parsing_its_state() {
+        let recorder = Arc::new(Recorder::default());
+        let shared = shared(&recorder, &[]);
+        let line = snapshot_line_with_no_state();
+        assert!(serde_json::from_str::<Event>(&line).is_err());
+
+        shared.on_stdout(1, &line);
+
+        let snapshots = recorder.snapshots.lock().unwrap().clone();
+        assert_eq!(snapshots.len(), 1, "one snapshot relayed");
+        let relayed: Value = serde_json::from_str(snapshots[0].text()).unwrap();
+        let mut sent: Value = serde_json::from_str(&line).unwrap();
+        sent["kind"] = json!("event");
+        assert_eq!(relayed, json!({"generation": 1, "frame": sent}));
+        assert_eq!(
+            shared.lock().snapshot.as_ref(),
+            Some(&snapshots[0]),
+            "kept for a late subscriber"
+        );
+        assert!(recorder.frames.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reply_is_still_matched_to_its_pending_request() {
+        let recorder = Arc::new(Recorder::default());
+        let shared = shared(&recorder, &["r-1", "r-2"]);
+        let reply = Reply {
+            req: Some("r-1".to_owned()),
+            ok: true,
+            rev: 3,
+            result: None,
+            error: None,
+        };
+        let line = serde_json::to_string(&Event::Reply(reply.clone())).unwrap();
+
+        shared.on_stdout(1, &line);
+
+        assert_eq!(shared.lock().pending, ["r-2"]);
+        assert_eq!(
+            *recorder.frames.lock().unwrap(),
+            [RelayFrame {
+                generation: 1,
+                frame: RelayPayload::Event(Event::Reply(reply)),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_snapshot_of_an_ended_generation_is_dropped() {
+        let recorder = Arc::new(Recorder::default());
+        let shared = shared(&recorder, &[]);
+        let line = serde_json::to_string(&super::tests_support::empty_snapshot(7)).unwrap();
+        shared.on_stdout(0, &line);
+        assert!(recorder.snapshots.lock().unwrap().is_empty());
+        assert!(shared.lock().snapshot.is_none());
+    }
+
+    #[test]
+    fn the_kept_text_reads_as_the_typed_frame() {
+        let event = super::tests_support::empty_snapshot(7);
+        let line = serde_json::to_string(&event).unwrap();
+        let kept = SnapshotLine::of_engine_line(4, &line).unwrap();
+        let typed = RelayFrame {
+            generation: 4,
+            frame: RelayPayload::Event(event),
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(kept.text()).unwrap(),
+            serde_json::to_value(&typed).unwrap()
+        );
+        assert_eq!(kept.frame(), Some(typed.clone()));
+        assert_eq!(
+            SnapshotLine::of_frame(&typed).and_then(|s| s.frame()),
+            Some(typed)
+        );
+    }
+}
+
+/// A snapshot frame for the tests, with every list empty.
+#[cfg(test)]
+mod tests_support {
+    use jarvis_engine::domain::{GithubState, HudState};
+    use jarvis_engine::protocol::{ClassLabels, Event, GatewayView, SnapshotFrame};
+
+    pub(super) fn empty_snapshot(rev: u64) -> Event {
+        Event::Snapshot(Box::new(SnapshotFrame {
+            rev,
+            engine_version: jarvis_engine::protocol::ENGINE_VERSION.to_owned(),
+            state: HudState::default(),
+            inbox: Vec::new(),
+            hosts: Vec::new(),
+            first_launch: jarvis_engine::protocol::FirstLaunchView::default(),
+            host_candidates: Vec::new(),
+            ssh_aliases: Vec::new(),
+            github: GithubState::Ok,
+            gateway: GatewayView::default(),
+            classes: ClassLabels::default(),
+            flows: std::collections::BTreeMap::new(),
+            my_defaults: jarvis_engine::domain::flow::my_defaults_view(
+                &std::collections::BTreeMap::new(),
+            ),
+            repos: Vec::new(),
+            strips: std::collections::BTreeMap::new(),
+            item_views: std::collections::BTreeMap::new(),
+            batch_views: std::collections::BTreeMap::new(),
+            reports: std::collections::BTreeMap::new(),
+            holds: Vec::new(),
+        }))
     }
 }

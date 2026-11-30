@@ -2,7 +2,16 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, describe, expect, test } from "vitest";
 import "../index.css";
-import { PAGE_OUT_OF_DATE_TEXT } from "../model/pairing";
+import {
+  CONFIRM_NOTE,
+  JOINING_LINE,
+  PAGE_OUT_OF_DATE_TEXT,
+  PAIR_TITLE,
+  pairRefusalText,
+  SCANNED_LINE,
+  TYPE_THE_CODE_LINE,
+  WAITING_LINE,
+} from "../model/pairing";
 import type { PairingPort, PairingView } from "../transport/web";
 import { PairGate } from "./PairScreen";
 
@@ -26,6 +35,12 @@ function fakePairing(start: PairingView) {
     pair(code) {
       typed.push(code);
     },
+    pairScanned() {
+      typed.push("scanned");
+    },
+    tryAgain() {
+      typed.push("try again");
+    },
   };
   return {
     port,
@@ -45,12 +60,61 @@ function mount(start: PairingView) {
   const pairing = fakePairing(start);
   const reloads = { count: 0 };
   render(
-    <PairGate pairing={pairing.port} reload={() => (reloads.count += 1)}>
+    <PairGate pairing={pairing.port} reload={() => (reloads.count += 1)} host="desk.tail-example.invalid">
       <p>the HUD</p>
     </PairGate>,
   );
   return { ...pairing, reloads };
 }
+
+describe("the pair screen of board 7.5", () => {
+  test("while the tab tries to pair by itself it says so, and asks no code", () => {
+    mount({ kind: "joining" });
+    expect(screen.getByRole("heading", { name: PAIR_TITLE })).toBeVisible();
+    expect(screen.getByRole("status").textContent).toBe(JOINING_LINE);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  test("the code from the address: the board's title and lines, where Jarvis is, and Pair sends it", async () => {
+    const pairing = mount({ kind: "scanned", sending: false, problem: null });
+    expect(screen.getByRole("heading", { name: PAIR_TITLE })).toBeVisible();
+    expect(screen.getByText(SCANNED_LINE)).toBeVisible();
+    expect(screen.getByText(CONFIRM_NOTE)).toBeVisible();
+    expect(screen.getByText("Jarvis on")).toBeVisible();
+    expect(screen.getByText("desk.tail-example.invalid")).toBeVisible();
+    // No field: the code came with the address, and it is never shown.
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Pair" }));
+    expect(pairing.typed).toEqual(["scanned"]);
+  });
+
+  test("with_no_fragment_the_code_field_shows", () => {
+    mount({ kind: "pairing", sending: false, problem: null });
+    expect(screen.getByRole("heading", { name: PAIR_TITLE })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Pairing code" })).toBeVisible();
+    expect(screen.getByText(TYPE_THE_CODE_LINE)).toBeVisible();
+  });
+
+  test("asked_shows_waiting_for_pair_with_the_name", () => {
+    const pairing = mount({ kind: "scanned", sending: true, problem: null });
+    pairing.move({ kind: "asked", name: "Safari on iPhone" });
+    expect(screen.getByRole("status").textContent).toBe(WAITING_LINE);
+    expect(screen.getByText("Device")).toBeVisible();
+    expect(screen.getByText("Safari on iPhone")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  test("denied_and_expired_offer_try_again", async () => {
+    for (const reason of ["denied", "expired"]) {
+      const pairing = mount({ kind: "ended", problem: pairRefusalText(reason) });
+      expect(screen.getByRole("alert").textContent).toBe(pairRefusalText(reason));
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(pairing.typed).toEqual(["try again"]);
+      cleanup();
+    }
+  });
+});
 
 describe("the pair screen", () => {
   test("a browser with no token asks for the code only, and Pair sends what was typed", async () => {

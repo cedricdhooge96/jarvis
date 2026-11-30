@@ -389,7 +389,7 @@ test("the_ignore_list_covers_no_file_a_build_or_a_test_reads", () => {
   // 2. Markdown that tests and builds take as input.
   for (const dir of ["engine", "shell", "testkit", "fixtures", "e2e-app", "ui", "ci", "scripts", "site"]) {
     for (const path of walk(dir).filter((file) => file.endsWith(".md"))) {
-      if (path === "ci/runners/README.md" || path === "ui/src/components/ui/README.md") continue; // the two plain documents
+      if (path === "ui/src/components/ui/README.md") continue; // a plain document
       assert.ok(!covered(path), `${path} is not documentation: the ignore list covers it (${covered(path)})`);
     }
   }

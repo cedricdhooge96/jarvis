@@ -793,6 +793,7 @@ where
         runner: Arc::new(BoardRunner::new(client.clone(), hosts.tokens())),
         hosts,
         host_events,
+        tailnet: Arc::new(jarvis_engine::tailnet::NoTailnet),
     };
     let config = Config {
         dev: false,

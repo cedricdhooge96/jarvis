@@ -65,12 +65,12 @@ describe("settingsOf", () => {
     expect(limits.every((setting) => setting.crumb === "LIMITS AND USAGE")).toBe(true);
   });
 
-  test("the Remote HUD's toggle and port read the gateway's settings", () => {
-    const settings = settingsOf(viewOf({ gateway: gatewayOf({ enabled: true, port: 18800, devices: [deviceOf("phone")] }) }));
+  test("the Remote HUD's one setting is pair by itself, on by default; turning it on and the port are no settings (D7, D10)", () => {
+    const settings = settingsOf(viewOf({ gateway: gatewayOf({ enabled: true, port: 18800, pairByItself: false, devices: [deviceOf("phone")] }) }));
 
-    expect(byKey(settings, "remote.enabled")).toMatchObject({ crumb: "REMOTE HUD", label: "Remote HUD", live: true, fallback: false, source: "set" });
-    expect(byKey(settings, "remote.enabled").show(false)).toBe("off");
-    expect(byKey(settings, "remote.port")).toMatchObject({ label: "Port", live: 18800, fallback: 18765, source: "set" });
+    expect(settings.filter((setting) => setting.section === "remote").map((setting) => setting.key)).toEqual(["remote.pairByItself"]);
+    expect(byKey(settings, "remote.pairByItself")).toMatchObject({ crumb: "REMOTE HUD", label: "Pair by itself", live: false, fallback: true, source: "set" });
+    expect(byKey(settings, "remote.pairByItself").show(true)).toBe("on");
   });
 
   test("the_floor_and_ceiling_rows_show_their_steps_by_label", () => {
@@ -113,7 +113,7 @@ describe("currentOf", () => {
 
     expect(currentOf(byKey(settings, "repo:acme/demo:workerCeiling"))).toBeNull();
     expect(currentOf(byKey(settings, "repo:acme/demo:workerFloor"))).toBe("c1/medium");
-    expect(currentOf(byKey(settings, "remote.enabled"))).toBe(false);
+    expect(currentOf(byKey(settings, "remote.pairByItself"))).toBe(true);
   });
 });
 

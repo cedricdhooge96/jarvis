@@ -10,11 +10,13 @@ use crate::domain::batch_report::BatchReport;
 use crate::domain::flow::{MyDefaultsView, RepoFlows};
 use crate::domain::repo_setup::{AllowEntry, RepoAccess, ResolvedSetup, SetupState};
 use crate::domain::step_strip::StepStrip;
+use crate::domain::tailnet::{Channel, TailnetState};
 use crate::domain::tools::{ToolAction, ToolCommand};
 use crate::domain::{
-    AccountFit, BatchId, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState, HoldLine,
-    HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId, QuestionId,
-    RepoName, StartWait, TestStep, Timestamp, test_passed,
+    AccountFit, AskId, BatchId, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState, HoldLine,
+    HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId,
+    PAIR_BY_ITSELF_DEFAULT, PairedBy, QuestionId, RepoName, StartWait, TestStep, Timestamp,
+    test_passed,
 };
 use crate::helper::clones::{CloneEntry, CloneRoot};
 use crate::host::HostCandidate;
@@ -262,7 +264,7 @@ pub struct ClassLabels {
     pub c4: String,
 }
 
-/// The gateway as the snapshot shows it: no token hash.
+/// The gateway as the snapshot shows it: no token hash, no pairing code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
@@ -275,21 +277,99 @@ pub struct GatewayView {
     pub listening: bool,
     /// Why its last try to bind failed; none while it listens or is off.
     pub error: Option<String>,
+    /// Whether a join on the Tailscale-only channel by the desktop's own Tailscale user pairs
+    /// by itself (D3, D7): stored, set by `gateway.set`.
+    pub pair_by_itself: bool,
+    /// The way Tailscale's requests come in (D1, D2, D17): `socket` on Mac and Linux,
+    /// `loopback` on Windows and in WSL, and until a read found the program.
+    pub channel: Channel,
+    /// The desktop's Tailscale, a live fact (D9).
+    pub tailscale: TailscaleView,
+    /// The open pairing asks, a live fact (D15): each one a PAIR card.
+    pub asks: Vec<PairingAskView>,
     /// The paired devices, in pairing order.
     pub devices: Vec<DeviceView>,
 }
 
 impl Default for GatewayView {
-    /// Off, on its default port, not listening, with no device.
+    /// Off, on its default port, not listening, no Tailscale, no ask, with no device.
     fn default() -> Self {
         Self {
             enabled: false,
             port: DEFAULT_GATEWAY_PORT,
             listening: false,
             error: None,
+            pair_by_itself: PAIR_BY_ITSELF_DEFAULT,
+            channel: Channel::default(),
+            tailscale: TailscaleView::default(),
+            asks: Vec::new(),
             devices: Vec::new(),
         }
     }
+}
+
+/// The desktop's Tailscale as the snapshot shows it (D9): read at engine start while the
+/// Remote HUD is on, at `remote.on`, every 60 s while on, and at each join. Never stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct TailscaleView {
+    /// Where Tailscale stands.
+    pub state: TailnetState,
+    /// The desktop's DNS name on the tailnet.
+    pub dns_name: Option<String>,
+    /// The desktop's own Tailscale login. Desktop only: a remote device's snapshot leaves it
+    /// out (D9, as `sshAliases`, P5-R16).
+    pub login: Option<String>,
+    /// Whether the desktop's node is tagged.
+    pub tagged: bool,
+    /// Jarvis's own serve handler.
+    pub serve: ServeView,
+}
+
+/// Jarvis's own serve handler, as the section shows it (D7, D8, D14).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ServeView {
+    /// Jarvis serves nothing.
+    #[default]
+    Off,
+    /// `remote.on` runs `serve`.
+    Starting,
+    /// Tailscale serves the HUD at `url`.
+    On {
+        /// The address Tailscale serves the HUD at.
+        url: String,
+    },
+    /// The turn-on failed, in Tailscale's words or D8's.
+    Failed {
+        /// Why.
+        reason: String,
+        /// The address Tailscale printed for the user's act (T7), when it printed one.
+        link: Option<String>,
+        /// The command to copy (T8), when one fixes it.
+        command: Option<String>,
+    },
+}
+
+/// A **Pairing ask** as the snapshot shows it (D15): no code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct PairingAskView {
+    /// Its id, which `gateway.answer` names.
+    pub id: AskId,
+    /// The device's name to be, from the fixed lists (D6).
+    pub name: DeviceName,
+    /// When it asked.
+    pub asked_at: Timestamp,
+    /// The first instant it no longer waits: 10 minutes on.
+    pub expires_at: Timestamp,
 }
 
 /// A paired device as the snapshot shows it.
@@ -299,8 +379,10 @@ impl Default for GatewayView {
 pub struct DeviceView {
     /// Its id, which `gateway.revoke` names.
     pub id: DeviceId,
-    /// The name the user gave it.
+    /// Its name.
     pub name: DeviceName,
+    /// How it paired: with a code, or by itself.
+    pub paired_by: PairedBy,
     /// When it was paired.
     pub paired_at: Timestamp,
     /// When it was last seen, up to a minute stale.
@@ -310,16 +392,19 @@ pub struct DeviceView {
     pub connected: bool,
 }
 
-/// The `result` of a `gateway.pair` reply: the code to type on the device, and when it stops
-/// pairing.
+/// The `result` of a `gateway.pair` reply: the code to type on the device, when it stops
+/// pairing, and the pair address the QR code shows (D5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub struct GatewayPairResult {
     /// 8 letters; the device may type them in any case.
     pub code: String,
-    /// The first instant the code no longer pairs: 5 minutes on.
+    /// The first instant the code no longer pairs: 10 minutes on.
     pub expires_at: Timestamp,
+    /// `https://<the desktop's DNS name>/#pair=<code>`: the code in the fragment, which the
+    /// browser never sends to a server. Null while Tailscale has no DNS name.
+    pub url: Option<String>,
 }
 
 /// One host as the snapshot shows it: its stored name, kind and settings, and its live facts.

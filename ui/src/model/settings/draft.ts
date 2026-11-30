@@ -4,7 +4,6 @@
  * one exists, the live value that moved under it, and whether its setting went away.
  * Pure: no React, no transport.
  */
-import { PORT_RANGE, portOf } from "../gateway";
 import { REPO_SETTING_VALUES } from "../repoSettings";
 import { REMOTE_DEFAULT_LINE, REMOTE_RAISE_REFUSAL } from "../role";
 import type { SectionId } from "./sections";
@@ -12,8 +11,6 @@ import {
   currentOf,
   descriptorOf,
   isLayered,
-  REMOTE_ENABLED_KEY,
-  REMOTE_PORT_KEY,
   repoKeyOf,
   settingsOf,
   stagedOf,
@@ -76,34 +73,6 @@ export type Change = {
   gone: boolean;
 };
 
-/** "1 device's sockets" or "2 devices' sockets". */
-const socketsOf = (count: number) => `${count} ${count === 1 ? "device's" : "devices'"} sockets`;
-
-/**
- * What a staged Remote HUD change does to the listener and its sockets, or null. Only a connected
- * device has a socket to close (`DeviceView.connected`); with none the change names the listener alone.
- */
-function gatewayConsequence(view: SettingsView, draft: Draft, key: SettingKey): string | null {
-  const { gateway } = view;
-  if (gateway === null) {
-    return null;
-  }
-  const enabled = draft.get(REMOTE_ENABLED_KEY)?.value ?? gateway.enabled;
-  const port = draft.get(REMOTE_PORT_KEY)?.value ?? gateway.port;
-  const connected = gateway.devices.filter((device) => device.connected).length;
-  if (key === REMOTE_ENABLED_KEY) {
-    if (enabled === true) {
-      return `starts a listener on 127.0.0.1:${String(port)}`;
-    }
-    return connected === 0 ? "stops the listener" : `stops the listener and closes ${socketsOf(connected)}`;
-  }
-  // A new port moves the listener only while it was on and stays on; turning it on names the port already.
-  if (key !== REMOTE_PORT_KEY || !gateway.enabled || enabled !== true) {
-    return null;
-  }
-  return connected === 0 ? "a new port: the listener moves" : `a new port closes ${socketsOf(connected)}`;
-}
-
 /**
  * The draft's changes against `view`: those of a setting it has, in the registry's order, then
  * those whose setting went away.
@@ -124,7 +93,9 @@ export function changesOf(view: SettingsView, draft: Draft): Change[] {
         label: setting.label,
         from: words.from,
         to: words.to,
-        consequence: gatewayConsequence(view, draft, setting.key),
+        // No staged setting has a consequence to name since the Remote HUD's toggle and port went (P6 D7, D10):
+        // pair by itself closes no socket.
+        consequence: null,
         elsewhere: now === entry.seen ? null : setting.show(now),
         gone: false,
       },
@@ -142,19 +113,11 @@ export function changesOf(view: SettingsView, draft: Draft): Change[] {
   return [...present, ...gone];
 }
 
-/** A value as the text a field holds. */
-const textOf = (value: SettingValue) => (value === null ? "" : String(value));
-
 /**
- * Why `value` cannot be staged for `setting`, or null: a port through `portOf` (none is its
- * default), a rule only its own values or its default, and on a remote tab only what it was offered
+ * Why `value` cannot be staged for `setting`, or null: a rule only its own values or its default, and on a remote tab only what it was offered
  * (the engine's refusal of a raised bound or of the access, Task 10). A field's raw text is taken too.
  */
 export function refusal(setting: Setting, value: SettingValue): string | null {
-  if (setting.key === REMOTE_PORT_KEY) {
-    // Use default stages the default port (`stagedOf`), which the engine takes.
-    return value === null || portOf(textOf(value)) !== null ? null : PORT_RANGE;
-  }
   // Agents at once on a machine, 1 to 4; a threshold, a whole number from 1 to 100 (Use default: its default).
   const limit = value === null ? null : limitsRefusal(setting.key, stagedOf(setting, value));
   if (limit !== null) {

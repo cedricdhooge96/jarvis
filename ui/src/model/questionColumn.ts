@@ -10,7 +10,7 @@ import { repoAndNumber } from "./items";
 import { isQaCard, questionCard } from "./questionCard";
 import { type QuestionStatus, type StoredQuestion, awaitsAnswer } from "./types";
 import { clockTime } from "./time";
-import type { AskKind } from "./ask";
+import { askKind, type AskKind, type AskedQuestion } from "./ask";
 import { isRateCard, isStartCard, startCardBatch } from "./startCard";
 
 /** The short name a question card shows: its item as repo-n, else its repo, else its id without the counter. */
@@ -85,6 +85,28 @@ export function questionLists<Q extends Pick<StoredQuestion, "kind" | "status" |
       .filter((question) => CLOSED_STATUSES.has(question.status))
       .toSorted(newestFirst<Q>((question) => question.answeredAt ?? question.dismissedAt ?? question.askedAt)),
   };
+}
+
+/** One row of a phone's Needs you list (board 7.6): an open card, its ask's kind, and the words its one line shows. */
+export type NeedsYouRow = { id: QuestionId; item: ItemId | null; kind: AskKind; title: string };
+
+/**
+ * A phone's Needs you list (board 7.6): one row per open card of the workspace, whatever is selected, in the cards'
+ * order (`questionLists`). A card about an Item on the board is titled "#<n> <title>"; any other by its question.
+ */
+export function needsYouRows<Q extends Pick<StoredQuestion, "id" | "kind" | "item" | "status" | "askedAt" | "answeredAt" | "dismissedAt"> & AskedQuestion>(
+  questions: readonly Q[],
+  items: ReadonlyMap<ItemId, Pick<Item, "repo" | "n" | "title">>,
+): NeedsYouRow[] {
+  return questionLists(questions).open.map((question) => {
+    const item = question.item ? items.get(question.item) : undefined;
+    return {
+      id: question.id,
+      item: question.item,
+      kind: askKind(question),
+      title: item ? `#${item.n} ${item.title}` : (question.question ?? questionSubject(question)),
+    };
+  });
 }
 
 /** The open Questions the card's "Question 2 of 3" counts: a permission prompt is no ask. */

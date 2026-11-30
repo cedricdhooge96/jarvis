@@ -25,7 +25,7 @@ import { flowPlanOf, planFirstOf, type Flows } from "../model/planFirst";
 import { plannedFirst } from "../model/startCard";
 import type { Repos } from "../model/setups";
 import { permissionsEditTarget, setupEditTarget, type SetupTarget } from "../model/setupCard";
-import { openAsks, questionLists, questionsFor } from "../model/questionColumn";
+import { needsYouRows, openAsks, questionLists, questionsFor } from "../model/questionColumn";
 import { repoAndNumber } from "../model/items";
 import { requestCellId, shownRequests } from "../model/request";
 import { isWritable, toViewModel } from "../model/hud";
@@ -33,7 +33,7 @@ import { spokenLine } from "../model/spoken";
 import { boardErrorText, pausedText, questionAlertText, shownBanner } from "../model/banner";
 import { liveNotice } from "../model/machines";
 import { failedClonesOf } from "../model/ties";
-import { roleOf, type Role } from "../model/role";
+import { PHONE_MAY_LINE, roleOf, type Role } from "../model/role";
 import { clonesOnOf, firstLaunchOf, mayContinueOf } from "../model/firstLaunch";
 import { settingsViewOf, type SettingsView } from "../model/settings/view";
 import { agentsAtWork, boardErrorOf, isPaused } from "../model/workspace";
@@ -64,6 +64,7 @@ import { Hive } from "./Hive";
 import { ItemPanel } from "./ItemPanel";
 import { MessageComposer } from "./MessageComposer";
 import { NextMove } from "./NextMove";
+import { PairCards } from "./PairCard";
 import { QuestionCard } from "./QuestionCard";
 import { copyText } from "./clipboard";
 import { QuestionRow } from "./QuestionRow";
@@ -76,7 +77,8 @@ import { Button } from "./ui/Button";
 import { Label } from "./ui/Label";
 import { ScrollArea } from "./ui/ScrollArea";
 import { Stack } from "./ui/Stack";
-import { WIDE_QUERY } from "./ui/shown";
+import { NARROW_ONLY, WIDE_QUERY } from "./ui/shown";
+import { NeedsYouList } from "./ui/NeedsYouList";
 
 export type AppProps = {
   store: HudStore;
@@ -397,6 +399,8 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
     batches,
   });
   const { open, closed } = questionLists(shown);
+  // Board 7.6: a phone lists every open card first, whatever is selected; a row opens its card.
+  const needsYou = needsYouRows(inputs.questions, itemsById);
   const asks = openAsks(open);
   const hasOpenQuestion = model.questionCards.length > 0;
   const writable = isWritable(engine);
@@ -469,7 +473,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
         onNotice={setNotice}
         banner={
           banner === "engine" ? (
-            <EngineStatus engine={engine} shell={shell} />
+            <EngineStatus engine={engine} shell={shell} lastData={view.snapshotAt} />
           ) : banner === "notice" ? (
             <Banner tone="danger" data-testid="banner">
               {notice}
@@ -508,7 +512,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
         />
         {/* One banner slot: the engine status, else the notice, else a remote tab's new Questions, a batch's board error, GitHub's or a host's, the pause. */}
         {banner === "engine" ? (
-          <EngineStatus engine={engine} shell={shell} />
+          <EngineStatus engine={engine} shell={shell} lastData={view.snapshotAt} />
         ) : banner === "notice" ? (
           <Banner tone="danger" place="hud" data-testid="banner">
             {notice}
@@ -564,6 +568,12 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
               onAdd={openAddFromHive}
               addRef={addRef}
             />
+            {/* Board 7.6: under the hive, what a phone may do; a remote tab's only, on a phone's screen. */}
+            {role === "remote" ? (
+              <p className="text-sm/[inherit] text-fg-muted wide:hidden max-wide:order-5" data-part="may">
+                {PHONE_MAY_LINE}
+              </p>
+            ) : null}
             <section
               className="flex min-w-0 flex-col items-center gap-3 wide:min-h-0 wide:[container-type:size] max-wide:contents"
               aria-label="Reactor"
@@ -664,10 +674,25 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                 </div>
                 {/* The Questions: the open cards, then the Batches and the closed rows; they scroll with the column. */}
                 <Stack gap="loose" data-part="question">
+                  {/* Board 7.5, D4, D15: the PAIR cards above Needs you, on the desktop and on a paired device; never modal. */}
+                  <PairCards gateway={snapshot?.gateway ?? null} clock={clock} send={store.send} writable={writable} role={role} />
                   {open.length === 0 ? (
                     <p className="text-fg-muted">{elsewhere.length > 0 ? "No open question on this item." : "No open question."}</p>
                   ) : null}
-                  {/* Above the first card, so a phone sees it without scrolling past every card. */}
+                  {/*
+                    Board 7.6 (user-flow P6 Task 13): on a phone, Needs you first, one row per open card of the workspace,
+                    then the open cards; a row selects its card's Item and brings the card into view, as a notification's
+                    click does. The desktop names the other Items in one line above the cards instead (`Elsewhere`).
+                  */}
+                  {needsYou.length > 0 ? (
+                    <div className={NARROW_ONLY}>
+                      <NeedsYouList count={needsYou.length}>
+                        {needsYou.map((row) => (
+                          <NeedsYouList.Row key={row.id} kind={row.kind} title={row.title} data-question={row.id} onClick={() => openFromNotification({ item: row.item, question: row.id })} />
+                        ))}
+                      </NeedsYouList>
+                    </div>
+                  ) : null}
                   <Elsewhere items={elsewhereItems} onSelect={selectAndShow} />
                   {open.map((question) => (
                     <QuestionCard

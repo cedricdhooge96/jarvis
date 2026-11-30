@@ -30,6 +30,7 @@ use jarvis_engine::gateway::CSP;
 use jarvis_engine::protocol::PROTOCOL_VERSION;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use testkit::tailscale::{FakeTailnet, STATE_ENV, fake_tailscale};
 use tokio::net::TcpStream as AsyncTcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -78,7 +79,41 @@ impl Engine {
 
     /// An engine on `data` with `web` as its web root, if any, and `home` as its home.
     fn spawn_in(data: &Path, web: Option<&Path>, home: TempDir) -> Self {
+        Self::spawn_full(data, web, home, None)
+    }
+
+    /// An engine with a web root, greeted, on the fake Tailscale `tailnet` (D16): its program
+    /// and its proxy's pid file (`--tailscale-peer-pid`, D1), its gateway's port set (off).
+    #[cfg(unix)]
+    fn on_tailnet(web: &WebRoot, tailnet: &FakeTailnet, port: u16) -> Self {
+        let data = TempDir::new().unwrap();
+        let mut engine = Self::spawn_full(
+            data.path(),
+            Some(&web.path()),
+            TempDir::new().unwrap(),
+            Some(tailnet),
+        );
+        engine.own_data = Some(data);
+        engine.hello();
+        let set = engine.call(json!({"type": "gateway.set", "enabled": false, "port": port}));
+        assert_eq!(set["ok"], true, "{set}");
+        engine
+    }
+
+    fn spawn_full(
+        data: &Path,
+        web: Option<&Path>,
+        home: TempDir,
+        tailnet: Option<&FakeTailnet>,
+    ) -> Self {
         let path = TempDir::new().unwrap();
+        // User-flow P6 (Task 9): with no fake, a `tailscale` that is not there, so no test runs
+        // this machine's own (its search list names absolute paths, which an empty PATH does
+        // not hide). The flag needs `--dev`, which these tests otherwise do not use.
+        let program = match tailnet {
+            Some(_) => fake_tailscale().unwrap(),
+            None => path.path().join("tailscale"),
+        };
         // A `wsl.exe` that is not there: no test boots this machine's WSL, whose distros, read
         // late, would publish a snapshot at any moment (Windows finds the real one in System32
         // whatever PATH says).
@@ -88,11 +123,24 @@ impl Engine {
             data.display().to_string(),
             "--wsl-program".to_owned(),
             path.path().join("wsl.exe").display().to_string(),
+            "--dev".to_owned(),
+            "--tailscale-program".to_owned(),
+            program.display().to_string(),
         ];
+        if let Some(tailnet) = tailnet {
+            args.extend([
+                "--tailscale-peer-pid".to_owned(),
+                tailnet.peer_pid_file().display().to_string(),
+            ]);
+        }
         if let Some(web) = web {
             args.extend(["--web-root".to_owned(), web.display().to_string()]);
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jarvis-engine"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jarvis-engine"));
+        if let Some(tailnet) = tailnet {
+            command.env(STATE_ENV, tailnet.state_path());
+        }
+        let mut child = command
             .args(&args)
             .env_remove("RUST_LOG")
             .env("HOME", home.path())
@@ -217,11 +265,16 @@ impl Engine {
         });
     }
 
-    /// `gateway.pair`'s code for a device to be called `name`.
-    fn code_for(&mut self, name: &str) -> String {
-        let reply = self.call(json!({"type": "gateway.pair", "name": name}));
+    /// `gateway.pair`'s code.
+    fn code(&mut self) -> String {
+        let reply = self.call(json!({"type": "gateway.pair"}));
         assert_eq!(reply["ok"], true, "{reply}");
         reply["result"]["code"].as_str().unwrap().to_owned()
+    }
+
+    /// Presses PAIR (or DENY) on ask `ask`, at the desktop.
+    fn answer(&mut self, ask: &Value, pair: bool) -> Value {
+        self.call(json!({"type": "gateway.answer", "ask": ask, "pair": pair}))
     }
 
     fn store(&self) -> Value {
@@ -353,16 +406,56 @@ fn upgrade_status(port: u16, headers: &[String]) -> u16 {
 
 /// A WebSocket to the gateway as the browser on this machine opens one.
 async fn connect(port: u16) -> Result<Socket, tungstenite::Error> {
-    let mut request = format!("ws://127.0.0.1:{port}/ws")
-        .into_client_request()
-        .unwrap();
-    request.headers_mut().insert(
-        "origin",
-        HeaderValue::from_str(&format!("http://127.0.0.1:{port}")).unwrap(),
-    );
+    connect_with(port, &[]).await
+}
+
+/// [`connect`], with more headers.
+async fn connect_with(
+    port: u16,
+    headers: &[(&'static str, &str)],
+) -> Result<Socket, tungstenite::Error> {
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut all = vec![("origin", origin.as_str())];
+    all.extend_from_slice(headers);
+    connect_to(&format!("ws://127.0.0.1:{port}/ws"), &all).await
+}
+
+/// A WebSocket to `url` with `headers`.
+async fn connect_to(
+    url: &str,
+    headers: &[(&'static str, &str)],
+) -> Result<Socket, tungstenite::Error> {
+    let mut request = url.into_client_request().unwrap();
+    for (name, value) in headers {
+        request
+            .headers_mut()
+            .append(*name, HeaderValue::from_str(value).unwrap());
+    }
     tokio_tungstenite::connect_async(request)
         .await
         .map(|(socket, _)| socket)
+}
+
+/// A phone's browser: "Chrome on Android" (D6).
+const PHONE: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+/// A laptop's browser: "Firefox on Linux".
+const LAPTOP: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
+/// An iPhone's browser: "Safari on iPhone".
+const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+/// Sends `code` from a browser of `user_agent` on the loopback port: the socket, and what came
+/// back first (`asked`, or the close).
+async fn ask_with(port: u16, code: &str, user_agent: &str) -> (Socket, Received) {
+    let mut socket = connect_with(port, &[("user-agent", user_agent)])
+        .await
+        .unwrap();
+    send(
+        &mut socket,
+        &json!({"pair": code, "protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let first = receive(&mut socket).await;
+    (socket, first)
 }
 
 async fn send(socket: &mut Socket, frame: &Value) {
@@ -421,15 +514,17 @@ async fn reply_to(socket: &mut Socket, req: &str) -> (Vec<Value>, Value) {
     }
 }
 
-/// Pairs a device called `name` through the socket; returns the open socket and its token.
-async fn pair(engine: &mut Engine, port: u16, name: &str) -> (Socket, String) {
-    let code = engine.code_for(name);
-    let mut socket = connect(port).await.unwrap();
-    send(
-        &mut socket,
-        &json!({"pair": code, "protocol": PROTOCOL_VERSION}),
-    )
-    .await;
+/// Pairs a device of `user_agent` through the socket: its code makes an ask, and PAIR at the
+/// desktop lets it in; returns the open socket and its token.
+async fn pair(engine: &mut Engine, port: u16, user_agent: &str) -> (Socket, String) {
+    let code = engine.code();
+    let (mut socket, asked) = ask_with(port, &code, user_agent).await;
+    let Received::Frame(asked) = asked else {
+        panic!("asked, not {asked:?}")
+    };
+    assert_eq!(asked["type"], "asked", "{asked}");
+    let pressed = engine.answer(&asked["ask"], true);
+    assert_eq!(pressed["ok"], true, "{pressed}");
     let paired = frame(&mut socket).await;
     assert_eq!(paired["type"], "paired", "{paired}");
     let token = paired["token"].as_str().unwrap().to_owned();
@@ -558,7 +653,7 @@ async fn the_gateway_serves_nothing_from_the_data_folder() {
         assert_eq!(answer.status, 404, "{path}");
         assert!(!answer.body.contains(MARKER), "{path}");
     }
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     let add = engine.call(request_add("x", "1793353560000-doc-ab12"));
     assert_eq!(add["ok"], true, "{add}");
     let rev = add["rev"].as_u64().unwrap();
@@ -694,7 +789,7 @@ async fn the_previous_protocol_closes_4400_and_the_engine_answers_stdin_afterwar
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (_paired, token) = pair(&mut engine, port, "Pixel 9").await;
+    let (_paired, token) = pair(&mut engine, port, PHONE).await;
     let mut socket = connect(port).await.unwrap();
 
     send(
@@ -718,7 +813,7 @@ async fn a_pairing_over_the_socket_returns_a_token_that_then_connects() {
     let port = free_port();
     engine.listen(port);
 
-    let (paired, token) = pair(&mut engine, port, "Pixel 9").await;
+    let (paired, token) = pair(&mut engine, port, PHONE).await;
     drop(paired);
 
     assert_eq!(token.len(), 64);
@@ -733,7 +828,10 @@ async fn a_pairing_over_the_socket_returns_a_token_that_then_connects() {
     };
     assert_eq!(reply["error"]["code"], "not_found", "{reply}");
     let devices = engine.snapshot_where(|snapshot| snapshot["gateway"]["devices"][0].is_object());
-    assert_eq!(devices["gateway"]["devices"][0]["name"], "Pixel 9");
+    assert_eq!(
+        devices["gateway"]["devices"][0]["name"],
+        "Chrome on Android"
+    );
 }
 
 #[tokio::test]
@@ -742,7 +840,7 @@ async fn five_wrong_codes_then_the_right_one_is_refused() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let code = engine.code_for("Pixel 9");
+    let code = engine.code();
 
     for _ in 0..5 {
         let mut socket = connect(port).await.unwrap();
@@ -777,7 +875,7 @@ async fn a_socket_gets_the_snapshot_on_connect_and_on_change() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
 
     let add = engine.call(request_add("x", "1793353560000-doc-ab12"));
     assert_eq!(add["ok"], true, "{add}");
@@ -799,8 +897,8 @@ async fn two_clients_identical_withdraw_each_get_their_own_reply() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut phone, _) = pair(&mut engine, port, "Pixel 9").await;
-    let (mut laptop, _) = pair(&mut engine, port, "Laptop").await;
+    let (mut phone, _) = pair(&mut engine, port, PHONE).await;
+    let (mut laptop, _) = pair(&mut engine, port, LAPTOP).await;
     let add = engine.call(request_add("x", "1793353560000-doc-ab12"));
     assert_eq!(add["ok"], true, "{add}");
     let withdraw = json!({"type": "inbox.withdraw", "req": "withdraw-1793353560000-doc-ab12", "id": "1793353560000-doc-ab12"});
@@ -823,7 +921,7 @@ async fn a_reply_follows_its_snapshot_on_each_connection() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
 
     send(&mut socket, &request_add("add-1", "1793353560000-doc-ab12")).await;
 
@@ -847,7 +945,7 @@ async fn a_remote_device_gets_no_ssh_aliases() {
     assert_eq!(engine.snapshot["sshAliases"], json!(["acme-box"]));
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     let add = engine.call(request_add("x", "1793353560000-doc-ab12"));
     let rev = add["rev"].as_u64().unwrap();
     loop {
@@ -867,7 +965,7 @@ async fn a_remote_hosts_set_is_refused_at_rev_0() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
 
     send(
         &mut socket,
@@ -891,7 +989,7 @@ async fn a_frame_that_is_not_a_request_is_refused_at_rev_0() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
 
     send(&mut socket, &json!({"type": "nope", "req": "odd-1"})).await;
     let (_, odd) = reply_to(&mut socket, "odd-1").await;
@@ -928,7 +1026,7 @@ async fn an_approval_is_stamped_with_the_device_and_a_clients_own_via_is_refused
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
 
     send(
         &mut socket,
@@ -946,7 +1044,10 @@ async fn an_approval_is_stamped_with_the_device_and_a_clients_own_via_is_refused
     assert_eq!((&forged["ok"], &forged["rev"]), (&json!(false), &json!(0)));
     assert_eq!(allowed["ok"], true, "{allowed}");
     let store = engine.store();
-    assert_eq!(store["inbox"]["1793353560000-doc-ab12"]["via"], "Pixel 9");
+    assert_eq!(
+        store["inbox"]["1793353560000-doc-ab12"]["via"],
+        "Chrome on Android"
+    );
     assert!(store["inbox"]["1793353560000-doc-ab11"].is_null());
 }
 
@@ -1004,7 +1105,7 @@ async fn a_paired_tab_lowers_rater_class_and_cannot_set_access() {
     assert_eq!(set["ok"], true, "{set}");
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     // The device shows connected and the hosts have settled before the docs, so no live
     // fact's snapshot comes between (a loaded Windows machine scans the local host late).
     let shown = engine.snapshot_where(|snapshot| {
@@ -1084,7 +1185,7 @@ async fn a_paired_tab_cannot_raise_the_ceiling() {
     assert_eq!(set["ok"], true, "{set}");
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     // The device shows connected and the hosts have settled before the raise, so no live
     // fact's snapshot comes between (a loaded Windows machine scans the local host late).
     let shown = engine.snapshot_where(|snapshot| {
@@ -1148,7 +1249,7 @@ async fn a_revoke_closes_the_devices_socket_at_once() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, token) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, token) = pair(&mut engine, port, PHONE).await;
     let device =
         engine.snapshot_where(|snapshot| snapshot["gateway"]["devices"][0].is_object())["gateway"]
             ["devices"][0]["id"]
@@ -1197,7 +1298,7 @@ async fn a_device_is_connected_while_any_of_its_sockets_is_open() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (first, token) = pair(&mut engine, port, "Pixel 9").await;
+    let (first, token) = pair(&mut engine, port, PHONE).await;
     engine.snapshot_where(|snapshot| connected(snapshot) == true);
     let second = signed_in(port, &token).await;
 
@@ -1218,7 +1319,7 @@ async fn turning_the_gateway_off_ends_a_devices_connected() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (_socket, token) = pair(&mut engine, port, "Pixel 9").await;
+    let (_socket, token) = pair(&mut engine, port, PHONE).await;
     engine.snapshot_where(|snapshot| connected(snapshot) == true);
 
     let reply = engine.call(json!({"type": "gateway.set", "enabled": false, "port": port}));
@@ -1236,7 +1337,7 @@ async fn turning_the_gateway_off_closes_every_socket_at_once() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut paired, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut paired, _) = pair(&mut engine, port, PHONE).await;
     let mut waiting = connect(port).await.unwrap();
 
     let reply = engine.call(json!({"type": "gateway.set", "enabled": false, "port": port}));
@@ -1268,7 +1369,7 @@ async fn a_20_mib_asset_in_one_frame_is_stored() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     let bytes: Vec<u8> = (0..=250_u8).cycle().take(20 * MIB).collect();
 
     send(
@@ -1326,7 +1427,7 @@ async fn a_client_that_stops_reading_leaves_stdin_answered_through_100_commits()
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut stalled, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut stalled, _) = pair(&mut engine, port, PHONE).await;
     let bytes: Vec<u8> = (0..=250_u8).cycle().take(2 * MIB).collect();
     let put = engine.call_within(
         json!({"type": "asset.put", "asset": {"id": "big", "name": "big.bin",
@@ -1417,7 +1518,7 @@ async fn before_hello_no_socket_is_served() {
         let mut engine = Engine::spawn_on(data.path(), Some(&web.path()));
         engine.hello();
         engine.listen(port);
-        let (_, token) = pair(&mut engine, port, "Pixel 9").await;
+        let (_, token) = pair(&mut engine, port, PHONE).await;
         token
     };
     // The first engine is gone; the next opens the same store, the gateway on.
@@ -1476,7 +1577,7 @@ async fn a_paired_tab_cannot_reset_the_desktops_commands() {
     let mut engine = Engine::start(&web);
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     engine.snapshot_where(|snapshot| {
         snapshot["gateway"]["devices"][0]["connected"] == true && hosts_settled(snapshot)
     });
@@ -1548,7 +1649,7 @@ async fn a_paired_tab_keeps_the_desktops_commands_and_changes_another_row() {
     assert_eq!(set["ok"], true, "{set}");
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     engine.snapshot_where(|snapshot| {
         snapshot["gateway"]["devices"][0]["connected"] == true && hosts_settled(snapshot)
     });
@@ -1638,7 +1739,7 @@ async fn a_remote_restore_that_brings_back_a_command_or_a_prompt_is_refused() {
     }
     let port = free_port();
     engine.listen(port);
-    let (mut socket, _) = pair(&mut engine, port, "Pixel 9").await;
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
     engine.snapshot_where(|snapshot| {
         snapshot["gateway"]["devices"][0]["connected"] == true && hosts_settled(snapshot)
     });
@@ -1683,5 +1784,544 @@ async fn a_remote_restore_that_brings_back_a_command_or_a_prompt_is_refused() {
         taken["layer"]["flows"]["feature"]["steps"]["qa"]["on"], false,
         "{taken}"
     );
-    assert_eq!(taken["via"], "Pixel 9", "{taken}");
+    assert_eq!(taken["via"], "Chrome on Android", "{taken}");
+}
+
+// --- Pairing by itself, the QR code and PAIR (user-flow P6, Task 10) ---
+
+/// The fake's DNS name, without its last dot (D16).
+#[cfg(unix)]
+const DNS_NAME: &str = "desk.tail-example.invalid";
+/// The desktop's own login on the fake.
+#[cfg(unix)]
+const LOGIN: &str = "user@example.invalid";
+/// A phone of the desktop's own Tailscale user: another node's address.
+#[cfg(unix)]
+const PHONE_IP: &str = "100.64.0.2";
+
+/// A remote HUD on the fake Tailscale: an engine whose `remote.on` made the fake serve its
+/// socket through the fake's proxy (whose pid is the one `--tailscale-peer-pid` names).
+#[cfg(unix)]
+struct Tailnet {
+    engine: Engine,
+    fake: FakeTailnet,
+    port: u16,
+    _web: WebRoot,
+    _fake_dir: TempDir,
+}
+
+#[cfg(unix)]
+impl Tailnet {
+    fn on() -> Self {
+        let web = WebRoot::new();
+        let fake_dir = TempDir::new().unwrap();
+        let fake = FakeTailnet::new(fake_dir.path());
+        let port = free_port();
+        let mut engine = Engine::on_tailnet(&web, &fake, port);
+        let on = engine.call(json!({"type": "remote.on"}));
+        assert_eq!(on["ok"], true, "{on}");
+        engine.snapshot_where(|snapshot| snapshot["gateway"]["listening"] == true);
+        Self {
+            engine,
+            fake,
+            port,
+            _web: web,
+            _fake_dir: fake_dir,
+        }
+    }
+
+    /// The `status` calls the fake logged so far.
+    fn status_reads(&self) -> usize {
+        self.fake
+            .argv_log()
+            .iter()
+            .filter(|argv| argv.first().map(String::as_str) == Some("status"))
+            .count()
+    }
+
+    /// A socket through the fake proxy, as Tailscale's serve brings a browser of the tailnet:
+    /// `login` the tailnet user the proxy names (none: a tagged source), from `source`.
+    async fn through_proxy(&self, login: Option<&str>, source: &str) -> Socket {
+        let proxy = self.fake.proxy_port().expect("the fake serves a proxy");
+        let origin = format!("https://{DNS_NAME}");
+        let mut headers = vec![
+            ("origin", origin.as_str()),
+            ("user-agent", IPHONE),
+            ("x-fake-tailnet-source", source),
+        ];
+        if let Some(login) = login {
+            headers.push(("x-fake-tailnet-login", login));
+        }
+        connect_to(&format!("ws://127.0.0.1:{proxy}/ws"), &headers)
+            .await
+            .unwrap()
+    }
+
+    /// A join through the fake proxy: what came back first.
+    async fn join(&self, login: Option<&str>, source: &str) -> (Socket, Received) {
+        let mut socket = self.through_proxy(login, source).await;
+        send(
+            &mut socket,
+            &json!({"join": true, "protocol": PROTOCOL_VERSION}),
+        )
+        .await;
+        let first = receive(&mut socket).await;
+        (socket, first)
+    }
+}
+
+#[cfg(unix)]
+fn not_by_itself() -> Received {
+    Received::Closed(4403, "not by itself".to_owned())
+}
+
+/// D3, §9.7: the desktop's own Tailscale user, on the Tailscale-only channel through
+/// Tailscale's process, opens the HUD with no code.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_desktops_own_user_on_the_channel_pairs_by_itself() {
+    let tailnet = Tailnet::on();
+
+    let (mut socket, first) = tailnet.join(Some(LOGIN), PHONE_IP).await;
+
+    let Received::Frame(paired) = first else {
+        panic!("paired, not {first:?}")
+    };
+    assert_eq!(paired["type"], "paired", "{paired}");
+    assert_eq!(paired["name"], "Safari on iPhone");
+    assert_eq!(paired["token"].as_str().unwrap().len(), 64);
+    let snapshot = frame(&mut socket).await;
+    assert_eq!(snapshot["type"], "snapshot", "{snapshot}");
+    assert_eq!(
+        snapshot["gateway"]["tailscale"]["login"],
+        Value::Null,
+        "a remote snapshot has no login (D9)"
+    );
+}
+
+/// D15, D18: a device that paired by itself is listed so, and the desktop is told once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_device_paired_by_itself_is_listed_paired_by_itself() {
+    let mut tailnet = Tailnet::on();
+
+    let (_socket, first) = tailnet.join(Some(LOGIN), PHONE_IP).await;
+
+    assert!(matches!(first, Received::Frame(_)), "{first:?}");
+    let mut notified = Vec::new();
+    while !tailnet.engine.snapshot["gateway"]["devices"][0].is_object() || notified.is_empty() {
+        let frame = tailnet.engine.next_within(READ_TIMEOUT);
+        if frame["type"] == "notify" {
+            notified.push(frame);
+        }
+    }
+    let device = &tailnet.engine.snapshot["gateway"]["devices"][0];
+    assert_eq!(
+        (&device["name"], &device["pairedBy"]),
+        (&json!("Safari on iPhone"), &json!("itself"))
+    );
+    assert_eq!(
+        notified[0]["title"], "Safari on iPhone paired by itself",
+        "{notified:?}"
+    );
+    let later = tailnet.engine.quiet_for(Duration::from_millis(300));
+    assert!(
+        later.iter().all(|frame| frame["type"] != "notify"),
+        "one notification: {later:?}"
+    );
+}
+
+/// Review Focus 1: on the loopback port a forged login is not even read: the join pairs
+/// nothing, and no `tailscale status` runs for it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_header_on_the_tcp_listener_pairs_nothing() {
+    let tailnet = Tailnet::on();
+    let reads = tailnet.status_reads();
+    let mut socket = connect_with(
+        tailnet.port,
+        &[
+            ("tailscale-user-login", LOGIN),
+            ("x-forwarded-for", PHONE_IP),
+            ("user-agent", IPHONE),
+        ],
+    )
+    .await
+    .unwrap();
+
+    send(
+        &mut socket,
+        &json!({"join": true, "protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+
+    assert_eq!(receive(&mut socket).await, not_by_itself());
+    assert_eq!(tailnet.status_reads(), reads, "no status read for it");
+    assert_eq!(tailnet.engine.store()["gateway"]["devices"], json!([]));
+}
+
+/// Review Focus 1, D1: a program of the user's own uid (not Tailscale's process) on the
+/// socket, with everything Tailscale would send, pairs nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_same_uid_peer_on_the_socket_pairs_nothing() {
+    let tailnet = Tailnet::on();
+    let path = tailnet.engine.data.join("remote").join("gateway.sock");
+    let stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+    let mut request = format!("ws://{DNS_NAME}/ws").into_client_request().unwrap();
+    for (name, value) in [
+        ("origin", format!("https://{DNS_NAME}")),
+        ("tailscale-user-login", LOGIN.to_owned()),
+        ("x-forwarded-for", PHONE_IP.to_owned()),
+        ("x-forwarded-host", DNS_NAME.to_owned()),
+        ("user-agent", IPHONE.to_owned()),
+    ] {
+        request
+            .headers_mut()
+            .insert(name, HeaderValue::from_str(&value).unwrap());
+    }
+    let (mut socket, _) = tokio_tungstenite::client_async(request, stream)
+        .await
+        .unwrap();
+
+    socket
+        .send(Message::text(
+            json!({"join": true, "protocol": PROTOCOL_VERSION}).to_string(),
+        ))
+        .await
+        .unwrap();
+
+    let closed = loop {
+        match tokio::time::timeout(READ_TIMEOUT, socket.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(Message::Close(frame))) => {
+                break frame.map(|frame| (u16::from(frame.code), frame.reason.to_string()));
+            }
+            Some(Ok(Message::Text(text))) => panic!("no frame: {text}"),
+            Some(Ok(_)) => {}
+            other => panic!("a close, not {other:?}"),
+        }
+    };
+    assert_eq!(closed, Some((4403, "not by itself".to_owned())));
+    assert_eq!(tailnet.engine.store()["gateway"]["devices"], json!([]));
+}
+
+/// D3: another Tailscale user of the tailnet gets the QR path.
+#[cfg(unix)]
+#[tokio::test]
+async fn another_tailscale_user_gets_4403_not_by_itself() {
+    let tailnet = Tailnet::on();
+
+    let (_socket, first) = tailnet.join(Some("other@example.invalid"), PHONE_IP).await;
+
+    assert_eq!(first, not_by_itself());
+}
+
+/// D3: a tagged source (no login header) gets the QR path.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_join_with_no_login_pairs_nothing() {
+    let tailnet = Tailnet::on();
+
+    let (_socket, first) = tailnet.join(None, PHONE_IP).await;
+
+    assert_eq!(first, not_by_itself());
+}
+
+/// Review Focus 3: the desktop's login changed since the last read; the join reads status
+/// fresh, so the old login pairs nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_join_after_the_login_changed_pairs_nothing() {
+    let tailnet = Tailnet::on();
+    tailnet.fake.login("new@example.invalid");
+
+    let (_socket, first) = tailnet.join(Some(LOGIN), PHONE_IP).await;
+
+    assert_eq!(first, not_by_itself());
+}
+
+/// Review Focus 1, D3: a request from the desktop to its own serve address needs to forge
+/// nothing, and pairs nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_join_from_the_desktops_own_address_pairs_nothing() {
+    let tailnet = Tailnet::on();
+
+    let (_socket, first) = tailnet.join(Some(LOGIN), "100.64.0.1").await;
+
+    assert_eq!(first, not_by_itself());
+}
+
+/// D7: with "pair by itself" off, the desktop's own user gets the QR path too.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_join_with_the_switch_off_pairs_nothing() {
+    let mut tailnet = Tailnet::on();
+    let set = tailnet
+        .engine
+        .call(json!({"type": "gateway.set", "pairByItself": false}));
+    assert_eq!(set["ok"], true, "{set}");
+
+    let (_socket, first) = tailnet.join(Some(LOGIN), PHONE_IP).await;
+
+    assert_eq!(first, not_by_itself());
+}
+
+/// D5: the pair address holds the code in its fragment, which a browser never sends.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_pair_url_holds_the_code_in_the_fragment() {
+    let mut tailnet = Tailnet::on();
+
+    let reply = tailnet.engine.call(json!({"type": "gateway.pair"}));
+
+    let code = reply["result"]["code"].as_str().unwrap();
+    assert_eq!(
+        reply["result"]["url"],
+        format!("https://{DNS_NAME}/#pair={code}")
+    );
+}
+
+/// D5, D15: a right code makes an ask, named by the fixed lists, with no code in any
+/// snapshot; PAIR at the desktop lets the device in "with a code".
+#[tokio::test]
+async fn a_right_code_makes_an_ask_and_pair_answers_it() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let code = engine.code();
+
+    let (mut socket, asked) = ask_with(port, &code, IPHONE).await;
+
+    let Received::Frame(asked) = asked else {
+        panic!("asked, not {asked:?}")
+    };
+    assert_eq!(
+        (&asked["type"], &asked["name"]),
+        (&json!("asked"), &json!("Safari on iPhone"))
+    );
+    let asking = engine.snapshot_where(|snapshot| snapshot["gateway"]["asks"][0].is_object());
+    assert_eq!(asking["gateway"]["asks"][0]["id"], asked["ask"]);
+    assert!(!asking.to_string().contains(&code), "no code in a snapshot");
+    let pressed = engine.answer(&asked["ask"], true);
+    assert_eq!(pressed["ok"], true, "{pressed}");
+    let paired = frame(&mut socket).await;
+    assert_eq!(
+        (&paired["type"], &paired["name"]),
+        (&json!("paired"), &json!("Safari on iPhone"))
+    );
+    let listed = engine.snapshot_where(|snapshot| snapshot["gateway"]["devices"][0].is_object());
+    assert_eq!(listed["gateway"]["devices"][0]["pairedBy"], "code");
+    assert_eq!(listed["gateway"]["asks"], json!([]));
+}
+
+/// D15: DENY closes the asking socket `4403 denied`, and pairs nothing.
+#[tokio::test]
+async fn deny_closes_the_asking_socket_4403_denied() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let code = engine.code();
+    let (mut socket, asked) = ask_with(port, &code, IPHONE).await;
+    let Received::Frame(asked) = asked else {
+        panic!("asked, not {asked:?}")
+    };
+
+    let pressed = engine.answer(&asked["ask"], false);
+
+    assert_eq!(pressed["ok"], true, "{pressed}");
+    assert_eq!(
+        receive(&mut socket).await,
+        Received::Closed(4403, "denied".to_owned())
+    );
+    assert_eq!(engine.store()["gateway"]["devices"], json!([]));
+}
+
+/// D4: a paired device may press PAIR on another device's ask.
+#[tokio::test]
+async fn a_paired_device_may_press_pair() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let (mut phone, _) = pair(&mut engine, port, PHONE).await;
+    let code = engine.code();
+    let (mut laptop, asked) = ask_with(port, &code, LAPTOP).await;
+    let Received::Frame(asked) = asked else {
+        panic!("asked, not {asked:?}")
+    };
+
+    send(
+        &mut phone,
+        &json!({"type": "gateway.answer", "req": "p1", "ask": asked["ask"], "pair": true}),
+    )
+    .await;
+
+    let (_, reply) = reply_to(&mut phone, "p1").await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    let paired = frame(&mut laptop).await;
+    assert_eq!(
+        (&paired["type"], &paired["name"]),
+        (&json!("paired"), &json!("Firefox on Linux"))
+    );
+}
+
+/// Review Focus 4: a wrong code makes no ask, so no PAIR card.
+#[tokio::test]
+async fn a_wrong_code_makes_no_ask() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    engine.code();
+
+    let (_socket, first) = ask_with(port, "WRONG000", IPHONE).await;
+
+    assert_eq!(first, Received::Closed(4403, "wrong".to_owned()));
+    assert_eq!(engine.snapshot["gateway"]["asks"], json!([]));
+}
+
+/// D15, Review Focus 4: at most 4 asks at once; an asking socket leaves the unauthenticated
+/// count, so a fifth reaches the actor and is `busy`, not `503`.
+#[tokio::test]
+async fn a_fifth_ask_is_4403_busy() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let mut asking = Vec::new();
+    for _ in 0..4 {
+        let code = engine.code();
+        let (socket, asked) = ask_with(port, &code, IPHONE).await;
+        assert!(matches!(asked, Received::Frame(_)), "{asked:?}");
+        asking.push(socket);
+    }
+    let code = engine.code();
+
+    let (_socket, fifth) = ask_with(port, &code, IPHONE).await;
+
+    assert_eq!(fifth, Received::Closed(4403, "busy".to_owned()));
+}
+
+/// D15: an ask ends when its socket closes: its PAIR card goes.
+#[tokio::test]
+async fn an_ask_ends_when_its_socket_closes() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let code = engine.code();
+    let (socket, _) = ask_with(port, &code, IPHONE).await;
+    engine.snapshot_where(|snapshot| snapshot["gateway"]["asks"][0].is_object());
+
+    close(socket).await;
+
+    engine.snapshot_where(|snapshot| snapshot["gateway"]["asks"] == json!([]));
+}
+
+/// D15: `remote.off` ends every ask.
+#[cfg(unix)]
+#[tokio::test]
+async fn remote_off_ends_every_ask() {
+    let mut tailnet = Tailnet::on();
+    let code = tailnet.engine.code();
+    let (mut socket, asked) = ask_with(tailnet.port, &code, IPHONE).await;
+    assert!(matches!(asked, Received::Frame(_)), "{asked:?}");
+    tailnet
+        .engine
+        .snapshot_where(|snapshot| snapshot["gateway"]["asks"][0].is_object());
+
+    let off = tailnet.engine.call(json!({"type": "remote.off"}));
+
+    assert_eq!(off["ok"], true, "{off}");
+    assert!(
+        matches!(receive(&mut socket).await, Received::Closed(1001, _)),
+        "the asking socket closes"
+    );
+    assert_eq!(tailnet.engine.snapshot["gateway"]["asks"], json!([]));
+}
+
+/// D6: no text a client chose names a device: a `User-Agent` with markup is "A browser on a
+/// device".
+#[tokio::test]
+async fn the_ask_name_comes_from_the_fixed_lists() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let code = engine.code();
+
+    let (_socket, asked) = ask_with(port, &code, "<img src=x onerror=alert(1)> on <b>me</b>").await;
+
+    let Received::Frame(asked) = asked else {
+        panic!("asked, not {asked:?}")
+    };
+    assert_eq!(asked["name"], "A browser on a device");
+}
+
+/// D6: a second Safari on iPhone is "Safari on iPhone 2".
+#[tokio::test]
+async fn a_second_safari_on_iphone_is_named_2() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    pair(&mut engine, port, IPHONE).await;
+    let code = engine.code();
+
+    let (_socket, asked) = ask_with(port, &code, IPHONE).await;
+
+    let Received::Frame(asked) = asked else {
+        panic!("asked, not {asked:?}")
+    };
+    assert_eq!(asked["name"], "Safari on iPhone 2");
+}
+
+/// D4, Review Focus 4: a paired device may not ask for a code, and nothing it is sent holds
+/// one.
+#[tokio::test]
+async fn no_reply_to_a_remote_device_holds_a_code() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
+    let code = engine.code();
+
+    send(&mut socket, &json!({"type": "gateway.pair", "req": "c1"})).await;
+
+    let (snapshots, reply) = reply_to(&mut socket, "c1").await;
+    assert_eq!(reply["ok"], false, "{reply}");
+    for frame in snapshots.iter().chain([&reply]) {
+        assert!(!frame.to_string().contains(&code), "{frame}");
+    }
+}
+
+/// D7, carried item 1: a change of "pair by itself" alone closes no socket.
+#[tokio::test]
+async fn a_switch_only_set_closes_no_socket() {
+    let web = WebRoot::new();
+    let mut engine = Engine::start(&web);
+    let port = free_port();
+    engine.listen(port);
+    let (mut socket, _) = pair(&mut engine, port, PHONE).await;
+
+    let set = engine.call(json!({"type": "gateway.set", "pairByItself": false}));
+
+    assert_eq!(set["ok"], true, "{set}");
+    send(
+        &mut socket,
+        &json!({"type": "inbox.withdraw", "req": "w1", "id": "1793353560000-doc-ab12"}),
+    )
+    .await;
+    let (_, reply) = reply_to(&mut socket, "w1").await;
+    assert_eq!(
+        reply["error"]["code"], "not_found",
+        "the socket still answers"
+    );
 }

@@ -3,7 +3,7 @@ import { batchOf, bgStarts, claudeLog, closeSettings, openRepository, openSettin
 
 /**
  * User-flow P4 Task 19, the store migration (the plan's migration table): `fixtures/stores/schema-8-flows.json`, a store
- * P3's build left, opens at schema 10. Its Setup's step-shaped rows, its `repoSettings` doc's settings, the hand-off text
+ * P3's build left, opens at schema 11. Its Setup's step-shaped rows, its `repoSettings` doc's settings, the hand-off text
  * and the skill override are one taken `flows` doc of acme/demo, so each moved value shows SET HERE in the Flows tab;
  * the Feature Item acme-demo-17 runs on with its Worker gh-17 (no new start); the hand-off Item acme-demo-20 is blocked
  * "hand-off is now Research" and its cause Agent is stopped.
@@ -20,8 +20,8 @@ function stepCard(key) {
 }
 
 describe("an old store in the app: a schema-8 store opens with its moved values in the Flows tab, its Feature Item running, its hand-off Item blocked", () => {
-  it("opens at schema 10 with batch run open and one migrated flows doc of acme/demo", async () => {
-    await waitUntil(() => store().schema === 10 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 10 with batch run open" });
+  it("opens at schema 11 with batch run open and one migrated flows doc of acme/demo", async () => {
+    await waitUntil(() => store().schema === 11 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 11 with batch run open" });
     const docs = Object.entries(store().inbox).filter(([, doc]) => doc.kind === "flows" && doc.repo === REPO);
     expect(docs.map(([id]) => id)).toEqual(["migrated-flows-acme--demo"]);
     expect(store().skills).toBeUndefined();

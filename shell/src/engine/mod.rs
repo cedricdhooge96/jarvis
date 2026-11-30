@@ -9,4 +9,4 @@ mod supervisor;
 pub use launch::{LaunchSpec, native_launch};
 pub use policy::{Decision, RunRecord, StopReason, restart_decision};
 pub use relay::ChannelSink;
-pub use supervisor::{EngineControl, FrameSink, SendError, Supervisor};
+pub use supervisor::{EngineControl, FrameSink, SendError, SnapshotLine, Supervisor};

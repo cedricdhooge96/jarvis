@@ -9,7 +9,8 @@ import type { HostView } from "./protocol/generated/HostView";
 import type { InboxEntry } from "./protocol/generated/InboxEntry";
 import { fixedClock } from "./store/clock";
 import type { GatewayView } from "./protocol/generated/GatewayView";
-import { FIXTURE_NAMES, FixturePairing, FixtureTransport, loadFixture, type FixtureBoard, type FixtureIssue, type RepoFacts } from "./transport/fixture";
+import { FIXTURE_NAMES, FixturePairing, FixtureTransport, loadFixture, type CannedKind, type FixtureBoard, type FixtureIssue, type RepoFacts } from "./transport/fixture";
+import { flowCase } from "./transport/fixtureViews";
 import type { RepoChoice } from "./protocol/generated/RepoChoice";
 import type { ShellApi } from "./transport/shell";
 import type { UpdateStatus } from "./model/settings/update";
@@ -63,8 +64,12 @@ export type DevHook = {
   setRatingsInFlight(items: string[]): void;
   /** Sets Items' step strips as the engine derives them (`FixtureTransport.setStrips`): board 5.14's strip of a flow reads them. */
   setStrips(strips: Record<string, StepStrip>): void;
-  /** What the next `flows.save` answers (`FixtureTransport.setFlowsSave`): the write guard's lines, or the engine's refusal. */
+  /** What each `flows.save` answers from now on (`FixtureTransport.setFlowsSave`): a PR, the write guard's lines, or the engine's refusal. */
   setFlowsSave(outcome: Parameters<FixtureTransport["setFlowsSave"]>[0]): void;
+  /** What each request of a flow kind answers from now on (`FixtureTransport.setReply`): the engine's answer, as a spec gives it. */
+  setReply(reply: { kind: CannedKind; outcome: Parameters<FixtureTransport["setReply"]>[1]; match?: Record<string, unknown> }): void;
+  /** Shows the flows and My defaults of the case `name` of `fixtures/flow-views.json` (`FixtureTransport.setFlows`). */
+  setFlowCase(name: string): void;
   /** What the shell's next `update_check` answers (About checks once when it opens): board 7.3's lines read it. */
   setUpdate(status: UpdateStatus): void;
 };
@@ -90,7 +95,8 @@ export type FixtureStartup = { parts: HudParts; pairing: PairingPort | null };
  * `?role=remote` mounts it as a remote tab of the gateway (no shell, Ruling RB-11), paired: its
  * `FixturePairing` starts linked, and the tab's sign-out shows the pair screen. `?pair` (remote too)
  * shows the pair screen first, which links on the fake engine's code (`FixturePairing`);
- * `?pair=out-of-date` shows it as a page the gateway closed for another protocol.
+ * `?pair=out-of-date` shows it as a page the gateway closed for another protocol, `?pair=scanned` with the code of
+ * the address (board 7.5).
  * A bare `?fixture=<name>` is the desktop.
  */
 export function fixtureStartup(fixtureName: string, params: URLSearchParams = new URLSearchParams()): FixtureStartup {
@@ -104,7 +110,7 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
   // A remote tab is a paired device's: the fake engine marks its approvals with the device, as the gateway does.
   const transport = new FixtureTransport(fixture, remote ? { device: "Phone" } : {});
   // A remote tab always has a pairing, so its sign-out has one to forget: linked unless `&pair`.
-  const pairing = remote ? new FixturePairing({ outOfDate: params.get("pair") === "out-of-date", linked: !pairs }) : null;
+  const pairing = remote ? new FixturePairing({ outOfDate: params.get("pair") === "out-of-date", scanned: params.get("pair") === "scanned", linked: !pairs }) : null;
   let fixtureNotifications = true;
   const openedSignIns: string[] = [];
   let update: UpdateStatus = { state: "upToDate", current: "0.2.0" };
@@ -164,6 +170,8 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
     setHolds: (holds) => transport.setHolds(holds),
     setStrips: (strips) => transport.setStrips(strips),
     setFlowsSave: (outcome) => transport.setFlowsSave(outcome),
+    setReply: ({ kind, outcome, match }) => transport.setReply(kind, outcome, match),
+    setFlowCase: (name) => transport.setFlows(flowCase(name)),
     setStartsInFlight: (items) => transport.setStartsInFlight(items),
     setRatingsInFlight: (items) => transport.setRatingsInFlight(items),
     setUpdate: (status) => {

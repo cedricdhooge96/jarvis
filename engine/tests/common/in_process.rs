@@ -149,6 +149,7 @@ fn connected_after(
                 runner: Arc::new(BoardRunner::new(github, hosts.tokens())),
                 hosts,
                 host_events,
+                tailnet: Arc::new(jarvis_engine::tailnet::NoTailnet),
             };
             let (shell, engine) = tokio::io::duplex(1 << 20);
             let (engine_in, engine_out) = tokio::io::split(engine);

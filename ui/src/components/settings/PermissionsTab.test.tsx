@@ -2,6 +2,7 @@ import { waitFor, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../../index.css";
+import type { AllowEntry } from "../../protocol/generated/AllowEntry";
 import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { RepoSetup } from "../../protocol/generated/RepoSetup";
 import type { Request } from "../../protocol/generated/Request";
@@ -52,8 +53,12 @@ type Repos = NonNullable<NonNullable<Parameters<typeof seeded>[0]>["repos"]>;
 const setupDocs = (app: Mounted) =>
   app.transport.sent.flatMap((request: Request) => (request.type === "inbox.add" && request.doc.kind === "repoSetup" ? [request.doc as Extract<InboxDoc, { kind: "repoSetup" }>] : []));
 
-async function openPermissions(role: "desktop" | "remote" = "desktop", repos: Repos = SITE): Promise<Mounted> {
+/** Settings › Repositories › acme/site › Permissions; with `shown`, the allow list the engine shows (Ask's baseline). */
+async function openPermissions(role: "desktop" | "remote" = "desktop", repos: Repos = SITE, shown?: AllowEntry[]): Promise<Mounted> {
   const app = mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos }), role });
+  if (shown !== undefined) {
+    app.transport.setRepoFacts({ "acme/site": { access: null, clones: [], shownAllowList: shown } });
+  }
   await openSettings("repositories");
   await waitFor(() => expect(section().querySelector("[data-repo-page=setup]")).toBeTruthy());
   await userEvent.click(within(section()).getByRole("tab", { name: "Permissions" }));
@@ -162,8 +167,22 @@ const ASK_SITE = {
   },
 };
 
+/**
+ * The list the engine shows for ASK_SITE (`allow_list::shown`, D11, which its tests pin): the local git commands as
+ * prefixes, then the install and the check, exact, each DEFAULT; each of `removed` unticked.
+ */
+const askShown = (removed: readonly string[] = []) =>
+  [
+    ...["git status", "git diff", "git log", "git show", "git add", "git commit", "git restore", "git stash", "git rev-parse"].map((text) => ({ text, match: "prefix" as const })),
+    { text: "pnpm install", match: "exact" as const },
+    { text: "pnpm test", match: "exact" as const },
+  ].map((entry) => ({ ...entry, granted: !removed.includes(entry.text), source: "baseline" as const }));
+
+/** acme/site's shown list as the engine sends it (the fake derives no baseline). */
+const showAsk = (app: Mounted, removed: readonly string[] = []) => app.transport.setRepoFacts({ "acme/site": { access: null, clones: [], shownAllowList: askShown(removed) } });
+
 test("in_ask_mode_remove_of_a_default_row_writes_an_unticked_baseline_entry", async () => {
-  const app = await openPermissions("desktop", ASK_SITE);
+  const app = await openPermissions("desktop", ASK_SITE, askShown());
   const stash = () => panel().querySelector<HTMLElement>('[data-entry="git stash"]')!;
 
   expect(stash().querySelector("[data-part=source]")?.textContent).toBe("Default");
@@ -176,6 +195,8 @@ test("in_ask_mode_remove_of_a_default_row_writes_an_unticked_baseline_entry", as
   await apply();
   // The doc stores only what the user decided: the removal, never the baseline the engine derives (Ruling R24).
   await waitFor(() => expect(setupDocs(app).at(-1)?.rows.allowList).toEqual([{ text: "git stash", match: "prefix", granted: false, source: "baseline" }]));
+  // The engine then shows the removal (and the list as stored holds it).
+  showAsk(app, ["git stash"]);
   await waitFor(() => expect(stash().querySelector("[data-part=source]")?.textContent).toBe("Default · removed"));
   expect(panel().querySelector('[data-entry="pnpm test"] [data-part=source]')?.textContent).toBe("Default");
 });
@@ -192,7 +213,8 @@ const FOLDED_SITE = {
 };
 
 test("a_change_applies_to_the_stored_list: Remove of a folded DEFAULT row stores its removal, and other entries stay (Ruling R43)", async () => {
-  const app = await openPermissions("desktop", FOLDED_SITE);
+  // The engine folds the user's `pnpm test` into the baseline's: one row.
+  const app = await openPermissions("desktop", FOLDED_SITE, askShown());
   const row = () => panel().querySelector<HTMLElement>('[data-entry="pnpm test"]')!;
 
   // Listed once, as the baseline's.

@@ -14,7 +14,7 @@ import type { LiveBatch } from "../model/liveBatch";
 import type { StepStrip } from "../protocol/generated/StepStrip";
 import { STEPS } from "../model/strip";
 import { HISTORY_COLLAPSED_KEY } from "./History";
-import { atWindow, FIXED_NOW, mountApp, PHONE_WINDOW, SAMPLES, seeded, unmountAll, wakeAt, type Mounted } from "./test-support";
+import { atWindow, DESKTOP_WINDOW, FIXED_NOW, mountApp, PHONE_WINDOW, SAMPLES, seeded, unmountAll, wakeAt, type Mounted } from "./test-support";
 
 afterEach(unmountAll);
 
@@ -134,24 +134,27 @@ describe("TLDR panel", () => {
     expect(card.textContent).toContain("The run list already puts");
   });
 
+  // A desktop's line: a phone lists every open card in its Needs you list instead (board 7.6).
   test("shows only the selected item's questions, and names the items whose questions it hides", async () => {
-    const app = mountApp({ fixture: TWO_ITEMS });
-    await screen.findByTestId("question-acme-demo-101-1");
+    await atWindow(DESKTOP_WINDOW, async () => {
+      const app = mountApp({ fixture: TWO_ITEMS });
+      await screen.findByTestId("question-acme-demo-101-1");
 
-    select("acme-demo-100");
-    await waitFor(() => expect(screen.queryByTestId("question-acme-demo-101-1")).toBeNull());
-    expect(question().textContent).toContain("No open question on this item.");
-    const elsewhere = within(question()).getByText("Open questions on").parentElement!;
-    expect(elsewhere.localName).toBe("p");
-    const name = within(elsewhere).getByRole("button", { name: "demo-101" });
-    expect(name.dataset).toMatchObject({ action: "select", item: "acme-demo-101" });
-    expect(elsewhere.children).toHaveLength(2);
+      select("acme-demo-100");
+      await waitFor(() => expect(screen.queryByTestId("question-acme-demo-101-1")).toBeNull());
+      expect(question().textContent).toContain("No open question on this item.");
+      const elsewhere = within(question()).getByText("Open questions on").parentElement!;
+      expect(elsewhere.localName).toBe("p");
+      const name = within(elsewhere).getByRole("button", { name: "demo-101" });
+      expect(name.dataset).toMatchObject({ action: "select", item: "acme-demo-101" });
+      expect(elsewhere.children).toHaveLength(2);
 
-    await userEvent.click(name);
-    await screen.findByTestId("question-acme-demo-101-1");
-    expect(within(question()).queryByText("Open questions on")).toBeNull();
-    expect(screen.getByTestId("hex-acme-demo-101").getAttribute("aria-pressed")).toBe("true");
-    expect(app.transport.sent).toEqual([]);
+      await userEvent.click(name);
+      await screen.findByTestId("question-acme-demo-101-1");
+      expect(within(question()).queryByText("Open questions on")).toBeNull();
+      expect(screen.getByTestId("hex-acme-demo-101").getAttribute("aria-pressed")).toBe("true");
+      expect(app.transport.sent).toEqual([]);
+    });
   });
 
   test("the line of the other Items' open Questions sits right above the first card", async () => {

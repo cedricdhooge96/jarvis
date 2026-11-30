@@ -5,6 +5,15 @@
 //! the tokens a device holds ([`Token`], stored only as its [`TokenHash`]) and the pairing
 //! ([`Pairing`]): one code at a time, held in the actor's memory, never in the store. Every
 //! rule here is pure: the randomness a code, a token or a device id needs is handed in.
+//!
+//! User-flow P6 (Task 6, the wire): each device says how it paired ([`PairedBy`]: with a code,
+//! or by itself on the Tailscale-only channel), the store keeps the switch "pair by itself"
+//! beside the settings ([`Gateway::pair_by_itself`], so a change of it closes no socket, D7),
+//! a code lives 10 minutes (D5), a device that waits for PAIR is a [`PairingAsk`] (memory
+//! only, D15), and a device's name comes from [`device_name_of`] (D6). Task 10: the fixed lists
+//! (browsers, systems, a number for a name taken), the asks' bound ([`may_ask`], at most
+//! [`MAX_ASKS`]), the pair address ([`pair_url`]) and which device a join by itself replaces
+//! ([`Gateway::replaced_by_a_join`], D18).
 
 use std::fmt;
 
@@ -31,11 +40,30 @@ pub(crate) const PAIRING_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXY
 /// How many letters a pairing code has.
 pub(crate) const PAIRING_CODE_LEN: usize = 8;
 
-/// How long a pairing code is good for: 5 minutes, in milliseconds.
-pub(crate) const PAIRING_TTL_MS: i64 = 5 * 60 * 1000;
+/// How long a pairing code, and a pairing ask, is good for: 10 minutes, in milliseconds (D5,
+/// spec: "the one-time QR code (10 minutes)").
+pub(crate) const PAIRING_TTL_MS: i64 = 10 * 60 * 1000;
 
 /// How many codes a pairing takes in total, right or wrong.
 pub(crate) const PAIRING_TRIES: u8 = 5;
+
+/// The most pairing asks open at once (D15): one more is `4403 busy`, so a local program
+/// cannot fill the desktop with PAIR cards.
+pub const MAX_ASKS: usize = 4;
+
+/// How many devices paired by itself may share one name of the fixed lists (D18): a join by
+/// itself past it replaces the oldest of them, so a phone that clears its storage does not grow
+/// the list without end.
+pub(crate) const MAX_SAME_NAME_BY_ITSELF: usize = 8;
+
+/// Whether "pair by itself" is on in a new store and in a store from before schema 11 (a P5
+/// store, whose gateway has no such key): on, as spec §5.7 says. This awaits the user's ruling
+/// at Task 5 (the plan's "Rulings still to take at Task 5", finding 2 (a): keep it on, or off):
+/// a flip is this line and the test `a_p5_store_has_pair_by_itself_on`.
+pub const PAIR_BY_ITSELF_DEFAULT: bool = true;
+
+/// The name of a device whose browser and system the fixed lists do not know (D6).
+const UNKNOWN_DEVICE_NAME: &str = "A browser on a device";
 
 /// How old a device's stored `lastSeenAt` must be before a new sight of it is committed
 /// (Ruling RB-4): each commit rewrites the store and sends every client a snapshot.
@@ -308,14 +336,30 @@ impl Default for GatewaySettings {
     }
 }
 
+/// How a device paired: with a one-time code and PAIR, or by itself on the Tailscale-only
+/// channel (D3). A device stored before schema 11 paired with a code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PairedBy {
+    /// With a code: the HUD says "paired with a code".
+    #[default]
+    Code,
+    /// By itself: the HUD says "paired by itself" (D18).
+    Itself,
+}
+
 /// A paired device, as the store keeps it: its token only as a hash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     /// Its id.
     pub id: DeviceId,
-    /// The name the user gave it at `gateway.pair`.
+    /// Its name: the one `gateway.pair` gave, else the fixed lists' ([`device_name_of`]).
     pub name: DeviceName,
+    /// How it paired; a device stored before schema 11 reads as [`PairedBy::Code`].
+    #[serde(default)]
+    pub paired_by: PairedBy,
     /// The SHA-256 of its token.
     pub token_hash: TokenHash,
     /// When its pairing landed.
@@ -336,13 +380,36 @@ pub struct DeviceAuth {
     pub hash: TokenHash,
 }
 
-/// The gateway as the store keeps it: its settings and the paired devices, in pairing order.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The gateway as the store keeps it: its settings, the switch "pair by itself" and the paired
+/// devices, in pairing order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Gateway {
     /// Whether it listens, and where.
     pub settings: GatewaySettings,
+    /// Whether a join on the Tailscale-only channel by the desktop's own Tailscale user pairs
+    /// by itself (D3, D7). Beside the settings, not in them: a change of it is no new start, so
+    /// it closes no socket. A store before schema 11 reads [`PAIR_BY_ITSELF_DEFAULT`].
+    #[serde(default = "pair_by_itself_default")]
+    pub pair_by_itself: bool,
     /// The paired devices.
     pub devices: Vec<Device>,
+}
+
+/// [`PAIR_BY_ITSELF_DEFAULT`], for serde.
+fn pair_by_itself_default() -> bool {
+    PAIR_BY_ITSELF_DEFAULT
+}
+
+impl Default for Gateway {
+    /// Off on its default port, "pair by itself" at [`PAIR_BY_ITSELF_DEFAULT`], no device.
+    fn default() -> Self {
+        Self {
+            settings: GatewaySettings::default(),
+            pair_by_itself: PAIR_BY_ITSELF_DEFAULT,
+            devices: Vec::new(),
+        }
+    }
 }
 
 impl Gateway {
@@ -364,6 +431,19 @@ impl Gateway {
         let before = self.devices.len();
         self.devices.retain(|device| device.id != *id);
         self.devices.len() != before
+    }
+
+    /// The device a join by itself named `base` (the fixed lists' name, no number) replaces
+    /// (D18): the oldest of the devices paired by itself under that name, numbered or not, once
+    /// [`MAX_SAME_NAME_BY_ITSELF`] of them are paired. A device paired with a code is never
+    /// replaced: the user let it in by hand.
+    #[must_use]
+    pub fn replaced_by_a_join(&self, base: &DeviceName) -> Option<DeviceId> {
+        let mut named = self.devices.iter().filter(|device| {
+            device.paired_by == PairedBy::Itself && is_named(device.name.as_str(), base.as_str())
+        });
+        let oldest = named.next()?;
+        (named.count() + 1 >= MAX_SAME_NAME_BY_ITSELF).then(|| oldest.id.clone())
     }
 
     /// Notes that device `id` was seen at `now`; `true` when that changed its `lastSeenAt`,
@@ -446,13 +526,16 @@ pub enum PairRefusal {
     /// The pairing took [`PAIRING_TRIES`] codes already.
     #[error("too many tries")]
     TooManyTries,
+    /// [`MAX_ASKS`] asks wait for PAIR already (D15): the code is not read.
+    #[error("busy")]
+    Busy,
 }
 
-/// The one pending pairing: the name `gateway.pair` gave, its code, until when it is good,
-/// and how many codes it took. The actor holds it in memory; a new `gateway.pair` replaces it.
+/// The one pending pairing: its code, until when it is good, and how many codes it took. The
+/// actor holds it in memory; a new `gateway.pair` replaces it. A right code makes a
+/// [`PairingAsk`], which waits for PAIR (D5).
 #[derive(Debug, Clone)]
 pub struct Pairing {
-    name: DeviceName,
     code: PairingCode,
     expires_at: Timestamp,
     tries: u8,
@@ -460,22 +543,15 @@ pub struct Pairing {
 }
 
 impl Pairing {
-    /// A pairing of a device to be called `name`, asked at `now`, with `code`.
+    /// A pairing asked at `now`, with `code`.
     #[must_use]
-    pub fn new(name: DeviceName, now: &Timestamp, code: PairingCode) -> Self {
+    pub fn new(now: &Timestamp, code: PairingCode) -> Self {
         Self {
-            name,
             code,
             expires_at: Timestamp::from_epoch_millis(now.epoch_millis() + PAIRING_TTL_MS),
             tries: 0,
             spent: false,
         }
-    }
-
-    /// The device's name to be.
-    #[must_use]
-    pub fn name(&self) -> &DeviceName {
-        &self.name
     }
 
     /// The code to show at the desktop.
@@ -516,16 +592,194 @@ impl Pairing {
     }
 }
 
+/// A pairing ask's id: 16 lower-case hex digits, from 8 random bytes. No secret: the snapshot
+/// shows it, and `gateway.answer` names it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, TS)]
+#[ts(export, type = "string")]
+pub struct AskId(String);
+
+/// An ask id that is not 16 lower-case hex digits.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("an ask id is 16 lower-case hex digits: {0:?}")]
+pub struct AskIdError(pub String);
+
+impl AskId {
+    /// The id of 8 random bytes.
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; 8]) -> Self {
+        Self(hex(&bytes))
+    }
+
+    /// Wraps `text`.
+    ///
+    /// # Errors
+    /// [`AskIdError`] when `text` is not 16 lower-case hex digits.
+    pub fn new(text: impl Into<String>) -> Result<Self, AskIdError> {
+        let text = text.into();
+        if is_hex(&text, 16) {
+            Ok(Self(text))
+        } else {
+            Err(AskIdError(text))
+        }
+    }
+
+    /// The id as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for AskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Serialize for AskId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for AskId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A **Pairing ask**: a device that typed a right code and waits for PAIR (D5, D15). Memory
+/// only, a live fact: it ends at PAIR, DENY, its 10 minutes, its socket's close, `remote.off`
+/// or an engine restart. It holds no code; its name is the fixed lists' ([`device_name_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingAsk {
+    /// Its id, which `gateway.answer` names.
+    pub id: AskId,
+    /// The device's name to be.
+    pub name: DeviceName,
+    /// When it asked.
+    pub asked_at: Timestamp,
+    /// The first instant it no longer waits: [`PAIRING_TTL_MS`] after it asked.
+    pub expires_at: Timestamp,
+}
+
+impl PairingAsk {
+    /// The ask `id` of a device to be called `name`, made at `now`.
+    #[must_use]
+    pub fn new(id: AskId, name: DeviceName, now: &Timestamp) -> Self {
+        Self {
+            id,
+            name,
+            asked_at: now.clone(),
+            expires_at: Timestamp::from_epoch_millis(now.epoch_millis() + PAIRING_TTL_MS),
+        }
+    }
+
+    /// Whether it still waits for PAIR at `now`: before its `expires_at`.
+    #[must_use]
+    pub fn waits_at(&self, now: &Timestamp) -> bool {
+        *now < self.expires_at
+    }
+}
+
+/// Whether a new ask may open beside the `open` ones (D15): at most [`MAX_ASKS`] at once.
+///
+/// # Errors
+/// [`PairRefusal::Busy`] when [`MAX_ASKS`] are open.
+pub fn may_ask(open: &[PairingAsk]) -> Result<(), PairRefusal> {
+    if open.len() >= MAX_ASKS {
+        return Err(PairRefusal::Busy);
+    }
+    Ok(())
+}
+
+/// The pair address the QR code shows (D5): `https://<dns name>/#pair=<code>`. The code is in
+/// the fragment, which a browser never sends to a server.
+#[must_use]
+pub fn pair_url(dns_name: &str, code: &PairingCode) -> String {
+    format!("https://{dns_name}/#pair={}", code.as_str())
+}
+
+/// The browsers a device's name may say (D6), each with the `User-Agent` words that tell it,
+/// in the order they are tried: Edge says Chrome and Safari too, Chrome says Safari.
+const BROWSERS: [(&str, &[&str]); 4] = [
+    ("Edge", &["Edg/", "EdgA/", "EdgiOS/"]),
+    ("Firefox", &["Firefox/", "FxiOS/"]),
+    ("Chrome", &["Chrome/", "CriOS/"]),
+    ("Safari", &["Safari/"]),
+];
+
+/// The systems a device's name may say (D6), in the order they are tried: an iPhone and an
+/// iPad say "like Mac OS X", Android says Linux.
+const SYSTEMS: [(&str, &[&str]); 6] = [
+    ("iPhone", &["iPhone"]),
+    ("iPad", &["iPad"]),
+    ("Android", &["Android"]),
+    ("Mac", &["Macintosh", "Mac OS X"]),
+    ("Windows", &["Windows"]),
+    ("Linux", &["Linux"]),
+];
+
+/// The first entry of `list` one of whose words `text` holds.
+fn first_named<'a>(list: &[(&'a str, &[&str])], text: &str) -> Option<&'a str> {
+    list.iter()
+        .find(|(_, words)| words.iter().any(|word| text.contains(word)))
+        .map(|(name, _)| *name)
+}
+
+/// The fixed lists' name of a browser, with no number: `<browser> on <system>`, "A browser"
+/// and "a device" for what the lists do not know.
+fn base_name(user_agent: Option<&str>) -> String {
+    let text = user_agent.unwrap_or_default();
+    match (first_named(&BROWSERS, text), first_named(&SYSTEMS, text)) {
+        (None, None) => UNKNOWN_DEVICE_NAME.to_owned(),
+        (browser, system) => format!(
+            "{} on {}",
+            browser.unwrap_or("A browser"),
+            system.unwrap_or("a device")
+        ),
+    }
+}
+
+/// A new device's name, from its browser's `User-Agent` and the names already `taken` (D6):
+/// `<browser> on <system>` from fixed lists, ` 2`, ` 3` for a name taken, so no text a client
+/// chose reaches a card, a history line or a notification.
+#[must_use]
+pub fn device_name_of(user_agent: Option<&str>, taken: &[DeviceName]) -> DeviceName {
+    let base = base_name(user_agent);
+    let free = |name: &str| !taken.iter().any(|taken| taken.as_str() == name);
+    if free(&base) {
+        return DeviceName(base);
+    }
+    let numbered = (2..=taken.len() + 2)
+        .map(|number| format!("{base} {number}"))
+        .find(|name| free(name))
+        .unwrap_or(base);
+    DeviceName(numbered)
+}
+
+/// Whether `name` is `base`, or `base` with a number the fixed lists add (` 2`, ` 3`, …).
+fn is_named(name: &str, base: &str) -> bool {
+    name.strip_prefix(base).is_some_and(|rest| {
+        rest.is_empty()
+            || rest.strip_prefix(' ').is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+            })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_GATEWAY_PORT, Device, DeviceId, DeviceName, Gateway, GatewaySettings,
-        MAX_DEVICE_NAME, PAIRING_ALPHABET, PairRefusal, Pairing, PairingCode, PortRefusal, Token,
-        TokenHash,
+        AskId, DEFAULT_GATEWAY_PORT, Device, DeviceId, DeviceName, Gateway, GatewaySettings,
+        MAX_ASKS, MAX_DEVICE_NAME, PAIR_BY_ITSELF_DEFAULT, PAIRING_ALPHABET, PairRefusal, PairedBy,
+        Pairing, PairingAsk, PairingCode, PortRefusal, Token, TokenHash, device_name_of, may_ask,
+        pair_url,
     };
     use crate::domain::Timestamp;
 
     const NOW: &str = "2026-11-09T12:00:00.000Z";
+    const IPHONE_SAFARI: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 
     fn at(text: &str) -> Timestamp {
         Timestamp::new(text).unwrap()
@@ -533,16 +787,162 @@ mod tests {
 
     fn pairing() -> Pairing {
         Pairing::new(
-            DeviceName::new("Pixel 9").unwrap(),
             &at(NOW),
             PairingCode::from_bits([0x12, 0x34, 0x56, 0x78, 0x9a]),
         )
+    }
+
+    fn name(text: &str) -> DeviceName {
+        DeviceName::new(text).unwrap()
+    }
+
+    /// D6: the browser and the system from closed lists, in an order that reads each right
+    /// (Edge says Chrome and Safari too; an iPhone says "like Mac OS X"; Android says Linux).
+    #[test]
+    fn the_ask_name_comes_from_the_fixed_lists() {
+        let cases = [
+            (Some(IPHONE_SAFARI), "Safari on iPhone"),
+            (
+                Some(
+                    "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0 Mobile/15E148 Safari/604.1",
+                ),
+                "Chrome on iPad",
+            ),
+            (
+                Some(
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+                ),
+                "Chrome on Android",
+            ),
+            (
+                Some(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0",
+                ),
+                "Edge on Windows",
+            ),
+            (
+                Some(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.1; rv:133.0) Gecko/20100101 Firefox/133.0",
+                ),
+                "Firefox on Mac",
+            ),
+            (
+                Some("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"),
+                "Firefox on Linux",
+            ),
+            (Some("curl/8.5.0"), "A browser on a device"),
+            (
+                Some("<script>alert('Safari')</script> on <b>mine</b>"),
+                "A browser on a device",
+            ),
+            (None, "A browser on a device"),
+        ];
+        for (agent, expected) in cases {
+            assert_eq!(device_name_of(agent, &[]).as_str(), expected, "{agent:?}");
+        }
+    }
+
+    /// D6: a name already paired, or asked, takes the next number.
+    #[test]
+    fn a_second_safari_on_iphone_is_named_2() {
+        let taken = [name("Safari on iPhone")];
+        assert_eq!(
+            device_name_of(Some(IPHONE_SAFARI), &taken).as_str(),
+            "Safari on iPhone 2"
+        );
+        let taken = [
+            name("Safari on iPhone"),
+            name("Safari on iPhone 2"),
+            name("Safari on iPhone 4"),
+        ];
+        assert_eq!(
+            device_name_of(Some(IPHONE_SAFARI), &taken).as_str(),
+            "Safari on iPhone 3"
+        );
+    }
+
+    fn by_itself(id: u8, text: &str) -> Device {
+        Device {
+            name: name(text),
+            paired_by: PairedBy::Itself,
+            ..device(&format!("00000000000000{id:02x}"), NOW)
+        }
+    }
+
+    /// D18: a join by itself whose name is paired by itself 8 times already replaces the oldest
+    /// of them; a device paired with a code is never replaced.
+    #[test]
+    fn a_ninth_safari_on_iphone_replaces_the_oldest() {
+        let mut devices = vec![Device {
+            name: name("Safari on iPhone"),
+            ..device("00000000000000ff", NOW)
+        }];
+        devices.push(by_itself(1, "Safari on iPhone 2"));
+        devices.push(by_itself(2, "Chrome on Android"));
+        for n in 3..=9 {
+            devices.push(by_itself(n, &format!("Safari on iPhone {n}")));
+        }
+        let gateway = Gateway {
+            devices,
+            ..Gateway::default()
+        };
+        assert_eq!(
+            gateway.replaced_by_a_join(&name("Safari on iPhone")),
+            Some(DeviceId::new("0000000000000001").unwrap()),
+            "8 paired by itself: the oldest of them goes"
+        );
+        assert_eq!(gateway.replaced_by_a_join(&name("Chrome on Android")), None);
+        let seven = Gateway {
+            devices: gateway.devices[..9].to_vec(),
+            ..Gateway::default()
+        };
+        assert_eq!(
+            seven.replaced_by_a_join(&name("Safari on iPhone")),
+            None,
+            "7 paired by itself and one with a code"
+        );
+    }
+
+    fn ask(id: u8) -> PairingAsk {
+        PairingAsk::new(
+            AskId::from_bytes([id; 8]),
+            name("Safari on iPhone"),
+            &at(NOW),
+        )
+    }
+
+    /// D15: at most 4 asks at once; a fifth is `busy`.
+    #[test]
+    fn a_fifth_ask_is_busy() {
+        let open: Vec<PairingAsk> = (0..4).map(ask).collect();
+        assert_eq!(MAX_ASKS, 4);
+        assert_eq!(may_ask(&open[..3]), Ok(()));
+        assert_eq!(may_ask(&open), Err(PairRefusal::Busy));
+    }
+
+    /// D15: an ask waits its 10 minutes, and not a millisecond more.
+    #[test]
+    fn an_ask_ends_after_ten_minutes() {
+        let ask = ask(1);
+        assert!(ask.waits_at(&at("2026-11-09T12:09:59.999Z")));
+        assert!(!ask.waits_at(&at("2026-11-09T12:10:00.000Z")));
+    }
+
+    /// D5: the code is in the fragment, which a browser never sends to a server.
+    #[test]
+    fn the_pair_url_holds_the_code_in_the_fragment() {
+        let code = PairingCode::from_bits([0; 5]);
+        assert_eq!(
+            pair_url("desk.tail-example.invalid", &code),
+            "https://desk.tail-example.invalid/#pair=00000000"
+        );
     }
 
     fn device(id: &str, seen: &str) -> Device {
         Device {
             id: DeviceId::new(id).unwrap(),
             name: DeviceName::new("Pixel 9").unwrap(),
+            paired_by: PairedBy::Code,
             token_hash: Token::from_bytes([7; 32]).hash(),
             paired_at: at(NOW),
             last_seen_at: at(seen),
@@ -635,21 +1035,34 @@ mod tests {
         assert_eq!(pairing.try_code(&typed, &at(NOW)), Ok(()));
     }
 
+    /// D5: "the one-time QR code (10 minutes)".
     #[test]
-    fn a_code_is_good_for_5_minutes() {
+    fn a_pairing_code_lives_ten_minutes() {
         let mut pairing = pairing();
-        assert_eq!(pairing.expires_at(), &at("2026-11-09T12:05:00.000Z"));
+        assert_eq!(pairing.expires_at(), &at("2026-11-09T12:10:00.000Z"));
         let code = pairing.code().as_str().to_owned();
         assert_eq!(
-            pairing.try_code(&code, &at("2026-11-09T12:05:00.000Z")),
+            pairing.try_code(&code, &at("2026-11-09T12:10:00.000Z")),
             Err(PairRefusal::Expired),
-            "at 5 minutes it is expired"
+            "at 10 minutes it is expired"
         );
         assert_eq!(
-            pairing.try_code(&code, &at("2026-11-09T12:04:59.999Z")),
+            pairing.try_code(&code, &at("2026-11-09T12:09:59.999Z")),
             Ok(()),
             "a millisecond before it pairs"
         );
+    }
+
+    /// D15: an ask waits as long as a code lives, and holds no code.
+    #[test]
+    fn a_pairing_ask_waits_ten_minutes() {
+        let id = AskId::from_bytes([0, 1, 2, 3, 0xfc, 0xfd, 0xfe, 0xff]);
+        assert_eq!(id.as_str(), "00010203fcfdfeff");
+        assert_eq!(AskId::new(id.as_str()).unwrap(), id);
+        assert!(AskId::new("0001").is_err());
+        let ask = PairingAsk::new(id, DeviceName::new("Safari on iPhone").unwrap(), &at(NOW));
+        assert_eq!(ask.asked_at, at(NOW));
+        assert_eq!(ask.expires_at, at("2026-11-09T12:10:00.000Z"));
     }
 
     #[test]
@@ -694,11 +1107,15 @@ mod tests {
             PairRefusal::Expired,
             PairRefusal::Spent,
             PairRefusal::TooManyTries,
+            PairRefusal::Busy,
         ]
         .iter()
         .map(ToString::to_string)
         .collect();
-        assert_eq!(words, ["wrong", "expired", "spent", "too many tries"]);
+        assert_eq!(
+            words,
+            ["wrong", "expired", "spent", "too many tries", "busy"]
+        );
     }
 
     #[test]
@@ -737,6 +1154,7 @@ mod tests {
         assert_eq!((settings.enabled, settings.port()), (false, 18765));
         assert_eq!(DEFAULT_GATEWAY_PORT, 18765);
         assert_eq!(Gateway::default().devices, Vec::new());
+        assert_eq!(Gateway::default().pair_by_itself, PAIR_BY_ITSELF_DEFAULT);
     }
 
     #[test]
@@ -788,8 +1206,45 @@ mod tests {
         let stored = serde_json::to_value(&device).unwrap();
         assert_eq!(
             stored.as_object().unwrap().keys().collect::<Vec<_>>(),
-            ["id", "lastSeenAt", "name", "pairedAt", "tokenHash"]
+            [
+                "id",
+                "lastSeenAt",
+                "name",
+                "pairedAt",
+                "pairedBy",
+                "tokenHash"
+            ]
         );
+        assert_eq!(stored["pairedBy"], "code");
         assert_eq!(serde_json::from_value::<Device>(stored).unwrap(), device);
+    }
+
+    /// Schema 11: the store's keys are `settings`, `pairByItself` and `devices`; a gateway
+    /// stored before (no `pairByItself`, no device's `pairedBy`) reads with the switch at its
+    /// default and each device paired with a code.
+    #[test]
+    fn the_stored_gateway_keeps_the_switch_beside_the_settings() {
+        let stored = serde_json::to_value(Gateway::default()).unwrap();
+        assert_eq!(
+            stored.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["devices", "pairByItself", "settings"]
+        );
+        let mut old = serde_json::to_value(Gateway {
+            devices: vec![device("0000000000000001", NOW)],
+            ..Gateway::default()
+        })
+        .unwrap();
+        old.as_object_mut().unwrap().remove("pairByItself");
+        old["devices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("pairedBy");
+        let read: Gateway = serde_json::from_value(old).unwrap();
+        assert_eq!(read.pair_by_itself, PAIR_BY_ITSELF_DEFAULT);
+        assert_eq!(read.devices[0].paired_by, PairedBy::Code);
+        assert_eq!(
+            serde_json::to_value([PairedBy::Code, PairedBy::Itself]).unwrap(),
+            serde_json::json!(["code", "itself"])
+        );
     }
 }

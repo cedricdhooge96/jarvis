@@ -5,7 +5,7 @@ import "../../index.css";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { OwnStep } from "../../protocol/generated/OwnStep";
 import { emptyFlowPatch, emptyLayer } from "../../model/flowLayers";
-import { cleanUp, flowsDoc, flowsDocsSent, openFlows, SET_HERE } from "./flows-test-support";
+import { cleanUp, flowsDoc, flowsDocsSent, IMPLEMENT_SET_HERE, openFlows, SET_HERE } from "./flows-test-support";
 
 afterEach(cleanUp);
 
@@ -162,6 +162,7 @@ test("an agent step has a Model row, a command none (D13: a fresh agent runs on 
 
 test("adding an own step carries a full prompt set here back (Ruling R4)", async () => {
   const app = await openFlows({ inbox: [flowsDoc(SET_HERE)] });
+  app.transport.setReply("prompt.get", { ok: true, result: IMPLEMENT_SET_HERE });
   await addAt("after implement");
   await userEvent.click(within(row("Type")).getByRole("radio", { name: "Gate" }));
   await userEvent.type(within(row("Name")).getByRole("textbox"), "Ready?");

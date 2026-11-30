@@ -1,13 +1,12 @@
 /**
  * Settings' registry of settings (spec §5): every value that waits for Apply, by a key that names its
- * section with no view, so a staged change whose setting went away still reads. A repository's two model bounds (a `repoSettings` doc), the Remote HUD's toggle
- * and port (`gateway.set`), each repository's Setup rows (a `repoSetup` doc, `setupRows.ts`), and Limits and usage's
+ * section with no view, so a staged change whose setting went away still reads. A repository's two model bounds (a `repoSettings` doc), the Remote HUD's
+ * "pair by itself" (`gateway.set`, D7: turning it on and off are actions, not settings), each repository's Setup rows (a `repoSetup` doc, `setupRows.ts`), and Limits and usage's
  * agents at once per machine (`hosts.set`) and usage rules (a `settings` doc, `limits.ts`). No control lives
  * here (spec S10): a section owns its widgets.
  * Pure: no React, no transport.
  */
 import type { ClassLabels } from "../../protocol/generated/ClassLabels";
-import { DEFAULT_GATEWAY_PORT } from "../gateway";
 import { REPO_DEFAULTS, REPO_SETTING_VALUES, REPO_SETTING_KEYS, repoOffer, repoRowsOf, type RepoSettingKey } from "../repoSettings";
 import { maySend } from "../role";
 import { limitsDescriptorOf, limitsSettingsOf, THRESHOLD_KEYS } from "./limits";
@@ -21,7 +20,7 @@ import type { SettingsView } from "./view";
 /**
  * A setting's key: `repo:<owner/name>:<rule>`,
  * `setup:<owner/name>:<row>` (a Setup row, `setupRows.ts`), `agents:<machine>` and `usage.<rule>[.on]` (`limits.ts`),
- * `remote.enabled`, `remote.port`.
+ * `remote.pairByItself`.
  */
 export type SettingKey = string;
 
@@ -38,7 +37,7 @@ export type Setting = {
   keywords: readonly string[];
   /** What is true now: a rule's effective value. */
   live: SettingValue;
-  /** Its default: a rule's, the gateway's off on 18765. */
+  /** Its default: a rule's, the Remote HUD's pair by itself on. */
   fallback: SettingValue;
   /** Whether `live` is the default or set: a rule by its layer, the others by their value. */
   source: "default" | "set";
@@ -79,8 +78,7 @@ export type Setting = {
 /** What a key says of its setting with no view. */
 export type Descriptor = Pick<Setting, "section" | "crumb" | "label" | "keywords" | "fallback" | "show">;
 
-export const REMOTE_ENABLED_KEY = "remote.enabled";
-export const REMOTE_PORT_KEY = "remote.port";
+export const REMOTE_PAIR_BY_ITSELF_KEY = "remote.pairByItself";
 
 const REPO_PREFIX = "repo:";
 
@@ -159,21 +157,14 @@ const REMOTE = "REMOTE HUD";
 
 // Limits and usage's settings (agents at once per machine, the usage rules) are `limits.ts`'s (P3 Task 17, board 5.16).
 const FIXED: Readonly<Record<SettingKey, Descriptor>> = {
-  [REMOTE_ENABLED_KEY]: {
+  // The engine's `PAIR_BY_ITSELF_DEFAULT` (Ruling P6-R1): on.
+  [REMOTE_PAIR_BY_ITSELF_KEY]: {
     section: "remote",
     crumb: REMOTE,
-    label: "Remote HUD",
-    keywords: ["gateway", "listener", "loopback", "remote", "phone"],
-    fallback: false,
+    label: "Pair by itself",
+    keywords: ["tailscale", "pair", "by itself", "phone", "devices", "remote"],
+    fallback: true,
     show: (value) => (value === true ? "on" : "off"),
-  },
-  [REMOTE_PORT_KEY]: {
-    section: "remote",
-    crumb: REMOTE,
-    label: "Port",
-    keywords: ["gateway", "listener", "loopback", "port"],
-    fallback: DEFAULT_GATEWAY_PORT,
-    show: (value) => String(value ?? DEFAULT_GATEWAY_PORT),
   },
 };
 
@@ -219,7 +210,7 @@ function valued(key: SettingKey, live: SettingValue): Setting[] {
 
 /**
  * The settings `view` has now, in the rail's order: each repository `repoRowsOf` lists, its Setup rows (`setupSettingsOf`) then its two model bounds (a remote tab's with its `offer`); Limits and usage's
- * (`limitsSettingsOf`: agents at once per machine on a desktop, the usage rules); the Remote HUD's toggle and port only
+ * (`limitsSettingsOf`: agents at once per machine on a desktop, the usage rules); the Remote HUD's pair by itself only
  * for a role that may send `gateway.set`, with a gateway.
  */
 export function settingsOf(view: SettingsView): Setting[] {
@@ -261,7 +252,7 @@ function derivedSettings(view: SettingsView): Setting[] {
     ...flowSettingsOf(view, row.repo),
   ]);
   const remote =
-    gateway !== null && maySend(view.role, "gateway.set") ? [...valued(REMOTE_ENABLED_KEY, gateway.enabled), ...valued(REMOTE_PORT_KEY, gateway.port)] : [];
+    gateway !== null && maySend(view.role, "gateway.set") ? valued(REMOTE_PAIR_BY_ITSELF_KEY, gateway.pairByItself) : [];
   // My defaults (D23): its flows, then its mode, list and bounds.
   const mine = view.myDefaults === null ? [] : [...flowSettingsOf(view, MY_DEFAULTS), ...mineSettingsOf(view)];
   return [...rules, ...mine, ...limitsSettingsOf(view), ...remote];
@@ -283,7 +274,7 @@ export function currentOf(setting: Setting): SettingValue {
 }
 
 /** The settings whose value is a whole number: a field's text for one is staged as its number. */
-export const NUMBER_KEYS: ReadonlySet<SettingKey> = new Set([REMOTE_PORT_KEY, ...THRESHOLD_KEYS]);
+export const NUMBER_KEYS: ReadonlySet<SettingKey> = new Set(THRESHOLD_KEYS);
 
 /**
  * `value` as the draft holds it: none (Use default) stays none for a rule, and is the

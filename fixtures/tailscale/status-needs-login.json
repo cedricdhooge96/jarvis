@@ -1,0 +1,62 @@
+{
+  "Version": "1.104.7-example",
+  "TUN": true,
+  "BackendState": "NeedsLogin",
+  "HaveNodeKey": false,
+  "AuthURL": "https://login.tailscale.com/a/example",
+  "TailscaleIPs": [],
+  "Self": {
+    "ID": "nExample1",
+    "PublicKey": "nodekey:0000",
+    "HostName": "desk",
+    "DNSName": "desk.tail-example.invalid.",
+    "OS": "linux",
+    "UserID": 1001,
+    "TailscaleIPs": [
+      "100.64.0.1",
+      "fd7a:115c:a1e0::1"
+    ],
+    "AllowedIPs": [
+      "100.64.0.1/32"
+    ],
+    "Addrs": [],
+    "CurAddr": "",
+    "Relay": "",
+    "RxBytes": 0,
+    "TxBytes": 0,
+    "Created": "2026-01-01T00:00:00Z",
+    "LastWrite": "0001-01-01T00:00:00Z",
+    "LastSeen": "0001-01-01T00:00:00Z",
+    "LastHandshake": "0001-01-01T00:00:00Z",
+    "Online": false,
+    "ExitNode": false,
+    "ExitNodeOption": false,
+    "Active": false,
+    "PeerAPIURL": [],
+    "Capabilities": [],
+    "CapMap": {},
+    "InNetworkMap": true,
+    "InMagicSock": false,
+    "InEngine": false,
+    "KeyExpiry": "2027-01-01T00:00:00Z"
+  },
+  "Health": [],
+  "MagicDNSSuffix": "tail-example.invalid",
+  "CurrentTailnet": {
+    "Name": "user@example.invalid",
+    "MagicDNSSuffix": "tail-example.invalid",
+    "MagicDNSEnabled": true
+  },
+  "CertDomains": [
+    "desk.tail-example.invalid"
+  ],
+  "Peer": {},
+  "User": {
+    "1001": {
+      "ID": 1001,
+      "LoginName": "user@example.invalid",
+      "DisplayName": "Example User",
+      "ProfilePicURL": ""
+    }
+  }
+}

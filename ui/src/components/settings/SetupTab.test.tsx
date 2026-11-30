@@ -166,6 +166,8 @@ test("connect_lists_found_clones_with_set_up", async () => {
   await waitFor(() => expect(setupDocs(app).map((doc) => doc.repo)).toEqual(["acme/web"]));
   expect(Object.values(setupDocs(app)[0]!.rows).every((row) => row === null)).toBe(true);
   expect(bar()).toBeNull();
+  // The engine connects it (`setup_card::doc_taken`, which its tests pin): its entry, unset until its read.
+  app.transport.apply({ repos: { "acme/web": { state: "unset", proposal: null, connectedAt: app.transport.now } } });
   await waitFor(() => expect(section().querySelector("[data-repo-tab='acme/web']")).toBeTruthy());
 });
 

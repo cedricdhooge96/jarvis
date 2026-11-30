@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { engineHeadline, roleOf } from "../model/role";
+import { engineHeadline, lastDataLine, roleOf } from "../model/role";
 import type { EngineState } from "../protocol/generated/EngineState";
 import type { EngineStatus as Status } from "../protocol/generated/EngineStatus";
 import { refusalText, type ShellApi } from "../transport/shell";
@@ -20,15 +20,18 @@ export type EngineStatusProps = {
   engine: Status;
   /** The desktop's shell; null in a remote tab, which has no Restart (Ruling RB-11: the role is `shell === null`). */
   shell: ShellApi | null;
+  /** When the HUD's latest snapshot came, in ms; null before the first. A remote tab that lost the desktop says it. */
+  lastData?: number | null;
 } & ReloadButtonProps;
 
 /**
  * The shell's engine banner (spec §3, New): starting, restarting, stopped (with the last stderr
  * lines and Restart), out of date. Nothing while ready. A WSL distro is a host now (D1): its
  * state is the host's, not the engine's. A remote tab (no shell) words it as its connection to the
- * desktop (`engineHeadline`), has no Restart, and its out of date is the page's, with Reload.
+ * desktop (`engineHeadline`), has no Restart, and its out of date is the page's, with Reload; while it cannot reach
+ * the desktop it says when its last data came (board 7.6: "Jarvis is not reached. Last data 10:00.").
  */
-export function EngineStatus({ engine, shell, reload }: EngineStatusProps) {
+export function EngineStatus({ engine, shell, lastData = null, reload }: EngineStatusProps) {
   const [isRestarting, setRestarting] = useState(false);
   // A failed Restart speaks for the status it was pressed in: the next status frame (a new
   // `engine` object, even back to `stopped`) leaves it behind.
@@ -39,6 +42,7 @@ export function EngineStatus({ engine, shell, reload }: EngineStatusProps) {
 
   const role = roleOf(shell !== null);
   const pageOutOfDate = role === "remote" && engine.state === "out-of-date";
+  const lastDataWords = role === "remote" && engine.state === "restarting" ? lastDataLine(lastData) : null;
 
   async function restart(desktop: ShellApi) {
     setRestarting(true);
@@ -56,6 +60,7 @@ export function EngineStatus({ engine, shell, reload }: EngineStatusProps) {
     <Banner as="div" tone={BANNER_TONES[engine.state]} place="hud" data-testid="engine-status" data-state={engine.state}>
       <Banner.Row>
         <p className="font-mono text-sm/[inherit] tracking-wider uppercase">{engineHeadline(engine.state, role)}</p>
+        {lastDataWords ? <p data-part="last-data">{lastDataWords}</p> : null}
         {engine.message ? <p className="min-w-0 flex-1 [overflow-wrap:break-word]">{engine.message}</p> : null}
         {engine.state === "stopped" && shell !== null ? (
           <Button data-action="engine-restart" disabled={isRestarting} onClick={() => void restart(shell)}>

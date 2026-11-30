@@ -5,7 +5,7 @@ import "../index.css";
 import inboxRequestJson from "../../../fixtures/samples/inbox-request.json";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import { SELECTED_KEY } from "./App";
-import { mountApp, SAMPLES, seeded, unmountAll, wakeAt } from "./test-support";
+import { atWindow, DESKTOP_WINDOW, mountApp, SAMPLES, seeded, unmountAll, wakeAt } from "./test-support";
 
 afterEach(unmountAll);
 
@@ -58,14 +58,17 @@ describe("request panel and hive count", () => {
     expect(panel.firstElementChild?.textContent).toBe("REQUEST · rejected");
   });
 
+  // The names are a desktop's line: a phone lists every open card in its Needs you list instead (board 7.6).
   test("hides the items' questions while a request fills the panel, and names their items", async () => {
-    mountApp({ fixture: seedWith([PENDING]) });
-    await screen.findByTestId("question-acme-demo-101-1");
-    await selectRequest("1-request");
+    await atWindow(DESKTOP_WINDOW, async () => {
+      mountApp({ fixture: seedWith([PENDING]) });
+      await screen.findByTestId("question-acme-demo-101-1");
+      await selectRequest("1-request");
 
-    expect(within(question()).queryByRole("article")).toBeNull();
-    expect(within(question()).getByText("Open questions on").parentElement?.localName).toBe("p");
-    expect(within(question()).getByRole("button", { name: "demo-101" })).toBeTruthy();
+      expect(within(question()).queryByRole("article")).toBeNull();
+      expect(within(question()).getByText("Open questions on").parentElement?.localName).toBe("p");
+      expect(within(question()).getByRole("button", { name: "demo-101" })).toBeTruthy();
+    });
   });
 
   test("counts the items and the pending requests in the hive label", async () => {

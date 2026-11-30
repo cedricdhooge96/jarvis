@@ -611,6 +611,65 @@ mod tests {
         Ok(())
     }
 
+    /// Whether a remote client is refused `line`, with a reason that names its kind, while the
+    /// desktop and stdin are admitted.
+    fn desktop_only(line: &Value) -> Result<(), Box<dyn Error>> {
+        let request = request(line.clone())?;
+        assert!(!request.remote_allowed(), "{line}");
+        let refusal = admit(&request, Source::Remote).err().ok_or("admitted")?;
+        assert_eq!(refusal.code, ErrorCode::Invalid, "{line}");
+        let kind = line["type"].as_str().ok_or("no type")?;
+        assert!(refusal.message.contains(kind), "{}", refusal.message);
+        for source in [Source::Hud, Source::Stdin] {
+            assert_eq!(admit(&request, source), Ok(()), "{line} {source:?}");
+        }
+        Ok(())
+    }
+
+    /// User-flow P6 (D4, §10 rule 7): the switch changes the desktop's Tailscale, so a remote
+    /// device may not turn the Remote HUD on or off.
+    #[test]
+    fn remote_on_and_off_are_refused_from_a_remote_device() -> TestResult {
+        for line in [
+            json!({"type": "remote.on", "req": "r-1"}),
+            json!({"type": "remote.off", "req": "r-1"}),
+            json!({"type": "remote.check", "req": "r-1"}),
+        ] {
+            desktop_only(&line)?;
+        }
+        Ok(())
+    }
+
+    /// D4 (spec §5.7): a paired device may press PAIR or DENY on a PAIR card.
+    #[test]
+    fn gateway_answer_is_admitted_from_a_paired_device() -> TestResult {
+        for pair in [true, false] {
+            let answer = request(json!({"type": "gateway.answer", "req": "r-1",
+                "ask": "00000000000000a1", "pair": pair}))?;
+            assert!(answer.remote_allowed());
+            for source in [Source::Remote, Source::Hud, Source::Stdin] {
+                assert_eq!(admit(&answer, source), Ok(()), "{pair} {source:?}");
+            }
+        }
+        Ok(())
+    }
+
+    /// D4: a remote device may not show a QR code, change "pair by itself" or revoke a device,
+    /// in the new shapes of protocol 12 too.
+    #[test]
+    fn gateway_pair_set_and_revoke_stay_desktop_only() -> TestResult {
+        for line in [
+            json!({"type": "gateway.pair", "req": "r-1"}),
+            json!({"type": "gateway.set", "req": "r-1", "enabled": true, "port": 18765,
+                "pairByItself": false}),
+            json!({"type": "gateway.set", "req": "r-1", "enabled": true, "port": 18765}),
+            json!({"type": "gateway.revoke", "req": "r-1", "device": "00000000000000a1"}),
+        ] {
+            desktop_only(&line)?;
+        }
+        Ok(())
+    }
+
     /// User-flow P4: the old prompt frames are gone; a remote tab may read a prompt (`prompt.get`)
     /// and the other flow requests, which change nothing.
     #[test]

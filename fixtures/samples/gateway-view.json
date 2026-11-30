@@ -3,10 +3,21 @@
   "port": 18800,
   "listening": false,
   "error": "port 18800 is taken",
+  "pairByItself": true,
+  "channel": "loopback",
+  "tailscale": {
+    "state": { "kind": "missing" },
+    "dnsName": null,
+    "login": null,
+    "tagged": false,
+    "serve": { "kind": "off" }
+  },
+  "asks": [],
   "devices": [
     {
       "id": "00000000000000a1",
       "name": "Pixel 9",
+      "pairedBy": "code",
       "pairedAt": "2026-11-09T12:00:00.000Z",
       "lastSeenAt": "2026-11-09T12:01:30.000Z",
       "connected": false

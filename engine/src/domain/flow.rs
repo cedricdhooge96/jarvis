@@ -2381,7 +2381,7 @@ pub(crate) fn freeze_first_starts(
         .collect();
     for (id, flow) in frozen {
         if let Some(item) = after.items.get_mut(&id) {
-            item.flow_run = Some(Box::new(flow));
+            item.flow_run = Some(std::sync::Arc::new(flow));
         }
     }
 }
@@ -2402,7 +2402,7 @@ pub(crate) fn read_again_on_retry(
     let id = item.flow.clone().unwrap_or_else(FlowId::feature);
     let repo = RepoName::new(item.repo.as_str()).ok();
     if let Some(flow) = resolve(&id, &layers_of(state, inbox, repo.as_ref())) {
-        item.flow_run = Some(Box::new(flow));
+        item.flow_run = Some(std::sync::Arc::new(flow));
         item.add_line(now, FLOW_READ_AGAIN.to_owned());
     } else {
         // Ruling R40: its flow was deleted; the copy of its first start stays, never Feature.

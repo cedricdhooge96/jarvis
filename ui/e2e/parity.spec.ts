@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
+import type { GatewayView } from "../src/protocol/generated/GatewayView";
 import type { HostView } from "../src/protocol/generated/HostView";
 import type { InboxEntry } from "../src/protocol/generated/InboxEntry";
 import type { StepStrip } from "../src/protocol/generated/StepStrip";
@@ -8,7 +9,41 @@ import { LOCAL_HOST } from "../src/transport/localHost";
 import { REPORTS_SHOWN_KEY } from "../src/model/batchMenu";
 import { SEEN_AT_KEY } from "../src/model/nextDay";
 import { devHook, expect, openSettings, readFixture, test, VIEWPORTS, type Hud } from "./support";
-import { checkAndSave, openHud, scrollOn } from "./sweep";
+import { checkAndSave, open, openHud, PAIRED, scrollOn, SERVED, SERVED_ADDRESS, setPairReply } from "./sweep";
+import {
+  PARITY_COMPARE,
+  PARITY_EXPORT,
+  PARITY_HISTORY_ONE,
+  PARITY_HISTORY_TWO,
+  PARITY_IMPORT,
+  PARITY_PREVIEW_102,
+  PARITY_RESTORE_OLDER,
+  PARITY_REVIEW_PROMPT,
+  PARITY_SAVED,
+} from "../src/components/settings/flow-replies";
+
+/** The engine's prompt files (`engine/prompts/`): a canned `prompt.get` reply's built-in text and frame. */
+const promptFile = (name: string) => readFileSync(fileURLToPath(new URL(`../../engine/prompts/${name}`, import.meta.url)), "utf8");
+
+/**
+ * The engine's answers to the flow requests, as examples (`src/components/settings/flow-replies.ts`), set on the fake
+ * engine, which restates no flow rule (user-flow P6 Task 1, Ruling P5-R43): each full prompt a spec opens (step 9's,
+ * set here; step 5's, the built-in text), or the tools row's Preview, Compare, History, Restore, Export, Import and Save.
+ */
+async function setFlowReplies(page: Page, which: "prompts" | "tools"): Promise<void> {
+  if (which === "prompts") {
+    await devHook(page, "setReply", { kind: "prompt.get", outcome: { ok: true, result: { editable: PARITY_REVIEW_PROMPT, frame: promptFile("review.frame.md"), source: "setHere" } }, match: { step: "review" } });
+    await devHook(page, "setReply", { kind: "prompt.get", outcome: { ok: true, result: { editable: promptFile("plan.md"), frame: promptFile("plan.frame.md"), source: "default" } }, match: { step: "plan" } });
+    return;
+  }
+  await devHook(page, "setReply", { kind: "flow.preview", outcome: { ok: true, result: PARITY_PREVIEW_102 } });
+  await devHook(page, "setReply", { kind: "flows.compare", outcome: { ok: true, result: PARITY_COMPARE } });
+  await devHook(page, "setReply", { kind: "flows.history", outcome: { ok: true, result: PARITY_HISTORY_ONE } });
+  await devHook(page, "setReply", { kind: "flows.restore", outcome: { ok: true, result: PARITY_RESTORE_OLDER } });
+  await devHook(page, "setReply", { kind: "flows.export", outcome: { ok: true, result: PARITY_EXPORT } });
+  await devHook(page, "setReply", { kind: "flows.import", outcome: { ok: true, result: PARITY_IMPORT } });
+  await devHook(page, "setFlowsSave", { ok: true, result: PARITY_SAVED });
+}
 
 /*
  * The parity screenshots (user-flow MVP plan, Part 2, Task 13): the `parity` fixture holds one Item per
@@ -1616,6 +1651,7 @@ for (const viewport of PARITY_VIEWPORTS) {
 
     test("own steps and the full prompt read as the picks S1-A and S2-A (Task 14)", async ({ page, hud }) => {
       await openParity(page, hud, false);
+      await setFlowReplies(page, "prompts");
       await openSettings(page, "repositories");
       const dialog = page.locator("[data-part=settings-dialog]");
       const section = dialog.locator("[data-part=repositories]");
@@ -1738,6 +1774,7 @@ for (const viewport of PARITY_VIEWPORTS) {
     if (narrow) {
       test("a paired browser reads an own step and the full prompt (D17, the picks' phone)", async ({ page }) => {
         await openHud(page, FIXTURE, "remote");
+        await setFlowReplies(page, "prompts");
         await openSettings(page, "repositories");
         const dialog = page.locator("[data-part=settings-dialog]");
         const section = dialog.locator("[data-part=repositories]");
@@ -2162,13 +2199,29 @@ for (const viewport of PARITY_VIEWPORTS) {
         const top = async (locator: Locator) => (await locator.boundingBox())!.y;
         expect(await top(firstCard), "the first card before the reactor").toBeLessThan(await top(page.locator(".reactor")));
         expect(await top(firstCard), "the first card before the Item panel").toBeLessThan(await top(page.locator("[data-part=tldr]")));
-        expect(await top(firstCard), "the first card on the first screen").toBeLessThan(viewport.height);
+        // User-flow P6 Task 13 (board 7.6): the Needs you list first, on the first screen, one row per open card, then
+        // the open card (with this fixture's many cards, below the first screen).
+        const needsYou = page.locator("[data-part=needs-you]");
+        expect(await top(needsYou), "Needs you on the first screen").toBeLessThan(viewport.height);
+        expect(await top(needsYou), "Needs you before the first card").toBeLessThan(await top(firstCard));
+        await expect(needsYou.locator("[data-action=open-ask]")).toHaveCount(CARDS.length);
+        await checkAndSave(page, "the Needs you list", `${shots}needs-you.png`, { part: needsYou });
         await checkAndSave(page, "the phone with its hive folded", `${shots}main-hive-folded.png`);
         await toggle.click();
         await expect(toggle).toHaveText("Fold ▴");
         await expect(page.getByTestId("hive")).toBeVisible();
         await calm(page);
         await checkAndSave(page, "the open hive", `${shots}main-hive-open.png`);
+      });
+    } else {
+      // User-flow P6 Task 13: board 7.6's Needs you list and its line on what a phone may do are a phone's; a desktop's
+      // column keeps its line of the other Items' open Questions.
+      test("the desktop shows no Needs you list", async ({ page, hud }) => {
+        await openParity(page, hud, narrow);
+        await expect(page.locator("[data-part=needs-you]")).toBeHidden();
+        await expect(page.locator("[data-part=may]")).toHaveCount(0);
+        await expect(page.getByText("Open questions on")).toBeVisible();
+        await checkAndSave(page, "the desktop's question column", `${shots}question-column.png`, { part: page.locator("[data-part=question]") });
       });
     }
   });
@@ -3121,6 +3174,7 @@ for (const viewport of PARITY_VIEWPORTS) {
     test("the tools row opens Preview, Compare, History, Export and Import as pages", async ({ page, hud }) => {
       await openParity(page, hud, false);
       await devHook(page, "setIssues", { "acme/site": [{ ref: "acme/site#102", title: "Add CSV export", labels: [], assignee: null }] });
+      await setFlowReplies(page, "tools");
       await openSettings(page, "repositories");
       const dialog = page.locator("[data-part=settings-dialog]");
       const section = dialog.locator("[data-part=repositories]");
@@ -3185,6 +3239,9 @@ for (const viewport of PARITY_VIEWPORTS) {
           note: null,
         } as unknown as InboxEntry,
       ]);
+      // The engine's History and views with that version (`fixtures/flow-views.json`).
+      await devHook(page, "setReply", { kind: "flows.history", outcome: { ok: true, result: PARITY_HISTORY_TWO } });
+      await devHook(page, "setFlowCase", "parity-older-version");
       // The page reads History when it opens: Close, then open it again.
       await tool.getByRole("button", { name: "Close" }).click();
       await tools.getByRole("button", { name: "History" }).click();
@@ -3224,6 +3281,7 @@ for (const viewport of PARITY_VIEWPORTS) {
           note: null,
         } as unknown as InboxEntry,
       ]);
+      await devHook(page, "setFlowCase", "parity-import");
       // Board 3.8's lines before anything is staged: + the command, ~ the fix rounds; the new command in mono.
       await tools.getByRole("button", { name: "Import" }).click();
       await tool.getByRole("textbox", { name: "The flow file" }).fill(IMPORTED);
@@ -3573,6 +3631,7 @@ for (const viewport of PARITY_VIEWPORTS) {
     test("a code flow's strip with its own steps: eighteen marks, one row at the wide breakpoints (board 5.14, D14; review M-7, parity M5)", async ({ page, hud }) => {
       await openParity(page, hud, narrow);
       await devHook(page, "take", [OWN_STEPS_FLOWS]);
+      await devHook(page, "setFlowCase", "parity-own-steps");
       await devHook(page, "setStrips", { "acme-demo-12": OWN_STEPS_STRIP });
       await page.getByTestId("hex-acme-demo-12").click();
       const strip = page.locator("[data-part=tldr]").getByRole("group", { name: "Step strip" });
@@ -4532,6 +4591,197 @@ for (const viewport of PARITY_VIEWPORTS) {
       await gh.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "a remote device's sign-in row", `${shots}remote-sign-in.png`, { part: gh });
+    });
+  });
+}
+
+/*
+ * User-flow P6 Task 11: Settings › Remote HUD to board 7.4 (and board 3.12's rail, its Access line; board 0.1's state
+ * system: the address cyan, a device paired by itself green, one confirmed by you gold, a failed serve red). The
+ * fixture has no gateway: the spec injects the engine's views with the dev hooks, and gives `gateway.pair` its reply
+ * (`setPairReply`: the fake engine restates no rule). Each viewport saves `remote-hud-served.png` (the section, view),
+ * `remote-hud-pane.png` (Tailscale's pane with the QR code), `remote-hud-devices.png`, `remote-hud-found.png` (off,
+ * Tailscale found), `remote-hud-no-tailscale.png` (D12) and `remote-hud-serve-failed.png` (D14).
+ */
+const REMOTE_DEVICES: GatewayView["devices"] = [
+  { id: "a1b2c3d4e5f60718", name: "Safari on iPhone", pairedBy: "itself", pairedAt: "2026-10-30T08:00:00Z", lastSeenAt: "2026-10-30T09:58:00Z", connected: true },
+  { id: "0817f6e5d4c3b2a1", name: "Chrome on Windows", pairedBy: "code", pairedAt: "2026-10-29T18:00:00Z", lastSeenAt: "2026-10-30T08:00:00Z", connected: false },
+];
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`board 7.4, the Remote HUD at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("served with its address and QR code, pair by itself, the devices; then off with Tailscale found, none, and a failed serve", async ({ page }) => {
+      await openHud(page, FIXTURE, "desktop");
+      await setPairReply(page, readFixture(FIXTURE).now);
+      await devHook(page, "setGateway", { ...SERVED, pairByItself: true, devices: REMOTE_DEVICES });
+      await openSettings(page, "remote");
+      const dialog = page.locator("[data-part=settings-dialog]");
+      const section = dialog.locator("[data-part=gateway]");
+      await expect(section.getByRole("heading", { name: "Remote HUD" })).toBeVisible();
+      // The section's own `remote.check` on open is answered (`setPairReply`): no refusal line, no "fixture has no reply" box.
+      await expect(section.locator("[data-part=remote-reasons]")).toHaveCount(0);
+      await expect(dialog).not.toContainText("the fixture has no reply");
+      if (!narrow) {
+        // Board 3.12's rail: ACCESS · Remote HUD, its line board 7.4's "on · 1 paired device" (here two).
+        await expect(dialog.locator("[data-action=open-section][data-section=remote]")).toHaveAccessibleName("Remote HUD on · 2 paired devices");
+      }
+      await expect(section.getByRole("switch", { name: "Open Jarvis on your phone" })).toHaveAttribute("aria-checked", "true");
+      await expect(section.locator("[data-part=tailscale-line]")).toHaveText("Tailscale found on this computer");
+      await expect(section.locator("[data-part=tailscale-found]")).toHaveCSS("color", GREEN);
+      await expect(section.locator("[data-part=address]")).toHaveText(SERVED_ADDRESS);
+      await expect(section.locator("[data-part=address]")).toHaveCSS("color", CYAN);
+      const qr = section.getByRole("img", { name: "QR code to pair a phone" });
+      await expect(qr).toBeVisible();
+      await expect(section.locator("[data-part=qr-line]")).toHaveText("Scan the code with the phone. It works once, for 10 minutes.");
+      await expect(section.locator("[data-part=pair-code]")).toHaveText("ABCD 2345");
+      await expect(section.locator("[data-part=pair-countdown]")).toHaveText("Good for 10:00 · single use");
+      await expect(section.getByRole("group", { name: "Pair by itself" })).toContainText("Devices on your Tailscale, signed in as user@example.invalid: pair by themselves");
+      // Board 7.4 has no "This network only" address (ruling 2), and no device name field (D5).
+      await expect(section).not.toContainText(/this network only/i);
+      await expect(section.getByRole("textbox")).toHaveCount(0);
+      await calm(page);
+      await checkAndSave(page, "the Remote HUD served", `${shots}remote-hud-served.png`, { view: true });
+      const pane = section.locator("[data-part=tailscale]");
+      await pane.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "Tailscale's pane with the QR code", `${shots}remote-hud-pane.png`, { part: pane });
+
+      const itself = section.locator('[data-device="Safari on iPhone"] [data-part=paired-by]');
+      const confirmed = section.locator('[data-device="Chrome on Windows"] [data-part=paired-by]');
+      await expect(itself).toHaveText("paired by itself");
+      await expect(itself).toHaveCSS("color", GREEN);
+      await expect(confirmed).toHaveText("confirmed by you");
+      await expect(confirmed).toHaveCSS("color", GOLD);
+      await section.locator("[data-part=device-may]").scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "the paired devices", `${shots}remote-hud-devices.png`, { view: true });
+
+      await devHook(page, "setGateway", { ...PAIRED, enabled: false, listening: false, pairByItself: true, devices: REMOTE_DEVICES });
+      await expect(section.getByRole("button", { name: "Turn on with Tailscale" })).toBeVisible();
+      await expect(section.locator("[data-part=turn-on-line]")).toHaveText("Jarvis runs the serve command itself.");
+      await expect(qr).toHaveCount(0);
+      await scrollOn(dialog, true);
+      await calm(page);
+      await checkAndSave(page, "off, Tailscale found", `${shots}remote-hud-found.png`, { view: true });
+
+      await devHook(page, "setGateway", { ...PAIRED, enabled: false, listening: false, pairByItself: true, tailscale: { ...PAIRED.tailscale, state: { kind: "missing" }, dnsName: null, login: null }, devices: [] });
+      await expect(section.getByRole("link", { name: "Get Tailscale" })).toHaveAttribute("href", "https://tailscale.com/download");
+      await expect(section.locator("[data-part=address]")).toHaveCount(0);
+      await calm(page);
+      await checkAndSave(page, "no Tailscale", `${shots}remote-hud-no-tailscale.png`, { view: true });
+
+      const failed: GatewayView = { ...SERVED, tailscale: { ...SERVED.tailscale, serve: { kind: "failed", reason: "Serve is not enabled on your tailnet.", link: "https://login.tail-example.invalid/f/serve?node=n1", command: null } } };
+      await devHook(page, "setGateway", failed);
+      const banner = section.locator("[data-part=serve-failed]");
+      await expect(banner).toContainText("Serve is not enabled on your tailnet.");
+      await expect(banner).toHaveCSS("border-top-color", RED);
+      await banner.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a serve that failed", `${shots}remote-hud-serve-failed.png`, { view: true });
+    });
+  });
+}
+
+/**
+ * User-flow P6 Task 12: board 7.5, the phone's pair screen and the desktop's PAIR card (board 0.1: the card gold, the
+ * user acts; PAIR filled gold, DENY red; a device that paired by itself a green line, no card). The phone opens the
+ * fixture page with `&pair=scanned` (the code of the QR code's address; the fake has no join) and Pair makes the ask;
+ * the dev hook shows the ended screen. The desktop's card and line come from the gateway the dev hook sets. Each
+ * viewport saves `pair-phone-scanned.png`, `pair-phone-asked.png`, `pair-phone-ended.png`, `pair-card.png` (the
+ * card), `pair-card-hud.png` (the HUD with the card above Needs you and the "paired by itself" line) and
+ * `pair-card-settings.png` (the same card under the QR code in Settings, Remote HUD, Ruling P6-R6).
+ */
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`board 7.5, pair a phone at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the phone: the scanned code with Pair, then waiting for PAIR with its name, then an ended code with Try again", async ({ page }) => {
+      await open(page, FIXTURE, "&pair=scanned");
+      const screen = page.locator("[data-view=pair]");
+      await expect(screen.getByRole("heading", { name: "Pair this phone with Jarvis?" })).toBeVisible();
+      await expect(screen).toContainText("You scanned the code on your computer. It works once, for 10 minutes.");
+      await expect(screen).toContainText("Jarvis on");
+      // The board's phone bar: "pair" at the line's end, beside the name.
+      await expect(screen.getByText("pair", { exact: true })).toBeVisible();
+      await expect(screen).toContainText("Your computer asks you to confirm. Then this page opens the HUD.");
+      await expect(screen.getByRole("textbox")).toHaveCount(0);
+      const pair = screen.getByRole("button", { name: "Pair" });
+      await expect(pair).toHaveCSS("background-color", CYAN);
+      await calm(page);
+      await checkAndSave(page, "the phone's pair screen", `${shots}pair-phone-scanned.png`, { view: true });
+
+      await pair.click();
+      const waiting = screen.getByRole("status");
+      await expect(waiting).toHaveText("Waiting for PAIR on your desktop or another paired device.");
+      await expect(waiting).toHaveCSS("color", GOLD);
+      await expect(screen).toContainText("Safari on iPhone");
+      await calm(page);
+      await checkAndSave(page, "the phone waits for PAIR", `${shots}pair-phone-asked.png`, { view: true });
+
+      await devHook(page, "setPairing", { kind: "ended", problem: "This code ended. Make a new one in Settings, Remote HUD." });
+      const ended = screen.getByRole("alert");
+      await expect(ended).toHaveText("This code ended. Make a new one in Settings, Remote HUD.");
+      await expect(ended).toHaveCSS("color", RED);
+      await expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+      await calm(page);
+      await checkAndSave(page, "an ended code", `${shots}pair-phone-ended.png`, { view: true });
+    });
+
+    test("the desktop: the gold PAIR card above Needs you, PAIR and DENY, and a device that paired by itself", async ({ page }) => {
+      await openHud(page, FIXTURE, "desktop");
+      const now = Date.parse(readFixture(FIXTURE).now);
+      const at = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+      const asked: GatewayView = {
+        ...SERVED,
+        asks: [{ id: "k1", name: "Safari on iPhone", askedAt: at(-60_000), expiresAt: at(9 * 60_000) }],
+        devices: [{ id: "0817f6e5d4c3b2a1", name: "Chrome on Android", pairedBy: "itself", pairedAt: at(-120_000), lastSeenAt: at(-60_000), connected: true }],
+      };
+      await devHook(page, "setGateway", asked);
+      const card = page.locator("[data-part=pair-card]");
+      await expect(card.getByRole("heading", { name: "Safari on iPhone asks to pair." })).toBeVisible();
+      await expect(card).toContainText("Pair · a new device");
+      await expect(card).toContainText("It used the code from Settings, Remote HUD, 1 minute ago.");
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("button", { name: "Pair" })).toHaveCSS("background-color", GOLD);
+      await expect(card.getByRole("button", { name: "Deny" })).toHaveCSS("border-top-color", RED);
+      const line = page.locator("[data-part=paired-by-itself]");
+      await expect(line).toHaveText("Chrome on Android paired by itself.");
+      await expect(line.locator("p")).toHaveCSS("color", GREEN);
+      // Above Needs you: the first card of the Questions' column.
+      await expect(page.locator("[data-part=question] article").first()).toHaveAttribute("data-part", "pair-card");
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "the PAIR card", `${shots}pair-card.png`, { part: card });
+      await checkAndSave(page, "the HUD with the PAIR card", `${shots}pair-card-hud.png`, { view: true });
+
+      // Ruling P6-R6: Settings is modal, so the same card shows in Remote HUD under the QR code; no live region there.
+      await setPairReply(page, readFixture(FIXTURE).now);
+      await openSettings(page, "remote");
+      const section = page.locator("[data-part=settings-dialog] [data-part=gateway]");
+      await expect(section.getByRole("img", { name: "QR code to pair a phone" })).toBeVisible();
+      const inSettings = section.locator("[data-part=pair-card]");
+      await expect(inSettings.getByRole("heading", { name: "Safari on iPhone asks to pair." })).toBeVisible();
+      await expect(inSettings).toHaveCSS("border-top-color", GOLD);
+      await expect(section.locator("[data-part=pair-announce]")).toHaveCount(0);
+      await inSettings.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "the PAIR card in Settings, Remote HUD", `${shots}pair-card-settings.png`, { view: true });
     });
   });
 }

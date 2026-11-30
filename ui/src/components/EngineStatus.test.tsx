@@ -57,8 +57,18 @@ test("a remote tab says it connects to the desktop, not that it starts the engin
   expect(screen.getByTestId("engine-status").textContent).toContain("Connecting to the desktop…");
   expect(screen.getByTestId("engine-status").textContent).not.toContain("engine");
   rerender(<EngineStatus engine={{ state: "restarting", message: "The connection to Jarvis was lost; reconnecting.", stderrTail: [] }} shell={null} />);
-  expect(screen.getByTestId("engine-status").textContent).toContain("Reconnecting to the desktop…");
+  // Board 7.6's FAILS line; with no data yet, no time.
+  expect(screen.getByTestId("engine-status").textContent).toContain("Jarvis is not reached.");
   expect(screen.getByTestId("engine-status").textContent).not.toContain("The engine stopped");
+  expect(screen.queryByText(/^Last data/)).toBeNull();
+});
+
+test("a remote tab that cannot reach the desktop says when its last data came; the desktop's banner does not", () => {
+  const lastData = Date.parse("2026-10-30T10:00:00.000Z");
+  const { rerender } = render(<EngineStatus engine={{ state: "restarting", message: null, stderrTail: [] }} shell={null} lastData={lastData} />);
+  expect(screen.getByText(/^Last data \d\d:\d\d\.$/)).toBeTruthy();
+  rerender(<EngineStatus engine={{ state: "restarting", message: null, stderrTail: [] }} shell={fakeShell().shell} lastData={lastData} />);
+  expect(screen.queryByText(/^Last data/)).toBeNull();
 });
 
 test("a remote tab older than its engine says the page is out of date, and Reload reloads it", async () => {

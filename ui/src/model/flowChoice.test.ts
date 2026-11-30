@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Item } from "../protocol/generated/Item";
 import { beforeTheStart, flowPickedByUser, itemFlowName } from "./flowChoice";
-import { repoFlowsOf } from "../transport/flowRules";
+import { defaultRepoFlows } from "../transport/fixtureViews";
 
 const AT = "2026-11-22T09:00:00.000Z";
 const NOT_STARTED: Pick<Item, "class" | "step" | "worker" | "pr"> = { class: "todo", worker: null, pr: null };
@@ -27,7 +27,7 @@ describe("before the start (the engine's changeFlow rule, Task 16 M-2)", () => {
 
 describe("the flow's name", () => {
   test("a deleted user flow reads deleted flow, a built-in one its name (Task 16 M-5)", () => {
-    const flows = { "acme/demo": repoFlowsOf([], "acme/demo") };
+    const flows = { "acme/demo": defaultRepoFlows() };
     expect(itemFlowName(flows, { repo: "acme/demo", flow: "f3" })).toBe("deleted flow");
     expect(itemFlowName(flows, { repo: "acme/demo", flow: "quick-fix" })).toBe("Quick fix");
     expect(itemFlowName({}, { repo: "acme/demo" })).toBe("Feature");

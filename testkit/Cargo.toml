@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "Fakes for the engine's tests and e2e-app: a fake GitHub, a fake claude, a fake command reviewer, a fake installer and a stub ssh. Never a dependency of the shell or of the engine's release build."
+description = "Fakes for the engine's tests and e2e-app: a fake GitHub, a fake claude, a fake command reviewer, a fake installer, a fake Tailscale and a stub ssh. Never a dependency of the shell or of the engine's release build."
 
 [lib]
 name = "testkit"
@@ -31,11 +31,21 @@ path = "src/bin/fake-reviewer.rs"
 name = "fake-installer"
 path = "src/bin/fake-installer.rs"
 
+[[bin]]
+name = "fake-tailscale"
+path = "src/bin/fake-tailscale.rs"
+
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 # The fake `claude`'s agents list is shared by every fake process: one writer at a time.
 fd-lock = "4"
 form_urlencoded = "1.2.2"
+# The fake Tailscale's serve proxy (`fake-tailscale`): hyper's HTTP/1 server and client with
+# their upgrades. All four are in the lock through axum and reqwest at these versions.
+bytes = "1.12.1"
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", default-features = false, features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The fake installer's checksums file (`installer`).
@@ -43,7 +53,7 @@ sha2 = "0.10.9"
 # `FakeConfig`'s own `$CLAUDE_CONFIG_DIR`.
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "net", "macros", "sync"] }
+tokio = { version = "1", features = ["rt", "net", "macros", "sync", "io-util", "time"] }
 
 # The fake Worker's own session (`setsid`) and the kill of its pid.
 [target.'cfg(unix)'.dependencies]

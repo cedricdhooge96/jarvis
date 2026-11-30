@@ -1,5 +1,14 @@
 import { MAX_BYTES } from "../model/attachments";
-import { NOT_A_CODE, PAGE_OUT_OF_DATE_TEXT, PAIRING_UNANSWERED, pairingCode, pairRefusalText, TOKEN_FORGOTTEN } from "../model/pairing";
+import {
+  endsThePairing,
+  NOT_A_CODE,
+  PAGE_OUT_OF_DATE_TEXT,
+  PAIRING_UNANSWERED,
+  pairCodeOfFragment,
+  pairingCode,
+  pairRefusalText,
+  TOKEN_FORGOTTEN,
+} from "../model/pairing";
 import type { AssetMeta } from "../protocol/generated/AssetMeta";
 import type { EngineStatus } from "../protocol/generated/EngineStatus";
 import type { ErrorCode } from "../protocol/generated/ErrorCode";
@@ -102,31 +111,49 @@ export type WebEnvironment = {
   storage: TokenStorage | null;
   /** Calls `listener` when the page may have a network again (`wakeEvents`); returns the unsubscribe. */
   onWake(listener: (wake: Wake) => void): () => void;
+  /** The address's fragment (`#pair=<code>` from the QR code, D5), read once and taken out of the address bar (`takeFragment`). */
+  takeFragment(): string;
 };
 
 /**
- * Whether the pair screen shows: `pairing` with no token, else the HUD (`linked`).
- * `out-of-date` is a pairing the gateway closed for another protocol (`4400`): only a reload helps.
+ * What the pair screen shows, else the HUD (`linked`). With no token the tab first tries to pair by itself
+ * (`joining`, D3); refused (`not by itself`), it shows the code that came with the address (`scanned`: Pair sends it)
+ * or the code field (`pairing`). A code the gateway took waits for PAIR (`asked`, with the device's name); DENY or
+ * an ended code end it (`ended`: Try again). `out-of-date` is a socket the gateway closed for another protocol
+ * (`4400`): only a reload helps.
  */
 export type PairingView =
   | { kind: "linked" }
+  | { kind: "joining" }
+  | { kind: "scanned"; sending: boolean; problem: string | null }
   | { kind: "pairing"; sending: boolean; problem: string | null }
+  | { kind: "asked"; name: string }
+  | { kind: "ended"; problem: string }
   | { kind: "out-of-date" };
 
 /** What the pair screen reads and does: a `useSyncExternalStore` source and the code's send. */
 export interface PairingPort {
+  /** The view; a subscribe starts the pairing (the join) when the tab holds no token. */
   pairingView(): PairingView;
   subscribePairing(listener: () => void): () => void;
   /** Sends the typed code, unless it cannot be one (then the view says why) or one is on its way. */
   pair(typed: string): void;
+  /** Sends the code that came with the address (`scanned`), once the user pressed Pair. */
+  pairScanned(): void;
+  /** After DENY or an ended code (`ended`): the code field again. */
+  tryAgain(): void;
 }
 
 /** One socket and what is known of it. */
 type Connection = {
   handle: SocketHandle | null;
   open: boolean;
-  /** A socket opened with a code, until the gateway's `paired`. */
+  /** A socket opened with a join or a code, until the gateway's `paired`. */
   pairing: boolean;
+  /** A socket opened with a join (`{join: true}`): any refusal of it but `4400` shows the QR path. */
+  joining: boolean;
+  /** The gateway took its code and the device waits for PAIR (`asked`). */
+  asked: boolean;
   /** Whether the gateway sent anything on it: then the back-off starts over. */
   answered: boolean;
   /** When it was made (`Date.now()`): a wake never retires a socket younger than `FRESH_SOCKET_MS`. */
@@ -218,13 +245,30 @@ function pageStorage(): TokenStorage | null {
   }
 }
 
-/** The page's own origin, storage and wake events. */
+/**
+ * The address's fragment, taken out of the address bar at once (`history.replaceState`, the page and its state kept):
+ * the QR code's one-time code (D5) stays in no bookmark, no shared link and no later reload. The HUD has no fragment of
+ * its own, so any fragment goes.
+ */
+export function takeFragment(
+  location: Pick<Location, "hash" | "pathname" | "search">,
+  history: Pick<History, "state" | "replaceState">,
+): string {
+  const fragment = location.hash;
+  if (fragment !== "") {
+    history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+  }
+  return fragment;
+}
+
+/** The page's own origin, storage, wake events and fragment. */
 export function browserEnvironment(): WebEnvironment {
   return {
     url: webSocketUrl(window.location),
     connect: browserSocket,
     storage: pageStorage(),
     onWake: wakeEvents(document, window),
+    takeFragment: () => takeFragment(window.location, window.history),
   };
 }
 
@@ -244,9 +288,12 @@ function refused(req: string, code: ErrorCode, message: string): Reply {
  * with the generation that ended, so the store's one resend applies. A send while no socket is
  * open is refused the same way, at once: the transport never queues nor sends anything again.
  *
- * With no token it opens nothing and the pair screen shows (`PairingPort`); a code goes as a
- * socket's first message, and the gateway's `paired` token is kept and that socket goes on.
- * `4400` makes the page out of date (reload, no reconnect); `4401` forgets the token and stops
+ * With no token the pair screen shows (`PairingPort`), and the tab tries once, at its start, to pair by itself
+ * (`{join: true}`, D3); any refusal of it but `4400` (`4403 not by itself`, or `4401` from an engine that knows no
+ * join) shows the QR path: the code that came with the address (read once, `takeFragment`), sent when the user
+ * presses Pair, or the code field. A code goes as a socket's first message; `asked` means it waits for PAIR, and
+ * the gateway's `paired` token is kept and that socket goes on. A sign-out or a `4401` never joins again: a reload
+ * does. `4400` makes the page out of date (reload, no reconnect); `4401` forgets the token and stops
  * the engine status, so the store ends its waiters and nothing sent before is replayed once the
  * tab pairs again, as `forget()`, the user's own sign-out, does without a problem text; any other
  * close reconnects after `RECONNECT_WAITS_MS`, or at once when the page wakes. A request owed its
@@ -275,6 +322,8 @@ export class WebTransport implements Transport, PairingPort {
   #attempt = 0;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #assetReads = 0;
+  /** The code that came with the address (`#pair=`), until it is sent and answered; never logged. */
+  #scanned: string | null;
 
   constructor(environment: WebEnvironment = browserEnvironment()) {
     this.#environment = environment;
@@ -285,7 +334,9 @@ export class WebTransport implements Transport, PairingPort {
       // Blocked storage: no token kept from an earlier visit.
     }
     this.#token = validToken(stored);
-    this.#pairing = this.#token === null ? { kind: "pairing", sending: false, problem: null } : { kind: "linked" };
+    // Read and taken out of the address bar at once, with a token too: a paired tab has no use for it.
+    this.#scanned = pairCodeOfFragment(environment.takeFragment());
+    this.#pairing = this.#token === null ? { kind: "joining" } : { kind: "linked" };
   }
 
   subscribe(onFrame: (frame: RelayFrame) => void): () => void {
@@ -437,8 +488,10 @@ export class WebTransport implements Transport, PairingPort {
     return this.#pairing;
   }
 
+  /** The pair screen's subscribe starts the transport as the store's does: the HUD and its store come only once linked. */
   subscribePairing(listener: () => void): () => void {
     this.#pairingListeners.add(listener);
+    this.#start();
     return () => {
       this.#pairingListeners.delete(listener);
     };
@@ -446,6 +499,7 @@ export class WebTransport implements Transport, PairingPort {
 
   pair(typed: string): void {
     // An out-of-date page (`kind: "out-of-date"`) sends no code: only a reload brings a HUD the engine speaks to.
+    // During the join (`joining`) nothing goes either: the field shows only once the join was refused.
     if (this.#pairing.kind !== "pairing" || this.#pairing.sending || this.#connection) {
       return;
     }
@@ -456,6 +510,23 @@ export class WebTransport implements Transport, PairingPort {
     }
     this.#setPairing({ kind: "pairing", sending: true, problem: null });
     this.#connect({ pair: code, protocol: PROTOCOL_VERSION });
+  }
+
+  pairScanned(): void {
+    const code = this.#scanned;
+    if (this.#pairing.kind !== "scanned" || this.#pairing.sending || this.#connection || code === null) {
+      return;
+    }
+    this.#setPairing({ kind: "scanned", sending: true, problem: null });
+    this.#connect({ pair: code, protocol: PROTOCOL_VERSION });
+  }
+
+  tryAgain(): void {
+    if (this.#pairing.kind !== "ended") {
+      return;
+    }
+    this.#scanned = null;
+    this.#setPairing({ kind: "pairing", sending: false, problem: null });
   }
 
   /**
@@ -492,6 +563,8 @@ export class WebTransport implements Transport, PairingPort {
     this.#environment.onWake((wake) => this.#wake(wake));
     if (this.#token !== null) {
       this.#connect({ token: this.#token, protocol: PROTOCOL_VERSION });
+    } else if (this.#pairing.kind === "joining") {
+      this.#connect({ join: true, protocol: PROTOCOL_VERSION }, true);
     }
   }
 
@@ -529,7 +602,7 @@ export class WebTransport implements Transport, PairingPort {
     return { token: this.#token, protocol: PROTOCOL_VERSION };
   }
 
-  #connect(first: unknown): void {
+  #connect(first: unknown, joining = false): void {
     if (this.#connection || this.#outOfDate) {
       return;
     }
@@ -538,7 +611,18 @@ export class WebTransport implements Transport, PairingPort {
       this.#timer = null;
     }
     const now = Date.now();
-    const connection: Connection = { handle: null, open: false, pairing: this.#token === null, answered: false, madeAt: now, movedAt: now, buffered: 0, watch: null };
+    const connection: Connection = {
+      handle: null,
+      open: false,
+      pairing: this.#token === null,
+      joining,
+      asked: false,
+      answered: false,
+      madeAt: now,
+      movedAt: now,
+      buffered: 0,
+      watch: null,
+    };
     this.#connection = connection;
     connection.handle = this.#environment.connect(this.#environment.url, {
       open: () => this.#opened(connection, first),
@@ -579,9 +663,17 @@ export class WebTransport implements Transport, PairingPort {
         return;
       }
       this.#keepToken(token);
+      this.#scanned = null;
       connection.pairing = false;
+      connection.joining = false;
       this.#answered(connection);
       this.#setPairing({ kind: "linked" });
+    } else if (type === "asked" && connection.pairing && !connection.joining && !connection.asked) {
+      // The gateway took the code: a Pairing ask, which waits for PAIR on the desktop or a paired device (D4, D15).
+      const { name } = message as { name?: unknown };
+      connection.asked = true;
+      this.#answered(connection);
+      this.#setPairing({ kind: "asked", name: typeof name === "string" ? name : "" });
     } else if ((type === "snapshot" || type === "reply") && !connection.pairing) {
       this.#answered(connection);
       this.#deliver({ generation: this.#generation, frame: { kind: "event", ...(message as object) } as RelayFrame["frame"] });
@@ -616,12 +708,20 @@ export class WebTransport implements Transport, PairingPort {
     this.#drop(connection);
     if (code === CLOSE_PROTOCOL) {
       this.#outOfDate = true;
-      if (this.#pairing.kind === "pairing") {
+      if (this.#pairing.kind !== "linked") {
         // The pair screen stands in for the HUD and its engine banner, so it says it, with Reload.
         this.#setPairing({ kind: "out-of-date" });
       }
       this.#setStatus(PAGE_OUT_OF_DATE);
       this.#endWaiting();
+      return;
+    }
+    if (connection.joining) {
+      // Not by itself (`4403 not by itself`; an engine before P6 Task 10 closes a join `4401`): the QR path, once.
+      // A choice: a network drop during the join (`1006`) takes the QR path too, and the tab joins again only on a
+      // reload, so no join is sent again behind the user's back (it would pair a signed-out tab by itself).
+      this.#setStatus(LOST);
+      this.#setPairing(this.#scanned === null ? { kind: "pairing", sending: false, problem: null } : { kind: "scanned", sending: false, problem: null });
       return;
     }
     if (code === CLOSE_TOKEN) {
@@ -630,9 +730,7 @@ export class WebTransport implements Transport, PairingPort {
     }
     this.#setStatus(LOST);
     if (connection.pairing) {
-      // A code is never sent again on its own: it has five tries in all.
-      const problem = code === CLOSE_PAIRING_REFUSED ? pairRefusalText(reason) : PAIRING_UNANSWERED;
-      this.#setPairing({ kind: "pairing", sending: false, problem });
+      this.#pairingClosed(connection, code, reason);
       return;
     }
     const wait = RECONNECT_WAITS_MS[Math.min(this.#attempt, RECONNECT_WAITS_MS.length - 1)];
@@ -641,6 +739,28 @@ export class WebTransport implements Transport, PairingPort {
       this.#timer = null;
       this.#connect(this.#tokenMessage());
     }, wait);
+  }
+
+  /**
+   * A code's socket closed before `paired`. A code is never sent again on its own: it has five tries in all, and a
+   * refused one is spent, so the field shows with the refusal's words; DENY and an ended code (`endsThePairing`) end
+   * the pairing (Try again), as an ask whose socket dropped does. A scanned code whose socket dropped before any
+   * answer stays, for Pair once more.
+   */
+  #pairingClosed(connection: Connection, code: number, reason: string): void {
+    if (code === CLOSE_PAIRING_REFUSED) {
+      this.#scanned = null;
+      const problem = pairRefusalText(reason);
+      this.#setPairing(endsThePairing(reason) ? { kind: "ended", problem } : { kind: "pairing", sending: false, problem });
+      return;
+    }
+    if (connection.asked) {
+      this.#scanned = null;
+      this.#setPairing({ kind: "ended", problem: PAIRING_UNANSWERED });
+      return;
+    }
+    const kind = this.#pairing.kind === "scanned" ? "scanned" : "pairing";
+    this.#setPairing({ kind, sending: false, problem: PAIRING_UNANSWERED });
   }
 
   /**

@@ -5,8 +5,8 @@ import type { GatewayView } from "../src/protocol/generated/GatewayView";
 import type { HostView } from "../src/protocol/generated/HostView";
 import type { InboxEntry } from "../src/protocol/generated/InboxEntry";
 import { LOCAL_HOST } from "../src/transport/localHost";
-import { devHook, expect, openSection, openSettings, test } from "./support";
-import { checkAndSave, hostState, openHud, PAIRED, scrollOn, toTop } from "./sweep";
+import { devHook, expect, openSection, openSettings, readFixture, test } from "./support";
+import { checkAndSave, hostState, openHud, PAIRED, scrollOn, SERVED, setPairReply, toTop } from "./sweep";
 
 /*
  * Settings' sweep (Settings Task 11, spec §9): every board of the canvas "Jarvis Settings" (its
@@ -34,11 +34,10 @@ const BOARDS = {
   "desktop/hosts-add-ssh-passed": "Add SSH machine: build-box tested, passed with a warning (no clones found), Add enabled.",
   "desktop/hosts-add-wsl-distro": "Extra: Hosts with a WSL distro offered: Add WSL distro Ubuntu-24.04 beside Re-check all and Add SSH machine.",
   "desktop/hosts-read-only": "The same three hosts as a remote laptop sees them (remote role, 1440 × 900): read only.",
-  "desktop/remote-on": "Remote HUD on, listening on 127.0.0.1:18765, two devices: Phone connected now, a laptop seen earlier.",
-  "desktop/remote-pairing": "Pair a device: the code for \"Tablet\" with its countdown.",
+  "desktop/remote-on": "Remote HUD on, served by Tailscale (board 7.4): the address with Copy, the QR code with its line, the code in two groups and its countdown; Phone paired by itself and connected now, a laptop confirmed by you.",
   "desktop/remote-error": "Remote HUD on, its listener failed: the gateway's error banner \"no web root\".",
-  "desktop/remote-no-device": "Extra (the brief's empty state): Remote HUD on and listening, no device paired.",
-  "desktop/remote-off": "Remote HUD off with its three set-up steps, the toggle staged on, the bar with its consequence.",
+  "desktop/remote-no-device": "Extra (the brief's empty state): Remote HUD on and served, no device paired.",
+  "desktop/remote-off": "Remote HUD off, Tailscale found: TURN ON WITH TAILSCALE, and pair by itself staged on with the bar.",
   "desktop/about": "About: engine, protocol, GitHub ok, agent windows, Updates up to date, data folder and log; no action.",
   "desktop/about-github-limited": "About with GitHub limited (graphql until 10:30): the rail's row needs you.",
   "desktop/quit": "Quit, its own section since the user's look: Restart the engine and Quit Jarvis, under the actions' label.",
@@ -64,7 +63,7 @@ const BOARDS = {
   "phone/about-forget-ask": "\"Forget this device's token?\" asked.",
   "phone/desktop-hosts-add-wsl-distro": "Extra: a narrow desktop window's Hosts with a WSL distro offered.",
   "phone/desktop-hosts-add-ssh": "A narrow desktop window: Add SSH machine after a passed test (with Back to Hosts).",
-  "phone/desktop-remote-pairing": "A narrow desktop window: Pair a device with its code and countdown.",
+  "phone/desktop-remote-pairing": "A narrow desktop window: the Remote HUD served, its QR code, code and countdown.",
   "phone/desktop-sections": "Extra: a narrow desktop window's section list.",
   "phone/desktop-limits": "Extra: a narrow desktop window's Limits.",
   "phone/desktop-repositories": "Extra: a narrow desktop window's Repositories.",
@@ -73,13 +72,12 @@ const BOARDS = {
   "phone/desktop-about": "Extra: a narrow desktop window's About.",
   "phone/applied": "A narrow desktop window after Apply: \"1 change applied\", Dismiss beside the heading, Undo under the words.",
   "phone/desktop-quit": "Extra: a narrow desktop window's Quit: Restart the engine and Quit Jarvis.",
-  "phone/desktop-changed": "Extra: a narrow desktop window's Changed from default: one row, the Remote HUD set on here.",
+  "phone/desktop-changed": "Extra: a narrow desktop window's Changed from default: one row, the Remote HUD's pair by itself set off here.",
   "phone/desktop-search": "Extra: a narrow desktop window's Search \"merge\".",
-  "phone/desktop-remote-off": "Extra: Remote HUD off with its set-up steps, Pair a device shut.",
-  "phone/desktop-remote-off-staged": "Extra: the toggle staged on, the row's STAGED mark.",
+  "phone/desktop-remote-off": "Extra: Remote HUD off with no Tailscale: D12's line and GET TAILSCALE.",
+  "phone/desktop-remote-off-staged": "Extra: Tailscale found, pair by itself staged on, the row's STAGED mark.",
   "phone/desktop-remote-error": "Extra: the gateway's error banner.",
-  "phone/desktop-remote-pair-step": "Extra: Pair a device's step before its code, with Back.",
-  "phone/desktop-remote-revoke-ask": "Extra: \"Revoke Phone?\" asked.",
+  "phone/desktop-remote-revoke-ask": "Extra: \"Revoke Phone?\" asked, with D18's line: it pairs again by itself.",
   "phone/desktop-hosts-connected": "Extra: the added SSH host connected, its card open.",
   "phone/desktop-hosts-link-lost": "Extra: the SSH host's link lost, its reason under its head.",
   "phone/desktop-hosts-add-ssh-failed": "Extra: Add SSH machine after a failed test (the alias down).",
@@ -367,39 +365,34 @@ test.describe("at 1440 × 900", () => {
     await shootScreenfuls(page, "desktop/hosts-read-only");
   });
 
-  test("Remote HUD: on, pairing, its error, no device, off with the toggle staged", async ({ page }) => {
+  test("Remote HUD: served with its QR code, its error, no device, off with Tailscale found and pair by itself staged", async ({ page }) => {
     await openHud(page, "working", "desktop");
-    await devHook(page, "setGateway", PAIRED);
+    await setPairReply(page, readFixture("working").now);
+    await devHook(page, "setGateway", SERVED);
     await openSettings(page, "remote");
     const section = dialogOf(page).locator("[data-part=gateway]");
     await expect(section.locator('[data-device="Phone"] [data-part=connected-now]')).toBeVisible();
+    await expect(section.locator("[data-part=address]")).toHaveText("https://desk.tail-example.invalid");
+    await expect(section.getByRole("img", { name: "QR code to pair a phone" })).toBeVisible();
+    await expect(section.locator("[data-part=pair-code]")).toHaveText("ABCD 2345");
+    await expect(section.locator("[data-part=pair-countdown]")).toContainText("single use");
     await shootScreenfuls(page, "desktop/remote-on");
 
-    await section.locator("[data-action=open-pair]").click();
-    await section.getByRole("textbox", { name: "Device name" }).fill("Tablet");
-    await section.locator("[data-action=pair-device]").click();
-    await expect(section.locator("[data-part=pair-code]")).toBeVisible();
-    await expect(section.locator("[data-part=pair-countdown]")).toContainText("single use");
-    await shootScreenfuls(page, "desktop/remote-pairing");
-    await section.locator("[data-action=cancel-pair]").click();
-
-    await devHook(page, "setGateway", { ...PAIRED, listening: false, error: "no web root", devices: PAIRED.devices.map((device) => ({ ...device, connected: false })) });
+    await devHook(page, "setGateway", { ...SERVED, listening: false, error: "no web root", devices: SERVED.devices.map((device) => ({ ...device, connected: false })) });
     await expect(section.locator("[data-part=gateway-state][role=alert]")).toHaveText("The Remote HUD cannot start: no web root. Rebuild the app so the HUD's files are beside it.");
     await expect(section.locator("[data-part=connected-now]")).toHaveCount(0);
     await shootScreenfuls(page, "desktop/remote-error");
 
-    await devHook(page, "setGateway", { ...PAIRED, devices: [] });
+    await devHook(page, "setGateway", { ...SERVED, devices: [] });
     await expect(section.locator("[data-part=no-devices]")).toBeVisible();
     await shootScreenfuls(page, "desktop/remote-no-device");
 
-    const off: GatewayView = { ...PAIRED, enabled: false, listening: false, devices: [] };
-    await devHook(page, "setGateway", off);
-    await expect(section.locator("[data-part=set-up]")).toContainText("tailscale serve --bg 18765");
-    await expect(section.getByRole("switch", { name: "Remote HUD" })).toHaveText("Off");
-    await section.getByRole("switch").click();
-    await expect(section.getByRole("switch", { name: "Remote HUD" })).toHaveText("On");
-    await expect(section.locator("[data-part=staged-mark]")).toHaveText("STAGED · was off · no listener until Apply");
-    await expect(barOf(page).locator("[data-part=consequence]")).toBeVisible();
+    await devHook(page, "setGateway", { ...PAIRED, enabled: false, listening: false, devices: [] });
+    await expect(section.getByRole("button", { name: "Turn on with Tailscale" })).toBeVisible();
+    await expect(section.getByRole("switch", { name: "Open Jarvis on your phone" })).toHaveAttribute("aria-checked", "false");
+    await section.getByRole("switch", { name: "Pair by itself" }).click();
+    await expect(section.locator("[data-part=staged-mark]")).toHaveText("STAGED · was off");
+    await expect(barOf(page).locator("[data-part=summary]")).toContainText("Pair by itself: off → on");
     await shootScreenfuls(page, "desktop/remote-off");
   });
 
@@ -575,9 +568,9 @@ test.describe("at 390 × 844 with touch, a narrow desktop window", () => {
       await openSection(page, section as keyof typeof boards);
       await expect(dialogOf(page).locator("[data-action=back-to-sections]")).toBeVisible();
       if (section === "changed") {
-        // What its index line says: one row, the Remote HUD the paired gateway turned on.
+        // What its index line says: one row, the Remote HUD's pair by itself the paired gateway set off.
         await expect(dialogOf(page).locator("[data-setting-link]")).toHaveCount(1);
-        await expect(dialogOf(page).locator("[data-setting-link='remote.enabled']")).toBeVisible();
+        await expect(dialogOf(page).locator("[data-setting-link='remote.pairByItself']")).toBeVisible();
       }
       await shootScreenfuls(page, board);
     }
@@ -608,21 +601,23 @@ test.describe("at 390 × 844 with touch, a narrow desktop window", () => {
     await expect(barOf(page)).toHaveCount(0);
   });
 
-  test("Remote HUD: off with its set-up, staged on, its error, on, the pairing step and its code, and Revoke asked", async ({ page }) => {
+  test("Remote HUD: off with no Tailscale, Tailscale found with pair by itself staged, its error, served with its QR code, and Revoke asked", async ({ page }) => {
     await openHud(page, "working", "desktop");
-    await devHook(page, "setGateway", { ...PAIRED, enabled: false, listening: false });
+    await setPairReply(page, readFixture("working").now);
+    const missing: GatewayView = { ...PAIRED, enabled: false, listening: false, tailscale: { ...PAIRED.tailscale, state: { kind: "missing" }, dnsName: null, login: null } };
+    await devHook(page, "setGateway", missing);
     await openSettings(page, "remote");
     const dialog = dialogOf(page);
     const section = dialog.locator("[data-part=gateway]");
-    const openPair = section.locator("[data-action=open-pair]");
-    // Off: the three set-up steps, Pair a device shut with its line, the devices kept.
-    await expect(section.locator("[data-part=set-up]")).toContainText("tailscale serve --bg 18765");
-    await expect(openPair).toBeDisabled();
-    await expect(section.locator("[data-part=pair-opens]")).toBeVisible();
+    // Off with no Tailscale: D12's line and GET TAILSCALE, the devices kept.
+    await expect(section.getByRole("link", { name: "Get Tailscale" })).toHaveAttribute("href", "https://tailscale.com/download");
+    await expect(section.getByRole("switch", { name: "Open Jarvis on your phone" })).toBeDisabled();
     await shootScreenfuls(page, "phone/desktop-remote-off");
-    // Turned on, not applied: the row says so, and the Apply bar shows.
-    await section.getByRole("switch").click();
-    await expect(section.locator("[data-part=staged-mark]")).toHaveText("STAGED · was off · no listener until Apply");
+    // Tailscale found; pair by itself staged, not applied: the row says so, and the Apply bar shows.
+    await devHook(page, "setGateway", { ...PAIRED, enabled: false, listening: false });
+    await expect(section.getByRole("button", { name: "Turn on with Tailscale" })).toBeVisible();
+    await section.getByRole("switch", { name: "Pair by itself" }).click();
+    await expect(section.locator("[data-part=staged-mark]")).toHaveText("STAGED · was off");
     await toTop(section);
     await shoot(page, "phone/desktop-remote-off-staged");
     await dialog.locator("[data-action=discard-settings]").click();
@@ -631,25 +626,18 @@ test.describe("at 390 × 844 with touch, a narrow desktop window", () => {
     await expect(section.locator("[data-part=gateway-state][role=alert]")).toContainText("no web root");
     await toTop(section);
     await shoot(page, "phone/desktop-remote-error");
-    // On and listening: a device connected now.
-    await devHook(page, "setGateway", PAIRED);
-    await expect(openPair).toBeEnabled();
+    // Served: the address, the QR code, the code and its countdown; a device connected now.
+    await devHook(page, "setGateway", SERVED);
     await expect(section.locator('[data-device="Phone"] [data-part=connected-now]')).toBeVisible();
-    // Pair a device: on the phone a screen of its own with Back.
-    await openPair.click();
-    await expect(dialog.locator(":scope > div [data-action=back-to-remote]")).toBeVisible();
-    await expect(dialog.locator("[data-action=back-to-sections]")).toHaveCount(0);
-    await shoot(page, "phone/desktop-remote-pair-step");
-    await section.getByRole("textbox", { name: "Device name" }).fill("Tablet");
-    await section.locator("[data-action=pair-device]").click();
-    await expect(section.locator("[data-part=pair-code]")).toBeVisible();
+    await expect(section.locator("[data-part=pair-code]")).toHaveText("ABCD 2345");
     await expect(section.locator("[data-part=pair-countdown]")).toContainText("single use");
     await shootScreenfuls(page, "phone/desktop-remote-pairing");
-    // Back keeps the code; the section is under it again.
-    await dialog.locator("[data-action=back-to-remote]").click();
-    await expect(openPair).toBeVisible();
+    // Pair by itself on: REVOKE of the phone, which paired by itself, says it pairs again (D18).
+    await devHook(page, "setGateway", { ...SERVED, pairByItself: true });
     await section.getByRole("button", { name: "Revoke Phone" }).click();
-    await expect(page.getByRole("dialog", { name: "Revoke Phone?" })).toBeVisible();
+    const ask = page.getByRole("dialog", { name: "Revoke Phone?" });
+    await expect(ask).toBeVisible();
+    await expect(ask.locator("[data-part=confirm-detail]")).toContainText("pairs again by itself");
     await shoot(page, "phone/desktop-remote-revoke-ask");
   });
 

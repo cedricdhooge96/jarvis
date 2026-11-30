@@ -438,7 +438,9 @@ pub(super) fn flows_after_p4(hud: &mut HudState, inbox: &BTreeMap<InboxId, Inbox
             continue;
         }
         if item.step.is_some() && item.flow_run.is_none() {
-            item.flow_run = Some(Box::new(flow::flow_of(&state, inbox, &item.repo, &flow)));
+            item.flow_run = Some(std::sync::Arc::new(flow::flow_of(
+                &state, inbox, &item.repo, &flow,
+            )));
         }
     }
 }

@@ -100,7 +100,9 @@ mod supervisor {
     use jarvis_engine::protocol::{
         EngineState, ErrorCode, Event, RelayFrame, RelayPayload, Reply, Request,
     };
-    use jarvis_shell::engine::{EngineControl, FrameSink, LaunchSpec, SendError, Supervisor};
+    use jarvis_shell::engine::{
+        EngineControl, FrameSink, LaunchSpec, SendError, SnapshotLine, Supervisor,
+    };
     use serde_json::json;
     use tempfile::TempDir;
     use tokio::sync::mpsc;
@@ -113,6 +115,15 @@ mod supervisor {
 
     impl FrameSink for Recorder {
         fn deliver(&self, frame: RelayFrame) {
+            let _ = self.0.send(frame);
+        }
+
+        #[expect(
+            clippy::expect_used,
+            reason = "a test fake; allow-expect-in-tests covers only #[test] fns"
+        )]
+        fn deliver_snapshot(&self, snapshot: SnapshotLine) {
+            let frame = snapshot.frame().expect("a snapshot reads as a frame");
             let _ = self.0.send(frame);
         }
     }

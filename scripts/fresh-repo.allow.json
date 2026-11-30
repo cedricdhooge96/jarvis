@@ -146,7 +146,8 @@
         "docs/plans/2026-11-19-user-flow-p2-plan.md",
         "docs/plans/2026-11-20-user-flow-p3-plan.md",
         "docs/plans/2026-11-22-user-flow-p4-plan.md",
-        "docs/plans/2026-11-27-user-flow-p5-plan.md"
+        "docs/plans/2026-11-27-user-flow-p5-plan.md",
+        "docs/plans/2026-11-30-user-flow-p6-plan.md"
       ],
       "why": "the design canvas \"Jarvis user flow\", the author's private page (P5-R17)"
     },
@@ -255,6 +256,50 @@
       "rule": "email",
       "text": "demo@evil.com",
       "why": "a made-up scp-style remote in engine/src/helper/clone.rs's test: a clone source that is not GitHub is refused"
+    },
+    {
+      "rule": "private-slug",
+      "text": "cedricdhooge96",
+      "files": [
+        "docs/plans/2026-11-27-user-flow-p5-acceptance.md",
+        "docs/plans/2026-11-27-user-flow-p5-checklist.md"
+      ],
+      "why": "the public repository and its install page, named in the record of its first release and the clean-machine checklist"
+    },
+    {
+      "rule": "home-path",
+      "text": "/home/user",
+      "why": "a made-up home folder in the Tailscale samples and their tests"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "10.0.0.5",
+      "why": "a made-up dev-server address in a test of engine/src/serve.rs"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "100.64.0.1",
+      "why": "a made-up tailnet address in the Tailscale samples, the fake Tailscale and the remote HUD tests"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "100.64.0.2",
+      "why": "a made-up tailnet address in the Tailscale samples, the fake Tailscale and the remote HUD tests"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "100.64.0.3",
+      "why": "a made-up tailnet address in the Tailscale samples, the fake Tailscale and the remote HUD tests"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "100.64.0.4",
+      "why": "a made-up tailnet address in the Tailscale samples, the fake Tailscale and the remote HUD tests"
+    },
+    {
+      "rule": "private-ipv4",
+      "text": "100.64.0.5",
+      "why": "a made-up tailnet address in the Tailscale samples, the fake Tailscale and the remote HUD tests"
     }
   ],
   "binaries": [

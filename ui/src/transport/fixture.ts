@@ -12,7 +12,7 @@ import workingQuiet from "../../../fixtures/working-quiet.json";
 import setupDefaults from "../../../fixtures/repo-setup.json";
 import linesJson from "../../../fixtures/hud-lines.json" with { type: "json" };
 import claudeWaits from "../../../fixtures/samples/tool-action-claude-waits.json" with { type: "json" };
-import type { FlowLayer } from "../protocol/generated/FlowLayer";
+import type { AllowEntry } from "../protocol/generated/AllowEntry";
 import type { AssetMeta } from "../protocol/generated/AssetMeta";
 import type { Batch } from "../protocol/generated/Batch";
 import type { BatchReport } from "../protocol/generated/BatchReport";
@@ -27,7 +27,6 @@ import type { ErrorCode } from "../protocol/generated/ErrorCode";
 import type { Fixture } from "../protocol/generated/Fixture";
 import type { StepStrip } from "../protocol/generated/StepStrip";
 import type { StartWait } from "../protocol/generated/StartWait";
-import type { GatewayPairResult } from "../protocol/generated/GatewayPairResult";
 import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { GithubState } from "../protocol/generated/GithubState";
 import type { HoldLine } from "../protocol/generated/HoldLine";
@@ -68,11 +67,10 @@ import type { SourcePreview } from "../protocol/generated/SourcePreview";
 import type { TestStep } from "../protocol/generated/TestStep";
 import type { TestStepName } from "../protocol/generated/TestStepName";
 import { PROTOCOL_VERSION } from "../protocol/version";
-import { appliedFlow, exportOf, flowsRefusal, myDefaultsOf, previewOf, promptOf, remoteFlowsRefusal, repoFlowsOf, withoutPrompts } from "./flowRules";
-import { compareWithDefault, flowVersions, importOf, restoreOf, versionOf } from "./flowFileFake";
-import { newestMyDefaultsDoc } from "../model/flowLayers";
-import { newestSetupDoc, remoteSetupRefusal, repoSettingsRefusal, repoSetupRefusal, settingsRefusal, shownAllowList, takeSettings, takeSetup, takeTime } from "./settingsRules";
-import { isRepoName, issueRefOf } from "../model/addWork";
+import { flowViewsOf, type FixtureFlows } from "./fixtureViews";
+import { newestMyDefaultsDoc, scrubPrompts } from "../model/flowLayers";
+import { byTaking } from "../model/question";
+import { isRepoName } from "../model/addWork";
 import { repoSettingsOf } from "../model/repoSettings";
 import { STEPS } from "../model/tiers";
 import { usageRulesOf } from "../model/settings/limits";
@@ -131,8 +129,11 @@ export type StripFixture = Fixture & {
    * fake engine runs no rater. Each still wants one only while unrated, and the pause or the usage hold rule holds it.
    */
   ratingsInFlight?: string[];
-  /** Each repository's accepted flow file as a layer (the engine's REPO FILE, `HudState.flowFiles`): this fake reads no file. */
-  flowFiles?: Record<string, FlowLayer>;
+  /**
+   * The flows and My defaults the snapshot shows, as the engine computed them (`fixtures/flow-views.json`); none: the
+   * case of the fixture's `flows` and `myDefaults` docs (`fixtureViews.ts`). A doc sent later changes no view.
+   */
+  flows?: FixtureFlows;
 };
 
 /**
@@ -232,6 +233,22 @@ export type FixtureOptions = {
   device?: string;
 };
 
+/** The request kinds the fake answers only with a driver's reply (`setReply`): their answers are the engine's rules. */
+export type CannedKind =
+  | "flow.preview"
+  | "flows.export"
+  | "flows.history"
+  | "flows.compare"
+  | "flows.import"
+  | "flows.restore"
+  | "flows.save"
+  | "prompt.get"
+  | "gateway.pair"
+  | "gateway.answer"
+  | "remote.on"
+  | "remote.off"
+  | "remote.check";
+
 /** A request's outcome; `asked` lists the Questions to notify about after the reply. */
 type Outcome = { ok: true; result?: unknown; asked?: QuestionId[] } | { ok: false; error: ProtocolError };
 
@@ -240,7 +257,7 @@ type Queued = { req: string; handle: () => Outcome; resolve: (reply: Reply) => v
 const READY: EngineStatus = { state: "ready", message: null, stderrTail: [] };
 
 /** The gateway of a first start, as the engine shows it: off on its default port, no device. */
-export const GATEWAY_OFF: GatewayView = { enabled: false, port: 18765, listening: false, error: null, devices: [] };
+export const GATEWAY_OFF: GatewayView = { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
 
 /** The fake engine's version, as the engine's snapshot carries its `Cargo.toml`'s. */
 export const FIXTURE_ENGINE_VERSION = "0.0.0-fixture";
@@ -251,22 +268,42 @@ export const FIXTURE_CLASSES: ClassLabels = { c1: "haiku", c2: "sonnet", c3: "op
 /** The fake engine's first pairing code: the engine draws 8 random letters of its alphabet. */
 export const FIXTURE_PAIRING_CODE = "ABCD2345";
 
-/** The fake engine's next code: each `gateway.pair` answers the other one, as a new code replaces the last. */
-export const FIXTURE_NEW_PAIRING_CODE = "EFGH6789";
+/** The name the fake gateway gives a device that asks to pair (the engine's fixed lists, D6). */
+export const FIXTURE_DEVICE_NAME = "Safari on iPhone";
 
 /**
  * The pair screen of a remote tab on a fixture page (`?fixture=<name>&pair`), standing in for the
- * gateway's side of `WebTransport`: it waits for a code, says why a text is no code or not the
- * fake engine's, and links on `FIXTURE_PAIRING_CODE`, which shows the HUD. No socket, no token.
- * `outOfDate` starts it as a page the gateway closed for another protocol (`?pair=out-of-date`),
- * `linked` as a paired tab (a remote page without `&pair`), which `forget()` signs out.
+ * gateway's side of `WebTransport` once the join was refused (no join here): it waits for a code,
+ * says why a text is no code or not the fake engine's, and links on `FIXTURE_PAIRING_CODE`, which
+ * shows the HUD. No socket, no token. `outOfDate` starts it as a page the gateway closed for another
+ * protocol (`?pair=out-of-date`), `scanned` with the code of the address (`?pair=scanned`: Pair makes
+ * the ask, which waits for PAIR, `FIXTURE_DEVICE_NAME`), `linked` as a paired tab (a remote page
+ * without `&pair`), which `forget()` signs out.
  */
 export class FixturePairing implements PairingPort {
   #view: PairingView;
   readonly #listeners = new Set<() => void>();
 
-  constructor({ outOfDate = false, linked = false }: { outOfDate?: boolean; linked?: boolean } = {}) {
-    this.#view = outOfDate ? { kind: "out-of-date" } : linked ? { kind: "linked" } : { kind: "pairing", sending: false, problem: null };
+  constructor({ outOfDate = false, linked = false, scanned = false }: { outOfDate?: boolean; linked?: boolean; scanned?: boolean } = {}) {
+    this.#view = outOfDate
+      ? { kind: "out-of-date" }
+      : linked
+        ? { kind: "linked" }
+        : scanned
+          ? { kind: "scanned", sending: false, problem: null }
+          : { kind: "pairing", sending: false, problem: null };
+  }
+
+  pairScanned(): void {
+    if (this.#view.kind === "scanned") {
+      this.#set({ kind: "asked", name: FIXTURE_DEVICE_NAME });
+    }
+  }
+
+  tryAgain(): void {
+    if (this.#view.kind === "ended") {
+      this.#set({ kind: "pairing", sending: false, problem: null });
+    }
   }
 
   pairingView(): PairingView {
@@ -316,6 +353,12 @@ export class FixturePairing implements PairingPort {
  * snapshot frame goes out before its reply frame; a request that commits nothing replies at
  * the current `rev`. Requests are handled on a microtask, so a `restart()` right after a
  * `send` finds it pending. The inbox is sent whole, not sliced as the engine does.
+ *
+ * For the flows it is a thin fake (user-flow P6 Task 1, finding S-U1, Ruling P5-R43): a driver injects state
+ * (`setFlows` with the engine's views of `fixtures/flow-views.json`, `setRepoFacts`), the inbox records what was sent
+ * (a sent doc is listed, an answered Question is done), and a flow request gets the reply a driver set (`setReply`) or
+ * `invalid` "the fixture has no reply for <kind>", never `ok`. No rule of `flow::verdicts`, `flow::refusal`,
+ * `flow_file` or the settings refusals is restated in `ui/src/transport/`: the engine's tests pin each one.
  */
 export class FixtureTransport implements Transport {
   readonly now: string;
@@ -338,16 +381,17 @@ export class FixtureTransport implements Transport {
   readonly #assets = new Map<string, { meta: AssetMeta; bytes: Uint8Array }>();
   #status: EngineStatus;
   #failNext: ErrorCode | null;
-  /** What `flows.save` answers next (a driver's: the write guard's lines, a refusal); none: a PR. */
-  #flowsSave: Outcome | null = null;
-  /** The PRs `flows.save` opened. */
-  #saves = 0;
-  /** The `gateway.pair`s answered: each code differs from the one before. */
-  #pairs = 0;
+  /** The canned replies a driver set (`setReply`), newest last; a request of these kinds with none is `invalid`. */
+  #replies: { kind: CannedKind; match: Record<string, unknown>; outcome: Outcome }[] = [];
+  /** The message the next refusal of `failNext` carries; none: "injected failure". */
+  #failMessage: string | null = null;
+  /** When the fake engine took its newest doc, in ms: each doc it takes is stamped 1 ms after (its clock stands still at `now`). */
+  #takenAt: number;
   readonly #device: string | null;
   /** The step strips the snapshot carries: the fixture's, as it gave them, and a driver's (`setStrips`); this fake engine never moves a step. */
   #strips: Record<string, StepStrip>;
-  #flowFiles: Record<string, FlowLayer>;
+  /** The flows and My defaults the snapshot shows: the fixture's case, or a driver's (`setFlows`). */
+  #flows: FixtureFlows;
   /** The open issues `issues.list` searches, by repository: the fixture's (this fake engine reads no GitHub). */
   #issues: Record<string, FixtureIssue[]>;
   /** The project boards `source.preview` reads, by `owner/number`: the fixture's. */
@@ -369,7 +413,7 @@ export class FixtureTransport implements Transport {
   constructor(fixture: StripFixture, options: FixtureOptions = {}) {
     this.now = fixture.now;
     this.#strips = structuredClone(fixture.strips ?? {});
-    this.#flowFiles = structuredClone(fixture.flowFiles ?? {});
+    this.#flows = structuredClone(fixture.flows ?? flowViewsOf(fixture.inbox));
     this.#issues = structuredClone(fixture.issues ?? {});
     this.#boards = structuredClone(fixture.boards ?? {});
     this.#reportFacts = structuredClone(fixture.reports ?? {});
@@ -378,6 +422,7 @@ export class FixtureTransport implements Transport {
     this.#ratingsInFlight = new Set(fixture.ratingsInFlight ?? []);
     this.#hud = structuredClone(fixture.hud);
     this.#inbox = new Map(fixture.inbox.map((entry) => [entry.id, structuredClone(entry)]));
+    this.#takenAt = Math.max(0, ...fixture.inbox.map((entry) => Date.parse(entry.doneAt ?? "") || 0));
     this.#status = options.status ?? READY;
     this.#failNext = options.failNext ?? null;
     this.#device = options.device ?? null;
@@ -443,14 +488,30 @@ export class FixtureTransport implements Transport {
     this.#commit();
   }
 
-  /** What the engine answers the next `flows.save` (D19): the write guard's `held` lines, or a refusal such as "the repository already has this flow file". */
+  /** What the engine answers each `flows.save` from now on (D19): a PR, the write guard's `held` lines, or a refusal. */
   setFlowsSave(outcome: Outcome): void {
-    this.#flowsSave = structuredClone(outcome);
+    this.setReply("flows.save", outcome);
   }
 
-  /** The engine refuses the next request with `code` (as the `failNext` option does for the first). */
-  failNext(code: ErrorCode): void {
+  /**
+   * What the engine answers each request of `kind` from now on (`flow.preview`, `flows.*`, `prompt.get`): the fake
+   * reads no flow rule, so a driver gives the engine's answer. With `match`, only a request whose fields equal it (a
+   * `prompt.get` of one step); the newest reply that matches wins.
+   */
+  setReply(kind: CannedKind, outcome: Outcome, match: Record<string, unknown> = {}): void {
+    this.#replies.push({ kind, match: structuredClone(match), outcome: structuredClone(outcome) });
+  }
+
+  /** The flows and My defaults the engine shows from now on (`fixtures/flow-views.json`'s case, `flowCase`), at a new rev. */
+  setFlows(flows: FixtureFlows): void {
+    this.#flows = structuredClone(flows);
+    this.#commit();
+  }
+
+  /** The engine refuses the next request with `code` and `message` (as the `failNext` option does for the first). */
+  failNext(code: ErrorCode, message: string | null = null): void {
     this.#failNext = code;
+    this.#failMessage = message;
   }
 
   /**
@@ -555,8 +616,7 @@ export class FixtureTransport implements Transport {
 
   /** The inbox as the fake engine holds it, by id: what the HUD wrote, for a driver to read. */
   inbox(): InboxEntry[] {
-    // A `flows` or `myDefaults` doc travels with no prompt text (the rulings' cut 8): `prompt.get` reads one.
-    return [...this.#inbox.values()].toSorted((left, right) => compare(left.id, right.id)).map((entry) => withoutPrompts(structuredClone(entry)));
+    return [...this.#inbox.values()].toSorted((left, right) => compare(left.id, right.id)).map((entry) => structuredClone(entry));
   }
 
   /**
@@ -584,9 +644,11 @@ export class FixtureTransport implements Transport {
   #drain(): void {
     for (let entry = this.#queue.shift(); entry; entry = this.#queue.shift()) {
       const failure = this.#failNext;
+      const message = this.#failMessage ?? "injected failure";
       this.#failNext = null;
+      this.#failMessage = null;
       const before = this.#rev;
-      const outcome = failure ? refused(failure, "injected failure") : entry.handle();
+      const outcome = failure ? refused(failure, message) : entry.handle();
       this.#reply(entry, outcome, before);
     }
   }
@@ -631,28 +693,17 @@ export class FixtureTransport implements Transport {
         }
         return { ok: true, result: { deleted } };
       }
-      // The flow requests (user-flow P4 Tasks 3 and 11, answered as the engine's): a reply only, nothing commits.
+      // The flow requests and a full prompt's text (user-flow P4): the engine's rules answer them, so the fake gives
+      // the reply a driver set (`setReply`), and nothing commits. The engine's tests pin each rule.
       case "flow.preview":
-        return this.#previewFlow(request);
       case "flows.export":
       case "flows.history":
       case "flows.compare":
       case "flows.import":
       case "flows.restore":
-        return this.#flowsRead(request);
       case "flows.save":
-        return this.#saveFlows(request.repo);
-      // A full prompt's text, which no snapshot carries (Task 10 builds the engine's; the fake reads its layers).
-      case "prompt.get": {
-        // `below`: the text the layers under the scope give, what a Reset goes back to. The scope is `owner/name` or
-        // My defaults' `@mine`, with or without `below` (the engine's `PromptScope`).
-        const below = (request as { below?: boolean }).below === true;
-        if (!isRepoName(request.repo) && request.repo !== "@mine") {
-          return refused("not_found", `${request.repo} is not a repository or @mine`);
-        }
-        const read = promptOf(this.#inbox.values(), request.repo, request.flow, request.step, request.which, below);
-        return "why" in read ? refused("not_found", read.why) : { ok: true, result: read.view };
-      }
+      case "prompt.get":
+        return this.#canned(request);
       case "hosts.set":
         return this.#setHosts(request.hosts);
       case "host.rescan":
@@ -662,9 +713,16 @@ export class FixtureTransport implements Transport {
       case "host.test":
         return hostTested(request.kind, request.settings);
       case "gateway.set":
-        return this.#setGateway(request.enabled, request.port);
+        return this.#setGateway(request);
+      // The Remote HUD's actions, its code and PAIR or DENY on a PAIR card (user-flow P6, D4, D5, D7): the engine's
+      // rules answer them (Tailscale, its serve handler, the pair address, the asks), so the fake gives the reply a
+      // driver set and changes no state; a driver shows what the engine would then show with `setGateway`.
       case "gateway.pair":
-        return this.#pair(request.name);
+      case "gateway.answer":
+      case "remote.on":
+      case "remote.off":
+      case "remote.check":
+        return this.#canned(request);
       case "gateway.revoke":
         return this.#revoke(request.device);
       case "issues.list":
@@ -725,92 +783,11 @@ export class FixtureTransport implements Transport {
     return Object.keys(this.#hud.repos ?? {}).find((name) => name.toLowerCase() === repo.toLowerCase()) ?? null;
   }
 
-  /**
-   * `flow.preview` (board 3.7, D22), as the engine's `preview_flow`: `invalid` for a repository not connected or a
-   * reference that is no issue of it, `not_found` for a flow it does not have or an issue the fixture does not know.
-   * The issue is an Item of the board (its title and rating) or one of the fixture's open issues (its labels).
-   */
-  #previewFlow({ repo, flow, ref }: Extract<Request, { type: "flow.preview" }>): Outcome {
-    const connected = this.#connected(repo);
-    if (connected === null) {
-      return refused("invalid", `not a connected repository: ${repo}`);
-    }
-    const local = /^#([0-9]+)$/.exec(ref.trim());
-    const named = local === null ? issueRefOf(ref) : { repo: connected, number: Number(local[1]) };
-    if (named === null || named.repo.toLowerCase() !== connected.toLowerCase()) {
-      return refused("invalid", `not an issue of ${connected}: ${ref}`);
-    }
-    const resolved = appliedFlow(this.#inbox.values(), connected, flow);
-    if (resolved === null) {
-      return refused("not_found", `${connected} has no flow ${flow}`);
-    }
-    const item = Object.values(this.#hud.items).find((each) => each?.repo.toLowerCase() === connected.toLowerCase() && each.n === named.number);
-    const issue = (this.#issues[connected] ?? []).find((each) => each.ref.toLowerCase() === `${connected}#${named.number}`.toLowerCase());
-    const title = item?.title ?? issue?.title;
-    if (title === undefined) {
-      return refused("not_found", `no issue ${connected}#${named.number}`);
-    }
-    const devServer = repoViews(this.#hud, this.#inbox.values()).find((view) => view.repo === connected)?.setup.devServer.value != null;
-    return { ok: true, result: previewOf(resolved, `#${named.number} ${title}`, {
-        labels: issue?.labels ?? [],
-        rating: item?.rating ?? null,
-        devServer,
-        // `heldForYes` is engine-only: a fixture's Item may carry it.
-        item: item === undefined ? null : { batch: item.batch !== undefined && item.batch !== null, heldForYes: (item as { heldForYes?: boolean }).heldForYes === true },
-      }) };
-  }
-
-  /**
-   * `flows.history`, `flows.compare` and `flows.export` (Task 11's, answered as `flow_history` and `flow_file` read
-   * them, `transport/flowFileFake.ts`): the repository's taken `flows` docs newest first with their changes, a flow's values
-   * against its built-in flow, and the repository's own layer as the flow file's text.
-   */
-  #flowsRead(request: Extract<Request, { type: "flows.export" | "flows.history" | "flows.compare" | "flows.import" | "flows.restore" }>): Outcome {
-    const connected = this.#connected(request.repo);
-    if (connected === null) {
-      return refused("invalid", `not a connected repository: ${request.repo}`);
-    }
-    const inbox = [...this.#inbox.values()];
-    switch (request.type) {
-      case "flows.history":
-        return { ok: true, result: flowVersions(inbox, connected) };
-      case "flows.export":
-        return { ok: true, result: { text: exportOf(inbox, connected, request.flow) } };
-      case "flows.compare": {
-        const resolved = appliedFlow(inbox, connected, request.flow);
-        return resolved === null ? refused("not_found", `${connected} has no flow ${request.flow}`) : { ok: true, result: compareWithDefault(resolved) };
-      }
-      // Ruling R9: the engine reads a pasted file and compares it with the flows now; the HUD only shows the answer.
-      case "flows.import":
-        return { ok: true, result: importOf(request.text, inbox, connected) };
-      case "flows.restore": {
-        const change = restoreOf(inbox, connected, request.version);
-        return change === null ? refused("not_found", `${connected} has no saved version ${request.version}`) : { ok: true, result: change };
-      }
-    }
-  }
-
-  /**
-   * `flows.save` (D19, Ruling R35): the repository's own flows as a PR from `jarvis/flows-<12 hex>`, or what a driver
-   * set (`setFlowsSave`). A remote device may not send it (`Request::remote_refusal`).
-   */
-  #saveFlows(repo: string): Outcome {
-    if (this.#device !== null) {
-      return refused("invalid", "flows.save pushes with the desktop user's credentials; save to the repository at the desktop");
-    }
-    const connected = this.#connected(repo);
-    if (connected === null) {
-      return refused("invalid", `not a connected repository: ${repo}`);
-    }
-    const set = this.#flowsSave;
-    this.#flowsSave = null;
-    if (set !== null) {
-      return set;
-    }
-    this.#saves += 1;
-    const number = 56 + this.#saves;
-    const commit = [...exportOf(this.#inbox.values(), connected, null)].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 0xffffffffffff, this.#saves);
-    return { ok: true, result: { branch: `jarvis/flows-${commit.toString(16).padStart(12, "0")}`, number, url: `https://github.com/${connected}/pull/${number}`, held: [] } };
+  /** The reply a driver set for `request` (`setReply`): the newest whose match holds; none is `invalid`, never `ok`. */
+  #canned(request: Extract<Request, { type: CannedKind }>): Outcome {
+    const fields = request as unknown as Record<string, unknown>;
+    const set = this.#replies.findLast(({ kind, match }) => kind === request.type && Object.entries(match).every(([key, value]) => JSON.stringify(fields[key]) === JSON.stringify(value)));
+    return set === undefined ? refused("invalid", `the fixture has no reply for ${request.type}`) : structuredClone(set.outcome);
   }
 
   /**
@@ -894,28 +871,21 @@ export class FixtureTransport implements Transport {
     }
   }
 
-  /** The engine's `GatewaySettings::new`: a port below 1024 is the system's. Off keeps the devices. */
-  #setGateway(enabled: boolean, port: number): Outcome {
-    if (port < 1024) {
-      return refused("invalid", `port ${port} is the system's; choose a port from 1024 to 65535`);
+  /**
+   * `gateway.set` stores what the request carries and restates no engine rule (Task 1, Ruling P5-R43): the HUD sends
+   * the switch with every `gateway.set`, so one without it is refused by name, as a request with no canned reply is.
+   * A field left out stays as stored (the section's Apply sends the switch alone). The fake engine has no listener:
+   * nothing reports that it listens (a driver says so with `setGateway`); a set that carries the switch alone keeps
+   * what the driver said.
+   */
+  #setGateway({ enabled, port, pairByItself }: Extract<Request, { type: "gateway.set" }>): Outcome {
+    if (pairByItself === undefined) {
+      return refused("invalid", "the fixture has no reply for a gateway.set without pairByItself");
     }
-    // The fake engine has no listener: nothing reports that it listens.
-    this.#gateway = { ...this.#gateway, enabled, port, listening: false, error: null };
+    const listener = enabled === undefined && port === undefined ? {} : { listening: false, error: null };
+    this.#gateway = { ...this.#gateway, enabled: enabled ?? this.#gateway.enabled, port: port ?? this.#gateway.port, pairByItself, ...listener };
     this.#rev += 1;
     return { ok: true };
-  }
-
-  /** The engine's `gateway.pair`: the device name rule, then a code good for 5 minutes; nothing is stored. */
-  #pair(name: string): Outcome {
-    if (name.trim() === "" || [...name].length > 64 || /\p{Cc}/u.test(name)) {
-      return refused("invalid", `a device name has 1 to 64 characters, not only blanks, no control characters: ${JSON.stringify(name)}`);
-    }
-    this.#pairs += 1;
-    const result: GatewayPairResult = {
-      code: this.#pairs % 2 === 1 ? FIXTURE_PAIRING_CODE : FIXTURE_NEW_PAIRING_CODE,
-      expiresAt: new Date(Date.parse(this.now) + 5 * 60 * 1000).toISOString(),
-    };
-    return { ok: true, result };
   }
 
   #revoke(device: string): Outcome {
@@ -942,20 +912,10 @@ export class FixtureTransport implements Transport {
     if ((doc.kind === "repoSettings" || doc.kind === "repoSetup" || doc.kind === "flows") && !isRepoName(doc.repo)) {
       return refused("invalid", `not a repository: ${doc.repo}`);
     }
-    // Ruling R9: a `flows` doc's `restores` mark takes that version's whole layer, prompts included, whatever it carries, judged on that layer.
-    if (doc.kind === "flows" && doc.restores != null) {
-      const version = versionOf(this.#inbox.values(), doc.repo, doc.restores);
-      if (version === null) {
-        return refused("not_found", `${doc.repo} has no saved version ${doc.restores}`);
-      }
-      doc = { ...doc, layer: structuredClone(version.layer) };
-    }
-    // A `flows` or `myDefaults` doc (user-flow P4): every rule it breaks, then what a remote device may not change (D17).
-    const flows = flowsRefusal(this.#inbox.values(), doc) ?? (this.#device === null ? null : remoteFlowsRefusal(this.#inbox.values(), doc));
-    if (flows !== null) {
-      return refused("invalid", flows);
-    }
-    const bounds = settingsRefusal(doc) ?? repoSettingsRefusal(doc) ?? repoSetupRefusal(doc) ?? (this.#device === null ? null : remoteSetupRefusal(this.#inbox.values(), doc)) ?? this.#startRowRefusal(doc);
+    // The engine's refusals of a `flows`, `myDefaults`, `settings`, `repoSettings` or `repoSetup` doc are its own
+    // (`flow::refusal`, `InboxDoc::validate`, D17's remote rules): the fake takes each doc, and a driver that needs a
+    // refusal sets it with `failNext(code, message)`.
+    const bounds = this.#startRowRefusal(doc);
     if (bounds !== null) {
       return refused("invalid", bounds);
     }
@@ -967,26 +927,19 @@ export class FixtureTransport implements Transport {
     // `settings` doc at once as `take_settings` does; the gateway marks a remote device's approval
     // with its name (`via`).
     let taken: InboxDoc = doc;
-    if (doc.kind === "repoSettings" || doc.kind === "flows" || doc.kind === "myDefaults") {
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: null };
-    } else if (doc.kind === "repoSetup") {
-      // Taken at once: it connects its repository, and confirms it when it sets or clears a row (Ruling R15).
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: null };
-      this.#hud = takeSetup(this.#hud, doc, this.now);
-    } else if (doc.kind === "settings") {
-      const settled = takeSettings(this.#hud, doc, takeTime(this.#inbox.values(), doc, this.now));
-      this.#hud = settled.hud;
-      taken = settled.doc;
+    if (doc.kind === "repoSettings" || doc.kind === "flows" || doc.kind === "myDefaults" || doc.kind === "repoSetup" || doc.kind === "settings") {
+      // Taken at once, with no note; what it changes is the engine's (a driver shows it: `setFlows`, `apply`).
+      taken = { ...doc, doneAt: this.#takeTime(), note: null };
     } else if (doc.kind === "approval" && this.#device !== null) {
       taken = { ...doc, via: this.#device };
     } else if (doc.kind === "newBatch") {
       // Taken at once: batch `b<k>` boots on its source (P3 Task 3's rule); a null name is the source's label.
       const batch = this.#bootBatch(doc);
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: null, batch };
+      taken = { ...doc, doneAt: this.#takeTime(), note: null, batch };
     } else if (doc.kind === "batchSettings") {
       // Taken at once (P3 Task 6, Ruling R16): its batch's settings change, and a close closes it. The engine's inbox
       // slice keeps the newest taken `batchSettings` doc of each batch only (P3 Task 6), so its note is what the HUD shows.
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: this.#takeBatchSettings(doc) };
+      taken = { ...doc, doneAt: this.#takeTime(), note: this.#takeBatchSettings(doc) };
       for (const [other, entry] of this.#inbox) {
         if (entry.kind === "batchSettings" && entry.batch === doc.batch && entry.doneAt !== null) {
           this.#inbox.delete(other);
@@ -994,7 +947,7 @@ export class FixtureTransport implements Transport {
       }
     } else if (doc.kind === "addWork") {
       // Taken at once (P3 Task 8's rule, D13): a loose Item for each issue the board does not hold yet.
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: null, items: doc.refs.map((ref) => this.#looseItemOf(ref)) };
+      taken = { ...doc, doneAt: this.#takeTime(), note: null, items: doc.refs.map((ref) => this.#looseItemOf(ref)) };
       // A ref's picked flow (user-flow P4) is its Item's, as the engine's Add work takes it; none: the proposal's.
       for (const [ref, flow] of Object.entries(doc.flows ?? {})) {
         this.#setFlow(itemIdOf(ref.split("#")[0] ?? "", Number(ref.split("#")[1])), flow);
@@ -1015,18 +968,18 @@ export class FixtureTransport implements Transport {
       return { ok: true, asked: [question] };
     } else if (doc.kind === "issueDraft") {
       // Taken at once: Create makes the issue and a loose Item of it; Continue a loose Item with no issue (D12).
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: null };
+      taken = { ...doc, doneAt: this.#takeTime(), note: null };
       this.#takeDraft(doc);
     } else if (doc.kind === "answer" && this.#hud.questions[doc.question]?.kind === "start") {
       // A start card's answer, taken at once (P3 Task 4's rule, D14): each changed row's model and machine hold for its
       // Item (`startOn`); Not now starts nothing and changes nothing. The fake starts no agent.
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: null };
+      taken = { ...doc, doneAt: this.#takeTime(), note: null };
       if (doc.answer === "Start") {
         this.#takeStartRows(this.#chosenRows(doc));
       }
     } else if (doc.kind === "command" && doc.type === "setupPassed") {
       // The first launch's end (D1, `machine_setup::take_setup_passed`), taken at once; a second is noted.
-      const at = takeTime(this.#inbox.values(), doc, this.now);
+      const at = this.#takeTime();
       const passed = this.#hud.workspace.setupPassed !== undefined;
       taken = { ...doc, doneAt: at, note: passed ? SETUP_HAD_PASSED : null };
       if (!passed) {
@@ -1034,26 +987,32 @@ export class FixtureTransport implements Transport {
       }
     } else if (doc.kind === "command" && (doc.type === "pause" || doc.type === "resume")) {
       // The workspace's Pause and Resume (spec §5.6, D6), taken at once: the pause is set, or cleared.
-      const at = takeTime(this.#inbox.values(), doc, this.now);
+      const at = this.#takeTime();
       taken = { ...doc, doneAt: at, note: null };
       this.#hud = { ...this.#hud, workspace: { ...this.#hud.workspace, paused: doc.type === "pause" ? { at } : null } };
     } else if (doc.kind === "command" && doc.type === "changeFlow" && doc.item !== null && doc.flow !== undefined) {
       // Change flow (board 5.14), taken at once: before the start the Item's flow changes; after it the engine's note.
       const item = this.#hud.items[doc.item];
       const before = item !== undefined && beforeTheStart(item);
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: before ? null : FLOW_IS_FIXED };
+      taken = { ...doc, doneAt: this.#takeTime(), note: before ? null : FLOW_IS_FIXED };
       if (before) {
         this.#setFlow(doc.item, doc.flow);
       }
     } else if (doc.kind === "command" && doc.type === "stopAgent" && doc.item !== null) {
       // Stop the agent (P3 Task 5, board 6.6), taken at once: the Item's Worker stops and the Item is blocked
       // "stopped by you", with Retry, in the engine's words (`fixtures/hud-lines.json`).
-      taken = { ...doc, doneAt: takeTime(this.#inbox.values(), doc, this.now), note: null };
+      taken = { ...doc, doneAt: this.#takeTime(), note: null };
       this.#stopAgent(doc.item);
     }
     this.#inbox.set(id, { id, ...taken });
     this.#rev += 1;
     return { ok: true };
+  }
+
+  /** When the fake engine takes a doc: `now`, or 1 ms after the doc it took before, so the doc sent last is the newest. */
+  #takeTime(): string {
+    this.#takenAt = Math.max(Date.parse(this.now), this.#takenAt + 1);
+    return new Date(this.#takenAt).toISOString();
   }
 
   /**
@@ -1444,14 +1403,19 @@ export class FixtureTransport implements Transport {
 
   #snapshot(): SnapshotFrame {
     const views = this.#batchViews();
-    const repos = repoViews(this.#hud, this.#inbox.values()).map((view) => ({ ...view, ...structuredClone(this.#repoFacts[view.repo] ?? {}) }));
+    const repos = repoViews(this.#hud, this.#inbox.values()).map((view): RepoView => {
+      const { shownAllowList, ...facts } = structuredClone(this.#repoFacts[view.repo] ?? ({} as Partial<RepoFacts>));
+      return { ...view, ...facts, ...(shownAllowList !== undefined && { setup: { ...view.setup, allowList: { ...view.setup.allowList, value: shownAllowList } } }) };
+    });
     const holds = this.#holds === null ? fixtureHolds(this.#hud, this.#hosts) : structuredClone(this.#holds);
     const ratings = ratingsOf(this.#hud, this.#ratingsInFlight, usageRulesOf(this.inbox()).holdAbove, Date.parse(this.now));
     return {
       rev: this.#rev,
       engineVersion: FIXTURE_ENGINE_VERSION,
       state: withStartsNow(ratings.hud, this.#hosts),
-      inbox: this.inbox(),
+      // The wire's inbox: a `flows` or `myDefaults` doc travels with no prompt text (the rulings' cut 8, the engine's
+      // `to_wire`), so the HUD reads a prompt back with `prompt.get`.
+      inbox: this.inbox().map(withoutPromptText),
       // A paired device gets no install's or sign-in's code, address or output (P5-R34, the engine's `for_remote`).
       hosts: this.#hosts.map(fakeHostFacts).map((host) => (this.#device === null ? host : { ...host, actions: host.actions.map((action) => ({ ...action, code: null, url: null, tail: [] })) })),
       // The engine's proposal on each distro (D3, Ruling P5-C6): Jarvis ticks where its look found Claude Code.
@@ -1462,14 +1426,11 @@ export class FixtureTransport implements Transport {
       github: structuredClone(this.#github),
       gateway: structuredClone(this.#gateway),
       classes: { ...FIXTURE_CLASSES },
-      // Each connected repository's flows, and those a taken `flows` doc names, under My defaults (`flowRules.ts`).
+      // Each connected repository's flows, and each one the views name, as the engine computed them (`fixtureViews.ts`).
       flows: Object.fromEntries(
-        [...new Set([...repos.map((view) => view.repo), ...[...this.#inbox.values()].flatMap((entry) => (entry.kind === "flows" && entry.doneAt !== null ? [entry.repo] : []))])].map((repo) => [
-          repo,
-          repoFlowsOf(this.#inbox.values(), repo, this.#flowFiles[repo] ?? null),
-        ]),
+        [...new Set([...repos.map((view) => view.repo), ...Object.keys(this.#flows.repos)])].map((repo) => [repo, structuredClone(this.#flows.repos[repo] ?? this.#flows.other)]),
       ),
-      myDefaults: myDefaultsOf(this.#inbox.values()),
+      myDefaults: structuredClone(this.#flows.myDefaults),
       repos,
       // The engine derives each Item's step strip (`domain::step_strip`); a fixture says which Items have one.
       strips: structuredClone(this.#strips),
@@ -1509,11 +1470,23 @@ export class FixtureTransport implements Transport {
   }
 }
 
+/** `entry` as the snapshot's inbox carries it: a `flows` or `myDefaults` doc's layer with no prompt text. */
+function withoutPromptText(entry: InboxEntry): InboxEntry {
+  if (entry.kind === "flows") {
+    return { ...entry, layer: scrubPrompts(entry.layer) };
+  }
+  return entry.kind === "myDefaults" && entry.flows !== undefined ? { ...entry, flows: scrubPrompts(entry.flows) } : entry;
+}
+
 /** The next line of an Item whose agent the user stopped (P3 Task 5): the engine's words, shared through `fixtures/hud-lines.json`. */
 const STOPPED_BY_YOU = linesJson.stoppedByYou;
 
-/** A connected repository's live facts in the fake engine (D11, D13): its push right and its clones. */
-export type RepoFacts = Pick<RepoView, "access" | "clones">;
+/**
+ * A connected repository's live facts in the fake engine (D11, D13): its push right and its clones; and, as a driver
+ * gives it, the allow list the engine shows (`shownAllowList`: Ask mode's baseline is the engine's `allow_list::shown`,
+ * which this fake derives none of), else the list as stored.
+ */
+export type RepoFacts = Pick<RepoView, "access" | "clones"> & { shownAllowList?: AllowEntry[] };
 
 /** The built-in Setup, each row's value (`fixtures/repo-setup.json`, the engine's too). */
 const SETUP_DEFAULTS = setupDefaults.defaults as { [Row in SetupRow]: ResolvedSetup[Row]["value"] };
@@ -1523,8 +1496,8 @@ const SETUP_DEFAULTS = setupDefaults.defaults as { [Row in SetupRow]: ResolvedSe
  * engine's `setup_of` reads it: the built-in defaults under the entry's proposal once it is confirmed (a row it sets
  * keeps its source, `proposed` when it names none); a proposal not confirmed sets nothing. The newest taken
  * `repoSetup` doc of the repository lies over both: a row it sets, or clears (none), reads `setHere`. The allow list
- * is shown as the engine shows it: in Ask mode, its baseline derived first (`shownAllowList`, D11, Ruling R24); the
- * list as stored rides beside it (`storedAllowList`, Ruling R43).
+ * is the list as stored (`storedAllowList`, Ruling R43): Ask mode's baseline is the engine's (`allow_list::shown`),
+ * which a driver shows with a stored list that holds it.
  */
 function repoViews(hud: HudState, inbox: Iterable<InboxEntry>): RepoView[] {
   const entries = [...inbox];
@@ -1533,10 +1506,9 @@ function repoViews(hud: HudState, inbox: Iterable<InboxEntry>): RepoView[] {
       return [];
     }
     const mine = newestMyDefaultsDoc(entries);
-    const stored = setupOver(entry.state === "confirmed" ? entry.proposal : null, newestSetupDoc(entries, repo)?.rows ?? null, mine);
-    const allowList = shownAllowList(stored.permissionMode.value, stored.install.value, stored.checks.value, stored.allowList.value);
-    const setup = { ...stored, allowList: { ...stored.allowList, value: allowList } };
-    return [{ repo, state: entry.state, setup, storedAllowList: stored.allowList.value, noTests: entry.proposal?.noTests ?? false, hosts: [], access: null, clones: [] }];
+    const layer = entries.filter((each) => each.kind === "repoSetup" && each.doneAt !== null && each.repo.toLowerCase() === repo.toLowerCase()).toSorted(byTaking).at(-1);
+    const setup = setupOver(entry.state === "confirmed" ? entry.proposal : null, layer?.kind === "repoSetup" ? layer.rows : null, mine);
+    return [{ repo, state: entry.state, setup, storedAllowList: setup.allowList.value, noTests: entry.proposal?.noTests ?? false, hosts: [], access: null, clones: [] }];
   });
 }
 

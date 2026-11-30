@@ -2,11 +2,12 @@ import { waitFor, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../../index.css";
+import { flowCase } from "../../transport/fixtureViews";
 import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import type { Request } from "../../protocol/generated/Request";
 import { DESKTOP_WINDOW, mountApp, openSettings, resizeWindow, SAMPLES, seeded, settingsDialog, type Mounted } from "../test-support";
-import { cleanUp, SITE } from "./flows-test-support";
+import { cleanUp, promptAt, SITE } from "./flows-test-support";
 
 afterEach(cleanUp);
 
@@ -28,6 +29,7 @@ async function mount(inbox: InboxEntry[] = [], role: "desktop" | "remote" = "des
 
 test("my_defaults_holds_flows_permissions_and_models", async () => {
   const app = await mount();
+  app.transport.showOnTake(flowCase("MyDefaultsSection: my_defaults_holds_flows_permissions_and_models"));
   await openSettings("myDefaults");
   await waitFor(() => expect(mine()).toBeTruthy());
 
@@ -103,6 +105,7 @@ test("a remote tab reads My defaults' mode and list, and may only lower the high
 test("a My defaults Apply carries its full prompt back: prompt.get reads My defaults' own text (Task 10)", async () => {
   const flows = { shared: null, flows: { feature: { name: null, kind: null, own: null, steps: { implement: { on: null, decides: null, model: null, instructions: null, prompt: "Mine.", runWhen: null, ifFails: null, options: null } } } }, labelRules: null, deleted: [] };
   const app = await mount([mineDoc({ flows })]);
+  app.transport.setReply("prompt.get", { ok: true, result: promptAt("Mine.", "myDefault") }, { repo: "@mine" });
   await openSettings("myDefaults");
   await waitFor(() => expect(mine()).toBeTruthy());
   await userEvent.click(within(mine()).getByRole("tab", { name: "Models" }));

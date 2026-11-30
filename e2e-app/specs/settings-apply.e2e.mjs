@@ -6,13 +6,16 @@ import { closeSettings, flowLayer, freePort, openSection, openSettings, readStor
 // only on Apply and the Apply bar settles on the engine's snapshot. Limits and usage (user-flow P3
 // Task 17): a machine's agents at once and a usage rule, applied and undone. A flows doc whose
 // cherry-pick pattern does not compile is refused with the engine's reason (user-flow P4: the rule is
-// step 14's; the Apply bar that shows the refusal for it comes with the Flows tab). The Remote HUD's toggle, applied on a free port, really listens on loopback
-// and stops again. Last, Escape pressed on the keyboard, WebKitGTK's only cover for it: the Discard
+// step 14's; the Apply bar that shows the refusal for it comes with the Flows tab). The Remote HUD's one setting, "pair by
+// itself", applied and undone; the gateway set on a free port really listens on loopback and stops again (turning it on is
+// TURN ON WITH TAILSCALE since user-flow P6, an action the engine performs from its Task 9, so the request goes straight
+// to the engine here). Last, Escape pressed on the keyboard, WebKitGTK's only cover for it: the Discard
 // and Quit questions, Settings.
 
 const BAR = "[data-part='settings-dialog'] [data-part='apply-bar']";
-const GATEWAY_PORT = "[data-part='settings-dialog'] [data-part='gateway-port']";
 const GATEWAY_STATE = "[data-part='settings-dialog'] [data-part='gateway'] [data-part='gateway-state']";
+const PAIR_BY_ITSELF = "[data-part='settings-dialog'] [data-part='gateway'] [data-action='pair-by-itself']";
+const REMOTE_SWITCH = "[data-part='settings-dialog'] [data-part='gateway'] [data-action='remote-switch']";
 
 /** The Apply bar as the page shows it: its mode, heading and reason lines; null when there is none. */
 function bar() {
@@ -78,9 +81,28 @@ function storedPort() {
   return store().gateway?.settings?.port;
 }
 
-/** The Remote HUD's port field's value. */
-function portShown() {
-  return browser.execute((sel) => document.querySelector(sel)?.value, GATEWAY_PORT);
+/** The stored "pair by itself" switch (on by default, `PAIR_BY_ITSELF_DEFAULT`). */
+function storedPairByItself() {
+  return store().gateway?.pairByItself ?? true;
+}
+
+/** A switch's `aria-checked` and tone, as the page shows it. */
+function switchShown(selector) {
+  return browser.execute((sel) => {
+    const control = document.querySelector(sel);
+    return control === null ? null : { checked: control.getAttribute("aria-checked"), tone: control.dataset.tone };
+  }, selector);
+}
+
+/** What `engine_send` answers a `gateway.set` that turns the gateway on or off on `port`: null when the engine took it. */
+function sendGateway(enabled, port) {
+  return browser.execute(
+    (request) => window.__TAURI_INTERNALS__.invoke("engine_send", { request }).then(
+      () => null,
+      (reason) => String(reason),
+    ),
+    { type: "gateway.set", req: `e2e-gateway-${enabled}-${port}`, enabled, port, pairByItself: true },
+  );
 }
 
 /** What `engine_send` answers a `gateway.set` of `port`: null when the engine took it, else its refusal text. */
@@ -135,22 +157,22 @@ describe("Settings' Apply against the real engine: Limits and usage, the Remote 
     expect(store().inbox[id]).toBeUndefined();
   });
 
-  it("Apply sends a staged Remote HUD port, and Undo sends the old port back", async () => {
+  it("Apply sends a staged pair by itself, and Undo sends it back", async () => {
     await openSettings("remote");
-    const before = Number(await portShown());
+    expect(storedPairByItself()).toBe(true);
 
-    await typeOver(GATEWAY_PORT, String(before + 1));
+    await $(PAIR_BY_ITSELF).click();
     await waitForBar("staged", "1 change not applied");
     // Staged only: nothing went to the engine yet.
-    expect(storedPort() ?? before).toBe(before);
+    expect(storedPairByItself()).toBe(true);
     await pressBar("apply-settings");
     await waitForBar("applied", "1 change applied");
-    await waitUntil(() => storedPort() === before + 1, { message: "the engine took the new port" });
+    await waitUntil(() => storedPairByItself() === false, { message: "the engine took pair by itself off" });
 
     await pressBar("undo-settings");
     await waitForBar("undone", "1 change undone");
-    await waitUntil(() => storedPort() === before, { message: "the old port back in store.json" });
-    await waitUntil(async () => Number(await portShown()) === before, { message: "the field back at the old port" });
+    await waitUntil(() => storedPairByItself() === true, { message: "pair by itself back on in store.json" });
+    await waitUntil(async () => (await switchShown(PAIR_BY_ITSELF))?.checked === "true", { message: "the switch back on" });
     await closeSettings();
   });
 
@@ -171,27 +193,21 @@ describe("Settings' Apply against the real engine: Limits and usage, the Remote 
     await waitUntil(() => storedPort() === port, { message: "the first port back" });
   });
 
-  it("the Remote HUD applied on a free port listens on loopback, and off again stops listening", async () => {
+  it("the gateway set on a free port listens on loopback, the section says so, and off again stops listening", async () => {
     const port = await freePort();
     await openSettings("remote");
-    expect(await browser.execute((sel) => document.querySelector(sel)?.textContent, GATEWAY_STATE)).toBe("no listener");
+    expect((await switchShown(REMOTE_SWITCH))?.checked).toBe("false");
 
-    await typeOver(GATEWAY_PORT, String(port));
-    await $("[data-part='settings-dialog'] [data-action='gateway-toggle']").click();
-    await waitForBar("staged", "2 changes not applied");
-    await pressBar("apply-settings");
-    await waitForBar("applied", "2 changes applied");
-
+    expect(await sendGateway(true, port)).toBeNull();
     await waitInPage((sel, line) => document.querySelector(sel)?.textContent === line, [GATEWAY_STATE, `listening on 127.0.0.1:${port}`], {
       message: `the Remote HUD listening on ${port}`,
     });
+    expect((await switchShown(REMOTE_SWITCH))?.checked).toBe("true");
     expect(await accepts(port)).toBe(true);
     expect(store().gateway.settings).toEqual({ enabled: true, port });
 
-    await $("[data-part='settings-dialog'] [data-action='gateway-toggle']").click();
-    await pressBar("apply-settings");
-    await waitForBar("applied", "1 change applied");
-    await waitInPage((sel) => document.querySelector(sel)?.textContent === "no listener", [GATEWAY_STATE], { message: "no listener" });
+    expect(await sendGateway(false, port)).toBeNull();
+    await waitUntil(async () => (await switchShown(REMOTE_SWITCH))?.checked === "false", { message: "the switch off" });
     await waitUntil(async () => !(await accepts(port)), { message: `nothing listening on ${port}` });
     expect(store().gateway.settings).toEqual({ enabled: false, port });
     await closeSettings();
@@ -199,8 +215,7 @@ describe("Settings' Apply against the real engine: Limits and usage, the Remote 
 
   it("Escape on the keyboard, on WebKitGTK: a staged change asks first, a question closes alone, and with nothing staged Settings closes and opens again", async () => {
     await openSettings("remote");
-    const staged = String(Number(await browser.execute((sel) => document.querySelector(sel)?.value, GATEWAY_PORT)) + 1);
-    await typeOver(GATEWAY_PORT, staged);
+    await $(PAIR_BY_ITSELF).click();
     await waitForBar("staged", "1 change not applied");
 
     // A real key press through WebDriver: the Dialog answers it on the key, so no native `cancel` comes after it.
@@ -211,7 +226,7 @@ describe("Settings' Apply against the real engine: Limits and usage, the Remote 
     await browser.keys("Escape");
     await waitForDialogs({ settings: true, discard: false, quit: false }, "Escape on the question closes only it");
     await waitForBar("staged", "1 change not applied");
-    expect(await browser.execute((sel) => document.querySelector(sel)?.value, GATEWAY_PORT)).toBe(staged);
+    expect(await switchShown(PAIR_BY_ITSELF)).toEqual({ checked: "false", tone: "staged" });
     // The focus goes back to what opened the question (Close, which Escape stands in for), not to what held it before.
     expect(await focused("[data-part='settings-dialog'] [data-action='close-dialog']")).toBe(true);
 

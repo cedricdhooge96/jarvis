@@ -170,7 +170,10 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     pr.design_rows = Some("THE DESIGN ROWS".to_owned());
     pr.design_copy = Some("design.png".to_owned());
     pr.open_round = Some(of(json!({"prId": "PR_1", "text": "THE ROUND"}))?);
-    item.flow_run = Some(Box::new(flow::resolve_or_feature(&FlowId::feature(), &[])));
+    item.flow_run = Some(std::sync::Arc::new(flow::resolve_or_feature(
+        &FlowId::feature(),
+        &[],
+    )));
     item.step_ask = Some(of(json!({"step": "plan"}))?);
     item.granted_steps = vec![crate::domain::flow_step::BuiltInStep::Plan];
     item.retried_steps = vec![crate::domain::flow_step::BuiltInStep::Checks];
@@ -274,5 +277,26 @@ fn the_fill_sets_every_engine_only_field_and_the_store_keeps_them() -> TestResul
         }
     }
     assert_eq!(objects["item"]["plan"]["text"], "THE PLAN TEXT");
+    Ok(())
+}
+
+/// A snapshot shares each Item's flow run with the store (P6 Task 2, finding P10): the copy holds
+/// the flow's prompt texts, and the scrub drops it at once, so building a snapshot copies none.
+#[test]
+fn a_snapshot_shares_each_items_flow_run_with_the_store() -> TestResult {
+    let dir = TempDir::new()?;
+    let store = Store::seed(dir.path(), filled()?)?;
+    let id = ItemId::new("acme-demo-101")?;
+    let snapshot = store.snapshot();
+    let run = |state: &crate::domain::HudState| {
+        state.items.get(&id).and_then(|item| item.flow_run.clone())
+    };
+    let (Some(kept), Some(taken)) = (run(store.state()), run(&snapshot.state)) else {
+        return Err("no flow run".into());
+    };
+    assert!(
+        Arc::ptr_eq(&kept, &taken),
+        "the snapshot copied the flow run"
+    );
     Ok(())
 }

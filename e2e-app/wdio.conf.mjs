@@ -240,7 +240,9 @@ export const config = {
       XDG_RUNTIME_DIR: runtime,
       DBUS_SESSION_BUS_ADDRESS: bus.address,
       // The fake GitHub's poll waits a few seconds, not a minute (every spec but `prs`, `withShortPoll`); never behind the reviewer proxy, which fronts the real GitHub.
-      JARVIS_ENGINE_ARGS: withShortPoll(scenarioName(specs[0]), scenario.engineArgs, fake.url, { behindProxy: Boolean(chosen.proxyUpstream) }),
+      // and a `tailscale` that is not there (user-flow P6, Task 9): no spec runs this machine's own, which the engine's
+      // search list finds by its absolute path (the debug shell adds the `--dev` the flag needs).
+      JARVIS_ENGINE_ARGS: `${withShortPoll(scenarioName(specs[0]), scenario.engineArgs, fake.url, { behindProxy: Boolean(chosen.proxyUpstream) }) ?? ""} --tailscale-program ${join(root, "no-tailscale")}`.trim(),
       FAKE_CLAUDE_FIXTURES: claudeFixtures(scenario, join(root, "claude-fixtures")),
       FAKE_CLAUDE_LOG: process.env.JARVIS_E2E_CLAUDE_LOG,
       CLAUDE_CONFIG_DIR: claudeConfig,

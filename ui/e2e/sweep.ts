@@ -124,6 +124,8 @@ async function hiddenFromTouch(page: Page): Promise<string[]> {
       element.closest("[data-collapsed]")?.querySelector("[data-action=toggle-history]") != null ||
       // A step card's cut name (board 3.6's phone): the card opens the step's panel, whose heading is the whole name.
       (element.matches("[data-part=step-name]") && element.closest("[data-action=open-step]") != null) ||
+      // A Needs you row's cut title (board 7.6's phone): the row opens its card, whose head and title say it whole.
+      (element.matches("[data-part=ask-title]") && element.closest("[data-action=open-ask]") != null) ||
       // A picked picture's cut name: its thumbnail opens the viewer, whose title is the whole name.
       (element.matches("[data-part=file-stem]") && element.closest("li")?.querySelector("button[aria-haspopup=dialog]") != null);
     const nameOf = (element: Element) => {
@@ -357,14 +359,50 @@ export async function closedRows(page: Page): Promise<Record<"choice" | "confirm
   return rows;
 }
 
-/** The gateway on and listening, two devices paired: the phone connected now, a laptop seen earlier. */
+/**
+ * The gateway on and listening on Mac or Linux (the Tailscale-only channel), Tailscale running with no serve of
+ * Jarvis's yet, pair by itself off its default (Changed lists it), two devices paired: the phone by itself and connected
+ * now, a laptop confirmed by the user and seen earlier. Invented values with the reserved suffix, never a real tailnet name.
+ */
 export const PAIRED: GatewayView = {
   enabled: true,
   port: 18765,
   listening: true,
   error: null,
+  pairByItself: false,
+  channel: "socket",
+  tailscale: { state: { kind: "running" }, dnsName: "desk.tail-example.invalid", login: "user@example.invalid", tagged: false, serve: { kind: "off" } },
+  asks: [],
   devices: [
-    { id: "a1b2c3d4e5f60718", name: "Phone", pairedAt: "2026-10-28T09:00:00Z", lastSeenAt: "2026-10-28T09:40:00Z", connected: true },
-    { id: "0817f6e5d4c3b2a1", name: "A laptop with a rather long device name", pairedAt: "2026-10-27T18:00:00Z", lastSeenAt: "2026-10-28T08:00:00Z", connected: false },
+    { id: "a1b2c3d4e5f60718", name: "Phone", pairedBy: "itself", pairedAt: "2026-10-28T09:00:00Z", lastSeenAt: "2026-10-28T09:40:00Z", connected: true },
+    { id: "0817f6e5d4c3b2a1", name: "A laptop with a rather long device name", pairedBy: "code", pairedAt: "2026-10-27T18:00:00Z", lastSeenAt: "2026-10-28T08:00:00Z", connected: false },
   ],
 };
+
+/** The desktop's address on the tailnet, as Tailscale serves the HUD there (invented). */
+export const SERVED_ADDRESS = "https://desk.tail-example.invalid";
+
+/** `PAIRED` served by Tailscale at `SERVED_ADDRESS` (board 7.4): the section shows the address and the QR code. */
+export const SERVED: GatewayView = { ...PAIRED, tailscale: { ...PAIRED.tailscale, serve: { kind: "on", url: SERVED_ADDRESS } } };
+
+/**
+ * What the fake engine answers each `remote.check` from now on: `ok` with no result, as the engine answers once it has
+ * read Tailscale (`engine/tests/tailnet.rs`, `the_view_shows_stopped_and_needs_login`). The Remote HUD section sends it
+ * when it opens, so a spec that opens the section gives it (the fake restates no engine rule, Task 1).
+ */
+export async function setRemoteCheckReply(page: Page): Promise<void> {
+  await devHook(page, "setReply", { kind: "remote.check", outcome: { ok: true } });
+}
+
+/**
+ * What the fake engine answers each `gateway.pair` from now on (it restates no engine rule, Task 1): a code good for 10
+ * minutes from `now` (the page's pinned clock), at the desktop's pair address, as the engine's Task 10 answers. It also
+ * gives the section's `remote.check` its reply (`setRemoteCheckReply`), as every spec that sets a pair reply opens it.
+ */
+export async function setPairReply(page: Page, now: string, code = "ABCD2345"): Promise<void> {
+  await setRemoteCheckReply(page);
+  await devHook(page, "setReply", {
+    kind: "gateway.pair",
+    outcome: { ok: true, result: { code, expiresAt: new Date(Date.parse(now) + 10 * 60_000).toISOString(), url: `${SERVED_ADDRESS}/#pair=${code}` } },
+  });
+}
