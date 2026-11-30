@@ -31,7 +31,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use testkit::proc::{gone, script};
 
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest wait for a frame that should come. Only a hang reaches it, so it is far above a
+/// fast run: 16 test threads on a 4-core hosted runner once took over 5 s for one frame.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const FAKE_TOKEN: &str = "gho_FAKEtokenForTheHelperTest0123456789";
 
 const CLAUDE: &str = r#"#!/bin/sh

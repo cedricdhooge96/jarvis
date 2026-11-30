@@ -755,9 +755,9 @@ struct Shell {
 
 impl Shell {
     async fn frame(&mut self) -> Value {
-        let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line())
+        let line = tokio::time::timeout(Duration::from_secs(30), self.lines.next_line())
             .await
-            .expect("a frame within 5 s")
+            .expect("a frame within 30 s")
             .unwrap()
             .expect("the engine is still serving");
         serde_json::from_str(&line).unwrap()

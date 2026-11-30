@@ -23,9 +23,11 @@ use jarvis_engine::domain::HostName;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest wait for a frame that should come. Only a hang reaches it, so it is far above a
+/// fast run: 16 test threads on a 4-core hosted runner once took over 5 s for one frame.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// For the 19.9 MiB frames: a debug build on a slow CI runner needs more than 5 s for them.
-const LARGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const LARGE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const MIB: usize = 1024 * 1024;
 
 /// One running engine, with its stdout read line by line on a thread.

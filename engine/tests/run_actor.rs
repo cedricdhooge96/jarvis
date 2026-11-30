@@ -45,7 +45,9 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 const NOW: &str = "2026-11-01T12:00:00.000Z";
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest wait for a frame that should come. Only a hang reaches it, so it is far above a
+/// fast run: 16 test threads on a 4-core hosted runner once took over 5 s for one frame.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The live batch of a snapshot `frame` (its workspace's newest batch); `null` without one.
 fn batch(frame: &Value) -> &Value {
@@ -197,7 +199,7 @@ impl Engine {
         loop {
             let line = tokio::time::timeout(READ_TIMEOUT, self.lines.next_line())
                 .await
-                .expect("a frame within 5 s")
+                .expect("a frame within the read timeout")
                 .unwrap()
                 .expect("the engine is still serving");
             let frame: Value = serde_json::from_str(&line).unwrap();
@@ -245,7 +247,7 @@ impl Engine {
         self.input.take().unwrap().shutdown().await.unwrap();
         let served = tokio::time::timeout(READ_TIMEOUT, self.served.take().unwrap())
             .await
-            .expect("the engine stops within 5 s on stdin's end");
+            .expect("the engine stops within the read timeout on stdin's end");
         assert!(served.unwrap().is_ok());
     }
 }
@@ -416,11 +418,11 @@ async fn a_result_is_applied_against_the_live_state_not_the_state_at_send_time()
     engine.close().await;
 }
 
-/// The next answer the actor sent the Run's task, within 5 s.
+/// The next answer the actor sent the Run's task, within the read timeout.
 async fn answer(commands: &mut UnboundedReceiver<WorkCommand>) -> WorkCommand {
     tokio::time::timeout(READ_TIMEOUT, commands.recv())
         .await
-        .expect("an answer within 5 s")
+        .expect("an answer within the read timeout")
         .expect("the actor still answers")
 }
 

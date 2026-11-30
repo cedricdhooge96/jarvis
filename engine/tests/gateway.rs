@@ -36,7 +36,9 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest wait for a frame that should come. Only a hang reaches it, so it is far above a
+/// fast run: 16 test threads on a 4-core hosted runner once took over 5 s for one frame.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// For the 20 MiB asset: a debug build on a slow runner needs more than 5 s for it.
 const LARGE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const MIB: usize = 1024 * 1024;
