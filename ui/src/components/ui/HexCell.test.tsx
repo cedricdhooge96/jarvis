@@ -39,6 +39,8 @@ const SLATE = "rgb(58, 82, 102)";
 const RED = "rgb(255, 90, 102)";
 const RED_TINT = "rgb(26, 13, 18)";
 const NONE = "rgba(0, 0, 0, 0)";
+const FOCUS = "rgb(155, 232, 255)";
+const FIELD = "rgb(5, 9, 15)";
 
 // Board 0.1, one row per state: its class, its root's words, the frame parts it draws, then the hex's fill, the
 // word's ink and the ring's stroke and width (Review Focus 1: a word and a shape for each, never a colour alone).
@@ -242,16 +244,18 @@ describe("motion (board 0.1)", () => {
 });
 
 describe("selection, focus and the parts", () => {
-  test("the selection adds its outline and keeps the state's ring", () => {
+  test("the selection draws its line and keeps the state's ring; an unselected cell draws none", () => {
     const root = cell(state("QUESTION"), { selected: true });
     expect(root.classList.contains("is-selected")).toBe(true);
-    expect(getComputedStyle(root.querySelector(".cell-outline")!).stroke).toBe("rgb(155, 232, 255)");
+    expect(getComputedStyle(root.querySelector(".cell-selection")!).stroke).toBe(FOCUS);
     expect(getComputedStyle(root.querySelector(".cell-ring")!).stroke).toBe(GOLD);
-    // It rises over its neighbours, so a later cell's hex never hides the outline's outer half; hover and press rise higher.
-    expect(getComputedStyle(root).zIndex).toBe("1");
+    // The outline outside the ring is focus's and a press's, not the selection's.
+    expect(getComputedStyle(root.querySelector(".cell-outline")!).stroke).toBe(NONE);
+    // It rises over its neighbours, a hovered or pressed one (2) too, whose hex would cover its line on their edge.
+    expect(getComputedStyle(root).zIndex).toBe("3");
     cleanup();
     const plain = cell(state("QUESTION"));
-    expect([getComputedStyle(plain.querySelector(".cell-outline")!).stroke, getComputedStyle(plain).zIndex]).toEqual([NONE, "auto"]);
+    expect([plain.querySelector(".cell-selection"), getComputedStyle(plain).zIndex]).toEqual([null, "auto"]);
   });
 
   test("a focused cell wears the focus outline, also under a resting mouse", async () => {
@@ -290,6 +294,148 @@ describe("selection, focus and the parts", () => {
     );
     const struck = getComputedStyle(screen.getByText("SKIPPED"));
     expect([struck.textDecorationLine, struck.textDecorationColor]).toEqual(["line-through", MUTED]);
+  });
+});
+
+/*
+ * Issue #34: a selected cell shows as clearly as a hovered one. It takes the hover's lift (the glow around the cell and
+ * the accent in its fill), on a phone too, and a 3px line outside its ring on a keyline of the hive's colour, wider than
+ * any ring (2.4px at most) and than focus's and a press's 2px outline, so the selection, the state and the focus all
+ * show at once.
+ */
+describe("the selected look (issue #34)", () => {
+  /** Two cells side by side: `rest` and `chosen` (selected), each of `word`, by test id. */
+  function pair(word: CellWord = "QUESTION") {
+    render(
+      <>
+        <HexCell state={state(word)} data-testid="rest" style={{ "--x": "0px", "--y": "0px" }}>
+          <Pressable variant="hex">REST</Pressable>
+        </HexCell>
+        <HexCell state={state(word)} selected data-testid="chosen" style={{ "--x": "300px", "--y": "0px" }}>
+          <Pressable variant="hex">CHOSEN</Pressable>
+        </HexCell>
+      </>,
+    );
+    return { rest: screen.getByTestId("rest"), chosen: screen.getByTestId("chosen") };
+  }
+
+  /** What the lift changes: the cell's filter and its hex's fill. */
+  const liftOf = (root: HTMLElement) => ({ filter: getComputedStyle(root).filter, fill: getComputedStyle(root.querySelector(".hx")!).backgroundColor });
+
+  test("a selected cell wears the hover's lift, glow and fill, with nothing under the pointer (desktop)", async () => {
+    await atWindow(DESKTOP_WINDOW, async () => {
+      const { rest, chosen } = pair();
+      const selected = liftOf(chosen);
+      expect(selected.filter).toMatch(/^drop-shadow\(.* 10px\)$/);
+      expect(selected.fill).not.toBe(liftOf(rest).fill);
+      // The other cell, hovered, comes to the same look once its fade (160ms) ends.
+      await userEvent.hover(rest.querySelector(".hx")!);
+      await expect.poll(() => liftOf(rest)).toEqual(selected);
+      await userEvent.unhover(rest.querySelector(".hx")!);
+    });
+  });
+
+  // A phone's touch screen has no hover; `e2e/phone.spec.ts` selects a cell there (`(hover: none)`), as CDP's touch
+  // emulation cannot be undone within this page. Here: the phone's layout keeps the desktop's lift and line.
+  test("at a phone's size a selected cell keeps the same lift and line", async () => {
+    let desktop: ReturnType<typeof liftOf> | null = null;
+    await atWindow(DESKTOP_WINDOW, () => {
+      desktop = liftOf(pair().chosen);
+      cleanup();
+    });
+    await atWindow(PHONE_WINDOW, async () => {
+      const { rest, chosen } = pair();
+      await expect.poll(() => liftOf(chosen)).toEqual(desktop);
+      expect(liftOf(chosen)).not.toEqual(liftOf(rest));
+      const line = getComputedStyle(chosen.querySelector(".cell-selection")!);
+      expect([line.stroke, line.strokeWidth]).toEqual([FOCUS, "3px"]);
+    });
+  });
+
+  test("no rule of the selected look waits for (hover: hover), so a touch screen shows it", () => {
+    /** Each style rule of `rules` that names `.is-selected`, with the media conditions it sits in. */
+    function selectedRules(rules: CSSRuleList, media: string[] = []): { selector: string; media: string[] }[] {
+      return [...rules].flatMap((rule) => {
+        if (rule instanceof CSSMediaRule) return selectedRules(rule.cssRules, [...media, rule.conditionText]);
+        if (rule instanceof CSSGroupingRule) return selectedRules(rule.cssRules, media);
+        if (rule instanceof CSSStyleRule) {
+          const own = rule.selectorText.includes("is-selected") ? [{ selector: rule.selectorText, media }] : [];
+          return [...own, ...selectedRules(rule.cssRules, media)];
+        }
+        return [];
+      });
+    }
+    const rules = [...document.styleSheets].flatMap((sheet) => selectedRules(sheet.cssRules));
+    expect(rules.map(({ selector }) => selector)).toEqual(expect.arrayContaining([".cell.is-selected", ".cell.is-selected:not(.add-tile) .hx"]));
+    expect(rules.filter(({ media }) => media.some((condition) => condition.includes("hover")))).toEqual([]);
+  });
+
+  test("the line is 3px, wider than the widest ring, on a keyline that clears the cell's own ring (desktop and phone)", async () => {
+    for (const size of [DESKTOP_WINDOW, PHONE_WINDOW]) {
+      await atWindow(size, async () => {
+        for (const word of ["BLOCKED", "QUESTION", "MERGE?", "WORKING"] as const) {
+          const root = cell(state(word), { selected: true });
+          const line = root.querySelector<SVGPolygonElement>(".cell-selection")!;
+          const keyline = root.querySelector<SVGPolygonElement>(".cell-selection-keyline")!;
+          const ring = root.querySelector<SVGPolygonElement>(".cell-ring")!;
+          const [lineWidth, keyWidth, ringWidth] = [line, keyline, ring].map((part) => parseFloat(getComputedStyle(part).strokeWidth));
+          expect([lineWidth, getComputedStyle(keyline).stroke], word).toEqual([3, FIELD]);
+          expect(lineWidth, word).toBeGreaterThan(ringWidth!);
+          // The keyline lies under the line with at least 1px on each side.
+          expect(keyWidth! - lineWidth!, word).toBeGreaterThanOrEqual(2);
+          expect(getComputedStyle(keyline).transform, word).toBe(getComputedStyle(line).transform);
+          // Every polygon takes the frame's points (the edges 64 units from the centre); the pair is scaled out, so the
+          // keyline's inner edge lies `64·(scale − 1)` units, less both half widths, outside the ring's outer edge.
+          const scale = new DOMMatrixReadOnly(getComputedStyle(line).transform).a;
+          const unit = root.querySelector(".cell-frame")!.getBoundingClientRect().height / 130;
+          const clear = 64 * (scale - 1) * unit - keyWidth! / 2 - ringWidth! / 2;
+          expect(clear, `${word} at ${size.join("x")}: from the ring's outer edge to the keyline, in px`).toBeGreaterThanOrEqual(0);
+          cleanup();
+        }
+      });
+    }
+  });
+
+  test("hover on another cell lifts it but draws no line: the selection stays told apart", async () => {
+    await atWindow(DESKTOP_WINDOW, async () => {
+      const { rest, chosen } = pair("TODO");
+      await userEvent.hover(rest.querySelector(".hx")!);
+      await expect.poll(() => getComputedStyle(rest).filter).toContain("drop-shadow");
+      expect(rest.querySelector(".cell-selection")).toBeNull();
+      expect(getComputedStyle(rest.querySelector(".cell-outline")!).stroke).toBe(NONE);
+      expect(getComputedStyle(chosen.querySelector(".cell-selection")!).strokeWidth).toBe("3px");
+      await userEvent.unhover(rest.querySelector(".hx")!);
+    });
+  });
+
+  test("focus keeps its 2px outline, inside the selection's 3px line, and the ring stays", async () => {
+    const root = cell(state("BLOCKED"), { selected: true });
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button"));
+    await expect.poll(() => getComputedStyle(root.querySelector(".cell-outline")!).strokeWidth).toBe("2px");
+    const line = getComputedStyle(root.querySelector(".cell-selection")!);
+    expect([line.stroke, line.strokeWidth, getComputedStyle(root.querySelector(".cell-ring")!).stroke]).toEqual([FOCUS, "3px", RED]);
+    const scaleOf = (part: string) => new DOMMatrixReadOnly(getComputedStyle(root.querySelector(part)!).transform).a;
+    expect(scaleOf(".cell-outline")).toBeLessThan(scaleOf(".cell-selection"));
+  });
+
+  test("a selected request cell wears the same look, pending or rejected", async () => {
+    render(
+      <>
+        <HexCell kind="request" rejected={false} selected data-testid="pending" style={{ "--x": "0px", "--y": "0px" }}>
+          <Pressable variant="hex">PENDING</Pressable>
+        </HexCell>
+        <HexCell kind="request" rejected selected data-testid="rejected" style={{ "--x": "300px", "--y": "0px" }}>
+          <Pressable variant="hex">REJECTED</Pressable>
+        </HexCell>
+      </>,
+    );
+    for (const id of ["pending", "rejected"]) {
+      const root = screen.getByTestId(id);
+      const line = getComputedStyle(root.querySelector(".cell-selection")!);
+      expect([line.stroke, line.strokeWidth], id).toEqual([FOCUS, "3px"]);
+      await expect.poll(() => getComputedStyle(root).filter, { message: id }).toContain("drop-shadow");
+    }
   });
 });
 

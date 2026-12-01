@@ -212,6 +212,37 @@ test("no hover look sticks on a touch screen: a link, a button and Settings' gea
   }
 });
 
+// Issue #34: the selected look is no hover look, so a touch screen shows it whole: the glow, the accent in the fill and
+// the 3px line on its keyline outside the ring.
+test("a selected cell shows its lift and its line on a touch screen, with no hover", async ({ page }) => {
+  await openHud(page, "working", "desktop");
+  expect(await page.evaluate(() => matchMedia("(hover: none)").matches), "the touch project has no hover").toBe(true);
+  const hex = page.getByTestId("hex-acme-demo-106");
+  const cell = page.locator(".cell", { has: hex });
+  await hex.scrollIntoViewIfNeeded();
+  const look = () =>
+    cell.evaluate((root) => {
+      const line = root.querySelector(".cell-selection");
+      return {
+        filter: getComputedStyle(root).filter,
+        fill: getComputedStyle(root.querySelector(".hx")!).backgroundColor,
+        line: line ? [getComputedStyle(line).stroke, getComputedStyle(line).strokeWidth] : null,
+        keyline: root.querySelector(".cell-selection-keyline") !== null,
+      };
+    });
+  const rest = await look();
+  expect(rest, "at rest").toMatchObject({ filter: "none", line: null, keyline: false });
+  await hex.click();
+  await page.mouse.move(1, 1);
+  await expect(hex).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(look).toMatchObject({ line: ["rgb(155, 232, 255)", "3px"], keyline: true });
+  // The glow fades in over 160ms.
+  await expect.poll(async () => (await look()).filter).toMatch(/^drop-shadow\(.* 10px\)$/);
+  const selected = await look();
+  expect(selected.fill, "the accent lifts the fill").not.toBe(rest.fill);
+  await sweep(page, "selected-cell", { part: cell });
+});
+
 test("an answered Question's row, shut and open, and a picked file", async ({ page }) => {
   await openHud(page, "working");
   await page.getByTestId("hex-acme-demo-101").click();

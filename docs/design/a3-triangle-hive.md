@@ -471,12 +471,12 @@ Cell content: line 1 the state word (mono), line 2 the repo-n or PR number, line
 | failed         | `FAILED`   | `red`, `red-tint`, red ring | repo-n      |
 | done           | class word | class colour                |             |
 
-Selected cell: red or cyan ring by state, line 3 `selected`; its detail shows in the selected-cell panel.
+Selected cell (issue #34): its state's ring stays, and it takes the hover's lift whether a pointer is over it or not, on a phone too: a glow around the cell (`drop-shadow` 10px of its ink at 45%) and `accent` 10% in its fill. Outside the ring, a 3px line in `--color-cell-selection` (`focus`, `cyan-hover`) on a 6px keyline in `--color-cell-selection-keyline` (`field`), both scaled 1.1, so the keyline clears the cell's own ring; wider than any ring (2.4px at most) and than focus's and a press's 2px outline (scaled 1.05), which shows inside it. The keyline keeps the line 3:1 beside a neighbour's ring: the line reads 14.6:1 on it, the keyline 6.6:1 to red, 11.2 to gold and 12.3 to green (`cyan-hover` beside them reads 2.2, 1.3 and 1.2). The cell rises over a hovered or pressed neighbour, whose hex would cover its line. A hovered cell lifts the same way but draws no line. Line 3 `selected`; its detail shows in the selected-cell panel.
 Focus: the clip-path cuts a normal outline. Draw the focus ring inside: on `:focus-visible` show the `.ring` in `cyan-hover` and scale the cell to .92.
 
 ### Request cells
 
-A request (a `request` inbox doc, pending or rejected) is a cell after the ADD tile. Pending: `muted` tone, word `ADD · pending` (`PENDING` on the phone), line 2 `Requested hh:mm`. Rejected: `red` tone, `red-tint`, red ring, word `REJECTED`. A selected pending request gets the cyan ring and line 3 `selected`.
+A request (a `request` inbox doc, pending or rejected) is a cell after the ADD tile. Pending: `muted` tone, word `ADD · pending` (`PENDING` on the phone), line 2 `Requested hh:mm`. Rejected: `red` tone, `red-tint`, red ring, word `REJECTED`. A selected request, pending or rejected, wears the selected cell's look (the lift and the 3px line on its keyline) and line 3 `selected`.
 
 ### ADD tile (proposal)
 

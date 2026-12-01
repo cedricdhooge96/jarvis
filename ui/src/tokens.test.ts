@@ -169,6 +169,22 @@ describe("the colour tokens", () => {
     expect(contrast(resolve("state-plan"), resolve("state-plan-chip")), "state-plan on state-plan-chip").toBeGreaterThanOrEqual(4.5);
     expect(contrast(resolve("attention-soft"), resolve("attention-tint")), "attention-soft on attention-tint").toBeGreaterThanOrEqual(4.5);
   });
+
+  // Issue #34: a selected cell's 3px line lies outside its ring, where a neighbour's ring may lie beside it. In the focus
+  // colour it would read 2.2:1 to red, 1.3 to gold and 1.2 to green, and no colour reads 3:1 to the field and to red
+  // and gold at once. So it lies on a keyline of the hive's colour: the line keeps 3:1 to the keyline (and the hive),
+  // and the keyline keeps 3:1 to every ring colour beside it.
+  test("a selected cell's line keeps 3:1 against the hive, and its keyline 3:1 against every ring beside it (issue #34)", () => {
+    expect(PROPERTIES.get("--color-cell-selection"), "the selection's own lever, over the focus colour").toBe("var(--color-focus)");
+    expect(PROPERTIES.get("--color-cell-selection-keyline"), "the keyline is the hive's own colour").toBe("var(--color-surface-field)");
+    const [line, keyline] = [resolve("cell-selection"), resolve("cell-selection-keyline")];
+    expect(contrast(line, keyline), "the line on its keyline").toBeGreaterThanOrEqual(3);
+    expect(contrast(line, resolve("surface-field")), "the line on the hive").toBeGreaterThanOrEqual(3);
+    // Red, gold and green, and the other rings that wear a colour of their own.
+    for (const ring of ["state-blocked", "state-question", "state-merge", "state-qa", "state-plan", "state-working", "state-down-ring", "state-others-ring"]) {
+      expect(contrast(keyline, resolve(ring)), `the keyline beside ${ring}`).toBeGreaterThanOrEqual(3);
+    }
+  });
 });
 
 describe("the motion tokens", () => {
