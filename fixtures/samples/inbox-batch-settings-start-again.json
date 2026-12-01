@@ -1,7 +1,6 @@
 {
   "kind": "batchSettings",
   "batch": "b2",
-  "agentsAtOnce": null,
   "newItems": null,
   "close": false,
   "startAgain": true,

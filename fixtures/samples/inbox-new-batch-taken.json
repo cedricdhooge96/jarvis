@@ -2,7 +2,6 @@
   "kind": "newBatch",
   "source": { "type": "iteration", "project": "acme/7", "query": "iteration:@current assignee:@me" },
   "name": "Sprint 12",
-  "agentsAtOnce": 3,
   "newItems": "start",
   "batch": "b2",
   "at": "2026-10-28T09:20:00Z",

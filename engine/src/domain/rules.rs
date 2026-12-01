@@ -223,8 +223,9 @@ pub(crate) struct WorkContext<'a> {
     /// state is the whole one.
     pub workspace: Option<&'a HudState>,
     /// Each machine in the user's order, with its agents at once and whether it is up (P3
-    /// Task 7): a start needs a free place on its machine, counted on the whole workspace.
-    /// Empty in the rules' own tests that predate it: only a batch's agents at once binds.
+    /// Task 7): a start needs a free place on its machine, counted on the whole workspace (the
+    /// one limit, issue #35). Empty in the rules' own tests that predate it: no limit binds
+    /// there, but one their seam sets (`one_place_for_tests`).
     pub machines: &'a [Machine],
     /// The clones that failed and wait for Try again (P5-R39); empty in the rules' own tests.
     pub failed_clones: &'a [crate::domain::dispatch::FailedClone],
@@ -242,6 +243,55 @@ impl<'a> WorkContext<'a> {
             failed: self.failed_clones,
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The one machine the rules' tests' contexts run on, if a test set it
+    /// ([`one_place_for_tests`]): its agents at once and the repositories it holds a clone of.
+    static TEST_MACHINE: std::cell::RefCell<Option<(u8, Vec<RepoName>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the rules' tests' contexts of this thread on one machine, `local`, ticked and up, with
+/// `agents` agents at once and a clone of each of `repos` (issue #35: the machine's agents at
+/// once is the one limit, so a test that fills every agent place sets it; the contexts of the
+/// rules' tests know no machine otherwise, and no limit binds there). None: no machine again.
+#[cfg(test)]
+pub(crate) fn one_place_for_tests(machine: Option<(u8, Vec<RepoName>)>) {
+    TEST_MACHINE.with(|cell| *cell.borrow_mut() = machine);
+}
+
+/// The machines and clones of the rules' tests' contexts: [`one_place_for_tests`]'s machine and
+/// its clones (`clones` when a test passes its own), else none and `clones`.
+#[cfg(test)]
+fn test_places(clones: &[CloneCandidate]) -> (Vec<Machine>, Vec<CloneCandidate>) {
+    let Some((agents, repos)) = TEST_MACHINE.with(|cell| cell.borrow().clone()) else {
+        return (Vec::new(), clones.to_vec());
+    };
+    let Ok(local) = HostName::new("local") else {
+        return (Vec::new(), clones.to_vec());
+    };
+    let machine = Machine {
+        name: local.clone(),
+        agents_at_once: agents,
+        up: true,
+        ticked: true,
+        account: super::host::AccountFit::Same,
+    };
+    let held = if clones.is_empty() {
+        repos
+            .into_iter()
+            .map(|repo| CloneCandidate {
+                folder: repo.as_str().replace('/', "-"),
+                repo,
+                host: local.clone(),
+            })
+            .collect()
+    } else {
+        clones.to_vec()
+    };
+    (vec![machine], held)
 }
 
 /// Runs `rules` with a context at `now` and `clones`.
@@ -294,14 +344,15 @@ pub(crate) fn in_context_windowed<R>(
     windows: &WindowFacts,
     rules: impl FnOnce(&WorkContext<'_>) -> R,
 ) -> R {
+    let (machines, clones) = test_places(&[]);
     rules(&WorkContext {
         wake: Wake { now },
-        clones: &[],
+        clones: &clones,
         write_guard,
         ports: &PortFacts::default(),
         windows: Some(windows),
         workspace: None,
-        machines: &[],
+        machines: &machines,
         failed_clones: &[],
     })
 }
@@ -315,14 +366,15 @@ pub(crate) fn in_context_full<R>(
     ports: &PortFacts,
     rules: impl FnOnce(&WorkContext<'_>) -> R,
 ) -> R {
+    let (machines, clones) = test_places(clones);
     rules(&WorkContext {
         wake: Wake { now },
-        clones,
+        clones: &clones,
         write_guard,
         ports,
         windows: None,
         workspace: None,
-        machines: &[],
+        machines: &machines,
         failed_clones: &[],
     })
 }
@@ -2173,8 +2225,8 @@ pub(crate) enum Taking {
 ///
 /// A `newBatch` doc with a bad source is taken with `note: "bad scope: <errors>"` and makes no
 /// batch. Any other `newBatch` doc begins batch `b<k>` (`workspace.batchIds`), booting, beside
-/// the open ones (user-flow P3 Task 3), with the doc's source, name (else the source's label),
-/// agents at once, rule for new Items and switches; the doc names the batch. A `settings` doc
+/// the open ones (user-flow P3 Task 3), with the doc's source, name (else the source's label)
+/// and rule for new Items; the doc names the batch. A `settings` doc
 /// is taken with no note. An `addWork` doc reads its links (`request::take_add_work`); a
 /// `batchSettings` doc changes or closes its batch (`views::take_batch_settings`); an
 /// `issueDraft` doc carries its draft on (`issue_draft::take`).
@@ -2284,7 +2336,6 @@ fn take_doc(
         InboxDoc::NewBatch {
             source,
             name,
-            agents_at_once,
             new_items,
             ..
         } => {
@@ -2305,7 +2356,6 @@ fn take_doc(
                 source: source.clone(),
                 iteration: None,
                 state: BatchState::Booting,
-                agents_at_once: *agents_at_once,
                 new_items: *new_items,
                 repos: BTreeSet::new(),
                 began_at: u64::try_from(now.epoch_millis()).unwrap_or_default(),
@@ -5642,7 +5692,7 @@ fn send_fix(
             // A start or slot hold reads as the fix's own line; a port or a dev server keeps
             // the dispatch's. `held_fixes_again` reads each again once it frees.
             let waits = match held {
-                Held::Machine(_) | Held::Batch { .. } => follow::FIX_WAITS_FOR_A_SLOT.to_owned(),
+                Held::Machine(_) => follow::FIX_WAITS_FOR_A_SLOT.to_owned(),
                 other => other.next(),
             };
             next.items.get_mut(id)?.next = Some(waits);
@@ -6115,8 +6165,8 @@ pub(super) fn blocked_end(
     let offered = match step {
         Some(FailStep::Escalate(_)) => {
             // The Worker that failed frees its own place and its escalation takes it back on
-            // the same machine in this commit (the dispatch counts after it): the batch's
-            // agents at once is the one count this restart reads.
+            // the same machine in this commit (the dispatch counts after it): no agents at once
+            // is read here (issue #35: a batch has none of its own).
             let room = restart_room(state, inbox, id, guarded, &Places::NONE);
             patch.events.extend(held_line(id, item, room.as_ref(), now));
             patch.work = escalate(id, item, reason, room, inbox, now, when);

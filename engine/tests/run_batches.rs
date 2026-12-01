@@ -435,7 +435,7 @@ fn a_closed_reader_starts_no_new_read() {
     );
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     engine.until(|frame| frame["state"]["workspace"]["batches"]["b1"]["state"] == "closed");
@@ -735,7 +735,7 @@ fn a_close_hands_a_listed_item_to_the_other_batch() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     let handed =
@@ -798,7 +798,7 @@ fn a_closed_batchs_remove_leaves_no_field_that_names_it() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "dropQuestions": true, "at": "2026-11-01T12:07:00.000Z",
         "doneAt": null, "note": null}}),
     );
@@ -814,7 +814,7 @@ fn a_closed_batchs_remove_leaves_no_field_that_names_it() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "r", "id": "1793534400100-batch-settings-r",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": false, "remove": true, "at": "2026-11-01T12:08:00.000Z",
         "doneAt": null, "note": null}}),
     );

@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { useSendLock } from "../hooks/useSendLock";
-import { AGENTS_AT_ONCE } from "../model/batches";
 import { inboxNewBatch } from "../model/inboxDocs";
 import { parseSource, sourceName, SOURCE_CARDS, type SourceKind } from "../model/sources";
 import type { Source } from "../protocol/generated/Source";
@@ -10,7 +9,6 @@ import { errorText, replyError, sendDoc, type Send } from "./send";
 import { Button } from "./ui/Button";
 import { ChoiceCards } from "./ui/ChoiceCards";
 import { Dialog } from "./ui/Dialog";
-import { Stepper } from "./ui/Stepper";
 import { Switch } from "./ui/Switch";
 import { TextField } from "./ui/TextField";
 
@@ -43,7 +41,8 @@ export type NewBatchProps = {
  * New batch (board 4.3, spec §5.4, D13): a source card, its one field, what Jarvis understood of it (`source.preview`,
  * asked once the typing rests), on the Board view card "Only issues assigned to me" (issue #12, on by default: the view's
  * filter gets `assignee:@me`), the batch's name (the source's until the user names it, which says whose issues a board
- * takes), its agents at once, then Create batch, one `newBatch` doc. A line that names no source says what it needs, and so does a source Jarvis finds
+ * takes), then Create batch, one `newBatch` doc. A batch has no agents at once of its own (issue #35): the machine's,
+ * Settings › Limits and usage, is the one limit. A line that names no source says what it needs, and so does a source Jarvis finds
  * nothing behind; both keep Create off, and so does a preview not answered yet. A preview Jarvis cannot answer says
  * why and leaves Create on: the engine reads the source again when it takes the doc. A failed write says why in the dialog and the banner and keeps what was
  * typed; a sent one clears the form and closes the dialog. A remote tab may create a batch (the engine's gate allows
@@ -56,7 +55,6 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
   const [onlyMine, setOnlyMine] = useState(true);
   // The name the user typed; null while it follows the source.
   const [typedName, setTypedName] = useState<string | null>(null);
-  const [agentsAtOnce, setAgentsAtOnce] = useState<number>(AGENTS_AT_ONCE.initial);
   const [error, setError] = useState<string | null>(null);
   const lock = useSendLock();
   const readId = useId();
@@ -87,7 +85,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
     if (source === null || !canCreate || !lock.start(CREATING)) {
       return;
     }
-    const doc = inboxNewBatch({ source, name, agentsAtOnce, now: now() });
+    const doc = inboxNewBatch({ source, name, now: now() });
     const sent = await sendDoc(send, doc, "New batch", (notice) => {
       setError(notice);
       onNotice(notice);
@@ -100,7 +98,6 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
     setLine("");
     setOnlyMine(true);
     setTypedName(null);
-    setAgentsAtOnce(AGENTS_AT_ONCE.initial);
     close();
     onSent();
   }
@@ -130,11 +127,6 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
         ) : null}
         <ReadBack id={readId} parsedError={parsed.error} hasSource={source !== null} read={read} />
         <TextField label="Name" name="name" data-part="batch-name" autoComplete="off" value={name} onChange={(event) => setTypedName(event.target.value)} />
-        <Stepper value={agentsAtOnce} min={AGENTS_AT_ONCE.min} max={AGENTS_AT_ONCE.max} onChange={setAgentsAtOnce} label="Limits for this batch: agents at once" labelLook="row">
-          <Stepper.Minus data-action="step-agents-at-once" data-step="-1" aria-label="Fewer agents" />
-          <Stepper.Value name="agentsAtOnce" data-part="agents-at-once" />
-          <Stepper.Plus data-action="step-agents-at-once" data-step="1" aria-label="More agents" />
-        </Stepper>
         <Dialog.Error data-part="new-batch-error">{error}</Dialog.Error>
         <Dialog.Actions>
           <Button variant="dim" data-action="close-dialog" data-dialog="new-batch" onClick={close}>

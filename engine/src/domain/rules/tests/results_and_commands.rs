@@ -1226,7 +1226,7 @@ fn a_resume_that_lands_after_a_skip_is_stopped() {
 fn a_retry_with_every_slot_taken_blocks_the_item() {
     let (state, inbox) = running();
     // acme-demo-15 waits on the user (its slot freed); acme-demo-16 works; one slot.
-    let mut asked = apply_at(
+    let asked = apply_at(
         &state,
         &inbox,
         &polled(ended_row(), "QUESTION: Which schema?", None),
@@ -1234,7 +1234,7 @@ fn a_retry_with_every_slot_taken_blocks_the_item() {
     .unwrap()
     .state
     .unwrap();
-    asked.workspace.last_mut().unwrap().agents_at_once = 1;
+    super::support::one_place(&asked, 1);
     let (doc_id, retry) = command("retry", Some("acme-demo-15"));
 
     let patch = taken_patch(&asked, &inbox, &doc_id, &retry);
@@ -1244,10 +1244,7 @@ fn a_retry_with_every_slot_taken_blocks_the_item() {
     let next = patch.state.unwrap();
     let item = &next.items[&item_id("acme-demo-15")];
     assert_eq!(item.class, Class::Blocked);
-    assert_eq!(
-        item.next.as_deref(),
-        Some(super::support::batch_line(1).as_str())
-    );
+    assert_eq!(item.next.as_deref(), Some(slot_line().as_str()));
     // No escalation was made: its Tier and history say none.
     assert_ne!(item.tier, Some(cell("c3/medium")));
     assert!(

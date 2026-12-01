@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Batch } from "../protocol/generated/Batch";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
-import { batchEntries, closeWords, refusedBatch, removeWords, reportToOpen } from "./batchMenu";
+import { batchEntries, closeWords, listed, refusedBatch, removeWords, reportToOpen } from "./batchMenu";
 import { inboxBatchSettings } from "./inboxDocs";
 
 const batch = (fields: Partial<Batch> & Pick<Batch, "id" | "name">): Batch => ({
@@ -9,7 +9,6 @@ const batch = (fields: Partial<Batch> & Pick<Batch, "id" | "name">): Batch => ({
   source: { type: "epic", ref: "acme/demo#40" },
   iteration: null,
   state: "open",
-  agentsAtOnce: 2,
   newItems: "ask",
   repos: ["acme/demo"],
   beganAt: 1,
@@ -46,16 +45,24 @@ describe("the Batches list and each batch's menu (Ruling R19)", () => {
       // Issue #14: a closed batch has no chip over the hive, but stays in the list, last, for its Remove.
       { id: "b1", label: "old · closed", tone: "live", word: "closed", report: null },
     ]);
-    expect(entries[1]).toMatchObject({ boardError: "the epic is gone", agentsAtOnce: 2, newItems: "ask", leaving: { workers: 0, started: 0, waiting: 2, blocked: 0, questions: 0 }, closing: false, note: null });
+    expect(entries[1]).not.toHaveProperty("agentsAtOnce");
+    expect(entries[1]).toMatchObject({ boardError: "the epic is gone", newItems: "ask", leaving: { workers: 0, started: 0, waiting: 2, blocked: 0, questions: 0 }, closing: false, note: null });
+  });
+
+  // Issue #35: a live batch's menu opens from the cog on its chip over the hive; the right column lists the batches with a
+  // report (done, all done for now) and the closed ones (their Remove).
+  test("the right column lists the batches with a report and the closed ones", () => {
+    const entries = batchEntries({ workspace: WORKSPACE, items: ITEMS, batchViews: { run: { allDone: true, items: 1, ended: 1, leftBlocked: 0 } }, reports: { b3: {} as never, run: {} as never }, inbox: [] });
+    expect(entries.filter(listed).map(({ id }) => id)).toEqual(["b3", "run", "b1"]);
   });
 
   test("an untaken change shows at once; a taken change's note says why it was refused", () => {
     const inbox = [
-      doc("1-batchSettings-a", { kind: "batchSettings", batch: "b2", agentsAtOnce: 1, newItems: null, close: false, doneAt: "2026-10-30T09:00:01Z", note: "no open batch has this id" }),
-      doc("2-batchSettings-b", { kind: "batchSettings", batch: "b2", agentsAtOnce: 3, newItems: "start", close: true }),
+      doc("1-batchSettings-a", { kind: "batchSettings", batch: "b2", newItems: "ask", close: false, doneAt: "2026-10-30T09:00:01Z", note: "no open batch has this id" }),
+      doc("2-batchSettings-b", { kind: "batchSettings", batch: "b2", newItems: "start", close: true }),
     ];
     const [, epic] = batchEntries({ workspace: WORKSPACE, items: ITEMS, batchViews: {}, reports: {}, inbox });
-    expect(epic).toMatchObject({ agentsAtOnce: 3, newItems: "start", closing: true, note: { id: "1-batchSettings-a", text: "no open batch has this id" } });
+    expect(epic).toMatchObject({ newItems: "start", closing: true, note: { id: "1-batchSettings-a", text: "no open batch has this id" } });
   });
 
   test("a done batch's report opens once: the first done batch whose report was not shown yet", () => {
@@ -112,13 +119,13 @@ describe("the Batches list and each batch's menu (Ruling R19)", () => {
   test("a close that drops the Questions and a Remove are batchSettings docs; a plain change writes neither field", () => {
     expect(inboxBatchSettings("b2", { close: true, dropQuestions: true }, 0)).toMatchObject({ kind: "batchSettings", batch: "b2", close: true, dropQuestions: true });
     expect(inboxBatchSettings("b1", { remove: true }, 0)).toMatchObject({ kind: "batchSettings", batch: "b1", close: false, remove: true });
-    const plain = inboxBatchSettings("b2", { agentsAtOnce: 3 }, 0);
-    expect("dropQuestions" in plain || "remove" in plain).toBe(false);
+    const plain = inboxBatchSettings("b2", { newItems: "start" }, 0);
+    expect("dropQuestions" in plain || "remove" in plain || "agentsAtOnce" in plain).toBe(false);
   });
 
   test("a closed batch is listed last with its word and its Items, so it can be removed; a Remove on its way says so", () => {
     const items = [{ batch: "b1", class: "done" as const }, { batch: "b1", class: "todo" as const }, ...ITEMS];
-    const inbox = [doc("3-batchSettings-r", { kind: "batchSettings", batch: "b1", agentsAtOnce: null, newItems: null, close: false, remove: true })];
+    const inbox = [doc("3-batchSettings-r", { kind: "batchSettings", batch: "b1", newItems: null, close: false, remove: true })];
     const entries = batchEntries({ workspace: WORKSPACE, items, batchViews: {}, reports: {}, inbox });
     expect(entries.at(-1)).toMatchObject({ id: "b1", label: "old · closed", word: "closed", count: 2, removing: true, report: null });
     expect(removeWords(entries.at(-1) as never)).toBe("Jarvis deletes old, its 2 Items, their Questions and its report. GitHub keeps every issue and PR as they are.");

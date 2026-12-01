@@ -5,7 +5,6 @@
   "source": { "type": "iteration", "project": "acme/6", "query": "iteration:@current assignee:@me" },
   "iteration": 3,
   "state": "open",
-  "agentsAtOnce": 2,
   "newItems": "ask",
   "repos": ["acme/demo"],
   "beganAt": 1793179800000

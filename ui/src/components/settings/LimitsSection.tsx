@@ -95,7 +95,6 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
             </div>
           );
         })}
-        <Pane.Note tone="muted">A batch has its own &quot;agents at once&quot; too: New batch, or the batch&apos;s menu.</Pane.Note>
       </Stack>
       <Stack gap="tight" data-part="usage">
         <Label>Usage · of the agent tool&apos;s plan</Label>

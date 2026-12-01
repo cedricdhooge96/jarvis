@@ -344,7 +344,7 @@ fn the_same_tail_after_a_restart_changes_nothing() {
 /// closed.
 fn close_b1(engine: &mut Engine, id: &str) -> Value {
     engine.send(&json!({"type": "inbox.add", "req": id, "id": id,
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}));
     engine.until(|frame| frame["state"]["workspace"]["batches"]["b1"]["state"] == "closed")
 }

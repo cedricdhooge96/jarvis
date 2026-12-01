@@ -985,8 +985,8 @@ fn a_retry_after_an_approved_plan_starts_the_items_worker_never_a_second_planner
     );
 
     // One agent place, taken by acme-demo-16: the start waits, no planner, the approval kept.
-    let mut one = done.clone();
-    one.workspace.live_mut().unwrap().agents_at_once = 1;
+    let one = done.clone();
+    super::support::one_place(&one, 1);
     let patch = taken_patch(&one, &inbox, &doc_id, &doc);
     assert!(starts_of(&patch, ITEM).is_empty(), "{:?}", patch.work);
     let next = patch.state.unwrap();
@@ -1130,8 +1130,8 @@ fn plan_off_never_frees_an_item_the_board_blocks() {
 /// Max starts half went with the caps, user-flow P3, R3.)
 #[test]
 fn the_planner_counts_against_the_agents_at_once() {
-    let (mut state, inbox) = planned_past_gate();
-    state.workspace.last_mut().unwrap().agents_at_once = 1;
+    let (state, inbox) = planned_past_gate();
+    super::support::one_place(&state, 1);
     let patch = settled(&state, &inbox).unwrap();
     assert_eq!(dispatches(&patch), [ITEM]);
     assert_eq!(starts_of(&patch, ITEM), [&PLANNER]);
@@ -1140,7 +1140,7 @@ fn the_planner_counts_against_the_agents_at_once() {
         next.items[&item_id("acme-demo-16")]
             .next
             .as_deref()
-            .is_some_and(|line| line == super::support::batch_line(1)),
+            .is_some_and(|line| line == super::support::slot_line()),
         "{:?}",
         next.items[&item_id("acme-demo-16")].next
     );

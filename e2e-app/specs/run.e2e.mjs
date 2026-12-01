@@ -101,7 +101,7 @@ describe("a whole batch in the app: project acme/7, the fake GitHub and the fake
 
   it("starts the batch: the five rated Items show their TLDR, and its start card lists the Items it would start", async () => {
     const started = await newBatch(iterationOf("acme/7"), { agentsAtOnce: 2 });
-    expect(started.agentsAtOnce).toBe(2);
+    expect(started).not.toHaveProperty("agentsAtOnce");
     await waitForGate();
 
     const { items } = store().hud;

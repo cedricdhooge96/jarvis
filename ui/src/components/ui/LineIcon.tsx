@@ -83,6 +83,18 @@ export function BellIcon({ state }: { state: "on" | "off" }) {
   );
 }
 
+/**
+ * The cog, 16px: a batch chip's menu (issue #35), drawn as the header's Settings cog is, so the two read as settings.
+ */
+export function CogIcon() {
+  return (
+    <LineIcon size={16}>
+      <polygon points="10.19,4.62 10.51,2.11 13.49,2.11 13.81,4.62 15.94,5.50 17.93,3.95 20.05,6.07 18.50,8.06 19.38,10.19 21.89,10.51 21.89,13.49 19.38,13.81 18.50,15.94 20.05,17.93 17.93,20.05 15.94,18.50 13.81,19.38 13.49,21.89 10.51,21.89 10.19,19.38 8.06,18.50 6.07,20.05 3.95,17.93 5.50,15.94 4.62,13.81 2.11,13.49 2.11,10.51 4.62,10.19 5.50,8.06 3.95,6.07 6.07,3.95 8.06,5.50" />
+      <circle cx="12" cy="12" r="3.2" />
+    </LineIcon>
+  );
+}
+
 /** The lock, 16px: a permission card's label, and a Settings section a remote client only reads. */
 export function LockIcon() {
   return (

@@ -38,9 +38,10 @@ describe("batchChips", () => {
     // Each with its short words for a phone (board 5.1's phone: no counts, an iteration as "iter <n>").
     expect(batchChips(workspace, ITEMS, VIEWS)).toEqual([
       { value: ALL, label: "All", short: "All", tone: "live" },
-      { value: "b1", label: "epic #40 · 4/9", short: "epic #40", tone: "live" },
-      { value: "b2", label: "iteration 12 · 2/6", short: "iter 12", tone: "live" },
-      { value: "b3", label: "label docs · 2/2 · done", short: "label docs · done", tone: "done" },
+      // Issue #35: a batch's chip names its batch, so its cog opens that batch's menu.
+      { value: "b1", label: "epic #40 · 4/9", short: "epic #40", tone: "live", batch: "epic #40" },
+      { value: "b2", label: "iteration 12 · 2/6", short: "iter 12", tone: "live", batch: "iteration 12" },
+      { value: "b3", label: "label docs · 2/2 · done", short: "label docs · done", tone: "done", batch: "label docs" },
       { value: LOOSE, label: "loose · 2", short: "loose", tone: "live" },
     ]);
   });

@@ -243,7 +243,7 @@ fn close_drops_the_items_from_the_hive() {
     let done = after(&state, &any_commit(&state, &inbox));
     assert_eq!(batch_of(&done).state, BatchState::Done);
     let close: InboxDoc = serde_json::from_value(json!({
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": NOW, "doneAt": null, "note": null
     }))
     .unwrap();
@@ -457,7 +457,7 @@ fn a_done_batchs_close_frees_a_left_out_item() {
         .unwrap()
         .state = BatchState::Done;
     let close: InboxDoc = serde_json::from_value(json!({
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": NOW, "doneAt": null, "note": null
     }))
     .unwrap();
@@ -583,7 +583,7 @@ fn a_close_drops_its_open_start_card() {
         state.questions.keys().collect::<Vec<_>>()
     );
     let close: InboxDoc = serde_json::from_value(json!({
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": NOW, "doneAt": null, "note": null
     }))
     .unwrap();

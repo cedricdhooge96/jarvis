@@ -388,10 +388,7 @@ fn a_fix_workers_escalation_with_no_room_keeps_its_pr_and_class() {
             &item_id(ITEM),
             &mut it,
             "stuck",
-            Some(crate::domain::dispatch::Held::Batch {
-                name: "Epic acme/demo#100".to_owned(),
-                agents: 1,
-            }),
+            Some(crate::domain::dispatch::Held::Machine(local())),
             &inbox,
             &now(),
             PlanRule::RatingAsks,

@@ -14,7 +14,6 @@
           },
           "iteration": 3,
           "state": "open",
-          "agentsAtOnce": 2,
           "newItems": "ask",
           "repos": [
             "acme/demo"

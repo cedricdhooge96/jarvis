@@ -2,7 +2,7 @@
 //! beside the loose group. Each doc and each result is decided on the view of its batch or of
 //! the loose group (`batch_view`), the view's new state is merged back, and every other open
 //! batch and the loose group dispatches again on the merged state: a trust write, a confirmed
-//! setup or a raised agents at once can free a start anywhere.
+//! setup or a machine's raised agents at once can free a start anywhere.
 //!
 //! - A result is decided by what it is, not by the task that sent it (Ruling R18, [`decider`]):
 //!   a source's result (a board read, a probe, a settle, a request's read, a repository's read)
@@ -25,7 +25,8 @@
 //! - A batch's Board commit, and a change of its source, claim their rows first (§10 rule 8,
 //!   [`claim_batch`]): a loose Item the source names joins the batch, carried as it is with the
 //!   line `joined <name>`; an Item of another open batch stays there and the batch lists it.
-//! - `batchSettings` changes a batch's agents at once and its rule for new Items at once; its
+//! - `batchSettings` changes a batch's rule for new Items at once (issue #35: a batch has no
+//!   agents at once of its own; an older doc's is read and dropped); its
 //!   `close` closes the batch as its start card's No does (`stopped`, Ruling I-8, R5: a start in
 //!   flight is taken back; its open start and rate cards go, `start_card::drop_open_cards`), and every Item of it that has not ended becomes loose, with the line
 //!   `left <name>: closed` (Ruling R16): one not started waits for the user's Yes (R12), a
@@ -1120,7 +1121,6 @@ pub(super) fn take_batch_settings(
 ) -> Option<Taking> {
     let InboxDoc::BatchSettings {
         batch,
-        agents_at_once,
         new_items,
         close,
         start_again,
@@ -1141,11 +1141,7 @@ pub(super) fn take_batch_settings(
     // A closed batch takes only its Remove (issue #14); only a closed batch is removed.
     let known = state.workspace.batches.get(batch).map(|batch| batch.state);
     if known == Some(BatchState::Closed) {
-        let more = *close
-            || *start_again
-            || *drop_questions
-            || agents_at_once.is_some()
-            || new_items.is_some();
+        let more = *close || *start_again || *drop_questions || new_items.is_some();
         if !*remove || more {
             return noted(batch_remove::ONLY_REMOVE);
         }
@@ -1163,7 +1159,7 @@ pub(super) fn take_batch_settings(
         .get(batch)
         .filter(|batch| batch.state == BatchState::Done)
     {
-        if !*close || *start_again || agents_at_once.is_some() || new_items.is_some() {
+        if !*close || *start_again || new_items.is_some() {
             return noted(BATCH_IS_DONE);
         }
         return Some(Taking::Taken(Patch {
@@ -1193,13 +1189,10 @@ pub(super) fn take_batch_settings(
     let name = open.name.clone();
     let mut next = state.clone();
     let mut work = Vec::new();
-    if let Some(changed) = next.workspace.batches.get_mut(batch) {
-        if let Some(agents) = agents_at_once {
-            changed.agents_at_once = *agents;
-        }
-        if let Some(rule) = new_items {
-            changed.new_items = *rule;
-        }
+    if let Some(changed) = next.workspace.batches.get_mut(batch)
+        && let Some(rule) = new_items
+    {
+        changed.new_items = *rule;
     }
     let mut asked = Vec::new();
     let mut note = None;

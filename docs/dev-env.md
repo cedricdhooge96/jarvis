@@ -680,10 +680,12 @@ file has a scenario of the same name in `scenarios.mjs`.
   live in the page, so a reload between the send and the reply loses that reply.
   `previewFlow(repo, flow, ref)` is the Flows tab's `flow.preview` through it.
 - **Batches.** The harness starts batches, not the old Runs. `newBatch(source, {agentsAtOnce})`
-  sends the `newBatch` doc through `engine_send`, as Apply does, never through a screen of the
-  HUD, and waits for the batch's start card. `sendNewBatch` stops once the engine takes the doc:
-  for a try that answers a setup card first and checks the taken doc's agents at once and source
-  (a doc that differs closes its batch). `iterationOf("acme/7")` is the project source of the
+  caps every machine's agents at once at `agentsAtOnce` when given (`capMachinesAgents`, a
+  `hosts.set`; issue #35: the machine's is the one limit, a batch has none of its own), sends the
+  `newBatch` doc through `engine_send`, as Apply does, never through a screen of the HUD, and
+  waits for the batch's start card. `sendNewBatch` stops once the engine takes the doc: for a try
+  that answers a setup card first and checks the taken doc's source (a doc that differs closes
+  its batch). `iterationOf("acme/7")` is the project source of the
   fakes. There is no Stop and no cap: `closeBatch(batch)` sends the batch's Close (a
   `batchSettings` doc with `close`, as the batch's menu does), and `closeAndNewBatch` closes the
   live batch and starts another. Not now on a start card leaves its batch open.
@@ -774,8 +776,8 @@ and #70; `fixtures/claude-batches/`; the local host at 3 agents at once; acme/de
 reviewer and one Check, `<node> <scenario dir>/check.mjs`, which appends its working folder to
 `checks.log` there.
 
-Through the HUD: New batch of the list `acme/demo#51 #52` and of the epic `acme/demo#60` (each 2
-agents at once), and Add work of `acme/demo#70` with Hold for my Yes. Start on both cards and on
+Through the HUD: New batch of the list `acme/demo#51 #52` and of the epic `acme/demo#60` (no
+agents at once of their own: the machine's 3 is the one limit, issue #35), and Add work of `acme/demo#70` with Hold for my Yes. Start on both cards and on
 #70's own card: gh-51, gh-52 and gh-61 run at once, and #62, #63 and #70 wait for the machine.
 Pause while they implement: gh-51's held call frees its place, and #62's start is held
 (`paused: …`). Its Allow passes, every `READY:` lands (`ready at 5f06c59`) and no check runs

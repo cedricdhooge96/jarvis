@@ -98,13 +98,14 @@ fn a_settled_past_the_yes_asks_a_later_gate_that_rings_once() {
     );
 
     asked.workspace.live_mut().unwrap().new_items = crate::domain::workspace::NewItems::Start;
+    super::support::one_place(&asked, 2);
     let patch = apply_at(&asked, &inbox, &result(START, WorkOutcome::Settled)).unwrap();
     let admitted = patch.state.unwrap();
     assert!(!admitted.questions.contains_key(&qid("b1-2")));
-    // Items 15 and 16 hold both slots: the admitted Item waits for one, not for a card.
+    // Items 15 and 16 hold both places: the admitted Item waits for one, not for a card.
     assert_eq!(
         admitted.items[&item_id("acme-demo-17")].next.as_deref(),
-        Some(super::support::batch_line(2).as_str())
+        Some(super::support::slot_line().as_str())
     );
 }
 
@@ -135,7 +136,7 @@ fn under_the_write_guard_each_start_is_one_would_start_line() {
 #[test]
 fn a_held_start_holds_no_slot_and_writes_no_worker() {
     let (mut state, inbox) = past_gate();
-    state.workspace.last_mut().unwrap().agents_at_once = 1;
+    super::support::one_place(&state, 1);
     state.workspace.last_mut().unwrap().state = BatchState::Open;
     let patch = settled_guarded(&state, &inbox).unwrap();
     assert!(
@@ -150,14 +151,14 @@ fn a_held_start_holds_no_slot_and_writes_no_worker() {
         BatchState::Open,
         "no Worker lives"
     );
-    // One agent at once shapes what would start: the first, the second waits for a slot.
+    // One agent at once shapes what would start: the first, the second waits for a place.
     assert_eq!(
         held.items[&item_id("acme-demo-15")].next.as_deref(),
         Some("would start gh-15")
     );
     assert_eq!(
         held.items[&item_id("acme-demo-16")].next.as_deref(),
-        Some(super::support::batch_line(1).as_str())
+        Some(super::support::slot_line().as_str())
     );
 }
 
@@ -240,8 +241,7 @@ fn an_unpark_past_the_gate_starts_the_item() {
     }
     inbox.insert(id("1793534400300-answer-p"), clarify);
     state.questions.insert(qid("acme-demo-16-9"), ask);
-    state.items.get_mut(&item_id("acme-demo-16")).unwrap().next =
-        Some(super::support::batch_line(1));
+    state.items.get_mut(&item_id("acme-demo-16")).unwrap().next = Some(super::support::slot_line());
     let settled = result(START, WorkOutcome::Settled);
 
     let parked_patch = apply_at(&state, &inbox, &settled).unwrap();

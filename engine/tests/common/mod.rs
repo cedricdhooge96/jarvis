@@ -754,10 +754,13 @@ impl Engine {
     ) -> Self {
         let hello = self.hello();
         let claude = testkit::claude::fake_claude().unwrap();
+        // The agents at once the store holds stays (issue #35: the machine's is the one limit,
+        // so a second engine on the same store keeps what the first one ran under).
         self.send(&json!({"type": "hosts.set", "req": "hosts", "hosts": [{
             "name": hello["hosts"][0]["name"], "kind": {"type": "local"},
             "settings": {"claudePath": claude, "ghPath": site.path("bin/gh"),
-                         "cloneRoots": [site.path("code")]}}]}));
+                         "cloneRoots": [site.path("code")],
+                         "agentsAtOnce": hello["hosts"][0]["settings"]["agentsAtOnce"]}}]}));
         self.until(|frame| {
             let host = &frame["hosts"][0];
             host["state"]["type"] == "ok"
@@ -992,17 +995,23 @@ impl Engine {
     }
 
     /// Sends the `newBatch` doc `id` over project acme/7's iteration: batch `b1` of an empty
-    /// store, two agents at once.
+    /// store, on the local machine's two agents at once (its default).
     pub fn start(&mut self, id: &str) {
         self.start_with(id, 2);
     }
 
-    /// [`Engine::start`] with `agents_at_once` agents at once: a test that bounded its flow
-    /// with Max starts 1 (gone in user-flow P3) runs one agent at a time.
+    /// [`Engine::start`] with every machine running at most `agents_at_once` agents at once
+    /// (issue #35: the machine's is the one limit; a batch has none of its own, and its limit
+    /// bound below the machine's before): a test that bounded its flow with Max starts 1 (gone
+    /// in user-flow P3) runs one agent at a time.
     pub fn start_with(&mut self, id: &str, agents_at_once: u8) {
+        // A new store's machines run two (`HostSettings`' default): no `hosts.set` is needed.
+        if agents_at_once < 2 {
+            self.cap_agents(agents_at_once, "agents-at-once");
+        }
         let doc = json!({
             "kind": "newBatch", "source": {"type": "iteration", "project": "acme/7"},
-            "name": null, "agentsAtOnce": agents_at_once, "newItems": "start",
+            "name": null, "newItems": "start",
             "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null});
         self.send(&json!({"type": "inbox.add", "req": "s", "id": id, "doc": doc}));
     }
@@ -1012,9 +1021,27 @@ impl Engine {
     pub fn start_list(&mut self, id: &str, refs: &[&str]) {
         let doc = json!({
             "kind": "newBatch", "source": {"type": "list", "refs": refs},
-            "name": null, "agentsAtOnce": 2, "newItems": "start",
+            "name": null, "newItems": "start",
             "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null});
         self.send(&json!({"type": "inbox.add", "req": "s", "id": id, "doc": doc}));
+    }
+
+    /// Caps every host's agents at once at `agents` (`hosts.set` of the whole list, as the
+    /// snapshot shows it, the request `req`): a host that runs fewer keeps its number.
+    pub fn cap_agents(&mut self, agents: u8, req: &str) {
+        let hosts: Vec<Value> = self.current()["hosts"]
+            .as_array()
+            .expect("the snapshot's hosts")
+            .iter()
+            .map(|host| {
+                let mut settings = host["settings"].clone();
+                let now = settings["agentsAtOnce"].as_u64().unwrap_or(2);
+                settings["agentsAtOnce"] = json!(now.min(u64::from(agents)));
+                json!({"name": host["name"], "kind": host["kind"], "settings": settings})
+            })
+            .collect();
+        self.send(&json!({"type": "hosts.set", "req": req, "hosts": hosts}));
+        assert_eq!(self.reply_to(req)["ok"], true);
     }
 
     /// Sets the local host's agents at once to `agents` (`hosts.set`, P3 Task 7: a machine's

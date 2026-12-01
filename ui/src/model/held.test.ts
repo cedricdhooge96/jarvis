@@ -12,14 +12,15 @@ describe("heldReason", () => {
   test("each of the engine's reasons reads its board word", () => {
     expect(heldReason(item("agent"), NONE)).toBe("NO FREE MACHINE");
     expect(heldReason(item("machineDown"), NONE)).toBe("NO FREE MACHINE");
-    expect(heldReason(item("batch"), NONE)).toBe("BATCH FULL");
     expect(heldReason(item("usage"), NONE)).toBe("USAGE");
     expect(heldReason(item("paused"), NONE)).toBe("PAUSED");
     expect(heldReason(item("setup"), NONE)).toBe("SETUP");
   });
 
-  test("the batch's agents at once is BATCH FULL, never NO FREE MACHINE (the carry of Task 7a)", () => {
-    expect(heldReason(item("batch"), NONE)).not.toBe("NO FREE MACHINE");
+  // Issue #35: a batch has no agents at once of its own, so no start waits on one: BATCH FULL went.
+  test("no reason reads BATCH FULL", () => {
+    const waits: StartWait[] = ["agent", "machineDown", "unticked", "otherAccount", "cloning", "cloneFailed", "usage", "paused", "setup"];
+    expect(waits.map(heldWord)).not.toContain("BATCH FULL");
   });
 
   test("an Item the engine holds for nothing, and a parked one, read null", () => {
@@ -53,7 +54,7 @@ describe("heldReason", () => {
 
 describe("waitsOf", () => {
   test("an Item's view carries its hold; an Item with no view or no hold has none", () => {
-    expect(waitsOf({ "acme-demo-33": { waits: "batch" } }, "acme-demo-33")).toEqual({ waits: "batch" });
+    expect(waitsOf({ "acme-demo-33": { waits: "agent" } }, "acme-demo-33")).toEqual({ waits: "agent" });
     expect(waitsOf({ "acme-demo-33": {} }, "acme-demo-33")).toEqual({});
     expect(waitsOf(undefined, "acme-demo-33")).toEqual({});
   });

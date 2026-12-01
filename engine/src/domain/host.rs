@@ -23,7 +23,13 @@ use ts_rs::TS;
 
 use super::agents::CLOCK_SKEW;
 use super::ids::Timestamp;
-use super::inbox::{AGENTS_AT_ONCE, DEFAULT_AGENTS_AT_ONCE};
+
+/// The agents at once a machine may run: the one limit on how many agents run (issue #35: a
+/// batch has none of its own).
+pub(crate) const AGENTS_AT_ONCE: std::ops::RangeInclusive<u8> = 1..=4;
+
+/// The agents at once a machine runs when nothing says.
+pub(crate) const DEFAULT_AGENTS_AT_ONCE: u8 = 2;
 
 /// How far a host's clock may be from the controller's, in seconds, before the host counts as
 /// down: inside the [`CLOCK_SKEW`] the adoption rule allows a host's `startedAt`.

@@ -18,12 +18,6 @@ use super::repo_setup::{AllowEntry, PermissionMode, RepoSetup, SetupRefusal};
 use super::routing::{FloorRefusal, LadderStep, Tier};
 use super::workspace::{NewItems, Source};
 
-/// The agents at once a batch or a machine may run.
-pub(crate) const AGENTS_AT_ONCE: RangeInclusive<u8> = 1..=4;
-
-/// The agents at once a new batch or machine runs when nothing says.
-pub(crate) const DEFAULT_AGENTS_AT_ONCE: u8 = 2;
-
 /// A doc's place in the engine's taking order ([`InboxDoc::taking_order`]); the greater is the
 /// newer. The fields compare in their order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,9 +55,6 @@ pub(crate) fn take_time(
 /// Why an inbox doc breaks a rule of its kind.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum InboxDocError {
-    /// A `newBatch` or `batchSettings` doc's agents at once is outside [`AGENTS_AT_ONCE`].
-    #[error("agentsAtOnce must be 1 to 4, not {0}")]
-    AgentsAtOnce(u8),
     /// A usage rule's threshold is outside [`USAGE_PERCENT`] (Ruling R43: 0 would ask or hold
     /// every start forever).
     #[error("a usage rule's percent must be 1 to 100, not {0}")]
@@ -635,7 +626,9 @@ pub enum InboxDoc {
         /// Jarvis's note.
         note: Option<String>,
     },
-    /// A new batch: a source, a name, its agents at once and its rule for new Items.
+    /// A new batch: a source, a name and its rule for new Items. An older HUD's `agentsAtOnce`
+    /// (a batch's own limit, gone in issue #35: the machine's is the only one) is read and
+    /// dropped.
     #[serde(rename = "newBatch")]
     #[ts(rename = "newBatch")]
     NewBatch {
@@ -643,8 +636,6 @@ pub enum InboxDoc {
         source: Source,
         /// Its name; `null`: the source's label.
         name: Option<String>,
-        /// How many of its agents run at once, 1 to 4.
-        agents_at_once: u8,
         /// What it does with a new Item after its first start card.
         new_items: NewItems,
         /// The batch Jarvis made of it, set when taken.
@@ -680,15 +671,13 @@ pub enum InboxDoc {
         /// Jarvis's note.
         note: Option<String>,
     },
-    /// A change to one batch: its agents at once, its rule for new Items, its close, or a
-    /// closed batch's Remove.
+    /// A change to one batch: its rule for new Items, its close, or a closed batch's Remove. An
+    /// older HUD's `agentsAtOnce` is read and dropped (issue #35).
     #[serde(rename = "batchSettings")]
     #[ts(rename = "batchSettings")]
     BatchSettings {
         /// The batch.
         batch: BatchId,
-        /// Its new agents at once, 1 to 4; `null` keeps it.
-        agents_at_once: Option<u8>,
         /// Its new rule for new Items; `null` keeps it.
         new_items: Option<NewItems>,
         /// Close the batch.
@@ -1019,24 +1008,14 @@ impl InboxDoc {
         doc
     }
 
-    /// Checks the rules the doc's type cannot hold: a `newBatch` or `batchSettings` doc's
-    /// `agentsAtOnce` is a `u8`, but only [`AGENTS_AT_ONCE`] is one; a usage rule's percent is
-    /// 1 to 100 ([`USAGE_PERCENT`]); a command names an Item exactly when its type acts on one; a `planAnswer`
+    /// Checks the rules the doc's type cannot hold: a usage rule's percent is 1 to 100 ([`USAGE_PERCENT`]); a command names an Item exactly when its type acts on one; a `planAnswer`
     /// doc's Change says what to change.
     ///
     /// # Errors
-    /// [`InboxDocError::AgentsAtOnce`] outside 1 to 4, [`InboxDocError::UsagePercent`] outside
-    /// 1 to 100, [`InboxDocError::RateAskAbove`] outside 1 to 999,
+    /// [`InboxDocError::UsagePercent`] outside 1 to 100, [`InboxDocError::RateAskAbove`] outside 1 to 999,
     /// [`InboxDocError::QuestionsAtOnce`] outside 1 to 20, and the other rules' errors.
     pub(crate) fn validate(&self) -> Result<(), InboxDocError> {
         match self {
-            Self::NewBatch { agents_at_once, .. }
-            | Self::BatchSettings {
-                agents_at_once: Some(agents_at_once),
-                ..
-            } if !AGENTS_AT_ONCE.contains(agents_at_once) => {
-                Err(InboxDocError::AgentsAtOnce(*agents_at_once))
-            }
             Self::Settings {
                 usage_rules,
                 rate_ask_above,
@@ -1413,46 +1392,41 @@ mod rules {
         assert!(!answer("run-1").same_submission(&answer("run-2")));
     }
 
-    fn new_batch(agents_at_once: u8) -> InboxDoc {
-        let mut value = json!({"kind": "newBatch", "source": {"type": "epic", "ref": "acme/demo#100"}, "name": null, "agentsAtOnce": 2, "newItems": "ask"});
-        value["agentsAtOnce"] = json!(agents_at_once);
-        doc(&value)
-    }
-
-    #[test]
-    fn agents_at_once_out_of_range_is_invalid() {
-        for agents in [1, 4] {
-            assert_eq!(new_batch(agents).validate(), Ok(()), "{agents}");
-        }
-        for agents in [0, 5] {
-            assert_eq!(
-                new_batch(agents).validate(),
-                Err(InboxDocError::AgentsAtOnce(agents)),
-                "{agents}"
-            );
-            let change = doc(&json!({"kind": "batchSettings", "batch": "b1",
-                "agentsAtOnce": agents, "newItems": null, "close": false}));
-            assert_eq!(
-                change.validate(),
-                Err(InboxDocError::AgentsAtOnce(agents)),
-                "{agents}"
-            );
-        }
-        assert_eq!(
-            InboxDocError::AgentsAtOnce(5).to_string(),
-            "agentsAtOnce must be 1 to 4, not 5"
-        );
+    fn new_batch() -> InboxDoc {
+        doc(
+            &json!({"kind": "newBatch", "source": {"type": "epic", "ref": "acme/demo#100"}, "name": null, "newItems": "ask"}),
+        )
     }
 
     /// A `newBatch` doc taken keeps what the HUD wrote: the batch Jarvis made is not part of it.
     #[test]
     fn a_taken_new_batch_doc_is_the_same_submission() {
-        let sent = new_batch(2);
+        let sent = new_batch();
         let mut taken = sent.clone();
         if let InboxDoc::NewBatch { batch, .. } = &mut taken {
             *batch = Some(crate::domain::BatchId::new("b1").unwrap());
         }
         assert!(sent.same_submission(&taken));
+    }
+
+    /// Issue #35: a batch has no agents at once of its own. A `newBatch` or `batchSettings` doc
+    /// an older HUD wrote with one (any value, in range or not) reads, is valid, and drops it,
+    /// as an older HUD's `toggles` is read and dropped.
+    #[test]
+    fn an_old_docs_batch_agents_at_once_reads_and_is_dropped() {
+        let old_new = doc(&json!({"kind": "newBatch",
+            "source": {"type": "epic", "ref": "acme/demo#100"}, "name": null,
+            "agentsAtOnce": 9, "newItems": "ask"}));
+        let old_change = doc(&json!({"kind": "batchSettings", "batch": "b1",
+            "agentsAtOnce": 0, "newItems": null, "close": false}));
+        for old in [old_new, old_change] {
+            assert_eq!(old.validate(), Ok(()), "{old:?}");
+            let wire = serde_json::to_value(&old).unwrap();
+            assert_eq!(wire.get("agentsAtOnce"), None, "{wire}");
+        }
+        let new = doc(&json!({"kind": "newBatch",
+            "source": {"type": "epic", "ref": "acme/demo#100"}, "name": null, "newItems": "ask"}));
+        assert_eq!(new.validate(), Ok(()));
     }
 
     #[test]
@@ -1639,7 +1613,7 @@ mod rules {
         assert_eq!(wire["workerCeiling"], "c2/high");
         assert!(wire.get("prGate").is_none());
         assert!(wire.get("newItems").is_none());
-        assert_eq!(new_batch(2).repo_overrides(), None);
+        assert_eq!(new_batch().repo_overrides(), None);
     }
 
     #[test]

@@ -685,8 +685,11 @@ fn a_flows_doc_taken_late_that_changes_a_flows_kind_is_dropped() {
     );
 }
 
+/// A usage rule out of range is `invalid` and commits nothing. Issue #35: a batch has no agents
+/// at once of its own, so an older HUD's `agentsAtOnce` on a batch doc, even out of range, is
+/// read and dropped: the doc is taken.
 #[test]
-fn inbox_add_with_a_usage_rule_or_agents_at_once_out_of_range_is_invalid_and_commits_nothing() {
+fn inbox_add_with_a_usage_rule_out_of_range_is_invalid_and_an_old_batch_limit_is_dropped() {
     let dir = TempDir::new().unwrap();
     let mut engine = Engine::serve(dir.path(), &[]);
     let (hello, _) = engine.hello();
@@ -702,14 +705,18 @@ fn inbox_add_with_a_usage_rule_or_agents_at_once_out_of_range_is_invalid_and_com
         assert_eq!(reply["error"]["code"], "invalid", "{reply}");
     }
     engine.send(
-        &json!({"type": "inbox.add", "req": "r-s", "id": "1793353560000-start-cd34",
-        "doc": {"kind": "newBatch", "source": {"type": "epic", "ref": "acme/demo#100"},
-                "name": null, "newItems": "ask",
-                "agentsAtOnce": 9, "at": "2026-10-30T10:00:00.000Z", "doneAt": null, "note": null}}),
+        &json!({"type": "inbox.add", "req": "r-s", "id": "1793353560000-batchSettings-cd34",
+        "doc": {"kind": "batchSettings", "batch": "b7", "agentsAtOnce": 9, "newItems": null,
+                "close": false, "at": "2026-10-30T10:00:00.000Z", "doneAt": null, "note": null}}),
     );
-    let reply = engine.reply_committing_nothing(&hello);
+    let (_, reply) = engine.snapshot_then_reply();
     assert_eq!(reply["req"], "r-s", "{reply}");
-    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let stored: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("store.json")).unwrap()).unwrap();
+    let doc = &stored["inbox"]["1793353560000-batchSettings-cd34"];
+    assert_eq!(doc["kind"], "batchSettings", "{stored}");
+    assert!(doc.get("agentsAtOnce").is_none(), "{doc}");
 }
 
 #[test]

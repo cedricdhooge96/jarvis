@@ -14,7 +14,6 @@
           },
           "iteration": 12,
           "state": "open",
-          "agentsAtOnce": 2,
           "newItems": "ask",
           "repos": [
             "acme/api",
@@ -32,7 +31,6 @@
           },
           "iteration": null,
           "state": "open",
-          "agentsAtOnce": 2,
           "newItems": "ask",
           "repos": [
             "acme/demo"
@@ -52,7 +50,6 @@
           },
           "iteration": null,
           "state": "done",
-          "agentsAtOnce": 2,
           "newItems": "ask",
           "repos": [
             "acme/demo"
@@ -887,7 +884,7 @@
         "tldr": "Paginate the order export.",
         "worker": null,
         "pr": null,
-        "next": "waits: iteration 12 runs 2 agents at once",
+        "next": "waits for a free agent place on This machine",
         "history": {},
         "batch": "run"
       },
@@ -908,7 +905,7 @@
           "host": "This machine"
         },
         "pr": null,
-        "next": "waits: iteration 12 runs 2 agents at once",
+        "next": "waits for a free agent place on This machine",
         "history": {},
         "step": "review",
         "batch": "run"

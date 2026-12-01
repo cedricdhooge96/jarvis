@@ -1226,34 +1226,25 @@ fn an_answer_to_the_granted_sessions_question_resumes_it_in_place() {
 // "no room"; every slot taken does now.
 
 /// Spec §8.6: the FAIL's note waits on the route, whatever holds its start, and the Item's
-/// next start carries it: no room (Max starts spent), then a start that failed, then the window
-/// card's hold (Task 6e).
+/// next start carries it: a start that failed, then the window card's hold (Task 6e). (Its no
+/// room went with the batch's agents at once, issue #35: a FAIL's escalation takes back its
+/// Worker's own place.)
 #[test]
-fn a_held_escalation_keeps_its_note_through_no_room_and_a_window_card() {
-    let (mut state, inbox) = running();
-    every_slot_taken(&mut state);
+fn a_held_escalation_keeps_its_note_through_a_failed_start_and_a_window_card() {
+    let (state, inbox) = running();
 
-    let (held, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), TEXT, None));
+    let (sent, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), TEXT, None));
 
-    let held = held.state.unwrap();
-    let item = &held.items[&item_id(ITEM)];
-    assert_eq!(item.class, Class::Blocked);
-    assert_eq!(item.next, Some(slot_line()));
+    let retried = sent.state.unwrap();
     let note = |state: &HudState| {
         crate::domain::worker::handover_of(&state.items[&item_id(ITEM)])
             .map(|pending| (pending.reason().to_owned(), pending.last().to_owned()))
     };
     let kept = Some(("the migration conflicts".to_owned(), TEXT.to_owned()));
-    assert_eq!(note(&held), kept);
-    assert_eq!(route_of(&held).escalations(), 0);
-
-    // Room again: the `retry` is that start, its note the FAIL's.
-    let mut roomy = held.clone();
-    free_the_slot(&mut roomy);
-    let (doc_id, retry) = command("retry", Some(ITEM));
-    let retried = taken_patch(&roomy, &inbox, &doc_id, &retry).state.unwrap();
     assert_eq!(note(&retried), kept);
+    assert_eq!(route_of(&retried).escalations(), 0);
     assert_eq!(retried.items[&item_id(ITEM)].tier, Some(cell("c3/high")));
+    let (_, retry) = command("retry", Some(ITEM));
 
     // Its start failed: the note stays for the next start.
     let failed = apply_at(

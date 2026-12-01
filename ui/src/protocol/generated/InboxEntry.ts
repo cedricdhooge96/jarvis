@@ -404,10 +404,6 @@ source: Source,
  */
 name: string | null, 
 /**
- * How many of its agents run at once, 1 to 4.
- */
-agentsAtOnce: number, 
-/**
  * What it does with a new Item after its first start card.
  */
 newItems: NewItems, 
@@ -460,10 +456,6 @@ note: string | null, } | { "kind": "batchSettings",
  * The batch.
  */
 batch: BatchId, 
-/**
- * Its new agents at once, 1 to 4; `null` keeps it.
- */
-agentsAtOnce: number | null, 
 /**
  * Its new rule for new Items; `null` keeps it.
  */

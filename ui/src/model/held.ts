@@ -10,8 +10,8 @@ import type { StartWait } from "../protocol/generated/StartWait";
 import type { StoredItem } from "./types";
 
 /**
- * What holds a start, in board 0.1's words (Ruling R43): no free machine (a machine full or down), the batch's agents
- * at once, a usage rule (the Usage card, its No, the hold rule), the pause, or the repository's Setup. User-flow P5
+ * What holds a start, in board 0.1's words (Ruling R43): no free machine (a machine full or down; issue #35: a machine's
+ * agents at once is the one limit, so BATCH FULL went), a usage rule (the Usage card, its No, the hold rule), the pause, or the repository's Setup. User-flow P5
  * adds four words board 0.1 does not list: AGENTS OFF (the Item's machines are not ticked, "agents may not run on
  * <machine>", P5-C6), TWO ACCOUNTS (two ticked machines are signed in to two GitHub accounts, P5-C7), CLONING
  * (its repository's clone is made on the machine its Tie starts it on, D10, final review I2) and CLONE FAILED (its
@@ -19,7 +19,7 @@ import type { StoredItem } from "./types";
  * open work is assigned to other people waits on them (its line names them). A free machine lifts
  * none of them, so none is NO FREE MACHINE. A Tie with no machine up is the engine's `machineDown`: NO FREE MACHINE.
  */
-export type HeldReason = "NO FREE MACHINE" | "AGENTS OFF" | "TWO ACCOUNTS" | "CLONING" | "CLONE FAILED" | "BATCH FULL" | "USAGE" | "PAUSED" | "SETUP" | "OTHER PERSON";
+export type HeldReason = "NO FREE MACHINE" | "AGENTS OFF" | "TWO ACCOUNTS" | "CLONING" | "CLONE FAILED" | "USAGE" | "PAUSED" | "SETUP" | "OTHER PERSON";
 
 const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   agent: "NO FREE MACHINE",
@@ -29,7 +29,6 @@ const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   cloning: "CLONING",
   // P5-R39: its clone failed and waits for Try again (the line says where and why).
   cloneFailed: "CLONE FAILED",
-  batch: "BATCH FULL",
   usage: "USAGE",
   paused: "PAUSED",
   setup: "SETUP",

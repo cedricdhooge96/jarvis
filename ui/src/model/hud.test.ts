@@ -2166,7 +2166,7 @@ describe("the cell's facts", () => {
     // Issue #30: the engine holds the blocked #128 (its review round waits for a place) and #129 (another person's
     // work): its `itemViews` say so, and both cells are HELD, not BLOCKED.
     const views = {
-      "acme-demo-128": { batchMark: null, startInFlight: false, waits: "batch" },
+      "acme-demo-128": { batchMark: null, startInFlight: false, waits: "agent" },
       "acme-demo-129": { batchMark: null, startInFlight: false, waits: "person" },
     } as const;
     const read = fromStore(parity.hud as unknown as HudState, parity.inbox as InboxEntry[]);
@@ -2220,7 +2220,7 @@ describe("the cell's facts", () => {
       ].toSorted(),
     );
     // HELD · SETUP (user-flow P1 Task 12): acme/api's Items wait for its setup card, which marks no cell itself.
-    // HELD · BATCH FULL (P3 Task 7b): #39 waits for its batch's agents at once.
+    // HELD · NO FREE MACHINE: #39 waits for a place on This machine (issue #35: BATCH FULL went with the batch's own limit).
     expect(idsIn("waits")).toEqual(["acme-demo-109", "acme-demo-33", "acme-demo-34", "acme-api-35", "acme-api-36", "acme-demo-39", "acme-demo-128", "acme-demo-129"].toSorted());
     // MACHINE DOWN, and MACHINE DOWN · STARTING (D7).
     expect(idsIn("problem")).toEqual(["acme-demo-111", "acme-demo-112", "acme-demo-125"].toSorted());

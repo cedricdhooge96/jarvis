@@ -98,3 +98,59 @@ test("a_phone_shows_each_options_short_words", async () => {
   await atWindow(DESKTOP_WINDOW, () => expect(option.innerText).toBe("ITERATION 12 · 2/6"));
   expect(screen.getByRole("radio", { name: "All" }).textContent).toBe("All");
 });
+
+// Issue #35: a batch's chip carries its cog, a button of its own beside the option (never a radio): it opens the
+// batch's menu, while a press on the option still filters; it says whether the menu is open, shows a focus ring, and is
+// 44px square on a phone.
+test("an_options_action_is_its_own_button_beside_it", async () => {
+  const pressed: string[] = [];
+  const changes: string[] = [];
+  function WithAction() {
+    const [value, setValue] = useState("all");
+    const [open, setOpen] = useState(false);
+    return (
+      <FilterBar
+        label="Show"
+        value={value}
+        options={[
+          { value: "all", label: "All", tone: "live" },
+          {
+            value: "b1",
+            label: "epic #40 · 4/9",
+            tone: "live",
+            action: {
+              label: "Settings of epic #40",
+              icon: <svg aria-hidden="true" />,
+              expanded: open,
+              controls: "menu-b1",
+              onPress: () => {
+                pressed.push("b1");
+                setOpen(!open);
+              },
+            },
+          },
+        ]}
+        onValueChange={(next) => {
+          changes.push(next);
+          setValue(next);
+        }}
+      />
+    );
+  }
+  render(<WithAction />);
+  expect(screen.getAllByRole("radio")).toHaveLength(2);
+  const cog = screen.getByRole("button", { name: "Settings of epic #40" });
+  expect([cog.getAttribute("aria-expanded"), cog.getAttribute("aria-controls")]).toEqual(["false", "menu-b1"]);
+  await userEvent.click(cog);
+  expect([pressed, changes, cog.getAttribute("aria-expanded")]).toEqual([["b1"], [], "true"]);
+  await userEvent.click(screen.getByRole("radio", { name: "epic #40 · 4/9" }));
+  expect([pressed, changes]).toEqual([["b1"], ["b1"]]);
+  // From the checked option, Tab reaches its cog, which shows the ring.
+  await userEvent.keyboard("{Tab}");
+  expect(document.activeElement).toBe(cog);
+  expect(getComputedStyle(cog).outlineStyle).toBe("solid");
+  await atWindow(PHONE_WINDOW, () => {
+    const box = cog.getBoundingClientRect();
+    expect([box.width >= 44, box.height >= 44]).toEqual([true, true]);
+  });
+});

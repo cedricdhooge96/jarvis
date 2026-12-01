@@ -62,9 +62,9 @@ fn add_work(refs: &[&str], hold: bool) -> InboxDoc {
 }
 
 /// A `batchSettings` doc for batch `id`.
-fn batch_settings(id: &str, agents: Option<u8>, new_items: Option<&str>, close: bool) -> InboxDoc {
+fn batch_settings(id: &str, new_items: Option<&str>, close: bool) -> InboxDoc {
     serde_json::from_value(json!({
-        "kind": "batchSettings", "batch": id, "agentsAtOnce": agents, "newItems": new_items,
+        "kind": "batchSettings", "batch": id, "newItems": new_items,
         "close": close, "at": NOW, "doneAt": null, "note": null
     }))
     .unwrap()
@@ -377,7 +377,7 @@ fn a_result_of_a_closed_batch_is_dropped() {
         &["acme/api#5"],
         vec![row("acme/api", 5)],
     );
-    let closing = batch_settings("b2", None, None, true);
+    let closing = batch_settings("b2", None, true);
     let closed = taken_patch(&state, &inbox, &id(ADD), &closing)
         .state
         .unwrap();
@@ -423,30 +423,28 @@ fn a_result_of_a_closed_batch_is_dropped() {
     }
 }
 
-/// `batchSettings` changes a batch's agents at once and its rule for new Items at once; a batch
-/// that is not open notes it.
+/// `batchSettings` changes a batch's rule for new Items at once; a batch that is not open notes
+/// it. Issue #35: an older HUD's `agentsAtOnce` is read and dropped, and no start waits on it.
 #[test]
 fn batch_settings_change_a_batch_at_once() {
     let (state, inbox) = past_gate();
-    let doc = batch_settings("b1", Some(1), Some("start"), false);
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": 1, "newItems": "start",
+        "close": false, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
     let patch = taken_patch(&state, &inbox, &id(ADD), &doc);
     let next = patch.state.clone().unwrap();
     let changed = &next.workspace.batches[&first_batch()];
-    assert_eq!(changed.agents_at_once, 1);
     assert_eq!(changed.new_items, crate::domain::NewItems::Start);
     assert_eq!(
         dispatches(&patch),
-        ["acme-demo-15"],
-        "one agent at once now"
+        ["acme-demo-15", "acme-demo-16"],
+        "no limit of the batch's own"
     );
     assert_eq!(settings_note(&patch.inbox[&id(ADD)]), None);
 
-    let gone = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b7", Some(1), None, false),
-    );
+    let gone = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b7", None, false));
     assert_eq!(
         settings_note(&gone.inbox[&id(ADD)]),
         Some(super::super::views::NO_OPEN_BATCH)
@@ -464,12 +462,7 @@ fn closing_a_batch_makes_its_unstarted_items_loose() {
         item_id("acme-demo-17"),
         crate::domain::carry::examples::item("acme/demo", 17, "todo"),
     );
-    let patch = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let patch = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true));
     let next = patch.state.clone().unwrap();
     assert_eq!(
         next.workspace.batches[&first_batch()].state,
@@ -539,7 +532,7 @@ fn a_closed_batchs_item_in_checks_goes_on_as_loose() {
         &checking,
         &inbox,
         &id(ADD),
-        &batch_settings("b1", None, None, true),
+        &batch_settings("b1", None, true),
     )
     .state
     .unwrap();
@@ -594,12 +587,7 @@ fn a_closed_batchs_item_in_checks_goes_on_as_loose() {
 #[test]
 fn closing_a_batch_with_a_start_in_flight_takes_it_back() {
     let (state, inbox) = dispatched_state();
-    let patch = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let patch = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true));
     assert_eq!(patch.work, Vec::<Work>::new());
     let next = patch.state.unwrap();
     for (item, name) in [("acme-demo-15", "gh-15"), ("acme-demo-16", "gh-16")] {
@@ -624,12 +612,7 @@ fn closing_a_batch_with_a_start_in_flight_takes_it_back() {
 #[test]
 fn a_taken_back_starts_late_result_leaves_the_held_item_as_it_is() {
     let (state, inbox) = dispatched_state();
-    let closed = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let closed = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true));
     let next = closed.state.unwrap();
     let late = [
         WorkerEvent::StartFailed {
@@ -767,14 +750,9 @@ fn a_second_batch_while_one_boots_leaves_it_booting() {
 #[test]
 fn a_second_batch_carries_the_rating_of_an_item_a_closed_batch_left() {
     let (state, mut inbox) = past_gate();
-    let closed = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    )
-    .state
-    .unwrap();
+    let closed = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true))
+        .state
+        .unwrap();
     assert_eq!(closed.items[&item_id("acme-demo-15")].batch, None);
     let mut read = board(vec![row("acme/demo", 15)]);
     if let WorkOutcome::Board(read) = &mut read {
@@ -891,14 +869,9 @@ fn a_batch_ended_before_its_yes_leaves_its_pr_items_unfollowed() {
         other => panic!("the old gate's No closes the batch: {other:?}"),
     };
     asked.questions.remove(&gate);
-    let closed = taken_patch(
-        &asked,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    )
-    .state
-    .unwrap();
+    let closed = taken_patch(&asked, &inbox, &id(ADD), &batch_settings("b1", None, true))
+        .state
+        .unwrap();
     for (ended, loose) in [(after_no, true), (closed, true)] {
         assert_eq!(
             crate::domain::batch_view::foci(&ended)
@@ -950,14 +923,9 @@ fn a_parked_item_a_closed_batch_left_is_not_rated_again_by_a_second_batch() {
         }))
         .unwrap(),
     );
-    let closed = taken_patch(
-        &first,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    )
-    .state
-    .unwrap();
+    let closed = taken_patch(&first, &inbox, &id(ADD), &batch_settings("b1", None, true))
+        .state
+        .unwrap();
     assert_eq!(
         closed.items[&item_id("acme-demo-8")].batch,
         None,
@@ -1124,12 +1092,7 @@ fn a_closed_batchs_taken_back_item_is_loose_and_held() {
         .get_mut(&item_id("acme-demo-16"))
         .unwrap()
         .source = "hud".to_owned();
-    let closed = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let closed = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true));
     let next = closed.state.unwrap();
     for item in ["acme-demo-15", "acme-demo-16"] {
         let it = &next.items[&item_id(item)];
@@ -1252,12 +1215,7 @@ fn a_continue_answer_waiting_for_the_board_commit_is_taken_once_the_batch_closed
         "it waits for the Board commit"
     );
 
-    let closed = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let closed = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true));
     let mut inbox = inbox;
     inbox.extend(closed.inbox);
     let closed = closed.state.unwrap();
@@ -1423,14 +1381,9 @@ fn a_parked_item_a_closed_batch_left_stays_parked_in_the_next_batch() {
         }))
         .unwrap(),
     );
-    let closed = taken_patch(
-        &first,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    )
-    .state
-    .unwrap();
+    let closed = taken_patch(&first, &inbox, &id(ADD), &batch_settings("b1", None, true))
+        .state
+        .unwrap();
     assert!(crate::domain::park::parked(&closed, &inbox).contains(&item_id("acme-demo-8")));
 
     let mut blocked = row("acme/demo", 8);
@@ -1659,12 +1612,7 @@ fn after_a_close_an_item_another_batch_lists_joins_it() {
     let (_, state, _) = gate_of(&state, &inbox, "b2");
     assert_eq!(cards_of(&state, "b2")[0].1, [item_id("acme-api-5")]);
 
-    let closed = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let closed = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true));
     inbox.extend(closed.inbox.clone());
     assert_eq!(
         read_again(&closed),
@@ -1834,12 +1782,7 @@ fn a_blocker_in_the_same_list_batch_is_seen() {
 fn only_loose_work(inbox: &mut BTreeMap<InboxId, InboxDoc>) -> HudState {
     let (state, start_inbox) = on_board(vec![row("acme/demo", 15)]);
     inbox.extend(start_inbox);
-    let closed = taken_patch(
-        &state,
-        inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let closed = taken_patch(&state, inbox, &id(ADD), &batch_settings("b1", None, true));
     inbox.extend(closed.inbox);
     let mut state = closed.state.unwrap();
     state.workspace.loose_began_at = Some(millis() - 60_000);
@@ -2037,12 +1980,7 @@ fn closed_with_blocked() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         item("acme/demo", 22, "todo"),
     );
     rate_now(&mut state, "acme-demo-22", "h22");
-    let closed = taken_patch(
-        &state,
-        &inbox,
-        &id(ADD),
-        &batch_settings("b1", None, None, true),
-    );
+    let closed = taken_patch(&state, &inbox, &id(ADD), &batch_settings("b1", None, true));
     let next = closed.state.unwrap();
     for freed in ["acme-demo-13", "acme-demo-21", "acme-demo-22"] {
         let it = &next.items[&item_id(freed)];
@@ -2171,7 +2109,7 @@ fn a_retry_frees_a_closed_batchs_blocked_item() {
 #[test]
 fn a_close_with_start_again_is_refused() {
     let (state, inbox) = running();
-    let mut doc = batch_settings("b1", None, None, true);
+    let mut doc = batch_settings("b1", None, true);
     if let InboxDoc::BatchSettings { start_again, .. } = &mut doc {
         *start_again = true;
     }

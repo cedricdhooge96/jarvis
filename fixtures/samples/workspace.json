@@ -7,7 +7,6 @@
       "source": { "type": "iteration", "project": "acme/7", "query": "iteration:@current assignee:@me" },
       "iteration": "Sprint 12",
       "state": "open",
-      "agentsAtOnce": 3,
       "newItems": "start",
       "repos": ["acme/demo"],
       "beganAt": 1793179800000

@@ -225,7 +225,6 @@ describe("startFooter", () => {
   test("the_footer_says_the_true_reason_each_row_waits", () => {
     const rows = [
       row(102),
-      row(103, { startsNow: false, waits: "batch" }),
       row(104, { startsNow: false, waits: "usage", usageAbove: 80 }),
       row(106, { host: "WSL Ubuntu", startsNow: false, waits: "machineDown" }),
       row(107, { startsNow: false, waits: "paused" }),
@@ -235,7 +234,7 @@ describe("startFooter", () => {
     const view = startCardOf(card(rows), facts())!;
 
     expect(startFooter(view, facts())).toBe(
-      `1 starts now · 1 waits: the batch runs ${String(batch.agentsAtOnce)} at once · 1 waits: usage above 80 % · 1 waits: paused · 1 waits: WSL Ubuntu is down · 1 waits for the repository's setup · 1 waits · agents at once: 2 on This machine`,
+      `1 starts now · 1 waits: usage above 80 % · 1 waits: paused · 1 waits: WSL Ubuntu is down · 1 waits for the repository's setup · 1 waits · agents at once: 2 on This machine`,
     );
     // Task 7b M1: the threshold is the engine's, per row (the hold rule's, or the ask rule's); none while it probes.
     const usage = startCardOf(

@@ -20,8 +20,8 @@
 //!
 //! Everything the batches share stays whole in each view: the connected repositories, the
 //! session logs, the trust, the usage, the pause and the Question and batch ids. A view never
-//! sees another batch's Items: a request number and the agents at once of one batch are
-//! counted on its own Items (the machines' limits come with P3 Task 7). The facts the batches
+//! sees another batch's Items: a request number of one batch is counted on its own Items (the
+//! machines' agents at once on the whole workspace, P3 Task 7). The facts the batches
 //! share are read on the whole state (Ruling R11, `rules::views`): a Worker port another batch
 //! holds is busy, and a child another batch merged counts for an umbrella (its merge reads the
 //! umbrella, and the close reads `WorkContext::workspace`).
@@ -222,7 +222,7 @@ pub(crate) fn issues_elsewhere(state: &HudState, focus: &Focus) -> BTreeSet<Issu
 }
 
 /// The loose group's stand-in batch: [`BatchId::LOOSE`], open, its source the list of the loose
-/// issues (`refs`), four agents at once (the machines' limits are P3 Task 7's), boarded, begun
+/// issues (`refs`), boarded, begun
 /// at `workspace.looseBeganAt`. It lives only in a view.
 #[must_use]
 pub(crate) fn loose_batch(state: &HudState, refs: Vec<String>) -> Batch {
@@ -239,7 +239,6 @@ pub(crate) fn loose_batch(state: &HudState, refs: Vec<String>) -> Batch {
         source: Source::List { refs },
         iteration: None,
         state: BatchState::Open,
-        agents_at_once: LOOSE_AGENTS_AT_ONCE,
         new_items: NewItems::Start,
         repos,
         began_at: state.workspace.loose_began_at.unwrap_or_default(),
@@ -259,9 +258,6 @@ const LOOSE_NAME: &str = "Loose";
 
 /// The loose group's mark under its cells (D4).
 const LOOSE_MARK: &str = "LOOSE";
-
-/// The loose group's agents at once until the machines' own limits (P3 Task 7).
-const LOOSE_AGENTS_AT_ONCE: u8 = 4;
 
 /// What `focus` sees of `state` (see the module head).
 #[must_use]

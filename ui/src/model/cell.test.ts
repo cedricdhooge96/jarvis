@@ -66,7 +66,7 @@ describe("cellState: one case per state of board 0.1", () => {
     ["BLOCKED: a blocked Worker", { ...item, worker: { ...ON_HOST, state: "blocked" } }, NO_FACTS, state("BLOCKED")],
     ["BLOCKED: the class blocked", { ...item, class: "blocked" }, NO_FACTS, state("BLOCKED")],
     // Issue #30: a blocked Item that only waits for room goes on by itself: HELD with the reason, not BLOCKED.
-    ["HELD · BATCH FULL: a failed Worker's fix round waits for a place", { ...item, class: "blocked", worker: { ...ON_HOST, state: "failed" } }, facts({ held: "BATCH FULL" }), state("HELD", "BATCH FULL")],
+    ["HELD · NO FREE MACHINE: a failed Worker's fix round waits for a place", { ...item, class: "blocked", worker: { ...ON_HOST, state: "failed" } }, facts({ held: "NO FREE MACHINE" }), state("HELD", "NO FREE MACHINE")],
     ["HELD · USAGE: a blocked Item the usage window holds", { ...item, class: "blocked" }, facts({ held: "USAGE" }), state("HELD", "USAGE")],
     ["HELD · OTHER PERSON: its open work is another person's", { ...item, class: "blocked" }, facts({ held: "OTHER PERSON" }), state("HELD", "OTHER PERSON")],
     ["STARTING: the engine says its start is in flight", { ...item, worker: { state: "working", port: null, host: "This machine" } }, facts({ startInFlight: true }), state("STARTING")],
@@ -76,7 +76,7 @@ describe("cellState: one case per state of board 0.1", () => {
     ["ON OTHERS · CI: the move is CI's, no check runs", { ...item, class: "in-review", pr: pr(["ok", "wait", "ok", "na"], "ci") }, NO_FACTS, state("ON OTHERS", "CI")],
     ["HELD · NO FREE MACHINE", item, facts({ held: "NO FREE MACHINE" }), state("HELD", "NO FREE MACHINE")],
     ["HELD · USAGE", item, facts({ held: "USAGE" }), state("HELD", "USAGE")],
-    ["HELD · BATCH FULL", item, facts({ held: "BATCH FULL" }), state("HELD", "BATCH FULL")],
+    ["HELD · CLONING", item, facts({ held: "CLONING" }), state("HELD", "CLONING")],
     ["TODO", item, NO_FACTS, state("TODO")],
     ["MERGED", { ...item, class: "done", pr: pr(["ok", "ok", "ok", "ok"]) }, NO_FACTS, state("MERGED")],
     ["SKIPPED", { ...item, class: "skipped" }, NO_FACTS, state("SKIPPED")],

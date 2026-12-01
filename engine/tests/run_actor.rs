@@ -296,9 +296,10 @@ fn start_doc(scope: &Value) -> Value {
         "kind": "newBatch",
         "source": source_of(scope),
         "name": null,
+        // An older HUD's `agentsAtOnce` (issue #35: a batch has none of its own) and `toggles`
+        // (R20: deleted): read and dropped.
         "agentsAtOnce": 2,
         "newItems": "ask",
-        // An older HUD's `toggles` (R20: deleted): read and dropped.
         "toggles": {"copilot": false},
         "at": "2026-11-01T11:59:00Z",
         "doneAt": null,
@@ -598,7 +599,7 @@ async fn a_board_unread_keeps_the_run_and_its_task() {
 
 /// The `batchSettings` doc that closes batch `batch`.
 fn close_doc(batch: &str) -> Value {
-    json!({"kind": "batchSettings", "batch": batch, "agentsAtOnce": null, "newItems": null,
+    json!({"kind": "batchSettings", "batch": batch, "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00Z", "doneAt": null, "note": null})
 }
 

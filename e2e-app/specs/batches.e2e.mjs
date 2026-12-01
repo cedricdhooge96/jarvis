@@ -24,8 +24,8 @@ import {
 
 /**
  * User-flow P3 end to end on the fakes (Task 19; spec §5.4 to §5.6, boards 4.1, 4.3, 4.4, 6.3): through the HUD, a
- * list batch of #51 and #52 and an epic batch of #60 (#61 to #63), each two agents at once, and #70 added by its link,
- * held for the user's Yes; three Workers at once on a machine of three; Pause while they implement (gh-51's call, its
+ * list batch of #51 and #52 and an epic batch of #60 (#61 to #63), and #70 added by its link, held for the user's Yes;
+ * three Workers at once on a machine of three (issue #35: the machine's agents at once is the one limit); Pause while they implement (gh-51's call, its
  * Allow and `READY:`, the checks held, no new start), Resume (the checks once each); the list batch's PRs approved
  * reach MERGE?, merge, and the batch ends by itself with its report.
  *
@@ -82,8 +82,9 @@ async function pauseOrResume(action, paused) {
 }
 
 /**
- * New batch in the HUD (board 4.3): picks the `kind` source card, types `line`, waits for Jarvis's Understood, keeps
- * the two agents at once and presses Create batch; resolves with the `newBatch` doc as the engine took it.
+ * New batch in the HUD (board 4.3): picks the `kind` source card, types `line`, waits for Jarvis's Understood and
+ * presses Create batch (issue #35: no agents at once of the batch's own); resolves with the `newBatch` doc as the engine
+ * took it.
  */
 async function newBatchInHud(kind, line) {
   const before = new Set(Object.values(store().inbox).filter((doc) => doc.kind === "newBatch").map((doc) => doc.at));
@@ -106,18 +107,19 @@ describe("batches in the app: a list, an epic and held loose work at once, the a
   let epicCard;
   let permission;
 
-  it("New batch makes a list batch of #51 and #52, two agents at once: its start card lists both", async () => {
+  it("New batch makes a list batch of #51 and #52: its start card lists both", async () => {
     const doc = await newBatchInHud("list", "acme/demo#51 #52");
 
-    expect(doc).toMatchObject({ source: { type: "list", refs: ["acme/demo#51", "acme/demo#52"] }, agentsAtOnce: 2, note: null });
+    expect(doc).toMatchObject({ source: { type: "list", refs: ["acme/demo#51", "acme/demo#52"] }, note: null });
+    expect(doc).not.toHaveProperty("agentsAtOnce");
     list = doc.batch;
     listCard = await waitForGate({ batch: list, items: LIST });
   });
 
-  it("New batch makes an epic batch of #60, two agents at once: its start card lists its three sub-issues", async () => {
+  it("New batch makes an epic batch of #60: its start card lists its three sub-issues", async () => {
     const doc = await newBatchInHud("epic", "acme/demo#60");
 
-    expect(doc).toMatchObject({ source: { type: "epic", ref: "acme/demo#60" }, agentsAtOnce: 2, note: null });
+    expect(doc).toMatchObject({ source: { type: "epic", ref: "acme/demo#60" }, note: null });
     epic = doc.batch;
     epicCard = await waitForGate({ batch: epic, items: EPIC });
     expect(batchOf(list).state).toBe("open");

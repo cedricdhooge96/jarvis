@@ -1197,7 +1197,7 @@ fn a_close_keeps_the_checks_in_flight_and_applies_their_result() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     let closed = engine.until(|frame| {
@@ -1270,7 +1270,7 @@ fn a_close_lets_an_open_pr_in_flight_finish() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     let closed = engine.until(|frame| {
@@ -1450,7 +1450,7 @@ fn a_running_item_of_a_closed_batch_is_followed_as_loose() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     let closed = engine.until(|frame| {
@@ -2072,7 +2072,7 @@ fn yes_to(engine: &mut Engine, frame: &Value, batch: &str, id: &str) {
 fn close_batch(engine: &mut Engine, batch: &str) {
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": batch, "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": batch, "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
 }
@@ -6548,7 +6548,7 @@ fn a_merged_item_of_a_closed_batch_moves_its_card_to_done() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": batch, "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": batch, "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     engine.until(|frame| {
@@ -6611,7 +6611,7 @@ fn a_merged_item_on_two_boards_moves_no_card() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": batch, "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": batch, "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     engine.until(|frame| {
@@ -7809,7 +7809,7 @@ fn a_second_batch_over_a_posted_research_item_comments_nothing() {
     engine.until(|frame| report_of(frame).is_some_and(|card| card["posted"] == true));
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400007-batch-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null,
+        "doc": {"kind": "batchSettings", "batch": "b1",
             "newItems": null, "close": true, "at": "2026-11-01T12:09:00.000Z",
             "doneAt": null, "note": null}}),
     );

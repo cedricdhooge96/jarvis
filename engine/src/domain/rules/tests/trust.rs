@@ -360,6 +360,7 @@ fn yes_leaving_out(
 #[test]
 fn the_gates_yes_writes_the_trust_of_each_repository_about_to_start() {
     let (state, inbox, gate_id, gate) = at_the_gate();
+    super::support::one_place(&state, 2);
 
     let patch = yes_leaving_out(&state, &inbox, &gate_id, &gate, &[]);
 
@@ -372,7 +373,7 @@ fn the_gates_yes_writes_the_trust_of_each_repository_about_to_start() {
     );
     assert_eq!(
         held.items[&item_id("acme-api-5")].next.as_deref(),
-        Some(super::support::batch_line(2).as_str())
+        Some(super::support::slot_line().as_str())
     );
 }
 
