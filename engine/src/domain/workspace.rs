@@ -376,7 +376,8 @@ impl UsageHeld {
     }
 }
 
-/// One group of work with a [`Source`], a name and its own agents at once.
+/// One group of work with a [`Source`] and a name. It has no agents at once of its own (issue
+/// #35): the machine's is the only limit, and a stored batch's `agentsAtOnce` is read and dropped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -395,8 +396,6 @@ pub struct Batch {
     pub iteration: Option<Iteration>,
     /// Where it is in its life.
     pub state: BatchState,
-    /// How many agents of the batch run at once, 1 to 4.
-    pub agents_at_once: u8,
     /// What it does with a new Item after its first start card.
     #[serde(default)]
     pub new_items: NewItems,
@@ -621,6 +620,18 @@ mod tests {
         let again = serde_json::to_value(&parsed).unwrap();
         assert_eq!(again.get("toggles"), None);
         assert_eq!(again, batch_with(&json!({})));
+    }
+
+    /// Issue #35: a batch has no agents at once of its own; a stored batch's is read and
+    /// dropped, and the sample batch carries none.
+    #[test]
+    fn an_old_batchs_agents_at_once_is_read_and_dropped() {
+        assert_eq!(batch().get("agentsAtOnce"), None, "the sample");
+        let wire = batch_with(&json!({"agentsAtOnce": 1}));
+        let parsed: Batch = serde_json::from_value(wire).unwrap();
+        let again = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(again.get("agentsAtOnce"), None);
+        assert_eq!(again, batch());
     }
 
     #[test]

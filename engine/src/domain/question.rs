@@ -265,7 +265,7 @@ pub struct StartRow {
 /// Why a start waits (Ruling R34, R43): a start card's row that does not start now
 /// (`StartRow.waits`), an Item's hold (`ItemView.waits`) and a line of "What holds work now"
 /// (`HoldLine.wait`). The HUD says each in its own words: board 0.1's HELD reason (NO FREE
-/// MACHINE for `agent` and `machineDown`, BATCH FULL, USAGE, PAUSED, SETUP, AGENTS OFF, TWO ACCOUNTS,
+/// MACHINE for `agent` and `machineDown`, USAGE, PAUSED, SETUP, AGENTS OFF, TWO ACCOUNTS,
 /// CLONING) and the start card's footer.
 // Not in the doc above (it is the exported TS type's text, pinned by protocol 11's bindings hash):
 // `CloneFailed` is the HUD's CLONE FAILED (P5-R39), so the list is CLONING, CLONE FAILED.
@@ -273,10 +273,10 @@ pub struct StartRow {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum StartWait {
-    /// No free agent place on its machine (`HostSettings.agentsAtOnce`).
+    /// No free agent place on its machine (`HostSettings.agentsAtOnce`, the one limit). A row
+    /// an older engine stored with `batch` (a batch's own limit, gone in issue #35) reads as it.
+    #[serde(alias = "batch")]
     Agent,
-    /// Its batch runs as many agents as the batch's agents at once.
-    Batch,
     /// A usage rule holds it (D16): the Usage card asks, or starts wait above `holdAbove`.
     Usage,
     /// The workspace is paused.
@@ -1180,6 +1180,16 @@ mod shapes {
             ]
         );
         assert_eq!(round_trip(&clean_up), clean_up);
+    }
+
+    /// Issue #35: a batch has no agents at once of its own, so no start waits on one. A start
+    /// card row an older engine stored with the `batch` wait reads as a wait for an agent place
+    /// (the machine's), and writes back as one.
+    #[test]
+    fn an_old_rows_batch_wait_reads_as_an_agent_place() {
+        let old: super::StartWait = serde_json::from_value(json!("batch")).unwrap();
+        assert_eq!(old, super::StartWait::Agent);
+        assert_eq!(serde_json::to_value(old).unwrap(), json!("agent"));
     }
 
     /// User-flow P2 Task 1: the Plan card's sample reads and writes back as it is.

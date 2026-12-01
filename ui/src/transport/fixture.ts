@@ -920,13 +920,7 @@ export class FixtureTransport implements Transport {
   }
 
   #add(id: string, doc: InboxDoc): Outcome {
-    // The engine's `InboxDoc::validate`.
-    if (doc.kind === "newBatch" && (doc.agentsAtOnce < 1 || doc.agentsAtOnce > 4)) {
-      return refused("invalid", `agentsAtOnce must be 1 to 4, not ${doc.agentsAtOnce}`);
-    }
-    if (doc.kind === "batchSettings" && doc.agentsAtOnce !== null && (doc.agentsAtOnce < 1 || doc.agentsAtOnce > 4)) {
-      return refused("invalid", `agentsAtOnce must be 1 to 4, not ${doc.agentsAtOnce}`);
-    }
+    // The engine's `InboxDoc::validate` (issue #35: a batch doc's `agentsAtOnce` is gone; an older HUD's is dropped).
     if (doc.kind === "addWork" && doc.refs.length === 0) {
       return refused("invalid", "Add work adds one issue at least");
     }
@@ -1103,7 +1097,7 @@ export class FixtureTransport implements Transport {
   #takeBatchSettings(doc: Extract<InboxDoc, { kind: "batchSettings" }>): string | null {
     const batch = this.#hud.workspace.batches[doc.batch];
     const live = batch?.state === "booting" || batch?.state === "open";
-    if (batch?.state === "done" && !(doc.close && doc.agentsAtOnce === null && doc.newItems === null && doc.startAgain !== true)) {
+    if (batch?.state === "done" && !(doc.close && doc.newItems === null && doc.startAgain !== true)) {
       return BATCH_IS_DONE;
     }
     if (batch === undefined || !(live || batch.state === "done")) {
@@ -1112,7 +1106,6 @@ export class FixtureTransport implements Transport {
     const at = this.now;
     const changed: Batch = {
       ...batch,
-      ...(live && doc.agentsAtOnce !== null ? { agentsAtOnce: doc.agentsAtOnce } : {}),
       ...(live && doc.newItems !== null ? { newItems: doc.newItems } : {}),
       ...(doc.close ? { state: "closed" as const, doneAt: batch.doneAt ?? at } : {}),
     };
@@ -1218,7 +1211,6 @@ export class FixtureTransport implements Transport {
       source,
       iteration: null,
       state: "booting",
-      agentsAtOnce: doc.agentsAtOnce,
       newItems: doc.newItems,
       repos,
       beganAt: Date.parse(this.now),
@@ -1558,11 +1550,11 @@ function setupOver(proposal: SetupProposal | null, layer: RepoSetup | null, mine
 /**
  * The engine's `StartRow.startsNow` on each batch's start card (Ruling R22, `dispatch::starts_now`), refreshed on each
  * snapshot as the engine refreshes an open card after each commit: in the Items' order (by id), a counted row that
- * follows no PR and does not resume (Ruling R37) starts now while its Item is `todo` and rated, has no working Worker, has no question first, and its
- * batch (open or booting) has a place free (its agents at once less its Items whose Worker works), and so has its row's
- * machine (its `agentsAtOnce` less the working Workers on it, every Item counted), which is not unreachable or out of
- * date; nothing starts now while the workspace is paused (P3 Task 7). A row that does not start says why (`waits`,
- * Ruling R34): `paused`, `batch`, `machineDown` or `agent`. It counts every row as kept; the fake knows no usage-window
+ * follows no PR and does not resume (Ruling R37) starts now while its Item is `todo` and rated, has no working Worker, has no question first, its
+ * batch is open or booting, and its row's machine has a place free (its `agentsAtOnce` less the working Workers on it,
+ * every Item counted; issue #35: the one limit) and is not unreachable or out of date; nothing starts now while the
+ * workspace is paused (P3 Task 7). A row that does not start says why (`waits`, Ruling R34): `paused`, `machineDown` or
+ * `agent`. It counts every row as kept; the fake knows no usage-window
  * hold. A loose Item's card keeps its rows.
  */
 /** The step the usage hold's line names for a rating (`pause::the_step_that_waits`: `Work::Rate` "rates"). */
@@ -1613,8 +1605,7 @@ function withStartsNow(hud: HudState, hosts: readonly HostView[]): HudState {
         return [id, question];
       }
       const batch = hud.workspace?.batches[question.batch];
-      const own = Object.values(hud.items ?? {}).filter((item) => item?.batch === question.batch);
-      let free = batch?.state === "open" || batch?.state === "booting" ? batch.agentsAtOnce - own.filter((item) => item?.worker?.state === "working").length : 0;
+      const live = batch?.state === "open" || batch?.state === "booting";
       const starts = new Set<string>();
       const waits = new Map<string, StartWait>();
       // P5-C7: while a ticked machine is on another GitHub account than the workspace's, every start waits.
@@ -1633,9 +1624,8 @@ function withStartsNow(hud: HudState, hosts: readonly HostView[]): HudState {
         // P5-R39: as the dispatch's `clone_hold`, an Item whose clone failed waits for Try again.
         const cloneFailed = item?.next?.startsWith(CLONE_FAILED_ON) === true;
         const held = accounts || cloneFailed || (row.host !== null && unticked.has(row.host));
-        if (!paused && !held && free > 0 && onMachine > 0 && ready) {
+        if (!paused && !held && live && onMachine > 0 && ready) {
           starts.add(row.item);
-          free -= 1;
           if (row.host !== null && machineFree.has(row.host)) {
             machineFree.set(row.host, onMachine - 1);
           }
@@ -1644,8 +1634,8 @@ function withStartsNow(hud: HudState, hosts: readonly HostView[]): HudState {
         } else if (cloneFailed) {
           waits.set(row.item, "cloneFailed");
         } else if (ready) {
-          // As the engine's `dispatch::place`: the accounts first, then the batch's place, then the machine's tick, then its place (down, or full).
-          waits.set(row.item, accounts ? "otherAccount" : free <= 0 ? "batch" : row.host !== null && unticked.has(row.host) ? "unticked" : row.host !== null && down.has(row.host) ? "machineDown" : "agent");
+          // As the engine's `dispatch::place`: the accounts first, then the machine's tick, then its place (down, or full).
+          waits.set(row.item, accounts ? "otherAccount" : row.host !== null && unticked.has(row.host) ? "unticked" : row.host !== null && down.has(row.host) ? "machineDown" : "agent");
         }
       }
       return [
@@ -1834,9 +1824,6 @@ function fixtureHolds(hud: HudState, hosts: readonly HostView[]): HoldLine[] {
       const name = line.slice(linesJson.waitsForAPlaceOn.length);
       const down = hosts.some((host) => host.name === name && host.state.type !== "ok" && host.state.type !== "connecting");
       return down ? { wait: "machineDown", reason: `${name} is down` } : { wait: "agent", reason: line };
-    }
-    if (line.startsWith(linesJson.batchWaits) && (line.endsWith(linesJson.batchRunsAgentsAtOnce) || line.endsWith(linesJson.batchRunsOneAgentAtOnce))) {
-      return { wait: "batch", reason: line };
     }
     if (usage(line)) {
       return { wait: "usage", reason: line };

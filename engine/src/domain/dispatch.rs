@@ -20,9 +20,9 @@
 //! [`starts_now`] is the dispatch's answer for a card's rows if the user pressed Start now
 //! (Ruling R22, `StartRow.startsNow`).
 //!
-//! User-flow P3 Task 7: a start needs a free agent place in its batch (`Batch.agents_at_once`,
-//! [`Held::Batch`]; loose work has none) and on a machine that holds its clone
-//! (`HostSettings.agents_at_once`, [`Held::Machine`]), counted on the whole workspace, never per
+//! User-flow P3 Task 7: a start needs a free agent place on a machine that holds its clone
+//! (`HostSettings.agents_at_once`, [`Held::Machine`]; issue #35: the one limit, a batch has none
+//! of its own), counted on the whole workspace, never per
 //! view ([`Places`]: the machines, their clones and the whole state). Sessions count (a Worker, the
 //! planner, the design Agent, the Research and the Brainstorm session) while `working`; a one-shot call does not, and a machine
 //! that went down frees no place until its agents are known gone. [`place`] picks the machine: the
@@ -59,7 +59,7 @@ use super::guard;
 use super::hold::{self, answered};
 use super::host::{ACCOUNTS_DISAGREE, HostName, Machine, machines_disagree};
 use super::ids::QuestionId;
-use super::ids::{BatchId, InboxId, ItemId, RepoName, Timestamp};
+use super::ids::{InboxId, ItemId, RepoName, Timestamp};
 use super::inbox::{InboxDoc, UsageRules};
 use super::item::{Class, Item, ItemNumber, Worker, WorkerState, has_live_worker};
 use super::park::parked;
@@ -101,7 +101,7 @@ pub(crate) const WAITS_FOR_A_PLACE_ON: &str = "waits for a free agent place on "
 
 /// The lead of the `next` of an Item whose machines may take no agent (user-flow P5): its
 /// machine is not ticked ([`Held::Unticked`]).
-const MACHINE_WAITS: &str = BATCH_WAITS;
+const MACHINE_WAITS: &str = "waits: ";
 
 /// What follows [`MACHINE_WAITS`] in [`Held::Unticked`]'s line: the machine's name follows.
 const AGENTS_MAY_NOT_RUN_ON: &str = "agents may not run on ";
@@ -145,28 +145,26 @@ fn is_machine_line(line: &str) -> bool {
         || line.starts_with(CLONE_FAILED_ON)
 }
 
-/// The lead of the `next` of an Item held by its batch's agents at once ([`Held::Batch`]):
-/// "waits: <batch> runs <n> agents at once" ("1 agent at once" for one).
-const BATCH_WAITS: &str = "waits: ";
-
-/// The end of [`Held::Batch`]'s line.
-const RUNS_AGENTS_AT_ONCE: &str = " agents at once";
-
-/// The end of [`Held::Batch`]'s line for a batch of one agent at once.
-const RUNS_ONE_AGENT_AT_ONCE: &str = " agent at once";
-
 /// The lead of the line a store written before user-flow P3 Task 7 holds for a start that
 /// waited for a free slot: still a hold for room, so a `retry` reads it as one.
 const OLD_SLOT_LINE: &str = "waits for a free slot";
 
+/// Whether `line` is the line a store written before issue #35 holds for a start its batch's
+/// own agents at once held ("waits: <batch> runs <n> agents at once", "1 agent at once" for
+/// one): still a hold for an agent place, as [`OLD_SLOT_LINE`] is, until the next dispatch
+/// writes the machine's.
+fn is_old_batch_line(line: &str) -> bool {
+    line.starts_with("waits: ")
+        && (line.ends_with(" agents at once") || line.ends_with(" agent at once"))
+}
+
 /// Whether `line` is the `next` of a start held for a free agent place: on its machine
-/// ([`Held::Machine`]), in its batch ([`Held::Batch`]), or an old store's slot line.
+/// ([`Held::Machine`]), or an old store's slot or batch line.
 #[must_use]
 pub(crate) fn is_place_line(line: &str) -> bool {
     line.starts_with(WAITS_FOR_A_PLACE_ON)
-        || (line.starts_with(BATCH_WAITS)
-            && (line.ends_with(RUNS_AGENTS_AT_ONCE) || line.ends_with(RUNS_ONE_AGENT_AT_ONCE)))
         || line.starts_with(OLD_SLOT_LINE)
+        || is_old_batch_line(line)
 }
 
 /// The `next` of an Item whose start was sent to `machine` and whose row had not shown when the
@@ -247,13 +245,6 @@ pub(crate) enum Held {
     /// Two ticked machines are signed in to GitHub as different logins (P5-C7): every start
     /// waits, with the line that names them (`host::accounts_disagree`).
     Accounts(String),
-    /// Its batch runs as many agents as the batch's agents at once.
-    Batch {
-        /// The batch's name.
-        name: String,
-        /// Its agents at once.
-        agents: u8,
-    },
     /// Its Setup runs a dev server and no Worker port is free.
     Port,
     /// Its repository's Setup is not confirmed (user-flow spec §10 rule 2): every start of it
@@ -338,14 +329,6 @@ impl Held {
             Self::Setup => WAITS_FOR_THE_SETUP.to_owned(),
             Self::Machine(machine) => format!("{WAITS_FOR_A_PLACE_ON}{machine}"),
             Self::Unticked(machine) => format!("{MACHINE_WAITS}{AGENTS_MAY_NOT_RUN_ON}{machine}"),
-            Self::Batch { name, agents } => {
-                let end = if agents == 1 {
-                    RUNS_ONE_AGENT_AT_ONCE
-                } else {
-                    RUNS_AGENTS_AT_ONCE
-                };
-                format!("{BATCH_WAITS}{name} runs {agents}{end}")
-            }
             Self::NoTiedMachine => NO_TIED_MACHINE_UP.to_owned(),
             Self::NoMachineToClone => CLONE_WAITS_FOR_A_MACHINE.to_owned(),
             Self::Cloning(machine) => format!("{WAITS_FOR_ITS_CLONE_ON}{machine}"),
@@ -371,7 +354,7 @@ impl Held {
     /// Why the start waits, as the HUD says it (Ruling R34): the machine's place (`agent`, or
     /// `machineDown` when `places` has the machine down), the tick, the accounts, the Tie's
     /// (`machineDown` with no tied machine up, `cloning` while its clone is made; final review
-    /// I2), the batch's, the usage rules', the Setup's; none for every other hold.
+    /// I2), the usage rules', the Setup's; none for every other hold.
     #[must_use]
     pub(crate) fn wait(&self, places: &Places<'_>) -> Option<StartWait> {
         match self {
@@ -384,7 +367,6 @@ impl Held {
             Self::Accounts(_) => Some(StartWait::OtherAccount),
             Self::Cloning(_) => Some(StartWait::Cloning),
             Self::CloneFailed(..) => Some(StartWait::CloneFailed),
-            Self::Batch { .. } => Some(StartWait::Batch),
             Self::ReadsTheWindow | Self::WindowCard { .. } | Self::Window(_) | Self::Usage(_) => {
                 Some(StartWait::Usage)
             }
@@ -856,8 +838,8 @@ pub(crate) struct FailedClone {
 }
 
 impl Places<'_> {
-    /// No machine known (the rules' own tests that predate the machines): only a batch's agents
-    /// at once binds, and a start names no machine until it lands.
+    /// No machine known (the rules' own tests that predate the machines): no agents at once
+    /// binds, and a start names no machine until it lands.
     pub(crate) const NONE: Places<'static> = Places {
         machines: &[],
         clones: &[],
@@ -927,14 +909,6 @@ impl Places<'_> {
             .filter(|item| works(item) && self.machine_of(item).as_ref() == Some(name))
             .count()
     }
-
-    /// The sessions that run in batch `batch` now ([`Self::agents_on`]'s count, by batch).
-    #[must_use]
-    pub(crate) fn agents_in(&self, view: &HudState, batch: &BatchId) -> usize {
-        self.every_item(view)
-            .filter(|item| works(item) && item.batch.as_ref() == Some(batch))
-            .count()
-    }
 }
 
 /// Whether `item`'s Worker or Agent is `working`: it holds an agent place.
@@ -944,28 +918,24 @@ fn works(item: &Item) -> bool {
         .is_some_and(|worker| worker.state == WorkerState::Working)
 }
 
-/// The starts a dispatch has made so far, by machine and by batch: they count under the agents
-/// at once as the sessions that run do.
+/// The starts a dispatch has made so far, by machine: they count under the agents at once as
+/// the sessions that run do.
 #[derive(Debug, Default)]
 struct Taken {
     on: BTreeMap<HostName, usize>,
-    in_batch: BTreeMap<BatchId, usize>,
 }
 
 impl Taken {
-    fn take(&mut self, item: &Item, machine: Option<&HostName>) {
+    fn take(&mut self, machine: Option<&HostName>) {
         if let Some(machine) = machine {
             *self.on.entry(machine.clone()).or_default() += 1;
-        }
-        if let Some(batch) = &item.batch {
-            *self.in_batch.entry(batch.clone()).or_default() += 1;
         }
     }
 }
 
 /// Where a start of `item` may go (user-flow P3 Task 7), with `taken` this dispatch's starts:
-/// first its batch's agents at once ([`Held::Batch`]; loose work has none), then a machine that
-/// holds its clone, is up and has a free place (spec §5.3). The machine its work already runs on
+/// a machine that holds its clone, is up and has a free place (spec §5.3; issue #35: a batch has
+/// no agents at once of its own). The machine its work already runs on
 /// ([`Item::machine`]: its last Worker's, or its start card's choice) is the only one it may take
 /// while the list has it; else the first that is up and free. With none, [`Held::Machine`] of the first: a start is never
 /// sent to a machine that is down (the actor settles again when a machine comes back).
@@ -979,18 +949,6 @@ fn place(
     // P5-C7: no start goes out on any machine while the ticked machines' accounts disagree.
     if let Some(line) = machines_disagree(places.machines) {
         return Err(Held::Accounts(line));
-    }
-    if let Some(batch_id) = &item.batch
-        && let Some(batch) = view.workspace.batches.get(batch_id)
-    {
-        let running = places.agents_in(view, batch_id)
-            + taken.in_batch.get(batch_id).copied().unwrap_or_default();
-        if running >= usize::from(batch.agents_at_once) {
-            return Err(Held::Batch {
-                name: batch.name.clone(),
-                agents: batch.agents_at_once,
-            });
-        }
     }
     let free = |machine: &Machine| {
         places.agents_on(view, &machine.name)
@@ -1208,9 +1166,8 @@ fn free_port(setup: &ResolvedSetup, held: &[u16], listening: &BTreeSet<u16>) -> 
 /// - its repository's Setup not confirmed is [`Held::Setup`] (user-flow spec §10 rule 2);
 /// - an open trust `confirm` or reviewer `choice` of its repository this Run is
 ///   [`Held::Untrusted`] (a No'd one made the Item `blocked`: it is no `todo`);
-/// - with its batch's sessions plus this dispatch's at the batch's agents at once,
-///   [`Held::Batch`]; with no machine that holds its clone free, [`Held::Machine`] ([`place`],
-///   counted on the whole workspace, P3 Task 7);
+/// - with no machine that holds its clone free, [`Held::Machine`] ([`place`], counted on the
+///   whole workspace, P3 Task 7; issue #35: a batch has no agents at once of its own);
 /// - with its repository's dev server down ([`PortFacts::down`]), [`Held::DevServer`];
 /// - with a dev server and no [`free_port`], [`Held::Port`];
 /// - else it starts, with its port.
@@ -1321,7 +1278,7 @@ fn to_dispatch(
         if let Some(held) = held.or_else(|| trust_hold(run, &item.repo)) {
             // A start held for its trust write counts under the agents at once (final review 1).
             if held == Held::Trusting {
-                taken.take(item, host.as_ref());
+                taken.take(host.as_ref());
             }
             dispatching.held.push((id.clone(), held));
             continue;
@@ -1336,7 +1293,7 @@ fn to_dispatch(
         } else {
             None
         };
-        taken.take(item, host.as_ref());
+        taken.take(host.as_ref());
         dispatching.start.push(Start {
             item: id.clone(),
             port,
@@ -1399,7 +1356,7 @@ pub(crate) fn starts_now(
 /// whose work waits, in id order, with the engine's line for why and its [`StartWait`]: a step
 /// the pause holds (`paused: <step>`), and a start with no live Worker that waits for a free
 /// agent place (on a machine of `machines` that is down: `machineDown`, "<machine> is down"),
-/// for its batch's agents at once, for the usage rules (the probe, the Usage card, its No, the
+/// for the usage rules (the probe, the Usage card, its No, the
 /// hold rule), for its repository's Setup, its machine's tick, the accounts, or its Tie (no
 /// tied machine up: `machineDown`; its clone being made: `cloning`). A parked Item (`parked`) is neither started nor
 /// held: its line is an old one.
@@ -1476,10 +1433,8 @@ fn hold_of(item: &Item, line: &str, machines: &[Machine]) -> Option<(StartWait, 
             (StartWait::Agent, line.to_owned())
         });
     }
-    let wait = if line.starts_with(OLD_SLOT_LINE) {
+    let wait = if is_place_line(line) {
         StartWait::Agent
-    } else if is_place_line(line) {
-        StartWait::Batch
     } else if is_window_line(line) {
         StartWait::Usage
     } else if line == WAITS_FOR_THE_SETUP {
@@ -1909,26 +1864,12 @@ mod tests {
         free_port, holds_now, is_held_line, is_place_line, is_window_line,
     };
 
-    /// `state` with its live batch's agents at once the `newBatch` doc of `inbox` names, as
-    /// the tests written before the batches gave the cap in the inbox.
-    fn with_agents(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> HudState {
-        let mut state = state.clone();
-        let agents = inbox.values().find_map(|doc| match doc {
-            InboxDoc::NewBatch { agents_at_once, .. } => Some(*agents_at_once),
-            _ => None,
-        });
-        if let (Some(agents), Some(batch)) = (agents, state.workspace.live_mut()) {
-            batch.agents_at_once = agents;
-        }
-        state
-    }
-
     fn to_dispatch(
         state: &HudState,
         inbox: &BTreeMap<InboxId, InboxDoc>,
         facts: &DispatchFacts<'_>,
     ) -> Dispatching {
-        super::to_dispatch(&with_agents(state, inbox), inbox, facts, None)
+        super::to_dispatch(state, inbox, facts, None)
     }
 
     fn dispatch_again(
@@ -1936,7 +1877,7 @@ mod tests {
         inbox: &BTreeMap<InboxId, InboxDoc>,
         facts: &DispatchFacts<'_>,
     ) -> Option<(HudState, Vec<Work>)> {
-        let (mut next, work) = super::dispatch_again(&with_agents(state, inbox), inbox, facts)?;
+        let (mut next, work) = super::dispatch_again(state, inbox, facts)?;
         next.workspace.clone_from(&state.workspace);
         (next != *state || !work.is_empty()).then_some((next, work))
     }
@@ -2021,10 +1962,10 @@ mod tests {
         serde_json::from_value(value.clone()).unwrap()
     }
 
-    fn start_doc(max_workers: u8) -> InboxDoc {
+    fn start_doc() -> InboxDoc {
         doc(&json!({
             "kind": "newBatch", "source": {"type": "iteration", "project": "acme/6"},
-            "name": null, "agentsAtOnce": max_workers, "newItems": "ask",
+            "name": null, "newItems": "ask",
             "batch": "run",
             "at": STARTED, "doneAt": STARTED, "note": null
         }))
@@ -2049,10 +1990,10 @@ mod tests {
         }))
     }
 
-    /// The inbox of a Run started with `max_workers`, its gate answered Yes.
-    fn inbox(max_workers: u8) -> BTreeMap<InboxId, InboxDoc> {
+    /// The inbox of a Run, its gate answered Yes.
+    fn inbox() -> BTreeMap<InboxId, InboxDoc> {
         BTreeMap::from([
-            (id(START), start_doc(max_workers)),
+            (id(START), start_doc()),
             (
                 id("1793534400000-answer-g"),
                 answer("run-1", ASKED, "Yes", "2026-11-01T11:30:00.000Z"),
@@ -2150,46 +2091,49 @@ mod tests {
             ("acme-demo-4", todo(4)),
             ("acme-demo-5", todo(5)),
         ]);
-        assert_eq!(Places::NONE.agents_in(&state, &run_batch()), 1);
-        let dispatching = dispatch(&state, &inbox(2));
+        let (machines, clones) = (machines(2), clones());
+        let places = Places {
+            machines: &machines[..1],
+            clones: &clones,
+            whole: None,
+            failed: &[],
+        };
+        assert_eq!(places.agents_on(&state, &desktop()), 1);
+        let dispatching = placed(&state, &inbox(), places);
         assert_eq!(
-            dispatching.start,
-            ids(&["acme-demo-4"]),
-            "one slot of 2 is free"
+            dispatching
+                .start
+                .iter()
+                .map(|start| start.item.clone())
+                .collect::<Vec<_>>(),
+            vec![item_id("acme-demo-4")],
+            "one place of 2 is free"
         );
         assert_eq!(
             dispatching.held,
-            vec![(
-                item_id("acme-demo-5"),
-                crate::domain::examples::batch_full(2)
-            )]
-        );
-        assert_eq!(
-            crate::domain::examples::batch_full(2).next(),
-            "waits: My iteration in acme/6 runs 2 agents at once"
+            vec![(item_id("acme-demo-5"), Held::Machine(desktop()))]
         );
     }
 
     /// The HUD's HELD · NO FREE MACHINE reads a machine's hold by this line's lead, from the
-    /// shared `fixtures/hud-lines.json` (spec §8); both place lines are holds for room.
+    /// shared `fixtures/hud-lines.json` (spec §8). An old store's slot line and its batch line
+    /// (issue #35: a batch has no agents at once now) are still holds for room.
     #[test]
     fn the_place_lines_are_the_huds() {
         let lines: Value =
             serde_json::from_str(include_str!("../../../fixtures/hud-lines.json")).unwrap();
         assert_eq!(lines["waitsForAPlaceOn"], WAITS_FOR_A_PLACE_ON);
-        assert_eq!(lines["batchWaits"], super::BATCH_WAITS);
-        assert_eq!(lines["batchRunsAgentsAtOnce"], super::RUNS_AGENTS_AT_ONCE);
-        assert_eq!(
-            lines["batchRunsOneAgentAtOnce"],
-            super::RUNS_ONE_AGENT_AT_ONCE
-        );
+        assert_eq!(lines.get("batchWaits"), None, "issue #35");
         let lead = lines["waitsForAPlaceOn"].as_str().unwrap();
         let machine = Held::Machine(desktop()).next();
         assert_eq!(machine, "waits for a free agent place on Desktop");
         assert!(machine.starts_with(lead));
-        let one = crate::domain::examples::batch_full(1).next();
-        for line in [machine, crate::domain::examples::batch_full(3).next(), one] {
-            assert!(is_place_line(&line) && is_held_line(&line) && Held::for_room(&line));
+        for line in [
+            machine.as_str(),
+            "waits: My iteration in acme/6 runs 3 agents at once",
+            "waits: My iteration in acme/6 runs 1 agent at once",
+        ] {
+            assert!(is_place_line(line) && is_held_line(line) && Held::for_room(line));
         }
         assert!(
             Held::for_room("waits for a free slot (2 agents at once)"),
@@ -2273,7 +2217,7 @@ mod tests {
         state
             .questions
             .insert(QuestionId::new("repo-acme-api-1").unwrap(), trust);
-        let mut inbox = inbox(4);
+        let mut inbox = inbox();
 
         let dispatching = dispatch(&state, &inbox);
         assert_eq!(dispatching.start, ids(&["acme-demo-2"]));
@@ -2312,7 +2256,7 @@ mod tests {
     fn a_clarify_parked_item_never_starts() {
         let state = batch_of(vec![("acme-demo-1", todo(1)), ("acme-demo-2", todo(2))]);
         let parked = BTreeSet::from([item_id("acme-demo-1")]);
-        let dispatching = dispatch_with(&state, &inbox(2), &parked);
+        let dispatching = dispatch_with(&state, &inbox(), &parked);
         assert_eq!(dispatching.start, ids(&["acme-demo-2"]));
         assert_eq!(dispatching.held, Vec::new(), "its next says parked already");
     }
@@ -2351,11 +2295,11 @@ mod tests {
             ),
             ("acme-demo-3", todo(3)),
         ]);
-        let dispatching = dispatch(&state, &inbox(4));
+        let dispatching = dispatch(&state, &inbox());
         assert_eq!(dispatching.start, ids(&["acme-demo-3"]));
         let (next, work) = dispatch_again(
             &state,
-            &inbox(4),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
@@ -2390,7 +2334,7 @@ mod tests {
         assert_eq!(
             dispatch_again(
                 &next,
-                &inbox(4),
+                &inbox(),
                 &DispatchFacts {
                     parked: &BTreeSet::new(),
                     ports: &PortFacts::default(),
@@ -2415,7 +2359,7 @@ mod tests {
         let state = batch_of(vec![("acme-demo-1", ended)]);
         let (next, work) = dispatch_again(
             &state,
-            &inbox(4),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
@@ -2514,8 +2458,24 @@ mod tests {
         )
     }
 
-    /// A working Research session holds a slot as a Worker does: with one agent at once the next
-    /// Item waits for a free slot. (Its Max starts half went with the caps, user-flow P3, R3.)
+    /// [`agents_dispatch`] on Desktop alone, with `agents` agents at once and acme/demo's clone.
+    fn agents_on_desktop(state: &HudState, agents: u8) -> Dispatching {
+        let (machines, clones) = (machines(agents), clones());
+        placed(
+            &with_rows(state, agents_rows()),
+            &crate::domain::examples::agents_inbox(&inbox()),
+            Places {
+                machines: &machines[..1],
+                clones: &clones,
+                whole: None,
+                failed: &[],
+            },
+        )
+    }
+
+    /// A working Research session holds a place as a Worker does: on a machine of one agent at
+    /// once the next Item waits for a free place. (Its Max starts half went with the caps,
+    /// user-flow P3, R3.)
     #[test]
     fn an_agent_counts_a_start_and_a_slot_while_working() {
         let mut cause = on_research(1);
@@ -2525,20 +2485,16 @@ mod tests {
             ("acme-demo-2", todo(2)),
             ("acme-demo-3", todo(3)),
         ]);
-        assert_eq!(Places::NONE.agents_in(&state, &run_batch()), 1);
-        let slots = agents_dispatch(&state, &inbox(1));
+        let slots = agents_on_desktop(&state, 1);
         assert_eq!(slots.start, Vec::new());
         assert_eq!(
             slots.held[0],
-            (
-                item_id("acme-demo-2"),
-                crate::domain::examples::batch_full(1)
-            )
+            (item_id("acme-demo-2"), Held::Machine(desktop()))
         );
     }
 
     /// D23: after the gate's Yes the Research session starts in dispatch order, under the same
-    /// slot check as a Worker: one slot of two is taken, so the Agent takes the other and the
+    /// place check as a Worker: one place of two is taken, so the Agent takes the other and the
     /// Item after it waits.
     #[test]
     fn after_yes_the_research_session_starts_in_dispatch_order_under_the_slot_check() {
@@ -2550,28 +2506,34 @@ mod tests {
             ("acme-demo-2", on_research(2)),
             ("acme-demo-3", todo(3)),
         ]);
-        let dispatching = agents_dispatch(&state, &inbox(2));
+        let dispatching = agents_on_desktop(&state, 2);
         assert_eq!(
             dispatching.start,
-            vec![agent_start("acme-demo-2", Role::Cause)]
+            vec![Start {
+                host: Some(desktop()),
+                ..agent_start("acme-demo-2", Role::Cause)
+            }]
         );
         assert_eq!(
             dispatching.held,
-            vec![(
-                item_id("acme-demo-3"),
-                crate::domain::examples::batch_full(2)
-            )]
+            vec![(item_id("acme-demo-3"), Held::Machine(desktop()))]
         );
+        let (machines, clones) = (machines(2), clones());
         let (next, work) = dispatch_again(
             &state,
-            &inbox(2),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
                 guarded: None,
                 window: None,
                 now: &at(NOW),
-                places: crate::domain::dispatch::Places::NONE,
+                places: Places {
+                    machines: &machines[..1],
+                    clones: &clones,
+                    whole: None,
+                    failed: &[],
+                },
             },
         )
         .unwrap();
@@ -2587,7 +2549,10 @@ mod tests {
         );
         assert_eq!(
             next.items[&item_id("acme-demo-2")].worker,
-            Some(Worker::agent(Role::Cause)),
+            Some(Worker {
+                host: Some(desktop()),
+                ..Worker::agent(Role::Cause)
+            }),
             "the role is written before any fill"
         );
     }
@@ -2619,7 +2584,7 @@ mod tests {
         ] {
             let dispatching = to_dispatch(
                 &state,
-                &inbox(4),
+                &inbox(),
                 &DispatchFacts {
                     parked: &BTreeSet::new(),
                     ports,
@@ -2652,7 +2617,7 @@ mod tests {
         )]);
         let (next, work) = dispatch_again(
             &state,
-            &inbox(2),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
@@ -2705,13 +2670,13 @@ mod tests {
             }),
             ..crate::domain::research::Research::default()
         });
-        let dispatching = agents_dispatch(&state, &inbox(4));
+        let dispatching = agents_dispatch(&state, &inbox());
         assert_eq!(dispatching.start, Vec::new());
         assert_eq!(
             dispatching.held,
             vec![(item_id("acme-demo-1"), Held::Answer)]
         );
-        let mut inbox = inbox(4);
+        let mut inbox = inbox();
         route_answered(&mut state, &mut inbox, "acme-demo-1", 1, GENERATE);
         assert_eq!(
             agents_dispatch(&state, &inbox).start,
@@ -2752,7 +2717,7 @@ mod tests {
     #[test]
     fn a_needed_design_without_design_check_dispatches_as_none() {
         let mut state = batch_of(vec![("acme-demo-1", needs_design(1))]);
-        let mut inbox = inbox(4);
+        let mut inbox = inbox();
         route_answered(&mut state, &mut inbox, "acme-demo-1", 1, GENERATE);
         let dispatching = dispatch(&state, &inbox);
         assert_eq!(dispatching.start, ids(&["acme-demo-1"]));
@@ -2786,7 +2751,7 @@ mod tests {
             ("acme-demo-2", reading),
             ("acme-demo-3", on_research(3)),
         ]);
-        let mut inbox = inbox(4);
+        let mut inbox = inbox();
         inbox.remove(&id("1793534400000-answer-g"));
 
         let next = super::before_the_gate(
@@ -2826,7 +2791,7 @@ mod tests {
         state
             .questions
             .insert(QuestionId::new("acme-demo-1-1").unwrap(), asked);
-        let mut inbox = inbox(4);
+        let mut inbox = inbox();
         inbox.remove(&id("1793534400000-answer-g"));
         let mut clarify = answer("acme-demo-1-1", ASKED, "", "2026-11-01T11:40:00.000Z");
         if let InboxDoc::Answer { clarify: c, .. } = &mut clarify {
@@ -2860,7 +2825,7 @@ mod tests {
         let state = with_rows(&state, dev_rows(4110));
         let dispatching = to_dispatch(
             &state,
-            &inbox(4),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
@@ -2901,7 +2866,7 @@ mod tests {
             &live,
             &BTreeMap::new(),
             &BTreeSet::new(),
-            &inbox(4),
+            &inbox(),
             CarryMode::Live,
         );
         let kept = &carried.items[&item_id("acme-demo-1")];
@@ -2930,7 +2895,7 @@ mod tests {
             &with_pr,
             &BTreeMap::new(),
             &BTreeSet::new(),
-            &inbox(4),
+            &inbox(),
             CarryMode::Live,
         );
         let kept = &kept_blocked.items[&item_id("acme-demo-1")];
@@ -2953,7 +2918,7 @@ mod tests {
                 &with_pr,
                 &BTreeMap::new(),
                 &BTreeSet::new(),
-                &inbox(4),
+                &inbox(),
                 CarryMode::Live,
             );
             let row = &carried.items[&item_id("acme-demo-1")];
@@ -2964,7 +2929,7 @@ mod tests {
         }
         let dispatching = to_dispatch(
             &carried,
-            &inbox(4),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
@@ -3003,7 +2968,7 @@ mod tests {
             now: &at(NOW),
             places: crate::domain::dispatch::Places::NONE,
         };
-        let (next, work) = dispatch_again(&state, &inbox(4), &facts).unwrap();
+        let (next, work) = dispatch_again(&state, &inbox(), &facts).unwrap();
         assert_eq!(work, Vec::new());
         assert_eq!(
             next.items[&item_id("acme-demo-1")].next.as_deref(),
@@ -3034,15 +2999,15 @@ mod tests {
     fn the_design_check_comes_from_the_setup() {
         let state = batch_of(vec![("acme-demo-1", needs_design(1))]);
         let item = &state.items[&item_id("acme-demo-1")];
-        assert!(!super::takes_the_design_route(&state, &inbox(4), item));
-        let mut checked = inbox(4);
+        assert!(!super::takes_the_design_route(&state, &inbox(), item));
+        let mut checked = inbox();
         crate::domain::examples::set_flows(
             &mut checked,
             "acme/demo",
             json!({"design": {"check": true, "system": "acme-ui"}}),
         );
         assert!(super::takes_the_design_route(&state, &checked, item));
-        let mut off = inbox(4);
+        let mut off = inbox();
         crate::domain::examples::set_flows(
             &mut off,
             "acme/demo",
@@ -3058,24 +3023,14 @@ mod tests {
         let state = batch_of(vec![("acme-demo-1", todo(1))]);
         let item = &state.items[&item_id("acme-demo-1")];
         let ports = PortFacts::default();
-        assert_eq!(super::start_port(&state, &inbox(4), item, &ports), Ok(None));
-        assert!(!super::runs_a_dev_server(
-            &state,
-            &inbox(4),
-            item,
-            "abc1234"
-        ));
+        assert_eq!(super::start_port(&state, &inbox(), item, &ports), Ok(None));
+        assert!(!super::runs_a_dev_server(&state, &inbox(), item, "abc1234"));
         let served = with_rows(&state, dev_rows(4120));
         assert_eq!(
-            super::start_port(&served, &inbox(4), item, &ports),
+            super::start_port(&served, &inbox(), item, &ports),
             Ok(Some(4120))
         );
-        assert!(super::runs_a_dev_server(
-            &served,
-            &inbox(4),
-            item,
-            "abc1234"
-        ));
+        assert!(super::runs_a_dev_server(&served, &inbox(), item, "abc1234"));
     }
 
     /// Issue #7: a repository whose only dev server is a Part's gives a start its Worker port
@@ -3093,21 +3048,16 @@ mod tests {
         let mut item = state.items[&item_id("acme-demo-1")].clone();
 
         assert_eq!(
-            super::start_port(&state, &inbox(4), &item, &ports),
+            super::start_port(&state, &inbox(), &item, &ports),
             Ok(Some(6106))
         );
         item.changed_paths = Some(crate::domain::item::ChangedPaths {
             sha: "abc1234def56".to_owned(),
             paths: vec!["packages/ui/Button.tsx".to_owned()],
         });
-        assert!(super::runs_a_dev_server(
-            &state,
-            &inbox(4),
-            &item,
-            "abc1234"
-        ));
+        assert!(super::runs_a_dev_server(&state, &inbox(), &item, "abc1234"));
         assert_eq!(
-            super::qa_parts(&state, &inbox(4), &item, "abc1234"),
+            super::qa_parts(&state, &inbox(), &item, "abc1234"),
             vec!["packages/ui"]
         );
         item.changed_paths = Some(crate::domain::item::ChangedPaths {
@@ -3116,12 +3066,12 @@ mod tests {
         });
         assert!(!super::runs_a_dev_server(
             &state,
-            &inbox(4),
+            &inbox(),
             &item,
             "abc1234"
         ));
         assert!(
-            super::runs_a_dev_server(&state, &inbox(4), &item, "fff9999"),
+            super::runs_a_dev_server(&state, &inbox(), &item, "fff9999"),
             "another commit's change is not read: every Part's server"
         );
     }
@@ -3145,7 +3095,7 @@ mod tests {
 
         let port = super::start_port(
             &with_rows(&state, dev_rows(4110)),
-            &inbox(4),
+            &inbox(),
             &todo(2),
             &ports,
         );
@@ -3163,7 +3113,7 @@ mod tests {
 
         let port = super::start_port(
             &with_rows(&state, dev_rows(4110)),
-            &inbox(4),
+            &inbox(),
             &todo(2),
             &ports,
         );
@@ -3185,7 +3135,7 @@ mod tests {
 
         let port = super::start_port(
             &with_rows(&state, dev_rows(4110)),
-            &inbox(4),
+            &inbox(),
             &todo(2),
             &ports,
         );
@@ -3210,7 +3160,7 @@ mod tests {
         };
         let dispatching = to_dispatch(
             &state,
-            &inbox(4),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &ports,
@@ -3247,7 +3197,7 @@ mod tests {
             .insert(QuestionId::new("acme-demo-1-1").unwrap(), asked);
         let (next, work) = dispatch_again(
             &state,
-            &inbox(2),
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
@@ -3269,7 +3219,7 @@ mod tests {
     #[test]
     fn nothing_is_dispatched_before_the_gates_yes() {
         let state = batch_of(vec![("acme-demo-1", todo(1))]);
-        let mut inbox = inbox(2);
+        let mut inbox = inbox();
         inbox.remove(&id("1793534400000-answer-g"));
         let facts = DispatchFacts {
             parked: &BTreeSet::new(),
@@ -3298,7 +3248,7 @@ mod tests {
     /// [`inbox`] with a taken `repoSettings` doc of acme/demo that an older HUD wrote with
     /// `newItems: <gating>`, which the engine reads and drops (R32): the batch's rule decides.
     fn new_items(gating: &str) -> BTreeMap<InboxId, InboxDoc> {
-        let mut inbox = inbox(2);
+        let mut inbox = inbox();
         inbox.insert(
             id("1793534400100-settings-r"),
             doc(
@@ -3448,10 +3398,6 @@ mod tests {
         HostName::new("Laptop").unwrap()
     }
 
-    fn run_batch() -> BatchId {
-        BatchId::new("run").unwrap()
-    }
-
     /// Desktop then Laptop, each with `agents` agents at once, both up.
     fn machines(agents: u8) -> Vec<Machine> {
         [desktop(), laptop()]
@@ -3532,7 +3478,7 @@ mod tests {
         };
 
         assert_eq!(places.agents_on(&state, &desktop()), 1);
-        let dispatching = placed(&state, &inbox(4), places);
+        let dispatching = placed(&state, &inbox(), places);
         let on: Vec<_> = dispatching
             .start
             .iter()
@@ -3567,7 +3513,7 @@ mod tests {
             2,
             "the whole workspace"
         );
-        let held = placed(&state, &inbox(4), places);
+        let held = placed(&state, &inbox(), places);
         assert_eq!(held.start, Vec::new());
         assert_eq!(
             held.held,
@@ -3581,7 +3527,7 @@ mod tests {
             machines: &machines,
             ..places
         };
-        let dispatching = placed(&state, &inbox(4), both);
+        let dispatching = placed(&state, &inbox(), both);
         let on: Vec<_> = dispatching
             .start
             .iter()
@@ -3605,7 +3551,7 @@ mod tests {
             ..places
         };
         assert_eq!(
-            placed(&state, &inbox(4), one_on_laptop).held,
+            placed(&state, &inbox(), one_on_laptop).held,
             vec![(item_id("acme-demo-3"), Held::Machine(desktop()))],
             "the third waits for the first machine that holds its clone"
         );
@@ -3645,7 +3591,7 @@ mod tests {
             failed: &[],
         };
         assert_eq!(
-            hosts_of(&placed(&state, &inbox(4), places)),
+            hosts_of(&placed(&state, &inbox(), places)),
             vec![Some(desktop())]
         );
     }
@@ -3663,7 +3609,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let waits = placed(&state, &inbox(4), places);
+        let waits = placed(&state, &inbox(), places);
         assert_eq!(waits.start, Vec::new());
         assert_eq!(
             waits.held,
@@ -3679,7 +3625,7 @@ mod tests {
         ];
         let held = placed(
             &state,
-            &inbox(4),
+            &inbox(),
             Places {
                 machines: &down,
                 clones: &clones[..1],
@@ -3716,7 +3662,7 @@ mod tests {
             failed: &failed,
         };
 
-        let work = super::clone_waits(&mut state, &inbox(4), &BTreeSet::new(), &places);
+        let work = super::clone_waits(&mut state, &inbox(), &BTreeSet::new(), &places);
 
         assert_eq!(work, Vec::new(), "no clone until Try again");
         let line = "clone failed on Desktop: Repository not found";
@@ -3736,7 +3682,7 @@ mod tests {
         // Try again: the actor's clone runs, so the failure is gone: the Item waits for it again.
         let again = super::clone_waits(
             &mut state,
-            &inbox(4),
+            &inbox(),
             &BTreeSet::new(),
             &Places {
                 failed: &[],
@@ -3767,7 +3713,7 @@ mod tests {
         };
         let parked = BTreeSet::from([item_id("acme-demo-1")]);
 
-        let work = super::clone_waits(&mut state, &inbox(4), &parked, &places);
+        let work = super::clone_waits(&mut state, &inbox(), &parked, &places);
 
         assert_eq!(
             work,
@@ -3798,7 +3744,7 @@ mod tests {
             failed: &[],
         };
 
-        let work = super::clone_waits(&mut state, &inbox(4), &BTreeSet::new(), &places);
+        let work = super::clone_waits(&mut state, &inbox(), &BTreeSet::new(), &places);
 
         assert_eq!(work.len(), 1, "{work:?}");
     }
@@ -3815,7 +3761,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let order = tied(inbox(4), &["Laptop", "Desktop"]);
+        let order = tied(inbox(), &["Laptop", "Desktop"]);
         assert_eq!(
             hosts_of(&placed(&state, &order, places)),
             vec![Some(laptop()), Some(desktop())]
@@ -3834,7 +3780,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let dispatching = placed(&state, &tied(inbox(4), &["Laptop"]), places);
+        let dispatching = placed(&state, &tied(inbox(), &["Laptop"]), places);
         assert_eq!(hosts_of(&dispatching), vec![Some(laptop())]);
         assert_eq!(
             dispatching.held,
@@ -3844,7 +3790,7 @@ mod tests {
         let on_desktop = &clones[..1];
         let waits = placed(
             &state,
-            &tied(inbox(4), &["Laptop"]),
+            &tied(inbox(), &["Laptop"]),
             Places {
                 clones: on_desktop,
                 ..places
@@ -3873,7 +3819,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let order = tied(inbox(4), &["Laptop", "Desktop"]);
+        let order = tied(inbox(), &["Laptop", "Desktop"]);
         assert_eq!(
             hosts_of(&placed(&state, &order, places)),
             vec![Some(desktop())]
@@ -3892,7 +3838,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let gone = placed(&state, &tied(inbox(4), &["Ubuntu"]), places);
+        let gone = placed(&state, &tied(inbox(), &["Ubuntu"]), places);
         assert_eq!(gone.start, Vec::new());
         assert_eq!(
             gone.held,
@@ -3911,7 +3857,7 @@ mod tests {
         ];
         let held = placed(
             &state,
-            &tied(inbox(4), &["Laptop"]),
+            &tied(inbox(), &["Laptop"]),
             Places {
                 machines: &down,
                 ..places
@@ -4033,14 +3979,14 @@ mod tests {
         };
         let repo = RepoName::new("acme/demo").unwrap();
         assert_eq!(
-            super::trust_writes(&before, &next, &tied(inbox(4), &["Laptop"]), &places),
+            super::trust_writes(&before, &next, &tied(inbox(), &["Laptop"]), &places),
             vec![Work::Trust {
                 repo: repo.clone(),
                 host: Some(laptop())
             }]
         );
         assert_eq!(
-            super::trust_writes(&before, &next, &inbox(4), &places),
+            super::trust_writes(&before, &next, &inbox(), &places),
             vec![Work::Trust {
                 repo: repo.clone(),
                 host: Some(desktop())
@@ -4060,7 +4006,7 @@ mod tests {
             super::trust_writes(
                 &busy_before,
                 &busy,
-                &tied(inbox(4), &["Laptop", "Desktop"]),
+                &tied(inbox(), &["Laptop", "Desktop"]),
                 &places
             ),
             vec![Work::Trust {
@@ -4088,7 +4034,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let dispatching = placed(&state, &inbox(4), places);
+        let dispatching = placed(&state, &inbox(), places);
         assert_eq!(dispatching.start, Vec::new());
         assert_eq!(
             dispatching.held,
@@ -4118,7 +4064,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let on: Vec<_> = placed(&state, &inbox(4), places)
+        let on: Vec<_> = placed(&state, &inbox(), places)
             .start
             .into_iter()
             .map(|start| start.host)
@@ -4135,7 +4081,7 @@ mod tests {
         });
         let owned = batch_of(vec![("acme-demo-2", own)]);
         assert_eq!(
-            placed(&owned, &inbox(4), places).held,
+            placed(&owned, &inbox(), places).held,
             vec![(item_id("acme-demo-2"), Held::Unticked(desktop()))]
         );
         let ticked = [two[0].clone()];
@@ -4145,7 +4091,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        assert_eq!(placed(&state, &inbox(4), places).start.len(), 1);
+        assert_eq!(placed(&state, &inbox(), places).start.len(), 1);
     }
 
     /// P5-C7 (Review Focus 2): while two ticked machines' GitHub logins disagree, no start goes
@@ -4174,7 +4120,7 @@ mod tests {
         };
         let line = "Machines are signed in to GitHub as @reviewer-a and @reviewer-b: sign them in to one account";
         let held = Held::Accounts(line.to_owned());
-        let dispatching = placed(&state, &inbox(4), places);
+        let dispatching = placed(&state, &inbox(), places);
         assert_eq!(dispatching.start, Vec::new());
         assert_eq!(
             dispatching.held,
@@ -4211,7 +4157,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        assert_eq!(placed(&state, &inbox(4), places).start.len(), 2);
+        assert_eq!(placed(&state, &inbox(), places).start.len(), 2);
     }
 
     /// `state` with Item `id`'s `next` set to `line`.
@@ -4221,11 +4167,16 @@ mod tests {
         state
     }
 
-    /// The batch's agents at once binds below the machine's: Desktop has places for two, the
-    /// batch runs one, so the second waits for the batch, not the machine.
+    /// Issue #35: the machine's agents at once is the only limit. Desktop has places for two,
+    /// and a batch starts two of its Items there, whatever an older store said of its own limit;
+    /// a third waits for Desktop, never for its batch.
     #[test]
-    fn a_batch_limit_binds_below_the_machine() {
-        let state = batch_of(vec![("acme-demo-1", todo(1)), ("acme-demo-2", todo(2))]);
+    fn a_start_waits_only_for_its_machine() {
+        let state = batch_of(vec![
+            ("acme-demo-1", todo(1)),
+            ("acme-demo-2", todo(2)),
+            ("acme-demo-3", todo(3)),
+        ]);
         let (machines, clones) = (machines(2), clones());
         let places = Places {
             machines: &machines[..1],
@@ -4233,25 +4184,21 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let dispatching = placed(&state, &inbox(1), places);
+        let dispatching = placed(&state, &inbox(), places);
         assert_eq!(
             dispatching
                 .start
                 .iter()
-                .map(|start| start.host.clone())
+                .map(|start| (start.item.clone(), start.host.clone()))
                 .collect::<Vec<_>>(),
-            vec![Some(desktop())]
+            vec![
+                (item_id("acme-demo-1"), Some(desktop())),
+                (item_id("acme-demo-2"), Some(desktop())),
+            ]
         );
         assert_eq!(
             dispatching.held,
-            vec![(
-                item_id("acme-demo-2"),
-                crate::domain::examples::batch_full(1)
-            )]
-        );
-        assert_eq!(
-            crate::domain::examples::batch_full(1).next(),
-            "waits: My iteration in acme/6 runs 1 agent at once"
+            vec![(item_id("acme-demo-3"), Held::Machine(desktop()))]
         );
     }
 
@@ -4281,7 +4228,7 @@ mod tests {
         assert_eq!(places.agents_on(&state, &desktop()), 1);
         let dispatching = placed(
             &with_rows(&state, agents_rows()),
-            &crate::domain::examples::agents_inbox(&inbox(4)),
+            &crate::domain::examples::agents_inbox(&inbox()),
             places,
         );
         assert_eq!(
@@ -4310,8 +4257,8 @@ mod tests {
         let state = batch_of(vec![("acme-demo-1", todo(1)), ("acme-demo-2", chosen)]);
         let (machines, clones) = (machines(2), clones());
         let (next, work) = super::dispatch_again(
-            &with_agents(&state, &inbox(4)),
-            &inbox(4),
+            &state,
+            &inbox(),
             &DispatchFacts {
                 parked: &BTreeSet::new(),
                 ports: &PortFacts::default(),
@@ -4376,7 +4323,7 @@ mod tests {
             failed: &[],
         };
         assert_eq!(places.agents_on(&state, &desktop()), 1, "still counted");
-        let dispatching = placed(&state, &inbox(4), places);
+        let dispatching = placed(&state, &inbox(), places);
         assert_eq!(dispatching.start[0].host, Some(laptop()));
 
         let mut two = machines.clone();
@@ -4386,7 +4333,7 @@ mod tests {
             ..places
         };
         assert_eq!(
-            placed(&state, &inbox(4), down_first).start[0].host,
+            placed(&state, &inbox(), down_first).start[0].host,
             Some(laptop()),
             "an up machine before a down one with a free place"
         );
@@ -4396,7 +4343,7 @@ mod tests {
         };
         // Spec §5.3: only a machine that is up takes a start; with none, the start is held.
         assert_eq!(
-            placed(&state, &inbox(4), only_desktop).held,
+            placed(&state, &inbox(), only_desktop).held,
             vec![(item_id("acme-demo-2"), Held::Machine(desktop()))],
             "never sent to a machine that is down"
         );
@@ -4410,14 +4357,13 @@ mod tests {
             places,
         };
         let rows = [item_id("acme-demo-2")];
-        let state = with_agents(&state, &inbox(4));
         assert_eq!(
-            super::starts_now(&state, &inbox(4), &rows, &facts(only_desktop)),
+            super::starts_now(&state, &inbox(), &rows, &facts(only_desktop)),
             BTreeMap::from([(item_id("acme-demo-2"), Err(StartWait::MachineDown.into()))]),
             "its machine is down (Ruling R34)"
         );
         assert_eq!(
-            super::starts_now(&state, &inbox(4), &rows, &facts(places)),
+            super::starts_now(&state, &inbox(), &rows, &facts(places)),
             BTreeMap::from([(item_id("acme-demo-2"), Ok(Some(laptop())))])
         );
         let mut paused = state.clone();
@@ -4427,7 +4373,7 @@ mod tests {
             before: BTreeMap::new(),
         });
         assert_eq!(
-            super::starts_now(&paused, &inbox(4), &rows, &facts(places)),
+            super::starts_now(&paused, &inbox(), &rows, &facts(places)),
             BTreeMap::from([(item_id("acme-demo-2"), Err(StartWait::Paused.into()))]),
             "nothing starts while paused"
         );
@@ -4450,7 +4396,7 @@ mod tests {
             whole: None,
             failed: &[],
         };
-        let held = placed(&state, &inbox(4), places);
+        let held = placed(&state, &inbox(), places);
         assert_eq!(held.start, Vec::new());
         assert_eq!(
             held.held,
@@ -4461,7 +4407,7 @@ mod tests {
         let first = state.items.get_mut(&item_id("acme-demo-1")).unwrap();
         first.class = Class::InReview;
         first.worker.as_mut().unwrap().state = WorkerState::Done;
-        let freed = placed(&state, &inbox(4), places);
+        let freed = placed(&state, &inbox(), places);
         assert_eq!(
             freed
                 .start
@@ -4508,8 +4454,8 @@ mod tests {
 
     /// Ruling R43, board 5.16: "What holds work now" lists each held Item with the engine's line
     /// and the board's reason: a full machine (`agent`), one that is down (`machineDown`, "<name>
-    /// is down"), the batch's agents at once, the usage rules (the hold rule and the Usage
-    /// card), the Setup and the pause. A parked Item, an Item whose Worker is live and one held
+    /// is down"), an old store's batch line (issue #35: an agent place), the usage rules (the
+    /// hold rule and the Usage card), the Setup and the pause. A parked Item, an Item whose Worker is live and one held
     /// for something the board has no word for (a port) are not listed.
     #[test]
     fn holds_now_lists_each_held_item_with_its_reason() {
@@ -4525,7 +4471,7 @@ mod tests {
             ("acme-demo-2", line(2, &Held::Machine(laptop()).next())),
             (
                 "acme-demo-3",
-                line(3, &crate::domain::examples::batch_full(3).next()),
+                line(3, "waits: My iteration in acme/6 runs 3 agents at once"),
             ),
             ("acme-demo-4", line(4, &usage)),
             ("acme-demo-5", line(5, WAITS_FOR_THE_WINDOW_CARD)),
@@ -4559,7 +4505,7 @@ mod tests {
                 ("acme-demo-2", StartWait::MachineDown, "Laptop is down"),
                 (
                     "acme-demo-3",
-                    StartWait::Batch,
+                    StartWait::Agent,
                     "waits: My iteration in acme/6 runs 3 agents at once"
                 ),
                 (

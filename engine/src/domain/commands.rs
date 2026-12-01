@@ -290,8 +290,8 @@ pub(super) fn pending_work(id: &ItemId, worker: &Worker, orphan: bool) -> Option
 /// commit (3B-U6); [`Held::Setup`] while its repository's Setup is not confirmed (user-flow
 /// spec §10 rule 2); [`Held::Untrusted`] while its repository's trust `confirm` or an old
 /// store's reviewer `choice` holds every start of it ([`waits_on_repo`], Ruling 3C-P14: a
-/// `--bg` before the answer is refused or races the entry); [`Held::Batch`] or [`Held::Machine`]
-/// when its Worker holds no `working` place and its batch or its machine has none free
+/// `--bg` before the answer is refused or races the entry); [`Held::Machine`]
+/// when its Worker holds no `working` place and its machine has none free
 /// (`dispatch::restart_place`, counted on the whole workspace `places` reads, P3 Task 7); last
 /// [`Held::Trusting`] while its repository's
 /// clone waits for its trust entry, which the commit then sends (`dispatch::trust_writes`,
@@ -775,7 +775,7 @@ pub(crate) fn take_command(
             // gap): with none, nothing is sent and the retry is noted with the hold's line.
             let place = room
                 .as_ref()
-                .filter(|held| matches!(held, Held::Machine(_) | Held::Batch { .. }));
+                .filter(|held| matches!(held, Held::Machine(_)));
             if let Some(held) = place.filter(|_| item.next.as_deref() == Some(item::NO_NEW_TURN)) {
                 let line = held.clone().next();
                 return only(&line);

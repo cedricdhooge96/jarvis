@@ -1929,19 +1929,17 @@ for (const viewport of PARITY_VIEWPORTS) {
  * User-flow P2 Task 15 (boards 0.1 and 5.13; Decisions D3, D1 of the plain words): the phone cell's second word, and the
  * ceiling and window cards. A cell's second word shows on every size: whole on a desktop, one size smaller than the
  * word on a phone with a long one in its short form, R21 (#33's NO FREE MACHINE reads "NO MACHINE" there; #34's USAGE,
- * board 0.1's word since Ruling R43, is short already; #39's BATCH FULL, R43's word for the batch's agents at once, fits
- * whole). The ceiling card (#37) is "Stronger model?", the window card (#38) "Usage" with its bar of the week and
+ * board 0.1's word since Ruling R43, is short already; issue #35: BATCH FULL went with the batch's own agents at once). The
+ * ceiling card (#37) is "Stronger model?", the window card (#38) "Usage" with its bar of the week and
  * its reset time under it; both gold questions. Each viewport saves `cell-held-no-free-machine-acme-demo-33.png`,
- * `cell-held-usage-acme-demo-34.png`, `cell-held-batch-full-acme-demo-39.png`, `stronger-model.png` and `usage.png`.
+ * `cell-held-usage-acme-demo-34.png`, `stronger-model.png` and `usage.png`.
  */
 const LONG_SUB_WORDS = {
   "acme-demo-33": ["NO FREE MACHINE", "NO MACHINE", "held-no-free-machine"],
   "acme-demo-34": ["USAGE", "USAGE", "held-usage"],
-  // R43 (P3 Task 7b): the batch's agents at once, its own word; ten letters, whole on a phone too.
-  "acme-demo-39": ["BATCH FULL", "BATCH FULL", "held-batch-full"],
   // Issue #30: a blocked Item that only waits is HELD with the reason, not BLOCKED: #128's review round waits for a
-  // place in its batch (its Worker failed into the round), #129's open work is another person's.
-  "acme-demo-128": ["BATCH FULL", "BATCH FULL", "held-blocked-batch-full"],
+  // place on this machine (its Worker failed into the round), #129's open work is another person's.
+  "acme-demo-128": ["NO FREE MACHINE", "NO MACHINE", "held-blocked-no-free-machine"],
   "acme-demo-129": ["OTHER PERSON", "PERSON", "held-other-person"],
 } as const;
 
@@ -2505,8 +2503,9 @@ for (const viewport of PARITY_VIEWPORTS) {
       // Two abreast on every width, the picked one on the accent edge.
       const [first, second] = [await cards.nth(0).boundingBox(), await cards.nth(1).boundingBox()];
       expect(first?.y).toBe(second?.y);
-      await expect(dialog.getByRole("spinbutton", { name: "Limits for this batch: agents at once" })).toHaveValue("2");
-      await expect(dialog.getByRole("button")).toHaveText(["−", "+", "Cancel", "Create batch"]);
+      // Issue #35: no agents at once of the batch's own (the machine's is the one limit).
+      await expect(dialog.getByRole("spinbutton")).toHaveCount(0);
+      await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Create batch"]);
       const read = dialog.locator("[data-part=source-read]");
 
       for (const { kind, card, field, line, understood, name } of SOURCES) {
@@ -2602,7 +2601,7 @@ const startRow = (n: number, title: string, extra: Record<string, unknown> = {})
 const START_PATCH = {
   workspace: {
     batches: {
-      b4: { ...state.workspace.batches["b2"]!, id: "b4", name: "epic #52", mark: "E52", source: { type: "epic", ref: "acme/demo#52" }, agentsAtOnce: 3, beganAt: Date.parse(START_ASKED) - 60_000 },
+      b4: { ...state.workspace.batches["b2"]!, id: "b4", name: "epic #52", mark: "E52", source: { type: "epic", ref: "acme/demo#52" }, beganAt: Date.parse(START_ASKED) - 60_000 },
       b5: { ...state.workspace.batches["b2"]!, id: "b5", name: "view 2 · all assignees", mark: "V2", source: { type: "view", project: "acme/6", view: 2 }, state: "booting", beganAt: Date.parse(START_ASKED) - 30_000 },
     },
   },
@@ -2977,9 +2976,10 @@ for (const viewport of PARITY_VIEWPORTS) {
 
     test("a growing batch all done for now: its menu says so, and Close opens its report first", async ({ page, hud }) => {
       await openBatches(page, hud, LABEL_ALL_DONE, ["b3"]);
-      const chip = batches(page).getByRole("button", { name: /^label ui · 2\/2 · all done for now/ });
+      await expect(batches(page).getByRole("button", { name: /^label ui · 2\/2 · all done for now/ })).toBeVisible();
       await expect(page.getByRole("region", { name: /^BATCH label ui/ })).toHaveCount(0);
-      await chip.click();
+      // Issue #35: its menu opens from the cog on its chip over the hive; its Close shows the report first.
+      await page.getByRole("button", { name: "Settings of label ui" }).click();
       const menu = page.locator("[data-part=batch-menu][data-batch=b6]");
       await expect(menu).toContainText("label ui · all done for now");
       await menu.getByRole("button", { name: "Close the batch" }).click();
@@ -2993,22 +2993,44 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(report).toHaveCount(0);
     });
 
-    test("the Batches list with a batch's own menu open: agents at once, new Items, Close (Ruling R19)", async ({ page, hud }) => {
+    test("a batch's own menu opens from the cog on its chip over the hive: new Items, Close (Ruling R19, issue #35)", async ({ page, hud }) => {
       await openBatches(page, hud, {}, ["b3"]);
-      await expect(batches(page).getByRole("button")).toHaveText([/^fixes list · 2\/2 · done/, /^iteration 12 ·/, /^epic #40 ·/]);
-      await batches(page).getByRole("button", { name: /^epic #40/ }).click();
+      // The right column lists only the batches with a report (and the closed ones): a live batch's menu is its cog's.
+      await expect(batches(page).getByRole("button")).toHaveText([/^fixes list · 2\/2 · done/]);
+      const chips = page.locator("[data-part=batch-chips]");
+      // Each batch chip has its cog, joined after it, in the chip's tone; All and the loose chip have none.
+      await expect(chips.getByRole("button", { name: /^Settings of / })).toHaveCount(3);
+      const cog = chips.getByRole("button", { name: "Settings of epic #40" });
+      await expect(cog).toHaveAttribute("aria-expanded", "false");
+      // Its focus ring, from the keyboard: the checked chip, then its neighbours' cogs by Tab.
+      await chips.getByRole("radio", { name: /^epic #40/ }).click();
+      await page.keyboard.press("Tab");
+      await expect(cog).toBeFocused();
+      await expect(cog).toHaveCSS("outline-style", "solid");
+      await chips.getByRole("radio", { name: "All" }).click();
+      if (narrow) {
+        const box = (await cog.boundingBox())!;
+        expect([box.width, box.height].every((side) => side >= 44), "44px on a phone").toBe(true);
+      }
+      await cog.click();
+      await expect(cog).toHaveAttribute("aria-expanded", "true");
       const menu = page.locator("[data-part=batch-menu][data-batch=b2]");
-      await expect(menu.getByRole("spinbutton")).toHaveValue("2");
+      await expect(menu).toBeVisible();
+      // Under the chips, over the hive: never in the right column.
+      await expect(batches(page).locator("[data-part=batch-menu]")).toHaveCount(0);
+      // No agents at once of the batch's own (issue #35): the machine's is the one limit.
+      await expect(menu.getByRole("spinbutton")).toHaveCount(0);
       await expect(menu.getByRole("radio", { name: "Ask on a start card" })).toHaveAttribute("aria-checked", "true");
-      await menu.getByRole("button", { name: "More agents" }).click();
-      await expect(menu.getByRole("spinbutton")).toHaveValue("3");
+      await calm(page);
+      await checkAndSave(page, "the batch chips with their cogs", `${shots}batch-chips-cogs.png`, { part: chips });
+      await checkAndSave(page, "a batch's menu under the chips, over the hive", `${shots}batches-menu-view.png`, { view: true });
       await menu.getByRole("radio", { name: "Start", exact: true }).click();
       await expect(menu.getByRole("radio", { name: "Start", exact: true })).toHaveAttribute("aria-checked", "true");
       // Parity M1 (board 4.1's switch): the chosen segment filled with its ✓.
       await expect(menu.getByRole("radio")).toHaveText(["Ask on a start card", "Start ✓"]);
       await expect(menu.getByRole("radio", { name: "Start", exact: true })).toHaveCSS("background-color", CYAN);
       await calm(page);
-      await checkAndSave(page, "the Batches list with a menu open", `${shots}batches-menu.png`, { part: batches(page) });
+      await checkAndSave(page, "a batch's menu open from its cog", `${shots}batches-menu.png`, { part: menu });
       await menu.getByRole("button", { name: "Close the batch" }).click();
       const dialog = page.getByRole("dialog", { name: "Close epic #40?" });
       await expect(dialog).toBeVisible();
@@ -3050,7 +3072,6 @@ for (const viewport of PARITY_VIEWPORTS) {
           kind: "newBatch",
           source: { type: "epic", ref: "acme/demo#52" },
           name: null,
-          agentsAtOnce: 2,
           newItems: "ask",
           toggles: { copilot: true },
           at: iso(2 * MINUTE),
@@ -3129,7 +3150,7 @@ for (const viewport of PARITY_VIEWPORTS) {
 const HOLDS = [
   { item: "acme-demo-33", reason: "waits for a free agent place on This machine", wait: "agent" },
   { item: "acme-demo-34", reason: "usage above 95 %: starts wait", wait: "usage" },
-  { item: "acme-demo-39", reason: "waits: iteration 12 runs 2 agents at once", wait: "batch" },
+  { item: "acme-demo-39", reason: "waits for a free agent place on This machine", wait: "agent" },
   { item: "acme-demo-109", reason: "Build box is down", wait: "machineDown" },
 ] as const;
 
@@ -3192,7 +3213,7 @@ for (const viewport of PARITY_VIEWPORTS) {
         expect(Math.abs(middle(chip!) - middle(name!)), "the rate row's chip on its name's line").toBeLessThan(name!.height);
         expect(field!.y, "the rate row's number under its name").toBeGreaterThanOrEqual(name!.y + name!.height);
       }
-      await expect(section.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["NO FREE MACHINE", "USAGE", "BATCH FULL", "NO FREE MACHINE"]);
+      await expect(section.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["NO FREE MACHINE", "USAGE", "NO FREE MACHINE", "NO FREE MACHINE"]);
       await expect(section.locator("[data-hold] .cell").first()).toHaveAttribute("data-word", "HELD");
       // Nothing wider than the section.
       const overflow = await section.evaluate((element) => [...element.querySelectorAll("*")].filter((child) => child.getBoundingClientRect().right > element.getBoundingClientRect().right + 0.5).length);

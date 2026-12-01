@@ -1248,7 +1248,7 @@ fn a_close_while_paused_sends_no_start_nor_claim_at_resume() {
             .any(|work| matches!(work, Work::Claim { .. }))
     );
     let doc: InboxDoc = serde_json::from_value(json!({
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "startAgain": false, "at": NOW, "doneAt": null, "note": null}))
     .unwrap();
     let closed = taken_patch(&state, &inbox, &id("1793534400500-batch-settings-c"), &doc);

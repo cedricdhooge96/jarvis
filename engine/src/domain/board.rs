@@ -1774,7 +1774,6 @@ mod tests {
                 source,
                 iteration: None,
                 state: BatchState::Booting,
-                agents_at_once: 2,
                 new_items: NewItems::Ask,
                 repos: BTreeSet::new(),
                 began_at: 0,

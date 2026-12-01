@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AudioPlayer } from "../audio/player";
 import { PendingFilesContext, useClosedQuestionsLetGo, usePendingFiles, useStrayFileGuard } from "../hooks/useAttach";
 import type { Assets } from "../model/attachments";
@@ -11,8 +11,9 @@ import { useQuestionMemory } from "../hooks/useQuestionMemory";
 import { useSendLock } from "../hooks/useSendLock";
 import { usePause } from "../hooks/usePause";
 import { useAway } from "../hooks/useAway";
+import { useBatchChange } from "../hooks/useBatchChange";
 import { flowChoices, flowPickedByUser, itemFlow, itemFlowName } from "../model/flowChoice";
-import { batchEntries, refusedBatch } from "../model/batchMenu";
+import { batchEntries, refusedBatch, type BatchOpened } from "../model/batchMenu";
 import { reportView, type ReportView } from "../model/batchReport";
 import { AWAY, awayChips, awayItems, awaySummary, hasNews, underAway } from "../model/nextDay";
 import { sendCommand, sendWithNotice } from "./send";
@@ -54,7 +55,8 @@ import { readStored, writeStored } from "../store/stored";
 import type { HudStore, StoreView } from "../store/store";
 import type { ShellApi } from "../transport/shell";
 import { AddWork } from "./AddWork";
-import { Batches } from "./Batches";
+import { BatchMenu } from "./BatchMenu";
+import { Batches, batchPartId } from "./Batches";
 import { NextDayStrip } from "./NextDayStrip";
 import { BatchChips } from "./BatchChips";
 import { Attach, ATTACH_HELP_ID } from "./Attach";
@@ -168,6 +170,10 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   // The away clock (D8, board 7.1): the start of a break of an hour or more, until Show or ✕.
   const away = useAway(clock, view.snapshotAt, shell);
   const [notice, setNotice] = useState<string | null>(null);
+  // Issue #35: a batch's menu, opened from the cog on its chip over the hive, or its report in the right column.
+  const [batchOpened, setBatchOpened] = useState<BatchOpened>(null);
+  const batchParts = useId();
+  const toggleBatchMenu = useCallback((batch: BatchId) => setBatchOpened((was) => (was?.batch === batch && was.part === "menu" ? null : { batch, part: "menu" })), []);
   const moving = useSyncExternalStore(motion.subscribe, motion.getSnapshot);
   const newQuestions = useSyncExternalStore(alert?.subscribe ?? NO_ALERT_SUBSCRIBE, alert?.getSnapshot ?? NO_NEW_QUESTIONS);
   // The hive's add tile and the header's + Add work: each opens the add dialog, which gives the focus back to its opener.
@@ -428,6 +434,10 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   }
   const hasOpenQuestion = model.questionCards.length > 0;
   const writable = isWritable(engine);
+  // A batch's changes, from its menu over the hive or its report in the right column: one at a time per batch.
+  const batchChanges = useBatchChange({ writable, send: store.send, now: clock.now, onNotice: setNotice, onSent: noted });
+  // The batch whose menu shows under the chips: a live or done batch's (a closed batch's shows in the right column).
+  const batchMenu = batchOpened?.part === "menu" ? (batchList.find((entry) => entry.id === batchOpened.batch && entry.word !== "closed") ?? null) : null;
   // P5-R39: Try again of a failed clone an Item waits for (its panel, its start-card row), the desktop's action.
   const cloneAgain =
     writable && role === "desktop"
@@ -582,7 +592,28 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
             {/* Board 5.1: the batch chips over the three columns; on a phone, first under the header's actions. */}
             {chips.length > 0 ? (
               <div className="wide:col-span-3 max-wide:order-first">
-                <BatchChips chips={chips} value={shownBatch} onValueChange={chooseChip} />
+                <Stack gap="tight">
+                  <BatchChips
+                    chips={chips}
+                    value={shownBatch}
+                    onValueChange={chooseChip}
+                    menu={batchMenu?.id ?? null}
+                    menuId={(batch) => batchPartId(batchParts, batch)}
+                    onMenu={toggleBatchMenu}
+                  />
+                  {/* Issue #35: the cog's menu under the chips, as wide as a column on a desktop; a phone's whole width. */}
+                  {batchMenu === null ? null : (
+                    <div className="wide:max-w-xl">
+                      <BatchMenu
+                        entry={batchMenu}
+                        id={batchPartId(batchParts, batchMenu.id)}
+                        writable={writable}
+                        changes={batchChanges}
+                        onReport={(batch) => setBatchOpened({ batch, part: "report", reveal: true })}
+                      />
+                    </div>
+                  )}
+                </Stack>
               </div>
             ) : null}
             <Hive
@@ -758,11 +789,11 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                     entries={batchList}
                     reports={reports}
                     refusal={refusal}
+                    opened={batchOpened}
+                    onOpen={setBatchOpened}
+                    partIds={batchParts}
                     writable={writable}
-                    send={store.send}
-                    now={clock.now}
-                    onNotice={setNotice}
-                    onSent={noted}
+                    changes={batchChanges}
                     retrying={retrying}
                     onRetry={(item) => void retry(item)}
                     copy={copyText}

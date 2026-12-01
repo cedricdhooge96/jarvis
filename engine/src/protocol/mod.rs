@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 26;
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2578,6 +2578,13 @@ mod tests {
         (
             26,
             "3a43f23b3a61b01d3469ea9de6225dd7d1920a0c19df7477b149fc3a421bf11e",
+        ),
+        // Issue #35: a batch has no agents at once of its own (`Batch.agentsAtOnce`, the
+        // `newBatch` and `batchSettings` docs' `agentsAtOnce` and the `batch` StartWait go): the
+        // machine's is the one limit.
+        (
+            27,
+            "5894f37ba007466c7e3c80addae55ab7715444199f7d25563f036f6207544cff",
         ),
     ];
 

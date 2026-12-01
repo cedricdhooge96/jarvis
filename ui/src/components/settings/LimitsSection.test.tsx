@@ -75,7 +75,8 @@ describe("Limits and usage (board 5.16)", () => {
     await waitFor(() => expect(machine("Build box")).toBeTruthy());
     expect(within(machine("This machine")).getByRole("spinbutton", { name: "Agents at once on This machine" })).toHaveProperty("value", "2");
     expect(within(machine("Build box")).getByRole("spinbutton", { name: "Agents at once on Build box" })).toHaveProperty("value", "1");
-    expect(section().textContent).toContain('A batch has its own "agents at once" too');
+    // Issue #35: the machine's agents at once is the one limit; no note sends the user to a batch's own.
+    expect(section().textContent).not.toContain("A batch has its own");
 
     // A change waits for Apply; Apply sends the whole list with Build box's new number.
     await userEvent.click(within(machine("Build box")).getByRole("button", { name: "More agents on Build box" }));

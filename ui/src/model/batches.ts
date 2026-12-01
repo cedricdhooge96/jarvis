@@ -3,7 +3,8 @@
  * `<name> · <ended>/<count>` (Ruling R15: the ended count is the engine's `batchViews[id].ended`, merged, skipped or left
  * blocked; a done batch green with `· done`, D9), and `loose · <count>`; on a phone each chip's short words (board 5.1's
  * phone: no counts). A chip filters the hive to its Items; an Item of a closed batch is out of the hive (P3 Task 6: the
- * report's Close the batch); the Item panel names the batch an Item is under (`batchNameFor`). Also a new batch's agents at once (`AGENTS_AT_ONCE`, board 4.3). Pure: no DOM, no I/O.
+ * report's Close the batch); the Item panel names the batch an Item is under (`batchNameFor`). Each batch's chip names its
+ * batch (`batch`), so its cog opens that batch's menu (issue #35). Pure: no DOM, no I/O.
  */
 import type { Batch } from "../protocol/generated/Batch";
 import type { BatchId } from "../protocol/generated/BatchId";
@@ -11,9 +12,6 @@ import type { BatchView } from "../protocol/generated/BatchView";
 import type { Item } from "../protocol/generated/Item";
 import type { ItemView } from "../protocol/generated/ItemView";
 import type { Workspace } from "../protocol/generated/Workspace";
-
-/** How many of a batch's agents run at once (board 4.3, the engine's `Batch.agents_at_once`): 1 to 4, 2 by default. */
-export const AGENTS_AT_ONCE = { min: 1, max: 4, initial: 2 } as const;
 
 /** The chip that shows every Item. */
 export const ALL = "all";
@@ -24,8 +22,11 @@ export const LOOSE = "loose";
 /** Which Items a chip shows: every Item, the loose ones, or one batch's (its id). */
 export type ChipValue = string;
 
-/** One chip: what it shows, its words, its short words for a phone, and its tone (`done`: the batch is done, green, D9). */
-export type BatchChip = { value: ChipValue; label: string; short: string; tone: "live" | "done" };
+/**
+ * One chip: what it shows, its words, its short words for a phone, its tone (`done`: the batch is done, green, D9) and,
+ * on a batch's chip, the batch's name (its cog opens the batch's menu, issue #35); `All` and the loose chip have none.
+ */
+export type BatchChip = { value: ChipValue; label: string; short: string; tone: "live" | "done"; batch?: string };
 
 /** A batch's name in a phone's few words (board 5.1's phone: "iter 12"): an iteration's number, else its name. */
 function shortName(batch: Pick<Batch, "name" | "source" | "iteration">): string {
@@ -72,8 +73,8 @@ export function batchChips(
     // The engine's counts (Ruling R15, R41: the epic's own Item is the source, not counted); the HUD's own until a view comes.
     const counts = `${batch.name} · ${view?.ended ?? 0}/${view?.items ?? own.length}`;
     return batch.state === "done"
-      ? { value: batch.id, label: `${counts} · done`, short: `${shortName(batch)} · done`, tone: "done" }
-      : { value: batch.id, label: counts, short: shortName(batch), tone: "live" };
+      ? { value: batch.id, label: `${counts} · done`, short: `${shortName(batch)} · done`, tone: "done", batch: batch.name }
+      : { value: batch.id, label: counts, short: shortName(batch), tone: "live", batch: batch.name };
   });
   const loose = under(LOOSE).length;
   return [

@@ -88,6 +88,8 @@ export type Snapshot = {
   state: { workspace: { batches: Record<string, { state: string }> }; items: Record<string, Item>; questions: Record<string, Question> };
   /** The inbox slice, ordered by id. */
   inbox: InboxDoc[];
+  /** The machines, in order: what `hosts.set` sends back whole (the local machine first). */
+  hosts: { name: string; kind: unknown; settings: Record<string, unknown> }[];
   gateway: {
     enabled: boolean;
     port: number;
@@ -613,11 +615,18 @@ function isStartCardOf(batch: string, question: Question): boolean {
  * first turn ends on its Bash call. Resolves with the permission Question's id.
  */
 export async function runToPermission(engine: Engine): Promise<string> {
+  // Issue #35: a batch has no agents at once of its own; the local machine's is the one limit: one agent, gh-17's.
+  const local = engine.snapshot?.hosts[0];
+  if (local) {
+    const set = await engine.call({ type: "hosts.set", hosts: [{ name: local.name, kind: local.kind, settings: { ...local.settings, agentsAtOnce: 1 } }] });
+    if (!set.ok) {
+      throw new Error(`hosts.set was refused: ${JSON.stringify(set)}`);
+    }
+  }
   const docId = await engine.add({
     kind: "newBatch",
     source: { type: "iteration", project: "acme/7" },
     name: null,
-    agentsAtOnce: 1,
     newItems: "ask",
   });
   const taken = await engine.waitFor((snapshot) => Boolean(docOf(snapshot, docId)?.doneAt), "the newBatch doc taken", 60_000);

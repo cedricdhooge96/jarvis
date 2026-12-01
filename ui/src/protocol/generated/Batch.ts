@@ -7,7 +7,8 @@ import type { Source } from "./Source";
 import type { Timestamp } from "./Timestamp";
 
 /**
- * One group of work with a [`Source`], a name and its own agents at once.
+ * One group of work with a [`Source`] and a name. It has no agents at once of its own (issue
+ * #35): the machine's is the only limit, and a stored batch's `agentsAtOnce` is read and dropped.
  */
 export type Batch = { 
 /**
@@ -35,10 +36,6 @@ iteration: Iteration | null,
  * Where it is in its life.
  */
 state: BatchState, 
-/**
- * How many agents of the batch run at once, 1 to 4.
- */
-agentsAtOnce: number, 
 /**
  * What it does with a new Item after its first start card.
  */

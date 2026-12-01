@@ -1119,7 +1119,7 @@ fn waits_to_escalate() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (mut state, inbox) = in_review("fix/audit-15");
     let it = state.items.get_mut(&item_id(ITEM)).unwrap();
     it.class = Class::Blocked;
-    it.next = Some(super::support::batch_line(2));
+    it.next = Some(super::support::slot_line());
     let mut pr = crate::domain::item::Pr::opened(31);
     pr.head_ref = Some("fix/audit-15".to_owned());
     it.pr = Some(pr);

@@ -78,9 +78,10 @@ fn started_on(patch: &Patch) -> Vec<(String, String)> {
 }
 
 /// Board 4.4: a booting batch's Settled asks one `start` card `b1-<k>` with a row per `todo`
-/// Item; with two agents at once (the batch's), two rows start now and one waits (Ruling R22).
+/// Item; with two agents at once (its machine's), two rows start now and one waits (Ruling R22).
 #[test]
 fn a_batch_asks_one_start_card_with_a_row_per_item() {
+    super::support::one_place(&HudState::default(), 2);
     let (card, state, _) = asked();
     let Question::Start {
         batch, item, rows, ..
@@ -733,7 +734,7 @@ fn a_closed_batchs_unstarted_item_asks_its_loose_card() {
     let (patch, inbox) = answered(&state, &inbox, &card, "Not now", &[], &json!([]));
     let state = patch.state.unwrap_or(state);
     let close: InboxDoc = serde_json::from_value(json!({
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": NOW, "doneAt": null, "note": null
     }))
     .unwrap();
@@ -768,7 +769,7 @@ fn settings_note(doc: &InboxDoc) -> Option<&str> {
 /// A `batchSettings` doc with `startAgain` for batch b1, as the HUD sends it.
 fn start_again_doc() -> InboxDoc {
     serde_json::from_value(json!({
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": false, "startAgain": true, "at": NOW, "doneAt": null, "note": null
     }))
     .unwrap()

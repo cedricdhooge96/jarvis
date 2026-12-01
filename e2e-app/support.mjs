@@ -647,22 +647,55 @@ export function waitForGate({ items, batch, timeout = 60_000 } = {}) {
   });
 }
 
+/** A machine's agents at once as the engine stores it: 2, the default, when the store names none. */
+const agentsOf = (host) => host.settings?.agentsAtOnce ?? 2;
+
+/**
+ * Caps every machine's agents at once at `agents` (`hosts.set`, as Settings › Limits and usage's Apply does; issue #35:
+ * the machine's is the one limit, a batch has none of its own): a machine that runs more runs `agents`, one that runs
+ * fewer keeps its number, as a batch's own limit bound below the machine's before. Waits until the engine stored it.
+ */
+export async function capMachinesAgents(agents) {
+  const hosts = readStore().hosts ?? [];
+  if (hosts.every((host) => agentsOf(host) <= agents)) {
+    return;
+  }
+  const capped = hosts.map(({ name, kind, settings }) => ({ name, kind, settings: { ...settings, agentsAtOnce: Math.min(agentsOf({ settings }), agents) } }));
+  // Sent as sendInboxDoc sends, and read back from the store: at a spec's first step the HUD may hold no channel
+  // yet, so engineRequest's tap would never see the reply (a refused list never reaches the store, and times out).
+  const error = await browser.execute(
+    (request) => window.__TAURI_INTERNALS__.invoke("engine_send", { request }).then(
+      () => null,
+      (reason) => String(reason),
+    ),
+    { type: "hosts.set", req: `cap-${agents}-${Math.random().toString(36).slice(2, 8)}`, hosts: capped },
+  );
+  if (error !== null) {
+    throw new Error(`hosts.set with at most ${agents} agents at once was not sent: ${error}`);
+  }
+  await waitUntil(() => (readStore().hosts ?? []).every((host) => agentsOf(host) <= agents), { message: `every machine at most ${agents} agents at once` });
+}
+
 /**
  * Sends the `newBatch` doc of `source` (the engine's `Source`: `{type: "iteration", project: "acme/7"}`,
- * or a hand-picked `{type: "list", refs: ["owner/repo#n"]}`) with `agentsAtOnce` agents at once, as the
+ * or a hand-picked `{type: "list", refs: ["owner/repo#n"]}`), first capping every machine's agents at once at
+ * `agentsAtOnce` when given ({@link capMachinesAgents}; issue #35: the machine's is the one limit), as the
  * HUD does: through `engine_send`, as Apply does, never through a screen of the HUD, so the harness
  * does not depend on one. Resolves with the doc as the engine took it (`batch` is the batch's id, `note`
  * says why none was made). It checks the taken doc holds what was sent before any rating can run (the
- * cost guard of the acceptance tries: the batch's agents at once and its source): a doc that does not
+ * cost guard of the acceptance tries: the machines' agents at once, set first, and the source): a doc that does not
  * closes the batch it made ({@link closeBatch}) and throws.
  */
-export async function sendNewBatch(source, { agentsAtOnce = 2, name = null, newItems = "ask", timeout = 60_000 } = {}) {
-  const { doc } = await sendInboxDoc("newBatch", { source, name, agentsAtOnce, newItems }, { timeout });
-  if (doc.agentsAtOnce !== agentsAtOnce || !sameValue(doc.source, source)) {
+export async function sendNewBatch(source, { agentsAtOnce, name = null, newItems = "ask", timeout = 60_000 } = {}) {
+  if (agentsAtOnce !== undefined) {
+    await capMachinesAgents(agentsAtOnce);
+  }
+  const { doc } = await sendInboxDoc("newBatch", { source, name, newItems }, { timeout });
+  if (!sameValue(doc.source, source)) {
     if (doc.batch) {
       await closeBatch(doc.batch).catch(() => {});
     }
-    throw new Error(`the taken newBatch doc holds ${doc.agentsAtOnce ?? null} agents at once over ${JSON.stringify(doc.source ?? null)}, not ${agentsAtOnce} over ${JSON.stringify(source)}: its batch was closed`);
+    throw new Error(`the taken newBatch doc reads ${JSON.stringify(doc.source ?? null)}, not ${JSON.stringify(source)}: its batch was closed`);
   }
   return doc;
 }
@@ -735,7 +768,7 @@ export async function closeAndNewBatch(source, options = {}) {
  * through `engine_send`. Waits until the batch is closed and resolves with the doc as taken.
  */
 export async function closeBatch(batch = liveBatch()?.id) {
-  const { doc } = await sendInboxDoc("batchSettings", { batch, agentsAtOnce: null, newItems: null, close: true });
+  const { doc } = await sendInboxDoc("batchSettings", { batch, newItems: null, close: true });
   if (doc.note !== null) {
     throw new Error(`the engine did not close ${batch}: ${doc.note}`);
   }

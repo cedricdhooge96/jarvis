@@ -1105,11 +1105,11 @@ const ANSWER_KINDS: [&str; 4] = ["answer", "dismiss", "approval", "planAnswer"];
 ///   an untaken Item command of one of its Items (a `retry`, a `skip`) is taken with
 ///   [`RUN_STOPPED`], so it never replays on a new batch's Item of the same id (final review M2).
 /// - A `booting`, `waiting` or `working` Run: batch `run`, its source the scope, its name the
-///   scope's label, its agents at once the `maxWorkers` of the `start` doc that began it,
-///   `booting` until its Board commit landed, then `open`. Its Items are its Items but the
+///   scope's label (the `start` doc's `maxWorkers` goes: a batch has no agents at once of its
+///   own, issue #35), `booting` until its Board commit landed, then `open`. Its Items are its Items but the
 ///   request-born ones (`source: "hud"`), which become loose; its `run-<k>` Questions stay.
-/// - An untaken `start` doc becomes a `newBatch` doc with the same id, source and agents at
-///   once; a taken one, and every `stop` command, is dropped.
+/// - An untaken `start` doc becomes a `newBatch` doc with the same id and source; a taken one,
+///   and every `stop` command, is dropped.
 /// - The `settings` docs lose their caps and `maxWorkers`; the newest one's `maxWorkers`
 ///   becomes each host's `agentsAtOnce`.
 ///
@@ -1130,12 +1130,6 @@ fn migrate_p3(mut store: Value) -> Value {
     let live = run.as_ref().is_some_and(|run| {
         run.contains_key("id") && run.get("state").and_then(Value::as_str) != Some("stopped")
     });
-    let start_workers = run
-        .as_ref()
-        .and_then(|run| run.get("id"))
-        .and_then(Value::as_str)
-        .and_then(|id| fields.get("inbox")?.get(id)?.get("maxWorkers")?.as_u64())
-        .and_then(|workers| u8::try_from(workers).ok());
     let mut workspace = serde_json::Map::new();
     let mut batches = serde_json::Map::new();
     if let Some(run) = &run {
@@ -1150,7 +1144,7 @@ fn migrate_p3(mut store: Value) -> Value {
             }
         }
         let new_items = migrated_new_items(run, fields.get("hud"), fields.get("inbox"));
-        if live && let Some(batch) = migrated_batch(run, start_workers, new_items) {
+        if live && let Some(batch) = migrated_batch(run, new_items) {
             batches.insert(BatchId::MIGRATED.to_owned(), batch);
             // Batch `run` counts as the first, so the next is `b2`.
             workspace.insert("batchIds".to_owned(), Value::from(1));
@@ -1275,11 +1269,7 @@ fn migrated_inbox(
 }
 
 /// The live Run `run` as batch `run` (see [`migrate_p3`]); none when its scope does not read.
-fn migrated_batch(
-    run: &serde_json::Map<String, Value>,
-    workers: Option<u8>,
-    new_items: NewItems,
-) -> Option<Value> {
+fn migrated_batch(run: &serde_json::Map<String, Value>, new_items: NewItems) -> Option<Value> {
     let source = Source::from(OldScope::deserialize(run.get("scope")?).ok()?);
     let iteration = run
         .get("iteration")
@@ -1295,9 +1285,6 @@ fn migrated_batch(
         } else {
             BatchState::Booting
         },
-        agents_at_once: workers
-            .filter(|workers| (1..=4).contains(workers))
-            .unwrap_or(2),
         new_items,
         repos: run
             .get("repos")
@@ -1385,7 +1372,6 @@ fn new_batch_of_start(start: &Value) -> Value {
         "kind": "newBatch",
         "source": source,
         "name": null,
-        "agentsAtOnce": field("maxWorkers"),
         "newItems": "ask",
         "at": field("at"),
         "doneAt": null,
@@ -1918,8 +1904,8 @@ mod tests {
     }
 
     /// Review Focus 1: a live Run opens as batch `run`, open, with its source (the project
-    /// scope with no view reads as an iteration), its name and mark, its agents at once (the
-    /// start doc's `maxWorkers`), its `beganAt`, its repositories and its board; each Item is
+    /// scope with no view reads as an iteration), its name and mark (the start doc's
+    /// `maxWorkers` goes, issue #35), its `beganAt`, its repositories and its board; each Item is
     /// in it, and the working Worker stays on its Item.
     /// §10 rule 1: the migrated batch keeps the Run's rule for new Items. Every repository
     /// under the old default `newItems: auto` starts them (`start`); one taken `repoSettings`
@@ -1970,7 +1956,6 @@ mod tests {
             (batch.name.as_str(), batch.mark.as_str()),
             ("My iteration in acme/7", "I4")
         );
-        assert_eq!(batch.agents_at_once, 2);
         assert_eq!(batch.began_at, 1_795_177_302_878);
         assert!(batch.boarded);
         let repos: Vec<&str> = batch.repos.iter().map(String::as_str).collect();
@@ -2255,8 +2240,9 @@ mod tests {
         );
     }
 
-    /// An untaken `start` doc becomes a `newBatch` doc of the same id, source and agents at
-    /// once; a `stop` command goes.
+    /// An untaken `start` doc becomes a `newBatch` doc of the same id and source (its
+    /// `maxWorkers` goes: a batch has no agents at once of its own, issue #35); a `stop` command
+    /// goes.
     #[test]
     fn an_untaken_start_doc_becomes_a_new_batch_doc() {
         let mut old: Value = serde_json::from_str(SCHEMA_7_LIVE).unwrap();
@@ -2274,7 +2260,7 @@ mod tests {
         assert_eq!(
             doc,
             json!({"kind": "newBatch", "source": {"type": "view", "project": "acme/7", "view": 3},
-                "name": null, "agentsAtOnce": 3, "newItems": "ask",
+                "name": null, "newItems": "ask",
                 "at": "2026-11-20T12:30:00.000Z", "doneAt": null, "note": null})
         );
         assert!(

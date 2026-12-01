@@ -15,7 +15,6 @@ import type { NewItems } from "../protocol/generated/NewItems";
 import type { Timestamp } from "../protocol/generated/Timestamp";
 import type { PlanVerdictOfUser } from "../protocol/generated/PlanVerdictOfUser";
 import type { Source } from "../protocol/generated/Source";
-import { AGENTS_AT_ONCE } from "./batches";
 import type { PlanQuestion } from "./planCard";
 import type { QuestionKind } from "./question";
 import type { QuestionDoc } from "./types";
@@ -196,43 +195,27 @@ export function inboxAddWork({ refs, hold, flows = {}, now = Date.now() }: { ref
 }
 
 /**
- * The inbox doc of New batch (board 4.3): its source, its name (`null` or blanks: Jarvis names it after the source) and
- * its agents at once, 1 to 4. Board 4.3 has no row for the rule for new Items, so the doc carries its default: a new
- * Item asks first (`ask`).
+ * The inbox doc of New batch (board 4.3): its source and its name (`null` or blanks: Jarvis names it after the source).
+ * A batch has no agents at once of its own (issue #35: the machine's is the one limit). Board 4.3 has no row for the
+ * rule for new Items, so the doc carries its default: a new Item asks first (`ask`).
  */
-export function inboxNewBatch({ source, name, agentsAtOnce, now = Date.now() }: { source: Source; name: string | null; agentsAtOnce: number; now?: number }): Of<"newBatch"> {
-  if (!Number.isInteger(agentsAtOnce) || agentsAtOnce < AGENTS_AT_ONCE.min || agentsAtOnce > AGENTS_AT_ONCE.max) {
-    throw new RangeError(`a batch runs ${AGENTS_AT_ONCE.min} to ${AGENTS_AT_ONCE.max} agents at once, not ${agentsAtOnce}`);
-  }
+export function inboxNewBatch({ source, name, now = Date.now() }: { source: Source; name: string | null; now?: number }): Of<"newBatch"> {
   const named = name?.trim() ?? "";
-  return inboxDoc<Of<"newBatch">>(
-    { kind: "newBatch", source, name: named === "" ? null : named, agentsAtOnce, newItems: "ask" },
-    now,
-  );
+  return inboxDoc<Of<"newBatch">>({ kind: "newBatch", source, name: named === "" ? null : named, newItems: "ask" }, now);
 }
 
 /**
- * The inbox doc of one change in a batch's own menu (Ruling R19), which acts at once: its agents at once (1 to 4), its
- * rule for new Items, its close (Ruling R16: its Items that have not ended go on as loose work; with `dropQuestions`,
+ * The inbox doc of one change in a batch's own menu (Ruling R19), which acts at once: its rule for new Items, its close (Ruling R16: its Items that have not ended go on as loose work; with `dropQuestions`,
  * issue #14, those not started stay in the closed batch and their open Questions go), or a closed batch's `remove`
  * (issue #14). What it leaves out stays as it is; `dropQuestions` and `remove` are written only when set.
  */
 export function inboxBatchSettings(
   batch: BatchId,
-  {
-    agentsAtOnce = null,
-    newItems = null,
-    close = false,
-    dropQuestions = false,
-    remove = false,
-  }: { agentsAtOnce?: number | null; newItems?: NewItems | null; close?: boolean; dropQuestions?: boolean; remove?: boolean },
+  { newItems = null, close = false, dropQuestions = false, remove = false }: { newItems?: NewItems | null; close?: boolean; dropQuestions?: boolean; remove?: boolean },
   now: number = Date.now(),
 ): Of<"batchSettings"> {
-  if (agentsAtOnce !== null && (!Number.isInteger(agentsAtOnce) || agentsAtOnce < AGENTS_AT_ONCE.min || agentsAtOnce > AGENTS_AT_ONCE.max)) {
-    throw new RangeError(`a batch runs ${AGENTS_AT_ONCE.min} to ${AGENTS_AT_ONCE.max} agents at once, not ${agentsAtOnce}`);
-  }
   return inboxDoc<Of<"batchSettings">>(
-    { kind: "batchSettings", batch, agentsAtOnce, newItems, close, ...(dropQuestions ? { dropQuestions } : {}), ...(remove ? { remove } : {}) },
+    { kind: "batchSettings", batch, newItems, close, ...(dropQuestions ? { dropQuestions } : {}), ...(remove ? { remove } : {}) },
     now,
   );
 }

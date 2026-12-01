@@ -588,7 +588,7 @@ fn a_freed_item_whose_clone_went_is_blocked_by_the_next_batch() {
     });
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     engine.until(|frame| {
@@ -634,7 +634,7 @@ fn a_list_run_of_an_item_with_no_clone_rates_it_once_a_rescan_finds_the_clone() 
     engine.send(
         &json!({"type": "inbox.add", "req": "s", "id": START_ID, "doc": {
         "kind": "newBatch", "source": {"type": "list", "refs": ["acme/api#5"]},
-        "name": null, "agentsAtOnce": 2, "newItems": "ask",
+        "name": null, "newItems": "ask",
         "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null}}),
     );
     let blocked = engine
@@ -865,7 +865,7 @@ fn a_repo_scope_probe_is_answered_304() {
     engine.send(
         &json!({"type": "inbox.add", "req": "s", "id": START_ID, "doc": {
         "kind": "newBatch", "source": {"type": "label", "repo": "acme/api", "label": "backend"},
-        "name": null, "agentsAtOnce": 2, "newItems": "ask",
+        "name": null, "newItems": "ask",
         "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null}}),
     );
     let settled = engine.until(|frame| batch(frame)["state"] == "open" && started(frame, START_ID));
@@ -3067,7 +3067,7 @@ fn new_items(engine: &mut Engine, id: &str, gating: &str) -> Value {
     // P3 Task 4a: the batch's rule decides (`ask` a later start card, or `start`).
     let rule = if gating == "gate" { "ask" } else { "start" };
     engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": rule,
+        "kind": "batchSettings", "batch": "b1", "newItems": rule,
         "close": false, "at": "2026-11-01T12:11:00.000Z", "doneAt": null, "note": null}}));
     engine.until(|frame| batch(frame)["newItems"] == rule)
 }

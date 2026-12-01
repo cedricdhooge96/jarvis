@@ -18,9 +18,6 @@ import type { Tool } from "./Tool";
 
 /**
  * One request line, `{type, req, …}`. `req` is the caller's id; the reply echoes it.
- *
- * A `newBatch` or `batchSettings` doc's `agentsAtOnce` must be 1 to 4: the doc's type is a
- * `u8`, so the range is checked where the request becomes a store call, not here.
  */
 export type Request = { "type": "hello", 
 /**

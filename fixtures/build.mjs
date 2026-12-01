@@ -604,15 +604,16 @@ function parity() {
         // HELD · SETUP (user-flow P1 Task 12, board P1-A): acme/api's Setup waits for its card, so its two Items wait.
         parityItem(35, "Rotate the API keys", "todo", { repo: "acme/api", next: hudLines.waitsForTheSetup }),
         parityItem(36, "Add rate limit headers", "todo", { repo: "acme/api", next: hudLines.waitsForTheSetup }),
-        // HELD · BATCH FULL (P3 Task 7b, Ruling R43, board 0.1): iteration 12 runs its 2 agents at once, so #39 waits.
-        parityItem(39, "Paginate the order export", "todo", { next: `${hudLines.batchWaits}iteration 12 runs 2${hudLines.batchRunsAgentsAtOnce}` }),
+        // HELD · NO FREE MACHINE beside #33 (issue #35: a batch has no agents at once of its own, so BATCH FULL went):
+        // This machine runs its agents at once, so #39 waits for it too.
+        parityItem(39, "Paginate the order export", "todo", { next: `${hudLines.waitsForAPlaceOn}${HERE}` }),
         // Issue #30: a blocked Item that only waits shows HELD with the reason, never BLOCKED: #128's review round waits
-        // for a place in its batch (its Worker failed into the round), #129's open work is another person's (In Review,
+        // for a place on this machine (its Worker failed into the round), #129's open work is another person's (In Review,
         // no PR closes it, assigned to reviewer-a).
         parityItem(128, "Round the order totals", "blocked", {
             worker: { state: "failed", port: null, host: HERE },
             step: "review",
-            next: `${hudLines.batchWaits}iteration 12 runs 2${hudLines.batchRunsAgentsAtOnce}`,
+            next: `${hudLines.waitsForAPlaceOn}${HERE}`,
         }),
         parityItem(129, "Document the order API", "blocked", {
             next: `${hudLines.waitsOn}reviewer-a: In Review, and its open work is theirs · waits for a PR that closes #129, a close of #129, or a move to In Progress · assigned to reviewer-a · updated 2026-10-28`,

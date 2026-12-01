@@ -19,7 +19,7 @@ const QUESTION = readFixture("parity").hud.questions;
 
 /** A batch of the state, as the parity fixture's epic batch is written. */
 function batchOf(id: string, name: string, mark: string, source: Batch["source"], iteration: number | null): Batch {
-  return { id, name, mark, source, iteration, state: "open", agentsAtOnce: 2, newItems: "ask", repos: ["acme/demo"], beganAt: Date.parse("2026-10-30T09:40:00.000Z") } as Batch;
+  return { id, name, mark, source, iteration, state: "open", newItems: "ask", repos: ["acme/demo"], beganAt: Date.parse("2026-10-30T09:40:00.000Z") } as Batch;
 }
 
 /** Item `n` of `repo` worded by its fields; E40's sub-issues name the epic as their parent. */

@@ -504,7 +504,7 @@ fn a_settings_change_shows_the_clamp_on_an_unstarted_item_at_once() {
         .items
         .insert(fifteen.clone(), started.items[&fifteen].clone());
     // Every agent place taken: the doc's commit starts no Worker on acme-demo-16.
-    state.workspace.last_mut().unwrap().agents_at_once = 1;
+    super::support::one_place(&state, 1);
     let mut inbox = inbox;
     let lowered = untaken_bounds_doc("c1/medium", "c2/medium", None);
 
@@ -574,7 +574,7 @@ fn a_floor_raised_then_lowered_moves_an_unstarted_items_tier() {
     state
         .items
         .insert(fifteen.clone(), started.items[&fifteen].clone());
-    state.workspace.last_mut().unwrap().agents_at_once = 1;
+    super::support::one_place(&state, 1);
     let mut inbox = inbox;
     let raised = untaken_bounds_doc("c2/high", "c3/high", None);
 

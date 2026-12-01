@@ -178,8 +178,6 @@ export type StartCardView = {
   rows: StartRowView[];
   /** The rows it counts: those in no other batch. */
   counted: number;
-  /** Its batch's agents at once (the footer's "the batch runs <n> at once"); null on a loose Item's card or an unknown batch. */
-  batchAgents: number | null;
   /** The engine's line under the rows (how near a usage rule the week is); an old gate's evidence. */
   note: string | null;
   /** An old gate's plan (its `draft`), shown as written; null on a `start` Question. */
@@ -315,7 +313,6 @@ function batchCard(rows: StartRowView[], batchId: BatchId | null, legacy: boolea
     title: counted === 1 ? "Start this Item?" : `Start these ${counted} Items?`,
     rows,
     counted,
-    batchAgents: batch?.agentsAtOnce ?? null,
     note,
     plan,
     ...assigneesLine(batch, rows),
@@ -343,7 +340,6 @@ export function startCardOf(question: StoredQuestion, facts: StartFacts): StartC
       title: `Start ${numberOf(question.item, item)} ${first?.title ?? item?.title ?? ""}?`,
       rows,
       counted: rows.filter((row) => row.inBatch === null).length,
-      batchAgents: null,
       note: question.note,
       plan: null,
       ...assigneesLine(null, rows),
@@ -370,9 +366,9 @@ const verb = (count: number, one: string, many: string) => `${count} ${count ===
 
 /**
  * Board 4.4's footer for Start N (every counted row, on the chips the engine set), from the engine's `startsNow` and
- * `waits` per row (Rulings R22 and R34: the engine checks the batch's and the machine's free places, whether the machine
+ * `waits` per row (Rulings R22 and R34: the engine checks the machine's free places, the one limit since issue #35, whether the machine
  * is up, the pause and the usage rules, P3 Task 7): how many start now, how many ask the user first (a question
- * first), how many wait and for what ("wait for a free agent", "wait: the batch runs <n> at once", "wait: usage above
+ * first), how many wait and for what ("wait for a free agent", "wait: usage above
  * <t> %" with the engine's threshold (`usageAbove`, Task 7b M1; "wait: usage" while its probe reads it), "wait: paused", "wait: <machine> is down", "wait for the repository's setup", or plainly "wait" for a hold
  * the engine names no reason for), how many resume when the user messages them (Ruling R37: Start starts no Worker for
  * one), how many follow their PR (nothing starts for one), and the agents at once of the machines the starts and the
@@ -395,7 +391,6 @@ export function startFooter(view: StartCardView, facts: Pick<StartFacts, "hosts"
   const down = [...new Set(waiting.flatMap((row) => (row.waits === "machineDown" && row.host !== null ? [row.host] : [])))];
   const waits = [
     verb(count("agent"), "waits for a free agent", "wait for a free agent"),
-    verb(count("batch"), `waits: the batch runs ${String(view.batchAgents ?? "its agents")} at once`, `wait: the batch runs ${String(view.batchAgents ?? "its agents")} at once`),
     ...thresholds.map((above) => {
       const words = above === null ? "usage" : `usage above ${above} %`;
       return verb(usage.filter((row) => row.usageAbove === above).length, `waits: ${words}`, `wait: ${words}`);

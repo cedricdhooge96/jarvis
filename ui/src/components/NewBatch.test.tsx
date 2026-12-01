@@ -177,26 +177,18 @@ test("the Board view card keeps a view to my issues unless Only issues assigned 
   expect(onlyMine()?.getAttribute("aria-checked")).toBe("true");
 });
 
-test("agents_at_once_steps_one_to_four", async () => {
+// Issue #35: a batch has no agents at once of its own; the machine's (Settings › Limits and usage) is the one limit.
+test("new_batch_asks_no_agents_at_once", async () => {
   mountApp({ fixture: SEED });
   await openNewBatch();
-  const value = within(dialog()).getByRole("spinbutton", { name: "Limits for this batch: agents at once" }) as HTMLInputElement;
-  const fewer = within(dialog()).getByRole("button", { name: "Fewer agents" }) as HTMLButtonElement;
-  const more = within(dialog()).getByRole("button", { name: "More agents" }) as HTMLButtonElement;
-  expect(value.value).toBe("2");
-  await userEvent.click(fewer);
-  expect([value.value, fewer.disabled]).toEqual(["1", true]);
-  await userEvent.click(more);
-  await userEvent.click(more);
-  await userEvent.click(more);
-  expect([value.value, more.disabled]).toEqual(["4", true]);
+  expect(within(dialog()).queryByRole("spinbutton")).toBeNull();
+  expect(within(dialog()).queryByText(/agents at once/i)).toBeNull();
 });
 
 test("create_sends_a_new_batch_doc", async () => {
   const app = mountApp({ fixture: SEED });
   await openNewBatch();
   await userEvent.fill(sourceField(), "acme/demo#40");
-  await userEvent.click(within(dialog()).getByRole("button", { name: "More agents" }));
   await waitFor(() => expect(readBack().textContent).toContain("Understood"));
   await userEvent.click(create());
 
@@ -207,7 +199,6 @@ test("create_sends_a_new_batch_doc", async () => {
       kind: "newBatch",
       source: { type: "epic", ref: "acme/demo#40" },
       name: "epic #40",
-      agentsAtOnce: 3,
       newItems: "ask",
       at: new Date(FIXED_NOW).toISOString(),
       doneAt: null,

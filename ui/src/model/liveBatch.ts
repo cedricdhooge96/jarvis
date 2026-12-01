@@ -58,7 +58,6 @@ export function workspaceOfBatch(live: LiveBatch | null): HudState["workspace"] 
     source: live.source,
     iteration: live.iteration,
     state: batchStateOf(live.state),
-    agentsAtOnce: 2,
     newItems: "ask",
     repos: live.repos,
     beganAt: live.beganAt ?? 0,

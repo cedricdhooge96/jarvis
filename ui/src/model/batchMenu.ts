@@ -1,11 +1,14 @@
 /**
- * The Batches list in the right column (D9 P3-F A, Ruling R19): one entry per batch with a chip, its words (the chip's,
+ * The batches and their menus (D9 P3-F A, Ruling R19, issue #35): one entry per batch with a chip, its words (the chip's,
  * green once done), its state word (`done`, `all done for now`), its board error, and its own menu (board 4.3's "later
- * the batch's own menu"): agents at once, the rule for new Items and Close, each a `batchSettings` doc that acts at once.
+ * the batch's own menu", opened from the cog on its chip over the hive): the rule for new Items and Close, each a
+ * `batchSettings` doc that acts at once. A batch has no agents at once of its own (issue #35: the machine's is the one
+ * limit, Settings › Limits and usage).
  * A change not taken yet shows at once; a change the engine took with a note says why (no refusal is silent), and so
  * does a refused `newBatch` doc. A done batch's report opens once (`reportToOpen`); a growing batch all done for now
- * opens its report on Close. A closed batch has no chip over the hive but stays in the list, last, with its one action,
- * Remove (issue #14: `removeWords`), until the user removes it. Pure: no DOM, no I/O.
+ * opens its report on Close. A closed batch has no chip over the hive but stays in the right column's list, last, with
+ * its one action, Remove (issue #14: `removeWords`), until the user removes it; that list also holds the batches with a
+ * report (`listed`). Pure: no DOM, no I/O.
  */
 import type { Batch } from "../protocol/generated/Batch";
 import type { BatchId } from "../protocol/generated/BatchId";
@@ -51,7 +54,6 @@ export type BatchEntry = {
   tone: "live" | "done";
   word: "done" | "all done for now" | "closed" | null;
   boardError: string | null;
-  agentsAtOnce: number;
   newItems: NewItems;
   /** The note of its newest taken change when the engine refused it, with that doc's id (its ✕); null: none. */
   note: { id: string; text: string } | null;
@@ -145,7 +147,6 @@ function closedEntry(batch: Batch, items: readonly ListItem[], inbox: readonly I
     tone: "live",
     word: "closed",
     boardError: null,
-    agentsAtOnce: batch.agentsAtOnce,
     newItems: batch.newItems,
     note: refusalOf(docs.filter((doc) => doc.doneAt !== null).at(-1)),
     leaving: { workers: 0, started: 0, waiting: 0, blocked: 0, questions: 0 },
@@ -173,7 +174,7 @@ export function batchEntries({ workspace, items, questions = NO_QUESTIONS, batch
     }
     const docs = settingsDocs(inbox, batch.id);
     const waiting = docs.filter((doc) => doc.doneAt === null);
-    const newest = <K extends "agentsAtOnce" | "newItems">(key: K) => waiting.toReversed().find((doc) => doc[key] !== null)?.[key] ?? null;
+    const newest = waiting.toReversed().find((doc) => doc.newItems !== null)?.newItems ?? null;
     const allDone = batch.state === "open" && batchViews[batch.id]?.allDone === true;
     const hasReport = reports[batch.id] !== undefined;
     return [
@@ -184,8 +185,7 @@ export function batchEntries({ workspace, items, questions = NO_QUESTIONS, batch
         tone: chip.tone,
         word: batch.state === "done" ? "done" : allDone ? "all done for now" : null,
         boardError: batch.boardError ?? null,
-        agentsAtOnce: newest("agentsAtOnce") ?? batch.agentsAtOnce,
-        newItems: newest("newItems") ?? batch.newItems,
+        newItems: newest ?? batch.newItems,
         note: refusalOf(docs.filter((doc) => doc.doneAt !== null).at(-1)),
         leaving: leavingOf(items, questions, batch.id, batchViews[batch.id]?.leftBlocked ?? 0),
         report: hasReport ? (batch.state === "done" ? "shown" : allDone ? "on-close" : null) : null,
@@ -196,6 +196,22 @@ export function batchEntries({ workspace, items, questions = NO_QUESTIONS, batch
     ];
   });
   return [...chipped, ...closed];
+}
+
+/**
+ * What of a batch is open (issue #35): its menu (over the hive, from the cog on its chip; a closed batch's in the right
+ * column), or its report (in the right column; `reveal`: brought into view once, as one opened from the menu is). Null:
+ * none.
+ */
+export type BatchOpened = { batch: BatchId; part: "menu" | "report"; reveal?: boolean } | null;
+
+/**
+ * Whether a batch is listed in the right column (issue #35): a closed batch, for its Remove, and a batch with a report (a
+ * done batch's, a growing batch's all done for now), whose chip there opens it. Every other batch's menu opens from the
+ * cog on its chip over the hive only.
+ */
+export function listed(entry: Pick<BatchEntry, "word" | "report">): boolean {
+  return entry.word === "closed" || entry.report !== null;
 }
 
 /** The done batch whose report opens now: the first whose report has not opened yet in this viewer (`shown`); null: none. */

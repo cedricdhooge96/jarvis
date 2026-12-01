@@ -999,7 +999,6 @@ describe("a batch's report and its settings on the fake engine (P3 Tasks 6 and 1
     source: { type: "epic" as const, ref: "acme/demo#40" },
     iteration: null,
     state: "open" as const,
-    agentsAtOnce: 2,
     newItems: "ask" as const,
     repos: ["acme/demo"],
     beganAt: Date.parse(EMPTY.now) - 3_600_000,
@@ -1028,7 +1027,7 @@ describe("a batch's report and its settings on the fake engine (P3 Tasks 6 and 1
     },
   } as unknown as typeof EMPTY;
   const settings = (fields: Record<string, unknown>): InboxDoc =>
-    ({ kind: "batchSettings", batch: "b4", agentsAtOnce: null, newItems: null, close: false, at: EMPTY.now, doneAt: null, note: null, ...fields }) as InboxDoc;
+    ({ kind: "batchSettings", batch: "b4", newItems: null, close: false, at: EMPTY.now, doneAt: null, note: null, ...fields }) as InboxDoc;
 
   test("a done batch and a growing batch all done for now each have a report; the facts the Items do not give come from the fixture", () => {
     const transport = new FixtureTransport({ ...state, reports: { b2: { sessions: 3, leftBehind: ["~/worktrees/gh-3"] } } });
@@ -1055,8 +1054,9 @@ describe("a batch's report and its settings on the fake engine (P3 Tasks 6 and 1
   test("batchSettings changes an open batch at once; a close leaves its Items that have not ended loose, with their line", async () => {
     const transport = new FixtureTransport(state);
     const frames = recorder(transport);
-    await transport.send(inboxAdd("c1", "1793354400000-batchSettings-c1", settings({ agentsAtOnce: 4, newItems: "start" })));
-    expect(lastSnapshot(frames).state.workspace.batches["b4"]).toMatchObject({ agentsAtOnce: 4, newItems: "start", state: "open" });
+    await transport.send(inboxAdd("c1", "1793354400000-batchSettings-c1", settings({ newItems: "start" })));
+    expect(lastSnapshot(frames).state.workspace.batches["b4"]).toMatchObject({ newItems: "start", state: "open" });
+    expect(lastSnapshot(frames).state.workspace.batches["b4"]).not.toHaveProperty("agentsAtOnce");
     await transport.send(inboxAdd("c2", "1793354400001-batchSettings-c2", settings({ close: true })));
     const after = lastSnapshot(frames).state;
     expect(after.workspace.batches["b4"]).toMatchObject({ state: "closed", doneAt: EMPTY.now });
@@ -1067,17 +1067,18 @@ describe("a batch's report and its settings on the fake engine (P3 Tasks 6 and 1
     expect(transport.inbox().map((entry) => entry.id)).toEqual(["1793354400001-batchSettings-c2"]);
   });
 
-  test("a done batch takes a close only; a closed or unknown one is the engine's note; agents at once outside 1 to 4 is invalid", async () => {
+  // Issue #35: a batch has no agents at once of its own; an older HUD's is read and dropped, never refused.
+  test("a done batch takes a close only; a closed or unknown one is the engine's note; an old agents at once is dropped", async () => {
     const transport = new FixtureTransport(state);
     const frames = recorder(transport);
-    await transport.send(inboxAdd("d0", "1793354399999-batchSettings-d0", settings({ batch: "b2", close: true, agentsAtOnce: 3 })));
+    await transport.send(inboxAdd("d0", "1793354399999-batchSettings-d0", settings({ batch: "b2", close: true, newItems: "start" })));
     expect(transport.inbox().find((entry) => entry.id === "1793354399999-batchSettings-d0")?.note).toBe("the batch is done: it takes only close");
     await transport.send(inboxAdd("d1", "1793354400000-batchSettings-d1", settings({ batch: "b2", close: true })));
     expect(lastSnapshot(frames).state.workspace.batches["b2"]).toMatchObject({ state: "closed", doneAt: EMPTY.now });
     expect(lastSnapshot(frames).reports["b2"]).toBeUndefined();
     await transport.send(inboxAdd("d2", "1793354400001-batchSettings-d2", settings({ batch: "b2", close: true })));
     expect(transport.inbox().map((entry) => [entry.id, entry.note])).toEqual([["1793354400001-batchSettings-d2", "no open batch has this id"]]);
-    expect(await transport.send(inboxAdd("d3", "1793354400002-batchSettings-d3", settings({ agentsAtOnce: 5 })))).toMatchObject({ ok: false, error: { code: "invalid" } });
+    expect(await transport.send(inboxAdd("d3", "1793354400002-batchSettings-d3", settings({ agentsAtOnce: 5 })))).toMatchObject({ ok: true });
   });
 });
 

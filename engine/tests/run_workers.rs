@@ -1197,7 +1197,7 @@ fn a_close_keeps_the_checks_in_flight_and_applies_their_result() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     let closed = engine.until(|frame| {
@@ -1270,7 +1270,7 @@ fn a_close_lets_an_open_pr_in_flight_finish() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     let closed = engine.until(|frame| {
@@ -1450,7 +1450,7 @@ fn a_running_item_of_a_closed_batch_is_followed_as_loose() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     let closed = engine.until(|frame| {
@@ -2072,7 +2072,7 @@ fn yes_to(engine: &mut Engine, frame: &Value, batch: &str, id: &str) {
 fn close_batch(engine: &mut Engine, batch: &str) {
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": batch, "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": batch, "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
 }
@@ -6548,7 +6548,7 @@ fn a_merged_item_of_a_closed_batch_moves_its_card_to_done() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": batch, "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": batch, "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     engine.until(|frame| {
@@ -6611,7 +6611,7 @@ fn a_merged_item_on_two_boards_moves_no_card() {
 
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
-        "doc": {"kind": "batchSettings", "batch": batch, "agentsAtOnce": null, "newItems": null,
+        "doc": {"kind": "batchSettings", "batch": batch, "newItems": null,
         "close": true, "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}),
     );
     engine.until(|frame| {
@@ -7809,7 +7809,7 @@ fn a_second_batch_over_a_posted_research_item_comments_nothing() {
     engine.until(|frame| report_of(frame).is_some_and(|card| card["posted"] == true));
     engine.send(
         &json!({"type": "inbox.add", "req": "c", "id": "1793534400007-batch-c",
-        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null,
+        "doc": {"kind": "batchSettings", "batch": "b1",
             "newItems": null, "close": true, "at": "2026-11-01T12:09:00.000Z",
             "doneAt": null, "note": null}}),
     );
@@ -7852,6 +7852,26 @@ fn served_in(folder: &std::path::Path) -> Vec<u32> {
         .collect()
 }
 
+/// Answers the start card `card` (`b1-1`) Start for acme-demo-17 alone, on `box`: every other
+/// row it decides is left out. Issue #35: a batch has no agents at once of its own, so a row
+/// the Start admits runs beside acme-demo-17 wherever a machine has a free place (acme-api-5 on
+/// the first machine), and its repository's dev server takes the same port. `box` is an ssh
+/// machine on this very host, so the two servers would race for one port: the one that loses
+/// ends at once, and a check on `box` finds the other one listening.
+fn start_17_alone_on_box(engine: &mut Engine, card: &Value) {
+    let left_out: Vec<String> = common::card_items(card)
+        .into_iter()
+        .filter(|item| item != "acme-demo-17")
+        .collect();
+    assert!(left_out.iter().any(|item| item == "acme-api-5"), "{card}");
+    let id = "1793534400005-answer-g";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "answer", "question": "b1-1", "questionAskedAt": card["askedAt"],
+        "answer": "Start", "leftOut": left_out, "attachments": [],
+        "rows": [{"item": "acme-demo-17", "tier": null, "host": "box", "flow": "feature"}],
+        "at": "2026-11-01T12:06:00.000Z", "doneAt": null, "note": null}}));
+}
+
 /// I8 on an ssh machine: the dev server the engine started on `box` ends with the engine, even
 /// an engine killed with no clean-up. The helper's stdin ends with the engine's process (as
 /// `sshd` hangs up on a closed link), so the helper stops its calls' groups (TERM, the grace,
@@ -7876,12 +7896,7 @@ fn a_box_dev_server_ends_with_a_killed_engine() {
     engine.start_with(START_ID, 1);
     let settled = engine.settled(START_ID);
     let card = common::gate(&settled).unwrap();
-    let id = "1793534400005-answer-g";
-    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
-        "kind": "answer", "question": "b1-1", "questionAskedAt": card["askedAt"],
-        "answer": "Start", "attachments": [],
-        "rows": [{"item": "acme-demo-17", "tier": null, "host": "box", "flow": "feature"}],
-        "at": "2026-11-01T12:06:00.000Z", "doneAt": null, "note": null}}));
+    start_17_alone_on_box(&mut engine, card);
     engine.logged_line(|line| line.contains("serve: the dev server started"));
     // The log line can come before the server wrote its pid.
     let deadline = std::time::Instant::now() + WAIT;
@@ -7937,12 +7952,7 @@ fn a_box_items_dev_server_and_its_qa_check_run_on_box() {
     engine.start_with(START_ID, 1);
     let settled = engine.settled(START_ID);
     let card = common::gate(&settled).unwrap();
-    let id = "1793534400005-answer-g";
-    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
-        "kind": "answer", "question": "b1-1", "questionAskedAt": card["askedAt"],
-        "answer": "Start", "attachments": [],
-        "rows": [{"item": "acme-demo-17", "tier": null, "host": "box", "flow": "feature"}],
-        "at": "2026-11-01T12:06:00.000Z", "doneAt": null, "note": null}}));
+    start_17_alone_on_box(&mut engine, card);
     engine.until(|frame| has_worker_id(frame, "acme-demo-17"));
     let deadline = std::time::Instant::now() + common::WAIT;
     while served_in(&box_clone).is_empty() {
@@ -7968,6 +7978,11 @@ fn a_box_items_dev_server_and_its_qa_check_run_on_box() {
         served_in(&site.path("code/demo")),
         Vec::<u32>::new(),
         "nothing serves in the first machine's clone"
+    );
+    assert_eq!(
+        served_in(&site.path("code/api")),
+        Vec::<u32>::new(),
+        "no other Item's dev server shares box's port on this one host"
     );
     for pid in served_in(&box_clone) {
         if !gone(pid) {

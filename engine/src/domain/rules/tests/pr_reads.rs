@@ -7621,121 +7621,28 @@ fn a_held_fix_survives_a_change_and_is_read_again_once_room_frees() {
     );
 }
 
-/// Task 6d: a fix escalation no room held keeps the PR's one escalation until a `retry` starts
-/// it and that start lands.
+// Issue #35: a FAIL's escalation takes back its own Worker's place, and a batch has no agents at
+// once of its own, so no room holds it (Task 6d's held fix escalation, its `retry` once room
+// frees and that `retry` under `showOnly` went with the batch's limit; a `retry` that meets no
+// room is `a_retry_with_every_slot_taken_blocks_the_item`'s).
+
+/// The new Worker's hand-over names why the Worker before it stopped (Task 6c: in its fenced
+/// note, never in the message).
 #[test]
-fn a_held_fix_escalation_keeps_the_prs_one_escalation_until_its_start_lands() {
+fn a_fix_escalation_names_the_blocked_reason_in_its_note() {
     let (mut state, inbox) = in_review();
     in_a_fix_round(&mut state, Some("gh-15"));
-    every_slot_taken(&mut state);
-    let text = "The fix did not hold.\nBLOCKED: tests are red";
-    let (held, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), text, None));
-    let mut held = held.state.unwrap();
-    assert_eq!(item_of(&held).class, Class::Blocked);
-    assert_eq!(fix_escalated(&held), None, "held: not spent");
-    free_the_slot(&mut held);
-    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
-
-    let retried = taken_patch(&held, &inbox, &doc_id, &retry);
-
-    assert!(branch_start(&retried.work).is_some(), "{:?}", retried.work);
-    let ran = apply_at(
-        &retried.state.unwrap(),
-        &inbox,
-        &started("acme-demo-15", false),
-    )
-    .unwrap()
-    .state
-    .unwrap();
-    assert_eq!(fix_escalated(&ran), Some(31));
-    assert_eq!(item_of(&ran).tier, Some(cell("c3/high")));
-}
-
-/// An escalation in a fix round that found no room waits for a `retry`, which starts it
-/// once there is room: the Item having a PR does not end it there.
-#[test]
-fn a_retry_of_a_fix_rounds_escalation_with_no_room_starts_it_once_there_is_room() {
-    let (mut state, inbox) = in_review();
-    in_a_fix_round(&mut state, Some("gh-15"));
-    every_slot_taken(&mut state);
-    // A working Worker's escalation takes over its own slot (`restart_room`): this one waits on
-    // the user, so it holds none (D24) and the escalation finds no room.
-    worker_mut(&mut state).state = WorkerState::Blocked;
-    let (blocked, work) = blocked_ended(&state, &inbox);
-    assert!(
-        !work
-            .iter()
-            .any(|work| matches!(work, Work::Stop { then: Some(_), .. })),
-        "{work:?}"
-    );
-    assert_eq!(item_of(&blocked).class, Class::Blocked);
-    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
-
-    let held = taken_patch(&blocked, &inbox, &doc_id, &retry);
-    assert_eq!(item_of(held.state.as_ref().unwrap()).class, Class::Blocked);
-
-    let mut room = blocked.clone();
-    free_the_slot(&mut room);
-    let patch = taken_patch(&room, &inbox, &doc_id, &retry);
-
-    assert_eq!(note_of_any(&patch.inbox[&doc_id]), None);
-    assert_eq!(
-        item_of(patch.state.as_ref().unwrap()).class,
-        Class::InReview
-    );
-}
-
-/// A `retry` of an escalation that waits starts nothing once the setting says so.
-#[test]
-fn a_retry_of_a_waiting_escalation_under_show_only_starts_nothing() {
-    let (mut state, inbox) = in_review();
-    in_a_fix_round(&mut state, Some("gh-15"));
-    every_slot_taken(&mut state);
-    // Its Worker waits on the user and holds no slot (D24): the escalation waits for room.
-    worker_mut(&mut state).state = WorkerState::Blocked;
-    let (mut blocked, _) = blocked_ended(&state, &inbox);
-    assert_eq!(item_of(&blocked).class, Class::Blocked);
-    free_the_slot(&mut blocked);
-    let mut inbox = inbox;
-    setting(&mut inbox, "otherPRs", "showOnly");
-    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
-
-    let patch = taken_patch(&blocked, &inbox, &doc_id, &retry);
-
-    assert_eq!(patch.work, Vec::<Work>::new());
-    assert_eq!(
-        note_of_any(&patch.inbox[&doc_id]),
-        Some(crate::domain::commands::HAS_A_PR)
-    );
-}
-
-/// The new Worker's hand-over names why the Worker before it stopped, not the `retry` (Task
-/// 6c: in its fenced note, never in the message).
-#[test]
-fn a_retrys_escalation_names_the_blocked_lines_reason() {
-    let (mut state, inbox) = in_review();
-    in_a_fix_round(&mut state, Some("gh-15"));
-    every_slot_taken(&mut state);
-    // A working Worker's escalation takes over its own slot (`restart_room`): this one waits on
-    // the user, so it holds none (D24) and the escalation finds no room.
+    // Its Worker waits on the user and holds no place (D24); an older blocked line stays.
     worker_mut(&mut state).state = WorkerState::Blocked;
     let it = state.items.get_mut(&item_id("acme-demo-15")).unwrap();
     it.add_line(&now(), "blocked: an older reason".to_owned());
-    it.add_line(
-        &Timestamp::from_epoch_millis(now().epoch_millis() + 1),
-        "blocked: tests are red".to_owned(),
-    );
-    let (mut blocked, _) = blocked_ended(&state, &inbox);
-    free_the_slot(&mut blocked);
-    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
 
-    let patch = taken_patch(&blocked, &inbox, &doc_id, &retry);
+    let (next, work) = blocked_ended(&state, &inbox);
 
-    let StartKind::Branch { text, .. } = start_after_the_stop(&patch.work) else {
-        panic!("{:?}", patch.work)
+    let StartKind::Branch { text, .. } = start_after_the_stop(&work) else {
+        panic!("{work:?}")
     };
     assert!(!text.contains("tests are red"), "{text}");
-    let next = patch.state.unwrap();
     let pending = crate::domain::worker::handover_of(item_of(&next)).unwrap();
     assert_eq!(pending.reason(), "tests are red");
 }
@@ -7774,10 +7681,7 @@ fn an_escalated_cherry_pick_with_no_room_stays_held() {
         &item_id("acme-demo-15"),
         &mut it,
         "stuck",
-        Some(crate::domain::dispatch::Held::Batch {
-            name: "Epic acme/demo#100".to_owned(),
-            agents: 1,
-        }),
+        Some(crate::domain::dispatch::Held::Machine(local())),
         &BTreeMap::new(),
         &now(),
         crate::domain::flow::PlanRule::RatingAsks,

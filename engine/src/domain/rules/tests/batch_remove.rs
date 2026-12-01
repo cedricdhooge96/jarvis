@@ -16,7 +16,7 @@ const REMOVE: &str = "1793534400600-batch-settings-b";
 /// A `batchSettings` doc for `b1` with `fields` set over a plain one.
 fn settings(fields: &Value) -> InboxDoc {
     let mut doc = json!({
-        "kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
         "close": false, "at": NOW, "doneAt": null, "note": null
     });
     for (key, value) in fields.as_object().unwrap() {
@@ -359,7 +359,7 @@ fn a_remove_of_a_batch_that_is_not_closed_is_refused() {
         &closed,
         &inbox,
         REMOVE,
-        &settings(&json!({"agentsAtOnce": 1})),
+        &settings(&json!({"newItems": "start"})),
     );
     assert_eq!(note_of(&patch.inbox[&id(REMOVE)]), Some(ONLY_REMOVE));
 }

@@ -178,7 +178,7 @@ describe("the batch report (board 6.3, D9 P3-F A)", () => {
     const app = mountApp({ fixture: boardBatches() });
     const card = await report();
     await userEvent.click(within(card).getByRole("button", { name: "Close the batch" }));
-    await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b2", close: true, agentsAtOnce: null, newItems: null })]));
+    await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b2", close: true, newItems: null })]));
     // Closed, the batch has no report; it stays in the list, closed, for its Remove (issue #14).
     await waitFor(() => expect(screen.queryByRole("region", { name: "BATCH epic #40 · DONE" })).toBeNull());
     expect(within(batches()).getByRole("button", { name: /^epic #40 · closed/ })).toBeVisible();
@@ -187,11 +187,12 @@ describe("the batch report (board 6.3, D9 P3-F A)", () => {
   test("all_done_for_now_opens_the_report_on_close", async () => {
     window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
     const app = mountApp({ fixture: boardBatches() });
-    const chip = await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^iteration 12 · 1\/1 · all done for now/ });
-    // A growing source's batch does not open its report by itself.
+    // Its chip in the right column says so; a growing source's batch does not open its report by itself.
+    expect(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^iteration 12 · 1\/1 · all done for now/ })).toBeVisible();
     expect(screen.queryByRole("region", { name: /^BATCH iteration 12/ })).toBeNull();
-    await userEvent.click(chip);
-    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=run]")!;
+    // Issue #35: its menu opens from the cog on its chip over the hive; its Close shows the report first.
+    await userEvent.click(await screen.findByRole("button", { name: "Settings of iteration 12" }));
+    const menu = await waitFor(() => document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=run]")!);
     await userEvent.click(within(menu).getByRole("button", { name: "Close the batch" }));
     const card = await screen.findByRole("region", { name: "BATCH iteration 12 · ALL DONE FOR NOW" });
     expect(written(app)).toEqual([]);
@@ -244,7 +245,6 @@ test("a_board_error_and_a_refused_batch_are_framed_rows", async () => {
         kind: "newBatch",
         source: { type: "epic", ref: "acme/demo#52" },
         name: null,
-        agentsAtOnce: 2,
         newItems: "ask",
         toggles: { copilot: true },
         at: fixtureTime(-120_000),
@@ -271,30 +271,45 @@ test("a_board_error_and_a_refused_batch_are_framed_rows", async () => {
   expect(refused!.contains(within(refused!).getByRole("button", { name: "Close the note" }))).toBe(true);
 });
 
-describe("each batch's own menu (Ruling R19)", () => {
-  test("agents at once and the rule for new Items act at once, each one batchSettings doc", async () => {
+describe("each batch's own menu, from the cog on its chip over the hive (Ruling R19, issue #35)", () => {
+  /** The cog on batch `name`'s chip over the hive. */
+  const cog = (name: string) => screen.findByRole("button", { name: `Settings of ${name}` });
+  const menuOf = (batch: string) => document.querySelector<HTMLElement>(`[data-part=batch-menu][data-batch=${batch}]`);
+
+  test("the cog opens the menu under the chips and a press on the chip still filters; the rule for new Items acts at once", async () => {
     window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
     const app = mountApp({ fixture: boardBatches() });
-    await userEvent.click(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^label ui/ }));
-    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b4]")!;
-    await userEvent.click(within(menu).getByRole("button", { name: "More agents" }));
-    await waitFor(() => expect(within(menu).getByRole("spinbutton")).toHaveValue("3"));
+    const settings = await cog("label ui");
+    expect(settings).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(settings);
+    const menu = await waitFor(() => menuOf("b4")!);
+    expect(settings).toHaveAttribute("aria-expanded", "true");
+    expect(settings.getAttribute("aria-controls")).toBe(menu.id);
+    // Over the hive, not in the right column; with no agents at once of its own (the machine's is the one limit).
+    expect(menu.closest("[data-part=batches]")).toBeNull();
+    expect(within(menu).queryByRole("spinbutton")).toBeNull();
+    expect(within(menu).queryByText(/agents at once/i)).toBeNull();
+    // A press on the chip filters the hive, as before; the menu stays open.
+    const chip = screen.getByRole("radio", { name: /^label ui/ });
+    await userEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-checked", "true");
+    expect(menuOf("b4")).not.toBeNull();
     await userEvent.click(within(menu).getByRole("radio", { name: "Start" }));
-    await waitFor(() =>
-      expect(written(app)).toEqual([
-        expect.objectContaining({ kind: "batchSettings", batch: "b4", agentsAtOnce: 3, newItems: null, close: false }),
-        expect.objectContaining({ kind: "batchSettings", batch: "b4", agentsAtOnce: null, newItems: "start", close: false }),
-      ]),
-    );
+    await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b4", newItems: "start", close: false })]));
+    expect(written(app)[0]).not.toHaveProperty("agentsAtOnce");
     // The engine keeps the newest taken change of a batch only (P3 Task 6), as the fake does.
     await waitFor(() => expect(app.transport.inbox().map((entry) => entry.kind === "batchSettings" && entry.newItems)).toEqual(["start"]));
+    // The cog shuts it again; a live batch has no chip in the right column (its menu is the cog's).
+    await userEvent.click(settings);
+    expect(menuOf("b4")).toBeNull();
+    expect(within(batches()).queryByRole("button", { name: /^label ui/ })).toBeNull();
   });
 
   test("close asks first while Items are not done: they go on as loose work (Ruling R16)", async () => {
     window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
     const app = mountApp({ fixture: boardBatches() });
-    await userEvent.click(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^label ui/ }));
-    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b4]")!;
+    await userEvent.click(await cog("label ui"));
+    const menu = await waitFor(() => menuOf("b4")!);
     await userEvent.click(within(menu).getByRole("button", { name: "Close the batch" }));
     const dialog = await screen.findByRole("dialog", { name: "Close label ui?" });
     // Issue #14: what stops, then what goes on: #120's Worker runs on as loose work.
@@ -311,8 +326,8 @@ describe("each batch's own menu (Ruling R19)", () => {
     fixture.hud.items["acme-demo-121"] = { ...fixture.hud.items["acme-demo-120"]!, n: 121, title: "Fix the footer", class: "todo", batch: "b4", worker: null, pr: null };
     fixture.hud.questions["acme-demo-121-1"] = { kind: "choice", item: "acme-demo-121", question: "Which footer?", evidence: "", options: ["Top", "Bottom"], draft: null, askedAt: fixture.now } as never;
     const app = mountApp({ fixture });
-    await userEvent.click(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^label ui/ }));
-    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b4]")!;
+    await userEvent.click(await cog("label ui"));
+    const menu = await waitFor(() => menuOf("b4")!);
     await userEvent.click(within(menu).getByRole("button", { name: "Close the batch" }));
     const dialog = await screen.findByRole("dialog", { name: "Close label ui?" });
     const detail = dialog.querySelector<HTMLElement>("[data-part=confirm-detail]")!;
@@ -323,13 +338,27 @@ describe("each batch's own menu (Ruling R19)", () => {
     await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b4", close: true, dropQuestions: true })]));
   });
 
+  test("a done batch's cog opens its menu: its report, and Close; no rule for new Items (the engine takes only its close)", async () => {
+    window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
+    mountApp({ fixture: boardBatches() });
+    await userEvent.click(await cog("epic #40"));
+    const menu = await waitFor(() => menuOf("b2")!);
+    expect(within(menu).queryByRole("radiogroup", { name: "New Items" })).toBeNull();
+    expect(within(menu).getByRole("button", { name: "Close the batch" })).toBeVisible();
+    await userEvent.click(within(menu).getByRole("button", { name: "Open the report" }));
+    expect(await report()).toBeVisible();
+    expect(menuOf("b2")).toBeNull();
+  });
+
   test("a closed batch's chip opens its Remove, which asks first and writes one remove doc (issue #14)", async () => {
     window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
     const fixture = boardBatches();
     fixture.hud.workspace.batches["b2"] = { ...fixture.hud.workspace.batches["b2"]!, state: "closed" };
     const app = mountApp({ fixture });
+    // A closed batch has no chip, so no cog, over the hive: its Remove is in the right column.
+    expect(screen.queryByRole("button", { name: "Settings of epic #40" })).toBeNull();
     await userEvent.click(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^epic #40 · closed/ }));
-    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b2]")!;
+    const menu = menuOf("b2")!;
     expect(within(menu).queryByRole("button", { name: "Close the batch" })).toBeNull();
     await userEvent.click(within(menu).getByRole("button", { name: "Remove the batch" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove epic #40?" });
@@ -343,8 +372,8 @@ describe("each batch's own menu (Ruling R19)", () => {
 
   test("a batch's board error, a refused change and a refused new batch each say why", async () => {
     window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
-    const refusedChange = { id: "1793352000000-batchSettings-r1", kind: "batchSettings", batch: "b4", agentsAtOnce: 4, newItems: null, close: false, at: "2026-10-30T09:20:00Z", doneAt: "2026-10-30T09:20:01Z", note: "no open batch has this id" } as InboxEntry;
-    const refusedBatch = { id: "1793352000001-newBatch-r2", kind: "newBatch", source: { type: "epic", ref: "acme/demo#52" }, name: null, agentsAtOnce: 2, newItems: "ask", at: "2026-10-30T09:20:00Z", doneAt: "2026-10-30T09:20:01Z", note: "acme/demo#52 is not an epic" } as InboxEntry;
+    const refusedChange = { id: "1793352000000-batchSettings-r1", kind: "batchSettings", batch: "b4", newItems: "start", close: false, at: "2026-10-30T09:20:00Z", doneAt: "2026-10-30T09:20:01Z", note: "no open batch has this id" } as InboxEntry;
+    const refusedBatch = { id: "1793352000001-newBatch-r2", kind: "newBatch", source: { type: "epic", ref: "acme/demo#52" }, name: null, newItems: "ask", at: "2026-10-30T09:20:00Z", doneAt: "2026-10-30T09:20:01Z", note: "acme/demo#52 is not an epic" } as InboxEntry;
     const fixture = boardBatches({ inbox: [refusedChange, refusedBatch] });
     fixture.hud.workspace.batches["run"]!.boardError = "project acme/6 is gone";
     mountApp({ fixture });
@@ -359,12 +388,12 @@ describe("each batch's own menu (Ruling R19)", () => {
     await waitFor(() => expect(within(list).queryByText(/^label ui: Jarvis did not take the change/)).toBeNull());
   });
 
-  test("a remote tab has the menu: the engine's gate takes a batchSettings doc from a paired browser", async () => {
+  test("a remote tab has the cog and the menu: the engine's gate takes a batchSettings doc from a paired browser", async () => {
     window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
     const app = mountApp({ fixture: boardBatches(), role: "remote" });
-    await userEvent.click(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^label ui/ }));
-    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b4]")!;
-    await userEvent.click(within(menu).getByRole("button", { name: "Fewer agents" }));
-    await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b4", agentsAtOnce: 1 })]));
+    await userEvent.click(await cog("label ui"));
+    const menu = await waitFor(() => menuOf("b4")!);
+    await userEvent.click(within(menu).getByRole("radio", { name: "Start" }));
+    await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b4", newItems: "start" })]));
   });
 });

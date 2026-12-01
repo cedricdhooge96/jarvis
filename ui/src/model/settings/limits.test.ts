@@ -186,12 +186,12 @@ describe("what holds work now", () => {
     const items = [itemOf("acme-demo-31", { n: 31, title: "Cache the token", batch: "run" } as never), itemOf("acme-demo-108", { n: 108, title: "Fix total rounding" })];
     // Task 17 M1, Ruling R43: the engine's sentences, each with its reason; the row shows the board's word.
     const holds = [
-      { item: "acme-demo-31", reason: "waits: iteration 12 runs 2 agents at once", wait: "batch" as const },
+      { item: "acme-demo-31", reason: "waits for a free agent place on This machine", wait: "agent" as const },
       { item: "acme-demo-108", reason: "usage above 95 %: starts wait", wait: "usage" as const },
       { item: "acme-demo-9", reason: "Build box is down", wait: "machineDown" as const },
     ];
     expect(holdRows(viewOf({ items, holds, batchNames: { run: "iteration 12" } }))).toEqual([
-      { item: "acme-demo-31", n: "#31", title: "Cache the token", batch: "iteration 12", word: "BATCH FULL", reason: "waits: iteration 12 runs 2 agents at once", repo: "acme/demo" },
+      { item: "acme-demo-31", n: "#31", title: "Cache the token", batch: "iteration 12", word: "NO FREE MACHINE", reason: "waits for a free agent place on This machine", repo: "acme/demo" },
       { item: "acme-demo-108", n: "#108", title: "Fix total rounding", batch: "loose", word: "USAGE", reason: "usage above 95 %: starts wait", repo: "acme/demo" },
       { item: "acme-demo-9", n: "acme-demo-9", title: "", batch: null, word: "NO FREE MACHINE", reason: "Build box is down", repo: null },
     ]);

@@ -108,7 +108,7 @@ describe("the Agents in the app: the research session and design Agents and the 
   // escalation step: the user's ruling of 2026-11-15), gh-11, and gh-7 after the pick.
   it("starts acme/7 with 4 agents at once: its start card lists #8, which waits for the Start's research session", async () => {
     const started = await newBatch(iterationOf("acme/7"), { agentsAtOnce: 4 });
-    expect(started.agentsAtOnce).toBe(4);
+    expect(started).not.toHaveProperty("agentsAtOnce");
     const gate = await waitForGate();
 
     // The start card lists #8 on its own Tier. User-flow P4 (D5): the hand-off is the Research flow's, which the user

@@ -12,24 +12,9 @@ pub(super) fn now() -> Timestamp {
 }
 
 pub(super) fn take_at(state: &HudState, id: &InboxId, doc: &InboxDoc) -> Option<Taking> {
-    let now = now();
-    take(
-        state,
-        &BTreeMap::new(),
-        id,
-        doc,
-        &WorkContext {
-            wake: Wake { now: &now },
-            clones: &[],
-            write_guard: false,
-            ports: &crate::domain::dispatch::PortFacts::default(),
-            windows: None,
-            workspace: None,
-            machines: &[],
-            failed_clones: &[],
-        },
-        BoardCommit::Landed,
-    )
+    in_context(&now(), &[], |ctx| {
+        take(state, &BTreeMap::new(), id, doc, ctx, BoardCommit::Landed)
+    })
 }
 
 pub(super) fn apply_at(
@@ -50,7 +35,6 @@ pub(super) fn start_doc(source: &Value) -> InboxDoc {
         "kind": "newBatch",
         "source": source,
         "name": null,
-        "agentsAtOnce": 2,
         "newItems": "ask",
         "at": "2026-11-01T11:59:00Z",
         "doneAt": null,
@@ -1201,11 +1185,11 @@ pub(super) fn ready_and_published(
 /// The Item that holds the one agent slot in [`every_slot_taken`].
 pub(super) const SLOT_HOLDER: &str = "acme-demo-98";
 
-/// Takes every agent slot, as a reached Max starts did before user-flow P3 (Ruling R3 ports
-/// those tests here): the newest batch runs one agent at once, and the Item [`SLOT_HOLDER`], with
-/// no PR, holds that slot with a working Worker.
+/// Takes every agent place, as a reached Max starts did before user-flow P3 (Ruling R3 ports
+/// those tests here): the rules' contexts run on one machine of one agent at once
+/// ([`one_place`]), and the Item [`SLOT_HOLDER`], with no PR, holds that place with a working
+/// Worker.
 pub(super) fn every_slot_taken(state: &mut HudState) {
-    state.workspace.last_mut().expect("a batch").agents_at_once = 1;
     let holder: crate::domain::Item = serde_json::from_value(json!({
         "n": 98, "repo": "acme/demo", "title": "Holds the slot", "source": "board",
         "class": "todo", "worker": {"state": "working", "port": null, "id": "fake-acme-demo-98"},
@@ -1213,33 +1197,42 @@ pub(super) fn every_slot_taken(state: &mut HudState) {
     }))
     .unwrap();
     put(state, item_id(SLOT_HOLDER), holder);
+    one_place(state, 1);
 }
 
 /// Gives room again after [`every_slot_taken`], as a raised Max starts did: its holder's Worker
-/// is done, and the batch runs the most agents at once (4), so the fixture's other working
-/// Workers leave a slot free.
+/// is done, and the machine runs the most agents at once (4), so the fixture's other working
+/// Workers leave a place free.
 pub(super) fn free_the_slot(state: &mut HudState) {
     let holder = state
         .items
         .get_mut(&item_id(SLOT_HOLDER))
         .expect("the holder");
     holder.worker.as_mut().expect("its Worker").state = WorkerState::Done;
-    state.workspace.last_mut().expect("a batch").agents_at_once = 4;
+    one_place(state, 4);
 }
 
-/// The hold line of [`every_slot_taken`]: one agent at once, every place in the batch taken.
+/// Runs this test's rules contexts on one machine, `local`, with `agents` agents at once and
+/// a clone of each repository of `state` and of the fixtures (issue #35: the machine's agents
+/// at once is the one limit; `rules::one_place_for_tests`).
+pub(super) fn one_place(state: &HudState, agents: u8) {
+    let mut repos: BTreeSet<RepoName> = state
+        .items
+        .values()
+        .filter_map(|item| RepoName::new(&item.repo).ok())
+        .collect();
+    repos.extend(
+        crate::domain::setup_card::examples::REPOS
+            .iter()
+            .filter_map(|repo| RepoName::new(*repo).ok()),
+    );
+    crate::domain::rules::one_place_for_tests(Some((agents, repos.into_iter().collect())));
+}
+
+/// The hold line of [`every_slot_taken`] and [`one_place`]: every place on the one machine
+/// taken (P3 Task 7, `Held::Machine`).
 pub(super) fn slot_line() -> String {
-    batch_line(1)
-}
-
-/// The hold line of a start in the rules' fixtures' batch while it runs `agents` agents at
-/// once (P3 Task 7, `Held::Batch`).
-pub(super) fn batch_line(agents: u8) -> String {
-    crate::domain::dispatch::Held::Batch {
-        name: "Epic acme/demo#100".to_owned(),
-        agents,
-    }
-    .next()
+    crate::domain::dispatch::Held::Machine(local()).next()
 }
 
 /// Puts `item` in `state` as `id`, in its newest batch (an Item a test adds to a batch).

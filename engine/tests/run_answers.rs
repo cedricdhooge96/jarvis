@@ -83,7 +83,7 @@ fn settled(site: &Site, fake: &testkit::github::FakeGithub) -> (Engine, Value) {
     settled_with(site, fake, 2)
 }
 
-/// [`settled`] with the batch's `agents_at_once` agents at once.
+/// [`settled`] with the local machine's `agents_at_once` agents at once.
 fn settled_with(
     site: &Site,
     fake: &testkit::github::FakeGithub,
@@ -136,9 +136,9 @@ fn worker_state<'a>(frame: &'a Value, id: &str) -> &'a Value {
     &item(frame, id)["worker"]["state"]
 }
 
-/// Task 8: Yes dispatches the Todo Items in the plan's order under the batch's agents at
-/// once (1 here): the first gets its Worker, `working`, and one `--bg` starts it
-/// (Task 11); the next waits for a slot.
+/// Task 8: Yes dispatches the Todo Items in the plan's order under the machine's agents at
+/// once (1 here, the one limit since issue #35): the first gets its Worker, `working`, and one
+/// `--bg` starts it (Task 11); the next waits for a place on the machine.
 #[test]
 fn answering_yes_dispatches_in_order_under_max_workers() {
     let site = Site::new();
@@ -160,9 +160,10 @@ fn answering_yes_dispatches_in_order_under_max_workers() {
     assert_eq!(worker_state(&working, "acme-demo-17"), "working");
     assert_eq!(item(&working, "acme-demo-17")["next"], Value::Null);
     assert!(item(&working, "acme-api-5")["worker"].is_null());
+    let local = working["hosts"][0]["name"].as_str().unwrap();
     assert_eq!(
         item(&working, "acme-api-5")["next"],
-        "waits: My iteration in acme/7 runs 1 agent at once"
+        format!("waits for a free agent place on {local}").as_str()
     );
     engine.until(|frame| item(frame, "acme-demo-17")["worker"]["id"].is_string());
     let starts: Vec<Value> = site
@@ -791,8 +792,8 @@ fn an_item_started_on_the_second_machine_runs_its_later_steps_there() {
     );
 }
 
-/// Review Focus 5 through the actor (P3 Task 7): the local machine runs one agent at once, below
-/// the batch's four, so the second start waits for a free agent place on the machine; raising the
+/// Review Focus 5 through the actor (P3 Task 7): the local machine runs one agent at once (the one
+/// limit, issue #35), so the second start waits for a free agent place on the machine; raising the
 /// machine's agents at once (`hosts.set`) settles the batch again and the held Item starts.
 #[test]
 fn a_machine_limit_holds_a_start_until_hosts_set_raises_it() {

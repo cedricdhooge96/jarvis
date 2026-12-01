@@ -13,8 +13,8 @@
 //!
 //! The rate card's "Rate <n>" ([`RatePace::ahead`]) rates just in time: at most `<n>` of the
 //! batch's Items wait rated and not started ([`rated_ahead`]), so a wave goes out as Items
-//! start. "Rate all" sets no such bound. The bound is the user's number on the card, never the
-//! batch's agents at once.
+//! start. "Rate all" sets no such bound. The bound is the user's number on the card, never a
+//! machine's agents at once.
 //!
 //! One wave raises at most one `notify` ([`RatePace::rang`]): its first rating Question rings
 //! when the batch held no open rating Question before it (the user, answering already, meets

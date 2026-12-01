@@ -95,12 +95,11 @@ impl From<Refusal> for ProtocolError {
 /// - [`Source::Remote`] may send no `settings` doc: the usage rules and the rate card's
 ///   threshold are limits, which a remote device may not raise (Ruling R30, §10 rule 7); the
 ///   HUD shows them read only there.
-/// - [`Source::Remote`] may send a `newBatch` or `batchSettings` doc with any agents at once,
-///   a raise too (final review M4, a ruling, not an oversight): a batch's number only shares
-///   what the desktop allows. Every start also needs a free place on its machine
+/// - [`Source::Remote`] may send a `newBatch` or `batchSettings` doc: a batch has no agents at
+///   once of its own (issue #35). Every start needs a free place on its machine
 ///   (`HostSettings.agentsAtOnce`, set only by `hosts.set`, which a remote device may not send)
 ///   and passes the usage rules (a `settings` doc, which it may not send either), so a remote
-///   raise cannot run more agents, or spend more usage, than the desktop's limits let through.
+///   batch cannot run more agents, or spend more usage, than the desktop's limits let through.
 /// - A request over [`SEND_LIMIT`] as a JSON line is `too_large`, for every source; on stdin
 ///   this counts each line once more, which the line reader's own cap does not replace (the
 ///   reader's cap is [`MAX_LINE_BYTES`], above the limit).

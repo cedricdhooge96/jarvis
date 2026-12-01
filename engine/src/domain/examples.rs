@@ -279,12 +279,3 @@ pub(crate) fn put_batch(state: &mut crate::domain::HudState) -> &mut crate::doma
     state.workspace.batches.insert(id, batch);
     state.workspace.last_mut().unwrap()
 }
-
-/// The hold of a start in [`put_batch`]'s batch while it runs `agents` agents at once (P3
-/// Task 7): `waits: My iteration in acme/6 runs <n> agents at once`.
-pub(crate) fn batch_full(agents: u8) -> crate::domain::dispatch::Held {
-    crate::domain::dispatch::Held::Batch {
-        name: "My iteration in acme/6".to_owned(),
-        agents,
-    }
-}

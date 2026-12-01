@@ -1,29 +1,20 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useSendLock } from "../hooks/useSendLock";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { BatchChange } from "../hooks/useBatchChange";
 import { useWide } from "../hooks/useWide";
 import { boardErrorText } from "../model/banner";
-import { AGENTS_AT_ONCE } from "../model/batches";
-import { closeWords, NEW_ITEMS_OPTIONS, REFUSAL_SEEN_KEY, removeWords, REPORTS_SHOWN_KEY, reportToOpen, seenNotes, shownReports, type BatchEntry } from "../model/batchMenu";
+import { listed, REFUSAL_SEEN_KEY, REPORTS_SHOWN_KEY, reportToOpen, seenNotes, shownReports, type BatchEntry, type BatchOpened } from "../model/batchMenu";
 import type { ReportView } from "../model/batchReport";
-import { inboxBatchSettings } from "../model/inboxDocs";
 import type { BatchId } from "../protocol/generated/BatchId";
 import type { ItemId } from "../protocol/generated/ItemId";
-import type { NewItems } from "../protocol/generated/NewItems";
 import { readStored, writeStored } from "../store/stored";
+import { BatchMenu } from "./BatchMenu";
 import { BatchReport } from "./BatchReport";
-import { sendDoc, type Send } from "./send";
 import { Banner } from "./ui/Banner";
-import { Button } from "./ui/Button";
 import { ChipToggle } from "./ui/ChipToggle";
-import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { IconButton } from "./ui/IconButton";
 import { Label } from "./ui/Label";
 import { CloseIcon } from "./ui/LineIcon";
-import { Pane } from "./ui/Pane";
-import { Segmented } from "./ui/Segmented";
 import { Cluster, Stack } from "./ui/Stack";
-import { Stepper } from "./ui/Stepper";
-import { Switch } from "./ui/Switch";
 
 /** How many closed refusal notes the viewer's storage keeps. */
 const NOTES_KEPT = 20;
@@ -42,22 +33,26 @@ function ClosableNote({ onClose, children, ...div }: { onClose(): void; children
   );
 }
 
-/** What shows under the chips: one batch's menu, or its report. */
-type Opened = { batch: BatchId; part: "menu" | "report" } | null;
+/** The id of a batch's opened part (its menu or its report): its chip's and its cog's `aria-controls`. */
+export function batchPartId(base: string, batch: BatchId): string {
+  return `${base}-${batch}`;
+}
 
 export type BatchesProps = {
-  /** The batches with a chip (`batchEntries`). */
+  /** The batches with a chip, then the closed ones (`batchEntries`). */
   entries: readonly BatchEntry[];
   /** Each batch's report in the board's words (`reportView`), by batch: a done batch's, or a growing batch's all done for now. */
   reports: Readonly<Partial<Record<BatchId, ReportView>>>;
   /** The newest `newBatch` doc the engine refused (`refusedBatch`); null: none. */
   refusal: { id: string; text: string } | null;
+  /** What of a batch is open (`BatchOpened`): the App holds it, as the cog over the hive opens a batch's menu. */
+  opened: BatchOpened;
+  onOpen(opened: BatchOpened): void;
+  /** The ids its parts take (`batchPartId`), shared with the cogs over the hive. */
+  partIds: string;
   writable: boolean;
-  send: Send;
-  now(): number;
-  onNotice(text: string | null): void;
-  /** A change went through: the HUD says so. */
-  onSent(): void;
+  /** The batches' changes, shared with their menus (`useBatchChange`). */
+  changes: BatchChange;
   /** Whether a Retry of `item` is on its way, or not taken yet (the Item panel's lock). */
   retrying(item: ItemId): boolean;
   onRetry(item: ItemId): void;
@@ -65,59 +60,54 @@ export type BatchesProps = {
 };
 
 /**
- * The Batches list in the right column (D9 P3-F A, Ruling R19): "Batches", a chip per batch (green once done), each
- * opening that batch's own menu (board 4.3's "later the batch's own menu": agents at once 1 to 4, the rule for new
- * Items, Close; each change one `batchSettings` doc that acts at once, not staged: this is no Settings page) or, for a
- * done batch, its report (board 6.3). A done batch's report opens by itself once per viewer (`REPORTS_SHOWN_KEY`) and
- * then scrolls into view once (D17 U2 C); a
- * growing batch all done for now opens its report on Close, whose Close the batch closes it. Close asks first while
- * Items are not done (Ruling R16: they go on as loose work). Each batch's board error shows under the chips, and so do
- * a refused change's note and a refused new batch's (no refusal is silent); a remote tab has the same controls (the
- * engine's gate takes a `batchSettings` doc from a paired browser). Issue #14: Close says what stops and what goes on,
- * and offers to drop the open Questions of the Items that did not start (they stay in the closed batch); a closed
- * batch's chip opens its one action, Remove, which asks first (its Items, their Questions and its report leave Jarvis;
- * GitHub is not touched).
+ * The Batches list in the right column (D9 P3-F A, Ruling R19, issue #35): "Batches", a chip per batch that has a report
+ * (green once done) or is closed (`listed`). A live batch's menu opens from the cog on its chip over the hive (issue
+ * #35: the list was hard to find), so here a chip opens a done batch's report (board 6.3), a growing batch's all done
+ * for now, or a closed batch's one action, Remove (issue #14, `BatchMenu`). A done batch's report opens by itself once
+ * per viewer (`REPORTS_SHOWN_KEY`) and then scrolls into view once (D17 U2 C), as one opened from the batch's menu does;
+ * its Close the batch closes it. Each batch's board error shows under the chips, and so do a refused change's note and a
+ * refused new batch's (no refusal is silent); a remote tab has the same controls (the engine's gate takes a
+ * `batchSettings` doc from a paired browser).
  */
-export function Batches({ entries, reports, refusal, writable, send, now, onNotice, onSent, retrying, onRetry, copy }: BatchesProps) {
-  const [opened, setOpened] = useState<Opened>(null);
-  const [asking, setAsking] = useState<BatchEntry | null>(null);
-  // Issue #14: whether the close asked drops the open Questions of the Items that did not start.
-  const [dropQuestions, setDropQuestions] = useState(false);
-  const [removing, setRemoving] = useState<BatchEntry | null>(null);
+export function Batches({ entries, reports, refusal, opened, onOpen, partIds, writable, changes, retrying, onRetry, copy }: BatchesProps) {
   // The refusal notes the viewer closed, by their doc's id.
   const [notesSeen, setNotesSeen] = useState(() => seenNotes(readStored(REFUSAL_SEEN_KEY)));
-  const lock = useSendLock();
-  const closeFocus = useRef<HTMLButtonElement>(null);
-  const removeFocus = useRef<HTMLButtonElement>(null);
-  const baseId = useId();
-  const partId = (batch: BatchId) => `${baseId}-${batch}`;
+  const partId = (batch: BatchId) => batchPartId(partIds, batch);
 
   // A done batch's report opens by itself once per viewer, one at a time: the first one not opened yet, while no report
   // is open (two batches done overnight: the second opens once the first is folded). A batch is kept as opened only when
-  // its report opens, by itself or from its chip; the ids of batches gone are dropped then. Set while rendering, as
-  // React keeps state from an earlier render; the viewer's storage follows in an effect.
+  // its report opens, by itself, from its chip or from its menu; the ids of batches gone are dropped then. Set while
+  // rendering, as React keeps state from an earlier render; the viewer's storage follows in an effect.
   const [opensOnce, setOpensOnce] = useState(() => shownReports(readStored(REPORTS_SHOWN_KEY)));
   // The batches that may have a report: a closed batch (issue #14: listed for its Remove) has none.
   const reported = entries.filter((entry) => entry.word !== "closed");
   const [kept, setKept] = useState(false);
-  function openReport(batch: BatchId) {
+  // The report counted as opened last, so one opened from the batch's menu is kept as opened once.
+  const [counted, setCounted] = useState<BatchId | null>(null);
+  function keepOpened(batch: BatchId) {
     setOpensOnce(new Set([...[...opensOnce].filter((id) => reported.some((entry) => entry.id === id)), batch]));
     setKept(true);
-    setOpened({ batch, part: "report" });
+    setCounted(batch);
+  }
+  function openReport(batch: BatchId, reveal: boolean) {
+    onOpen({ batch, part: "report", ...(reveal ? { reveal } : {}) });
   }
   // A report counts as open only while its batch is listed and not closed: Close the batch in it lets the next one open.
   const reportOpen = opened?.part === "report" && reported.some((entry) => entry.id === opened.batch);
-  // D17 U2 C: a report that opens by itself keeps its place under Needs you (R27) and scrolls into view once, by its
-  // nearest edge (a report already in view does not move), as P1's N1 brings the fix rounds into view. One the viewer
-  // opens from its chip does not move the column. Ruling R49: on a phone U1's "queue first" wins, so nothing scrolls
-  // there (the batch's green chip says it is done).
-  const wide = useWide();
-  const [reveal, setReveal] = useState<BatchId | null>(null);
-  const toOpen = reportOpen ? null : reportToOpen(entries, opensOnce);
-  if (toOpen !== null) {
-    openReport(toOpen);
-    setReveal(toOpen);
+  if (reportOpen && opened.batch !== counted) {
+    keepOpened(opened.batch);
   }
+  // D17 U2 C: a report that opens by itself, or from the batch's menu over the hive, keeps its place under Needs you
+  // (R27) and scrolls into view once, by its nearest edge (a report already in view does not move), as P1's N1 brings
+  // the fix rounds into view. One the viewer opens from its chip does not move the column. Ruling R49: on a phone U1's
+  // "queue first" wins, so nothing scrolls there (the batch's green chip says it is done).
+  const wide = useWide();
+  const toOpen = reportOpen ? null : reportToOpen(entries, opensOnce);
+  useEffect(() => {
+    if (toOpen !== null) {
+      onOpen({ batch: toOpen, part: "report", reveal: true });
+    }
+  }, [toOpen, onOpen]);
   useEffect(() => {
     if (kept) {
       writeStored(REPORTS_SHOWN_KEY, JSON.stringify([...opensOnce]));
@@ -125,16 +115,20 @@ export function Batches({ entries, reports, refusal, writable, send, now, onNoti
   }, [kept, opensOnce]);
   // The batch last brought into view: an effect run twice (React's StrictMode) scrolls once.
   const revealed = useRef<BatchId | null>(null);
+  const reveal = opened?.part === "report" && opened.reveal === true ? opened.batch : null;
   useEffect(() => {
-    if (reveal === null || revealed.current === reveal) {
+    if (reveal === null) {
+      revealed.current = null;
+      return;
+    }
+    if (revealed.current === reveal) {
       return;
     }
     revealed.current = reveal;
     if (wide) {
-      document.getElementById(`${baseId}-${reveal}`)?.scrollIntoView({ block: "nearest" });
+      document.getElementById(batchPartId(partIds, reveal))?.scrollIntoView({ block: "nearest" });
     }
-    setReveal(null);
-  }, [reveal, baseId, wide]);
+  }, [reveal, partIds, wide]);
 
   /** Closes a refusal note for this viewer (its doc's id kept, the newest few only). */
   function closeNote(id: string) {
@@ -143,34 +137,11 @@ export function Batches({ entries, reports, refusal, writable, send, now, onNoti
     setNotesSeen(next);
   }
   const shownRefusal = refusal !== null && !notesSeen.includes(refusal.id) ? refusal : null;
+  const chips = entries.filter(listed);
+  const errors = entries.filter((entry) => entry.boardError !== null || (entry.note !== null && !notesSeen.includes(entry.note.id)));
 
-  if (entries.length === 0 && shownRefusal === null) {
+  if (chips.length === 0 && errors.length === 0 && shownRefusal === null) {
     return null;
-  }
-
-  async function change(entry: BatchEntry, fields: { agentsAtOnce?: number; newItems?: NewItems; close?: boolean; dropQuestions?: boolean; remove?: boolean }, what: string) {
-    if (!writable || !lock.start(entry.id)) {
-      return;
-    }
-    const sent = await sendDoc(send, inboxBatchSettings(entry.id, fields, now()), what, onNotice);
-    lock.finish(entry.id);
-    if (sent) {
-      onSent();
-    }
-  }
-
-  /** Close in the menu: a growing batch all done for now shows its report first; Items not done ask first. */
-  function close(entry: BatchEntry) {
-    if (entry.report === "on-close") {
-      setOpened({ batch: entry.id, part: "report" });
-      return;
-    }
-    if (closeWords(entry.leaving, false) !== null) {
-      setDropQuestions(false);
-      setAsking(entry);
-      return;
-    }
-    void change(entry, { close: true }, "Close the batch");
   }
 
   const shown = opened === null ? null : (entries.find((entry) => entry.id === opened.batch) ?? null);
@@ -179,24 +150,25 @@ export function Batches({ entries, reports, refusal, writable, send, now, onNoti
   return (
     <section aria-label="Batches" data-part="batches">
       <Stack gap="normal">
-        <Cluster>
-          <Label tone="plain">Batches</Label>
-          {entries.map((entry) => {
-            const part = entry.report === "shown" ? "report" : "menu";
-            const isOpen = opened?.batch === entry.id;
-            return (
-              <ChipToggle
-                key={entry.id}
-                tone={entry.tone}
-                label={entry.word === "all done for now" ? `${entry.label} · all done for now` : entry.label}
-                expanded={isOpen}
-                controls={partId(entry.id)}
-                data-batch={entry.id}
-                onToggle={() => (isOpen ? setOpened(null) : part === "report" ? openReport(entry.id) : setOpened({ batch: entry.id, part }))}
-              />
-            );
-          })}
-        </Cluster>
+        {chips.length === 0 ? null : (
+          <Cluster>
+            <Label tone="plain">Batches</Label>
+            {chips.map((entry) => {
+              const isOpen = opened?.batch === entry.id && (entry.word === "closed" ? opened.part === "menu" : opened.part === "report");
+              return (
+                <ChipToggle
+                  key={entry.id}
+                  tone={entry.tone}
+                  label={entry.word === "all done for now" ? `${entry.label} · all done for now` : entry.label}
+                  expanded={isOpen}
+                  controls={partId(entry.id)}
+                  data-batch={entry.id}
+                  onToggle={() => (isOpen ? onOpen(null) : entry.word === "closed" ? onOpen({ batch: entry.id, part: "menu" }) : openReport(entry.id, false))}
+                />
+              );
+            })}
+          </Cluster>
+        )}
         {entries.flatMap((entry) => [
           ...(entry.boardError === null
             ? []
@@ -223,104 +195,16 @@ export function Batches({ entries, reports, refusal, writable, send, now, onNoti
             view={report}
             id={partId(shown.id)}
             writable={writable}
-            closing={shown.closing || lock.has(shown.id)}
+            closing={shown.closing || changes.busy(shown.id)}
             retrying={retrying}
             onRetry={onRetry}
-            onClose={() => void change(shown, { close: true }, "Close the batch")}
+            onClose={() => void changes.change(shown.id, { close: true }, "Close the batch")}
             copy={copy}
           />
         ) : shown && opened?.part === "menu" && shown.word === "closed" ? (
-          <Pane as="div" id={partId(shown.id)} data-part="batch-menu" data-batch={shown.id}>
-            <Pane.Label>{shown.name} · closed</Pane.Label>
-            <Pane.Actions>
-              <Button
-                ref={removeFocus}
-                data-action="remove-batch"
-                data-batch={shown.id}
-                disabled={!writable || shown.removing || lock.has(shown.id)}
-                onClick={() => setRemoving(shown)}
-              >
-                {shown.removing ? "Removing…" : "Remove the batch"}
-              </Button>
-            </Pane.Actions>
-          </Pane>
-        ) : shown && opened?.part === "menu" ? (
-          <Pane as="div" id={partId(shown.id)} data-part="batch-menu" data-batch={shown.id}>
-            <Pane.Label>
-              {shown.name}
-              {shown.word === null ? "" : ` · ${shown.word}`}
-            </Pane.Label>
-            <Stepper
-              value={shown.agentsAtOnce}
-              min={AGENTS_AT_ONCE.min}
-              max={AGENTS_AT_ONCE.max}
-              onChange={(agentsAtOnce) => void change(shown, { agentsAtOnce }, "Agents at once")}
-              label="Agents at once"
-              labelLook="row"
-            >
-              <Stepper.Minus data-action="step-agents-at-once" data-step="-1" aria-label="Fewer agents" />
-              <Stepper.Value name="agentsAtOnce" data-part="agents-at-once" />
-              <Stepper.Plus data-action="step-agents-at-once" data-step="1" aria-label="More agents" />
-            </Stepper>
-            <Segmented
-              label="New Items"
-              look="joined"
-              value={shown.newItems}
-              options={NEW_ITEMS_OPTIONS}
-              onValueChange={(newItems) => void change(shown, { newItems }, "New Items")}
-              data-part="new-items"
-            />
-            <Pane.Actions>
-              <Button ref={closeFocus} data-action="close-batch" data-batch={shown.id} disabled={!writable || shown.closing || lock.has(shown.id)} onClick={() => close(shown)}>
-                {shown.closing ? "Closing…" : "Close the batch"}
-              </Button>
-            </Pane.Actions>
-          </Pane>
+          <BatchMenu entry={shown} id={partId(shown.id)} writable={writable} changes={changes} onReport={(batch) => openReport(batch, true)} />
         ) : null}
       </Stack>
-      <ConfirmDialog
-        open={asking !== null}
-        title={`Close ${asking?.name ?? "the batch"}?`}
-        detail={asking === null ? "" : (closeWords(asking.leaving, dropQuestions) ?? "")}
-        confirmLabel="Close the batch"
-        onConfirm={() => {
-          const entry = asking;
-          setAsking(null);
-          if (entry !== null) {
-            void change(entry, dropQuestions ? { close: true, dropQuestions } : { close: true }, "Close the batch");
-          }
-        }}
-        onCancel={() => setAsking(null)}
-        returnFocus={closeFocus}
-        data-part="close-batch-dialog"
-      >
-        {asking !== null && asking.leaving.waiting + asking.leaving.blocked > 0 ? (
-          <Switch
-            checked={dropQuestions}
-            label="Drop their open Questions"
-            detail="The Items that did not start stay in the closed batch"
-            onCheckedChange={setDropQuestions}
-            data-action="drop-questions"
-          />
-        ) : null}
-      </ConfirmDialog>
-      <ConfirmDialog
-        open={removing !== null}
-        tone="danger"
-        title={`Remove ${removing?.name ?? "the batch"}?`}
-        detail={removing === null ? "" : removeWords(removing)}
-        confirmLabel="Remove"
-        onConfirm={() => {
-          const entry = removing;
-          setRemoving(null);
-          if (entry !== null) {
-            void change(entry, { remove: true }, "Remove the batch");
-          }
-        }}
-        onCancel={() => setRemoving(null)}
-        returnFocus={removeFocus}
-        data-part="remove-batch-dialog"
-      />
     </section>
   );
 }

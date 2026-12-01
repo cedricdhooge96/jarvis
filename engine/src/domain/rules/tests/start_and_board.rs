@@ -19,8 +19,8 @@ fn a_bad_scope_is_taken_with_its_note_and_begins_no_run() {
 }
 
 /// User-flow P3 Task 1 (port of the `start` doc's tests): a `newBatch` doc begins batch
-/// `b1`, booting, with its source, its name (the source's label when it names none), its
-/// agents at once and rule for new Items; the doc names the batch it made.
+/// `b1`, booting, with its source, its name (the source's label when it names none) and its
+/// rule for new Items; the doc names the batch it made.
 #[test]
 fn a_new_batch_doc_starts_one_batch() {
     let (state, inbox) = begin(&HudState::default(), START);
@@ -29,7 +29,6 @@ fn a_new_batch_doc_starts_one_batch() {
     assert_eq!(batch.state, BatchState::Booting);
     assert_eq!(batch.name, "Epic acme/demo#100");
     assert_eq!(batch.mark, "E100");
-    assert_eq!(batch.agents_at_once, 2);
     assert_eq!(batch.began_at, u64::try_from(now().epoch_millis()).unwrap());
     assert!(batch.repos.is_empty());
     assert_eq!(state.workspace.batch_ids, 1);

@@ -867,7 +867,7 @@ fn the_setups_review_row_decides_the_ratings_copilot() {
         engine.send(
             &json!({"type": "inbox.add", "req": "s", "id": START_ID, "doc": {
             "kind": "newBatch", "source": {"type": "list", "refs": ["acme/demo#19"]},
-            "name": null, "agentsAtOnce": 2, "newItems": "ask", "toggles": {"copilot": true},
+            "name": null, "newItems": "ask", "toggles": {"copilot": true},
             "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null}}),
         );
 
