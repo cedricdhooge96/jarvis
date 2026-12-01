@@ -71,10 +71,11 @@ export function DraftCard({ question, isEntering, answering, memory, writable, s
         <>
           {/* The Title field alone: a heading over it would say the same words twice (board 4.2, parity M2). */}
           <TextField label="Title" name="title" data-part="draft-title" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
-          <TextArea label="What" look="field" name="body" data-part="draft-body" rows={4} value={draft.body} onChange={(event) => setDraft({ ...draft, body: event.target.value })} />
+          <TextArea label="What" look="field" typing="prose" name="body" data-part="draft-body" rows={4} value={draft.body} onChange={(event) => setDraft({ ...draft, body: event.target.value })} />
           <TextArea
             label="Done when, one per line"
             look="field"
+            typing="prose"
             name="doneWhen"
             data-part="draft-done-when"
             rows={3}

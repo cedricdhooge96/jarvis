@@ -158,6 +158,13 @@ export function commandRefusal(text: string): string | null {
   if (/["']/.test(text)) {
     return "quotes are not supported";
   }
+  // Issue #11: a Mac's smart dashes and quotes (`LONG_DASHES`, `CURLY_QUOTES`), which the program would get as they are.
+  if (/[—–]/.test(text)) {
+    return "a long dash: use two hyphens (--)";
+  }
+  if (/[‘’“”]/.test(text)) {
+    return "a curly quote: use a straight one";
+  }
   const sign = [...text].find((each) => SHELL_SIGNS.includes(each));
   if (sign !== undefined) {
     return `\`${sign}\` is a shell sign, and the command runs with no shell`;
@@ -752,6 +759,40 @@ export function storedRunnerRefusal(view: SettingsView, repo: string, staged: re
   const list = setupDoc(view, repo, staged, 0)?.rows.allowList ?? [];
   const runner = list.find((entry) => entry.match === "prefix" && namesARunner(entry.text));
   return runner === undefined ? null : `Remove "${runner.text}" in Permissions first: it names a runner.`;
+}
+
+/** The rows that hold a command (`RepoSetup::command_refusal`'s): the install, the checks, the parts, the dev server. */
+const COMMAND_HOLDING_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer"]);
+
+/**
+ * Why a command row's value as it holds now needs a fix, in the engine's words, or null (issue #11): a command stored
+ * before the engine refused a long dash or a curly quote still reads as it was stored, and the engine refuses a new
+ * doc that holds it.
+ */
+export function storedSetupRefusal(row: SetupRow, value: unknown): string | null {
+  if (!COMMAND_HOLDING_ROWS.has(row)) {
+    return null;
+  }
+  const wire = setupWire(row, value);
+  return wire.ok ? null : wire.why;
+}
+
+/**
+ * Why the `repoSetup` doc that applies `staged` to `repo` is held back, or null: it writes back a SET HERE command row
+ * not staged whose stored command the engine now refuses (issue #11, `storedSetupRefusal`). It is never changed
+ * silently: the user fixes the row.
+ */
+export function storedCommandRefusal(view: SettingsView, repo: string, staged: readonly { row: SetupRow; value: SettingValue }[]): string | null {
+  for (const { row, shown } of rowsOf(view, repo)) {
+    if (shown.source.kind !== "setHere" || staged.some((each) => each.row === row)) {
+      continue;
+    }
+    const why = storedSetupRefusal(row, shown.value);
+    if (why !== null) {
+      return `Fix ${SETUP_LABELS[row]} first: ${why}.`;
+    }
+  }
+  return null;
 }
 
 /**

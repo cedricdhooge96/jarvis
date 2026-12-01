@@ -340,6 +340,7 @@ function MachinesScreen({ hosts, candidates, may, sshAliases, send, shell, onNot
             <div className={OTHER_FIELD}>
               <TextField
                 label="Another SSH alias"
+                typing="verbatim"
                 placeholder="alias from ~/.ssh/config"
                 value={other}
                 data-part="other-alias"

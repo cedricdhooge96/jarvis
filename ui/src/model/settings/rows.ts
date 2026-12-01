@@ -13,7 +13,7 @@ import { limitsRefusal } from "./limits";
 import { flowLayerRefusals, flowScopeOf, layerWith, MY_DEFAULTS, repoLayerWith, stagedOf as stagedFlows } from "./flows";
 import { newestMyDefaultsDoc } from "../flowLayers";
 import { mineKey, mineKeyOf } from "./myDefaults";
-import { setupKeyOf, setupValueOf, storedRunnerRefusal } from "./setupRows";
+import { setupKeyOf, setupValueOf, storedCommandRefusal, storedRunnerRefusal } from "./setupRows";
 import type { SettingsView } from "./view";
 
 /** A row's element id, from its setting's key: `setting-` and the key with every non-alphanumeric as a dash. */
@@ -151,8 +151,9 @@ export function unsendable(view: SettingsView, draft: Draft): { key: SettingKey;
         const named = setupKeyOf(key);
         return named?.repo === setupKey.repo ? [{ row: named.row, value: staged.value }] : [];
       });
-      const runner = storedRunnerRefusal(view, setupKey.repo, mine);
-      return runner === null ? [] : [{ key: setting.key, label: setting.label, why: runner }];
+      // And a stored command the engine now refuses (issue #11: a long dash) fails it too, until the user fixes it.
+      const stored = storedRunnerRefusal(view, setupKey.repo, mine) ?? storedCommandRefusal(view, setupKey.repo, mine);
+      return stored === null ? [] : [{ key: setting.key, label: setting.label, why: stored }];
     }
     const named = repoKeyOf(setting.key);
     if (named !== null) {

@@ -1,5 +1,5 @@
 import type { SettingKey, SettingValue } from "../../model/settings/settings";
-import { MOVED_ROWS_LINK, pageOfSetupRow, setupKeyOf, setupValueOf, stagedSetup, STATUS_WORDS } from "../../model/settings/setupRows";
+import { MOVED_ROWS_LINK, pageOfSetupRow, setupKeyOf, setupValueOf, stagedSetup, STATUS_WORDS, storedSetupRefusal } from "../../model/settings/setupRows";
 import { READ_ONLY_REPO_NOTE } from "../../model/role";
 import { START_TIMEOUT } from "../../model/setupCard";
 import type { SetupRow } from "../../protocol/generated/SetupRow";
@@ -79,12 +79,24 @@ function SetupRowOf({ shown, onStage }: { shown: ShownSetting; onStage: SetupTab
   const readOnly = setting.offer !== undefined && setting.offer.values.length === 0;
   const stage: Stage = (value) => onStage(setting.key, stagedSetup(value));
   const value = setupValueOf(shown.value);
+  // A command stored before the engine refused a long dash (issue #11) reads as stored: the row says it needs a fix. A
+  // staged value's refusal is the Apply bar's.
+  const stored = shown.tone === "staged" ? null : storedSetupRefusal(row, value);
   return (
     <ShownSettingRow
       shown={shown}
       place="fill"
       sourceAt="end"
       {...(readOnly ? { note: READ_ONLY_REPO_NOTE } : {})}
+      {...(stored === null
+        ? {}
+        : {
+            hint: (
+              <Pane.Note tone="danger" data-part="stored-refusal">
+                {`Needs a fix: ${stored}`}
+              </Pane.Note>
+            ),
+          })}
       {...(shown.followsDefault || readOnly ? {} : { onUseDefault: () => onStage(setting.key, null) })}
     >
       {readOnly ? (

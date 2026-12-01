@@ -2368,6 +2368,38 @@ mod tests {
         assert_eq!(store.state().workspace.setup_passed, None);
     }
 
+    /// Issue #11: a store whose `repoSetup` doc holds a command with a long dash (typed before
+    /// the long dash was refused) opens, the command as it was stored; a new doc that writes it
+    /// back is refused, naming the row, until the user fixes it.
+    #[test]
+    fn a_stored_command_with_a_long_dash_opens_and_a_new_doc_with_it_is_refused() {
+        let mut old: Value = serde_json::from_str(SCHEMA_10_P5).unwrap();
+        let rows = json!({"devServer": {"command": "pnpm dev \u{2014}port 3001", "port": 3001,
+            "workerPorts": 3011}});
+        old["inbox"]["1793534400010-repoSetup-m"]["rows"] = rows.clone();
+        let (_dir, mut store) = opened(&old);
+        let snapshot = store.snapshot();
+        let setup =
+            crate::domain::repo_setup::setup_of(&snapshot.state, &snapshot.inbox, "acme/demo");
+        let command = setup.dev_server.value.map(|server| server.command);
+        assert_eq!(
+            command.as_ref().map(ToString::to_string).as_deref(),
+            Some("pnpm dev \u{2014}port 3001")
+        );
+        assert!(command.and_then(|command| command.refusal()).is_some());
+
+        let doc: crate::domain::InboxDoc = serde_json::from_value(json!({"kind": "repoSetup",
+            "repo": "acme/demo", "rows": rows, "at": "2026-12-01T09:00:00.000Z",
+            "doneAt": null, "note": null}))
+        .unwrap();
+        let id = crate::domain::InboxId::new("1796000000000-repoSetup-n").unwrap();
+        let refused = store.add_inbox(id, doc).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "the dev server's command: a long dash: use two hyphens (--)"
+        );
+    }
+
     /// `gateway.set`'s switch: given, it commits with the settings; absent, the stored one
     /// stays.
     #[test]

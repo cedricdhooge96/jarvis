@@ -152,8 +152,6 @@ export function PermissionCard({ question, card, item, repos, role, isEntering, 
               value={text}
               error={refusal}
               disabled={isLocked}
-              spellCheck={false}
-              autoComplete="off"
               data-action="always-text"
               onChange={(event) => drafts.set(alwaysKey(question.id), event.target.value)}
               onKeyDown={(event) => {

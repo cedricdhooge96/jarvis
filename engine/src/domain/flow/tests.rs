@@ -296,6 +296,25 @@ fn own_step(point: &str, kind: &Value) -> Value {
         "settings": built("feature").steps[&BuiltInStep::Checks]})
 }
 
+/// Issue #11: a command step whose command holds a long dash or a curly quote (a Mac's smart
+/// dashes and quotes) is refused in a new layer; the layer's other own steps pass.
+#[test]
+fn an_own_command_with_a_long_dash_is_refused() {
+    let dashed = layer(&json!({"flows": {"feature": {"own": [own_step(
+        "afterImplement",
+        &json!({"kind": "command", "command": "pnpm lint \u{2014}fix"}),
+    )]}}}));
+    assert_eq!(
+        refusals(&dashed, &[]),
+        ["feature: Mine: the command: a long dash: use two hyphens (--)"]
+    );
+    let hyphens = layer(&json!({"flows": {"feature": {"own": [own_step(
+        "afterImplement",
+        &json!({"kind": "command", "command": "pnpm lint --fix"}),
+    )]}}}));
+    assert_eq!(refusals(&hyphens, &[]), Vec::<String>::new());
+}
+
 /// D17 (P4 Task 5, carry of Task 14): with an own step set at the desktop, a remote device's
 /// doc is refused when it changes the step's name, point, type, command, agent text or gate
 /// question, resets the own-step list, adds a step or deletes one; a switch of the own step

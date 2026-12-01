@@ -4,6 +4,7 @@ import { Label } from "./Label";
 import { recipe } from "./recipe";
 import { textLine } from "./textLine";
 import { FOCUS_RING } from "./focusRing";
+import { typingProps, type Typing } from "./typing";
 
 /**
  * A multi-line field in one of five looks: `note`, the QA card's red-bordered note on a failed
@@ -60,6 +61,12 @@ export type TextAreaProps = Omit<ComponentProps<"textarea">, "className" | "styl
   children?: ReactNode;
   /** The box's attach scope and file handlers; there is a box only with an adornment. */
   box?: FieldBoxProps;
+  /**
+   * What the browser may do to typed text (`typing.ts`, issue #11): by default `verbatim` for every look but `note`
+   * (a command, a Part's checks, an agent's instructions, a prompt, links: no spelling, no autocorrect), `prose` for
+   * `note`. A prose field in the `field` look (the draft's What, a plan's Change) sets `prose`.
+   */
+  typing?: Typing;
 };
 
 /** Sets a textarea's height to its text, now and whenever its width (so its wrapping) changes; returns how to stop. */
@@ -86,7 +93,7 @@ function growTo(area: HTMLTextAreaElement): () => void {
  * and the error, linked by `useId`, `htmlFor` and `aria-describedby`. It renders siblings, so
  * the caller's layout places them.
  */
-function TextAreaRoot({ label, labelLook = "caption", look = "note", error: problem, children, box: boxProps, id, ...textarea }: TextAreaProps) {
+function TextAreaRoot({ label, labelLook = "caption", look = "note", error: problem, children, box: boxProps, id, typing, ...textarea }: TextAreaProps) {
   const ownId = useId();
   const fieldId = id ?? ownId;
   const errorId = `${fieldId}-error`;
@@ -101,6 +108,7 @@ function TextAreaRoot({ label, labelLook = "caption", look = "note", error: prob
     <textarea
       id={fieldId}
       rows={look === "command" ? 1 : undefined}
+      {...typingProps(typing ?? (look === "note" ? "prose" : "verbatim"))}
       {...textarea}
       aria-invalid={hasError ? true : textarea["aria-invalid"]}
       aria-describedby={hasError ? [errorId, textarea["aria-describedby"]].filter(Boolean).join(" ") : textarea["aria-describedby"]}

@@ -263,7 +263,7 @@ export function PromptEditor({ scope, flow, step, shown, remote, here, instructi
               {remote ? (
                 <ReadOnlyBlock look="text" data-part="prompt-text" text={tab.text} />
               ) : (
-                <TextArea look="page" label="Your text" labelLook="hidden" spellCheck={false} value={tab.text} onChange={(event) => edit(event.target.value)} />
+                <TextArea look="page" label="Your text" labelLook="hidden" value={tab.text} onChange={(event) => edit(event.target.value)} />
               )}
               {tab.reset === null ? null : (
                 <Pane.Note tone="attention" data-part="reset-note">

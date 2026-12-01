@@ -379,7 +379,8 @@ function PickIssues({ send, repos, repo, onRepo, picked, onPicked, onListed }: P
   }
   const field = (key: keyof Filters, label: string) => (
     <Stack gap="tight">
-      <TextField label={label} name={key} value={typed[key]} onChange={(event) => setTyped({ ...typed, [key]: event.target.value })} />
+      {/* A label and a milestone are names GitHub matches as typed (issue #11); the search is prose. */}
+      <TextField label={label} name={key} typing={key === "search" ? "prose" : "verbatim"} value={typed[key]} onChange={(event) => setTyped({ ...typed, [key]: event.target.value })} />
     </Stack>
   );
   return (
@@ -473,6 +474,7 @@ function Describe({ draft, onDraft, attach, repos, repo, onRepo, flows, flow, on
         label="Describe the work"
         labelLook="hidden"
         look="field"
+        typing="prose"
         name="text"
         data-part="add-text"
         rows={4}

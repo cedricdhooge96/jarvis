@@ -10,7 +10,7 @@ import { applySteps, settled } from "./apply";
 import { changesOf, EMPTY_DRAFT, choose, refusal, type Draft } from "./draft";
 import { shownSettings, unsendable } from "./rows";
 import { settingsOf, type Setting, type SettingValue } from "./settings";
-import { commandRefusal, commandText, NONE, pageOfSetupRow, REPO_PAGES, reviewWire, SETUP_ROWS, setupKey, setupSettingsOf, setupWire, stagedSetup } from "./setupRows";
+import { commandRefusal, commandText, NONE, pageOfSetupRow, REPO_PAGES, reviewWire, SETUP_ROWS, setupKey, setupSettingsOf, setupWire, stagedSetup, storedSetupRefusal } from "./setupRows";
 import { viewOf } from "./test-support";
 import type { SettingsView } from "./view";
 
@@ -390,6 +390,34 @@ describe("an old stored runner prefix", () => {
   test("lets the Apply go once the staged allow list removes it", () => {
     const draft = chosen(withOld, { install: "pnpm i", allowList: stagedSetup([]) });
     expect(unsendable(withOld, draft)).toEqual([]);
+  });
+});
+
+// Issue #11: a command stored before the engine refused a long dash still reads, as stored; the engine refuses a new
+// doc that holds it, and an Apply writes a SET HERE row back. So its row says it needs a fix, and it holds every Setup
+// Apply of its repository back with that reason until it is fixed; it is never changed silently.
+describe("a stored command with a long dash", () => {
+  const DASHED = { command: "pnpm dev —port 3001", port: 3001, workerPorts: 3011, startTimeoutSecs: 30 };
+  const withDash = view({ repos: [{ ...SITE, setup: { ...SITE.setup, devServer: { value: DASHED, source: { kind: "setHere" } } } }] });
+  const WHY = "the dev server's command: a long dash: use two hyphens (--)";
+
+  test("its row says why it needs a fix, in the engine's words", () => {
+    expect(storedSetupRefusal("devServer", DASHED)).toBe(WHY);
+    expect(storedSetupRefusal("checks", ["pnpm lint –-fix"])).toBe("check 1: a long dash: use two hyphens (--)");
+    expect(storedSetupRefusal("devServer", SITE.setup.devServer.value)).toBeNull();
+    // Only a command row: a path or a word is no command.
+    expect(storedSetupRefusal("prTemplate", "docs/—.md")).toBeNull();
+  });
+
+  test("holds back the Apply of another Setup row of its repository, with its reason", () => {
+    const draft = chosen(withDash, { install: stagedSetup("pnpm i") });
+    const label = settingOf(withDash, "devServer").label;
+    expect(unsendable(withDash, draft)).toEqual([{ key: setupKey(REPO, "install"), label: settingOf(withDash, "install").label, why: `Fix ${label} first: ${WHY}.` }]);
+  });
+
+  test("lets the Apply go once the row is fixed", () => {
+    const draft = chosen(withDash, { install: stagedSetup("pnpm i"), devServer: stagedSetup({ ...DASHED, command: "pnpm dev --port 3001" }) });
+    expect(unsendable(withDash, draft)).toEqual([]);
   });
 });
 

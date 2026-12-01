@@ -135,3 +135,32 @@ test("the page look (the full-prompt editor, Import's file field; parity M3): th
   const look = getComputedStyle(screen.getByRole("textbox", { name: "Your text" }));
   expect([look.resize, look.whiteSpace, look.minHeight]).toEqual(["none", "pre-wrap", "320px"]);
 });
+
+/** What a field lets the browser do to typed text: its spellcheck, autocorrect, autocapitalize and autocomplete. */
+const typingOf = (name: string) => {
+  const field = screen.getByRole("textbox", { name });
+  return ["spellcheck", "autocorrect", "autocapitalize", "autocomplete"].map((attribute) => field.getAttribute(attribute));
+};
+
+// Issue #11: a Mac's text field turns `--` into a long dash and corrects words. A field of words a machine reads (a
+// command, a Part's checks, an agent's instructions, a prompt, links) turns that help off; prose (a QA note, the
+// draft's What) keeps it.
+test("a field of words a machine reads turns the browser's spelling help off; prose keeps it", () => {
+  render(
+    <>
+      {(["command", "field", "page", "code", "lines"] as const).map((look) => (
+        <TextArea key={look} look={look} label={`A ${look} field`} defaultValue="" />
+      ))}
+      <TextArea label="What went wrong" defaultValue="" />
+      <TextArea look="field" label="What" typing="prose" defaultValue="" />
+      <TextArea look="field" label="Checks" spellCheck defaultValue="" />
+    </>,
+  );
+  for (const look of ["command", "field", "page", "code", "lines"]) {
+    expect(typingOf(`A ${look} field`), look).toEqual(["false", "off", "off", "off"]);
+  }
+  expect(typingOf("What went wrong")).toEqual([null, null, null, null]);
+  expect(typingOf("What")).toEqual([null, null, null, null]);
+  // A caller's own attribute wins over the look's.
+  expect(typingOf("Checks")).toEqual(["true", "off", "off", "off"]);
+});

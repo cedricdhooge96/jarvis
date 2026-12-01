@@ -3017,6 +3017,7 @@ pub fn refusals(layer: &FlowLayer, below: &[(FlowSource, &FlowLayer)]) -> Vec<St
         }
     }
     reasons.extend(text_limits(layer));
+    reasons.extend(own_commands(layer));
     reasons.extend(cherry_pick_patterns(layer));
     for id in ids.iter().filter(|id| !layer.deleted.contains(id)) {
         let Some(flow) = resolve(id, &layers) else {
@@ -3083,6 +3084,22 @@ fn text_limits(layer: &FlowLayer) -> Vec<String> {
         }
     }
     reasons
+}
+
+/// The command steps of `layer` whose command holds a long dash or a curly quote (issue #11,
+/// `Command::refusal`): read as stored, they are refused in a new layer, in the HUD's words.
+fn own_commands(layer: &FlowLayer) -> Vec<String> {
+    layer
+        .flows
+        .iter()
+        .flat_map(|(id, patch)| patch.own.iter().flatten().map(move |own| (id, own)))
+        .filter_map(|(id, own)| match &own.kind {
+            OwnStepKind::Command { command } => command
+                .refusal()
+                .map(|why| format!("{id}: {}: the command: {why}", own.name)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The cherry-pick rules of `layer` (step 14) whose pattern does not compile in the engine's

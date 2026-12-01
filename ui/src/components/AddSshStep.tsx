@@ -32,6 +32,7 @@ export function AddSshStep({ step, aliasRef, onAdd, onCancel }: AddSshStepProps)
       <TextField
         ref={aliasRef}
         label="SSH alias"
+        typing="verbatim"
         placeholder="a Host of your ssh config"
         value={add.text}
         readOnly={add.adding}
