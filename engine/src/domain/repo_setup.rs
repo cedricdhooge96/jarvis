@@ -40,7 +40,13 @@
 //! out, a query kept by its `owner/name`, each [`RepoChoice`] saying whether the user may push.
 //!
 //! This module also owns [`Command`], a repository command run with no shell, and the
-//! [`DevServer`] it starts (moved from `dispatch`). Where a repository's Setup stands
+//! [`DevServer`] it starts (moved from `dispatch`), the whole repository's or a Part's
+//! ([`DevServerAt`], issue #7): which servers a Setup runs ([`ResolvedSetup::dev_servers`]),
+//! the Parts whose servers a change's manual QA uses ([`ResolvedSetup::qa_parts`], the Parts it
+//! touches; every Part's while the change is not read) and the servers of such a QA
+//! ([`ResolvedSetup::qa_servers`], the whole repository's first), and the ports a Worker's start
+//! may take ([`ResolvedSetup::worker_ports`]: the whole repository's server's, then each
+//! Part's, as which Part a change touches is not known at the start). Where a repository's Setup stands
 //! ([`SetupState`]) is `HudState.repos`, the published state; the snapshot's `repos` view is
 //! built from it in `protocol/`.
 
@@ -176,6 +182,29 @@ pub struct Part {
     pub checks: Vec<Command>,
     /// The part's dev server; none when it has none.
     pub dev_server: Option<DevServer>,
+}
+
+/// A dev server of a Setup and whose it is (issue #7): the whole repository's (`part` none) or
+/// the Part's at the folder `part`. Engine-only: what the Run's I/O starts, watches and names
+/// in a reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevServerAt {
+    /// The Part's folder; none: the whole repository's server.
+    pub part: Option<String>,
+    /// The server.
+    pub server: DevServer,
+}
+
+impl DevServerAt {
+    /// Why it did not start, `reason`, with the Part it belongs to: "<reason> (the part
+    /// <folder>)"; the whole repository's reason as it is.
+    #[must_use]
+    pub fn why(&self, reason: &str) -> String {
+        match &self.part {
+            Some(part) => format!("{reason} (the part {part})"),
+            None => reason.to_owned(),
+        }
+    }
 }
 
 /// Who reviews the PR the engine opens.
@@ -1006,6 +1035,86 @@ impl ResolvedSetup {
     }
 }
 
+/// A Setup's dev servers (D19; a Part's since issue #7): the whole repository's and each Part's.
+impl ResolvedSetup {
+    /// Whether it runs a dev server: the whole repository's or a Part's. A start then takes a
+    /// Worker port ([`ResolvedSetup::worker_ports`]).
+    #[must_use]
+    pub fn runs_a_dev_server(&self) -> bool {
+        self.dev_server.value.is_some() || self.parts_with_a_server().next().is_some()
+    }
+
+    /// Every dev server: the whole repository's first, then each Part's in the Setup's order.
+    #[must_use]
+    pub fn dev_servers(&self) -> Vec<DevServerAt> {
+        let root = self.dev_server.value.iter().map(|server| DevServerAt {
+            part: None,
+            server: server.clone(),
+        });
+        let parts = self
+            .parts_with_a_server()
+            .map(|(part, server)| DevServerAt {
+                part: Some(part.path.clone()),
+                server: server.clone(),
+            });
+        root.chain(parts).collect()
+    }
+
+    /// The folders of the Parts whose dev server the manual QA of a change uses: each Part
+    /// with one that a `changed` path is in (`checks::in_part`, a nested Part and the Part
+    /// around it both); a change not read (none), every Part with one, as the Checks run every
+    /// Part's commands then (a change is never let through untested for a read that failed).
+    #[must_use]
+    pub fn qa_parts(&self, changed: Option<&[String]>) -> Vec<String> {
+        self.parts_with_a_server()
+            .filter(|(part, _)| {
+                changed.is_none_or(|changed| {
+                    changed
+                        .iter()
+                        .any(|path| super::checks::in_part(path, &part.path))
+                })
+            })
+            .map(|(part, _)| part.path.clone())
+            .collect()
+    }
+
+    /// The dev servers a QA of the Parts `parts` (their folders, [`ResolvedSetup::qa_parts`])
+    /// uses: the whole repository's first, then each of those Parts' in the Setup's order. A
+    /// folder of no Part with a dev server (the Setup changed since) names none.
+    #[must_use]
+    pub fn qa_servers(&self, parts: &[String]) -> Vec<DevServerAt> {
+        self.dev_servers()
+            .into_iter()
+            .filter(|at| at.part.as_ref().is_none_or(|part| parts.contains(part)))
+            .collect()
+    }
+
+    /// The ports a Worker's start may take, in the order it takes them: the whole repository's
+    /// server's Worker ports, then each Part's (issue #7: which Part a Worker's change touches
+    /// is not known at its start, so a start takes a port of any server's). Each port once, and
+    /// never a server's own port. None without a dev server.
+    #[must_use]
+    pub fn worker_ports(&self) -> Vec<u16> {
+        let servers = self.dev_servers();
+        let own: Vec<u16> = servers.iter().map(|at| at.server.port).collect();
+        let mut ports: Vec<u16> = Vec::new();
+        for port in servers.iter().flat_map(|at| at.server.worker_range()) {
+            if !own.contains(&port) && !ports.contains(&port) {
+                ports.push(port);
+            }
+        }
+        ports
+    }
+
+    /// Each Part with a dev server, with it, in the Setup's order.
+    fn parts_with_a_server(&self) -> impl Iterator<Item = (&Part, &DevServer)> {
+        self.parts
+            .value
+            .iter()
+            .filter_map(|part| Some((part, part.dev_server.as_ref()?)))
+    }
+}
+
 /// The Copilot rule the rating applies (`rating::copilot_for`): `always` when the Review step
 /// `review` lists the PR bot Copilot, else `never`. The old row's `opus-tier` is gone with it
 /// (spec §6.2: a PR bot acts on every PR of a repository that has one).
@@ -1257,6 +1366,107 @@ mod tests {
 
     fn command(text: &str) -> Command {
         Command::parse(text).unwrap()
+    }
+
+    fn server(port: u16, worker_ports: u16) -> DevServer {
+        DevServer {
+            command: command("npm run dev"),
+            port,
+            worker_ports,
+        }
+    }
+
+    fn part(path: &str, dev_server: Option<DevServer>) -> Part {
+        Part {
+            path: path.to_owned(),
+            checks: Vec::new(),
+            dev_server,
+        }
+    }
+
+    /// A Setup with no dev server for the whole repository and these Parts.
+    fn with_parts(parts: Vec<Part>) -> ResolvedSetup {
+        let mut setup = ResolvedSetup::defaults();
+        setup.parts.value = parts;
+        setup
+    }
+
+    /// Issue #7: a Part's dev server is a dev server of the repository.
+    #[test]
+    fn a_setup_whose_only_dev_server_is_a_parts_runs_a_dev_server() {
+        let none = with_parts(vec![part("apps/web", None)]);
+        let parts = with_parts(vec![
+            part("apps/web", None),
+            part("packages/ui", Some(server(6006, 6106))),
+        ]);
+
+        assert!(!none.runs_a_dev_server());
+        assert!(parts.runs_a_dev_server());
+        assert_eq!(
+            parts.dev_servers(),
+            vec![DevServerAt {
+                part: Some("packages/ui".to_owned()),
+                server: server(6006, 6106),
+            }]
+        );
+    }
+
+    /// Issue #7: the QA of a change uses the whole repository's server and the server of each
+    /// Part the change touches; a change not read yet, every Part's.
+    #[test]
+    fn the_qa_uses_the_servers_of_the_parts_the_change_touches() {
+        let mut setup = with_parts(vec![
+            part("apps/web", Some(server(3000, 3100))),
+            part("packages/ui", Some(server(6006, 6106))),
+            part("packages/utils", None),
+        ]);
+        let changed = |paths: &[&str]| paths.iter().map(|path| (*path).to_owned()).collect();
+        let web_and_utils: Vec<String> = changed(&["apps/web/a.ts", "packages/utils/b.ts"]);
+
+        assert_eq!(setup.qa_parts(Some(&web_and_utils)), vec!["apps/web"]);
+        assert_eq!(
+            setup.qa_parts(Some(&changed(&["README.md"]))),
+            Vec::<String>::new()
+        );
+        assert_eq!(setup.qa_parts(None), vec!["apps/web", "packages/ui"]);
+
+        setup.dev_server.value = Some(server(4000, 4100));
+        let servers = setup.qa_servers(&["packages/ui".to_owned(), "packages/utils".to_owned()]);
+        assert_eq!(
+            servers,
+            vec![
+                DevServerAt {
+                    part: None,
+                    server: server(4000, 4100),
+                },
+                DevServerAt {
+                    part: Some("packages/ui".to_owned()),
+                    server: server(6006, 6106),
+                },
+            ],
+            "the whole repository's first; a Part with no server is none"
+        );
+    }
+
+    /// Issue #7: a Worker's port comes from the whole repository's Worker ports first, then
+    /// from each Part's in the Setup's order; each port once, and never a server's own port.
+    #[test]
+    fn the_worker_ports_are_the_repositorys_then_each_parts() {
+        let mut setup = with_parts(vec![
+            part("apps/web", Some(server(3000, 3010))),
+            part("packages/ui", Some(server(3020, 3005))),
+        ]);
+        setup.dev_server.value = Some(server(4000, 4100));
+
+        let ports = setup.worker_ports();
+
+        let expected: Vec<u16> = (4100..4116)
+            .chain(3010..3020)
+            .chain(3021..3026)
+            .chain(3005..3010)
+            .collect();
+        assert_eq!(ports, expected);
+        assert_eq!(ResolvedSetup::defaults().worker_ports(), Vec::<u16>::new());
     }
 
     #[test]

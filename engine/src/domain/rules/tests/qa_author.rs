@@ -55,6 +55,7 @@ fn serve() -> Work {
         repo: RepoName::new("acme/demo").unwrap(),
         // The machine its Worker runs on (P3 Task 7).
         host: Some(crate::domain::HostName::new("local").unwrap()),
+        parts: Vec::new(),
     }
 }
 
@@ -136,6 +137,42 @@ fn a_qa_line_blocks_the_worker_waits_for_the_plan_and_asks_the_server_then_the_a
     );
     let patch = apply_with(&state, &inbox, &up, &rows).unwrap();
     assert_eq!(patch.work, vec![qa_work(URL)]);
+}
+
+/// acme/demo's Setup rows whose only dev server is the Part `packages/ui`'s (issue #7).
+fn part_rows() -> Value {
+    json!({"parts": [{"path": "packages/ui", "checks": [],
+        "devServer": {"command": "node server.mjs", "port": 6006, "workerPorts": 6106}}]})
+}
+
+/// Issue #7: a `QA:` line of a repository whose only dev server is a Part's asks that Part's
+/// server (its change at the line's commit not read: every Part's), then the author on its
+/// `Ok`; a change that touches no Part with a server asks the author at once.
+#[test]
+fn a_qa_line_asks_the_server_of_the_parts_its_change_touches() {
+    let rows = part_rows();
+    let (state, _, patch) = at_qa(URL, &rows);
+
+    let parts = |parts: &[&str]| Work::Serve {
+        repo: RepoName::new("acme/demo").unwrap(),
+        host: Some(crate::domain::HostName::new("local").unwrap()),
+        parts: parts.iter().map(|part| (*part).to_owned()).collect(),
+    };
+    assert_eq!(patch.work, vec![parts(&["packages/ui"])]);
+    assert_eq!(
+        state.items[&item_id(ITEM)].next.as_deref(),
+        Some(WAITS_FOR_QA_PLAN)
+    );
+
+    let (mut state, inbox) = serving_qa();
+    state.items.get_mut(&item_id(ITEM)).unwrap().changed_paths =
+        Some(crate::domain::item::ChangedPaths {
+            sha: SHA.to_owned(),
+            paths: vec!["README.md".to_owned()],
+        });
+    let text = format!("Ready for a hand test.\nQA: {URL} @ {SHA}");
+    let patch = apply_with(&state, &inbox, &polled(ended_row(), &text, None), &rows).unwrap();
+    assert_eq!(patch.work, vec![parts(&[]), qa_work(URL)]);
 }
 
 #[test]

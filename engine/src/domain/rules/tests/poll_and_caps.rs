@@ -217,6 +217,7 @@ fn held_by_the_guard_is_runs_a_worker_but_the_design_check() {
     let read = Work::Serve {
         repo: RepoName::new("acme/demo").unwrap(),
         host: None,
+        parts: Vec::new(),
     };
     assert!(!read.runs_a_worker() && !read.held_by_the_guard());
 }

@@ -75,7 +75,7 @@ use crate::domain::flow::{self, FlowId, RaterSettings, ResolvedFlow};
 use crate::domain::flow_step::BuiltInStep;
 use crate::domain::prompt::{self, PromptStep};
 use crate::domain::repo_asks::RepoFacts;
-use crate::domain::repo_setup::{DevServer, ResolvedSetup};
+use crate::domain::repo_setup::{DevServerAt, ResolvedSetup};
 use crate::domain::routing::UsageReading;
 use crate::domain::worker::{FollowedWorker, Role, StartKind, branch_pr};
 use crate::domain::{
@@ -278,13 +278,14 @@ pub struct SetupBook {
 }
 
 impl SetupBook {
-    /// Each repository whose Setup runs a dev server, with it: the ones whose Worker ports the
-    /// machine reads.
+    /// Each dev server of each repository (`ResolvedSetup::dev_servers`: the whole
+    /// repository's, then each Part's, issue #7), with its repository: the ones whose Worker
+    /// ports the machine reads.
     #[must_use]
-    pub fn dev_servers(&self) -> Vec<(RepoName, DevServer)> {
+    pub fn dev_servers(&self) -> Vec<(RepoName, DevServerAt)> {
         self.by_repo
             .iter()
-            .filter_map(|(repo, setup)| Some((repo.clone(), setup.dev_server.value.clone()?)))
+            .flat_map(|(repo, setup)| setup.dev_servers().into_iter().map(|at| (repo.clone(), at)))
             .collect()
     }
 
@@ -1421,27 +1422,32 @@ async fn issue_facts(
     }))
 }
 
-/// Notes in `down` a dev server's check: an `Err` puts its repository in, an `Ok` takes it
-/// out.
-fn note_down(down: &mut BTreeSet<RepoName>, outcome: &WorkOutcome) {
+/// Notes in `down` a dev server's check, of the whole repository's server and those of the
+/// Parts `parts` (issue #7): an `Err` puts its repository in with those Parts, whose servers
+/// the recheck reads; an `Ok` takes it out.
+fn note_down(down: &mut BTreeMap<RepoName, Vec<String>>, outcome: &WorkOutcome, parts: &[String]) {
     if let WorkOutcome::DevServer { repo, outcome } = outcome {
         if outcome.is_ok() {
             down.remove(repo);
         } else {
-            down.insert(repo.clone());
+            down.insert(repo.clone(), parts.to_vec());
         }
     }
 }
 
-/// The repositories whose dev server's check `command`'s work asks for ([`Work::Serve`]), each
-/// with its machine.
-fn serve_work(command: &WorkCommand) -> Vec<(RepoName, Option<HostName>)> {
+/// One dev server's check a [`Work::Serve`] asks: the repository, its machine and the Parts
+/// whose servers it checks too.
+type ServeOrder = (RepoName, Option<HostName>, Vec<String>);
+
+/// The dev servers' checks `command`'s work asks for ([`Work::Serve`]): each repository with
+/// its machine and its Parts.
+fn serve_work(command: &WorkCommand) -> Vec<ServeOrder> {
     let (WorkCommand::Applied(work) | WorkCommand::Work(work)) = command else {
         return Vec::new();
     };
     work.iter()
         .filter_map(|work| match work {
-            Work::Serve { repo, host } => Some((repo.clone(), host.clone())),
+            Work::Serve { repo, host, parts } => Some((repo.clone(), host.clone(), parts.clone())),
             _ => None,
         })
         .collect()
@@ -1542,23 +1548,20 @@ mod setup_work_tests {
     }
 }
 
-/// `repo`'s dev server's check on the machine `host` (`workers::DevServers::ensure`; none: the
-/// first that holds the clone): its [`WorkOutcome::DevServer`], none for a Setup with no dev
-/// server.
+/// `repo`'s dev servers' check on the machine `host` (`workers::DevServers::ensure_all`; none:
+/// the first that holds the clone): the whole repository's server, then those of the Parts
+/// `parts` (`ResolvedSetup::qa_servers`, issue #7). Its [`WorkOutcome::DevServer`] with those
+/// Parts, none for a Setup with none of these servers.
 async fn ensure_dev_server(
     rater: Arc<Rater>,
-    (repo, host): (RepoName, Option<HostName>),
-) -> Option<WorkOutcome> {
-    let setup = rater.setup_of(&repo);
+    (repo, host, parts): ServeOrder,
+) -> Option<(WorkOutcome, Vec<String>)> {
+    let servers = rater.setup_of(&repo).qa_servers(&parts);
     let outcome = rater
         .dev_servers
-        .ensure(
-            &rater.hosts,
-            (&repo, host.as_ref()),
-            setup.dev_server.value.as_ref(),
-        )
+        .ensure_all(&rater.hosts, (&repo, host.as_ref()), &servers)
         .await?;
-    Some(WorkOutcome::DevServer { repo, outcome })
+    Some((WorkOutcome::DevServer { repo, outcome }, parts))
 }
 
 /// The repositories of the text requests `command`'s work rates.
@@ -1872,7 +1875,7 @@ mod trust_write_tests {
 #[cfg(test)]
 mod machine_tests {
     use super::*;
-    use crate::domain::repo_setup::Command;
+    use crate::domain::repo_setup::{Command, DevServer};
 
     /// `repo`'s Setup with a dev server whose Worker ports start at `worker_ports`.
     fn serving(worker_ports: u16) -> ResolvedSetup {
@@ -1909,7 +1912,7 @@ mod machine_tests {
         let read: Vec<(RepoName, u16)> = book
             .dev_servers()
             .into_iter()
-            .map(|(repo, dev)| (repo, dev.worker_ports))
+            .map(|(repo, at)| (repo, at.server.worker_ports))
             .collect();
 
         assert_eq!(
@@ -1917,6 +1920,34 @@ mod machine_tests {
             [(api, 5101), (demo, 4101)],
             "every dev server, no other"
         );
+    }
+
+    /// Issue #7: a Part's dev server is read too, after the whole repository's.
+    #[test]
+    fn a_reader_reads_the_worker_ports_of_each_parts_server() {
+        let demo = RepoName::new("acme/demo").unwrap();
+        let mut setup = serving(4101);
+        setup.parts.value = vec![crate::domain::repo_setup::Part {
+            path: "packages/ui".to_owned(),
+            checks: Vec::new(),
+            dev_server: Some(DevServer {
+                command: Command::parse("npm run storybook").unwrap(),
+                port: 6006,
+                worker_ports: 6106,
+            }),
+        }];
+        let book = SetupBook {
+            by_repo: [(demo.clone(), setup)].into(),
+            ..SetupBook::default()
+        };
+
+        let read: Vec<(Option<String>, u16)> = book
+            .dev_servers()
+            .into_iter()
+            .map(|(_, at)| (at.part, at.server.worker_ports))
+            .collect();
+
+        assert_eq!(read, [(None, 4101), (Some("packages/ui".to_owned()), 6106)]);
     }
 
     /// Ruling R18: one count of the ratings' places for every reader of the machine.

@@ -2266,6 +2266,104 @@ fn a_qa_line_starts_a_dev_server_that_died() {
     assert!(dev.listens(), "the server stays up");
 }
 
+/// The test Setup's rows with no dev server for the whole repository and one Part,
+/// `packages/ui`, whose dev server is `dev`'s (`node <script> <port>`, run from the root).
+fn part_server_rows(dev: &DevServer<'_>, script: &str) -> Value {
+    let mut rows = common::test_setup();
+    rows["parts"] = json!([{"path": "packages/ui", "checks": [],
+        "devServer": {"command": format!("node {script} {}", dev.port),
+            "port": dev.port, "workerPorts": dev.worker_ports}}]);
+    rows
+}
+
+/// Issue #7: a repository whose only dev server is a Part's. The Worker gets a port from the
+/// Part's Worker ports (its prompt names it, not `n/a`); nothing serves at its start, as no
+/// change touches the Part yet; the checks pass with no Check and the change not read, so
+/// the manual QA runs (never skipped for "no dev server"), and its `QA:` line starts the
+/// Part's server before the author runs.
+#[test]
+fn a_parts_dev_server_gives_the_worker_its_port_and_serves_its_qa() {
+    let site = Site::new();
+    let fake = fake();
+    let dev = DevServer::new(&site);
+    let url = format!("http://127.0.0.1:{}/button", dev.worker_ports);
+    site.worker_as(
+        "gh-17",
+        Some(&json!({"turns": [{"delayMs": 3000, "text": "Title: Add it\n\nIt works.\nREADY: abc1234"}],
+            "replies": [{"startsWith": "qa-serve", "turns": [
+                {"delayMs": 500, "text": format!("QA: {url} @ abc1234")}]}]})),
+    );
+    let mut engine = Engine::serve(&site, &fake);
+    engine.set_up(&part_server_rows(&dev, "server.mjs"));
+    engine.start_with(START_ID, 1);
+    let settled = engine.settled(START_ID);
+    engine.yes_as(&settled, "1793534400005-answer-g", "feature");
+
+    let started = engine.until(|frame| has_worker_id(frame, "acme-demo-17"));
+    assert_eq!(
+        item(&started, "acme-demo-17")["worker"]["port"],
+        dev.worker_ports
+    );
+    let prompt = prompt_of(&site, "gh-17");
+    assert!(
+        prompt.contains(&format!("Your dev server port is {}.", dev.worker_ports)),
+        "{prompt}"
+    );
+    assert_eq!(dev.pids(), Vec::<u32>::new(), "no Part server at the start");
+
+    let parked = engine.until(|frame| item(frame, "acme-demo-17")["next"] == WAITS_FOR_YOUR_QA);
+
+    let lines = history(&parked, "acme-demo-17");
+    assert!(lines.contains(&format!("QA: {url} @ abc1234")), "{lines:?}");
+    assert!(
+        !lines.iter().any(|line| line.starts_with("QA skipped")),
+        "{lines:?}"
+    );
+    assert_eq!(dev.pids().len(), 1, "the Part's server served once");
+    assert!(dev.listens(), "the Part's server stays up for the QA");
+    assert_eq!(site.qa_calls().len(), 1);
+}
+
+/// Issue #7: a Part's server that does not come up holds the QA plan with the reason, which
+/// names the Part.
+#[test]
+fn a_parts_dev_server_that_does_not_come_up_holds_the_qa_plan_naming_the_part() {
+    let site = Site::new();
+    let fake = fake();
+    let dev = DevServer::new(&site);
+    site.worker_as(
+        "gh-17",
+        Some(&serves_qa("abc1234", "QA: http://127.0.0.1:1/ @ abc1234")),
+    );
+    let mut engine = Engine::serve(&site, &fake);
+    engine.set_up(&part_server_rows(&dev, "missing.mjs"));
+    engine.start_with(START_ID, 1);
+    let settled = engine.settled(START_ID);
+    engine.yes_as(&settled, "1793534400005-answer-g", "feature");
+
+    let held = engine.until(|frame| {
+        item(frame, "acme-demo-17")["next"]
+            .as_str()
+            .is_some_and(|next| next.starts_with("dev server did not start: exited 1"))
+    });
+
+    let next = item(&held, "acme-demo-17")["next"].as_str().unwrap();
+    assert!(next.contains("(the part packages/ui)"), "{next}");
+    assert!(next.ends_with("; the QA plan waits for it"), "{next}");
+    assert_eq!(
+        site.qa_calls().len(),
+        0,
+        "no author before the server is up"
+    );
+
+    // The user starts the Part's server by hand: the Run's next read of its port lets the
+    // plan go (Task 15 review), with no other commit to wake it.
+    let by_hand = std::net::TcpListener::bind(("127.0.0.1", dev.port)).unwrap();
+    engine.until(|frame| item(frame, "acme-demo-17")["next"] == WAITS_FOR_YOUR_QA);
+    assert_eq!(site.qa_calls().len(), 1);
+    drop(by_hand);
+}
+
 /// The fake Worker of `fixtures/claude/workers/gh-20.json`: its turn holds a Bash call an
 /// allow rule names (`npm install --save-exact left-pad`), and its replies answer an Allow
 /// with a `QA:` line and a Deny with a `BLOCKED:` line. The acme board's Todo Item

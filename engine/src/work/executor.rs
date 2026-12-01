@@ -21,7 +21,7 @@
 //! aborts it only as the engine stops; a watcher of its end stops the engine with an error when
 //! it panics or its loop ends (final review M3), so the shell starts a new one.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, watch};
@@ -186,10 +186,12 @@ pub(super) async fn run(
     let mut cleaning: HashMap<task::Id, (ItemId, WorkerName)> = HashMap::new();
     // A purge that did not land is sent again at the next Board commit: its record stays.
     let mut purges: JoinSet<WorkOutcome> = JoinSet::new();
-    let mut serves: JoinSet<Option<WorkOutcome>> = JoinSet::new();
-    // The repositories whose dev server did not start, their port read again at each tick: one
-    // that listens (started by hand) is sent as up, and its Items go (Task 15 review).
-    let mut down: BTreeSet<RepoName> = BTreeSet::new();
+    // Each check's outcome with the Parts whose servers it checked (issue #7).
+    let mut serves: JoinSet<Option<(WorkOutcome, Vec<String>)>> = JoinSet::new();
+    // The repositories whose dev server did not start, with the Parts their failed check named,
+    // their servers' ports read again at each tick: once each listens (started by hand) it is
+    // sent as up, and its Items go (Task 15 review).
+    let mut down: BTreeMap<RepoName, Vec<String>> = BTreeMap::new();
     // The stops of servers no open work uses any more (Ruling R24).
     let mut releases: JoinSet<()> = JoinSet::new();
     let mut recheck = tokio::time::interval_at(
@@ -570,7 +572,8 @@ pub(super) async fn run(
                         reason: "the start stopped".to_owned(),
                     },
                 });
-                note_down(&mut down, &outcome);
+                // A start checks the whole repository's server alone.
+                note_down(&mut down, &outcome, &[]);
                 if !link.send(outcome).await {
                     return;
                 }
@@ -580,21 +583,20 @@ pub(super) async fn run(
                     tracing::error!(%error, "a dev server's check ended without a result");
                     None
                 });
-                if let Some(outcome) = outcome {
-                    note_down(&mut down, &outcome);
+                if let Some((outcome, parts)) = outcome {
+                    note_down(&mut down, &outcome, &parts);
                     if !link.send(outcome).await {
                         return;
                     }
                 }
             },
             _ = recheck.tick(), if !down.is_empty() => {
-                for repo in down.clone() {
+                for (repo, parts) in down.clone() {
                     let rater = Arc::clone(&rater);
                     serves.spawn(async move {
-                        let setup = rater.setup_of(&repo);
-                        let dev = setup.dev_server.value.as_ref();
-                        let port = workers::dev_server_listens(&rater.hosts, &repo, dev).await?;
-                        Some(WorkOutcome::DevServer { repo, outcome: Ok(port) })
+                        let to_read = rater.setup_of(&repo).qa_servers(&parts);
+                        let port = workers::dev_servers_listen(&rater.hosts, &repo, &to_read).await?;
+                        Some((WorkOutcome::DevServer { repo, outcome: Ok(port) }, parts))
                     });
                 }
             },
