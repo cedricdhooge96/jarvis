@@ -536,6 +536,7 @@ fn research_reads_the_migrated_hand_off_instructions() {
         &flow,
         Role::Cause,
         &[],
+        &[],
         None,
         None,
         &crate::domain::repo_setup::ResolvedSetup::defaults(),

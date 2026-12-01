@@ -465,6 +465,7 @@ fn choice(
         merge: None,
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: now.clone(),
     }
 }
@@ -498,6 +499,7 @@ pub(crate) fn confirm_choice(
         merge: Some(merge_facts(pr, facts, method, ask, qa)),
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: now.clone(),
     }
 }
@@ -1138,6 +1140,7 @@ pub(crate) fn part_of_choice(item: &ItemId, number: u32, n: u32, now: &Timestamp
         merge: None,
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: now.clone(),
     }
 }

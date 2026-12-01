@@ -2122,6 +2122,7 @@ pub fn ceiling_question(
         merge: None,
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: asked_at.clone(),
     }
 }

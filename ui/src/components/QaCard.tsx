@@ -3,7 +3,7 @@ import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
 import { inboxAnswer } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
-import { qaAnswer, qaMarksOf, qaNextOpen, qaProgress, type QaCard as Plan, type QaMark } from "../model/questionCard";
+import { qaAnswer, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
@@ -202,7 +202,7 @@ type PlanPartProps = { question: StoredQuestion; item: StoredItem | undefined; h
 function PlanHead({ question, item, hosts, role, card }: PlanPartProps) {
   const { sha, login } = card.env;
   const open = card.env.url === null || card.env.url === "" ? null : qaOpen(card.env.url, qaAddressOf(item, hosts), role);
-  const round = card.round > 1 ? ` · round ${card.round}` : "";
+  const round = roundWords(card.round);
   return (
     <>
       <Card.Head label={`${ASK_WORDS.qa} · ${questionSubject(question, item)}${round}`} time={`ready ${clockTime(question.askedAt)}`} />

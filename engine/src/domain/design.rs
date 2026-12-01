@@ -1,7 +1,11 @@
 //! The design route rules (spec §7, Plan 2C): the design Agent's prompt, the `PROPOSALS:`
 //! block its turn ends on, the route `choice` and the pick `choice`, and the `{design}` value
-//! a Worker's prompt gets from their answers. The Agent's start and the Questions' asking are
-//! `rules`' and `answers`'; this module only decides.
+//! a Worker's prompt gets from their answers. The pick takes a proposal, a design's URL or a
+//! `Revise: <feedback>` answer (issue #3): a revise ends the pick's round and starts the design
+//! Agent again ([`wants_proposals`]), its `{answers}` naming each earlier round's proposals and
+//! feedback ([`rounds`], [`with_rounds`]), and its proposals ask the pick of the next round. The
+//! Agent's start and the Questions' asking are `rules`' and `answers`'; this module only
+//! decides.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,6 +24,9 @@ use super::template::TemplateError;
 // editable text (`engine/prompts/design.md`, D15). The frame's names are `n`, `repo`, `clone`,
 // `facts`, `issue`, `system`, `answers` and `copies` (3A-U6: the folder it saves each
 // proposal's page in, `design_check::copies_folder` on the clone's host).
+
+/// `{answers}` with no answer (`worker::answers_text`'s word for none).
+const NO_ANSWERS: &str = "none";
 
 /// The line a design Agent's proposals follow.
 const PROPOSALS: &str = "PROPOSALS:";
@@ -51,8 +58,19 @@ pub(crate) const OWN_DESIGN_VALUE: &str =
 /// The note of a route answer that is neither an option nor an `http(s)` URL.
 pub(crate) const NOT_A_URL: &str = "answer with the design's URL";
 
-/// The note of a pick answer that names neither a proposal nor an `http(s)` URL.
-pub(crate) const NOT_A_PICK: &str = "answer with a proposal or the design's URL";
+/// The note of a pick answer that names no proposal, no `http(s)` URL and no revise with its
+/// feedback.
+pub(crate) const NOT_A_PICK: &str =
+    "answer with a proposal, the design's URL or Revise: <your feedback>";
+
+/// What a pick answer that asks for new proposals starts with (any case), its feedback after
+/// it (issue #3).
+const REVISE: &str = "revise:";
+
+/// The pick option that asks for a new round: the user answers `Revise: <feedback>` as free
+/// text; the option itself, picked as is, has no feedback and is [`NOT_A_PICK`], as the route's
+/// [`EXISTING`] is [`NOT_A_URL`].
+pub(crate) const REVISE_OPTION: &str = "New proposals (answer Revise: <your feedback>)";
 
 /// The `next` of a rated `design: needed` Item whose route is Generate, before the gate's Yes.
 pub(crate) const DESIGN_WAITS_FOR_GATE: &str = "design: waits for the gate";
@@ -112,6 +130,25 @@ impl Proposal {
     }
 }
 
+/// What an answer to the pick `choice` says ([`pick_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PickAnswer<'a> {
+    /// The design at this `http(s)` URL: an option `<title> <url>`, or a URL as free text.
+    Design(&'a str),
+    /// New proposals, drawn from this feedback (`Revise: <feedback>`, issue #3).
+    Revise(&'a str),
+}
+
+/// One ended round of the pick (issue #3): the proposals its pick offered and the feedback its
+/// `Revise:` answer gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Round {
+    /// The proposals the round's pick offered, in its order.
+    pub proposals: Vec<Proposal>,
+    /// The owner's feedback on them.
+    pub feedback: String,
+}
+
 /// How an Item gets its design: the route `choice`'s answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Route {
@@ -167,21 +204,24 @@ fn proposals(lines: &[&str]) -> Result<Vec<Proposal>, String> {
     }
     lines
         .into_iter()
-        .map(|line| {
-            let (title, url) = line.rsplit_once(char::is_whitespace).unwrap_or(("", line));
-            if !is_http_url(url) {
-                return Err(LINE_WITHOUT_URL.to_owned());
-            }
-            let title = title.trim();
-            if title.is_empty() {
-                return Err(LINE_WITHOUT_TITLE.to_owned());
-            }
-            Ok(Proposal {
-                title: title.to_owned(),
-                url: url.to_owned(),
-            })
-        })
+        .map(|line| proposal_of(line).map_err(str::to_owned))
         .collect()
+}
+
+/// The proposal of one line `<title> <url>`, its URL the last word.
+fn proposal_of(line: &str) -> Result<Proposal, &'static str> {
+    let (title, url) = line.rsplit_once(char::is_whitespace).unwrap_or(("", line));
+    if !is_http_url(url) {
+        return Err(LINE_WITHOUT_URL);
+    }
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(LINE_WITHOUT_TITLE);
+    }
+    Ok(Proposal {
+        title: title.to_owned(),
+        url: url.to_owned(),
+    })
 }
 
 /// Whether `text` is one `http://` or `https://` URL with something after the scheme.
@@ -224,17 +264,20 @@ fn route_choice_offering(
         merge: None,
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: now.clone(),
     }
 }
 
-/// The pick `choice` "<title>: which design?" of `item` (`item_id`), one `<title> <url>`
-/// option per proposal, asked at `now`.
+/// The pick `choice` "<title>: which design?" of `item` (`item_id`) in its `round` (from 1,
+/// [`next_round`]), one `<title> <url>` option per proposal, then [`REVISE_OPTION`], asked at
+/// `now`.
 #[must_use]
 pub(crate) fn pick_choice(
     item: &Item,
     item_id: &ItemId,
     proposals: &[Proposal],
+    round: u32,
     now: &Timestamp,
 ) -> Question {
     Question::Choice {
@@ -243,12 +286,17 @@ pub(crate) fn pick_choice(
         question: format!("{}: which design?", item.title),
         recommended: None,
         evidence: PICK_EVIDENCE.to_owned(),
-        options: proposals.iter().map(Proposal::option).collect(),
+        options: proposals
+            .iter()
+            .map(Proposal::option)
+            .chain([REVISE_OPTION.to_owned()])
+            .collect(),
         notes: None,
         draft: None,
         merge: None,
         clean_up: None,
         setup: None,
+        round: Some(round),
         asked_at: now.clone(),
     }
 }
@@ -286,11 +334,25 @@ pub(crate) fn route_of(answer: &str) -> Result<Route, &'static str> {
     }
 }
 
-/// Whether `answer` to the pick `choice` names a design: an option `<title> <url>`, or an
-/// `http(s)` URL as free text ([`NOT_A_PICK`] else).
-#[must_use]
-pub(crate) fn is_a_pick(answer: &str) -> bool {
-    picked_url(answer).is_some()
+/// What `answer` to the pick `choice` says: `Revise: <feedback>` (trimmed, `Revise:` in any
+/// case, some feedback after it) asks for new proposals, whatever URL the feedback holds;
+/// else an option `<title> <url>`, or an `http(s)` URL as free text, names a design.
+///
+/// # Errors
+///
+/// [`NOT_A_PICK`] for any other answer: a revise with no feedback, [`REVISE_OPTION`] itself.
+pub(crate) fn pick_of(answer: &str) -> Result<PickAnswer<'_>, &'static str> {
+    let answer = answer.trim();
+    let feedback = answer
+        .get(..REVISE.len())
+        .filter(|lead| lead.eq_ignore_ascii_case(REVISE))
+        .and_then(|_| answer.get(REVISE.len()..))
+        .map(str::trim);
+    match feedback {
+        Some("") => Err(NOT_A_PICK),
+        Some(feedback) => Ok(PickAnswer::Revise(feedback)),
+        None => picked_url(answer).map(PickAnswer::Design).ok_or(NOT_A_PICK),
+    }
 }
 
 /// The URL a pick answer names: its last word, when that is an `http(s)` URL (an option
@@ -314,9 +376,10 @@ pub(crate) fn design_value(
     match route(state, inbox, item)? {
         Route::Existing(url) => Some(url),
         Route::OwnDesign => Some(OWN_DESIGN_VALUE.to_owned()),
-        Route::Generate => {
-            picked_url(newest_answer(state, inbox, item, is_pick)?).map(str::to_owned)
-        }
+        Route::Generate => match pick_of(newest_answer(state, inbox, item, is_pick)?) {
+            Ok(PickAnswer::Design(url)) => Some(url.to_owned()),
+            Ok(PickAnswer::Revise(_)) | Err(_) => None,
+        },
     }
 }
 
@@ -329,6 +392,94 @@ pub(crate) fn route(
     item: &ItemId,
 ) -> Option<Route> {
     route_of(newest_answer(state, inbox, item, is_route)?).ok()
+}
+
+/// Whether `item`'s design Agent is to draw proposals (issue #3): it has no pick `choice` yet,
+/// or its newest taken pick answer is a `Revise:` one, which ended that round. An open pick
+/// holds the Item's start as any open `choice` does (`dispatch::waits_on_rating`).
+#[must_use]
+pub(crate) fn wants_proposals(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &ItemId,
+) -> bool {
+    !has_pick(state, item)
+        || matches!(
+            newest_answer(state, inbox, item, is_pick).map(pick_of),
+            Some(Ok(PickAnswer::Revise(_)))
+        )
+}
+
+/// The ended rounds of `item`'s pick, oldest first (issue #3): each pick `choice` whose taken
+/// answer (no note) is a `Revise:` one, with the proposals it offered (its options but
+/// [`REVISE_OPTION`]) and that feedback. A pick asked again for a refused answer is no round of
+/// its own: the refused answer carries its note.
+#[must_use]
+pub(crate) fn rounds(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &ItemId,
+) -> Vec<Round> {
+    let mut ended: Vec<_> = state
+        .questions
+        .iter()
+        .filter(|(_, question)| is_pick(question) && question.item() == Some(item))
+        .filter_map(|(id, question)| {
+            let Ok(PickAnswer::Revise(feedback)) = pick_of(taken_answer(id, question, inbox)?)
+            else {
+                return None;
+            };
+            let proposals = question
+                .options()
+                .iter()
+                .filter_map(|option| proposal_of(option).ok())
+                .collect();
+            let round = Round {
+                proposals,
+                feedback: feedback.to_owned(),
+            };
+            Some((question.asked_at().epoch_millis(), round))
+        })
+        .collect();
+    ended.sort_by_key(|(asked_at, _)| *asked_at);
+    ended.into_iter().map(|(_, round)| round).collect()
+}
+
+/// The round of `item`'s next pick: one past its ended [`rounds`].
+#[must_use]
+pub(crate) fn next_round(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &ItemId,
+) -> u32 {
+    u32::try_from(rounds(state, inbox, item).len())
+        .unwrap_or(u32::MAX - 1)
+        .saturating_add(1)
+}
+
+/// The design Agent's `{answers}` (issue #3): the owner's `answers` text (`none` when there
+/// are none), then each ended round's proposals and the owner's feedback on them; `answers`
+/// alone with no round.
+#[must_use]
+pub(crate) fn with_rounds(answers: String, rounds: &[Round]) -> String {
+    if rounds.is_empty() {
+        return answers;
+    }
+    let owners = (answers != NO_ANSWERS).then_some(answers);
+    let ended = rounds.iter().zip(1..).map(|(round, k)| {
+        let proposals: Vec<String> = round.proposals.iter().map(Proposal::option).collect();
+        format!(
+            "Round {k}'s proposals, which the owner did not pick:\n{}\nThe owner's feedback on \
+             round {k} (the new proposals follow it): {}",
+            proposals.join("\n"),
+            round.feedback
+        )
+    });
+    owners
+        .into_iter()
+        .chain(ended)
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// Whether `item` has a pick `choice` in `state`, open or answered: its design Agent ran.
@@ -362,7 +513,9 @@ pub(crate) fn picked_proposal(
         })
         .max_by_key(|(asked_at, _, _)| asked_at.epoch_millis())
         .map(|(_, options, answer)| (options, answer))?;
-    let url = picked_url(answer)?;
+    let Ok(PickAnswer::Design(url)) = pick_of(answer) else {
+        return None;
+    };
     options
         .iter()
         .position(|option| picked_url(option) == Some(url))
@@ -388,10 +541,15 @@ fn newest_answer<'a>(
         .map(|(_, answer)| answer)
 }
 
-/// The history line of a design Agent's `k` proposals.
+/// The history line of a design Agent's `k` proposals in the pick's `round`: from round 2 on
+/// it names the round.
 #[must_use]
-pub(crate) fn proposals_ready(k: usize) -> String {
-    format!("design: {k} proposals")
+pub(crate) fn proposals_ready(k: usize, round: u32) -> String {
+    if round > 1 {
+        format!("design: {k} proposals, round {round}")
+    } else {
+        format!("design: {k} proposals")
+    }
 }
 
 /// The `next` of an Item whose design Agent gave no proposals, with why.
@@ -601,6 +759,7 @@ mod tests {
                 proposal("Compact", "https://example.test/p1"),
                 proposal("Grid", "https://example.test/p2"),
             ],
+            1,
             &at("2026-11-06T12:10:00.000Z"),
         );
         assert!(is_pick(&pick));
@@ -608,7 +767,8 @@ mod tests {
             pick.options(),
             [
                 "Compact https://example.test/p1",
-                "Grid https://example.test/p2"
+                "Grid https://example.test/p2",
+                REVISE_OPTION
             ]
         );
         let pick_q = "acme-demo-101-2";
@@ -648,6 +808,178 @@ mod tests {
         assert_eq!(
             no_proposals("no proposal line"),
             "no proposals: no proposal line"
+        );
+        assert_eq!(proposals_ready(3, 1), "design: 3 proposals");
+        assert_eq!(proposals_ready(4, 2), "design: 4 proposals, round 2");
+    }
+
+    /// Issue #3: `Revise: <feedback>` asks for new proposals, in any case, whatever URL the
+    /// feedback names; a revise with no feedback, and the revise option itself, are no pick.
+    #[test]
+    fn a_revise_answer_asks_for_new_proposals_with_its_feedback() {
+        assert_eq!(
+            pick_of("Revise: denser table, no cards"),
+            Ok(PickAnswer::Revise("denser table, no cards"))
+        );
+        assert_eq!(
+            pick_of("  revise:like https://example.test/p2 but darker "),
+            Ok(PickAnswer::Revise(
+                "like https://example.test/p2 but darker"
+            ))
+        );
+        assert_eq!(
+            pick_of("REVISE: fewer columns"),
+            Ok(PickAnswer::Revise("fewer columns"))
+        );
+        for refused in [
+            "Revise:",
+            "Revise:   ",
+            REVISE_OPTION,
+            "the second one",
+            "revise",
+        ] {
+            assert_eq!(pick_of(refused), Err(NOT_A_PICK), "{refused}");
+        }
+        assert_eq!(
+            pick_of("Grid https://example.test/p2"),
+            Ok(PickAnswer::Design("https://example.test/p2"))
+        );
+        assert_eq!(
+            pick_of("https://example.test/mine"),
+            Ok(PickAnswer::Design("https://example.test/mine"))
+        );
+    }
+
+    /// Issue #3: the pick names its round and offers the revise last, after the proposals.
+    #[test]
+    fn the_pick_names_its_round_and_offers_a_revise_last() {
+        let pick = pick_choice(
+            &item(),
+            &item_id(),
+            &[proposal("Dense table", "https://example.test/r2")],
+            2,
+            &at("2026-11-06T12:30:00.000Z"),
+        );
+        let Question::Choice { round, options, .. } = &pick else {
+            panic!("not a choice: {pick:?}");
+        };
+        assert_eq!(*round, Some(2));
+        assert_eq!(
+            options,
+            &["Dense table https://example.test/r2", REVISE_OPTION]
+        );
+        let route = route_choice(&item(), &item_id(), &at("2026-11-06T12:00:00.000Z"));
+        assert!(
+            matches!(route, Question::Choice { round: None, .. }),
+            "{route:?}"
+        );
+    }
+
+    /// Issue #3: a pick answered `Revise:` ends its round: the Item wants new proposals, the
+    /// round's proposals and feedback are kept for the design Agent, and no design is picked;
+    /// the next round's pick answered with a proposal picks it, and wants no more.
+    #[test]
+    fn a_revised_pick_ends_its_round_and_wants_new_proposals() {
+        let route = route_choice(&item(), &item_id(), &at("2026-11-06T12:00:00.000Z"));
+        let first = pick_choice(
+            &item(),
+            &item_id(),
+            &[
+                proposal("Compact", "https://example.test/p1"),
+                proposal("Grid", "https://example.test/p2"),
+            ],
+            1,
+            &at("2026-11-06T12:10:00.000Z"),
+        );
+        let second = pick_choice(
+            &item(),
+            &item_id(),
+            &[proposal("Dense table", "https://example.test/r2")],
+            2,
+            &at("2026-11-06T12:20:00.000Z"),
+        );
+        let (route_q, first_q, second_q) =
+            ("acme-demo-101-1", "acme-demo-101-2", "acme-demo-101-3");
+        let (state, inbox) = answered(
+            vec![(route_q, route.clone()), (first_q, first.clone())],
+            &[(route_q, GENERATE)],
+        );
+        assert!(
+            !wants_proposals(&state, &inbox, &item_id()),
+            "the pick is open"
+        );
+        assert_eq!(next_round(&state, &inbox, &item_id()), 1);
+
+        let revise = "Revise: denser table, no cards";
+        let (state, inbox) = answered(
+            vec![(route_q, route.clone()), (first_q, first.clone())],
+            &[(route_q, GENERATE), (first_q, revise)],
+        );
+        assert!(wants_proposals(&state, &inbox, &item_id()));
+        let ended = vec![Round {
+            proposals: vec![
+                proposal("Compact", "https://example.test/p1"),
+                proposal("Grid", "https://example.test/p2"),
+            ],
+            feedback: "denser table, no cards".to_owned(),
+        }];
+        assert_eq!(rounds(&state, &inbox, &item_id()), ended);
+        assert_eq!(next_round(&state, &inbox, &item_id()), 2);
+        assert_eq!(design_value(&state, &inbox, &item_id()), None);
+        assert_eq!(picked_proposal(&state, &inbox, &item_id()), None);
+
+        let (state, inbox) = answered(
+            vec![(route_q, route), (first_q, first), (second_q, second)],
+            &[
+                (route_q, GENERATE),
+                (first_q, revise),
+                (second_q, "Dense table https://example.test/r2"),
+            ],
+        );
+        assert!(!wants_proposals(&state, &inbox, &item_id()));
+        assert_eq!(rounds(&state, &inbox, &item_id()), ended);
+        assert_eq!(
+            design_value(&state, &inbox, &item_id()).as_deref(),
+            Some("https://example.test/r2")
+        );
+        assert_eq!(picked_proposal(&state, &inbox, &item_id()), Some(1));
+    }
+
+    /// Issue #3: the design Agent's `{answers}` name each ended round's proposals and its
+    /// feedback after the owner's answers; with no round they are the answers alone.
+    #[test]
+    fn the_design_answers_name_each_ended_round() {
+        let ended = [
+            Round {
+                proposals: vec![
+                    proposal("Compact", "https://example.test/p1"),
+                    proposal("Grid", "https://example.test/p2"),
+                ],
+                feedback: "denser table, no cards".to_owned(),
+            },
+            Round {
+                proposals: vec![proposal("Dense table", "https://example.test/r2")],
+                feedback: "keep the side index".to_owned(),
+            },
+        ];
+        assert_eq!(
+            with_rounds("Which form?: A POST form".to_owned(), &[]),
+            "Which form?: A POST form"
+        );
+        assert_eq!(
+            with_rounds("Which form?: A POST form".to_owned(), &ended),
+            "Which form?: A POST form\n\n\
+             Round 1's proposals, which the owner did not pick:\n\
+             Compact https://example.test/p1\n\
+             Grid https://example.test/p2\n\
+             The owner's feedback on round 1 (the new proposals follow it): denser table, no cards\n\n\
+             Round 2's proposals, which the owner did not pick:\n\
+             Dense table https://example.test/r2\n\
+             The owner's feedback on round 2 (the new proposals follow it): keep the side index"
+        );
+        assert!(
+            with_rounds("none".to_owned(), &ended[..1]).starts_with("Round 1's proposals"),
+            "no `none` before the rounds"
         );
     }
 }

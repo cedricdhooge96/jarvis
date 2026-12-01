@@ -782,9 +782,10 @@ pub(crate) fn take_plan_answer(
 /// else (the dispatch reads it: Generate starts the design Agent after the Yes, the others
 /// fill `{design}`, `design::design_value`); [`design::EXISTING`] itself, or any other text,
 /// is taken with [`design::NOT_A_URL`] and the route asked again under a new id (2C-U10).
-/// The pick: an option or an `http(s)` URL is taken, nothing else (the Item's own Worker
-/// starts with it); any other text is taken with [`design::NOT_A_PICK`] and the pick asked
-/// again under a new id.
+/// The pick: an option, an `http(s)` URL or `Revise: <feedback>` is taken (`design::pick_of`),
+/// nothing else (the dispatch reads it: a design starts the Item's own Worker with it, a revise
+/// the design Agent again, issue #3); any other text, the revise option itself too, is taken
+/// with [`design::NOT_A_PICK`] and the pick asked again under a new id.
 fn take_design(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -801,7 +802,7 @@ fn take_design(
     let refused = if design::is_route(asked) {
         design::route_of(answer).err()
     } else {
-        (!design::is_a_pick(answer)).then_some(design::NOT_A_PICK)
+        design::pick_of(answer).err()
     };
     match refused {
         None => Take::Plain.taking(id, doc, now),

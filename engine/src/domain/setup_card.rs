@@ -213,6 +213,7 @@ fn card(
             no_tests,
             trust,
         }),
+        round: None,
         asked_at: now.clone(),
     }
 }

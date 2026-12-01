@@ -1619,7 +1619,8 @@ pub(crate) fn takes_the_design_route(
 /// What starts first on Item `id` (`item`, its repository's Setup `setup`): the Research
 /// session for a Research Item, the Brainstorm session for a Brainstorm Item (its only start),
 /// the design Agent for a `design: needed` Item under the design check whose
-/// route answer is Generate and that has no pick yet, the planner Agent for an Item planned
+/// route answer is Generate and that wants proposals (no pick yet, or a pick answered `Revise:`,
+/// `design::wants_proposals`, issue #3), the planner Agent for an Item planned
 /// first with no plan yet (`planner::step`), else the Item's Worker.
 fn kind_of(
     state: &HudState,
@@ -1637,7 +1638,7 @@ fn kind_of(
     } else if needs_design(item)
         && design_runs(state, inbox, Some(id), item)
         && design::route(state, inbox, id) == Some(Route::Generate)
-        && !design::has_pick(state, id)
+        && design::wants_proposals(state, inbox, id)
     {
         StartKind::Agent { role: Role::Design }
     } else if planner::step(flow::plan_rule_for(state, inbox, id), inbox, id, item)
@@ -2699,6 +2700,7 @@ mod tests {
                 title: "Cards".to_owned(),
                 url: "https://example.test/p1".to_owned(),
             }],
+            1,
             &Timestamp::new(ASKED).unwrap(),
         );
         state

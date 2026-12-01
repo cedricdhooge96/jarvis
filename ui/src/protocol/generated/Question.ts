@@ -70,6 +70,12 @@ cleanUp?: CleanUpFacts,
  */
 setup?: SetupCard, 
 /**
+ * The design pick's round, from 1 (`design::pick_choice`, issue #3): each `Revise:`
+ * answer starts the design Agent again, whose proposals ask the pick of the next
+ * round; absent on any other `choice` and on a pick an older engine asked.
+ */
+round?: number, 
+/**
  * When it was asked; an answer quotes it.
  */
 askedAt: Timestamp, } | { "kind": "confirm", 

@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2471,6 +2471,12 @@ mod tests {
         (
             12,
             "b7b56430e3dfcb46a700ff9aafedf3d5a22907e0675812c9cbf14d2aebb8c83f",
+        ),
+        // Issue #3: the design pick's `round` on a `choice` (a `Revise:` answer asks the pick
+        // again with new proposals, and the HUD names the round on its card).
+        (
+            13,
+            "7f6d955da899890244bbdd74f0f3fcf6f36b21370649a1454db665c64ab330a7",
         ),
     ];
 

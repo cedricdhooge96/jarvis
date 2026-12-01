@@ -178,6 +178,7 @@ fn an_open_reviewer_card_of_an_old_store_still_takes_its_answer() {
         merge: None,
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: now(),
     };
     state

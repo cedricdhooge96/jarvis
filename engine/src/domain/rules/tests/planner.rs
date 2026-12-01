@@ -205,6 +205,7 @@ fn a_design_comes_before_the_plan() {
             title: "Cards".to_owned(),
             url: "https://example.test/p1".to_owned(),
         }],
+        1,
         &now(),
     );
     inbox.insert(
