@@ -22,7 +22,13 @@ type TestResult = Result<(), Box<dyn Error>>;
 const CLEARED: &[(&str, &[&str])] = &[
     (
         "batch",
-        &["boarded", "elsewhere", "usageMarks", "pace", "statusOptions"],
+        &[
+            "boarded",
+            "elsewhere",
+            "usageMarks",
+            "pace",
+            "statusOptions",
+        ],
     ),
     ("workspace", &["questionIds", "trusting", "usageHeld"]),
     ("paused", &["held", "before"]),
