@@ -329,6 +329,7 @@ fn board(repo: &str, n: u32) -> WorkOutcome {
             n,
             class: Class::Todo,
             why: None,
+            unblocks: None,
             fields: BoardFields::default(),
             pr: None,
             prs: Vec::new(),

@@ -110,6 +110,7 @@ pub(super) fn row(repo: &str, n: u32) -> Row {
         n,
         class: Class::Todo,
         why: None,
+        unblocks: None,
         fields: BoardFields::default(),
         pr: None,
         prs: Vec::new(),

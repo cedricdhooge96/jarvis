@@ -390,6 +390,46 @@ pub struct Board {
     pub fields: Vec<String>,
 }
 
+/// The Board words proposed from a project's Status `options` (issue #30): each of In Progress,
+/// In Review, On Hold and Done is the option whose name is that word in any case, spacing or
+/// dash (`In progress`, `in-review`), written as the option is, so a card move finds it; a word
+/// the project lacks keeps the default; none when no option is one of the four. No project
+/// field is proposed.
+#[must_use]
+pub(crate) fn board_from_options(options: &[String]) -> Option<Board> {
+    let squeezed = |word: &str| -> String {
+        word.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let defaults = StatusWords::default();
+    let mut found = false;
+    let mut word = |default: &str| -> String {
+        let wanted = squeezed(default);
+        options
+            .iter()
+            .find(|option| squeezed(option) == wanted)
+            .map_or_else(
+                || default.to_owned(),
+                |option| {
+                    found = true;
+                    option.clone()
+                },
+            )
+    };
+    let words = StatusWords {
+        done: word(&defaults.done),
+        in_progress: word(&defaults.in_progress),
+        in_review: word(&defaults.in_review),
+        hold: word(&defaults.hold),
+    };
+    found.then(|| Board {
+        words,
+        fields: Vec::new(),
+    })
+}
+
 impl Board {
     /// Whether a Status word or a field name is blank: no card has such a Status or field.
     fn has_a_blank(&self) -> bool {
@@ -1708,6 +1748,31 @@ mod tests {
             checks: Vec::new(),
             dev_server,
         }
+    }
+
+    /// Issue #30: each Board word is the project's option of that name in any case, spacing or
+    /// dash; one the project lacks keeps the default word; none found proposes no board.
+    #[test]
+    fn board_words_come_from_the_projects_status_options() {
+        let options = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+
+        let board =
+            board_from_options(&options(&["Backlog", "in-progress", "IN REVIEW", "Done"])).unwrap();
+
+        assert_eq!(
+            (
+                board.words.in_progress.as_str(),
+                board.words.in_review.as_str(),
+                board.words.hold.as_str(),
+                board.words.done.as_str()
+            ),
+            ("in-progress", "IN REVIEW", "On Hold", "Done")
+        );
+        assert_eq!(board.fields, Vec::<String>::new());
+        assert_eq!(board_from_options(&options(&["Backlog", "Doing"])), None);
+        assert_eq!(board_from_options(&[]), None);
     }
 
     /// Issue #9: a dev server stored or sent before the start timeout existed waits 30 s.

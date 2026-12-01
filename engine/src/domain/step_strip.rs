@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::answers::replied;
+use super::dispatch::held_now;
 use super::flow::{ResolvedFlow, StepKey, Verdict};
 use super::flow_step::{BuiltInStep, FlowStep};
 use super::ids::OwnStepId;
@@ -317,9 +318,12 @@ pub fn strip(
     let waits_on_you = waits != Waits::Nothing;
     let place = place_of(item);
     let left_out = item.class == Class::Skipped;
+    // Issue #30: a blocked Item that only waits (for room, the usage window, a machine, another
+    // person's work: `dispatch::held_now`) goes on by itself; only a block is a failed step.
+    let failed = item.class == Class::Blocked && !held_now(item);
     let on_it = if waits_on_you {
         Mark::Yours
-    } else if item.class == Class::Blocked {
+    } else if failed {
         Mark::Failed
     } else {
         Mark::Current
@@ -341,7 +345,7 @@ pub fn strip(
             BuiltInStep::Start if waits == Waits::ForTheStart && item.rating.is_some() => {
                 Some(Mark::Yours)
             }
-            BuiltInStep::Rate if item.class == Class::Blocked => Some(Mark::Failed),
+            BuiltInStep::Rate if failed => Some(Mark::Failed),
             _ => None,
         },
         Place::At(at) if step == at && !left_out => Some(on_it),
@@ -716,6 +720,32 @@ mod tests {
         assert_eq!(mark_of(&strip, BuiltInStep::Checks), Mark::Failed);
         assert_eq!(mark_of(&strip, BuiltInStep::Implement), Mark::Done);
         assert_eq!(mark_of(&strip, BuiltInStep::Publish), Mark::Next);
+    }
+
+    /// Issue #30: a blocked Item whose review round only waits for a place in its batch (the
+    /// `Held::Batch` line) starts by itself: its step is current, not failed.
+    #[test]
+    fn a_blocked_step_that_only_waits_for_room_is_current() {
+        let mut item = at_step(FlowStep::Review, Design::None);
+        item.class = Class::Blocked;
+        item.worker.as_mut().unwrap().state = WorkerState::Failed;
+        item.next = Some("waits: My batch runs 2 agents at once".to_owned());
+
+        let strip = strip_of(&item, &default_setup(), Waits::Nothing);
+
+        assert_eq!(mark_of(&strip, BuiltInStep::Review), Mark::Current);
+    }
+
+    /// Issue #30: an unrated board Item that waits on another person's work is no failed
+    /// rating: the rating is next.
+    #[test]
+    fn an_unrated_item_that_waits_on_a_person_has_no_failed_rating() {
+        let mut item = item("acme/demo", 12, "blocked");
+        item.next = Some("waits on @reviewer-a: In Review, and its open work is theirs".to_owned());
+
+        let strip = strip_of(&item, &default_setup(), Waits::Nothing);
+
+        assert_eq!(mark_of(&strip, BuiltInStep::Rate), Mark::Next);
     }
 
     /// A blocked Item that asks the user (the "Stronger model?" card) waits on the user: the

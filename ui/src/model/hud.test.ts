@@ -2163,12 +2163,18 @@ describe("the cell's facts", () => {
   });
 
   test("groupCounts of the parity fixture", () => {
+    // Issue #30: the engine holds the blocked #128 (its review round waits for a place) and #129 (another person's
+    // work): its `itemViews` say so, and both cells are HELD, not BLOCKED.
+    const views = {
+      "acme-demo-128": { batchMark: null, startInFlight: false, waits: "batch" },
+      "acme-demo-129": { batchMark: null, startInFlight: false, waits: "person" },
+    } as const;
     const read = fromStore(parity.hud as unknown as HudState, parity.inbox as InboxEntry[]);
     const hosts = [
       { ...SAMPLE_HOST, name: "This machine", state: { type: "ok" } },
       { ...SAMPLE_HOST, name: "Build box", state: { type: "unreachable", since: parity.now, reason: "ssh: timeout" } },
     ] satisfies HostView[];
-    const model = toViewModel({ ...read, engine: READY, hosts, now: Date.parse(parity.now) });
+    const model = toViewModel({ ...read, itemViews: views, engine: READY, hosts, now: Date.parse(parity.now) });
     const idsIn = (group: string) =>
       model.hexes
         .filter((hex) => cellGroup(hex.label) === group)
@@ -2215,14 +2221,14 @@ describe("the cell's facts", () => {
     );
     // HELD · SETUP (user-flow P1 Task 12): acme/api's Items wait for its setup card, which marks no cell itself.
     // HELD · BATCH FULL (P3 Task 7b): #39 waits for its batch's agents at once.
-    expect(idsIn("waits")).toEqual(["acme-demo-109", "acme-demo-33", "acme-demo-34", "acme-api-35", "acme-api-36", "acme-demo-39"].toSorted());
+    expect(idsIn("waits")).toEqual(["acme-demo-109", "acme-demo-33", "acme-demo-34", "acme-api-35", "acme-api-36", "acme-demo-39", "acme-demo-128", "acme-demo-129"].toSorted());
     // MACHINE DOWN, and MACHINE DOWN · STARTING (D7).
     expect(idsIn("problem")).toEqual(["acme-demo-111", "acme-demo-112", "acme-demo-125"].toSorted());
     expect(idsIn("done")).toEqual(["acme-demo-98"]);
     expect(idsIn("none")).toEqual(["acme-demo-99"]);
-    expect(groupCounts(model.hexes.map((hex) => hex.label))).toEqual({ "needs-you": 17, working: 12, waits: 6, problem: 3, done: 1 });
+    expect(groupCounts(model.hexes.map((hex) => hex.label))).toEqual({ "needs-you": 17, working: 12, waits: 8, problem: 3, done: 1 });
     // The reactor's arcs read the same counts (board 0.2 d).
-    expect(model.groups).toEqual({ "needs-you": 17, working: 12, waits: 6, problem: 3, done: 1 });
+    expect(model.groups).toEqual({ "needs-you": 17, working: 12, waits: 8, problem: 3, done: 1 });
   });
 });
 

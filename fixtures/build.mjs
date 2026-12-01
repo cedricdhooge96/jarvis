@@ -606,6 +606,17 @@ function parity() {
         parityItem(36, "Add rate limit headers", "todo", { repo: "acme/api", next: hudLines.waitsForTheSetup }),
         // HELD · BATCH FULL (P3 Task 7b, Ruling R43, board 0.1): iteration 12 runs its 2 agents at once, so #39 waits.
         parityItem(39, "Paginate the order export", "todo", { next: `${hudLines.batchWaits}iteration 12 runs 2${hudLines.batchRunsAgentsAtOnce}` }),
+        // Issue #30: a blocked Item that only waits shows HELD with the reason, never BLOCKED: #128's review round waits
+        // for a place in its batch (its Worker failed into the round), #129's open work is another person's (In Review,
+        // no PR closes it, assigned to reviewer-a).
+        parityItem(128, "Round the order totals", "blocked", {
+            worker: { state: "failed", port: null, host: HERE },
+            step: "review",
+            next: `${hudLines.batchWaits}iteration 12 runs 2${hudLines.batchRunsAgentsAtOnce}`,
+        }),
+        parityItem(129, "Document the order API", "blocked", {
+            next: `${hudLines.waitsOn}reviewer-a: In Review, and its open work is theirs · waits for a PR that closes #129, a close of #129, or a move to In Progress · assigned to reviewer-a · updated 2026-10-28`,
+        }),
         parityItem(98, "Show the order total in the list", "done", {
             pr: parityPr(117, "APPROVED", allOk),
             history: historyOf(
@@ -883,6 +894,8 @@ function parity() {
             "acme-demo-102": stepStrip("plan", { mark: "yours", marks: { claim: "next", ...WILL_ASK }, minutes: 9 }),
             "acme-demo-111": stepStrip("checks", { mark: "failed", marks: WILL_ASK, agent: "gh-111", model: "sonnet", machine: HERE, minutes: 6 }),
             "acme-demo-116": stepStrip("review", { marks: WILL_ASK, agent: "gh-116", model: "sonnet", machine: HERE, minutes: 3 }),
+            // Issue #30: #128 waits for a place for its review round: the step is current, not failed.
+            "acme-demo-128": stepStrip("review", { marks: WILL_ASK, agent: "gh-128", model: "sonnet", machine: HERE, minutes: 4 }),
             "acme-demo-118": stepStrip("follow", { marks: { merge: "asks" }, agent: "gh-118", model: "sonnet", machine: HERE, minutes: 22 }),
         },
     };

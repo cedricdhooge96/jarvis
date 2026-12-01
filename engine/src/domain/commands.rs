@@ -20,7 +20,9 @@ use std::collections::BTreeMap;
 use super::HudState;
 use super::answers::NO_BATCH_IS_OPEN;
 use super::asked::ask;
-use super::board::{CloneCandidate, blocked_for_no_clone};
+use super::board::{
+    CloneCandidate, READS_THE_BOARD_AGAIN, blocked_by_the_board, blocked_for_no_clone,
+};
 use super::checks;
 use super::cli_agent::CliAgent;
 use super::design_check;
@@ -622,7 +624,9 @@ pub(super) fn stop_live(id: &ItemId, item: &mut Item) -> Option<Work> {
 ///   (`dispatch::start_kind`: its Agent first for a Research or Generate Item), on its own
 ///   Tier: the one rule adopts a row a late `--bg` left, which counts as the paid start it was
 ///   (`orphan`). An old store's Item `blocked` for no local clone ([`no_clone_again`]): read
-///   again (P5-R38: with no clone yet it then waits for its clone). None of these:
+///   again (P5-R38: with no clone yet it then waits for its clone). An Item blocked by its board
+///   row's why (`board::blocked_by_the_board`, issue #30): its issue read again, with the line
+///   [`READS_THE_BOARD_AGAIN`]; the read's change says what it found. None of these:
 ///   [`NOTHING_TO_RETRY`]. An Item whose PR closed without a merge
 ///   (`next` [`PR_CLOSED`]) gets a first Worker on a new branch ([`retry_closed_pr`]). A
 ///   clean up after the merge that failed is sent again ([`clean_up_again`], P1 Task 16).
@@ -1003,6 +1007,24 @@ pub(crate) fn take_command(
                     })),
                     Err(note) => only(&note),
                 };
+            }
+            // Issue #30: a block the board made (In Review without a closing PR, a foreign
+            // blocker, …) reads the board again for the Item, whose change says what it found
+            // (`board::read_again_line`). A read: before the first Yes and under the guard too.
+            if blocked_by_the_board(item) {
+                let Some(key) = item.issue_key() else {
+                    return only(NOTHING_TO_RETRY);
+                };
+                item.add_line(now, READS_THE_BOARD_AGAIN.to_owned());
+                return Some(Taking::Taken(Patch {
+                    state: Some(next),
+                    inbox: notes,
+                    work: vec![Work::ClassifyAgain {
+                        item: item_id.clone(),
+                        key,
+                    }],
+                    ..Patch::default()
+                }));
             }
             // An Item whose planner does not live (or with no Worker) starts what its plan says
             // (spec §4), never by the stored role alone: a plan refused, or a planner that ended

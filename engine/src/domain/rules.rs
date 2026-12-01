@@ -2286,6 +2286,7 @@ fn take_doc(
                     .as_ref()
                     .map(|usage| super::batch_report::UsageMarks::default().read(usage)),
                 pace: super::rating_pace::RatePace::default(),
+                status_options: Vec::new(),
             };
             let mut next = state.clone();
             next.workspace.batch_ids = k;
@@ -10838,6 +10839,13 @@ fn boarded(
         next.board_error = None;
         next.board_awaited = false;
         next.boarded = true;
+        // Issue #30: its board's Status options, which a Setup read with no Board words of
+        // its repositories proposes the words from.
+        next.status_options = read
+            .board
+            .as_ref()
+            .map(|board| board.options.keys().cloned().collect())
+            .unwrap_or_default();
         // Booting until its Settled asks the gate; but a batch past its gate's Yes, read again
         // after a restart: its gate is answered, no Settled asks it again.
         next.state = if past_the_yes {
@@ -11629,6 +11637,7 @@ fn changed(
     }
     keep_unrated_lines(state, &mut next, &change.changed);
     keep_what_the_run_wrote(state, inbox, &mut next, &change.rows);
+    said_the_board_read(state, &mut next, &change.rows, now);
     follow_rows(state, &mut next, &change.rows, now);
     let (stops, ended) = end_gone(state, inbox, &mut next, &change.gone, now);
     // An umbrella needs no start card (Ruling R37): its children are read at each change.
@@ -11809,6 +11818,25 @@ fn carry_live(
 /// a failed rating while its probe line is the same (not in `changed`) and the board reads it as `todo` still: a change
 /// elsewhere on the board pays for no rating again, while a change of its own (its text,
 /// its Status) rates it again, and a new Class from the board wins (Ruling B-T10g).
+/// Issue #30: each Item of `rows` whose `retry` read the board again (its newest line in
+/// `state` is [`board::READS_THE_BOARD_AGAIN`]) says in `next` what the read found, once
+/// ([`board::read_again_line`]).
+fn said_the_board_read(state: &HudState, next: &mut HudState, rows: &[Row], now: &Timestamp) {
+    for row in rows {
+        let asked = state.items.get(&row.id).is_some_and(|was| {
+            was.history.values().next_back().map(String::as_str)
+                == Some(board::READS_THE_BOARD_AGAIN)
+        });
+        if !asked {
+            continue;
+        }
+        if let Some(item) = next.items.get_mut(&row.id) {
+            let line = board::read_again_line(item);
+            item.add_line(now, line);
+        }
+    }
+}
+
 fn keep_unrated_lines(state: &HudState, next: &mut HudState, changed: &BTreeSet<ItemId>) {
     for (id, item) in &mut next.items {
         let Some(was) = state.items.get(id).filter(|was| was.tier.is_none()) else {

@@ -152,7 +152,7 @@
             "url": "https://github.com/acme/api/issues/5"
           }
         ],
-        "next": "blocked by acme/demo#16 (reviewer-a) · assigned to acme-demo, reviewer-a · updated 2026-10-28"
+        "next": "blocked by acme/demo#16 (reviewer-a) · waits for acme/demo#16 to close · assigned to acme-demo, reviewer-a · updated 2026-10-28"
       }
     },
     {
@@ -180,7 +180,97 @@
       },
       "class": "blocked",
       "facts": {
-        "next": "blocked by acme/demo#16 (unassigned) · assigned to acme-demo · updated 2026-10-28"
+        "next": "blocked by acme/demo#16 (unassigned) · waits for acme/demo#16 to close · assigned to acme-demo · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "In Review without a PR says what ends its block (issue #30)",
+      "entry": {
+        "item": {
+          "n": 36,
+          "status": "In Review"
+        },
+        "issue": {}
+      },
+      "class": "blocked",
+      "facts": {
+        "next": "In Review without an open PR that closes it · waits for a PR that closes #36, a close of #36, or a move to In Progress · assigned to acme-demo · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "In Review without a PR, its work another person's, waits on them (issue #30)",
+      "entry": {
+        "item": {
+          "n": 37,
+          "status": "In Review"
+        },
+        "issue": {
+          "assignees": {
+            "nodes": [
+              {
+                "login": "reviewer-a"
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "facts": {
+        "next": "waits on @reviewer-a: In Review, and its open work is theirs · waits for a PR that closes #37, a close of #37, or a move to In Progress · assigned to reviewer-a · updated 2026-10-28"
+      }
+    },
+    {
+      "name": "two foreign blockers are both named in what ends the block (issue #30)",
+      "entry": {
+        "item": {
+          "n": 38
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 16,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/16",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              },
+              {
+                "number": 5,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/5",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": []
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "facts": {
+        "links": [
+          {
+            "label": "Blocked by #16",
+            "url": "https://github.com/acme/demo/issues/16"
+          },
+          {
+            "label": "Blocked by #5",
+            "url": "https://github.com/acme/api/issues/5"
+          }
+        ],
+        "next": "blocked by acme/demo#16 (reviewer-a) · waits for acme/demo#16 and acme/api#5 to close · assigned to acme-demo · updated 2026-10-28"
       }
     },
     {
@@ -281,7 +371,7 @@
       },
       "class": "blocked",
       "facts": {
-        "next": "issue not readable with this token · unassigned"
+        "next": "issue not readable with this token · waits for this token to read acme/demo#30 · unassigned"
       }
     },
     {

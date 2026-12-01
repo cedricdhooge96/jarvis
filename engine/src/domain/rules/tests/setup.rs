@@ -810,3 +810,60 @@ fn nothing_connects_before_a_resumed_runs_board_commit() {
         SetupState::Unset
     );
 }
+
+/// [`past_gate_with`] `reading`, its live batch's board read with the Status options `options`.
+fn reading_with_options(options: &[&str]) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = past_gate_with(SetupState::Reading);
+    let batch = state.workspace.last_mut().unwrap();
+    batch.repos.insert("acme/demo".to_owned());
+    batch.status_options = options.iter().map(|option| (*option).to_owned()).collect();
+    (state, inbox)
+}
+
+/// Issue #30: a Setup read with no Board words proposes them from the Status options of the
+/// batch's project, each word the option's own name, and the card shows them proposed.
+#[test]
+fn a_read_with_no_board_words_proposes_them_from_the_projects_options() {
+    let (state, inbox) =
+        reading_with_options(&["Todo", "In progress", "In review", "On hold", "Done"]);
+
+    let next = apply_at(&state, &inbox, &read_of(Ok(proposal())))
+        .unwrap()
+        .state
+        .unwrap();
+
+    let proposal = next.repos[&demo()].proposal.clone().unwrap();
+    let board = proposal.setup.board.unwrap();
+    assert_eq!(
+        (
+            board.words.in_progress.as_str(),
+            board.words.in_review.as_str(),
+            board.words.hold.as_str(),
+            board.words.done.as_str()
+        ),
+        ("In progress", "In review", "On hold", "Done")
+    );
+    assert_eq!(
+        proposal.sources.get(&SetupRow::Board),
+        Some(&SetupSource::Proposed)
+    );
+}
+
+/// Issue #30: a project with none of the words proposes none; nor does a batch with no board.
+#[test]
+fn a_project_without_the_words_proposes_no_board() {
+    for options in [&["Backlog", "Doing"][..], &[][..]] {
+        let (state, inbox) = reading_with_options(options);
+
+        let next = apply_at(&state, &inbox, &read_of(Ok(proposal())))
+            .unwrap()
+            .state
+            .unwrap();
+
+        assert_eq!(
+            next.repos[&demo()].proposal.clone().unwrap().setup.board,
+            None,
+            "{options:?}"
+        );
+    }
+}

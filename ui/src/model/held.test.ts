@@ -33,6 +33,10 @@ describe("heldReason", () => {
     expect(heldWord("otherAccount")).toBe("TWO ACCOUNTS");
   });
 
+  test("an Item whose open work is another person's waits on them: OTHER PERSON (issue #30)", () => {
+    expect(heldWord("person")).toBe("OTHER PERSON");
+  });
+
   test("an Item held for its clone says CLONING; a Tie with no machine up is NO FREE MACHINE (final review I2)", () => {
     expect(heldWord("cloning")).toBe("CLONING");
     expect(heldReason(item("cloning"), NONE)).toBe("CLONING");

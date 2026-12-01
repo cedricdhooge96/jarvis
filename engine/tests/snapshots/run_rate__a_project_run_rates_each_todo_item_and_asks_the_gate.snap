@@ -3,7 +3,7 @@ source: engine/tests/run_rate.rs
 expression: "json!({\n    \"rated\": rated, \"questions\": asked, \"gate\":\n    gate(&settled).unwrap()[\"rows\"],\n})"
 ---
 gate:
-  - flow: quick-fix
+  - flow: feature
     flows:
       - - feature
         - Feature
@@ -142,7 +142,7 @@ rated:
     tier: c2/medium
     tldr: "The fake rater rated acme/demo#19. Done when the fake's check passes."
   - class: resume
-    flow: quick-fix
+    flow: ~
     id: acme-demo-22
     tier: c2/medium
     tldr: "The fake rater rated acme/demo#22. Done when the fake's check passes."

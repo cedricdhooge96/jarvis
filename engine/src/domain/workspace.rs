@@ -444,6 +444,12 @@ pub struct Batch {
     #[serde(default, skip_serializing_if = "super::rating_pace::RatePace::is_idle")]
     #[ts(skip)]
     pub pace: super::rating_pace::RatePace,
+    /// Engine-only (issue #30): the Status options of its project's board, as its Board commit
+    /// read them: a repository of it whose Setup is read with no Board words gets them proposed
+    /// (`repo_setup::board_from_options`). Not written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub status_options: Vec<String>,
 }
 
 impl Batch {

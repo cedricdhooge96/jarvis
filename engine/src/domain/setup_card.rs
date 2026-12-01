@@ -626,6 +626,30 @@ fn confirm(next: &mut HudState, repo: &RepoName) {
     }
 }
 
+/// `proposal` with Board words when it has none (issue #30): the words of the Status options a
+/// live batch that holds `repo` read of its project's board (`Batch::status_options`,
+/// [`repo_setup::board_from_options`]), `proposed`, so the card asks them; else as it is. A
+/// project with none of the four words proposes none.
+fn with_board_words(proposal: &SetupProposal, state: &HudState, repo: &RepoName) -> SetupProposal {
+    let mut proposal = proposal.clone();
+    if proposal.setup.board.is_some() {
+        return proposal;
+    }
+    let board = state
+        .workspace
+        .batches
+        .values()
+        .filter(|batch| batch.is_live() && batch.repos.contains(repo.as_str()))
+        .find_map(|batch| repo_setup::board_from_options(&batch.status_options));
+    if let Some(board) = board {
+        proposal.setup.board = Some(board);
+        proposal
+            .sources
+            .insert(SetupRow::Board, SetupSource::Proposed);
+    }
+    proposal
+}
+
 /// What the read of `repo`'s Setup commits against `state` and `inbox` at `now` (see the
 /// module's doc): on a `reading` entry the proposal and its card, or the failure. On a
 /// `confirmed` entry (Looks right or a doc came while it was read; Ruling R18) the proposal
@@ -677,9 +701,10 @@ pub(crate) fn setup_read(
     let trust = !entry.by_setup_doc;
     let question = match outcome {
         Ok(proposal) => {
+            let proposal = with_board_words(proposal, state, repo);
             entry.state = SetupState::Proposed;
             entry.proposal = Some(proposal.clone());
-            card((repo, trust), Ok(proposal), inbox, now)
+            card((repo, trust), Ok(&proposal), inbox, now)
         }
         Err(reason) => {
             entry.state = SetupState::Unset;

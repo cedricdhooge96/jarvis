@@ -2528,8 +2528,10 @@ impl Poll {
         )
     }
 
-    /// The Items On Hold among `rows` (their card's Status is their Setup's hold word),
-    /// and the ones in `moved`, which the Run just moved there.
+    /// The Items whose blockers the probe reads among `rows`: On Hold (their card's Status is
+    /// their Setup's hold word), the ones in `moved`, which the Run just moved there, and
+    /// every `blocked` or `chained` one with an open blocker, On Hold or not, cards moved or
+    /// not (issue #30, `hold::watches_its_blockers`).
     fn held_of(&self, rows: &[Row], moved: &[ItemId]) -> BTreeSet<IssueKey> {
         rows.iter()
             .filter(|row| {
@@ -2539,6 +2541,7 @@ impl Poll {
                     .map(|key| self.setup(&key.repo).status_words().hold);
                 moved.contains(&row.id)
                     || (row.fields.status.is_some() && row.fields.status == hold)
+                    || hold::watches_its_blockers(row)
             })
             .filter_map(|row| row.key.clone())
             .collect()

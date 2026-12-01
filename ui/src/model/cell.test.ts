@@ -65,6 +65,10 @@ describe("cellState: one case per state of board 0.1", () => {
     ["MACHINE DOWN: a working Worker on a host that is down", { ...item, worker: { ...ON_HOST, host: "Build box" } }, facts({ hostDown: true }), state("MACHINE DOWN")],
     ["BLOCKED: a blocked Worker", { ...item, worker: { ...ON_HOST, state: "blocked" } }, NO_FACTS, state("BLOCKED")],
     ["BLOCKED: the class blocked", { ...item, class: "blocked" }, NO_FACTS, state("BLOCKED")],
+    // Issue #30: a blocked Item that only waits for room goes on by itself: HELD with the reason, not BLOCKED.
+    ["HELD · BATCH FULL: a failed Worker's fix round waits for a place", { ...item, class: "blocked", worker: { ...ON_HOST, state: "failed" } }, facts({ held: "BATCH FULL" }), state("HELD", "BATCH FULL")],
+    ["HELD · USAGE: a blocked Item the usage window holds", { ...item, class: "blocked" }, facts({ held: "USAGE" }), state("HELD", "USAGE")],
+    ["HELD · OTHER PERSON: its open work is another person's", { ...item, class: "blocked" }, facts({ held: "OTHER PERSON" }), state("HELD", "OTHER PERSON")],
     ["STARTING: the engine says its start is in flight", { ...item, worker: { state: "working", port: null, host: "This machine" } }, facts({ startInFlight: true }), state("STARTING")],
     ["WORKING: the Item's own Worker, no PR, is BUILDING", { ...item, worker: ON_HOST }, NO_FACTS, state("WORKING", "BUILDING")],
     ["PR · CI: a check runs", { ...item, class: "in-review", pr: pr(["ok", "run", "wait", "na"], "ci") }, NO_FACTS, state("PR · CI")],

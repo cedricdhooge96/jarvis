@@ -51,5 +51,6 @@
   "paused": "paused: ",
   "stoppedByYou": "stopped by you",
   "mergeIsOff": "Merge is switched off: merge or close the PR on GitHub",
-  "followIsOff": "Follow CI and reviews is switched off"
+  "followIsOff": "Follow CI and reviews is switched off",
+  "waitsOn": "waits on @"
 }

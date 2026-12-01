@@ -118,7 +118,10 @@ const PARITY_ITEMS = [
     "acme-demo-110", "acme-demo-104", "acme-demo-15", "acme-demo-16", "acme-demo-17", "acme-demo-18", "acme-demo-102", "acme-demo-122", "acme-demo-105", "acme-demo-206",
     "acme-api-31", "acme-api-32", "acme-demo-207", "acme-demo-208", "acme-demo-111", "acme-demo-112", "acme-demo-125", "acme-demo-12", "acme-demo-21",
     "acme-demo-114", "acme-demo-115", "acme-demo-116", "acme-demo-118", "acme-demo-13", "acme-demo-119", "acme-demo-120", "acme-demo-121", "acme-demo-127",
-    "acme-demo-109", "acme-demo-108", "acme-demo-33", "acme-demo-34", "acme-api-35", "acme-api-36", "acme-demo-39", "acme-demo-98", "acme-demo-99",
+    "acme-demo-109", "acme-demo-108", "acme-demo-33", "acme-demo-34", "acme-api-35", "acme-api-36", "acme-demo-39",
+    // Issue #30: a blocked Item that waits (for a place, on another person's work) is HELD, not BLOCKED.
+    "acme-demo-128", "acme-demo-129",
+    "acme-demo-98", "acme-demo-99",
     // P2 Task 15: WORKING · REVIEW, and the ceiling and window cards' Items (board 5.13).
     "acme-demo-123", "acme-demo-37", "acme-demo-38",
 ];

@@ -27,7 +27,7 @@ export type SetupCardRow = {
   value: string;
   /**
    * How the value reads: `code`, a value; `path`, a file's path (it breaks at its separators); `none`, no value or one
-   * the HUD cannot read; `attention`, no tests found.
+   * the HUD cannot read; `attention`, no tests found, or no Board words (issue #30).
    */
   tone: "code" | "path" | "none" | "attention";
   chip: SetupChip;
@@ -259,24 +259,33 @@ const WORDS: Record<Shown, (value: unknown) => Words> = {
 };
 
 /**
+ * The Board row with no words warns (issue #30): Jarvis then moves no card (no In Progress at the claim, no In Review,
+ * On Hold or Done), so the board shows nothing of what it does.
+ */
+export const NO_BOARD_WORDS = "none: Jarvis moves no card";
+
+/**
  * One Setup row's value in the card's words (Settings' Setup tab and its Changed lines read them too): "none" for a
  * row with no value, "" for one the HUD cannot read.
  */
 export function setupRowWords(row: SetupRow, value: unknown): string {
   const words = WORDS[row](value);
-  return words === UNKNOWN ? "" : (words ?? "none");
+  return words === UNKNOWN ? "" : (words ?? (row === "board" ? NO_BOARD_WORDS : "none"));
 }
 
 /** The rows whose value is a file's path. */
 const PATH_ROWS: ReadonlySet<string> = new Set([LABELS.prTemplate, LABELS.filesToCopy]);
 
-/** A row: its words read, none as "none" (Checks with no tests "none found", in gold). */
+/** A row: its words read, none as "none" (Checks with no tests "none found", in gold; no Board words warns in gold). */
 function rowOf(label: string, words: Words, chip: SetupChip, file: string | undefined, noTests: boolean): SetupCardRow {
   const row = (value: string, tone: SetupCardRow["tone"]): SetupCardRow => ({ label, value, tone, chip, ...(file === undefined ? {} : { file }) });
   if (words === UNKNOWN) {
     return row("", "none");
   }
   if (words === null) {
+    if (label === LABELS.board) {
+      return row(NO_BOARD_WORDS, "attention");
+    }
     return noTests ? { ...row("none found", "attention"), chip: "needs you" } : row("none", "none");
   }
   return row(words, PATH_ROWS.has(label) ? "path" : "code");

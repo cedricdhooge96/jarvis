@@ -1688,6 +1688,7 @@ mod tests {
             n: 101,
             class,
             why: None,
+            unblocks: None,
             fields: BoardFields::default(),
             pr: None,
             prs: Vec::new(),
