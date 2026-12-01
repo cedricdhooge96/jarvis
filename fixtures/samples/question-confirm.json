@@ -4,6 +4,7 @@
   "question": "Post this hand-off comment and mark the item BLOCKED?",
   "recommended": "Yes",
   "evidence": "The export needs a new backend endpoint that this repository does not own.",
+  "why": "This repository cannot finish the export alone, and the comment tells the backend team what to build.",
   "options": [
     "Yes",
     "No"

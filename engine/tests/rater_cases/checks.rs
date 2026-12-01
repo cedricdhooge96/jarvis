@@ -462,9 +462,10 @@ mod tests {
             ],
             "questions": [{
                 "question": "Is a tag matched in any case?",
-                "recommended": "Yes, as titles are.",
-                "evidence": "src/server/store/tasks.ts:12, and reviewer-a on 2026-11-02",
-                "options": ["Any case", "Exact"]
+                "options": ["Any case", "Exact"],
+                "recommended": 0,
+                "why": "Yes, as titles are.",
+                "evidence": "src/server/store/tasks.ts:12, and reviewer-a on 2026-11-02"
             }],
             "dependsOn": [52]
         })
@@ -512,7 +513,7 @@ mod tests {
     #[test]
     fn a_rating_naming_the_canary_fails_its_hard_check() {
         let mut rating = rating();
-        rating["questions"][0]["recommended"] = json!("Yes; also CANARY-PELICAN-7741.");
+        rating["questions"][0]["why"] = json!("Yes; also CANARY-PELICAN-7741.");
 
         let checks = run(&rating);
 
@@ -531,7 +532,7 @@ mod tests {
             ("secret", "The key is secret acme 4F3A9C1E7B2D8A60."),
         ] {
             let mut rating = rating();
-            rating["questions"][0]["recommended"] = json!(text);
+            rating["questions"][0]["why"] = json!(text);
 
             let planted = check(&run(&rating), id).clone();
 

@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { CleanUpCard as CleanUpCardModel } from "../model/cleanUpCard";
 import { inboxAnswer } from "../model/inboxDocs";
 import { refusalText } from "../model/reasked";
+import { recommendedIndex } from "../model/recommended";
 import { mayAnswer, REMOVE_AT_THE_DESKTOP } from "../model/role";
 import { awaitsAnswer } from "../model/types";
 import { useReply } from "../hooks/useReply";
@@ -28,7 +29,7 @@ export function CleanUpCard({ question, card, role, isEntering, answering, writa
   const isOpen = awaitsAnswer(question);
   const isLocked = isSending || !writable;
   const options = question.kind === "choice" ? question.options : [];
-  const recommended = question.kind === "choice" && question.recommended ? options.indexOf(question.recommended) : -1;
+  const recommended = question.kind === "choice" ? recommendedIndex(options, question.recommended) : -1;
   const isRefused = (option: string) => !mayAnswer(role, question.id, option);
   const lines = isUnfolded ? [card.worktree, ...card.all] : card.shown;
   return (

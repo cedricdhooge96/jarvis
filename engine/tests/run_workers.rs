@@ -47,8 +47,9 @@ const ZONE: &str = "Which time zone do the entry times use?";
 fn rating_with_a_question() -> Value {
     json!({"mode": "ok", "rating": {"signals": {"size": "few", "clarity": "named",
         "novelty": "extend", "risk": "none", "tests": "present"}, "questions": [{
-        "question": ZONE, "recommended": "UTC", "evidence": "db/migrations/0004_runs.sql:12",
-        "options": ["UTC", "The user's time zone"]}]}})
+        "question": ZONE, "options": ["UTC", "The user's time zone"], "recommended": 0,
+        "why": "The other tables store their times in UTC.",
+        "evidence": "db/migrations/0004_runs.sql:12"}]}})
 }
 
 /// The prompt the fill should make for acme/demo Item `n` with `answers`, `resume` and the

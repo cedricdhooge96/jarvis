@@ -7,6 +7,7 @@ import { homeShort } from "./folder";
 import type { WindowFacts } from "../protocol/generated/WindowFacts";
 import { plainHead, USAGE_HEAD } from "./windowCard";
 import { permissionTitle } from "./permissionCard";
+import { recommendedIndex } from "./recommended";
 import type { QuestionKind } from "./question";
 import type { QuestionDoc } from "./types";
 
@@ -39,6 +40,11 @@ export type PlainCard = {
   reason?: string;
   /** A design pick's round (the `choice`'s `round`, issue #3), from 1; absent on every other card. */
   round?: number;
+  /**
+   * Why Jarvis recommends the option at `recommendedIndex`, in one sentence (a `choice`'s or a `confirm`'s `why`, issue
+   * #25); absent on a card with none (an older engine's, or one whose evidence says it all).
+   */
+  why?: string;
 };
 
 /**
@@ -256,7 +262,8 @@ export function questionCard(doc: QuestionDoc): QuestionCard {
     window: head === USAGE_HEAD && doc.kind === "confirm" ? (doc.window ?? null) : null,
     evidence: doc.evidence ?? null,
     options,
-    recommendedIndex: typeof doc.recommended === "string" ? options.indexOf(doc.recommended) : -1,
+    recommendedIndex: recommendedIndex(options, doc.recommended),
+    ...((doc.kind === "choice" || doc.kind === "confirm") && typeof doc.why === "string" && doc.why !== "" ? { why: doc.why } : {}),
     // Every plain card keeps its free answer, the window card too (P2's gap, folded into P3 Tasks 7 and 17); the Ask me
     // and failure cards take only their options (Ruling R10).
     allowsText: !onlyItsOptions(doc),

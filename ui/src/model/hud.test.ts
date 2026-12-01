@@ -442,11 +442,31 @@ describe("questionCard", () => {
       head: null,
       window: null,
       evidence: questionChoice.evidence,
+      why: questionChoice.why,
       options: questionChoice.options,
       recommendedIndex: 0,
       allowsText: true,
       draft: null,
     });
+  });
+
+  // Issue #25: a rating Question asked before the rater named its option by index holds a sentence that starts with
+  // its option; the card still marks that option. A card with no `why` carries none.
+  test("marks the option a stored recommendation starts with, and carries no why it does not have", () => {
+    const stored = {
+      ...choiceDoc,
+      options: ["List A only", "List B only", "Both"],
+      recommended: "List A only, joining each row to its record by id.",
+      why: undefined,
+    } as QuestionDoc;
+    const card = questionCard(stored);
+    expect(card.recommendedIndex).toBe(0);
+    expect(card).not.toHaveProperty("why");
+  });
+
+  test("a yes/no confirm marks its recommended Yes and carries its why", () => {
+    const card = questionCard({ id: "acme-demo-101-2", ...questionConfirm });
+    expect(card).toMatchObject({ recommendedIndex: 0, why: questionConfirm.why });
   });
 
   // Board 5.13: the ceiling and window cards are gold questions with a head word of their own, each with its free answer

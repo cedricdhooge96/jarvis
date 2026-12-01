@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "vitest/browser";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { fromStore } from "../model/fromStore";
 import { repoAndNumber } from "../model/items";
@@ -388,6 +389,68 @@ describe("a choice's options are a radio group", () => {
     expect(confirm.querySelectorAll('button[data-action="answer"]')).toHaveLength(SAMPLES.confirm.options.length);
     expect(within(open).queryByRole("radiogroup")).toBeNull();
     expect(within(open).getByRole<HTMLInputElement>("textbox", { name: "Free answer" }).placeholder).toBe("");
+  });
+});
+
+// Issue #25: the card marks the option Jarvis recommends (its RECOMMENDED tag, and the radio group's first stop on the
+// phone and the desktop alike), and a ? beside it opens why and its evidence in the card, on a click, a tap or the
+// keyboard: a phone has no hover. The evidence then sits under its option, not loose under the options.
+describe("the recommended option says why", () => {
+  const rated: Question = {
+    ...SAMPLES.choice,
+    options: ["In the table footer", "In the row actions menu", "Above the table, right-aligned"],
+    recommended: "Above the table, right-aligned",
+  };
+  const helpOf = (card: HTMLElement) => card.querySelector<HTMLElement>("[data-part=help]");
+
+  test("the recommended option is tagged, is the first stop, and its ? opens why and the evidence", async () => {
+    mountApp({ fixture: seedWith({ questions: { "acme-demo-101-2": rated } }) });
+    const card = await screen.findByTestId("question-acme-demo-101-2");
+    const radios = within(card).getAllByRole("radio");
+    expect(radios.map((radio) => radio.textContent?.endsWith("RECOMMENDED"))).toEqual([false, false, true]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, -1, 0]);
+
+    const toggle = within(card).getByRole("button", { name: "About the recommendation" });
+    const help = helpOf(card)!;
+    expect(toggle.getAttribute("aria-controls")).toBe(help.id);
+    expect(help.hidden).toBe(true);
+    // The evidence is the recommendation's: it is in its help, and no loose line repeats it under the options.
+    expect(within(card).getAllByText(SAMPLES.choice.evidence).map((line) => help.contains(line))).toEqual([true]);
+
+    await userEvent.click(toggle);
+    expect(help.hidden).toBe(false);
+    expect(help.textContent).toBe(`${SAMPLES.choice.why}${SAMPLES.choice.evidence}`);
+    // The ? and its words sit with the recommended option.
+    const holder = toggle.closest("[data-part=recommendation]")!;
+    expect([holder.contains(radios[2]!), holder.contains(help), holder.contains(radios[0]!)]).toEqual([true, true, false]);
+
+    // The keyboard folds and opens it too.
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(help.hidden).toBe(true);
+    await userEvent.keyboard(" ");
+    expect(help.hidden).toBe(false);
+  });
+
+  test("a yes/no confirm marks its recommended Yes, with why", async () => {
+    mountApp({ fixture: seedWith({ questions: { "acme-demo-101-2": SAMPLES.confirm } }) });
+    const card = await screen.findByTestId("question-acme-demo-101-2");
+    const options = [...card.querySelectorAll<HTMLButtonElement>('button[data-action="answer"]')];
+    expect(options.map((option) => option.textContent)).toEqual(["AYesRECOMMENDED", "BNo"]);
+
+    await userEvent.click(within(card).getByRole("button", { name: "About the recommendation" }));
+    expect(helpOf(card)?.textContent).toBe(`${SAMPLES.confirm.why}${SAMPLES.confirm.evidence}`);
+  });
+
+  test("a card asked before the why marks the option its recommendation starts with and keeps its evidence line", async () => {
+    const stored: Question = { ...rated, recommended: "above the table, right-aligned, beside Filter.", why: undefined };
+    mountApp({ fixture: seedWith({ questions: { "acme-demo-101-2": stored } }) });
+    const card = await screen.findByTestId("question-acme-demo-101-2");
+
+    expect(within(card).getAllByRole("radio").map((radio) => radio.tabIndex)).toEqual([-1, -1, 0]);
+    expect(within(card).getAllByRole("radio")[2]!.textContent).toBe("CAbove the table, right-alignedRECOMMENDED");
+    expect(within(card).queryByRole("button", { name: "About the recommendation" })).toBeNull();
+    expect(within(card).getByText(SAMPLES.choice.evidence).tagName).toBe("P");
   });
 });
 

@@ -7,15 +7,17 @@
     "questions": [
       {
         "question": "Should the audit table keep entries of deleted users?",
-        "recommended": "Yes: an audit trail outlives the account.",
-        "evidence": "the body: entries are never updated or deleted",
-        "options": ["Keep them", "Delete them with the user"]
+        "options": ["Keep them", "Delete them with the user"],
+        "recommended": 0,
+        "why": "An audit trail outlives the account it records.",
+        "evidence": "the body: entries are never updated or deleted"
       },
       {
         "question": "Which time zone do the entry times use?",
-        "recommended": "UTC, as the other tables store it.",
-        "evidence": "db/migrations/0004_runs.sql:12 stores created_at in UTC",
-        "options": ["UTC", "The user's time zone"]
+        "options": ["UTC", "The user's time zone"],
+        "recommended": 0,
+        "why": "The other tables store their times in UTC.",
+        "evidence": "db/migrations/0004_runs.sql:12 stores created_at in UTC"
       }
     ]
   }

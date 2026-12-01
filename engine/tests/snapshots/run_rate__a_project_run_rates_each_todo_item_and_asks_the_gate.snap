@@ -125,14 +125,16 @@ questions:
       - Keep them
       - Delete them with the user
     question: Should the audit table keep entries of deleted users?
-    recommended: "Yes: an audit trail outlives the account."
+    recommended: Keep them
+    why: An audit trail outlives the account it records.
   acme-demo-17-2:
     item: acme-demo-17
     options:
       - UTC
       - "The user's time zone"
     question: Which time zone do the entry times use?
-    recommended: "UTC, as the other tables store it."
+    recommended: UTC
+    why: The other tables store their times in UTC.
 rated:
   - class: in-review
     flow: ~

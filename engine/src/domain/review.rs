@@ -1092,6 +1092,10 @@ fn inert(text: &str) -> String {
         .replace("github.com", "github\u{200b}.com")
 }
 
+/// Why the reviewer card recommends Yes (issue #25).
+pub(crate) const CARD_WHY: &str =
+    "It did not run on two tries, and another try waits on a cause only you can fix.";
+
 /// The card's question for the reviewers `not_run` (the first's reason): "The reviewer <name>
 /// did not run: <reason>. Go on without it?", or for more than one "The reviewers <a> and <b>
 /// did not run: <reason>. Go on without them?".
@@ -1603,6 +1607,7 @@ mod tests {
             card_question(&[not_run]),
             String::new(),
             None,
+            crate::domain::question::YesNo::Yes.because(CARD_WHY),
             &crate::domain::examples::at("2026-11-19T10:00:00.000Z"),
         );
         let id = |text: &str| QuestionId::new(text).unwrap();

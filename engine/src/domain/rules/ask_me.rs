@@ -207,6 +207,7 @@ fn card(id: &ItemId, item: &Item, (step, skip): (BuiltInStep, bool), now: &Times
             super::super::dispatch::who(item)
         ),
         recommended: Some(RUN_IT.to_owned()),
+        why: None,
         evidence: if step == BuiltInStep::AfterMerge {
             AFTER_MERGE_EVIDENCE
         } else {

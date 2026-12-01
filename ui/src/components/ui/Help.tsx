@@ -13,12 +13,13 @@ const helpText = recipe({ base: "col-span-full m-0 basis-full font-body text-sm 
  * tap, Enter or Space opens and folds. The words sit in the page where the caller puts them (under a row's control, a
  * section's lead, a step's heading), never in a layer over it, so a phone, which has no hover, reads them, and a
  * tooltip is never their only home. Shut, they are `hidden`, so the toggle's `aria-controls` always names them. With
- * no `words`, neither shows.
+ * no `words`, neither shows. The words are a string, or phrasing content of a few lines (`OptionRow.Why`'s reason over
+ * its evidence): they sit in a `p`.
  */
-export function useHelp(about: string, words: string | undefined): { toggle: ReactNode; text: ReactNode } {
+export function useHelp(about: string, words: ReactNode): { toggle: ReactNode; text: ReactNode } {
   const id = useId();
   const [open, setOpen] = useState(false);
-  if (words === undefined || words === "") {
+  if (words === undefined || words === null || words === "" || typeof words === "boolean") {
     return { toggle: null, text: null };
   }
   return {

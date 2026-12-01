@@ -4,6 +4,7 @@
   "question": "Where does the Export button go?",
   "recommended": "Above the table, right-aligned",
   "evidence": "The run list already puts its other table actions above the table, right-aligned.",
+  "why": "The user looks for a table action where the others are.",
   "options": [
     "Above the table, right-aligned",
     "In the table footer",

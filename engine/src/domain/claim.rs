@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ids::{ItemId, QuestionId, Timestamp};
 use super::item::Item;
-use super::question::Question;
+use super::question::{Question, YesNo};
 
 /// Whether a claim may add the user beside the people who have the issue (issue #12).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,9 +176,15 @@ pub(crate) fn claim_card(
              assignee; the work starts either way."
         ),
         None,
+        YesNo::No.because(CLAIM_WHY),
         now,
     )
 }
+
+/// Why the claim of another person's issue recommends No (issue #25): the issue has an
+/// owner, and the work starts either way.
+const CLAIM_WHY: &str =
+    "Someone else already owns this issue, and Jarvis starts the work either way.";
 
 /// The line of an assign that landed: "assigned <login>".
 #[must_use]

@@ -156,3 +156,62 @@ test("OptionRow.Approach is an approach's name in bold over its muted note (boar
   expect(getComputedStyle(note).color).toBe("rgb(143, 166, 186)");
   expect(button.textContent).toContain("RECOMMENDED");
 });
+
+// Issue #25: the recommended option says why. Its ? (useHelp's, issue #6) sits at the end of the row's line, inside the
+// card, and opens the reason over its evidence under the row on a click, a tap or the keyboard: a phone has no hover.
+test("OptionRow.Why puts a ? beside its row that opens the reason and its evidence under it", async () => {
+  render(
+    <div style={{ width: "358px" }}>
+      <OptionRow.Group aria-label="Which list?" initial={1}>
+        <OptionRow.Radio index={0} recommended={false} chosen={false}>
+          List B only
+        </OptionRow.Radio>
+        <OptionRow.Why why="List B already shows the name." evidence="src/lists.ts:77 finds the record by id">
+          <OptionRow.Radio index={1} recommended chosen={false}>
+            List A only
+          </OptionRow.Radio>
+        </OptionRow.Why>
+      </OptionRow.Group>
+    </div>,
+  );
+  const toggle = screen.getByRole("button", { name: "About the recommendation" });
+  const help = document.querySelector<HTMLElement>("[data-part=help]")!;
+  const [plain, recommended] = screen.getAllByRole("radio");
+  expect(recommended!.tabIndex).toBe(0);
+  expect(help.checkVisibility()).toBe(false);
+
+  await userEvent.click(toggle);
+  expect(help.checkVisibility()).toBe(true);
+  expect([...help.children].map((line) => line.textContent)).toEqual(["List B already shows the name.", "src/lists.ts:77 finds the record by id"]);
+  // The ? ends the row's line, a 44px target inside the card's width; the words go under the row.
+  const row = recommended!.getBoundingClientRect();
+  const box = toggle.getBoundingClientRect();
+  const outer = plain!.getBoundingClientRect();
+  expect([box.width, box.height]).toEqual([44, 44]);
+  expect(Math.abs(box.top + box.height / 2 - (row.top + row.height / 2))).toBeLessThan(1);
+  expect(box.left).toBeGreaterThanOrEqual(row.right);
+  expect(box.right).toBeLessThanOrEqual(outer.right);
+  expect(help.getBoundingClientRect().top).toBeGreaterThanOrEqual(row.bottom);
+
+  // The arrows still move between the radios, past the ?.
+  recommended!.focus();
+  await userEvent.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(plain);
+  // Enter folds the words again.
+  toggle.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(help.checkVisibility()).toBe(false);
+});
+
+test("OptionRow.Why with no evidence shows the reason alone", async () => {
+  render(
+    <OptionRow.Why why="Every child issue is closed." evidence={null}>
+      <OptionRow letter="A" recommended chosen={false}>
+        Yes
+      </OptionRow>
+    </OptionRow.Why>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "About the recommendation" }));
+  const lines = [...document.querySelector<HTMLElement>("[data-part=help]")!.children];
+  expect(lines.map((line) => line.textContent)).toEqual(["Every child issue is closed."]);
+});

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { awaitsAnswer } from "../model/types";
 import { isSessionChoice } from "../model/brainstorm";
 import { canClarify } from "../model/questionColumn";
@@ -23,7 +23,8 @@ export type ChoiceCardProps = QuestionCardProps & {
 /**
  * The body of a plain Question card: first, on a Question asked again, the answer before it the
  * engine did not take and why (`refusedAnswers`); a confirm's draft, the options (the recommended
- * one marked; a choice's a radio group, `OptionRow.Group`, one press still the answer; a confirm's
+ * one marked, the first stop of a choice's group, and with its `why` a ? beside it that opens why and the evidence,
+ * `OptionRow.Why`, issue #25, so no loose evidence line repeats it; a choice's a radio group, `OptionRow.Group`, one press still the answer; a confirm's
  * buttons), the evidence and the free answer, which a text Question starts from its prefill. An
  * answer goes out as the `answer` doc `inboxAnswer` writes; the card stays locked until the reply,
  * and the snapshot closes it. A typed answer uploads the card's files first and carries their
@@ -87,16 +88,28 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
   const isRadioGroup = card.kind === "choice" && card.options.length > 0;
   // Every plain card keeps its free answer, the window card too (P3 Task 17); a confirm has no clarify (`canClarify`).
   const takesText = card.allowsText;
+  // Issue #25: on an open card the recommended option says why, with its evidence under it, so no loose line repeats it.
+  const why = isOpen && card.recommendedIndex >= 0 && "why" in card && card.why !== undefined ? card.why : null;
+  const withWhy = (index: number, row: ReactNode) =>
+    why !== null && index === card.recommendedIndex ? (
+      <OptionRow.Why key={index} why={why} evidence={card.evidence}>
+        {row}
+      </OptionRow.Why>
+    ) : (
+      row
+    );
   return (
     <>
       {question.refusedBefore ? <Card.Note>{refusalText(question.refusedBefore)}</Card.Note> : null}
       {card.kind === "confirm" && card.draft ? <Card.Draft>{card.draft}</Card.Draft> : null}
       {isOpen && isRadioGroup ? (
         <OptionRow.Group aria-label={card.title} initial={Math.max(card.recommendedIndex, 0)}>
-          {card.options.map((option, index) => (
-            <OptionRow.Radio
-              // An option is its place: two options may read the same.
-              key={index}
+          {card.options.map((option, index) =>
+            withWhy(
+              index,
+              <OptionRow.Radio
+                // An option is its place: two options may read the same.
+                key={index}
               index={index}
               recommended={index === card.recommendedIndex}
               chosen={isSending && pressed === index}
@@ -109,10 +122,11 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
                 setPressed(index);
                 answer(option);
               }}
-            >
-              {words(option, index)}
-            </OptionRow.Radio>
-          ))}
+              >
+                {words(option, index)}
+              </OptionRow.Radio>,
+            ),
+          )}
         </OptionRow.Group>
       ) : card.options.length > 0 ? (
         <Card.Options>
@@ -120,19 +134,22 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
             const letter = String.fromCharCode(65 + index);
             const state = { letter, recommended: index === card.recommendedIndex, chosen: option === question.answer };
             return isOpen ? (
-              <OptionRow
-                // An option is its place: two options may read the same.
-                key={index}
-                {...state}
-                id={`option-${card.id}-${index}`}
-                data-action="answer"
-                data-question={card.id}
-                data-option={index}
-                disabled={isLocked}
-                onClick={() => answer(option)}
-              >
-                {words(option, index)}
-              </OptionRow>
+              withWhy(
+                index,
+                <OptionRow
+                  // An option is its place: two options may read the same.
+                  key={index}
+                  {...state}
+                  id={`option-${card.id}-${index}`}
+                  data-action="answer"
+                  data-question={card.id}
+                  data-option={index}
+                  disabled={isLocked}
+                  onClick={() => answer(option)}
+                >
+                  {words(option, index)}
+                </OptionRow>,
+              )
             ) : (
               <OptionRow.Static key={index} {...state}>
                 {words(option, index)}
@@ -143,7 +160,7 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
       ) : null}
       {"window" in card && card.window ? <Meter label={card.window.span} percent={card.window.percent} /> : null}
       {/* A Brainstorm session's card names its flow in its head: its "asked by worker" line says nothing more (board 5.7). */}
-      {card.evidence && !isSessionChoice(question) ? <Card.Evidence>{card.evidence}</Card.Evidence> : null}
+      {card.evidence && why === null && !isSessionChoice(question) ? <Card.Evidence>{card.evidence}</Card.Evidence> : null}
       {isOpen && takesText ? (
         <TextForm
           hooks={{ "data-action": "answer-text", "data-question": card.id }}

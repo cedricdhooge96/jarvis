@@ -1023,6 +1023,7 @@
         "question": "Which date format?",
         "recommended": "2026-10-30 (ISO)",
         "evidence": "The orders list shows dates as 10/30/26; the issue asks for one format everywhere.",
+        "why": "The user looks for a table action where the others are.",
         "options": [
           "2026-10-30 (ISO)",
           "30 Oct 2026",
@@ -1669,6 +1670,7 @@
         "question": "#37 stopped on opus: the migration conflicts with #29. Try once on fable?",
         "recommended": "Leave it blocked",
         "evidence": "No agent goes above the highest model without your Yes. \"Try once\" is for this Item only.",
+        "why": "The user looks for a table action where the others are.",
         "options": [
           "Leave it blocked",
           "Try once on fable"
@@ -1682,6 +1684,7 @@
         "question": "The week is at 85 %. Start #38 on opus anyway?",
         "recommended": null,
         "evidence": "resets Wed 07:36",
+        "why": "This repository cannot finish the export alone, and the comment tells the backend team what to build.",
         "options": [
           "Yes",
           "No, wait for the reset"

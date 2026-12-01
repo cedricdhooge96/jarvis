@@ -2009,7 +2009,7 @@ mod tests {
     use crate::domain::examples::{flow_with, setup_with};
     use crate::domain::item::Link;
     use crate::domain::prompt::{PromptStep, shipped};
-    use crate::domain::rating::RatingQuestion;
+    use crate::domain::rating::{RatingQuestion, Recommended};
     use crate::domain::relay::relay_argv;
     use crate::domain::repo_setup::{ResolvedSetup, Reviewers};
     use crate::domain::routing::Tier;
@@ -2745,9 +2745,10 @@ mod tests {
             .into_iter()
             .map(|question| RatingQuestion {
                 question: question.to_owned(),
-                recommended: String::new(),
-                evidence: String::new(),
                 options: Vec::new(),
+                recommended: Recommended::Index(0),
+                why: String::new(),
+                evidence: String::new(),
             })
             .collect();
         let answers = vec![

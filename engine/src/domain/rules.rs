@@ -7391,6 +7391,7 @@ fn review_ran(
         review::card_question(&not_run),
         "the Review step's reviewer did not run twice".to_owned(),
         None,
+        YesNo::Yes.because(review::CARD_WHY),
         now,
     );
     let item = next.items.get_mut(id)?;

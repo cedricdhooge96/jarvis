@@ -433,6 +433,7 @@ pub fn gate_card(
         repo: None,
         question: format!("{} ({who})", question.trim()),
         recommended: Some(GO_ON.to_owned()),
+        why: None,
         evidence: format!(
             "The step {} is a gate: Go on runs the next step; Stop blocks the Item, and RETRY \
              asks again.",
@@ -459,6 +460,7 @@ pub fn ask_card(id: &ItemId, own: &OwnStep, who: &str, now: &Timestamp) -> Quest
         repo: None,
         question: format!("Run {} for {who}?", own.name),
         recommended: Some("Run it".to_owned()),
+        why: None,
         evidence: if own.point == OwnPoint::AfterMerge {
             "This step is set to Ask me. Run it runs it now; Skip it goes on without it."
         } else {

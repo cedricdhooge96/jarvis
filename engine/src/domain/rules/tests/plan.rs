@@ -564,6 +564,7 @@ fn a_plan_whose_doubt_card_was_dropped_gets_a_plan_card_again() {
         "Start #15 with this plan?".to_owned(),
         "The reviewer doubts it.".to_owned(),
         Some(PLAN.to_owned()),
+        crate::domain::question::YesNo::Yes.because("The plan reads right."),
         &now(),
     );
     state.questions.insert(qid("acme-demo-15-plan-1"), doubt);

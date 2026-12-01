@@ -267,6 +267,7 @@ pub(crate) fn fail_card(
         repo: None,
         question: format!("{} failed: {reason}", step.name()),
         recommended: None,
+        why: None,
         evidence: EVIDENCE.to_owned(),
         options,
         notes: None,

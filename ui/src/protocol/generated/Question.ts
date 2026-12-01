@@ -30,13 +30,19 @@ repo?: string,
  */
 question: string, 
 /**
- * The option Jarvis recommends.
+ * The option Jarvis recommends: one of `options`, word for word (a card asked
+ * before issue #25 may hold a text that only starts with one).
  */
 recommended: string | null, 
 /**
- * Why.
+ * What shows it: a file and line, a comment, a parent decision, a fact read.
  */
 evidence: string, 
+/**
+ * Why Jarvis recommends that option, in one sentence (issue #25); absent with no
+ * recommendation and on a card asked before it.
+ */
+why?: string, 
 /**
  * The options.
  */
@@ -92,13 +98,18 @@ repo?: string,
  */
 question: string, 
 /**
- * The option Jarvis recommends.
+ * The option Jarvis recommends: one of `options`, word for word.
  */
 recommended: string | null, 
 /**
- * Why.
+ * What shows it, or what the question is about.
  */
 evidence: string, 
+/**
+ * Why Jarvis recommends that option, in one sentence (issue #25); absent with no
+ * recommendation and on a card asked before it.
+ */
+why?: string, 
 /**
  * The options.
  */

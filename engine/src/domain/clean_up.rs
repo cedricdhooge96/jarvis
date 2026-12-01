@@ -966,6 +966,7 @@ pub fn question(
         repo: None,
         question,
         recommended: Some(KEEP.to_owned()),
+        why: None,
         evidence: evidence.join("\n"),
         options: vec![KEEP.to_owned(), REMOVE.to_owned()],
         notes: None,

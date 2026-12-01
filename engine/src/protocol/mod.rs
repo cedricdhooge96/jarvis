@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2513,6 +2513,13 @@ mod tests {
         (
             17,
             "f0d4d2c561b6eb172164466a9a2ff2855169b580b2d7003c7149f69dea9d9281",
+        ),
+        // Issue #25: a `choice`'s and a `confirm`'s `why` (why Jarvis recommends its option);
+        // a rating Question's `recommended` is its option's index (`Recommended`, a stored
+        // rating's free text still reads) and it has a `why`.
+        (
+            18,
+            "48e2d7816f4d755c2bcd61876c725ad6ff06ffe4ae9a169aefd7d13d5748af4d",
         ),
     ];
 

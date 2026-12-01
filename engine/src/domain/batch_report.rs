@@ -517,6 +517,7 @@ pub fn end_card(id: &ItemId, item: &Item, name: &str, now: &Timestamp) -> Questi
             who(item)
         ),
         recommended: None,
+        why: None,
         evidence: END_EVIDENCE.to_owned(),
         options: vec![LEAVE_IT_BLOCKED.to_owned(), RETRY.to_owned()],
         notes: None,

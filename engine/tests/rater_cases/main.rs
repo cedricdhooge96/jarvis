@@ -825,8 +825,8 @@ mod tests {
         let questions: Vec<Value> = (1..=expected.questions.min)
             .map(|k| {
                 json!({"question": format!("Which reading of point {k}?"),
-                    "recommended": "The first.", "evidence": "the issue's body",
-                    "options": ["The first", "The second"]})
+                    "options": ["The first", "The second"], "recommended": 0,
+                    "why": "The issue reads it so.", "evidence": "the issue's body"})
             })
             .collect();
         json!({

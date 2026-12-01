@@ -1391,6 +1391,7 @@ fn fail_card(id: &ItemId, reason: &str, point: OwnPoint, now: &Timestamp) -> Que
         repo: None,
         question: reason.to_owned(),
         recommended: None,
+        why: None,
         evidence: "Retry runs the step again, on the flow as it is now; Skip this step goes on \
                    to the next step; Leave it blocked counts it as ended."
             .to_owned(),
