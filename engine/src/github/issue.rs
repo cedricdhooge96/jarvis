@@ -3,7 +3,10 @@
 //! §8): the node ids the writes take, whether a repository can open an issue, an issue's
 //! comments, and the three writes (a comment, a blocker link, a new issue). The claim (spec
 //! §9.1): the token's user ([`viewer_id`]) and the assign ([`add_assignees`]). [`repo_check`]'s
-//! `viewerPermission` is also the push right read at a connect (user-flow P5, D13).
+//! `viewerPermission` is also the push right read at a connect (user-flow P5, D13). The split
+//! of the user's part (issue #37): an issue opened assigned ([`create_assigned_issue`]), linked
+//! as a sub-issue ([`add_sub_issue`]), added to a project ([`add_issue_to_project`]) and given a
+//! card's iteration ([`card_iteration`], [`set_iteration`]).
 //!
 //! The reads run as every read does, under the write guard too; the writes go through
 //! [`GithubClient::mutate`], so under the guard nothing is sent and each answers `Guarded`.
@@ -42,6 +45,10 @@ const LINK_BLOCKER: &str = include_str!("queries/link_blocker.graphql");
 const CREATE_ISSUE: &str = include_str!("queries/create_issue.graphql");
 const ADD_ASSIGNEES: &str = include_str!("queries/add_assignees.graphql");
 const VIEWER_ID: &str = include_str!("queries/viewer_id.graphql");
+const ADD_SUB_ISSUE: &str = include_str!("queries/add_sub_issue.graphql");
+const ADD_PROJECT_ITEM: &str = include_str!("queries/add_project_item.graphql");
+const CARD_ITERATION: &str = include_str!("queries/card_iteration.graphql");
+const SET_ITERATION: &str = include_str!("queries/set_iteration.graphql");
 
 /// The token's user, as the claim's assign names it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -438,6 +445,191 @@ pub async fn add_assignees(
         json!({ "assignableId": assignable_id, "assigneeIds": assignee_ids }),
         |data| data["addAssigneesToAssignable"]["assignable"]["id"].is_string(),
         || format!("{assignable_id} was not assigned"),
+    )
+    .await
+}
+
+/// Opens an issue titled `title` with `body` in the repository `repo_id`, assigned to the
+/// users `assignee_ids` in the same write (`CreateIssue` with `assigneeIds`, issue #37: the
+/// user's split part). Under the write guard nothing is sent.
+///
+/// # Errors
+/// As [`create_issue`].
+pub async fn create_assigned_issue(
+    client: &GithubClient,
+    repo_id: &str,
+    (title, body): (&str, &str),
+    assignee_ids: &[&str],
+) -> Result<Opened, ReadError> {
+    let variables = json!({
+        "repositoryId": repo_id,
+        "title": title,
+        "body": body,
+        "assigneeIds": assignee_ids,
+    });
+    let Some(answer) = sent(client, "CreateIssue", CREATE_ISSUE, variables).await? else {
+        return Ok(Opened::Guarded);
+    };
+    required(
+        answer,
+        |data| {
+            let issue = &data["createIssue"]["issue"];
+            Some(Opened::Sent {
+                id: issue["id"].as_str()?.to_owned(),
+                number: u32::try_from(issue["number"].as_u64()?).ok()?,
+            })
+        },
+        || format!("no issue opened in {repo_id}"),
+    )
+}
+
+/// Links the issue `sub_issue_id` as a sub-issue of `issue_id` (`AddSubIssue`, `addSubIssue`;
+/// issue #37). Under the write guard nothing is sent.
+///
+/// # Errors
+/// As [`add_comment`].
+pub async fn add_sub_issue(
+    client: &GithubClient,
+    issue_id: &str,
+    sub_issue_id: &str,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "AddSubIssue",
+        ADD_SUB_ISSUE,
+        json!({ "issueId": issue_id, "subIssueId": sub_issue_id }),
+        |data| data["addSubIssue"]["issue"]["id"].is_string(),
+        || format!("{sub_issue_id} was not linked as a sub-issue of {issue_id}"),
+    )
+    .await
+}
+
+/// What adding an issue to a project did: the new card's node id, or none under the guard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Carded {
+    /// GitHub added it: its project item's node id.
+    Sent(String),
+    /// The write guard logged it and sent nothing.
+    Guarded,
+}
+
+/// Adds the issue `issue_id` to the project `project_id` (`AddProjectItem`,
+/// `addProjectV2ItemById`, issue #37); one already there is no error. Under the write guard
+/// nothing is sent.
+///
+/// # Errors
+/// As [`add_comment`].
+pub async fn add_issue_to_project(
+    client: &GithubClient,
+    project_id: &str,
+    issue_id: &str,
+) -> Result<Carded, ReadError> {
+    let variables = json!({ "projectId": project_id, "contentId": issue_id });
+    let Some(answer) = sent(client, "AddProjectItem", ADD_PROJECT_ITEM, variables).await? else {
+        return Ok(Carded::Guarded);
+    };
+    required(
+        answer,
+        |data| {
+            data["addProjectV2ItemById"]["item"]["id"]
+                .as_str()
+                .map(|id| Carded::Sent(id.to_owned()))
+        },
+        || format!("{issue_id} was not added to the project"),
+    )
+}
+
+/// A card's iteration: its iteration field's id and the iteration's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardIteration {
+    /// The iteration field's node id.
+    pub field: String,
+    /// The iteration's id.
+    pub iteration: String,
+}
+
+#[derive(Deserialize)]
+struct NodeData {
+    node: Option<CardNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CardNode {
+    #[serde(default)]
+    field_values: Option<crate::domain::Nodes<Option<WireIterationValue>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireIterationValue {
+    #[serde(default)]
+    iteration_id: Option<String>,
+    #[serde(default)]
+    field: Option<WireField>,
+}
+
+#[derive(Deserialize)]
+struct WireField {
+    id: String,
+}
+
+/// The iteration of the project item `card` (`CardIteration`, issue #37): the first iteration
+/// field value it has; none when it has no iteration.
+///
+/// # Errors
+/// [`ReadError::Wait`] while GitHub is limited or unreachable; [`ReadError::Permanent`] when
+/// it refuses the query or answers no such card.
+pub async fn card_iteration(
+    client: &GithubClient,
+    card: &str,
+    kind: CallKind,
+) -> Result<Option<CardIteration>, ReadError> {
+    let answer: GraphqlData<NodeData> = graphql_as(
+        client,
+        &mut Spent::new(kind),
+        "CardIteration",
+        CARD_ITERATION,
+        json!({ "card": card }),
+    )
+    .await?;
+    let node = required(answer, |data| data.node, || format!("no card {card}"))?;
+    Ok(node
+        .field_values
+        .into_iter()
+        .flat_map(|values| values.nodes)
+        .flatten()
+        .find_map(|value| {
+            Some(CardIteration {
+                field: value.field?.id,
+                iteration: value.iteration_id?,
+            })
+        }))
+}
+
+/// Sets the project item `item_id`'s iteration field `iteration` (`SetIteration`, issue #37).
+/// Under the write guard nothing is sent.
+///
+/// # Errors
+/// As [`add_comment`].
+pub async fn set_iteration(
+    client: &GithubClient,
+    project_id: &str,
+    item_id: &str,
+    iteration: &CardIteration,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "SetIteration",
+        SET_ITERATION,
+        json!({
+            "projectId": project_id,
+            "itemId": item_id,
+            "fieldId": iteration.field,
+            "iterationId": iteration.iteration,
+        }),
+        |data| data["updateProjectV2ItemFieldValue"]["projectV2Item"]["id"].is_string(),
+        || format!("the iteration of {item_id} did not change"),
     )
     .await
 }

@@ -6,6 +6,7 @@ import { isQaCard, questionCard, roundWords } from "../model/questionCard";
 import { mergeCard } from "../model/mergeCard";
 import { cleanUpCard } from "../model/cleanUpCard";
 import { disputeCard } from "../model/disputeCard";
+import { splitCard } from "../model/splitCard";
 import { setupCard } from "../model/setupCard";
 import { itemTypeLabel } from "../model/messages";
 import { itemHead, questionSubject } from "../model/questionColumn";
@@ -24,6 +25,7 @@ import { ChoiceCard } from "./ChoiceCard";
 import { CleanUpCard } from "./CleanUpCard";
 import { DesignCard } from "./DesignCard";
 import { DisputeFacts } from "./DisputeFacts";
+import { SplitFacts } from "./SplitFacts";
 import { DraftCard } from "./DraftCard";
 import { FlowFileCard } from "./FlowFileCard";
 import { Links } from "./Links";
@@ -125,7 +127,9 @@ const WAITING_WORDS = "waiting for you";
  * (board 5.7); a Brainstorm Item's question is the plain card, its head naming the flow and its foot "One question at
  * a time." (board 5.7), an approach's note under its name (`ChoiceCard`), no "I need to clarify" (R17). A dispute card
  * (issue #31) is the plain gold card with the disputed finding and the worker's reason over its options
- * (`DisputeFacts`), each option over its example, and the free answer; no "I need to clarify".
+ * (`DisputeFacts`), each option over its example, and the free answer; no "I need to clarify". A split card (issue #37)
+ * is the plain gold card with the sub-issue its Yes makes (its title, who has it) and the text it copies over its options
+ * (`SplitFacts`).
  */
 export function QuestionCard(props: QuestionCardProps) {
   if (props.question.kind === "draft") {
@@ -191,6 +195,8 @@ export function QuestionCard(props: QuestionCardProps) {
     : `${counted} · ${brainstorm && item ? `Brainstorm · ${item.title}` : questionSubject(question, item)}${roundWords(card.round)}`;
   // Issue #31: a dispute card's finding and the worker's reason, over its options.
   const dispute = disputeCard(question);
+  // Issue #37: a split card's sub-issue, its title and the text it copies, over its options.
+  const split = splitCard(question);
   // A Question carries no tldr or links of its own: the card shows its Item's (Ruling 38).
   const tldr = item?.tldr ?? "";
   const links = item?.links ?? [];
@@ -201,6 +207,7 @@ export function QuestionCard(props: QuestionCardProps) {
       <Card.Title>{card.title}</Card.Title>
       {"reason" in card && card.reason !== undefined ? <Card.Reason>{card.reason}</Card.Reason> : null}
       {dispute ? <DisputeFacts card={dispute} /> : null}
+      {split ? <SplitFacts card={split} /> : null}
       {showsTldr && (tldr || links.length > 0) ? (
         <Pane as="div">
           <Pane.Label>{item ? itemTypeLabel(item) : "ISSUE"}</Pane.Label>

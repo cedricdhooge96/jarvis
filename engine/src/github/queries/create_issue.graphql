@@ -1,7 +1,8 @@
 # Opens an issue in a repository (its node id, from `RepoCheck`): a blocker that had none
-# (2C-U12, claim 11). A mutation has no `rateLimit`.
-mutation CreateIssue($repositoryId: ID!, $title: String!, $body: String) {
-  createIssue(input: { repositoryId: $repositoryId, title: $title, body: $body }) {
+# (2C-U12, claim 11), or the user's split part, assigned to the user in the same write (issue
+# #37: `assigneeIds`, the users' node ids; absent, nobody). A mutation has no `rateLimit`.
+mutation CreateIssue($repositoryId: ID!, $title: String!, $body: String, $assigneeIds: [ID!]) {
+  createIssue(input: { repositoryId: $repositoryId, title: $title, body: $body, assigneeIds: $assigneeIds }) {
     issue { id number url }
   }
 }

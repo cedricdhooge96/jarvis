@@ -495,6 +495,11 @@ impl FakeState {
         if self.pull_of_id(content).is_none() && self.issue_of_id(content).is_none() {
             return Err(not_found_at("addProjectV2ItemById", content));
         }
+        // An issue (the engine's issue #37: a split part) gets its card on the project's served
+        // pages, so the next scope read lists it.
+        if let Some(added) = self.add_issue_card(project, content) {
+            return Ok(added);
+        }
         Ok(json!({ "data": { "addProjectV2ItemById": {
             "item": { "id": format!("PVTI_{content}") },
         } } }))

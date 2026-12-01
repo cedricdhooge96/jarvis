@@ -6,7 +6,9 @@
 //! umbrella") is the once-guard. Issue #42: the close also waits for every task of the
 //! umbrella's body to be checked and for no open PR that closes it, and moves its card to the
 //! done word with it (`rules`); before that, once every open child is in review, its card goes
-//! to the review word ([`goes_to_review`]), never with a Setup that moves no card. The
+//! to the review word ([`goes_to_review`]), never with a Setup that moves no card. Issue #37:
+//! an umbrella an open issue blocks (a parent whose user's part was split off) keeps the blocked
+//! work as its own, so neither its close nor its review move comes while the blocker is open. The
 //! children's read, the comment, the close and the moves are I/O (`work/poll`, `work/writes`);
 //! this module only decides.
 
@@ -76,17 +78,19 @@ pub(crate) fn close_rule(
     }
 }
 
-/// Whether the umbrella `item`'s body holds an unchecked task, or an open PR closes it (issue
-/// #42): something of it is left that no child holds, so it is not closed.
+/// Whether the umbrella `item`'s body holds an unchecked task, an open issue blocks it (issue
+/// #37), or an open PR closes it (issue #42): something of it is left that no child holds, so
+/// it is not closed.
 fn holds_open_work(item: &Item) -> bool {
     item.unfinished
-        .is_some_and(|unfinished| unfinished.open_tasks > 0)
+        .is_some_and(|unfinished| unfinished.open_tasks > 0 || unfinished.open_blockers > 0)
         || item.pr.is_some()
 }
 
 /// Whether the umbrella `item`'s card goes to the review word of `words` now (issue #42): it
 /// has an open child, every open child is in review ([`UmbrellaChild::in_review`]: a ready PR
-/// closes it, nothing blocks it, no card of it is on hold), its body holds no unchecked task,
+/// closes it, nothing blocks it, no card of it is on hold), its body holds no unchecked task and
+/// no open issue blocks it (issue #37),
 /// and no move to that word landed or failed since `since` (the Run's `beganAt`; a held one
 /// only while `guarded`): once per Run, and a failed one is `retry`'s. Every child closed is
 /// the close's ([`close_rule`]), which moves it to done.
@@ -105,7 +109,7 @@ pub(crate) fn goes_to_review(
             .all(|child| !child.open || child.in_review(&words.hold))
         && item
             .unfinished
-            .is_none_or(|unfinished| unfinished.open_tasks == 0)
+            .is_none_or(|unfinished| unfinished.open_tasks == 0 && unfinished.open_blockers == 0)
         && !move_landed(item, review, since, guarded)
         && !move_failed(item, review, since, guarded)
 }
@@ -362,8 +366,48 @@ mod tests {
             open_sub_issues: 0,
             sub_issues: 2,
             open_tasks,
+            open_blockers: 0,
         });
         umbrella
+    }
+
+    /// An umbrella that another open issue blocks (issue #37): the work the blocker holds is
+    /// its own, not a child's.
+    fn blocked(mut umbrella: Item) -> Item {
+        umbrella.unfinished = Some(Unfinished {
+            open_sub_issues: 0,
+            sub_issues: 1,
+            open_tasks: 0,
+            open_blockers: 1,
+        });
+        umbrella
+    }
+
+    // Issue #37: a blocked parent that is an umbrella for the user's split part.
+
+    #[test]
+    fn an_open_blocker_keeps_the_umbrella_open_when_every_child_closed() {
+        let umbrella = blocked(item("acme/demo", 23, "umbrella"));
+        let children = [merged(24, 34, "2026-11-01T15:00:00Z")];
+
+        assert_eq!(
+            close_rule(
+                &umbrella,
+                &children,
+                &BTreeSet::from([key(24)]),
+                None,
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn an_open_blocker_keeps_the_umbrella_from_the_review_word() {
+        let umbrella = blocked(item("acme/demo", 23, "umbrella"));
+        let children = [in_review(24, "In Review")];
+
+        assert!(!goes_to_review(&umbrella, &children, &words(), None, false));
     }
 
     // Issue #42: the umbrella's close and its review move.

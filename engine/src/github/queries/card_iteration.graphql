@@ -1,0 +1,15 @@
+# The iteration of a project item (issue #37: the split part's card takes its parent's): the first
+# iteration field value it has, with its field's id and the iteration's id.
+query CardIteration($card: ID!) {
+  node(id: $card) {
+    ... on ProjectV2Item {
+      fieldValues(first: 50) {
+        nodes {
+          __typename
+          ... on ProjectV2ItemFieldIterationValue { iterationId title field { ... on ProjectV2FieldCommon { id } } }
+        }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

@@ -98,6 +98,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::Comment { .. }
         | Work::CreateIssues { .. }
         | Work::Hold(_)
+        | Work::Split(_)
         | Work::Resolve { .. }
         | Work::RequestReviews { .. }
         | Work::Reply { .. }
@@ -122,6 +123,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::ReadPr { .. }
         | Work::ReadLogs { .. }
         | Work::ReadUmbrella { .. }
+        | Work::ReadYourPart { .. }
         | Work::ReadBranch { .. }
         | Work::ReadWindows { .. }
         | Work::WakeAt { .. }

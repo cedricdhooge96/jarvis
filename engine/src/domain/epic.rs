@@ -3,14 +3,16 @@
 //! word and closes it only when nothing of it is unfinished: an Item whose issue has open
 //! sub-issues or unchecked tasks keeps its card where it is at its PR's open, and its PR says
 //! `Part of #<n>`, not `Closes #<n>`, so GitHub leaves the issue open at the merge
-//! (`publish::IssueLink`); an umbrella waits for its tasks before its close (`umbrella`). The
-//! moves and the close are I/O; this module only reads and words.
+//! (`publish::IssueLink`); an umbrella waits for its tasks before its close (`umbrella`). Issue
+//! #37: the open blockers of an issue with sub-issues are its own open work too (a blocked
+//! parent whose user's part was split off). The moves and the close are I/O; this module only
+//! reads and words.
 
 use serde::{Deserialize, Serialize};
 
 use super::board::SubIssuesSummary;
 
-/// What an issue's sub-issues and task list leave open: none of [`Unfinished::of`] when
+/// What an issue's sub-issues and task list leave open: none of `Unfinished::of_parent` when
 /// nothing is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,23 +23,53 @@ pub struct Unfinished {
     pub sub_issues: u32,
     /// Its body's unchecked tasks.
     pub open_tasks: u32,
+    /// The open issues that block it, counted only for an issue with sub-issues (issue #37:
+    /// a blocked parent whose user's part was split off keeps the blocked work as its own, so
+    /// its close and its move to the review word wait for them).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub open_blockers: u32,
+}
+
+/// Whether `count` is zero (serde's `skip_serializing_if`).
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl Unfinished {
     /// What the issue whose sub-issues read `summary` and whose body is `body` leaves open;
     /// none when every sub-issue is closed and every task checked.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn of(summary: SubIssuesSummary, body: &str) -> Option<Self> {
+        Self::of_parent(summary, body, 0)
+    }
+
+    /// `Unfinished::of`, with the `open_blockers` of an issue that has sub-issues counted as its
+    /// own open work (issue #37); an issue with none leaves them out.
+    #[must_use]
+    pub(crate) fn of_parent(
+        summary: SubIssuesSummary,
+        body: &str,
+        open_blockers: u32,
+    ) -> Option<Self> {
         let unfinished = Self {
             open_sub_issues: summary.total.saturating_sub(summary.completed),
             sub_issues: summary.total,
             open_tasks: open_tasks(body),
+            open_blockers: if summary.total > 0 { open_blockers } else { 0 },
         };
-        (unfinished.open_sub_issues > 0 || unfinished.open_tasks > 0).then_some(unfinished)
+        (unfinished.open_sub_issues > 0
+            || unfinished.open_tasks > 0
+            || unfinished.open_blockers > 0)
+            .then_some(unfinished)
     }
 
     /// What is open, in words: "2 of 5 sub-issues and 1 task open", "2 of 5 sub-issues open",
-    /// "3 tasks open".
+    /// "3 tasks open", "1 of 2 sub-issues and 1 blocker open".
     #[must_use]
     pub(crate) fn words(&self) -> String {
         let sub_issues = (self.open_sub_issues > 0).then(|| {
@@ -50,10 +82,21 @@ impl Unfinished {
         });
         let tasks = (self.open_tasks > 0)
             .then(|| format!("{} task{}", self.open_tasks, plural(self.open_tasks)));
-        let open = match (sub_issues, tasks) {
-            (Some(sub_issues), Some(tasks)) => format!("{sub_issues} and {tasks}"),
-            (Some(one), None) | (None, Some(one)) => one,
-            (None, None) => "nothing".to_owned(),
+        let blockers = (self.open_blockers > 0).then(|| {
+            format!(
+                "{} blocker{}",
+                self.open_blockers,
+                plural(self.open_blockers)
+            )
+        });
+        let parts: Vec<String> = [sub_issues, tasks, blockers]
+            .into_iter()
+            .flatten()
+            .collect();
+        let open = match parts.as_slice() {
+            [] => "nothing".to_owned(),
+            [one] => one.clone(),
+            [head @ .., last] => format!("{} and {last}", head.join(", ")),
         };
         format!("{open} open")
     }
@@ -153,7 +196,29 @@ mod tests {
                 open_sub_issues: 2,
                 sub_issues: 5,
                 open_tasks: 1,
+                open_blockers: 0,
             })
+        );
+    }
+
+    /// Issue #37: a parent with sub-issues keeps the work its open blockers hold as its own:
+    /// its close and its move to the review word wait for them. An issue with no sub-issues
+    /// does not (a chained Item's PR still closes its issue).
+    #[test]
+    fn a_parents_open_blockers_are_unfinished_work_of_its_own() {
+        assert_eq!(
+            Unfinished::of_parent(summary(1, 1), "", 1),
+            Some(Unfinished {
+                open_sub_issues: 0,
+                sub_issues: 1,
+                open_tasks: 0,
+                open_blockers: 1,
+            })
+        );
+        assert_eq!(Unfinished::of_parent(summary(0, 0), "", 2), None);
+        assert_eq!(
+            Unfinished::of_parent(summary(2, 1), "", 1).unwrap().words(),
+            "1 of 2 sub-issues and 1 blocker open"
         );
     }
 

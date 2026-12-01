@@ -432,6 +432,7 @@ fn pushing_an_epic(board: bool) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
             open_sub_issues: 2,
             sub_issues: 5,
             open_tasks: 1,
+            open_blockers: 0,
         });
     (state, inbox)
 }

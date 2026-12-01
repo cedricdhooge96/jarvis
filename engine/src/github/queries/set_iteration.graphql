@@ -1,0 +1,9 @@
+# Sets a project item's iteration (issue #37: the split part's card takes its parent's). A
+# mutation has no `rateLimit` (it is a field of `Query`).
+mutation SetIteration($projectId: ID!, $itemId: ID!, $fieldId: ID!, $iterationId: String!) {
+  updateProjectV2ItemFieldValue(
+    input: { projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: { iterationId: $iterationId } }
+  ) {
+    projectV2Item { id }
+  }
+}

@@ -236,6 +236,8 @@ impl RatingQueue {
                 | Work::CatchUpCard { .. }
                 | Work::CloseIssue { .. }
                 | Work::ReadUmbrella { .. }
+                | Work::ReadYourPart { .. }
+                | Work::Split(_)
                 | Work::ClassifyAgain { .. }
                 | Work::ReadWindows { .. }
                 | Work::WakeAt { .. }

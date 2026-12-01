@@ -697,6 +697,238 @@
       "why": "0/1 children closed"
     },
     {
+      "name": "a blocked parent with sub-issues in the scope is an umbrella (issue #37)",
+      "entry": {
+        "item": {
+          "n": 12
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 3,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/3",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "subIssuesSummary": {
+            "total": 2,
+            "completed": 0
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 21,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              },
+              {
+                "number": 98,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "umbrella",
+      "why": "0/2 children closed"
+    },
+    {
+      "name": "a parent chained on the user's own blocker with sub-issues in the scope is an umbrella (issue #37)",
+      "entry": {
+        "item": {
+          "n": 12
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 24,
+                "state": "OPEN",
+                "url": "https://github.com/acme/demo/issues/24",
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "acme-demo"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "subIssuesSummary": {
+            "total": 2,
+            "completed": 0
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 21,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              },
+              {
+                "number": 98,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "umbrella",
+      "why": "0/2 children closed"
+    },
+    {
+      "name": "On Hold with a foreign blocker and sub-issues in the scope is an umbrella (issue #37)",
+      "entry": {
+        "item": {
+          "n": 12,
+          "status": "On Hold"
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 3,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/3",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "subIssuesSummary": {
+            "total": 2,
+            "completed": 0
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 21,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              },
+              {
+                "number": 98,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "umbrella",
+      "why": "0/2 children closed"
+    },
+    {
+      "name": "On Hold without a blocker and sub-issues in the scope stays the user's own hold (issue #37)",
+      "entry": {
+        "item": {
+          "n": 12,
+          "status": "On Hold"
+        },
+        "issue": {
+          "subIssuesSummary": {
+            "total": 2,
+            "completed": 0
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 21,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              },
+              {
+                "number": 98,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "skipped",
+      "why": "On Hold on the board"
+    },
+    {
+      "name": "a blocked parent with sub-issues out of the scope stays blocked (issue #37)",
+      "entry": {
+        "item": {
+          "n": 12
+        },
+        "issue": {
+          "blockedBy": {
+            "nodes": [
+              {
+                "number": 3,
+                "state": "OPEN",
+                "url": "https://github.com/acme/api/issues/3",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "reviewer-a"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "subIssuesSummary": {
+            "total": 1,
+            "completed": 0
+          },
+          "subIssues": {
+            "nodes": [
+              {
+                "number": 98,
+                "repository": {
+                  "nameWithOwner": "acme/demo"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "blocked by acme/api#3 (reviewer-a)"
+    },
+    {
       "name": "an open PR, not a draft",
       "entry": {
         "item": {

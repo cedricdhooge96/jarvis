@@ -42,6 +42,12 @@ const HELD_BY_LINE = {
   "would assign you to the PR": ["AddAssignees"],
   "would add the PR to the issue's project": ["AddProjectItem"],
   "would ask the Worker for its PR text": [],
+  // Issue #37: a split card's Yes, the user's part of a blocked Item as a sub-issue.
+  "would open your part as a sub-issue of ": ["CreateIssue"],
+  "would link the sub-issue to ": ["AddSubIssue"],
+  "would add the sub-issue to the project": ["AddProjectItem"],
+  "would set the sub-issue's iteration": ["SetIteration"],
+  "would set the sub-issue's Status to ": ["MoveStatus"],
 };
 
 /** A fake change past the Yes is seen at the next probe (`MIN_POLL`, a minute; the e2e app polls every 3 s), and its read lands right after. */

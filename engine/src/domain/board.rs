@@ -14,6 +14,11 @@
 //! `retry` of a block the board made reads the board again ([`blocked_by_the_board`],
 //! [`read_again_line`]).
 //!
+//! Issue #37: the umbrella row comes before the blockers' rows, so a parent with sub-issues in
+//! the scope is an umbrella also while an open issue blocks it (its blocker is its "Blocked by"
+//! link, and its own open work, `Unfinished::open_blockers`); an Item blocked by another
+//! person's issue names its blocker for the split card ([`blocked_by_another`], `split`).
+//!
 //! The Status words Done, In Progress, In Review and On Hold come from the repository's
 //! Setup, its Board row ([`StatusWords`], spec §3, "Board Status names"). `fixtures/port-cases/` holds the cases; a
 //! case the old Node port could not say is tagged `rustOnly`.
@@ -525,6 +530,17 @@ pub(crate) fn blocked_by_the_board(item: &Item) -> bool {
         })
 }
 
+/// The blocker of an Item [`blocked_by_the_board`] by another person's open issue (issue #37):
+/// the key its why "blocked by <key> (<logins>)" names; none for any other Item.
+#[must_use]
+pub(crate) fn blocked_by_another(item: &Item) -> Option<&str> {
+    if !blocked_by_the_board(item) {
+        return None;
+    }
+    let rest = item.next.as_deref()?.strip_prefix(BLOCKED_BY)?;
+    rest.split(" (").next().filter(|key| !key.is_empty())
+}
+
 /// The line a `retry` of an Item [`blocked_by_the_board`] writes (issue #30): its issue is read
 /// again, and the read's change says what it found ([`read_again_line`]).
 pub(crate) const READS_THE_BOARD_AGAIN: &str = "retried from the HUD: reads the board again";
@@ -598,6 +614,23 @@ fn classified(
     if is_held && issue.blocked_by.nodes.is_empty() {
         return because(Class::Skipped, &format!("{} on the board", ctx.status.hold));
     }
+    // Issue #37: a parent with sub-issues in the scope is an umbrella, also while an open issue
+    // blocks it (On Hold too): its blocker is the umbrella's "Blocked by" link (`Row.blockers`),
+    // and its sub-issues start by their own blockers, never by the parent's.
+    let has_child_in_scope = issue.sub_issues.nodes.iter().any(|child| {
+        let key = IssueKey {
+            repo: child.repository.name_with_owner.clone(),
+            number: child.number,
+        };
+        ctx.board.contains(&key) || ctx.elsewhere.contains(&key)
+    });
+    let summary = issue.sub_issues_summary;
+    if summary.total > 0 && has_child_in_scope {
+        return because(
+            Class::Umbrella,
+            &children_closed(summary.completed, summary.total, &issue.body),
+        );
+    }
     let open: Vec<&Blocker> = issue
         .blocked_by
         .nodes
@@ -640,20 +673,6 @@ fn classified(
             .map(|blocker| blocker.key().to_string())
             .collect();
         return because(Class::Chained, &format!("after {}", keys.join(",")));
-    }
-    let has_child_in_scope = issue.sub_issues.nodes.iter().any(|child| {
-        let key = IssueKey {
-            repo: child.repository.name_with_owner.clone(),
-            number: child.number,
-        };
-        ctx.board.contains(&key) || ctx.elsewhere.contains(&key)
-    });
-    let summary = issue.sub_issues_summary;
-    if summary.total > 0 && has_child_in_scope {
-        return because(
-            Class::Umbrella,
-            &children_closed(summary.completed, summary.total, &issue.body),
-        );
     }
     let prs = open_prs(issue);
     if prs.iter().any(|pr| !pr.is_draft) {
@@ -979,7 +998,20 @@ fn row_of(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> Row {
                 .map(|label| label.name.clone())
                 .collect()
         }),
-        unfinished: issue.and_then(|issue| Unfinished::of(issue.sub_issues_summary, &issue.body)),
+        // Issue #37: a parent's open blockers hold its own work (its close waits for them).
+        unfinished: issue.and_then(|issue| {
+            let open_blockers = issue
+                .blocked_by
+                .nodes
+                .iter()
+                .filter(|blocker| blocker.state == IssueState::Open)
+                .count();
+            Unfinished::of_parent(
+                issue.sub_issues_summary,
+                &issue.body,
+                u32::try_from(open_blockers).unwrap_or(u32::MAX),
+            )
+        }),
     }
 }
 
@@ -2217,6 +2249,7 @@ mod tests {
                 open_sub_issues: 2,
                 sub_issues: 3,
                 open_tasks: 1,
+                open_blockers: 0,
             })
         );
         assert_eq!(checklist.class, Class::Todo);
@@ -2227,6 +2260,46 @@ mod tests {
             Some(2)
         );
         assert_eq!(item_of(&finished).unfinished, None);
+    }
+
+    /// Issue #37: a parent another person's open issue blocks is an umbrella once its sub-issue
+    /// is in the scope; its blocker is its "Blocked by" link, and the blocked work stays its own.
+    #[test]
+    fn a_blocked_parent_is_an_umbrella_with_its_blocker_as_a_link() {
+        let file = cases("classify");
+        let clones = clones(&file);
+        let status = |_: &RepoName| StatusWords::default();
+        let elsewhere = BTreeSet::from([key("acme/demo#21")]);
+        let ctx = BoardContext {
+            me: file["me"].as_str().unwrap(),
+            clones: &clones,
+            elsewhere: &elsewhere,
+            status: &status,
+        };
+        let entry = entry_of(
+            &file,
+            &json!({"item": {"n": 12, "title": "Frame access"}, "issue": {
+                "blockedBy": {"nodes": [{"number": 3, "state": "OPEN",
+                    "url": "https://github.com/acme/api/issues/3",
+                    "repository": {"nameWithOwner": "acme/api"},
+                    "assignees": {"nodes": [{"login": "reviewer-a"}]}}]},
+                "subIssuesSummary": {"total": 1, "completed": 0},
+                "subIssues": {"nodes": [{"number": 21, "repository": {"nameWithOwner": "acme/demo"}}]}}}),
+        );
+        let row = rows_of(std::slice::from_ref(&entry), &ctx).remove(0);
+        let item = item_of(&row);
+
+        assert_eq!(item.class, Class::Umbrella);
+        let links = item.links.unwrap();
+        assert!(
+            links.iter().any(|link| link.label == "Blocked by #3"
+                && link.url == "https://github.com/acme/api/issues/3"),
+            "{links:?}"
+        );
+        assert_eq!(
+            item.unfinished.map(|unfinished| unfinished.open_blockers),
+            Some(1)
+        );
     }
 
     /// Issue #30: the HUD's fixture engine reads another person's wait by this lead, from the

@@ -187,7 +187,10 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::EditPr { .. }
         | Work::ReadDepends { .. }
         | Work::ReadBlocker { .. }
-        | Work::HoldCard { .. } => true,
+        | Work::HoldCard { .. }
+        // Issue #37: the issue as the reader last read it, and its board.
+        | Work::ReadYourPart { .. }
+        | Work::Split(_) => true,
         Work::Dispatch { .. }
         | Work::Stop { .. }
         | Work::Resume { .. }
