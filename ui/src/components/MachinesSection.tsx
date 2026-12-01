@@ -612,6 +612,7 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
                   <TextField
                     ref={newRootRef}
                     label={`New clone folder for ${name}`}
+                    typing="verbatim"
                     labelLook="hidden"
                     placeholder="Add a clone folder"
                     value={draft}
@@ -771,6 +772,8 @@ function CommitField({ label, labelLook = "caption", value, placeholder, onCommi
     <TextField
       label={label}
       labelLook={labelLook}
+      // A folder, a tool's path or a QA address: words a machine reads (issue #11).
+      typing="verbatim"
       defaultValue={value}
       placeholder={placeholder}
       data-part={rest["data-part"]}

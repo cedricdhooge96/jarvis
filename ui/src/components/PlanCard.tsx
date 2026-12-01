@@ -166,6 +166,7 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
           ref={field}
           label="Change"
           look="field"
+          typing="prose"
           rows={3}
           placeholder="Tell the planner what to change"
           value={draft}

@@ -109,9 +109,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
           label={card.field}
           name="source"
           data-part="source-line"
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
+          typing="verbatim"
           placeholder={card.placeholder}
           aria-describedby={readId}
           value={line}

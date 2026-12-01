@@ -1370,6 +1370,11 @@
       { "text": "make (all)", "why": "`(` is a shell sign, and the command runs with no shell" },
       { "text": "make all)", "why": "`)` is a shell sign, and the command runs with no shell" },
       { "text": "npm test\nnpm run lint", "why": "a command is one line" },
+      { "text": "pnpm dev —port 3001", "why": "a long dash: use two hyphens (--)" },
+      { "text": "pnpm dev –-port 3001", "why": "a long dash: use two hyphens (--)" },
+      { "text": "npm run ‘dev’", "why": "a curly quote: use a straight one" },
+      { "text": "npm run “dev”", "why": "a curly quote: use a straight one" },
+      { "text": "pnpm dev —port $PORT", "why": "a long dash: use two hyphens (--)" },
       { "text": "  \t ", "why": "it is empty" },
       { "text": "", "why": "it is empty" }
     ],

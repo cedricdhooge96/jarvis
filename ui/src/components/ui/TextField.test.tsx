@@ -130,3 +130,37 @@ test("TextField.Unit names a number field's unit in the mono face (board 5.16: [
   expect(getComputedStyle(unit).fontFamily).toBe(getComputedStyle(screen.getByRole("textbox")).fontFamily);
   expect(getComputedStyle(unit).fontSize).toBe("14px");
 });
+
+/** What a field lets the browser do to typed text: its spellcheck, autocorrect, autocapitalize and autocomplete. */
+const typingOf = (name: string) => {
+  const field = screen.getByRole("textbox", { name });
+  return ["spellcheck", "autocorrect", "autocapitalize", "autocomplete"].map((attribute) => field.getAttribute(attribute));
+};
+const VERBATIM = ["false", "off", "off", "off"];
+const PROSE = [null, null, null, null];
+
+// Issue #11: a Mac's text field turns `--` into a long dash and corrects words. A field of words a machine reads (a
+// command, a path, a folder, a login, a port, a code) turns that help off; a prose field (a title, a search) keeps it.
+test("a field of words a machine reads turns the browser's spelling help off; a prose field keeps it", () => {
+  render(
+    <>
+      {(["line", "code", "command", "number"] as const).map((look) => (
+        <TextField key={look} look={look} label={`A ${look} field`} defaultValue="" />
+      ))}
+      <TextField label="Title" defaultValue="" />
+      <TextField label="SSH alias" typing="verbatim" defaultValue="" />
+      <TextField look="line" label="Focus" typing="prose" defaultValue="" />
+    </>,
+  );
+  for (const look of ["line", "code", "command", "number"]) {
+    expect(typingOf(`A ${look} field`), look).toEqual(VERBATIM);
+  }
+  expect(typingOf("Title")).toEqual(PROSE);
+  expect(typingOf("SSH alias")).toEqual(VERBATIM);
+  expect(typingOf("Focus")).toEqual(PROSE);
+});
+
+test("a caller's own typing attribute wins over the field's", () => {
+  render(<TextField look="code" label="Pairing code" autoCapitalize="characters" autoComplete="one-time-code" defaultValue="" />);
+  expect(typingOf("Pairing code")).toEqual(["false", "off", "characters", "one-time-code"]);
+});

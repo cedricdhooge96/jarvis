@@ -150,8 +150,6 @@ export function ToolRow({ machine, row, actions }: ToolRowProps) {
             <TextField
               look="code"
               label="The code your browser shows"
-              autoComplete="off"
-              spellCheck={false}
               value={typed}
               data-field="sign-in-code"
               onChange={(event) => setTyped(event.currentTarget.value)}

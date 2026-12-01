@@ -4,6 +4,7 @@ import { FOCUS_RING, FOCUS_RING_INSET } from "./focusRing";
 import { Label } from "./Label";
 import { recipe } from "./recipe";
 import { textLine } from "./textLine";
+import { typingProps, type Typing } from "./typing";
 
 /**
  * `.answer input` and `.field`: a lone input is the bordered field; with an adornment the border
@@ -46,6 +47,12 @@ type TextFieldShared = Omit<ComponentProps<"input">, "className" | "style" | "ch
   labelPart?: string;
   /** Why the value is refused; the input is described by it and marked invalid. */
   error?: ReactNode;
+  /**
+   * What the browser may do to typed text (`typing.ts`, issue #11): by default `verbatim` for the `line`, `code`,
+   * `command` and `number` looks (no spelling, no autocorrect), `prose` for `answer`. A field of words a machine reads
+   * in the `answer` look (an SSH alias, a folder) sets `verbatim`.
+   */
+  typing?: Typing;
 };
 
 export type TextFieldProps =
@@ -66,7 +73,7 @@ export type TextFieldProps =
  * caller's layout places them. A hidden label sits with its input, in the box when there is
  * one.
  */
-function TextFieldRoot({ label, labelLook = "caption", labelPart, look = "answer", error: problem, children, box: boxProps, id, ...input }: TextFieldProps) {
+function TextFieldRoot({ label, labelLook = "caption", labelPart, look = "answer", error: problem, children, box: boxProps, id, typing, ...input }: TextFieldProps) {
   const ownId = useId();
   const inputId = id ?? ownId;
   const errorId = `${inputId}-error`;
@@ -74,6 +81,7 @@ function TextFieldRoot({ label, labelLook = "caption", labelPart, look = "answer
   const field = (
     <input
       id={inputId}
+      {...typingProps(typing ?? (look === "answer" ? "prose" : "verbatim"))}
       {...input}
       aria-invalid={hasError ? true : input["aria-invalid"]}
       aria-describedby={hasError ? [errorId, input["aria-describedby"]].filter(Boolean).join(" ") : input["aria-describedby"]}

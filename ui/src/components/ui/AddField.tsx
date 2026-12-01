@@ -38,8 +38,6 @@ export function AddField({ label, placeholder, value, onValueChange, error, butt
           placeholder={placeholder}
           value={value}
           error={error}
-          spellCheck={false}
-          autoComplete="off"
           data-field={field}
           onChange={(event) => onValueChange(event.target.value)}
           onKeyDown={(event) => {

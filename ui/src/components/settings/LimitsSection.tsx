@@ -200,7 +200,6 @@ function RuleRow({ rule, on, at, onStage }: RuleRowProps) {
             label={`${name} above, in percent`}
             labelLook="hidden"
             inputMode="numeric"
-            autoComplete="off"
             value={at.value === null ? "" : String(at.value)}
             // A rule that is off has no threshold: its field rests at the default until the rule is on again.
             disabled={!isOn}
@@ -250,7 +249,6 @@ function RateAskRow({ shown, live, onStage }: RateAskRowProps) {
             label={`${RATE_ASK_LEAD}, in Items`}
             labelLook="hidden"
             inputMode="numeric"
-            autoComplete="off"
             value={shown.value === null ? "" : String(shown.value)}
             error={shown.refusal}
             data-part="rate-ask-at"

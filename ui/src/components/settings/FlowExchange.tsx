@@ -119,7 +119,6 @@ export function FlowImport({ reads, names, onStage, onClose }: FlowImportProps) 
         look="page"
         label="The flow file"
         rows={10}
-        spellCheck={false}
         value={text}
         onChange={(event) => {
           setText(event.target.value);

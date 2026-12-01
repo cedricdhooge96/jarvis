@@ -172,6 +172,34 @@ test("a check with a quote is refused before Apply, in the engine's words", asyn
   expect(setupDocs(app)).toEqual([]);
 });
 
+// Issue #11: a Mac's text field turned `--port` into `—port` and a Part's folder `visualization` into `Visualisation`.
+test("a Setup row's fields get no spelling help, and a long dash typed is refused before Apply", async () => {
+  const app = await openSite();
+  const fields = within(pageOf("setup")).getAllByRole("textbox");
+  expect(fields.length).toBeGreaterThan(3);
+  for (const field of fields) {
+    expect([field.getAttribute("spellcheck"), field.getAttribute("autocorrect"), field.getAttribute("autocapitalize")], field.getAttribute("aria-label") ?? field.id).toEqual(["false", "off", "off"]);
+  }
+
+  await userEvent.type(within(rowOf("Install")).getByRole("textbox", { name: "Install" }), " —frozen-lockfile");
+
+  expect(section().querySelector("[data-part=repo-reasons]")?.textContent).toContain("Install: the install: a long dash: use two hyphens (--)");
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+  expect(setupDocs(app)).toEqual([]);
+});
+
+test("a command stored with a long dash says on its row that it needs a fix", async () => {
+  const dashed = { "acme/site": { ...SITE["acme/site"], proposal: { ...SITE["acme/site"].proposal, setup: { ...SITE["acme/site"].proposal.setup, devServer: { command: "pnpm dev —port 3001", port: 3001, workerPorts: 3011, startTimeoutSecs: 30 } } } } };
+  mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos: dashed }) });
+  await openSettings("repositories");
+  await waitFor(() => expect(pageOf("setup")).toBeTruthy());
+
+  // Never changed by itself: the field shows it as stored, and the row says why it needs a fix.
+  expect(within(rowOf("Dev server")).getByRole("textbox", { name: "Dev server command" })).toHaveProperty("value", "pnpm dev —port 3001");
+  expect(rowOf("Dev server").querySelector("[data-part=stored-refusal]")?.textContent).toBe("Needs a fix: the dev server's command: a long dash: use two hyphens (--)");
+  expect(rowOf("Install").querySelector("[data-part=stored-refusal]")).toBeNull();
+});
+
 test("the_models_tab_holds_the_floor_and_the_ceiling", async () => {
   await openSite();
 

@@ -39,7 +39,9 @@
 //! (`github.repos`, C10) is [`choices`] of the viewer's [`ListedRepo`]s: archived ones left
 //! out, a query kept by its `owner/name`, each [`RepoChoice`] saying whether the user may push.
 //!
-//! This module also owns [`Command`], a repository command run with no shell, and the
+//! This module also owns [`Command`], a repository command run with no shell (a long dash or a
+//! curly quote typed in is refused; one stored before still reads, as stored, and a new layer
+//! that holds it is refused, issue #11), and the
 //! [`DevServer`] it starts (moved from `dispatch`), the whole repository's or a Part's
 //! ([`DevServerAt`], issue #7): which servers a Setup runs ([`ResolvedSetup::dev_servers`]),
 //! the Parts whose servers a change's manual QA uses ([`ResolvedSetup::qa_parts`], the Parts it
@@ -77,6 +79,14 @@ pub(crate) const WORKER_PORTS: u16 = 16;
 /// with none (D19).
 const SHELL_SIGNS: [char; 10] = [';', '&', '|', '<', '>', '`', '$', '(', ')', '\n'];
 
+/// The long dashes a [`Command`] refuses (issue #11): the em dash and the en dash, which a
+/// Mac's smart dashes make of a typed `--`.
+const LONG_DASHES: [char; 2] = ['\u{2014}', '\u{2013}'];
+
+/// The curly quotes a [`Command`] refuses (issue #11), which a Mac's smart quotes make of a
+/// typed `'` or `"`.
+const CURLY_QUOTES: [char; 4] = ['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'];
+
 /// Why a text is no [`Command`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CommandError {
@@ -92,6 +102,28 @@ pub enum CommandError {
     /// The text holds a sign only a shell reads.
     #[error("`{0}` is a shell sign, and the command runs with no shell")]
     ShellSign(char),
+    /// The text holds a long dash (U+2014 or U+2013), which the program would get in place of
+    /// `--` (issue #11).
+    #[error("a long dash: use two hyphens (--)")]
+    LongDash,
+    /// The text holds a curly quote (U+2018, U+2019, U+201C or U+201D), which the program
+    /// would get as it is (issue #11).
+    #[error("a curly quote: use a straight one")]
+    CurlyQuote,
+}
+
+impl CommandError {
+    /// The smart dash or quote `text` holds, which a Mac's text field puts in place of what
+    /// was typed (issue #11): a long dash first.
+    fn smart_mark(text: &str) -> Option<Self> {
+        if text.contains(LONG_DASHES) {
+            Some(Self::LongDash)
+        } else if text.contains(CURLY_QUOTES) {
+            Some(Self::CurlyQuote)
+        } else {
+            None
+        }
+    }
 }
 
 /// A repository command (an install, a check, a dev server): its program and arguments, run
@@ -106,14 +138,35 @@ impl Command {
     /// # Errors
     ///
     /// [`CommandError::Newline`] for a newline, [`CommandError::Quote`] for a quote,
-    /// [`CommandError::ShellSign`] for any of `` ; & | < > ` $ ( ) ``, and
+    /// [`CommandError::LongDash`] for a long dash, [`CommandError::CurlyQuote`] for a curly
+    /// quote, [`CommandError::ShellSign`] for any of `` ; & | < > ` $ ( ) ``, and
     /// [`CommandError::Empty`] for a text with no word.
     pub fn parse(text: &str) -> Result<Self, CommandError> {
+        Self::read(text, Marks::Refused)
+    }
+
+    /// Why this command needs a fix though it was read (issue #11): a long dash or a curly
+    /// quote, which a command stored before they were refused may hold ([`Deserialize`]
+    /// reads it as it was stored); none for a command [`Command::parse`] takes.
+    #[must_use]
+    pub fn refusal(&self) -> Option<CommandError> {
+        self.0
+            .iter()
+            .find_map(|word| CommandError::smart_mark(word))
+    }
+
+    /// The command `text` names, its smart marks refused or read as they are.
+    fn read(text: &str, marks: Marks) -> Result<Self, CommandError> {
         if text.contains(['\n', '\r']) {
             return Err(CommandError::Newline);
         }
         if text.contains(['"', '\'']) {
             return Err(CommandError::Quote);
+        }
+        if marks == Marks::Refused
+            && let Some(mark) = CommandError::smart_mark(text)
+        {
+            return Err(mark);
         }
         if let Some(sign) = text.chars().find(|c| SHELL_SIGNS.contains(c)) {
             return Err(CommandError::ShellSign(sign));
@@ -144,10 +197,24 @@ impl Serialize for Command {
     }
 }
 
+/// Whether [`Command::read`] refuses a long dash and a curly quote (issue #11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marks {
+    /// Refused: a command typed or proposed now ([`Command::parse`]).
+    Refused,
+    /// Read as they are: a command stored before they were refused, so the store opens; a new
+    /// doc that holds one is refused by its own rule ([`RepoSetup::refusal`],
+    /// `flow::refusals`), and [`Command::refusal`] says why it needs a fix.
+    Kept,
+}
+
+/// A command on the wire or in the store: read with its smart marks kept ([`Marks::Kept`]),
+/// every other rule of [`Command::parse`] holding.
 impl<'de> Deserialize<'de> for Command {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        Self::parse(&text).map_err(|error| serde::de::Error::custom(format!("{text}: {error}")))
+        Self::read(&text, Marks::Kept)
+            .map_err(|error| serde::de::Error::custom(format!("{text}: {error}")))
     }
 }
 
@@ -547,6 +614,17 @@ pub enum SetupRefusal {
         /// The refused timeout, in seconds.
         secs: u16,
     },
+    /// A command that holds a long dash or a curly quote (issue #11): a stored one written
+    /// back, or one sent past the HUD's own check. `what` names it as the HUD does ("the
+    /// install", "check 2", "the dev server's command", "part 1's check 1", "part 1's
+    /// command").
+    #[error("{what}: {why}")]
+    Command {
+        /// Which command of the layer.
+        what: String,
+        /// Why it is refused.
+        why: CommandError,
+    },
 }
 
 /// Why a remote device's `repoSetup` doc that changes the Tie is refused (user-flow P5, D10):
@@ -804,8 +882,9 @@ impl RepoSetup {
     }
 
     /// Why these rows break a rule: a cleared row whose value is never none, or one that is
-    /// also set, a blank board word or field, or an allow list entry that is no entry; none when
-    /// they keep them all.
+    /// also set, a blank board word or field, an allow list entry that is no entry, a dev
+    /// server's start timeout out of range, or a command with a long dash or a curly quote
+    /// (issue #11); none when they keep them all.
     #[must_use]
     pub fn refusal(&self) -> Option<SetupRefusal> {
         let cleared = self.cleared.iter().find_map(|&row| {
@@ -843,7 +922,46 @@ impl RepoSetup {
                     .map(|server| (Some(part.path.as_str()), server))
             }))
             .find_map(|(part, server)| server.refusal(part));
-        cleared.or(blank).or(entry).or(start_timeout)
+        cleared
+            .or(blank)
+            .or(entry)
+            .or(start_timeout)
+            .or_else(|| self.command_refusal())
+    }
+
+    /// The first command of this layer that holds a long dash or a curly quote (issue #11),
+    /// named as the HUD names it.
+    fn command_refusal(&self) -> Option<SetupRefusal> {
+        let named = |what: String, command: &Command| {
+            command
+                .refusal()
+                .map(|why| SetupRefusal::Command { what, why })
+        };
+        let checks = |what: &str, checks: &[Command]| {
+            checks
+                .iter()
+                .enumerate()
+                .find_map(|(at, check)| named(format!("{what} {}", at + 1), check))
+        };
+        let server = |what: &str, server: Option<&DevServer>| {
+            server.and_then(|server| named(format!("{what}'s command"), &server.command))
+        };
+        self.install
+            .as_ref()
+            .and_then(|install| named("the install".to_owned(), install))
+            .or_else(|| checks("check", self.checks.as_deref().unwrap_or_default()))
+            .or_else(|| server("the dev server", self.dev_server.as_ref()))
+            .or_else(|| {
+                self.parts
+                    .iter()
+                    .flatten()
+                    .enumerate()
+                    .find_map(|(at, part)| {
+                        let what = format!("part {}", at + 1);
+                        checks(&format!("{what}'s check"), &part.checks)
+                            .or_else(|| server(&what, part.dev_server.as_ref()))
+                    })
+            })
     }
 
     /// Whether this layer sets a value for `row`.
@@ -1877,6 +1995,106 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    /// Issue #11: a Mac's smart dashes and quotes turn `--port` into `—port` and `'` into `’`;
+    /// the program would get the mark, so a command that holds one is refused.
+    #[test]
+    fn a_long_dash_or_a_curly_quote_is_refused() {
+        for text in ["pnpm dev \u{2014}port 3001", "pnpm dev \u{2013}-port 3001"] {
+            assert_eq!(Command::parse(text), Err(CommandError::LongDash), "{text}");
+        }
+        for text in [
+            "npm run \u{2018}dev",
+            "npm run dev\u{2019}",
+            "npm run \u{201C}dev",
+            "npm run dev\u{201D}",
+        ] {
+            assert_eq!(
+                Command::parse(text),
+                Err(CommandError::CurlyQuote),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            CommandError::LongDash.to_string(),
+            "a long dash: use two hyphens (--)"
+        );
+        assert_eq!(
+            CommandError::CurlyQuote.to_string(),
+            "a curly quote: use a straight one"
+        );
+        assert_eq!(
+            command("pnpm dev --port 3001").words(),
+            ["pnpm", "dev", "--port", "3001"]
+        );
+    }
+
+    /// Issue #11: a command stored before the long dash was refused still reads, as it was
+    /// stored (never changed by itself), so the store opens; it says why it needs a fix, and a
+    /// new layer that holds it is refused, naming the row.
+    #[test]
+    fn a_stored_command_with_a_long_dash_reads_and_needs_a_fix() {
+        let stored: Command = serde_json::from_value(json!("pnpm dev \u{2014}port 3001")).unwrap();
+        assert_eq!(stored.to_string(), "pnpm dev \u{2014}port 3001");
+        assert_eq!(stored.refusal(), Some(CommandError::LongDash));
+        assert_eq!(command("pnpm dev --port 3001").refusal(), None);
+        let still = serde_json::from_value::<Command>(json!("npm test | tee log")).unwrap_err();
+        assert!(still.to_string().contains("shell sign"), "{still}");
+
+        let rows = |value: Value| serde_json::from_value::<RepoSetup>(value).unwrap();
+        let cases = [
+            (
+                json!({"install": "pnpm install \u{2014}frozen-lockfile"}),
+                "the install: a long dash: use two hyphens (--)",
+            ),
+            (
+                json!({"checks": ["pnpm test", "pnpm lint \u{2013}-fix"]}),
+                "check 2: a long dash: use two hyphens (--)",
+            ),
+            (
+                json!({"devServer": {"command": "pnpm dev \u{2014}port 3001", "port": 3001,
+                    "workerPorts": 3011}}),
+                "the dev server's command: a long dash: use two hyphens (--)",
+            ),
+            (
+                json!({"parts": [{"path": "apps/web", "checks": [], "devServer": null},
+                    {"path": "apps/api", "checks": ["npm run \u{201C}test\u{201D}"],
+                        "devServer": null}]}),
+                "part 2's check 1: a curly quote: use a straight one",
+            ),
+            (
+                json!({"parts": [{"path": "apps/web", "checks": [], "devServer":
+                    {"command": "pnpm dev \u{2014}port 3001", "port": 3001,
+                        "workerPorts": 3011}}]}),
+                "part 1's command: a long dash: use two hyphens (--)",
+            ),
+        ];
+        for (layer, why) in cases {
+            let refusal = rows(layer.clone()).refusal();
+            assert_eq!(
+                refusal.map(|refusal| refusal.to_string()).as_deref(),
+                Some(why),
+                "{layer}"
+            );
+            assert!(doc("2026-11-18T09:01:00.000Z", &layer).validate().is_err());
+        }
+
+        let layer = json!({"devServer": {"command": "pnpm dev \u{2014}port 3001",
+            "port": 3001, "workerPorts": 3011}});
+        let stored = inbox(vec![(
+            "1793534400000-repoSetup-a",
+            doc("2026-11-18T09:01:00.000Z", &layer),
+        )]);
+        let setup = setup_of(&proposed("confirmed"), &stored, "acme/demo");
+        assert_eq!(
+            setup
+                .dev_server
+                .value
+                .map(|server| server.command.to_string()),
+            Some("pnpm dev \u{2014}port 3001".to_owned()),
+            "the stored doc still reads, unchanged"
+        );
     }
 
     #[test]

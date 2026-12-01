@@ -172,8 +172,6 @@ function PairForm({ pairing, sending, problem }: PairFormProps) {
         type="text"
         autoComplete="one-time-code"
         autoCapitalize="characters"
-        autoCorrect="off"
-        spellCheck={false}
         value={code}
         onChange={(event) => setCode(groupedCode(event.target.value))}
         error={problem}

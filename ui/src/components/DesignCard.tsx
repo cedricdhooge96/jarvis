@@ -103,6 +103,7 @@ export function DesignCard({ question, item, flows, isEntering, answering, draft
               ref={field}
               label="Change"
               look="field"
+              typing="prose"
               rows={3}
               placeholder="Tell the agent what to change"
               value={draft}
