@@ -8,7 +8,7 @@ use thiserror::Error;
 use ts_rs::TS;
 
 use super::flow::FlowLayer;
-use super::gateway::DeviceName;
+use super::gateway::{DeviceId, DeviceName};
 use super::host::HostName;
 use super::ids::BatchId;
 use super::ids::{AssetId, FlowId, InboxId, ItemId, QuestionId, RepoName, Timestamp};
@@ -342,6 +342,13 @@ pub enum InboxDoc {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         always: Option<String>,
+        /// Engine-only: the paired device whose `always` the desktop's switch "Paired devices
+        /// can change commands and instructions" let through when the doc came (issue #10: the
+        /// actor's `remote_edit::judge`, read at that moment). Absent: a remote `always` is
+        /// refused when it is taken (`held_call::ALWAYS_AT_THE_DESKTOP`). No source sends it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(skip)]
+        always_by: Option<DeviceId>,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.
@@ -558,6 +565,12 @@ pub enum InboxDoc {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         worker_ceiling: Option<LadderStep>,
+        /// The paired device that sent it, which the gateway stamps on a remote client's doc
+        /// (issue #10: a change of My defaults from a paired device is named like a
+        /// repository's). Absent: the desktop's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        via: Option<DeviceName>,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.
@@ -908,8 +921,8 @@ impl InboxDoc {
     }
 
     /// Whether the doc carries a field only Jarvis writes (`doneAt`, `note`, a request's
-    /// `item`, `question` or `draftsFor`): it differs from its [`as_submitted`](Self::as_submitted)
-    /// form.
+    /// `item`, `question` or `draftsFor`, an approval's `alwaysBy`): it differs from its
+    /// [`as_submitted`](Self::as_submitted) form.
     pub(crate) fn carries_jarvis_fields(&self) -> bool {
         *self != self.as_submitted()
     }
@@ -933,6 +946,7 @@ impl InboxDoc {
             }
             Self::NewBatch { batch, .. } => *batch = None,
             Self::AddWork { items, .. } => items.clear(),
+            Self::Approval { always_by, .. } => *always_by = None,
             _ => {}
         }
         doc
@@ -1087,6 +1101,19 @@ impl InboxDoc {
     pub(crate) fn via(&self) -> Option<&DeviceName> {
         match self {
             Self::RepoSetup { via, .. } => via.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The paired device a layer doc came from (issue #10): a `repoSetup`, `flows` or
+    /// `myDefaults` doc's `via`, the gateway's stamp; `None` for the desktop's and any other
+    /// kind.
+    #[must_use]
+    pub(crate) fn layer_via(&self) -> Option<&DeviceName> {
+        match self {
+            Self::RepoSetup { via, .. }
+            | Self::Flows { via, .. }
+            | Self::MyDefaults { via, .. } => via.as_ref(),
             _ => None,
         }
     }

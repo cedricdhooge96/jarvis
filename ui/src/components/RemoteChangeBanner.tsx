@@ -17,7 +17,8 @@ export type RemoteChangeBannerProps = {
 /**
  * The desktop's notice of a paired device's change of what runs (issue #10): gold, as the user decides on it (board 0.1:
  * the colour says who acts), "Checks changed from Pixel 9.", with Revoke, which asks first and then ends the device's
- * access (`gateway.revoke`: its notices close, the change stays for Reset), and Keep (`gateway.keep`: this notice closes).
+ * access (`gateway.revoke`: its notices close, and the engine undoes every change it made since pairing, unless the
+ * setting changed again since; its confirm says so, `REVOKE_CHANGE_DETAIL`), and Keep (`gateway.keep`: this notice closes).
  * One change at a time, the newest, with how many more wait; the HUD's one banner slot holds it (`shownBanner`).
  */
 export function RemoteChangeBanner({ changes, send, onNotice }: RemoteChangeBannerProps) {

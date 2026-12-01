@@ -6,7 +6,9 @@
 //! flows), each flow resolved over the built-in flows alone, so a version reads the same
 //! whatever My defaults say now; its time is when Jarvis took the doc, and its `by` is the
 //! paired device the gateway stamped on the doc (`via`), else `desktop`. The changes are `flow_file`'s
-//! [`FlowChange`]s, with the same keys and words.
+//! [`FlowChange`]s, with the same keys and words. A Revoke of a paired device (issue #10
+//! follow-up, `remote_edit::revocation`) says so in `by`: the desktop version that undid the
+//! device's changes, and a device's version it left as it stands, changed again since.
 
 use std::collections::BTreeMap;
 
@@ -14,14 +16,20 @@ use super::flow::{Flow, FlowChange, FlowLayer, FlowVersion, ResolvedFlow};
 use super::flow_file;
 use super::ids::{InboxId, RepoName};
 use super::inbox::InboxDoc;
+use super::remote_edit::{RemoteChange, Undo};
 
 /// Who saved a version the gateway stamped no device on: the desktop.
 const BY_DESKTOP: &str = "desktop";
 
 /// Each saved version of `repo`'s flows (each taken `flows` doc), newest first, with its
-/// changes against the version before it.
+/// changes against the version before it; `changes`, the paired devices' kept changes, say
+/// which versions a Revoke wrote or left.
 #[must_use]
-pub fn versions(inbox: &BTreeMap<InboxId, InboxDoc>, repo: &RepoName) -> Vec<FlowVersion> {
+pub fn versions(
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    repo: &RepoName,
+    changes: &[RemoteChange],
+) -> Vec<FlowVersion> {
     let mut saved: Vec<_> = inbox
         .iter()
         .filter(|(_, doc)| doc.done_at().is_some())
@@ -40,18 +48,38 @@ pub fn versions(inbox: &BTreeMap<InboxId, InboxDoc>, repo: &RepoName) -> Vec<Flo
     let mut before = &built_in;
     let mut listed = Vec::with_capacity(saved.len());
     for (_, id, doc, layer, via) in saved {
+        let by = via
+            .as_ref()
+            .map_or_else(|| BY_DESKTOP.to_owned(), ToString::to_string);
         listed.push(FlowVersion {
             doc: id.clone(),
             at: doc.done_at().unwrap_or_else(|| doc.at()).clone(),
-            by: via
-                .as_ref()
-                .map_or_else(|| BY_DESKTOP.to_owned(), ToString::to_string),
+            by: revoke_words(id, by, changes),
             changes: flow_file::layer_changes(before, layer),
         });
         before = layer;
     }
     listed.reverse();
     listed
+}
+
+/// `by` with what a Revoke made of version `doc`: "desktop · undid Pixel's changes on
+/// Revoke" for the version that undid them, "Pixel · kept on Revoke: changed again since" for a
+/// device's version a Revoke left; `by` alone otherwise.
+fn revoke_words(doc: &InboxId, by: String, changes: &[RemoteChange]) -> String {
+    if let Some(change) = changes
+        .iter()
+        .find(|change| matches!(&change.undo, Some(Undo::Undone { by: undid }) if undid == doc))
+    {
+        return format!("{by} · undid {}'s changes on Revoke", change.name);
+    }
+    if changes
+        .iter()
+        .any(|change| change.doc == *doc && change.undo == Some(Undo::ChangedSince))
+    {
+        return format!("{by} · kept on Revoke: changed again since");
+    }
+    by
 }
 
 /// Each value of `flow` that differs from `built_in` (the built-in flow of its kind), in the
@@ -169,7 +197,7 @@ mod tests {
     fn versions_list_each_taken_doc_newest_first() {
         let inbox = history_inbox();
         let repo = RepoName::new("acme/demo").unwrap();
-        let listed = versions(&inbox, &repo);
+        let listed = versions(&inbox, &repo, &[]);
         let docs: Vec<&str> = listed.iter().map(|version| version.doc.as_str()).collect();
         assert_eq!(
             docs,
@@ -218,8 +246,45 @@ mod tests {
             "the first version against the built-in flows"
         );
         assert_eq!(
-            versions(&inbox, &RepoName::new("acme/none").unwrap()),
+            versions(&inbox, &RepoName::new("acme/none").unwrap(), &[]),
             Vec::<FlowVersion>::new()
+        );
+    }
+
+    /// Issue #10 follow-up: History says which version a Revoke wrote, and which device's
+    /// version it left as it stands.
+    #[test]
+    fn a_revoke_says_so_in_the_history() {
+        let inbox = history_inbox();
+        let repo = RepoName::new("acme/demo").unwrap();
+        let change = |doc: &str, undo: Undo| {
+            let mut change = crate::domain::remote_edit::WhatRuns::default().change(
+                InboxId::new(doc).unwrap(),
+                crate::domain::DeviceId::new("0123456789abcdef").unwrap(),
+                crate::domain::DeviceName::new("Pixel").unwrap(),
+                Some("acme/demo".to_owned()),
+                serde_json::from_value(json!("2026-11-22T09:00:00.000Z")).unwrap(),
+            );
+            change.undo = Some(undo);
+            change
+        };
+        let changes = [
+            change(
+                "x-device",
+                Undo::Undone {
+                    by: InboxId::new("a-second").unwrap(),
+                },
+            ),
+            change("z-first", Undo::ChangedSince),
+        ];
+        let listed = versions(&inbox, &repo, &changes);
+        let by: Vec<&str> = listed.iter().map(|version| version.by.as_str()).collect();
+        assert_eq!(
+            by,
+            [
+                "desktop · undid Pixel's changes on Revoke",
+                "desktop · kept on Revoke: changed again since"
+            ]
         );
     }
 

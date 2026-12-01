@@ -1374,6 +1374,40 @@ fn an_always_from_a_device_a_deny_or_a_card_with_none_is_refused() {
     }
 }
 
+/// Issue #10: an Always from a paired device that the desktop's switch let through when it came
+/// (the actor's `alwaysBy` mark) adds the entry as the desktop's does, and relays the Allow.
+#[test]
+fn an_always_from_a_device_the_switch_let_through_is_added() {
+    let (state, mut inbox, _) = decided_via("allow", Some("Pixel 9"));
+    let mut doc = inbox[&id(APPROVAL)].clone();
+    if let InboxDoc::Approval {
+        always, always_by, ..
+    } = &mut doc
+    {
+        *always = Some(INSTALL.to_owned());
+        *always_by = Some(crate::domain::DeviceId::new("0123456789abcdef").unwrap());
+    }
+    inbox.insert(id(APPROVAL), doc.clone());
+
+    let Some(Taking::Taken(patch)) = take_in(&state, &inbox, &doc) else {
+        panic!("taken");
+    };
+
+    assert_eq!(
+        patch.work.len(),
+        1,
+        "the Allow is relayed: {:?}",
+        patch.work
+    );
+    assert!(
+        patch.inbox.keys().any(|key| key
+            .as_str()
+            .ends_with(&format!("-repoSetup-always-{APPROVAL}"))),
+        "{:?}",
+        patch.inbox.keys()
+    );
+}
+
 /// User-flow P2 Task 6: no Question the engine asks names the terminal attach command: the relay needs no
 /// terminal. A scan of `domain/`'s sources.
 #[test]

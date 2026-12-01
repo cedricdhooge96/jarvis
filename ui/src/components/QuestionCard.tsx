@@ -12,6 +12,7 @@ import type { Flows } from "../model/planFirst";
 import { isBrainstorm, ONE_AT_A_TIME } from "../model/brainstorm";
 import { itemFlow } from "../model/flowChoice";
 import type { Role } from "../model/role";
+import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { HostView } from "../protocol/generated/HostView";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { RepoView } from "../protocol/generated/RepoView";
@@ -55,6 +56,11 @@ export type QuestionCardProps = {
   flows?: Flows;
   /** The HUD's role: a remote client's QA card says when its link opens only on the desktop (`qaOpen`). */
   role: Role;
+  /**
+   * The desktop's switch "Paired devices can change commands and instructions" (issue #10): on, a remote tab's
+   * permission card offers ALWAYS ALLOW too (`mayChangeWhatRuns`); none before the first snapshot.
+   */
+  gateway?: Pick<GatewayView, "devicesChangeWhatRuns"> | null;
   /** "Question 2 of 3": its place among the open Questions, permission prompts left out. */
   position: number;
   total: number;

@@ -3,6 +3,7 @@ import { ASK_WORDS } from "../model/ask";
 import { awaitsAnswer } from "../model/types";
 import { clockTime } from "../model/time";
 import { inboxApproval } from "../model/inboxDocs";
+import { mayChangeWhatRuns } from "../model/role";
 import { allowedView, alwaysRefusal, ALWAYS_LABEL, ALWAYS_NOTE, SAFE_AUTO_LINE, type AllowedView } from "../model/permissionCard";
 import { type PermissionCard as Permission } from "../model/questionCard";
 import type { Decision } from "../protocol/generated/Decision";
@@ -65,7 +66,8 @@ function AllowedPane({ view, onEdit }: { view: AllowedView; onEdit: (() => void)
  * A worker's permission prompt: its own card, not a Question (board 5.10). Its head names the agent and the repository,
  * the title the tool ("asks to run a command", "to edit <path>"); the call's bare target whole in a selectable code box
  * (Ruling R11: none for a web search or an MCP tool), the reason, where it runs and a directory the approval opens (each folder with its home as "~", breaking at its
- * slashes); then Allow, a red Deny and, when the call has an `always` text and this is the desktop (a remote device may
+ * slashes); then Allow, a red Deny and, when the call has an `always` text and this is the desktop, or a remote tab while
+ * the desktop's switch "Paired devices can change commands and instructions" is on (issue #10; off, a remote device may
  * Allow or Deny, never Always: spec §10 rule 7), "Always allow in this repository". That opens the field (decision
  * D6): it starts with the whole command, and the user cuts words from the end for a wider rule; "Allow and add" is
  * refused unless the text is a word prefix of the command (`alwaysRefusal`, the engine's rule), and Back closes the
@@ -77,7 +79,7 @@ function AllowedPane({ view, onEdit }: { view: AllowedView; onEdit: (() => void)
  * Closed (opened from its row), it says the decision instead, and the paired device it came from (`via`); a prompt
  * dismissed before that change still reads "Answered in a terminal".
  */
-export function PermissionCard({ question, card, item, repos, role, isEntering, drafts, answering, writable, send, now, onAnswered, onNotice, onOpenPermissions }: PermissionCardProps) {
+export function PermissionCard({ question, card, item, repos, role, gateway = null, isEntering, drafts, answering, writable, send, now, onAnswered, onNotice, onOpenPermissions }: PermissionCardProps) {
   const { isSending, reply } = useReply({
     lock: answering,
     id: question.id,
@@ -103,7 +105,7 @@ export function PermissionCard({ question, card, item, repos, role, isEntering, 
       field.current?.focus();
     }
   }, [isAdding]);
-  const offersAlways = isOpen && card.always !== null && role === "desktop";
+  const offersAlways = isOpen && card.always !== null && mayChangeWhatRuns(role, gateway);
   const text = typed ?? card.always ?? "";
   const refusal = alwaysRefusal(text, card.always ?? "");
   const pane = isOpen ? allowedView(repos, repo) : null;

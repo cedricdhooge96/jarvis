@@ -8,7 +8,6 @@
 use super::{ErrorCode, GatewayReqId, ProtocolError, Request};
 use crate::domain::clean_up::{REMOVE_AT_THE_DESKTOP, refuses_remotely};
 use crate::domain::file_card;
-use crate::domain::held_call::ALWAYS_AT_THE_DESKTOP;
 use crate::domain::{CommandType, InboxDoc};
 
 /// The longest line the engine reads: 32 MiB, room for a 20 MiB file in base64.
@@ -87,9 +86,10 @@ impl From<Refusal> for ProtocolError {
 /// - [`Source::Remote`] may not accept a flow file (`Use it` or `Accept` to a `flowfile-` card)
 ///   nor send a `flows` doc with `imported`: either brings commands that run on the machine
 ///   (P4 Task 11); `flows.save` is in [`Request::remote_refusal`].
-/// - [`Source::Remote`] may send no `approval` with `always`: an Always adds to the
-///   repository's allow list, which only the desktop widens (user-flow P2 Task 6, D6, §10 rule
-///   7); a remote Allow or Deny once is taken.
+/// - A remote `approval` with `always` passes the gate: an Always adds to the repository's
+///   allow list, which only the desktop widens (user-flow P2 Task 6, D6, §10 rule 7) unless its
+///   switch "Paired devices can change commands and instructions" is on (issue #10), which the
+///   actor reads at each doc (`remote_edit::judge`); a remote Allow or Deny once is taken.
 /// - [`Source::Remote`] may send no `setupPassed` command: the first launch is the desktop's
 ///   (user-flow P5, D2), so its end is too.
 /// - [`Source::Remote`] may send no `settings` doc: the usage rules and the rate card's
@@ -128,8 +128,8 @@ pub fn admit(request: &Request, source: Source) -> Result<(), Refusal> {
     }
     if stamps_a_device(request) {
         return Err(Refusal::invalid(
-            "an approval's, a plan answer's, a flows doc's or a repoSetup doc's `via` is the \
-             gateway's stamp; no source may send one",
+            "an approval's, a plan answer's, a flows, repoSetup or myDefaults doc's `via` is \
+             the gateway's stamp; no source may send one",
         ));
     }
     if carries_engine_fields(request) {
@@ -151,9 +151,6 @@ pub fn admit(request: &Request, source: Source) -> Result<(), Refusal> {
     }
     if source == Source::Remote && imports_flows(request) {
         return Err(Refusal::invalid(IMPORT_AT_THE_DESKTOP));
-    }
-    if source == Source::Remote && adds_an_always(request) {
-        return Err(Refusal::invalid(ALWAYS_AT_THE_DESKTOP));
     }
     if source == Source::Remote && sets_usage_rules(request) {
         return Err(Refusal::invalid(USAGE_RULES_AT_THE_DESKTOP));
@@ -200,7 +197,8 @@ fn imports_flows(request: &Request) -> bool {
     )
 }
 
-/// Whether `request` adds an approval, a plan answer or a `flows` doc that names a device.
+/// Whether `request` adds an approval, a plan answer or a `flows`, `repoSetup` or `myDefaults`
+/// doc that names a device.
 fn stamps_a_device(request: &Request) -> bool {
     matches!(
         request,
@@ -208,7 +206,8 @@ fn stamps_a_device(request: &Request) -> bool {
             doc: InboxDoc::Approval { via: Some(_), .. }
                 | InboxDoc::PlanAnswer { via: Some(_), .. }
                 | InboxDoc::Flows { via: Some(_), .. }
-                | InboxDoc::RepoSetup { via: Some(_), .. },
+                | InboxDoc::RepoSetup { via: Some(_), .. }
+                | InboxDoc::MyDefaults { via: Some(_), .. },
             ..
         }
     )
@@ -248,20 +247,6 @@ fn passes_setup(request: &Request) -> bool {
         Request::InboxAdd {
             doc: InboxDoc::Command {
                 command: CommandType::SetupPassed,
-                ..
-            },
-            ..
-        }
-    )
-}
-
-/// Whether `request` adds an `approval` with an Always entry.
-fn adds_an_always(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::InboxAdd {
-            doc: InboxDoc::Approval {
-                always: Some(_),
                 ..
             },
             ..
@@ -432,27 +417,48 @@ mod tests {
         Ok(())
     }
 
-    /// User-flow P2 Task 6 (D6, §10 rule 7): a remote device may Allow or Deny once, but not
-    /// add an Always; the desktop may.
+    /// Issue #10: a remote Always passes the gate, which knows no switch: the actor judges it
+    /// with the desktop's switch read at that doc (`remote_edit::judge`); Allow or Deny once
+    /// passes from every source. No source may claim the actor's mark that the switch let it
+    /// through (`alwaysBy`).
     #[test]
-    fn a_remote_always_is_refused_and_nothing_runs() -> TestResult {
+    fn a_remote_always_is_left_to_the_actors_judge() -> TestResult {
         let once: Value = serde_json::from_str(include_str!(
             "../../../fixtures/samples/inbox-approval.json"
         ))?;
         let mut always = once.clone();
         always["always"] = json!("npm run");
-        let always = inbox_add("r-1", &always.to_string())?;
-        let refused = admit(&always, Source::Remote);
-        assert_eq!(code(refused.clone()), Some(ErrorCode::Invalid));
-        assert_eq!(
-            refused.err().map(|refusal| refusal.message).as_deref(),
-            Some(crate::domain::held_call::ALWAYS_AT_THE_DESKTOP)
-        );
-        for source in [Source::Hud, Source::Stdin] {
-            assert_eq!(admit(&always, source), Ok(()), "{source:?}");
+        let added = inbox_add("r-1", &always.to_string())?;
+        for source in ALL {
+            assert_eq!(admit(&added, source), Ok(()), "{source:?}");
         }
         let once = inbox_add("r-1", &once.to_string())?;
         assert_eq!(admit(&once, Source::Remote), Ok(()), "Allow or Deny once");
+        always["alwaysBy"] = json!("0123456789abcdef");
+        let claimed = inbox_add("r-1", &always.to_string())?;
+        for source in ALL {
+            assert_eq!(
+                code(admit(&claimed, source)),
+                Some(ErrorCode::Invalid),
+                "{source:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Issue #10: a `myDefaults` doc's `via` is the gateway's stamp too.
+    #[test]
+    fn a_my_defaults_doc_naming_a_device_is_refused_for_every_source() -> TestResult {
+        let doc = json!({"kind": "myDefaults", "permissionMode": "ask", "via": "Pixel",
+            "at": "2026-12-01T09:00:00.000Z", "doneAt": null, "note": null});
+        let stamped = inbox_add("r-1", &doc.to_string())?;
+        for source in ALL {
+            assert_eq!(
+                code(admit(&stamped, source)),
+                Some(ErrorCode::Invalid),
+                "{source:?}"
+            );
+        }
         Ok(())
     }
 

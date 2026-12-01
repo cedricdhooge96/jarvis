@@ -71,7 +71,7 @@ export type GatewaySectionProps = {
 };
 
 /** Under the switch for paired devices (issue #10): what stays here whatever it says. */
-const DEVICES_CHANGE_HINT = "Off by default. Set only here. Pairing, machines, model limits and this switch stay on this desktop.";
+const DEVICES_CHANGE_HINT = "Off by default. Set only here. Revoke undoes a device's changes. Pairing, machines, usage limits and this switch stay on this desktop.";
 
 /** What a copy that the browser refused says in the notice. */
 const COPY_REFUSED = "Not copied: the browser refused the clipboard. Type it from the screen.";

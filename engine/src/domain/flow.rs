@@ -3530,52 +3530,126 @@ pub fn changes_what_runs(
             (runs_of(&now) != runs_of(&then) || raises(raters_of(&now), raters_of(&then)))
                 .then_some(COMMANDS_AT_THE_DESKTOP)
         }
-        InboxDoc::MyDefaults {
+        InboxDoc::MyDefaults { .. } => my_defaults_runs(doc, inbox)
+            .is_some_and(|runs| runs.changes_what_runs())
+            .then_some(COMMANDS_AT_THE_DESKTOP),
+        _ => None,
+    }
+}
+
+/// Issue #10: what a `myDefaults` doc changes of what runs against the newest taken one: the
+/// flows whose what runs it changes (each with its name), whether it changes the permission
+/// mode or the allow list, raises the highest model above the layer below, raises step 2's
+/// rater, or adds or deletes a flow.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each a separate fact of the doc the judge reads; no state machine"
+)]
+pub struct MyDefaultsRuns {
+    /// The flows whose what runs ([`what_runs`]) it changes, in id order, each with its name.
+    pub flows: Vec<(FlowId, String)>,
+    /// Whether it changes the permission mode.
+    pub mode: bool,
+    /// Whether it changes the allow list.
+    pub allow_list: bool,
+    /// Whether it raises the highest model above the newest doc's (or the default).
+    pub ceiling_up: bool,
+    /// Whether it raises step 2's rater.
+    pub rater_up: bool,
+    /// Whether it adds or deletes a flow of My defaults' layer.
+    pub flows_added_or_deleted: bool,
+}
+
+impl MyDefaultsRuns {
+    /// Whether any of it changes what runs: what a paired device changes only while the
+    /// desktop's switch is on (D17, issue #10).
+    #[must_use]
+    pub fn changes_what_runs(&self) -> bool {
+        !self.flows.is_empty()
+            || self.mode
+            || self.allow_list
+            || self.ceiling_up
+            || self.rater_up
+            || self.flows_added_or_deleted
+    }
+}
+
+/// What the `myDefaults` doc `doc` changes of what runs against the newest taken one in
+/// `inbox` ([`MyDefaultsRuns`]); none for a doc of another kind.
+#[must_use]
+pub fn my_defaults_runs(
+    doc: &InboxDoc,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Option<MyDefaultsRuns> {
+    let InboxDoc::MyDefaults {
+        flows,
+        permission_mode,
+        allow_list,
+        worker_ceiling,
+        ..
+    } = doc
+    else {
+        return None;
+    };
+    let newest = newest_my_defaults(inbox).map(|(_, doc)| doc);
+    let (old_flows, old_mode, old_list, old_ceiling) = match newest {
+        Some(InboxDoc::MyDefaults {
             flows,
             permission_mode,
             allow_list,
             worker_ceiling,
             ..
-        } => {
-            let newest = newest_my_defaults(inbox).map(|(_, doc)| doc);
-            let (old_flows, old_mode, old_list, old_ceiling) = match newest {
-                Some(InboxDoc::MyDefaults {
-                    flows,
-                    permission_mode,
-                    allow_list,
-                    worker_ceiling,
-                    ..
-                }) => (
-                    flows.as_deref(),
-                    *permission_mode,
-                    allow_list.clone(),
-                    *worker_ceiling,
-                ),
-                _ => (None, None, None, None),
-            };
-            let now: Vec<(FlowSource, &FlowLayer)> = old_flows
-                .map(|layer| vec![(FlowSource::MyDefault, layer)])
-                .unwrap_or_default();
-            let then: Vec<(FlowSource, &FlowLayer)> = flows
-                .as_deref()
-                .map(|layer| vec![(FlowSource::MyDefault, layer)])
-                .unwrap_or_default();
-            let ceiling_up = match (worker_ceiling, old_ceiling) {
-                (Some(asked), Some(was)) => *asked > was,
-                (Some(asked), None) => {
-                    *asked > super::repo_settings::RepoSettings::defaults().worker_ceiling
-                }
-                _ => false,
-            };
-            let changed = runs_of(&now) != runs_of(&then)
-                || raises(raters_of(&now), raters_of(&then))
-                || *permission_mode != old_mode
-                || *allow_list != old_list
-                || ceiling_up;
-            changed.then_some(COMMANDS_AT_THE_DESKTOP)
+        }) => (
+            flows.as_deref(),
+            *permission_mode,
+            allow_list.as_ref(),
+            *worker_ceiling,
+        ),
+        _ => (None, None, None, None),
+    };
+    let now: Vec<(FlowSource, &FlowLayer)> = old_flows
+        .map(|layer| vec![(FlowSource::MyDefault, layer)])
+        .unwrap_or_default();
+    let then: Vec<(FlowSource, &FlowLayer)> = flows
+        .as_deref()
+        .map(|layer| vec![(FlowSource::MyDefault, layer)])
+        .unwrap_or_default();
+    let ceiling_up = match (worker_ceiling, old_ceiling) {
+        (Some(asked), Some(was)) => *asked > was,
+        (Some(asked), None) => {
+            *asked > super::repo_settings::RepoSettings::defaults().worker_ceiling
         }
-        _ => None,
-    }
+        _ => false,
+    };
+    let ids = |layers: &[(FlowSource, &FlowLayer)]| -> BTreeSet<FlowId> {
+        flow_ids(layers)
+            .into_iter()
+            .filter(|id| resolve(id, layers).is_some())
+            .collect()
+    };
+    let named: BTreeSet<FlowId> = flow_ids(&now).into_iter().chain(flow_ids(&then)).collect();
+    let flows = named
+        .into_iter()
+        .filter_map(|id| {
+            let was = resolve(&id, &now);
+            let is = resolve(&id, &then);
+            let runs = |flow: &Option<ResolvedFlow>| flow.as_ref().map(what_runs);
+            if runs(&was) == runs(&is) {
+                return None;
+            }
+            let name = is.or(was).map(|flow| flow.name)?;
+            Some((id, name))
+        })
+        .collect();
+    Some(MyDefaultsRuns {
+        flows,
+        mode: *permission_mode != old_mode,
+        allow_list: allow_list.as_ref() != old_list,
+        ceiling_up,
+        rater_up: raises(raters_of(&now), raters_of(&then)),
+        flows_added_or_deleted: ids(&now) != ids(&then),
+    })
 }
 
 /// Issue #10: whether the `flows` doc `doc` adds a flow to its repository or deletes one,

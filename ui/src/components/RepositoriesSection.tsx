@@ -191,7 +191,7 @@ export function RepositoriesSection({ settings, classes, repos: views, onStage, 
               // Deleting a flow changes what runs (D17): the desktop's only.
               onDeleteFlow={view.role === "remote" ? null : (gone) => onDeleteFlow(current.repo, gone)}
               remote={view.role === "remote"}
-              whatRunsLocked={whatRunsLocked(view, current.repo)}
+              whatRunsLocked={whatRunsLocked(view)}
               readPrompt={readPrompt}
               flowTools={{ reads: readFlows(current.repo), inbox: view.inbox, file: scopeFile(view, current.repo) }}
             />

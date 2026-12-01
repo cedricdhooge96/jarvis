@@ -547,7 +547,7 @@ fn history_lists_each_saved_version_and_restore_is_a_new_doc() {
     );
     let state = HudState::default();
 
-    let versions = flow_history::versions(&inbox, &demo());
+    let versions = flow_history::versions(&inbox, &demo(), &[]);
     let listed: Vec<(&str, &str)> = versions
         .iter()
         .map(|version| (version.doc.as_str(), version.by.as_str()))

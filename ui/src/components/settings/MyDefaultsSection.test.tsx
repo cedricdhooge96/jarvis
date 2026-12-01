@@ -8,6 +8,7 @@ import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import type { Request } from "../../protocol/generated/Request";
 import { DESKTOP_WINDOW, mountApp, openSettings, resizeWindow, SAMPLES, seeded, settingsDialog, type Mounted } from "../test-support";
 import { cleanUp, promptAt, SITE } from "./flows-test-support";
+import { GATEWAY_OFF } from "../../transport/fixture";
 
 afterEach(cleanUp);
 
@@ -100,6 +101,25 @@ test("a remote tab reads My defaults' mode and list, and may only lower the high
   expect(within(within(mine()).getByRole("group", { name: "Mode" })).queryAllByRole("radio")).toHaveLength(0);
   await userEvent.click(within(mine()).getByRole("tab", { name: "Models" }));
   expect(within(within(mine()).getByRole("group", { name: "Highest model" })).getAllByRole("radio").map((radio) => radio.textContent?.replace(/^✓ /, ""))).toEqual(["haiku, medium", "sonnet, medium", "sonnet, high", "opus, medium", "opus, high"]);
+});
+
+test("issue #10 follow-up: with the desktop's switch on, a remote tab changes My defaults' mode and raises its highest model", async () => {
+  await resizeWindow(DESKTOP_WINDOW);
+  const app = mountApp({
+    fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos: SITE, inbox: [] }),
+    role: "remote",
+    gateway: { ...GATEWAY_OFF, devicesChangeWhatRuns: true },
+  });
+  await openSettings("myDefaults");
+  await waitFor(() => expect(mine()).toBeTruthy());
+  await userEvent.click(within(mine()).getByRole("tab", { name: "Permissions" }));
+  await userEvent.click(within(within(mine()).getByRole("group", { name: "Mode" })).getByRole("radio", { name: /Ask for every command/ }));
+  await userEvent.click(within(mine()).getByRole("tab", { name: "Models" }));
+  const highest = within(within(mine()).getByRole("group", { name: "Highest model" })).getAllByRole("radio").map((radio) => radio.textContent?.replace(/^✓ /, ""));
+  expect(highest).toContain("fable, high");
+  await apply();
+  await waitFor(() => expect(mineDocsSent(app)).toHaveLength(1));
+  expect(mineDocsSent(app)[0]!.permissionMode).toBe("ask");
 });
 
 test("a My defaults Apply carries its full prompt back: prompt.get reads My defaults' own text (Task 10)", async () => {

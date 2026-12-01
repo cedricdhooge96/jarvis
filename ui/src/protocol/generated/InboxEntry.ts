@@ -371,6 +371,12 @@ workerFloor?: LadderStep,
  */
 workerCeiling?: LadderStep, 
 /**
+ * The paired device that sent it, which the gateway stamps on a remote client's doc
+ * (issue #10: a change of My defaults from a paired device is named like a
+ * repository's). Absent: the desktop's.
+ */
+via?: DeviceName, 
+/**
  * When the HUD wrote it.
  */
 at: Timestamp, 

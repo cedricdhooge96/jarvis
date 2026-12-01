@@ -339,8 +339,11 @@ const CHECKS_CHANGE: RemoteChange = {
   at: "2026-11-18T09:05:00.000Z",
   rows: ["checks"],
   flows: [],
+  highestModel: false,
+  always: null,
   what: "Checks",
   open: true,
+  undo: null,
 };
 
 test("issue #10: a remote tab with the desktop's switch on edits the checks, and the row names the device that changed it last", async () => {

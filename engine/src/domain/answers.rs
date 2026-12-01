@@ -2731,7 +2731,9 @@ pub(super) fn start_on_branch(
 /// approval of it taken, but one whose Always was refused) or of no Item, with [`SUPERSEDED`].
 /// An `always` (user-flow P2 Task 6, D6) is refused, noted `held_call::not_added` with why,
 /// nothing added and nothing relayed, the Question left open: from a paired device (its
-/// `via`, spec §10 rule 7; the gate refuses it first), on a Deny, on a Question with no
+/// `via`, spec §10 rule 7; the actor refuses it first) unless the desktop's switch "Paired
+/// devices can change commands and instructions" let it through when it came (its engine-only
+/// `alwaysBy`, issue #10), on a Deny, on a Question with no
 /// `always`, or a text that is not that command or its first words
 /// (`held_call::always_entry`). With no live Run, it is taken with [`NO_BATCH_IS_OPEN`]; while a
 /// booting Run awaits its Board commit it waits (`None`). Else it stays untaken and the
@@ -2755,6 +2757,7 @@ pub(crate) fn take_approval(
         decision,
         always,
         via,
+        always_by,
         ..
     } = doc
     else {
@@ -2772,10 +2775,14 @@ pub(crate) fn take_approval(
     else {
         return only(SUPERSEDED);
     };
-    let entry = match always
-        .as_deref()
-        .map(|typed| always_of(asked, *decision, via.is_some(), typed))
-    {
+    let entry = match always.as_deref().map(|typed| {
+        always_of(
+            asked,
+            *decision,
+            via.is_some() && always_by.is_none(),
+            typed,
+        )
+    }) {
         Some(Err(why)) => return only(&held_call::not_added(&why)),
         Some(Ok(entry)) => Some(entry),
         None => None,
