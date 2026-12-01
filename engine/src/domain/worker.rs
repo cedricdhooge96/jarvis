@@ -62,8 +62,9 @@ const ISSUE_SENTENCE: &str = "Implement GitHub issue #{n} in {repo}";
 const REQUEST_SENTENCE: &str = "Implement the HUD request {n} in {repo}";
 
 /// The worker prompt's reviewer sentence, which [`worker_prompt`] replaces when no reviewer is
-/// left to request ([`NO_REVIEWER_SENTENCE`], [`COPILOT_ONLY_SENTENCE`]). Jarvis requests them
-/// (P1 Task 10); the agent only knows who reviews.
+/// left to request ([`NO_REVIEWER_SENTENCE`], [`COPILOT_ONLY_SENTENCE`]) and for the code
+/// owners ([`CODE_OWNERS_SENTENCE`]). Jarvis requests them (P1 Task 10); the agent only knows
+/// who reviews.
 const REVIEWERS_SENTENCE: &str =
     "Jarvis requests the reviewers {reviewers}{copilot} when it opens the PR.";
 
@@ -72,6 +73,30 @@ const NO_REVIEWER_SENTENCE: &str = "Jarvis requests no reviewer.";
 
 /// The reviewer sentence when `{reviewers}` is empty and Copilot reviews.
 const COPILOT_ONLY_SENTENCE: &str = "Jarvis requests the reviewer `@copilot`.";
+
+/// The reviewer sentence for [`PrReviewers::CodeOwners`] (issue #8); with Copilot,
+/// [`AND_COPILOT`] follows it.
+const CODE_OWNERS_SENTENCE: &str =
+    "GitHub requests the code owners of the files you change when Jarvis opens the PR.";
+
+/// What follows [`CODE_OWNERS_SENTENCE`] when Copilot reviews.
+const AND_COPILOT: &str = " Jarvis requests the reviewer `@copilot`.";
+
+/// The cherry-pick prompt's reviewers for [`PrReviewers::CodeOwners`] (issue #8).
+pub(crate) const CODE_OWNERS_OF_ITS_FILES: &str =
+    "the code owners of the files it changes, whom GitHub requests";
+
+/// Who reviews the PR Jarvis opens, as a Worker's prompt tells it (`{reviewers}`), from the
+/// Setup's reviewers row ([`reviewers_text`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrReviewers {
+    /// The repository's code owners: GitHub requests the owners of the files the PR changes
+    /// when the PR opens ready for review, and Jarvis names none of them (issue #8).
+    CodeOwners,
+    /// The logins Jarvis requests, each `` `@login` ``, joined by ", "; empty when none is
+    /// left.
+    Logins(String),
+}
 
 /// `{issue}` of a start with no issue's facts (a request Item's: its text is the request
 /// paragraph).
@@ -840,8 +865,8 @@ pub struct WorkerInput<'a> {
     pub issue: String,
     /// `{pr_template}`: [`pr_template_text`].
     pub pr_template: String,
-    /// `{reviewers}`: the logins; empty when none is left.
-    pub reviewers: String,
+    /// `{reviewers}`: the logins (empty when none is left), or the code owners.
+    pub reviewers: PrReviewers,
     /// `{copilot}`: [`copilot_text`].
     pub copilot: String,
     /// A request Item's text ([`Item::request_words`]) and the start's fence: the first sentence
@@ -859,8 +884,9 @@ pub struct WorkerInput<'a> {
 /// The worker prompt (the frame `engine/prompts/worker.frame.md` around step 7's editable
 /// text, `prompt::compose`) filled from `input`. A
 /// request Item's first sentence names "the HUD request req-<k> in <repo>", and its paragraph
-/// follows the first one; an empty `{reviewers}` makes the reviewer sentence "Request no
-/// reviewer." (or `@copilot` alone); an escalation ends with the earlier attempt. The request text and
+/// follows the first one; no login left makes the reviewer sentence "Jarvis requests no
+/// reviewer." (or `@copilot` alone), and the code owners [`CODE_OWNERS_SENTENCE`] (issue #8); an
+/// escalation ends with the earlier attempt. The request text and
 /// the reason are added after the fill, so their braces are never filled.
 ///
 /// # Errors
@@ -871,14 +897,27 @@ pub fn worker_prompt(input: &WorkerInput<'_>) -> Result<String, TemplateError> {
     if input.request.is_some() {
         frame = frame.replaced(ISSUE_SENTENCE, REQUEST_SENTENCE);
     }
-    if input.reviewers.is_empty() {
-        let sentence = if input.copilot.is_empty() {
-            NO_REVIEWER_SENTENCE
-        } else {
-            COPILOT_ONLY_SENTENCE
-        };
-        frame = frame.replaced(REVIEWERS_SENTENCE, sentence);
-    }
+    let copilot = !input.copilot.is_empty();
+    let logins = match &input.reviewers {
+        PrReviewers::CodeOwners => {
+            let and_copilot = if copilot { AND_COPILOT } else { "" };
+            frame = frame.replaced(
+                REVIEWERS_SENTENCE,
+                &format!("{CODE_OWNERS_SENTENCE}{and_copilot}"),
+            );
+            ""
+        }
+        PrReviewers::Logins(logins) if logins.is_empty() => {
+            let sentence = if copilot {
+                COPILOT_ONLY_SENTENCE
+            } else {
+                NO_REVIEWER_SENTENCE
+            };
+            frame = frame.replaced(REVIEWERS_SENTENCE, sentence);
+            ""
+        }
+        PrReviewers::Logins(logins) => logins.as_str(),
+    };
     let frame = frame
         .with("n", input.n.to_string())
         .with("repo", input.repo)
@@ -890,7 +929,7 @@ pub fn worker_prompt(input: &WorkerInput<'_>) -> Result<String, TemplateError> {
         .with("extras", input.extras.clone())
         .with("issue", input.issue.clone())
         .with("pr_template", input.pr_template.clone())
-        .with("reviewers", input.reviewers.clone())
+        .with("reviewers", logins.to_owned())
         .with("copilot", input.copilot.clone())
         .with("conflict", input.conflict.prompt_sentence());
     let mut text = prompt::compose(PromptStep::Implement, input.step, &frame)?;
@@ -1225,30 +1264,25 @@ pub(crate) fn worker_line(name: &WorkerName, port: Option<u16>) -> String {
 /// The `{reviewers}` of the worker prompt, by the Setup's reviewers row (spec §9.1: no
 /// reviewer card). `codeowners`: the `answer` to an old store's reviewer `choice` when one was
 /// taken (it won when the profile asked, and was asked only when CODEOWNERS named no one
-/// else), else the CODEOWNERS entries minus the user (`me`, in any case); a list, those logins
-/// minus the user, never the answer; `none`, no one. Each login written `` `@login` ``, joined
-/// by ", "; empty when no one is left, and the Worker then requests no reviewer (the user's 2A
-/// ruling).
-fn reviewers_text(
-    from: &Reviewers,
-    codeowners: &[String],
-    me: &str,
-    answer: Option<&str>,
-) -> String {
-    let not_me = |logins: &[String]| -> Vec<String> {
-        logins
-            .iter()
-            .filter(|login| !login.eq_ignore_ascii_case(me))
-            .cloned()
-            .collect()
-    };
+/// else), else the code owners, whom GitHub requests itself (issue #8: Jarvis reads no
+/// CODEOWNERS file); a list, those logins minus the user (`me`, in any case), never the
+/// answer; `none`, no one. Each login written `` `@login` ``, joined by ", "; empty when no one
+/// is left, and the Worker then requests no reviewer (the user's 2A ruling).
+fn reviewers_text(from: &Reviewers, me: &str, answer: Option<&str>) -> PrReviewers {
     match from {
         Reviewers::Codeowners => match answer.map(str::trim).filter(|text| !text.is_empty()) {
-            Some(answered) => at_logins(&[answered.to_owned()]),
-            None => at_logins(&not_me(codeowners)),
+            Some(answered) => PrReviewers::Logins(at_logins(&[answered.to_owned()])),
+            None => PrReviewers::CodeOwners,
         },
-        Reviewers::Logins { logins } => at_logins(&not_me(logins)),
-        Reviewers::None => String::new(),
+        Reviewers::Logins { logins } => {
+            let not_me: Vec<String> = logins
+                .iter()
+                .filter(|login| !login.eq_ignore_ascii_case(me))
+                .cloned()
+                .collect();
+            PrReviewers::Logins(at_logins(&not_me))
+        }
+        Reviewers::None => PrReviewers::Logins(String::new()),
     }
 }
 
@@ -1423,8 +1457,6 @@ pub(crate) struct FillPlace<'a> {
     pub setup: &'a ResolvedSetup,
     /// The flow the Item reads (user-flow P4): step 7's "Your instructions".
     pub flow: &'a ResolvedFlow,
-    /// The CODEOWNERS entries the Run read.
-    pub codeowners: &'a [String],
     /// The user's login.
     pub me: &'a str,
     /// The staged paths of each answer doc's attachments, in its attachments' order.
@@ -1518,7 +1550,6 @@ fn filled_start(
         .ok_or_else(|| "the Item is not rated".to_owned())?;
     let reviewers = reviewers_text(
         &place.setup.reviewers.value,
-        place.codeowners,
         place.me,
         facts.reviewer.as_deref(),
     );
@@ -1961,10 +1992,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        AGENTS_ARGV, FillPlace, ISSUE_SENTENCE, REVIEWERS_SENTENCE, StartFacts, TakenAnswer,
-        WorkerInput, WorkerName, WorkerResult, answers_text, backgrounded_id, copilot_text,
-        extras_text, prompt_hash, resume_argv, resume_text, reviewers_text, staged_name,
-        start_argv, start_facts, start_prompt, stop_argv, worker_line, worker_prompt,
+        AGENTS_ARGV, FillPlace, ISSUE_SENTENCE, PrReviewers, REVIEWERS_SENTENCE, StartFacts,
+        TakenAnswer, WorkerInput, WorkerName, WorkerResult, answers_text, backgrounded_id,
+        copilot_text, extras_text, prompt_hash, resume_argv, resume_text, reviewers_text,
+        staged_name, start_argv, start_facts, start_prompt, stop_argv, worker_line, worker_prompt,
     };
     use super::{
         DEFAULT_PR_TEXT, IssueData, PR_DATA, Role, StartKind, StepSettings, ThreadKey,
@@ -2103,7 +2134,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &copying,
             flow: &instructed,
-            codeowners: &[],
             me: "acme-demo",
             staged: &BTreeMap::new(),
             plan: None,
@@ -2146,8 +2176,9 @@ mod tests {
         );
     }
 
-    /// The `{reviewers}` come from the Setup's reviewers row: a list, CODEOWNERS (the default),
-    /// or no one.
+    /// The `{reviewers}` come from the Setup's reviewers row: a list, CODEOWNERS (the default:
+    /// GitHub requests the code owners of the files the PR changes, Jarvis names none of them,
+    /// issue #8), or no one.
     #[test]
     fn reviewers_come_from_the_setup() {
         let start = |setup: &ResolvedSetup| {
@@ -2155,7 +2186,6 @@ mod tests {
                 clone: Path::new("/src/demo"),
                 setup,
                 flow: &crate::domain::flow::moved::flow_of_rows(&json!({})),
-                codeowners: &["owner-a".to_owned()],
                 me: "acme-demo",
                 staged: &BTreeMap::new(),
                 plan: None,
@@ -2172,7 +2202,13 @@ mod tests {
         };
         assert!(start(&setup()).contains("`@reviewer-a`"));
         let owners = start(&ResolvedSetup::defaults());
-        assert!(owners.contains("`@owner-a`"), "{owners}");
+        assert!(
+            owners.contains(
+                "GitHub requests the code owners of the files you change when Jarvis opens the PR."
+            ) && !owners.contains("`@owner-a`")
+                && !owners.contains("Jarvis requests the reviewers"),
+            "{owners}"
+        );
         let nobody = start(&setup_with(json!({"reviewers": {"kind": "none"}})));
         assert!(
             !nobody.contains("`@owner-a`") && !nobody.contains("`@reviewer-a`"),
@@ -2463,7 +2499,7 @@ mod tests {
             extras: "Run {port} on the dev server.".to_owned(),
             issue: "none: this work has no GitHub issue.".to_owned(),
             pr_template: DEFAULT_PR_TEXT.to_owned(),
-            reviewers: "reviewer-a".to_owned(),
+            reviewers: PrReviewers::Logins("reviewer-a".to_owned()),
             copilot: copilot_text(true),
             request: None,
             conflict: ConflictWay::Merge,
@@ -2762,26 +2798,18 @@ mod tests {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    #[test]
-    fn reviewers_from_codeowners_drop_the_user() {
-        let from = Reviewers::Codeowners;
-        let listed = owners(&["Acme-Demo", "reviewer-a", "acme/core"]);
-        assert_eq!(
-            reviewers_text(&from, &listed, "acme-demo", None),
-            "`@reviewer-a`, `@acme/core`"
-        );
+    fn at(text: &str) -> PrReviewers {
+        PrReviewers::Logins(text.to_owned())
     }
 
-    /// Spec §9.1: no reviewer card any more, so CODEOWNERS naming no one but the user, or no
-    /// one, is no failure: the Worker requests no reviewer.
+    /// Issue #8: under CODEOWNERS Jarvis reads no file and names no owner: GitHub requests the
+    /// code owners of the files the ready PR changes.
     #[test]
-    fn no_codeowner_but_me_requests_no_reviewer() {
-        let from = Reviewers::Codeowners;
+    fn reviewers_from_codeowners_are_the_code_owners() {
         assert_eq!(
-            reviewers_text(&from, &owners(&["ACME-demo"]), "acme-demo", None),
-            ""
+            reviewers_text(&Reviewers::Codeowners, "acme-demo", None),
+            PrReviewers::CodeOwners
         );
-        assert_eq!(reviewers_text(&from, &[], "acme-demo", None), "");
     }
 
     /// Review Focus 5: the answer to an old store's reviewer `choice` is still read, trimmed,
@@ -2790,26 +2818,12 @@ mod tests {
     fn a_stored_reviewer_answer_is_still_read() {
         let from = Reviewers::Codeowners;
         assert_eq!(
-            reviewers_text(
-                &from,
-                &owners(&["acme-demo"]),
-                "acme-demo",
-                Some(" reviewer-b \n")
-            ),
-            "`@reviewer-b`"
+            reviewers_text(&from, "acme-demo", Some(" reviewer-b \n")),
+            at("`@reviewer-b`")
         );
         assert_eq!(
-            reviewers_text(
-                &from,
-                &owners(&["reviewer-a"]),
-                "acme-demo",
-                Some("reviewer-b")
-            ),
-            "`@reviewer-b`"
-        );
-        assert_eq!(
-            reviewers_text(&from, &owners(&["reviewer-a"]), "acme-demo", Some("  ")),
-            "`@reviewer-a`",
+            reviewers_text(&from, "acme-demo", Some("  ")),
+            PrReviewers::CodeOwners,
             "a blank answer is none"
         );
     }
@@ -2820,17 +2834,18 @@ mod tests {
             logins: owners(&["reviewer-a", "ACME-demo", "reviewer-b"]),
         };
         assert_eq!(
-            reviewers_text(&from, &owners(&["reviewer-c"]), "acme-demo", Some("x")),
-            "`@reviewer-a`, `@reviewer-b`"
+            reviewers_text(&from, "acme-demo", Some("x")),
+            at("`@reviewer-a`, `@reviewer-b`")
         );
         let only_me = Reviewers::Logins {
             logins: owners(&["acme-demo"]),
         };
         assert_eq!(
-            reviewers_text(&only_me, &[], "acme-demo", Some("reviewer-b")),
-            "",
+            reviewers_text(&only_me, "acme-demo", Some("reviewer-b")),
+            at(""),
             "a list never takes the answer: the user alone leaves no reviewer to request"
         );
+        assert_eq!(reviewers_text(&Reviewers::None, "acme-demo", None), at(""));
     }
 
     #[test]
@@ -2838,7 +2853,7 @@ mod tests {
         let n = ItemNumber::Int(101);
         let clone = PathBuf::from("/home/me/src/demo");
         let mut none = input(&n, &clone);
-        none.reviewers = String::new();
+        none.reviewers = at("");
         none.copilot = copilot_text(false);
         let text = worker_prompt(&none).unwrap();
         assert!(text.contains("Jarvis requests no reviewer.\n"), "{text}");
@@ -2847,6 +2862,34 @@ mod tests {
         let text = worker_prompt(&none).unwrap();
         assert!(
             text.contains("Jarvis requests the reviewer `@copilot`.\n"),
+            "{text}"
+        );
+    }
+
+    /// Issue #8: the code owners are GitHub's to request; Copilot is still Jarvis's.
+    #[test]
+    fn the_code_owners_are_githubs_to_request_and_copilot_stays_jarviss() {
+        let n = ItemNumber::Int(101);
+        let clone = PathBuf::from("/home/me/src/demo");
+        let mut owners = input(&n, &clone);
+        owners.reviewers = PrReviewers::CodeOwners;
+        owners.copilot = copilot_text(false);
+        let text = worker_prompt(&owners).unwrap();
+        assert!(
+            text.contains(
+                "GitHub requests the code owners of the files you change when Jarvis opens the \
+                 PR.\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("Jarvis requests"), "{text}");
+        owners.copilot = copilot_text(true);
+        let text = worker_prompt(&owners).unwrap();
+        assert!(
+            text.contains(
+                "GitHub requests the code owners of the files you change when Jarvis opens the \
+                 PR. Jarvis requests the reviewer `@copilot`.\n"
+            ),
             "{text}"
         );
     }
@@ -2904,7 +2947,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged,
             plan: None,
@@ -2989,7 +3031,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &staged,
             plan: None,
@@ -3020,7 +3061,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &BTreeMap::new(),
             plan: None,
@@ -3085,7 +3125,6 @@ mod tests {
                 clone: Path::new("/src/demo"),
                 setup: &setup,
                 flow: &resolved,
-                codeowners: &[],
                 me: "acme-demo",
                 staged: &BTreeMap::new(),
                 plan: None,
@@ -3125,7 +3164,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &BTreeMap::new(),
             plan: None,
@@ -3228,7 +3266,6 @@ mod tests {
                 clone: Path::new("/src/demo"),
                 setup: &setup,
                 flow: &feature(),
-                codeowners: &[],
                 me: "acme-demo",
                 staged: &BTreeMap::new(),
                 plan: None,
@@ -3273,7 +3310,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &BTreeMap::new(),
             plan: None,
@@ -3358,7 +3394,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &BTreeMap::new(),
             plan: None,
@@ -3457,7 +3492,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &staged,
             plan: None,
@@ -3509,7 +3543,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &staged,
             plan: None,
@@ -3730,7 +3763,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &flow_with(json!({})),
-            codeowners: &[],
             me: "me",
             staged: &BTreeMap::new(),
             plan: None,
@@ -4157,7 +4189,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &BTreeMap::new(),
             plan: Some(path),
@@ -4265,7 +4296,6 @@ mod tests {
             clone: Path::new("/src/demo"),
             setup: &setup,
             flow: &feature(),
-            codeowners: &[],
             me: "acme-demo",
             staged: &BTreeMap::new(),
             plan: Some(path),

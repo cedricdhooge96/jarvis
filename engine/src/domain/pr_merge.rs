@@ -44,7 +44,7 @@ use super::question::{MergeFacts, QaFacts, Question, YES, YesNo};
 use super::repo_asks::taken_answer_doc;
 use super::repo_settings::MissingApprovals;
 use super::template::{TemplateError, fill};
-use super::worker::StartKind;
+use super::worker::{CODE_OWNERS_OF_ITS_FILES, PrReviewers, StartKind};
 
 /// What a merge sent to GitHub came to (`github::pr::merge_pull_request`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -819,10 +819,11 @@ const CLOSE_IT: &str = "Close it";
 const LEAVE_IT_OPEN: &str = "Leave it open";
 
 /// [`CHERRY_PICK_PROMPT`] filled: the merged PR's URL, the branch, the reviewers
-/// (`worker::reviewers_text`; "none" when it leaves no one), the open cherry-pick PR's branch
-/// when there is one, and `pr_template`, the worker prompt's PR text sentence. Like the
-/// worker prompt (P1 Task 8): the agent commits only, and ends `READY: <sha>` with the PR text
-/// above; Jarvis pushes and opens the PR (Task 10).
+/// (`worker::reviewers_text`; "none" when it leaves no one, the code owners GitHub requests
+/// under CODEOWNERS, issue #8), the open cherry-pick PR's branch when there is one, and
+/// `pr_template`, the worker prompt's PR text sentence. Like the worker prompt (P1 Task 8): the
+/// agent commits only, and ends `READY: <sha>` with the PR text above; Jarvis pushes and opens
+/// the PR (Task 10).
 ///
 /// # Errors
 ///
@@ -830,14 +831,14 @@ const LEAVE_IT_OPEN: &str = "Leave it open";
 pub(crate) fn cherry_pick_prompt(
     merged: &str,
     branch: &str,
-    reviewers: &str,
+    reviewers: &PrReviewers,
     open: Option<&str>,
     pr_template: &str,
 ) -> Result<String, TemplateError> {
-    let reviewers = if reviewers.trim().is_empty() {
-        "none"
-    } else {
-        reviewers
+    let reviewers = match reviewers {
+        PrReviewers::CodeOwners => CODE_OWNERS_OF_ITS_FILES,
+        PrReviewers::Logins(logins) if logins.trim().is_empty() => "none",
+        PrReviewers::Logins(logins) => logins,
     };
     let values: BTreeMap<&str, String> = [
         ("merged", merged.to_owned()),
@@ -1897,7 +1898,7 @@ mod tests {
         let prompt = cherry_pick_prompt(
             "https://github.com/acme/demo/pull/31",
             "release/12",
-            "`@reviewer-a`",
+            &logins("`@reviewer-a`"),
             None,
             "Follow the PR template at `.github/pull_request_template.md` in your worktree for \
              the body.",
@@ -1915,7 +1916,8 @@ mod tests {
             prompt.contains("An earlier cherry-pick PR: none"),
             "{prompt}"
         );
-        let open = cherry_pick_prompt("u", "b", "r", Some("gh-27-cherry-pick"), "t").unwrap();
+        let open =
+            cherry_pick_prompt("u", "b", &logins("r"), Some("gh-27-cherry-pick"), "t").unwrap();
         assert!(
             open.contains(
                 "Your cherry-pick PR is open from the branch gh-27-cherry-pick: commit on that \
@@ -1923,15 +1925,28 @@ mod tests {
             ),
             "{open}"
         );
-        let none = cherry_pick_prompt("u", "b", "", None, "t").unwrap();
+        let none = cherry_pick_prompt("u", "b", &logins(""), None, "t").unwrap();
         assert!(none.contains("with the reviewers none."));
+        // Issue #8: under CODEOWNERS GitHub requests the code owners; Jarvis names none.
+        let owners = cherry_pick_prompt("u", "b", &PrReviewers::CodeOwners, None, "t").unwrap();
+        assert!(
+            owners.contains(
+                "with the reviewers the code owners of the files it changes, whom GitHub \
+                 requests. Never merge it."
+            ),
+            "{owners}"
+        );
+    }
+
+    fn logins(text: &str) -> PrReviewers {
+        PrReviewers::Logins(text.to_owned())
     }
 
     /// P1 Task 8: the cherry-pick Worker commits only and ends `READY:` with the PR text;
     /// Jarvis pushes and opens the PR.
     #[test]
     fn the_cherry_pick_prompt_says_no_push_and_ends_ready() {
-        let prompt = cherry_pick_prompt("u", "release/12", "r", None, "t").unwrap();
+        let prompt = cherry_pick_prompt("u", "release/12", &logins("r"), None, "t").unwrap();
         assert!(
             prompt.contains("Never push, never open a pull request, and never write to GitHub."),
             "{prompt}"
