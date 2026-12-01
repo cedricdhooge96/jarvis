@@ -183,10 +183,18 @@ function PaneLogLine({ time, children, after, mark, word, ...data }: PaneLogLine
   return (
     <li {...data} className={LOG_LINE}>
       <time className={LOG_TIME}>{time}</time> {mark === null ? <Mark mark={null} /> : <Mark mark={mark} word={word} />}{" "}
-      <span className="min-w-0 [overflow-wrap:anywhere]" data-part="words">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-part="words">
         {children}
       </span>
-      {after ? <> {after}</> : null}
+      {after ? (
+        <>
+          {" "}
+          {/* Never shrunk or broken inside its word (issue #38): the words wrap, not the chip. */}
+          <span className="flex-none whitespace-nowrap [overflow-wrap:normal]" data-part="after">
+            {after}
+          </span>
+        </>
+      ) : null}
     </li>
   );
 }

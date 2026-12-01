@@ -244,7 +244,7 @@ describe("message the item's agent", () => {
     };
     const lines = [...shown.querySelectorAll("li[data-kind=message]")];
     const chips = lines.map((line) => {
-      const chip = line.lastElementChild as HTMLElement;
+      const chip = line.querySelector<HTMLElement>("[data-part=after]")!.firstElementChild as HTMLElement;
       return [TONES[getComputedStyle(chip).color], chip.textContent];
     });
     expect(chips).toEqual([
