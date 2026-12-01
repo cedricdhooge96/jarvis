@@ -151,6 +151,12 @@ struct WireChild {
     state: IssueState,
     repository: WireRepoName,
     closed_by_pull_requests_references: Nodes<WireClosingPr>,
+    /// Its blockers' states (issue #42); none when the read selected none.
+    #[serde(default)]
+    blocked_by: Option<Nodes<WireState>>,
+    /// Its cards' Status (issue #42); none when the read selected none.
+    #[serde(default)]
+    project_items: Option<Nodes<WireCardStatus>>,
 }
 
 #[derive(Deserialize)]
@@ -164,6 +170,30 @@ struct WireRepoName {
 struct WireClosingPr {
     url: String,
     merged_at: Option<Timestamp>,
+    /// Open, closed or merged; none from a read before issue #42.
+    #[serde(default)]
+    state: Option<PullRequestState>,
+    #[serde(default)]
+    is_draft: bool,
+}
+
+#[derive(Deserialize)]
+struct WireState {
+    state: IssueState,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireCardStatus {
+    /// The card's `Status` value: none on a board without the field or a card without a value.
+    #[serde(default)]
+    status: Option<WireStatusName>,
+}
+
+#[derive(Deserialize)]
+struct WireStatusName {
+    #[serde(default)]
+    name: Option<String>,
 }
 
 /// The facts node of `repo#number` (`PrFacts`); its cost is noted on the client
@@ -270,7 +300,8 @@ pub(super) async fn pull_lines(
 }
 
 /// The sub-issues of the umbrella `repo#number` (`UmbrellaChildren`), each with whether it is
-/// open and the first merged PR that closed it.
+/// open, the first merged PR that closed it and, for its review move (issue #42), whether a
+/// ready PR closes it, an open issue blocks it and its cards' Status.
 ///
 /// # Errors
 /// [`ReadError::Permanent`] when GitHub answers no issue or refuses the query, or the umbrella
@@ -302,17 +333,32 @@ pub async fn umbrella_children(
         .sub_issues
         .nodes
         .into_iter()
-        .map(|child| UmbrellaChild {
-            key: IssueKey {
-                repo: child.repository.name_with_owner,
-                number: child.number,
-            },
-            open: child.state == IssueState::Open,
-            pr: child
-                .closed_by_pull_requests_references
-                .nodes
-                .into_iter()
-                .find_map(|pr| Some((pr.url, pr.merged_at?))),
+        .map(|child| {
+            let prs = child.closed_by_pull_requests_references.nodes;
+            UmbrellaChild {
+                key: IssueKey {
+                    repo: child.repository.name_with_owner,
+                    number: child.number,
+                },
+                open: child.state == IssueState::Open,
+                ready_pr: prs
+                    .iter()
+                    .any(|pr| pr.state == Some(PullRequestState::Open) && !pr.is_draft),
+                pr: prs.into_iter().find_map(|pr| Some((pr.url, pr.merged_at?))),
+                blocked: child.blocked_by.is_some_and(|blockers| {
+                    blockers
+                        .nodes
+                        .iter()
+                        .any(|blocker| blocker.state == IssueState::Open)
+                }),
+                statuses: child
+                    .project_items
+                    .map(|cards| cards.nodes)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|card| card.status?.name)
+                    .collect(),
+            }
         })
         .collect())
 }

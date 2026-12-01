@@ -177,6 +177,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ClassifyAgain { .. }
         | Work::Claim { .. }
         | Work::MoveDone { .. }
+        | Work::MoveReview { .. }
         | Work::Hold(_)
         | Work::CheckHold { .. }
         | Work::Comment { .. }

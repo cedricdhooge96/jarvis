@@ -1526,6 +1526,7 @@ mod tests {
             parent: None,
             blockers: if waits { vec![blocker] } else { Vec::new() },
             labels: Vec::new(),
+            unfinished: None,
         }
     }
 

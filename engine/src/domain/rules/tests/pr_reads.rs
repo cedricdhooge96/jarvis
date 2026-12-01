@@ -4514,6 +4514,9 @@ fn child(n: u32, pr: Option<u32>) -> crate::domain::UmbrellaChild {
                 Timestamp::new("2026-11-01T15:00:00Z").unwrap(),
             )
         }),
+        ready_pr: false,
+        blocked: false,
+        statuses: Vec::new(),
     }
 }
 
@@ -8223,5 +8226,175 @@ fn step_12_round_limits_take_if_fails() {
         again.work.is_empty() && again.asked.is_empty(),
         "{:?}",
         again.work
+    );
+}
+
+// Issue #42: an epic's card moves to done only with its close, and an umbrella goes to the
+// review word with its last open child.
+
+/// The open child #`n` a ready PR closes, its card at `status`.
+fn child_in_review(n: u32, status: &str) -> crate::domain::UmbrellaChild {
+    crate::domain::UmbrellaChild {
+        open: true,
+        ready_pr: true,
+        statuses: vec![status.to_owned()],
+        ..child(n, None)
+    }
+}
+
+fn review_moves(patch: &Patch) -> usize {
+    patch
+        .work
+        .iter()
+        .filter(|work| {
+            matches!(work, Work::MoveReview { item, key }
+            if item == &item_id("acme-demo-23") && key.number == 23)
+        })
+        .count()
+}
+
+fn done_moves_of(patch: &Patch, id: &str) -> usize {
+    patch
+        .work
+        .iter()
+        .filter(|work| matches!(work, Work::MoveDone { item, .. } if item == &item_id(id)))
+        .count()
+}
+
+#[test]
+fn a_part_of_merge_moves_no_card_until_its_close() {
+    let (state, inbox) = in_review();
+
+    let patch = on_board(&state, &inbox, &merged_of(31, &[4])).unwrap();
+
+    assert_eq!(moves(&patch), 0, "#15 stays open: {:?}", patch.work);
+    let next = patch.state.unwrap();
+    let qid = QuestionId::new("part-of-acme-demo-15-31").unwrap();
+    assert!(next.questions.contains_key(&qid));
+    let closed = on_board(
+        &next,
+        &inbox,
+        &result(
+            START,
+            WorkOutcome::IssueClosed {
+                item: item_id("acme-demo-15"),
+                number: 15,
+                outcome: Ok(WriteOutcome::Sent),
+            },
+        ),
+    )
+    .unwrap();
+    assert_eq!(moves(&closed), 1, "the close moves it: {:?}", closed.work);
+}
+
+#[test]
+fn a_resumed_board_sends_no_done_move_while_part_of_leaves_the_issue_open() {
+    let (state, inbox) = in_review();
+    let merged = on_board(&state, &inbox, &merged_of(31, &[4]))
+        .unwrap()
+        .state
+        .unwrap();
+    let mut done_row = row("acme/demo", 15);
+    done_row.class = Class::Done;
+    let board = resumed(vec![done_row], &[("acme-demo-15", "h1")]);
+
+    let again = on_board(&reloaded(&merged), &inbox, &board).unwrap();
+
+    assert_eq!(moves(&again), 0, "{:?}", again.work);
+}
+
+#[test]
+fn an_umbrellas_close_moves_its_card_to_done() {
+    let (state, inbox) = in_review();
+    let state = with_umbrella(state);
+
+    let closed = on_board(&state, &inbox, &umbrella_closed(Ok(WriteOutcome::Sent))).unwrap();
+
+    assert_eq!(
+        done_moves_of(&closed, "acme-demo-23"),
+        1,
+        "{:?}",
+        closed.work
+    );
+    let no_board = apply_at(&state, &inbox, &umbrella_closed(Ok(WriteOutcome::Sent))).unwrap();
+    assert_eq!(
+        done_moves_of(&no_board, "acme-demo-23"),
+        0,
+        "no Board words"
+    );
+}
+
+#[test]
+fn an_umbrella_with_an_unchecked_task_is_not_closed() {
+    let (mut state, inbox) = merged_beside_an_umbrella();
+    state
+        .items
+        .get_mut(&item_id("acme-demo-23"))
+        .unwrap()
+        .unfinished = Some(crate::domain::epic::Unfinished {
+        open_sub_issues: 0,
+        sub_issues: 2,
+        open_tasks: 1,
+    });
+
+    let patch = apply_at(
+        &state,
+        &inbox,
+        &umbrella_read(Ok(vec![child(15, Some(31)), child(25, None)])),
+    );
+
+    assert!(
+        patch.as_ref().is_none_or(|patch| close_of(patch).is_none()),
+        "{patch:?}"
+    );
+}
+
+#[test]
+fn an_umbrella_goes_to_review_when_its_last_open_child_is_in_review() {
+    let (state, inbox) = in_review();
+    let state = with_umbrella(state);
+    let read = |second: crate::domain::UmbrellaChild| {
+        umbrella_read(Ok(vec![child_in_review(24, "In Review"), second]))
+    };
+
+    let moved = on_board(&state, &inbox, &read(child_in_review(25, "In Progress"))).unwrap();
+    assert_eq!(review_moves(&moved), 1, "{:?}", moved.work);
+    assert!(close_of(&moved).is_none());
+
+    let on_hold = on_board(&state, &inbox, &read(child_in_review(25, "On Hold")));
+    assert!(
+        on_hold
+            .as_ref()
+            .is_none_or(|patch| review_moves(patch) == 0),
+        "a child on hold: {on_hold:?}"
+    );
+    let no_board = apply_at(&state, &inbox, &read(child_in_review(25, "In Review")));
+    assert!(
+        no_board
+            .as_ref()
+            .is_none_or(|patch| review_moves(patch) == 0),
+        "no Board words: {no_board:?}"
+    );
+
+    let landed = on_board(
+        &state,
+        &inbox,
+        &result(
+            START,
+            WorkOutcome::Moved {
+                item: item_id("acme-demo-23"),
+                status: "In Review".to_owned(),
+                outcome: HoldOutcome::Moved,
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    assert!(lines_of(&landed, "acme-demo-23").contains(&pr_merge::moved_to("In Review")));
+    let again = on_board(&landed, &inbox, &read(child_in_review(25, "In Review")));
+    assert!(
+        again.as_ref().is_none_or(|patch| review_moves(patch) == 0),
+        "once per Run: {again:?}"
     );
 }

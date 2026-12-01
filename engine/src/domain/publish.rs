@@ -33,6 +33,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+// `regex!` hides an `expect` on its literal; it cannot fire: every literal here compiles on
+// `the_body_of_an_unfinished_issue_names_it_part_of`.
+use regex::regex;
+
 use super::HudState;
 use super::flow::{LinkedPr, ResolvedFlow};
 use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
@@ -534,18 +538,45 @@ pub fn pr_text(text: Option<&str>, title: &str) -> (String, String) {
     }
 }
 
-/// The PR body: the agent's `body`, then `Closes #<n>` for the issue `closes` when the body does
-/// not close it already (a request's Item and a cherry-pick's close nothing), then the QA
+/// How a PR's body names its Item's issue (issue #42).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueLink {
+    /// `Closes #<n>`: GitHub closes the issue at the merge.
+    Closes(u32),
+    /// `Part of #<n>`: the issue has unfinished work (`epic::Unfinished`), so it stays open.
+    PartOf(u32),
+}
+
+/// The PR body: the agent's `body`, then the line of its issue's `link`:
+/// [`IssueLink::Closes`] `Closes #<n>` when the body does not close it already,
+/// [`IssueLink::PartOf`] `Part of #<n>` when the body does not name it so, the body's own
+/// closing keyword for that issue made `Part of` (issue #42); none for a request's Item and a
+/// cherry-pick's, which close nothing. Then the QA
 /// results `qa` ([`manual_qa`]) when the QA ran, then the Review step's `notes` (its findings
 /// that do not block, `review::review_notes`) when it had some.
 #[must_use]
-pub fn body_of(body: &str, closes: Option<u32>, qa: Option<&str>, notes: Option<&str>) -> String {
+pub fn body_of(
+    body: &str,
+    link: Option<IssueLink>,
+    qa: Option<&str>,
+    notes: Option<&str>,
+) -> String {
+    let body = match link {
+        Some(IssueLink::PartOf(number)) => only_part_of(body, number),
+        _ => body.to_owned(),
+    };
     let mut parts: Vec<String> = Vec::new();
     if !body.trim().is_empty() {
         parts.push(body.trim().to_owned());
     }
-    if let Some(number) = closes.filter(|number| !closes_already(body, *number)) {
-        parts.push(format!("Closes #{number}"));
+    match link {
+        Some(IssueLink::Closes(number)) if !closes_already(&body, number) => {
+            parts.push(format!("Closes #{number}"));
+        }
+        Some(IssueLink::PartOf(number)) if !names_part_of(&body, number) => {
+            parts.push(format!("Part of #{number}"));
+        }
+        _ => {}
     }
     if let Some(qa) = qa {
         parts.push(qa.to_owned());
@@ -554,6 +585,28 @@ pub fn body_of(body: &str, closes: Option<u32>, qa: Option<&str>, notes: Option<
         parts.push(notes.to_owned());
     }
     parts.join("\n\n")
+}
+
+/// `body` with each closing keyword before `#<number>` (`Closes #15`, `fixes: #15`) made
+/// `Part of #<number>`, so GitHub leaves issue `number` open at the merge (issue #42); a keyword
+/// before another issue stays.
+fn only_part_of(body: &str, number: u32) -> String {
+    regex!(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#([0-9]+)\b")
+        .replace_all(body, |found: &regex::Captures<'_>| {
+            if found[1].parse::<u32>().ok() == Some(number) {
+                format!("Part of #{number}")
+            } else {
+                found[0].to_owned()
+            }
+        })
+        .into_owned()
+}
+
+/// Whether `body` names issue `number` with `Part of #<number>`, in any case.
+fn names_part_of(body: &str, number: u32) -> bool {
+    regex!(r"(?i)\bpart of #([0-9]+)\b")
+        .captures_iter(body)
+        .any(|found| found[1].parse::<u32>().ok() == Some(number))
 }
 
 /// Whether `body` closes issue `number` already: a closing keyword, then `#<number>`.
@@ -944,12 +997,43 @@ mod tests {
     #[test]
     fn the_body_closes_its_issue_once() {
         assert_eq!(
-            body_of("It sorts.", Some(15), None, None),
+            body_of("It sorts.", Some(IssueLink::Closes(15)), None, None),
             "It sorts.\n\nCloses #15"
         );
-        assert_eq!(body_of("Fixes #15.", Some(15), None, None), "Fixes #15.");
+        assert_eq!(
+            body_of("Fixes #15.", Some(IssueLink::Closes(15)), None, None),
+            "Fixes #15."
+        );
         assert_eq!(body_of("It sorts.", None, None, None), "It sorts.");
-        assert_eq!(body_of("", Some(15), None, None), "Closes #15");
+        assert_eq!(
+            body_of("", Some(IssueLink::Closes(15)), None, None),
+            "Closes #15"
+        );
+    }
+
+    /// Issue #42: an issue with unfinished work is only named, `Part of #<n>`, so GitHub does
+    /// not close it at the merge; the agent's own closing keyword for it becomes `Part of`.
+    #[test]
+    fn the_body_of_an_unfinished_issue_names_it_part_of() {
+        let part_of = Some(IssueLink::PartOf(15));
+        assert_eq!(
+            body_of("It sorts.", part_of, None, None),
+            "It sorts.\n\nPart of #15"
+        );
+        assert_eq!(
+            body_of("It sorts. Closes #15, fixes #3.", part_of, None, None),
+            "It sorts. Part of #15, fixes #3."
+        );
+        assert_eq!(body_of("Resolved: #15", part_of, None, None), "Part of #15");
+        assert_eq!(
+            body_of("Fixes #150.", part_of, None, None),
+            "Fixes #150.\n\nPart of #15"
+        );
+        assert_eq!(body_of("", part_of, None, None), "Part of #15");
+        assert_eq!(
+            body_of("It sorts (part of #15).", part_of, None, None),
+            "It sorts (part of #15)."
+        );
     }
 
     fn qa_state(answer: &str, note: Option<&str>) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
@@ -1001,7 +1085,7 @@ mod tests {
             "## Manual QA\n\n- QA1 Sorts by name: PASS\n- QA2 Empty list: FAIL: shows a dash"
         );
         assert_eq!(
-            body_of("It sorts.", Some(15), Some(&qa), None),
+            body_of("It sorts.", Some(IssueLink::Closes(15)), Some(&qa), None),
             format!("It sorts.\n\nCloses #15\n\n{qa}")
         );
         let (unsent, inbox) = qa_state("QA1 PASS", Some(crate::domain::guard::NOTHING_SENT));
@@ -1017,7 +1101,12 @@ mod tests {
     fn a_minor_finding_goes_to_the_pr_body() {
         let notes = "## Review notes\n\n- Minor `src/a.rs:3` (claude): a long name";
         assert_eq!(
-            body_of("It sorts.", Some(15), Some("## Manual QA"), Some(notes)),
+            body_of(
+                "It sorts.",
+                Some(IssueLink::Closes(15)),
+                Some("## Manual QA"),
+                Some(notes)
+            ),
             format!("It sorts.\n\nCloses #15\n\n## Manual QA\n\n{notes}")
         );
     }

@@ -357,6 +357,11 @@
             "title": "Audit trail",
             "source": "board",
             "class": "umbrella",
+            "unfinished": {
+              "openSubIssues": 1,
+              "subIssues": 1,
+              "openTasks": 0
+            },
             "worker": null,
             "pr": null,
             "next": "0/1 children closed · assigned to acme-demo · updated 2026-10-28"

@@ -1,13 +1,20 @@
-# An umbrella's sub-issues, each with its state and the PRs that closed it (merged or not):
-# what the umbrella's close rule reads. `pageInfo` tells a cut list (more than 50) from a whole one.
+# An umbrella's sub-issues, each with its state and the PRs that close it (merged, open or
+# draft), its blockers' states and its cards' Status: what the umbrella's close rule and its
+# review move read (issue #42). `pageInfo` tells a cut list (more than 50) from a whole one.
 query UmbrellaChildren($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
       subIssues(first: 50) { pageInfo { hasNextPage } nodes {
         number state repository { nameWithOwner }
         closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
-          nodes { number url mergedAt }
+          nodes { number url mergedAt state isDraft }
         }
+        blockedBy(first: 20) { nodes { state } }
+        projectItems(first: 10, includeArchived: false) { nodes {
+          status: fieldValueByName(name: "Status") {
+            ... on ProjectV2ItemFieldSingleSelectValue { name }
+          }
+        } }
       } }
     }
   }

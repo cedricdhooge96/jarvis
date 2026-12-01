@@ -416,6 +416,55 @@ fn the_card_moves_to_the_review_word() {
     assert_eq!(lines_of(&next, ITEM, "moved to In Review"), 1);
 }
 
+/// `pushing()` with acme-demo-15's issue holding open sub-issues and a task (issue #42), on a
+/// Setup whose board names its words when `board`.
+fn pushing_an_epic(board: bool) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = pushing();
+    let mut state = if board {
+        with_rows(&state, crate::domain::examples::agents_rows())
+    } else {
+        state
+    };
+    state.items.get_mut(&item_id(ITEM)).unwrap().unfinished =
+        Some(crate::domain::epic::Unfinished {
+            open_sub_issues: 2,
+            sub_issues: 5,
+            open_tasks: 1,
+        });
+    (state, inbox)
+}
+
+/// Issue #42: an issue with unfinished work opens a PR that is only `Part of` it, and its
+/// card stays where the claim put it, with a line that says why; without Board words only
+/// the body changes.
+#[test]
+fn an_epics_pr_is_part_of_it_and_its_card_stays() {
+    let stays = "stays at In Progress: 2 of 5 sub-issues and 1 task open";
+    for board in [true, false] {
+        let (state, inbox) = pushing_an_epic(board);
+
+        let open = apply_at(&state, &inbox, &pushed(landed())).unwrap();
+
+        let (key, _, _, _, body) = open_of(&open);
+        assert_eq!(*key, None, "no card moves to the review word");
+        assert_eq!(body, "It sorts by name.\n\nPart of #15");
+        let next = apply_at(
+            &open.state.unwrap(),
+            &inbox,
+            &opened(Ok(created()), None, None),
+        )
+        .unwrap()
+        .state
+        .unwrap();
+        assert_eq!(
+            lines_of(&next, ITEM, stays),
+            usize::from(board),
+            "board: {board}"
+        );
+        assert_eq!(item_of(&next).class, Class::InReview);
+    }
+}
+
 /// Under the write guard the push reads the branch and sends nothing, and the open's writes
 /// are held: one "would" line each, and the Item says the guard holds it.
 #[test]

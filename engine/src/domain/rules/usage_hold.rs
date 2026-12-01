@@ -76,6 +76,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::Merge { .. }
         | Work::Claim { .. }
         | Work::MoveDone { .. }
+        | Work::MoveReview { .. }
         | Work::CloseIssue { .. }
         | Work::Comment { .. }
         | Work::CreateIssues { .. }

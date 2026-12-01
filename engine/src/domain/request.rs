@@ -478,6 +478,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         request_text: None,
         labels: Vec::new(),
         assigned_to_others: Vec::new(),
+        unfinished: None,
         changed_paths: None,
         left_blocked: false,
         route: None,
@@ -1697,6 +1698,7 @@ mod tests {
             parent: None,
             blockers: Vec::new(),
             labels: Vec::new(),
+            unfinished: None,
         }
     }
 
