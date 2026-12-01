@@ -1440,6 +1440,9 @@ const SETUP_TAB_CHIPS = [
   ["Parts", "Default"],
   ["Files to copy", "Set here"],
   ["PR template", "Default"],
+  // Issue #32: the PR title rule and the checks on the PR's text.
+  ["PR title pattern", "Default"],
+  ["Checks on PR text", "Default"],
   ["Board words", "Default"],
 ];
 
