@@ -19,7 +19,8 @@
 //! of a Research Item's issue comments, its report comment and its issues, the claim before a first start
 //! (spec §9.1: the assign, its viewer read once per Run, and the card's move to in progress),
 //! the PR writes, the open of a pushed branch's PR with its reviewers and card move, P1 Task 10,
-//! a card's catch-up of the move its claim or its PR missed, issue #44),
+//! a card's catch-up of the move its claim or its PR missed, issue #44, a blocked Item's part
+//! of the user read and its split card's Yes written, issue #37, [`split`]),
 //! each outcome sent as a probe's is. An Item read again ([`PollWork::ClassifyAgain`], a clone found for an Item
 //! blocked for none) ends the wait: the next probe runs at once with the Item in its diff, as
 //! read, not named changed ([`read_again`]). So does a new source ([`PollWork::Follow`]: the
@@ -60,6 +61,9 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::start::{Seen, entries_of, hold_step, key_of, move_card};
+use crate::domain::split::SplitOrder;
+
+mod split;
 use super::{LIMIT_WAIT_FLOOR, SetupBook, WorkOutcome, patiently, publish, writes};
 use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::card_catch_up::Missed;
@@ -420,6 +424,15 @@ pub(super) enum PollWork {
         /// The comment.
         comment: Option<String>,
     },
+    /// The user's part of a blocked Item read ([`Work::ReadYourPart`], issue #37).
+    ReadYourPart {
+        /// The blocked Item.
+        item: ItemId,
+        /// Its issue.
+        key: IssueKey,
+    },
+    /// A split card's Yes written ([`Work::Split`], issue #37).
+    Split(SplitOrder),
     /// An umbrella's children read ([`Work::ReadUmbrella`]).
     ReadUmbrella {
         /// The umbrella Item.
@@ -595,6 +608,11 @@ impl PollWork {
                     key: key.clone(),
                     comment: comment.clone(),
                 }),
+                Work::ReadYourPart { item, key } => Some(Self::ReadYourPart {
+                    item: item.clone(),
+                    key: key.clone(),
+                }),
+                Work::Split(order) => Some(Self::Split(order.clone())),
                 Work::ReadUmbrella { item, key } => Some(Self::ReadUmbrella {
                     item: item.clone(),
                     key: key.clone(),
@@ -669,6 +687,8 @@ impl PollWork {
                 | WorkOutcome::CardCaughtUp { .. }
                 | WorkOutcome::IssueClosed { .. }
                 | WorkOutcome::UmbrellaRead { .. }
+                | WorkOutcome::YourPartRead { .. }
+                | WorkOutcome::Split { .. }
                 | WorkOutcome::PrOpened { .. }
                 | WorkOutcome::PrEdited { .. }
                 | WorkOutcome::BranchRead { .. }
@@ -1209,6 +1229,8 @@ impl Poll {
                 WorkOutcome::HoldMoved { item, hold }
             }
             PollWork::ReadUmbrella { item, key } => self.read_umbrella(item, &key).await,
+            PollWork::ReadYourPart { item, key } => self.read_your_part(item, &key).await,
+            PollWork::Split(order) => self.split(order).await,
             PollWork::OpenPr(job) => self.open_pr(*job).await,
             PollWork::EditPr {
                 item,
@@ -2137,22 +2159,11 @@ impl Poll {
     /// holds the user, nor, before the user's Yes (`beside`), when other people hold it. The
     /// login, and what came of it.
     async fn assign(&mut self, key: &IssueKey, beside: BesideOthers) -> (String, Assigned) {
-        let viewer = if let Some(viewer) = self.viewer.clone() {
-            viewer
-        } else {
-            let read = patiently(&self.github, None, || {
-                viewer_id(&self.github, CallKind::UserRead)
-            })
-            .await;
-            match read {
-                Ok(viewer) => {
-                    self.viewer = Some(viewer.clone());
-                    viewer
-                }
-                Err(reason) => {
-                    tracing::warn!(reason, "the token's user did not read");
-                    return (self.me.clone(), Assigned::Failed(reason));
-                }
+        let viewer = match self.viewer().await {
+            Ok(viewer) => viewer,
+            Err(reason) => {
+                tracing::warn!(reason, "the token's user did not read");
+                return (self.me.clone(), Assigned::Failed(reason));
             }
         };
         let assignees: Vec<String> = self

@@ -8239,6 +8239,7 @@ fn an_umbrella_with_an_unchecked_task_is_not_closed() {
         open_sub_issues: 0,
         sub_issues: 2,
         open_tasks: 1,
+        open_blockers: 0,
     });
 
     let patch = apply_at(

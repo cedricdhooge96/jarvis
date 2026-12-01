@@ -39,7 +39,8 @@
 //! on is acted on once its new turn is known to have run (`FixTurn`). A `FIXED:` whose
 //! `Dispute R<k>:` blocks dispute the round's findings asks the dispute cards instead, no round
 //! counted, and the findings the user dropped do not block while their code stays ([`disputes`],
-//! issue #31).
+//! issue #31). An Item another person's open issue blocks is read for the user's part, and its
+//! split card's Yes makes that part a sub-issue ([`splits`], issue #37).
 //!
 //! Step verdicts (user-flow P4 Task 3, Review Focus 2): each step's entry asks its verdict
 //! (`flow::step_verdict`, `flow::plan_rule_for`) and reads no switch itself; a skip the user
@@ -179,7 +180,9 @@ use super::worker::{
     asked_by_worker, is_input_wait, last_line, worker_line,
 };
 use super::workspace::{Batch, BatchState, Source, Usage};
-use super::{brainstorm, design, dispute, epic, guard, log_purge, research, umbrella, worker};
+use super::{
+    brainstorm, design, dispute, epic, guard, log_purge, research, split, umbrella, worker,
+};
 
 /// The history line of an Item whose start in flight the batch's close took back, before the
 /// Worker's name (Ruling I-8, [`stopped`]).
@@ -812,6 +815,21 @@ pub enum Work {
         /// Its issue.
         key: IssueKey,
     },
+    /// Read the user's part of an Item another person's open issue blocks (issue #37,
+    /// `split::your_part`): the poll's task reads its issue's comments (its body is the board
+    /// read's) and sends [`WorkOutcome::YourPartRead`]. A read: under the guard too.
+    ReadYourPart {
+        /// The blocked Item.
+        item: ItemId,
+        /// Its issue.
+        key: IssueKey,
+    },
+    /// Make the user's part of a blocked Item a sub-issue (issue #37, the split card's Yes):
+    /// the poll's task opens it assigned to the user, links it as a sub-issue, adds it to the
+    /// project of the parent's card with its iteration and Todo Status (each write held under
+    /// the write guard) and sends [`WorkOutcome::Split`]. The pause holds it: a code-host
+    /// write.
+    Split(split::SplitOrder),
     /// The usage window's probe (spec §8.7): one `-p` call on `c1/low`, no tools, no schema, a
     /// $0.10 cap, on the rating host of `repo` (a start of it waits for the reading), whose
     /// stream writes `workspace.usage` ([`WorkOutcome::WindowsRead`]). The Run runs one at a time.
@@ -1180,6 +1198,7 @@ impl Work {
             | Self::CatchUpCard { item, .. }
             | Self::CloseIssue { item, .. }
             | Self::ReadUmbrella { item, .. }
+            | Self::ReadYourPart { item, .. }
             | Self::ClassifyAgain { item, .. }
             | Self::CleanUp { item, .. }
             | Self::PurgeLog { item, .. }
@@ -1199,6 +1218,7 @@ impl Work {
             | Self::HoldCard { item, .. }
             | Self::Reply { item, .. } => Some(item),
             Self::Hold(order) => Some(&order.item),
+            Self::Split(order) => Some(&order.item),
             Self::ReadRequest { .. }
             | Self::DraftIssue { .. }
             | Self::CreateIssue { .. }
@@ -1280,6 +1300,8 @@ impl Work {
             | Self::CatchUpCard { .. }
             | Self::CloseIssue { .. }
             | Self::ReadUmbrella { .. }
+            | Self::ReadYourPart { .. }
+            | Self::Split(_)
             | Self::ClassifyAgain { .. }
             | Self::HoldCard { .. }
             | Self::ReadWindows { .. }
@@ -1365,6 +1387,8 @@ impl Work {
             | Self::CatchUpCard { .. }
             | Self::CloseIssue { .. }
             | Self::ReadUmbrella { .. }
+            | Self::ReadYourPart { .. }
+            | Self::Split(_)
             | Self::ClassifyAgain { .. }
             | Self::HoldCard { .. }
             | Self::WakeAt { .. }
@@ -1968,6 +1992,21 @@ pub enum WorkOutcome {
         item: ItemId,
         /// Its children, each with its state and the merged PR that closed it.
         children: Result<Vec<UmbrellaChild>, String>,
+    },
+    /// What a [`Work::ReadYourPart`] found (issue #37): the user's part of the Item's issue
+    /// (`split::your_part`), none when no line names the user, or why the read failed.
+    YourPartRead {
+        /// The blocked Item.
+        item: ItemId,
+        /// The user's part.
+        part: Result<Option<split::YourPart>, String>,
+    },
+    /// What a [`Work::Split`] came to (issue #37): each write of the order, in order.
+    Split {
+        /// The order.
+        order: split::SplitOrder,
+        /// Each write's result.
+        writes: split::SplitWrites,
     },
     /// What a [`Work::HoldCard`] came to (P3 Task 5): the Item's history line, as the On Hold
     /// step's.
@@ -3064,6 +3103,10 @@ pub(crate) fn apply_in_view(
         WorkOutcome::UmbrellaRead { item, children } => {
             umbrella_read(state, inbox, item, children, ctx)
         }
+        WorkOutcome::YourPartRead { item, part } => {
+            splits::part_read(state, inbox, item, part.as_ref(), now)
+        }
+        WorkOutcome::Split { order, writes } => splits::landed(state, order, writes, now),
         WorkOutcome::HoldMoved { item, hold } => {
             let mut next = state.clone();
             write_line(&mut next, item, now, hold.history_line());
@@ -8888,6 +8931,8 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::CatchUpCard { .. }
         | Work::CloseIssue { .. }
         | Work::ReadUmbrella { .. }
+        | Work::ReadYourPart { .. }
+        | Work::Split(_)
         | Work::ClassifyAgain { .. }
         | Work::ReadWindows { .. }
         | Work::WakeAt { .. }
@@ -11160,6 +11205,8 @@ fn boarded(
     // umbrella starts no Worker, so no start card holds it (Ruling R37). A close the engine
     // may have died in is decided again (its comment is not posted twice: `work/writes`).
     work.extend(umbrella_reads(&first, inbox, ctx.write_guard, |_, _| true));
+    // Issue #37: the user's part of each Item another person's open issue blocks.
+    work.extend(splits::reads(&first, |_| true));
     // A plan whose verdict never landed (the engine died, or the Run stopped, while its reviewer
     // ran) is reviewed again, in a resumed Run and a new one alike (spec §4, Review Focus 3).
     work.extend(plan_review::reviews_again(&first, ctx.write_guard));
@@ -11958,6 +12005,8 @@ fn changed(
             | Work::CatchUpCard { .. }
             | Work::CloseIssue { .. }
             | Work::ReadUmbrella { .. }
+            | Work::ReadYourPart { .. }
+            | Work::Split(_)
             | Work::ClassifyAgain { .. }
             | Work::ReadWindows { .. }
             | Work::WakeAt { .. }
@@ -11981,6 +12030,7 @@ fn changed(
         })
         .chain(stops)
         .chain(umbrellas)
+        .chain(splits::reads(&next, |id| change.changed.contains(id)))
         .chain(board_done_reads(state, &next))
         .chain(card_catch_ups(&next, inbox, &change.rows, &parked, guarded))
         .collect();
@@ -12798,6 +12848,7 @@ pub mod file_card;
 pub(crate) mod if_fails;
 pub(crate) mod own_steps;
 pub(crate) mod pause;
+pub(crate) mod splits;
 #[cfg(test)]
 mod tests;
 pub(crate) mod usage_hold;

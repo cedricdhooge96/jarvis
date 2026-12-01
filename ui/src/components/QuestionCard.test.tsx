@@ -7,6 +7,7 @@ import askMeJson from "../../../fixtures/samples/question-confirm-ask-me.json";
 import failJson from "../../../fixtures/samples/question-choice-fail.json";
 import cleanUpJson from "../../../fixtures/samples/question-choice-clean-up.json";
 import disputeJson from "../../../fixtures/samples/question-choice-dispute.json";
+import splitJson from "../../../fixtures/samples/question-choice-split.json";
 import mergeJson from "../../../fixtures/samples/question-choice-merge.json";
 import usageJson from "../../../fixtures/samples/question-confirm-usage.json";
 import pickJson from "../../../fixtures/samples/question-choice-pick.json";
@@ -310,6 +311,22 @@ describe("the Ask me and failure cards", () => {
     await userEvent.click(within(card).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(adds(app)).toHaveLength(1));
     expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "dispute-acme-demo-15-1", answer: "Put it under 1.5.0." });
+  });
+
+  test("the split card shows the sub-issue its Yes makes and the text it copies, Yes recommended (issue #37)", async () => {
+    const app = mountApp({ fixture: seeded({ items: { "acme-demo-15": ITEM }, questions: { "split-acme-demo-15-1": splitJson as Question } }) });
+    const card = await screen.findByTestId("question-split-acme-demo-15-1");
+
+    // Gold: the user acts.
+    expect(getComputedStyle(card).borderTopColor).toBe(GOLD);
+    expect(within(card).getByRole("heading").textContent).toBe("Split your part of #15 into a sub-issue?");
+    const facts = card.querySelector<HTMLElement>("[data-part=split]")!;
+    expect([...facts.querySelectorAll("dt")].map((term) => term.textContent)).toEqual(["Sub-issue", "Assigned"]);
+    expect([...facts.querySelectorAll("dd")].map((value) => value.textContent)).toEqual(["Use a read-only key for the audit frame", "you"]);
+    expect(card.textContent).toContain("Your part of #15, from a comment by @bob:");
+    expect(card.textContent).toContain("#15 waits for acme/demo#31; this part is yours to start now.");
+    await act(async () => fireEvent.click(option("split-acme-demo-15-1", 0)));
+    expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "split-acme-demo-15-1", answer: "Yes, make the sub-issue" });
   });
 
   test("a dispute card's option is the answer, sent as written", async () => {

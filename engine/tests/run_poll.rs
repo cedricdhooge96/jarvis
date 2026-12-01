@@ -483,6 +483,123 @@ fn a_list_batch_watches_its_blocked_items_blocker() {
     assert_eq!(item(&freed, "acme-demo-15")["class"], "todo");
 }
 
+/// The recorded acme/demo#15 (blocked by acme/demo#31, which reviewer-a has) gets a comment
+/// whose action list gives the fake's viewer a part: its rating facts are served (the recorded
+/// board never rates the blocked #15), #13's as #15's with that comment, and its issue changes.
+fn give_15_a_part_of_the_viewer(board: &Board) {
+    Board::change(&board.fake, &board.facts, |served| {
+        let responses = served["responses"].as_array_mut().unwrap();
+        let mut facts = responses
+            .iter()
+            .find(|response| response["variables"]["number"] == 13)
+            .unwrap()
+            .clone();
+        facts["variables"]["number"] = json!(15);
+        let issue = &mut facts["body"]["data"]["repository"]["issue"];
+        issue["number"] = json!(15);
+        issue["url"] = json!("https://github.com/acme/demo/issues/15");
+        issue["title"] = json!("Add the audit log");
+        issue["comments"]["nodes"] = json!([{
+            "author": {"__typename": "User", "login": "bob"},
+            "body": "Meeting notes:\n\n- move the event bus to the new host - bob\n- use a \
+                     read-only key for the audit frame - acme-demo\n",
+        }]);
+        responses.push(facts);
+    });
+    board
+        .fake
+        .edit_issue("acme/demo#15", IssueEdit::default())
+        .unwrap();
+}
+
+/// Issue #37 on the fakes: the blocked acme/demo#15's comment gives the user a part, so the
+/// split card is asked; its Yes opens the sub-issue assigned to the user, links it to #15, puts
+/// it on #15's board with #15's iteration and the Todo Status; it joins the batch as an Item,
+/// and #15 reads as an umbrella with its blocker as a link.
+#[test]
+fn the_split_cards_yes_makes_the_sub_issue_and_the_parent_an_umbrella() {
+    let site = Site::new();
+    let board = Board::new(&site);
+    let (mut engine, settled) = moving(&site, &board);
+    assert_eq!(item(&settled, "acme-demo-15")["class"], "blocked");
+    let before = board.fake.mutations().len();
+
+    give_15_a_part_of_the_viewer(&board);
+    let asked = engine.until(|frame| !question(frame, "split-acme-demo-15-1").is_null());
+    let card = question(&asked, "split-acme-demo-15-1");
+    assert_eq!(card["question"], "Split your part of #15 into a sub-issue?");
+    assert_eq!(card["recommended"], "Yes, make the sub-issue");
+    assert!(
+        card["draft"]
+            .as_str()
+            .unwrap()
+            .starts_with("Use a read-only key for the audit frame\n\nPart of #15"),
+        "{card}"
+    );
+    assert_eq!(item(&asked, "acme-demo-15")["class"], "blocked");
+
+    answer(
+        &mut engine,
+        &asked,
+        "1793534400037-answer-s",
+        "split-acme-demo-15-1",
+        Some("Yes, make the sub-issue"),
+    );
+    let split = engine.until(|frame| {
+        history(frame, "acme-demo-15")
+            .iter()
+            .any(|line| line.starts_with("set #") && line.ends_with("'s Status to Todo"))
+    });
+
+    let mutations: Vec<Value> = board.fake.mutations()[before..].to_vec();
+    let names: Vec<&str> = mutations
+        .iter()
+        .map(|mutation| mutation["operationName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "CreateIssue",
+            "AddSubIssue",
+            "AddProjectItem",
+            "SetIteration",
+            "MoveStatus"
+        ]
+    );
+    assert_eq!(
+        mutations[0]["variables"]["assigneeIds"],
+        json!(["U_acme-demo"])
+    );
+    assert_eq!(mutations[1]["variables"]["issueId"], "I_acme_demo_15");
+    let opened = history(&split, "acme-demo-15")
+        .into_iter()
+        .find_map(|line| {
+            line.strip_prefix("opened #")?
+                .split(' ')
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        .unwrap();
+    let child = format!("acme-demo-{opened}");
+
+    let umbrella = engine.until(|frame| {
+        item(frame, "acme-demo-15")["class"] == "umbrella" && !common::item(frame, &child).is_null()
+    });
+    let parent = item(&umbrella, "acme-demo-15");
+    assert!(
+        parent["links"]
+            .as_array()
+            .is_some_and(|links| links.iter().any(|link| link["label"] == "Blocked by #31")),
+        "{parent}"
+    );
+    assert_eq!(
+        item(&umbrella, &child)["parent"],
+        "acme-demo-15",
+        "the sub-issue joins the batch under its parent"
+    );
+}
+
 /// Whether `next` is the line of an Item that waits for its clone (P5-R38).
 fn waits_for_its_clone(next: &Value) -> bool {
     next.as_str().is_some_and(|line| {

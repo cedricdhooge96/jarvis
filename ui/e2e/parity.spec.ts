@@ -3604,6 +3604,15 @@ const PICK = {
   askedAt: "2026-10-30T09:59:40.000Z",
 };
 
+/** The split card of issue #37 for #109 (`fixtures/samples/question-choice-split.json` on a parity Item). */
+const SPLIT_ID = "split-acme-demo-109-1";
+const SPLIT = {
+  // The sample asked on #15, its words on #109.
+  ...(JSON.parse(readFileSync(new URL("../../fixtures/samples/question-choice-split.json", import.meta.url), "utf8").replaceAll("#15", "#109")) as Record<string, unknown>),
+  item: "acme-demo-109",
+  askedAt: "2026-10-30T09:59:40.000Z",
+};
+
 /** Board 5.14's strip of a Research Item at R1 (D6): its seven steps, as the engine numbers them. */
 const RESEARCH_STRIP: StepStrip = {
   marks: [
@@ -3756,6 +3765,26 @@ for (const viewport of PARITY_VIEWPORTS) {
       await card.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "the design pick", `${shots}card-design-pick.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("the split card is today's gold choice: the sub-issue and the text it copies over its options (issue #37)", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { questions: { [SPLIT_ID]: SPLIT } });
+      const grew = await showCardOf(page, "acme-demo-109", SPLIT_ID);
+      const card = page.getByTestId(`question-${SPLIT_ID}`);
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("heading")).toHaveText("Split your part of #109 into a sub-issue?");
+      await expect(card.locator("[data-part=split] dt")).toHaveText(["Sub-issue", "Assigned"]);
+      await expect(card.locator("[data-part=split] dd").first()).toHaveText("Use a read-only key for the audit frame");
+      await expect(card.getByRole("radio")).toHaveText(["AYes, make the sub-issueRECOMMENDED", "BNo, wait for the blocker"]);
+      // The free answer is the user's own title.
+      await expect(card.getByRole("textbox")).toHaveCount(1);
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "the split card", `${shots}card-split.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }

@@ -1,0 +1,14 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-15",
+  "question": "Split your part of #15 into a sub-issue?",
+  "recommended": "Yes, make the sub-issue",
+  "evidence": "A comment by @bob names you: \"- use a read-only key for the audit frame - acme-demo\"",
+  "why": "#15 waits for acme/demo#31, and this part is yours: as its own sub-issue it can start now.",
+  "options": [
+    "Yes, make the sub-issue",
+    "No, wait for the blocker"
+  ],
+  "draft": "Use a read-only key for the audit frame\n\nPart of #15\n\nYour part of #15, from a comment by @bob:\n\n- use a read-only key for the audit frame\n\n#15 waits for acme/demo#31; this part is yours to start now.",
+  "askedAt": "2026-11-01T12:00:00.000Z"
+}

@@ -34,9 +34,10 @@ pub use board::{
 pub(crate) use client::GraphqlError;
 pub use client::{GITHUB_API, GithubClient, GithubOptions, GraphqlData, Mutation, RestReply};
 pub(crate) use issue::{
-    CreateRefusal, IssueNode, Viewer, WriteOutcome, add_assignees, add_comment, create_issue,
+    Carded, CreateRefusal, IssueNode, Viewer, WriteOutcome, add_assignees, add_comment,
+    add_issue_to_project, add_sub_issue, card_iteration, create_assigned_issue, create_issue,
     create_issue_once, issue_comments, issue_ids, issues_made_since, link_blocker, repo_check,
-    viewer_id,
+    set_iteration, viewer_id,
 };
 pub(crate) use probe::probe_pulls_only;
 pub use probe::{probe_scope, probe_with_pulls};

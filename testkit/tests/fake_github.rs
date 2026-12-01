@@ -2027,3 +2027,97 @@ fn a_pr_merged_on_github_is_merged_with_no_mutation_and_closes_its_issue() {
     // The control as a scenario's JSON names it too.
     assert!(fake.merge_pr("acme/demo", 999).is_err());
 }
+
+/// The engine's issue #37: a split part's writes. A new issue assigned to the viewer, linked as
+/// a sub-issue of #15 (its served copies list it, and it names #15 its parent), added to the
+/// board, and given #15's card's iteration, which the card's read gives by id.
+#[test]
+fn a_split_parts_writes_open_link_card_and_iterate_the_sub_issue() {
+    let fake = FakeGithub::start().unwrap();
+    for fixture in [
+        "project-acme-7-items.graphql.json",
+        "issues-acme-demo.graphql.json",
+        "rating-facts-acme-demo.graphql.json",
+    ] {
+        fake.serve_fixture(fixture).unwrap();
+    }
+    let mutate = |operation: &str, variables: &Value| {
+        graphql(
+            &fake,
+            operation,
+            &format!("mutation {operation} {{ x }}"),
+            variables,
+        )
+        .json()
+    };
+
+    let opened = mutate(
+        "CreateIssue",
+        &json!({ "repositoryId": "R_acme_demo", "title": "Read-only key", "body": "Part of #15",
+            "assigneeIds": ["U_acme-demo"] }),
+    );
+    let child = opened["data"]["createIssue"]["issue"].clone();
+    let number = u32::try_from(child["number"].as_u64().unwrap()).unwrap();
+    assert_eq!(
+        read_issue(&fake, number)["assignees"]["nodes"][0]["login"],
+        "acme-demo"
+    );
+
+    let linked = mutate(
+        "AddSubIssue",
+        &json!({ "issueId": "I_acme_demo_15", "subIssueId": child["id"] }),
+    );
+    assert_eq!(
+        linked["data"]["addSubIssue"]["issue"]["id"],
+        "I_acme_demo_15"
+    );
+    let parent = read_issue(&fake, 15);
+    assert_eq!(parent["subIssues"]["nodes"][0]["number"], number);
+    assert_eq!(parent["subIssuesSummary"]["total"], 1);
+    assert_eq!(read_issue(&fake, number)["parent"]["number"], 15);
+
+    let carded = mutate(
+        "AddProjectItem",
+        &json!({ "projectId": "PVT_kwDOAcme7", "contentId": child["id"] }),
+    );
+    let card = carded["data"]["addProjectV2ItemById"]["item"]["id"].clone();
+    let iteration = graphql(
+        &fake,
+        "CardIteration",
+        "query CardIteration { x }",
+        &json!({ "card": "PVTI_acme7_15" }),
+    )
+    .json();
+    let value = iteration["data"]["node"]["fieldValues"]["nodes"][0].clone();
+    assert_eq!(value["iterationId"], "3c1f9a7e");
+    let set = mutate(
+        "SetIteration",
+        &json!({ "projectId": "PVT_kwDOAcme7", "itemId": card,
+            "fieldId": value["field"]["id"], "iterationId": "3c1f9a7e" }),
+    );
+    assert_eq!(
+        set["data"]["updateProjectV2ItemFieldValue"]["projectV2Item"]["id"],
+        card
+    );
+    let page = graphql(&fake, "ProjectItems", PROJECT_ITEMS, &first_page()).json();
+    let added = item(&page, card.as_str().unwrap());
+    assert_eq!(added["content"]["number"], number);
+    assert_eq!(
+        field_value(added, "Iteration").unwrap()["title"],
+        "Iteration 4"
+    );
+    let names: Vec<Value> = fake
+        .mutations()
+        .iter()
+        .map(|mutation| mutation["operationName"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "CreateIssue",
+            "AddSubIssue",
+            "AddProjectItem",
+            "SetIteration"
+        ]
+    );
+}

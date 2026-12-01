@@ -66,6 +66,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::ReadPr { .. }
         | Work::ReadLogs { .. }
         | Work::ReadUmbrella { .. }
+        | Work::ReadYourPart { .. }
         | Work::ReadBranch { .. }
         | Work::ReadWindows { .. }
         | Work::WakeAt { .. }
@@ -83,6 +84,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::Comment { .. }
         | Work::CreateIssues { .. }
         | Work::Hold(_)
+        | Work::Split(_)
         | Work::Resolve { .. }
         | Work::RequestReviews { .. }
         | Work::Reply { .. }

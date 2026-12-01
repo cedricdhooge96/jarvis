@@ -86,6 +86,7 @@ use super::super::probe::BoardChange;
 use super::super::repo_asks::{is_reviewer, is_trust};
 use super::super::request::read_of_a_known_item;
 use super::super::setup_card;
+use super::super::split;
 use super::super::start_card::{
     CardFacts, GateStep, drop_open_cards, is_loose_card, is_rate_card, start_again, usage_note,
 };
@@ -659,7 +660,12 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::CardCaughtUp { item, .. }
         | WorkOutcome::IssueClosed { item, .. }
         | WorkOutcome::HoldMoved { item, .. }
-        | WorkOutcome::UmbrellaRead { item, .. } => Decider::Item(item),
+        | WorkOutcome::UmbrellaRead { item, .. }
+        | WorkOutcome::YourPartRead { item, .. }
+        | WorkOutcome::Split {
+            order: split::SplitOrder { item, .. },
+            ..
+        } => Decider::Item(item),
     }
 }
 

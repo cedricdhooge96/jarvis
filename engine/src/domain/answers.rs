@@ -62,10 +62,12 @@ use super::routing::{self, Route, Trigger};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, ask_me, blocked_end, branch_card_answered,
     claim_card_answered, clean_up_work_of, clean_ups_ended, disputes, if_fails, noted,
-    planner_busy, pr_reads, review_card_answered, stopped, taken, to_the_planner, umbrella_reads,
+    planner_busy, pr_reads, review_card_answered, splits, stopped, taken, to_the_planner,
+    umbrella_reads,
 };
 use super::seeded;
 use super::setup_card::{self, CONFIRMED_IN_SETTINGS};
+use super::split;
 use super::start_card::{self, LEFT_OUT_ALL, is_gate, passed};
 use super::step_strip::enter_step;
 use super::umbrella;
@@ -355,6 +357,9 @@ pub(crate) fn take_answer(
     }
     if dispute::is_card(question, asked) {
         return take_dispute_card(state, inbox, (id, doc), question, asked, ctx, board);
+    }
+    if split::is_card(question, asked) {
+        return take_split_card(state, inbox, (id, doc), question, asked, ctx, board);
     }
     if publish::is_branch_card(question, asked) {
         return take_branch_card(state, inbox, (id, doc), question, asked, ctx, board);
@@ -1388,6 +1393,38 @@ fn take_review_card(
         None => return Take::Noted(ANSWER_YES_OR_NO).taking(id, doc, now),
     };
     let Some(mut patch) = review_card_answered(state, inbox, item_id, yes, ctx) else {
+        return Take::Noted(SUPERSEDED).taking(id, doc, now);
+    };
+    patch.inbox.extend(taken(id, doc, now, None));
+    Some(Taking::Taken(patch))
+}
+
+/// The answer to Item `id`'s split card (`split-<item>-<k>`, issue #37: the user's part of a
+/// blocked Item as a sub-issue), in [`items_answer`]'s order: "Yes, make the sub-issue", "No,
+/// wait for the blocker", or the user's own text (the sub-issue's title, and on the next lines
+/// what it covers), `rules::splits::answered`'s. An empty answer is refused with
+/// [`split::EMPTY_ANSWER`], the card left as it was; a card whose draft holds no proposal, or an
+/// Item gone, is [`SUPERSEDED`].
+fn take_split_card(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, doc): (&InboxId, &InboxDoc),
+    question: &QuestionId,
+    asked: &Question,
+    ctx: &WorkContext<'_>,
+    board: BoardCommit,
+) -> Option<Taking> {
+    let now = ctx.wake.now;
+    let (item_id, answer) = match items_answer(state, inbox, (id, doc), question, asked, board) {
+        Ok(found) => found,
+        Err(take) => return take.taking(id, doc, now),
+    };
+    let Some(said) = split::Said::read(answer) else {
+        return Take::Noted(split::EMPTY_ANSWER).taking(id, doc, now);
+    };
+    let Some(mut patch) = split::proposal_of(asked)
+        .and_then(|proposal| splits::answered(state, item_id, &proposal, said, now))
+    else {
         return Take::Noted(SUPERSEDED).taking(id, doc, now);
     };
     patch.inbox.extend(taken(id, doc, now, None));

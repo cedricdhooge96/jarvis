@@ -89,6 +89,7 @@ pub mod setup_call;
 pub mod setup_card;
 pub mod setup_detect;
 mod slice;
+pub mod split;
 pub(crate) mod start_card;
 pub mod step_strip;
 pub mod tailnet;

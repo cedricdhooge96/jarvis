@@ -1,0 +1,7 @@
+# Links `subIssueId` as a sub-issue of `issueId` (issue #37: the user's split part of a blocked
+# issue; read back with `Issue.subIssues`). A mutation has no `rateLimit`.
+mutation AddSubIssue($issueId: ID!, $subIssueId: ID!) {
+  addSubIssue(input: { issueId: $issueId, subIssueId: $subIssueId }) {
+    issue { id }
+  }
+}

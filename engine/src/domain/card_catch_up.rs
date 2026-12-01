@@ -270,6 +270,7 @@ mod tests {
             open_sub_issues: 1,
             sub_issues: 2,
             open_tasks: 0,
+            open_blockers: 0,
         });
         assert_eq!(
             missed(&item, &row(Some("Todo")), &words(), false),

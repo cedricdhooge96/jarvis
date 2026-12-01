@@ -243,6 +243,16 @@ fn samples() -> Vec<Work> {
             key: key(),
             comment: None,
         },
+        Work::ReadYourPart {
+            item: item.clone(),
+            key: key(),
+        },
+        Work::Split(crate::domain::split::SplitOrder {
+            item: item.clone(),
+            parent: key(),
+            title: "Read-only key".to_owned(),
+            body: "Part of #15".to_owned(),
+        }),
         Work::ReadUmbrella {
             item: item.clone(),
             key: key(),
@@ -389,6 +399,8 @@ fn kind(work: &Work) -> &'static str {
         Work::CatchUpCard { .. } => "catchUpCard",
         Work::CloseIssue { .. } => "closeIssue",
         Work::ReadUmbrella { .. } => "readUmbrella",
+        Work::ReadYourPart { .. } => "readYourPart",
+        Work::Split(_) => "split",
         Work::ClassifyAgain { .. } => "classifyAgain",
         Work::ReadWindows { .. } => "readWindows",
         Work::ReadSetup { .. } => "readSetup",
@@ -556,6 +568,7 @@ fn a_write_to_the_code_host_waits_while_paused() {
             "holdCard",
             "createIssue",
             "createIssues",
+            "split",
         ],
         true,
     );
@@ -615,6 +628,7 @@ fn a_stop_passes_while_paused() {
             "readPr",
             "readLogs",
             "readUmbrella",
+            "readYourPart",
             "readBranch",
             "readWindows",
             "wakeAt",
@@ -629,7 +643,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 54, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 56, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1379,8 +1393,9 @@ const DRAFT_KINDS: [&str; 2] = ["draftIssue", "createIssue"];
 fn pinned_samples(draft: bool) -> Vec<Work> {
     // The own steps' work (P4 Task 5), Make issues' (Task 7) and the flow file's read (Task 11)
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
-    // connect (which the pause never holds), and issue #42's umbrella move to review.
-    const OWN_STEP_KINDS: [&str; 10] = [
+    // connect (which the pause never holds), issue #42's umbrella move to review and issue
+    // #37's split.
+    const OWN_STEP_KINDS: [&str; 12] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1391,6 +1406,8 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "trustAtConnect",
         "readAccess",
         "moveReview",
+        "readYourPart",
+        "split",
     ];
     filled_samples()
         .into_iter()

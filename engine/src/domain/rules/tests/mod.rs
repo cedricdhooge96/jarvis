@@ -149,6 +149,8 @@ mod pr_reads;
 mod publish;
 mod routes;
 mod setup;
+/// Issue #37: the split of the user's part of a blocked Item into a sub-issue.
+mod split;
 /// User-flow P2 Task 2: the one step record and the step strip.
 mod strip;
 /// Task 6e (spec §8.9): a try's wall-clock budget, its clock and the stop at twice it.

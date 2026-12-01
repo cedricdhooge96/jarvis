@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use super::{FixtureError, IssueEdit, RecordedRequest, Resource, Scenario, ScenarioError};
 
 mod pulls;
+mod split;
 
 /// The operation the fake answers from its budget, not from a fixture.
 const RATE_LIMIT_OPERATION: &str = "RateLimit";
@@ -1048,7 +1049,9 @@ impl FakeState {
             | pulls::ADD_THREAD_REPLY_OPERATION
             | pulls::DELETE_REF_OPERATION
             | pulls::UPDATE_PULL_REQUEST_OPERATION
-            | pulls::ADD_PROJECT_ITEM_OPERATION => {
+            | pulls::ADD_PROJECT_ITEM_OPERATION
+            | split::ADD_SUB_ISSUE_OPERATION
+            | split::SET_ITERATION_OPERATION => {
                 self.budget_mut(Resource::Graphql).spend(1);
                 let applied = self.apply_write(operation, &variables);
                 // Recorded once GitHub applied it: one naming an id that does not resolve
@@ -1083,6 +1086,10 @@ impl FakeState {
             }
             PICK_ISSUES_OPERATION => {
                 let body = self.pick_issues(&variables);
+                self.read(body)
+            }
+            split::CARD_ITERATION_OPERATION => {
+                let body = self.card_iteration(&variables);
                 self.read(body)
             }
             ISSUE_COMMENTS_OPERATION => {
@@ -1129,6 +1136,8 @@ impl FakeState {
             pulls::DELETE_REF_OPERATION => self.delete_ref(variables),
             pulls::UPDATE_PULL_REQUEST_OPERATION => self.update_pull_request(variables),
             pulls::ADD_PROJECT_ITEM_OPERATION => self.add_project_item(variables),
+            split::ADD_SUB_ISSUE_OPERATION => self.add_sub_issue(variables),
+            split::SET_ITERATION_OPERATION => self.set_iteration(variables),
             _ => self.close_issue(variables),
         }
     }
@@ -1701,6 +1710,7 @@ impl FakeState {
         };
         let text = |key: &str| variables.get(key).and_then(Value::as_str).unwrap_or("");
         let (title, body) = (text("title"), text("body"));
+        let assignees = split::assignees_of(variables)?;
         let mut highest = 0;
         for served in self.routes.values().flatten() {
             each_object(&served.canned.body, &mut |object| {
@@ -1728,7 +1738,7 @@ impl FakeState {
             "updatedAt": iso8601(stamp),
             "body": body,
             "issueType": null,
-            "assignees": { "nodes": [] },
+            "assignees": { "nodes": assignees },
             "parent": null,
             "blockedBy": { "nodes": [] },
             "subIssuesSummary": { "total": 0, "completed": 0, "percentCompleted": 0 },
