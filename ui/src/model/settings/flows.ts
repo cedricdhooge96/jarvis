@@ -591,12 +591,12 @@ function desktopOnly(step: BuiltInStep, field: StepField): boolean {
 }
 
 /**
- * Whether what runs in `scope`'s flows (Your instructions, the full prompts, step 9, the own steps) is read only here
- * (D17): on a remote tab, My defaults always, and a repository's flows unless the desktop's switch "Paired devices can
- * change commands and instructions" is on (issue #10, the engine's `remote_edit::judge`).
+ * Whether what runs in the flows (Your instructions, the full prompts, step 9, the own steps), a repository's and My
+ * defaults' alike, is read only here (D17): on a remote tab, unless the desktop's switch "Paired devices can change
+ * commands and instructions" is on (issue #10 and its follow-up, the engine's `remote_edit::judge`).
  */
-export function whatRunsLocked(view: Pick<SettingsView, "role" | "gateway">, scope: FlowScope): boolean {
-  return view.role === "remote" && (scope === MY_DEFAULTS || !mayChangeWhatRuns(view.role, view.gateway));
+export function whatRunsLocked(view: Pick<SettingsView, "role" | "gateway">): boolean {
+  return !mayChangeWhatRuns(view.role, view.gateway);
 }
 
 /** A setting's `help`, where there is one. */
@@ -682,7 +682,7 @@ export function flowSettingsOf(view: SettingsView, scope: FlowScope): Setting[] 
             show: (value: SettingValue) => (value === null ? `${words(fallbackValue)} (${FLOW_CHIP_WORDS[belowSource].toLowerCase()})` : words(setupValueOf(value))),
             origin: { source: FLOW_CHIPS[source], words: FLOW_CHIP_WORDS[source] },
             fallbackOrigin: { source: FLOW_CHIPS[belowSource], words: FLOW_CHIP_WORDS[belowSource] },
-            ...(whatRunsLocked(view, scope) && desktopOnly(key, field) ? { offer: { values: [], useDefault: false } } : {}),
+            ...(whatRunsLocked(view) && desktopOnly(key, field) ? { offer: { values: [], useDefault: false } } : {}),
             // A user flow has no layer below its own values (D24): no Reset. A fixed value has none either.
             ...(flow.builtIn && fixed === undefined ? {} : { noReset: true }),
             ...(fixed === undefined ? {} : { fixed: FIXED_NOTE }),
@@ -774,7 +774,7 @@ function promptSettingsOf(view: SettingsView, scope: FlowScope, seen: Set<Settin
             show: promptWords,
             origin: { source: FLOW_CHIPS[source], words: FLOW_CHIP_WORDS[source] },
             fallbackOrigin: { source: FLOW_CHIPS[under], words: FLOW_CHIP_WORDS[under] },
-            ...(whatRunsLocked(view, scope) ? { offer: { values: [], useDefault: false } } : {}),
+            ...(whatRunsLocked(view) ? { offer: { values: [], useDefault: false } } : {}),
             ...(flow.builtIn ? {} : { noReset: true }),
           },
         ];
@@ -837,7 +837,7 @@ function listSettingsOf(view: SettingsView, scope: FlowScope): Setting[] {
         ...(flow.builtIn ? {} : { noReset: true }),
         // D17: a remote tab changes an own step's switch and choices, never what runs, and adds or deletes none: no
         // Use default either, which would put the layer below's list back.
-        ...(whatRunsLocked(view, scope) ? { choicesOnly: true, offer: { values: [], useDefault: false } } : {}),
+        ...(whatRunsLocked(view) ? { choicesOnly: true, offer: { values: [], useDefault: false } } : {}),
       },
     ];
   });

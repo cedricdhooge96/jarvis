@@ -45,7 +45,8 @@ export type MyDefaultsSectionProps = {
  * scope `@mine`); Permissions the mode and the allow list (`PermissionsTab`); Models the Workers' lowest and highest
  * model. Each value says MY DEFAULT when this layer sets it, else DEFAULT, with Reset back to the built-in value. A
  * change waits for Apply, which sends one `myDefaults` doc. A remote tab reads the mode and the list, and may lower the
- * highest model, never raise it (D17).
+ * highest model, never raise it (D17), unless the desktop's switch "Paired devices can change commands and instructions"
+ * is on (issue #10 follow-up): then it changes them, and the flows, as the desktop does.
  */
 export function MyDefaultsSection({ view, settings, onStage, readPrompt }: MyDefaultsSectionProps) {
   const [page, setPage] = useState<MinePage>("flows");
@@ -77,7 +78,7 @@ export function MyDefaultsSection({ view, settings, onStage, readPrompt }: MyDef
               onNewFlow={null}
               onDeleteFlow={null}
               remote={view.role === "remote"}
-              whatRunsLocked={whatRunsLocked(view, MY_DEFAULTS)}
+              whatRunsLocked={whatRunsLocked(view)}
               readPrompt={readPrompt}
               flowTools={null}
             />

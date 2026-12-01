@@ -32,7 +32,7 @@ export const DEVICE_MAY_LINE =
 
 /** Issue #10: the same with the desktop's switch on: a paired device changes commands and instructions too. */
 export const DEVICE_MAY_CHANGE_LINE =
-  "A paired device may answer cards, allow or deny, message an agent and pause, and change a repository's commands, permissions and flow instructions. It may not change machines or pairing, or raise model limits.";
+  "A paired device may answer cards, allow, always allow or deny, message an agent and pause, and change a repository's commands, permissions and flow instructions and My defaults. It may not change machines, usage limits or pairing.";
 
 /** The switch's name (issue #10, `gateway.set`'s `devicesChangeWhatRuns`). */
 export const DEVICES_CHANGE_WORDS = "Paired devices can change commands and instructions";

@@ -48,8 +48,39 @@
       "at": "2026-11-30T09:05:00.000Z",
       "rows": ["checks"],
       "flows": [],
+      "highestModel": false,
+      "always": null,
       "what": "Checks",
-      "open": true
+      "open": true,
+      "undo": null
+    },
+    {
+      "doc": "1796000000100-myDefaults-r",
+      "device": "00000000000000c3",
+      "name": "Chrome on Android",
+      "repo": null,
+      "at": "2026-11-30T09:06:00.000Z",
+      "rows": ["permissionMode"],
+      "flows": [],
+      "highestModel": true,
+      "always": null,
+      "what": "My defaults' Mode and Highest model",
+      "open": false,
+      "undo": { "kind": "undone", "by": "1796000000200-myDefaults-revoke-00000000000000c3-2" }
+    },
+    {
+      "doc": "1796000000300-repoSetup-always-web3-1",
+      "device": "00000000000000c3",
+      "name": "Chrome on Android",
+      "repo": "acme/demo",
+      "at": "2026-11-30T09:07:00.000Z",
+      "rows": ["allowList"],
+      "flows": [],
+      "highestModel": false,
+      "always": { "text": "npm run", "match": "prefix", "granted": true, "source": "setHere" },
+      "what": "Allowed commands",
+      "open": false,
+      "undo": { "kind": "changedSince" }
     }
   ]
 }

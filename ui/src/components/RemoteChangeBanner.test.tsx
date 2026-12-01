@@ -20,8 +20,11 @@ const CHECKS: RemoteChange = {
   at: "2026-10-30T09:58:00.000Z",
   rows: ["checks"],
   flows: [],
+  highestModel: false,
+  always: null,
   what: "Checks",
   open: true,
+  undo: null,
 };
 const CHANGED: GatewayView = { ...GATEWAY_OFF, enabled: true, listening: true, devicesChangeWhatRuns: true, devices: [PHONE], changes: [CHECKS] };
 

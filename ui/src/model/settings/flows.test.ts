@@ -140,11 +140,18 @@ describe("the settings", () => {
     expect(of("flow:acme/site:feature:review:options")?.offer).toBeUndefined();
     expect(of("flow:acme/site:feature:implement:prompt")?.offer).toBeUndefined();
     expect(of(ownKey(REPO, "feature"))?.choicesOnly).toBeUndefined();
-    expect(whatRunsLocked(view, REPO)).toBe(false);
-    // My defaults stays the desktop's, and the switch off locks a repository again.
-    expect(whatRunsLocked(view, MY_DEFAULTS)).toBe(true);
-    expect(whatRunsLocked({ ...view, gateway: gatewayOf() }, REPO)).toBe(true);
-    expect(whatRunsLocked({ ...view, role: "desktop" }, MY_DEFAULTS)).toBe(false);
+    expect(whatRunsLocked(view)).toBe(false);
+    // The switch off locks the flows again; the desktop is never locked.
+    expect(whatRunsLocked({ ...view, gateway: gatewayOf() })).toBe(true);
+    expect(whatRunsLocked({ ...view, role: "desktop", gateway: gatewayOf() })).toBe(false);
+  });
+
+  test("issue #10 follow-up: My defaults' flows follow the switch on a remote tab too", () => {
+    const on = { ...viewWith(), role: "remote" as const, gateway: gatewayOf({ devicesChangeWhatRuns: true }) };
+    const off = { ...on, gateway: gatewayOf() };
+    const key = "flow:@mine:feature:implement:instructions";
+    expect(flowSettingsOf(on, MY_DEFAULTS).find((setting) => setting.key === key)?.offer).toBeUndefined();
+    expect(flowSettingsOf(off, MY_DEFAULTS).find((setting) => setting.key === key)?.offer).toEqual({ values: [], useDefault: false });
   });
 });
 

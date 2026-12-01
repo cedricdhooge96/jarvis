@@ -712,6 +712,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                       repos={repos}
                       onCloneAgain={cloneAgain}
                       role={role}
+                      gateway={snapshot?.gateway ?? null}
                       position={asks.findIndex(({ id }) => id === question.id) + 1}
                       total={asks.length}
                       isEntering={moving.entering.has(question.id)}
@@ -764,6 +765,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                           repos={repos}
                           onCloneAgain={cloneAgain}
                           role={role}
+                          gateway={snapshot?.gateway ?? null}
                           position={0}
                           total={0}
                           isEntering={false}

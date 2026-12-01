@@ -8,6 +8,7 @@ import type { Question } from "../protocol/generated/Question";
 import type { RepoSetup } from "../protocol/generated/RepoSetup";
 import "../index.css";
 import { atWindow, mountApp, PHONE_WINDOW, SAMPLES, seedWith, unmountAll, type Mounted } from "./test-support";
+import { GATEWAY_OFF } from "../transport/fixture";
 
 afterEach(unmountAll);
 
@@ -308,7 +309,17 @@ describe("permission card", () => {
     expect([decision("Allow").disabled, decision("Deny").disabled]).toEqual([false, false]);
   });
 
-  test("the_list_pane_shows_the_entries_and_links_to_the_tab: a chip each, the count of what runs, Edit the list opens Permissions", async () => {
+  test("issue #10 follow-up: with the desktop's switch on, a remote tab offers Always and sends it", async () => {
+    const app = mountApp({ fixture: WITH_BASH, role: "remote", gateway: { ...GATEWAY_OFF, devicesChangeWhatRuns: true } });
+    await screen.findByTestId("question-acme-demo-101-5");
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: ALWAYS_OPEN })));
+
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: "Allow and add" })));
+
+    expect(written(app)).toEqual([expect.objectContaining({ kind: "approval", decision: "allow", always: "npm run e2e:smoke" })]);
+  });
+
+  test("the_list_pane_shows_the_entries_and_links_to_the_tab:a chip each, the count of what runs, Edit the list opens Permissions", async () => {
     mountApp({
       fixture: withList(BASH, [
         { text: "pnpm install", match: "exact", granted: true, source: "proposed" },

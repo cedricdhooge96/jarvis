@@ -115,7 +115,7 @@ use crate::domain::probe::{PrKey, followed_prs};
 use crate::domain::prompt::{self, PromptStep};
 use crate::domain::qa::{self, TunnelKey, tunnels_wanted};
 use crate::domain::relay::words_of;
-use crate::domain::remote_edit::{self, WhatRuns};
+use crate::domain::remote_edit::{self, RemoteChange, WhatRuns};
 use crate::domain::repo_settings::{bounds_of, raises_a_bound, with_desktop_values};
 use crate::domain::repo_setup::{newest_setup_docs, setup_of, ties_without};
 use crate::domain::request::lost_add_work_reads;
@@ -1682,7 +1682,11 @@ impl Actor {
             }
             Request::FlowsHistory { req, repo } => {
                 let outcome = repo_named(&repo).and_then(|repo| {
-                    json_result(&flow_history::versions(self.store.inbox(), &repo))
+                    json_result(&flow_history::versions(
+                        self.store.inbox(),
+                        &repo,
+                        &self.store.gateway().changes,
+                    ))
                 });
                 self.answer(req, before, outcome)?;
             }
@@ -1808,15 +1812,7 @@ impl Actor {
                 let _ = self.remote.send(RemoteCommand::Off { req, judge });
             }
             Request::RemoteCheck { req } => self.read_tailscale(Some(req)),
-            Request::GatewayRevoke { req, device } => {
-                let outcome = self
-                    .store
-                    .revoke_device(&device)
-                    .map(|_| None)
-                    .map_err(|error| wire(&error));
-                self.republish_gateway();
-                self.answer(req, before, outcome)?;
-            }
+            Request::GatewayRevoke { req, device } => return self.revoke_device(req, &device),
             Request::AssetDelete { req, id } => {
                 let outcome = self
                     .store
@@ -1884,6 +1880,21 @@ impl Actor {
                     }
                 }
             }
+            // Issue #10 follow-up: an Always the switch let through says so on the doc, so its
+            // take adds the entry (`answers::take_approval`) and names the device.
+            let mut request = request;
+            if let Request::InboxAdd {
+                doc:
+                    InboxDoc::Approval {
+                        always: Some(_),
+                        always_by,
+                        ..
+                    },
+                ..
+            } = &mut request
+            {
+                *always_by = Some(device.clone());
+            }
             // The gate refused a doc naming the rater's access (Review Focus 6); one that
             // names neither keeps the desktop's, and every other key it leaves out, as a doc is
             // a whole layer over the defaults (A4, U2).
@@ -1897,7 +1908,7 @@ impl Actor {
             };
             let taking = match &request {
                 Request::InboxAdd { id, doc, .. } if !what_runs.is_empty() => {
-                    remote_edit::repo_of(doc).map(|repo| (id.clone(), repo))
+                    Some((id.clone(), remote_edit::repo_of(doc)))
                 }
                 _ => None,
             };
@@ -1912,31 +1923,68 @@ impl Actor {
         self.reply(Some(request.req().to_owned()), Err(refusal))
     }
 
-    /// Issue #10: a paired device's doc `doc` of `repo` that changed what runs, once taken, is
-    /// kept in the gateway with the device and an open notice, and the desktop is told at once
-    /// ("Checks changed from Pixel"). A doc the inbox did not take (refused, or not yet) and
-    /// one kept already (the same doc sent again) are not.
+    /// Issue #10: a paired device's doc `doc` of `repo` (none: My defaults) that changed what
+    /// runs, once taken, is kept in the gateway with the device and an open notice, and the
+    /// desktop is told at once ("Checks changed from Pixel"). A doc the inbox did not take
+    /// (refused, or not yet) and one kept already (the same doc sent again) are not.
     fn note_remote_change(
         &mut self,
         device: &DeviceId,
         doc: InboxId,
-        repo: String,
+        repo: Option<String>,
         what_runs: WhatRuns,
     ) -> Result<(), ServeError> {
         let Some(at) = self.store.inbox().get(&doc).and_then(InboxDoc::done_at) else {
             return Ok(());
         };
-        let Some(name) = self
+        let Some(name) = self.device_name(device) else {
+            return Ok(());
+        };
+        let change = what_runs.change(doc, device.clone(), name, repo, at.clone());
+        self.keep_remote_change(change)
+    }
+
+    /// Issue #10 follow-up: the Always of `approval`, which the desktop's switch let through
+    /// from `device`, once its take added the entry (its `repoSetup` doc
+    /// `<ms>-repoSetup-always-<approval>`), is kept as a remote change of the allow list.
+    fn note_remote_always(
+        &mut self,
+        device: &DeviceId,
+        approval: &InboxId,
+    ) -> Result<(), ServeError> {
+        let tag = format!("-repoSetup-always-{approval}");
+        let Some(name) = self.device_name(device) else {
+            return Ok(());
+        };
+        let change = self
             .store
+            .inbox()
+            .iter()
+            .find(|(id, _)| id.as_str().ends_with(&tag))
+            .and_then(|(id, doc)| {
+                let at = doc.done_at()?.clone();
+                remote_edit::always_change((id, doc), device.clone(), name, at)
+            });
+        match change {
+            Some(change) => self.keep_remote_change(change),
+            None => Ok(()),
+        }
+    }
+
+    /// The name of paired device `device`; none when it is no longer paired.
+    fn device_name(&self, device: &DeviceId) -> Option<DeviceName> {
+        self.store
             .gateway()
             .devices
             .iter()
             .find(|stored| stored.id == *device)
             .map(|stored| stored.name.clone())
-        else {
-            return Ok(());
-        };
-        let change = what_runs.change(doc, device.clone(), name, repo, at.clone());
+    }
+
+    /// Keeps `change` in the gateway, its notice open, and tells the desktop at once; nothing
+    /// when it is kept already.
+    fn keep_remote_change(&mut self, change: RemoteChange) -> Result<(), ServeError> {
+        let device = change.device.clone();
         let title = change.title();
         let question = QuestionId::new(format!("remote-change-{}", change.doc));
         match self
@@ -1953,6 +2001,68 @@ impl Actor {
         tracing::info!(%device, %title, "a paired device changed what runs");
         self.publish();
         if let Ok(question) = question {
+            self.send(Event::Notify { question, title })?;
+        }
+        Ok(())
+    }
+
+    /// `gateway.revoke` of `device` (issue #10 follow-up): its access ends and its notices
+    /// close, then every change of a setting it made since it paired is undone
+    /// (`remote_edit::revocation`): one desktop doc per setting it changed last, taken as the
+    /// desktop's, a change the setting moved past since left as it stands; each kept change
+    /// says what the Revoke did to it, and the desktop is told ("Pixel revoked: 2 changes
+    /// undone"). An unknown device is `not_found`, and nothing is undone.
+    fn revoke_device(&mut self, req: String, device: &DeviceId) -> Result<(), ServeError> {
+        let before = self.store.rev();
+        let Some(stored) = self
+            .store
+            .gateway()
+            .devices
+            .iter()
+            .find(|stored| stored.id == *device)
+            .cloned()
+        else {
+            return self
+                .answer(req, before, Err(wire(&StoreError::NotFound)))
+                .map(|_| ());
+        };
+        let now = self.store.now();
+        let revocation = remote_edit::revocation(
+            self.store.inbox(),
+            &self.store.gateway().changes,
+            &stored,
+            &now,
+        );
+        let outcome = self
+            .store
+            .revoke_device(device)
+            .map(|_| None)
+            .map_err(|error| wire(&error));
+        self.republish_gateway();
+        if outcome.is_err() {
+            return self.answer(req, before, outcome).map(|_| ());
+        }
+        let mut asked = Vec::new();
+        for (id, doc) in revocation.restores.iter().cloned() {
+            match self.store.add_inbox(id.clone(), doc) {
+                Ok(_) => asked.extend(self.take(&id)),
+                Err(error) => {
+                    tracing::warn!(%device, %error, "a revoked change could not be undone");
+                }
+            }
+        }
+        if let Err(error) = self
+            .store
+            .change_gateway(|gateway| gateway.note_undone(&revocation.undone))
+        {
+            tracing::warn!(%device, %error, "what a revoke undid could not be kept");
+        }
+        let title = revocation.title(&stored.name);
+        tracing::info!(%device, %title, "a paired device was revoked");
+        if let Some(frame) = self.answer(req, before, outcome)? {
+            self.notify(&frame, asked)?;
+        }
+        if let Ok(question) = QuestionId::new(format!("revoked-{device}")) {
             self.send(Event::Notify { question, title })?;
         }
         Ok(())
@@ -3006,6 +3116,14 @@ impl Actor {
         };
         // Step 2 of the flows holds the rater's model and prompt (user-flow P4, D2).
         let sets_a_repository = matches!(doc, InboxDoc::Flows { .. } | InboxDoc::MyDefaults { .. });
+        // Issue #10 follow-up: an Always the desktop's switch let through from a paired device.
+        let always_by = match doc {
+            InboxDoc::Approval {
+                always_by: Some(device),
+                ..
+            } => Some(device.clone()),
+            _ => None,
+        };
         let batches = &self.batches;
         let taking = self.in_context(|ctx| {
             rules::take_with(
@@ -3056,6 +3174,11 @@ impl Actor {
                     self.batches.tell_each(work, &self.store);
                     if ended {
                         asked.extend(self.take_waiting(true));
+                    }
+                    if let Some(device) = &always_by
+                        && let Err(error) = self.note_remote_always(device, id)
+                    {
+                        tracing::warn!(%device, %error, "a remote Always could not be noted");
                     }
                 }
             }

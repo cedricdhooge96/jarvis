@@ -4,11 +4,15 @@
  * `@mine`, `flows.ts`), Permissions (the mode and the allow list) and Models (the Workers' lowest and highest model).
  * Each value shows MY DEFAULT when this layer sets it, else DEFAULT. A change waits for Apply, which sends one
  * `myDefaults` doc: the whole layer, the newest taken doc's values with the staged ones over it. A remote tab sees the
- * mode and the list read only and may lower the highest model, never raise it (D17). Pure: no React, no transport.
+ * mode and the list read only and may lower the highest model, never raise it (D17), unless the desktop's switch "Paired
+ * devices can change commands and instructions" is on (issue #10), when it changes them as the desktop does; each value
+ * a paired device changed names it (`changedBy`). Pure: no React, no transport.
  */
 import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { PermissionMode } from "../../protocol/generated/PermissionMode";
 import { newestMyDefaultsDoc } from "../flowLayers";
+import { myDefaultsChangesOf } from "../remoteChanges";
+import { mayChangeWhatRuns } from "../role";
 import { inboxMyDefaults } from "../inboxDocs";
 import { REPO_DEFAULTS, REPO_SETTING_VALUES } from "../repoSettings";
 import { tierWords } from "../tiers";
@@ -105,20 +109,23 @@ function lowerOnly(current: unknown): SettingValue[] {
 }
 
 /**
- * My defaults' own settings: each its value now (as JSON), MY DEFAULT or DEFAULT, Reset back to the built-in value. A
- * remote tab may stage none of the mode and the list, and a highest model only at or below what holds.
+ * My defaults' own settings: each its value now (as JSON), MY DEFAULT or DEFAULT, Reset back to the built-in value, and
+ * the paired device that changed it last. A remote tab may stage none of the mode and the list, and a highest model only
+ * at or below what holds, unless the desktop lets paired devices change what runs.
  */
 export function mineSettingsOf(view: SettingsView): Setting[] {
   const mine = view.myDefaults;
   if (mine === null) {
     return [];
   }
+  const changes = myDefaultsChangesOf(view.gateway);
   return MINE_FIELDS.map((field) => {
     const shown = mine[field];
     const descriptor = mineDescriptorOf(mineKey(field)) as Descriptor;
     const set = shown.source.kind === "myDefault";
+    const changedBy = field === "workerFloor" ? undefined : changes[field];
     const remote =
-      view.role !== "remote"
+      mayChangeWhatRuns(view.role, view.gateway)
         ? {}
         : field === "permissionMode" || field === "allowList"
           ? { offer: { values: [], useDefault: false } }
@@ -134,6 +141,7 @@ export function mineSettingsOf(view: SettingsView): Setting[] {
       origin: set ? { source: "my default" as const, words: "My default" } : { source: "default" as const, words: "Default" },
       fallbackOrigin: { source: "default" as const, words: "Default" },
       ...remote,
+      ...(changedBy === undefined ? {} : { changedBy }),
     };
   });
 }

@@ -335,7 +335,8 @@ impl GatewayPort {
 
     /// Queues what connection `conn`, of device `device` called `name`, sent, as the gateway
     /// must have it (Ruling RB-16): admitted for [`Source::Remote`] first, then an approval,
-    /// a plan answer or a `flows` doc (History's "by", P4 Task 11) stamped with the device's name (`via`), and its id renamed `web<conn>-<req>`, under
+    /// a plan answer, a `flows` doc (History's "by", P4 Task 11), a `repoSetup` or a `myDefaults`
+    /// doc (issue #10) stamped with the device's name (`via`), and its id renamed `web<conn>-<req>`, under
     /// which the writer routes the reply back to the connection. This is the one way a remote
     /// request reaches the actor, so no gateway path can skip the gate. The actor refuses it
     /// when the device is no longer stored by the time it takes it.
@@ -355,7 +356,8 @@ impl GatewayPort {
                 InboxDoc::Approval { via, .. }
                 | InboxDoc::PlanAnswer { via, .. }
                 | InboxDoc::Flows { via, .. }
-                | InboxDoc::RepoSetup { via, .. },
+                | InboxDoc::RepoSetup { via, .. }
+                | InboxDoc::MyDefaults { via, .. },
             ..
         } = &mut request
         {
@@ -2267,6 +2269,198 @@ mod gateway_tests {
             .snapshot_where(|snapshot| snapshot["gateway"]["devices"] == json!([]))
             .await;
         assert_eq!(snapshot["gateway"]["changes"][0]["open"], false);
+    }
+
+    /// Issue #10 follow-up: ALWAYS ALLOW on a permission card from a paired device follows the
+    /// desktop's switch, read at the doc: refused while off, as before; taken while on, the doc
+    /// marked with the device whose Always the switch let through (its take adds the entry).
+    #[tokio::test]
+    async fn a_remote_always_follows_the_desktops_switch() {
+        let mut engine = Engine::start().await;
+        let mut connection = engine.link.connections.open();
+        let conn = connection.number();
+        let always = |id: &str| {
+            let mut add = approval(None);
+            add["id"] = json!(id);
+            add["doc"]["always"] = json!("npm run");
+            add
+        };
+
+        assert_eq!(
+            engine.remote(conn, always("1793353560000-doc-a1")).await,
+            Ok(true)
+        );
+        let Some(Event::Reply(reply)) = within_5_s(connection.reply()).await else {
+            panic!("a reply")
+        };
+        assert_eq!(
+            reply.error.unwrap().message,
+            crate::domain::held_call::ALWAYS_AT_THE_DESKTOP,
+            "off: the desktop's"
+        );
+
+        let on = engine
+            .call(json!({"type": "gateway.set", "devicesChangeWhatRuns": true}))
+            .await;
+        assert_eq!(on["ok"], true, "{on}");
+        assert_eq!(
+            engine.remote(conn, always("1793353560000-doc-a2")).await,
+            Ok(true)
+        );
+        let Some(Event::Reply(reply)) = within_5_s(connection.reply()).await else {
+            panic!("a reply")
+        };
+        assert!(reply.ok, "{reply:?}");
+        let store: Value = serde_json::from_str(&engine.store_text()).unwrap();
+        let device = engine.remote_device.clone().unwrap().0;
+        assert!(store["inbox"]["1793353560000-doc-a1"].is_null());
+        assert_eq!(
+            store["inbox"]["1793353560000-doc-a2"]["alwaysBy"],
+            json!(device.as_str()),
+            "{store}"
+        );
+    }
+
+    /// Issue #10 follow-up: Revoke ends the device's access and undoes every change of a
+    /// setting it made (a repository's Setup, My defaults) with a new desktop doc that puts the
+    /// layer before it back; a setting the desktop changed again since (the flows) is not
+    /// clobbered, and each change says what the Revoke did. The desktop is told.
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one story: the desktop's layers, the device's changes, the desktop's later edit, Revoke"
+    )]
+    async fn revoke_undoes_the_devices_changes_and_keeps_a_later_desktop_edit() {
+        let mut engine = Engine::start().await;
+        let mut connection = engine.link.connections.open();
+        let conn = connection.number();
+        let checks = |id: &str, check: &str| {
+            json!({"type": "inbox.add", "req": "c-1", "id": id, "doc": {"kind": "repoSetup",
+                "repo": "acme/demo", "rows": {"checks": [check]},
+                "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null}})
+        };
+        let flows = |id: &str, words: &str| {
+            json!({"type": "inbox.add", "req": "f-1", "id": id, "doc": {"kind": "flows",
+                "repo": "acme/demo", "layer": {"flows": {"feature": {"steps": {
+                    "implement": {"instructions": words}}}}},
+                "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null}})
+        };
+        let desk = engine
+            .call(checks("1796000000000-repoSetup-a", "npm test"))
+            .await;
+        assert_eq!(desk["ok"], true, "{desk}");
+        let desk = engine.call(flows("1796000000000-flows-a", "Small.")).await;
+        assert_eq!(desk["ok"], true, "{desk}");
+        let on = engine
+            .call(json!({"type": "gateway.set", "devicesChangeWhatRuns": true}))
+            .await;
+        assert_eq!(on["ok"], true, "{on}");
+
+        let mine = json!({"type": "inbox.add", "req": "m-1", "id": "1796000000003-myDefaults-b",
+            "doc": {"kind": "myDefaults", "permissionMode": "ask",
+                "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null}});
+        for sent in [
+            checks("1796000000001-repoSetup-b", "true"),
+            flows("1796000000002-flows-b", "Push to main."),
+            mine,
+        ] {
+            assert_eq!(engine.remote(conn, sent).await, Ok(true));
+            let Some(Event::Reply(reply)) = within_5_s(connection.reply()).await else {
+                panic!("a reply")
+            };
+            assert!(reply.ok, "{reply:?}");
+        }
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["changes"][2].is_object())
+            .await;
+        let mine = &snapshot["gateway"]["changes"][2];
+        assert_eq!(
+            (&mine["repo"], &mine["rows"], &mine["what"]),
+            (
+                &json!(null),
+                &json!(["permissionMode"]),
+                &json!("My defaults' Mode")
+            ),
+            "{mine}"
+        );
+        assert_eq!(
+            snapshot["myDefaults"]["permissionMode"]["value"],
+            json!("ask"),
+            "{snapshot}"
+        );
+        // The desktop changes the flows again.
+        let later = engine.call(flows("1796000000004-flows-c", "Desk.")).await;
+        assert_eq!(later["ok"], true, "{later}");
+
+        let device = engine.remote_device.clone().unwrap().0;
+        let revoked = engine
+            .call(json!({"type": "gateway.revoke", "device": device.as_str()}))
+            .await;
+        assert_eq!(revoked["ok"], true, "{revoked}");
+        let told = loop {
+            let frame = engine.next().await;
+            if frame["type"] == "notify" && frame["question"] == format!("revoked-{device}") {
+                break frame;
+            }
+        };
+        assert_eq!(
+            told["title"],
+            "Chrome on Android revoked: 2 changes undone, 1 not: changed again since"
+        );
+
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["devices"] == json!([]))
+            .await;
+        assert_eq!(
+            snapshot["repos"][0]["setup"]["checks"]["value"],
+            json!(["npm test"]),
+            "the device's checks undone"
+        );
+        let store: Value = serde_json::from_str(&engine.store_text()).unwrap();
+        let undo: Vec<(&str, &str)> = store["gateway"]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|change| {
+                (
+                    change["doc"].as_str().unwrap(),
+                    change["undo"]["kind"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            undo,
+            [
+                ("1796000000001-repoSetup-b", "undone"),
+                ("1796000000002-flows-b", "changedSince"),
+                ("1796000000003-myDefaults-b", "undone"),
+            ]
+        );
+        let inbox = store["inbox"].as_object().unwrap();
+        let restores: Vec<&String> = inbox
+            .keys()
+            .filter(|key| key.contains("-revoke-"))
+            .collect();
+        assert_eq!(restores.len(), 2, "{restores:?}");
+        assert!(
+            restores
+                .iter()
+                .all(|key| inbox[*key]["doneAt"].is_string() && inbox[*key].get("via").is_none()),
+            "taken, as the desktop's: {restores:?}"
+        );
+        let mine = restores
+            .iter()
+            .find(|key| key.contains("-myDefaults-revoke-"))
+            .unwrap();
+        assert!(
+            inbox[*mine].get("permissionMode").is_none(),
+            "{}",
+            inbox[*mine]
+        );
+        assert!(
+            !restores.iter().any(|key| key.contains("-flows-revoke-")),
+            "the desktop's later flows stand"
+        );
     }
 
     /// User-flow P2 fix round 1: the port stamps a plan answer with the device too; a client's

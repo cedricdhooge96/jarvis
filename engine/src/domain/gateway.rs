@@ -29,7 +29,7 @@ use ts_rs::TS;
 
 use super::Timestamp;
 use super::ids::InboxId;
-use super::remote_edit::{MAX_REMOTE_CHANGES, RemoteChange};
+use super::remote_edit::{MAX_REMOTE_CHANGES, RemoteChange, Undo};
 
 /// The longest device name, in characters.
 pub(crate) const MAX_DEVICE_NAME: usize = 64;
@@ -475,6 +475,19 @@ impl Gateway {
         let over = self.changes.len().saturating_sub(MAX_REMOTE_CHANGES);
         self.changes.drain(..over);
         true
+    }
+
+    /// Notes what a Revoke did to each change `undone` names (issue #10 follow-up,
+    /// `remote_edit::revocation`); `true` when one changed.
+    pub fn note_undone(&mut self, undone: &[(InboxId, Undo)]) -> bool {
+        let mut noted = false;
+        for (doc, undo) in undone {
+            if let Some(change) = self.changes.iter_mut().find(|change| change.doc == *doc) {
+                change.undo = Some(undo.clone());
+                noted = true;
+            }
+        }
+        noted
     }
 
     /// Closes the notice of the change doc `doc` made (the desktop's Keep, issue #10); the
@@ -1230,15 +1243,45 @@ mod tests {
     fn change(doc: &str, device: &str) -> RemoteChange {
         crate::domain::remote_edit::WhatRuns {
             rows: vec![crate::domain::repo_setup::SetupRow::Checks],
-            flows: Vec::new(),
+            ..crate::domain::remote_edit::WhatRuns::default()
         }
         .change(
             crate::domain::InboxId::new(doc).unwrap(),
             DeviceId::new(device).unwrap(),
             DeviceName::new("Pixel 9").unwrap(),
-            "acme/demo".to_owned(),
+            Some("acme/demo".to_owned()),
             at(NOW),
         )
+    }
+
+    /// Issue #10 follow-up: what a Revoke did to each change is kept on it, for the history;
+    /// a doc no change names is passed over.
+    #[test]
+    fn what_a_revoke_did_is_noted_on_each_change() {
+        let mut gateway = Gateway::default();
+        gateway.note_change(change("d-1", "0000000000000001"));
+        gateway.note_change(change("d-2", "0000000000000001"));
+        let by = crate::domain::InboxId::new("r-1").unwrap();
+        let undone = [
+            (
+                crate::domain::InboxId::new("d-1").unwrap(),
+                super::Undo::Undone { by: by.clone() },
+            ),
+            (
+                crate::domain::InboxId::new("d-2").unwrap(),
+                super::Undo::ChangedSince,
+            ),
+            (
+                crate::domain::InboxId::new("d-9").unwrap(),
+                super::Undo::ChangedSince,
+            ),
+        ];
+
+        assert!(gateway.note_undone(&undone));
+
+        assert_eq!(gateway.changes[0].undo, Some(super::Undo::Undone { by }));
+        assert_eq!(gateway.changes[1].undo, Some(super::Undo::ChangedSince));
+        assert!(!gateway.note_undone(&[]));
     }
 
     /// Issue #10: each remote change is kept once, its notice open, the newest

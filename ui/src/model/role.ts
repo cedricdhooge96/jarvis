@@ -54,8 +54,9 @@ export const REMOTE_RAISE_REFUSAL = "a remote tab may lower the floor, the ceili
 export const REMOTE_DEFAULT_LINE = "set back to its default at the desktop";
 
 /**
- * Whether `role` may change what runs (issue #10): the Setup's command rows, permissions and machines, and a repository
- * flow's instructions, full prompts, step 9 and own steps. The desktop always; a remote tab only while the desktop's switch
+ * Whether `role` may change what runs (issue #10): the Setup's command rows, permissions and machines, a repository
+ * flow's instructions, full prompts, step 9 and own steps, My defaults (its flows, mode, allow list and highest model)
+ * and ALWAYS ALLOW on a permission card. The desktop always; a remote tab only while the desktop's switch
  * "Paired devices can change commands and instructions" is on (`gateway.devicesChangeWhatRuns`), which the engine reads at
  * each doc (`remote_edit::judge`), so the HUD restates it to offer the controls first.
  */
@@ -125,7 +126,7 @@ export const PHONE_MAY_LINE =
 
 /** Issue #10: the same while the desktop lets paired devices change what runs. */
 export const PHONE_MAY_CHANGE_LINE =
-  "This phone may answer cards, allow or deny, message and pause, and change commands and instructions. Machines and model limits stay on the desktop.";
+  "This phone may answer cards, allow, always allow or deny, message and pause, and change commands, instructions and My defaults. Machines, usage limits and pairing stay on the desktop.";
 
 /** What a phone may do, as the desktop's switch for what runs says (issue #10). */
 export function phoneMayLine(gateway: Pick<GatewayView, "devicesChangeWhatRuns"> | null): string {

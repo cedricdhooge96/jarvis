@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2520,6 +2520,12 @@ mod tests {
         (
             18,
             "48e2d7816f4d755c2bcd61876c725ad6ff06ffe4ae9a169aefd7d13d5748af4d",
+        ),
+        // The follow-up to issue #10: a `myDefaults` doc's `via`; `RemoteChange`'s optional
+        // `repo` (My defaults), `highestModel`, `always` and `undo` (`Undo`).
+        (
+            19,
+            "ae1125291d10de7ad8ac6ed33d174f94bb1801355032755c57cc6f9faa7b4701",
         ),
     ];
 
