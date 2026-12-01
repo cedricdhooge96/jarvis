@@ -50,7 +50,7 @@ export type MoveTone = Extract<Tone, "danger" | "progress" | "attention" | "merg
 export type GateWords = [GateWord, GateWord, GateWord, GateWord];
 
 /** An Item as the cell rules read it: the Item's own fields, with its key in the state doc when known. */
-export type HudItem = Pick<Item, "n" | "repo" | "title" | "class" | "worker" | "pr" | "next" | "step" | "batch"> & {
+export type HudItem = Pick<Item, "n" | "repo" | "title" | "class" | "worker" | "pr" | "next" | "step" | "batch" | "parent"> & {
   id?: ItemId;
 };
 

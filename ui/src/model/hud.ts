@@ -4,7 +4,7 @@
  * subject (`fromStore`, `hex`, `prMove`, `questionCard`, `questionColumn`, `items`, `request`, `messages`, `inboxDocs`,
  * `time`, `spoken`, `commands`, `types`, `cell`, `ask`, `held`, `question`, `mergeCard`, `cleanUpCard`, `setupCard`, `planCard`, `reportCard`, `brainstorm`, `workspace`,
  * `historyWords`, `prLines`, `folder`, `step`, `batches`, `addWork`, `sources`, `batchMenu`, `batchReport`, `nextDay`, `ratingLine`, `flowLayers`, `fullPrompt`, `flowFile`,
- * `recommended`, `questionQueue`); this module
+ * `recommended`, `questionQueue`, `territory`); this module
  * calls them and does not restate them.
  */
 import type { EngineState } from "../protocol/generated/EngineState";
@@ -30,6 +30,7 @@ import { type StoredCommand, type HudItem, type StoredQuestion, awaitsAnswer } f
 import { doneToday, isPaused, type AnyHistory } from "./workspace";
 import { waitsOf } from "./held";
 import { ratingInFlight, startInFlight } from "./starting";
+import { umbrellaPlaceFor } from "./territory";
 
 /** The engine states in which the HUD cannot reach Jarvis: the app has no live engine to talk to. */
 const OFFLINE_ENGINE_STATES: ReadonlySet<EngineState> = new Set(["stopped", "out-of-date"]);
@@ -145,6 +146,7 @@ export function toViewModel({ workspace, items, questions, commands, hosts, park
   const openQuestions = questions.filter(awaitsAnswer);
   const sources = { asks: asksByItem(openQuestions), hosts, parked, paused: isPaused(workspace) };
   const chip = chipFor(workspace);
+  const umbrellaPlace = umbrellaPlaceFor(workspace);
   const offline = workspace ? isOffline(engine) : false;
   const pendingCommands = commands.filter((command) => command.status === "pending");
   const hexes = items
@@ -152,7 +154,7 @@ export function toViewModel({ workspace, items, questions, commands, hosts, park
     .map((item) => {
       const id = itemId(item);
       const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(itemViews, id), ratingInFlight: ratingInFlight(itemViews, id), ...waitsOf(itemViews, id) }, sources);
-      return hexFor(item, facts, { chip: chip(item), mark: batchMark(itemViews?.[id]) });
+      return hexFor(item, facts, { chip: chip(item), mark: batchMark(itemViews?.[id]), ...umbrellaPlace(item) });
     })
     .toSorted(byActionability({ openQuestions }));
   return {

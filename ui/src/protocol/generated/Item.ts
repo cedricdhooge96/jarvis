@@ -3,6 +3,7 @@ import type { BatchId } from "./BatchId";
 import type { Class } from "./Class";
 import type { FlowId } from "./FlowId";
 import type { FlowStep } from "./FlowStep";
+import type { ItemId } from "./ItemId";
 import type { ItemNumber } from "./ItemNumber";
 import type { Link } from "./Link";
 import type { Pr } from "./Pr";
@@ -108,6 +109,12 @@ tldr?: string,
  * Links beyond the Item's own issue and PR.
  */
 links?: Array<Link>, 
+/**
+ * Its issue's parent issue, as the newest read of the issue gave it (issue #45): the HUD
+ * draws an umbrella's children on the umbrella's ground. None for an issue with no parent,
+ * a draft and a request-born Item.
+ */
+parent?: ItemId, 
 /**
  * Its Worker, when one is on it.
  */

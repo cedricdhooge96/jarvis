@@ -185,6 +185,19 @@ describe("the colour tokens", () => {
       expect(contrast(keyline, resolve(ring)), `the keyline beside ${ring}`).toBeGreaterThanOrEqual(3);
     }
   });
+
+  // Issue #45, design U1: an umbrella's territory is one ground with one edge, under a tab of the same ground.
+  test("a territory's edge keeps 3:1 against its ground and the hive, and the tab's words 4.5:1 on its ground (issue #45)", () => {
+    expect(PROPERTIES.get("--color-territory-ground"), "the artboard's ground").toBe("var(--color-slate-deep)");
+    expect(PROPERTIES.get("--color-territory-edge"), "the artboard's edge, the muted words' colour").toBe("var(--color-fg-muted)");
+    const [ground, edge] = [resolve("territory-ground"), resolve("territory-edge")];
+    expect(contrast(edge, ground), "the edge on the ground").toBeGreaterThanOrEqual(3);
+    expect(contrast(edge, resolve("surface-field")), "the edge on the hive").toBeGreaterThanOrEqual(3);
+    // The tab's words; its counts' coloured words lie on the hive, under it (red reads 4.0:1 on the ground).
+    for (const words of ["fg", "fg-muted"]) {
+      expect(contrast(resolve(words), ground), `${words} on the ground`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });
 
 describe("the motion tokens", () => {

@@ -211,6 +211,16 @@ pub struct ParentIssue {
     pub url: String,
 }
 
+impl ParentIssue {
+    /// Its Item's id (issue #45), its repository read from its URL's `…/<owner>/<name>/issues/<n>`;
+    /// none when the URL names no repository.
+    fn item(&self) -> Option<ItemId> {
+        let found = regex!(r"/([^/]+/[^/]+)/issues/[0-9]+$").captures(&self.url)?;
+        let repo = RepoName::new(&found[1]).ok()?;
+        Some(ItemId::of_issue(&repo, self.number))
+    }
+}
+
 /// An issue that blocks another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blocker {
@@ -1121,7 +1131,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         kept_from_batch: false,
         request_text: None,
         labels: row.labels.clone(),
-        assigned_to_others: Vec::new(),
+        assigned_to_others: row.others.clone(),
         unfinished: row.unfinished,
         changed_paths: None,
         left_blocked: false,
@@ -1132,6 +1142,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         url: None,
         tldr: None,
         links: None,
+        parent: row.parent.as_ref().and_then(ParentIssue::item),
         worker: None,
         pr: None,
         next,
@@ -1152,7 +1163,6 @@ pub(super) fn item_of(row: &Row) -> Item {
         row.class,
         why,
     );
-    item.assigned_to_others.clone_from(&row.others);
     item.pr = row
         .pr
         .as_ref()
@@ -1797,6 +1807,49 @@ mod tests {
         );
         assert_eq!(others(2), (Vec::new(), Vec::new()), "the user has it too");
         assert_eq!(others(3), (Vec::new(), Vec::new()), "nobody has it");
+    }
+
+    /// Issue #45: an Item names its issue's parent, in its own repository or another, so the
+    /// HUD can draw an umbrella's children on its ground; none without a parent.
+    #[test]
+    fn an_item_names_its_parent_issue() {
+        let file = cases("classify");
+        let clones = clones(&file);
+        let status = |_: &RepoName| StatusWords::default();
+        let ctx = BoardContext {
+            me: file["me"].as_str().unwrap(),
+            clones: &clones,
+            elsewhere: &BTreeSet::new(),
+            status: &status,
+        };
+        let with_parent = |n: u32, parent: Value| {
+            entry_of(
+                &file,
+                &json!({"item": {"n": n}, "issue": {"parent": parent}}),
+            )
+        };
+        let entries = [
+            with_parent(
+                1,
+                json!({"number": 40, "url": "https://github.com/acme/demo/issues/40"}),
+            ),
+            with_parent(
+                2,
+                json!({"number": 7, "url": "https://github.com/acme/api/issues/7"}),
+            ),
+            with_parent(3, Value::Null),
+        ];
+
+        let rows = rows_of(&entries, &ctx);
+        let parent = |n: u32| item_of(rows.iter().find(|row| row.n == n).unwrap()).parent;
+
+        assert_eq!(parent(1), Some(ItemId::new("acme-demo-40").unwrap()));
+        assert_eq!(
+            parent(2),
+            Some(ItemId::new("acme-api-7").unwrap()),
+            "another repository"
+        );
+        assert_eq!(parent(3), None, "no parent");
     }
 
     /// Issue #12: the words of whom a project filter takes Items of: its `assignee:` values

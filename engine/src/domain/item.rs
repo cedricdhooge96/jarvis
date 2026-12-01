@@ -1077,6 +1077,12 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub links: Option<Vec<Link>>,
+    /// Its issue's parent issue, as the newest read of the issue gave it (issue #45): the HUD
+    /// draws an umbrella's children on the umbrella's ground. None for an issue with no parent,
+    /// a draft and a request-born Item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent: Option<ItemId>,
     /// Its Worker, when one is on it.
     pub worker: Option<Worker>,
     /// Its pull request, once it has one.
