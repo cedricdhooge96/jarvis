@@ -119,7 +119,8 @@ fn proposed() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
 }
 
 /// 2C-U1: the route `choice` is asked when the rating lands, with its Questions,
-/// under a Setup with a design check; without it the design reads `none` (2C-P4).
+/// under a Setup with a design check; without it the design reads `none` (2C-P4). The rating's
+/// first Question alone rings: one notify a wave (issue #13).
 #[test]
 fn a_needed_design_rating_asks_the_route_with_its_questions() {
     let (state, inbox) = on_board(vec![row("acme/demo", 15), row("acme/demo", 16)]);
@@ -142,10 +143,11 @@ fn a_needed_design_rating_asks_the_route_with_its_questions() {
 
     let next = patch.state.unwrap();
     let asked: Vec<&Question> = patch.asked.iter().map(|q| &next.questions[q]).collect();
-    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(asked[0].text(), "Which column first?");
-    assert!(is_route(asked[1]));
-    assert_eq!(asked[1].text(), "Issue 15: how do we get a design?");
+    let routes: Vec<&Question> = next.questions.values().filter(|q| is_route(q)).collect();
+    assert_eq!(routes.len(), 1, "{routes:?}");
+    assert_eq!(routes[0].text(), "Issue 15: how do we get a design?");
 
     let bare = apply_at(&state, &inbox, &landed).unwrap();
     assert_eq!(bare.asked.len(), 1, "no design.check: no route");
@@ -220,12 +222,12 @@ fn a_re_rating_after_a_refused_route_asks_the_route_again() {
     })
     .unwrap();
     let first_state = first.state.unwrap();
-    let route = first
-        .asked
+    let route = first_state
+        .questions
         .iter()
-        .find(|q| is_route(&first_state.questions[*q]))
-        .unwrap()
-        .clone();
+        .find(|(_, q)| is_route(q))
+        .map(|(id, _)| id.clone())
+        .unwrap();
     let (refused, inbox) = answered(
         &first_state,
         &inbox,
@@ -246,12 +248,13 @@ fn a_re_rating_after_a_refused_route_asks_the_route_again() {
     .unwrap();
 
     let next = again.state.unwrap();
-    let routes: Vec<&QuestionId> = again
-        .asked
+    let routes: Vec<&QuestionId> = next
+        .questions
         .iter()
-        .filter(|q| is_route(&next.questions[*q]))
+        .filter(|(id, q)| is_route(q) && !inbox.values().any(|doc| doc.question() == Some(*id)))
+        .map(|(id, _)| id)
         .collect();
-    assert_eq!(routes.len(), 1, "{:?}", again.asked);
+    assert_eq!(routes.len(), 1, "{routes:?}");
     assert_ne!(routes[0], &route);
 }
 

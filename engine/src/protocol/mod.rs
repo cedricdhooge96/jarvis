@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -187,6 +187,7 @@ fn scrub_engine_only(state: &mut crate::domain::HudState) {
         batch.boarded = false;
         batch.elsewhere.clear();
         batch.usage_marks = None;
+        batch.pace = crate::domain::rating_pace::RatePace::default();
     }
     state.session_logs.clear();
     // The flow files' versions hold prompt texts (P4 Task 11): the snapshot's `flows.<repo>.file`
@@ -1336,6 +1337,14 @@ mod tests {
             before: std::collections::BTreeMap::new(),
         });
         assert!(!in_flight(&paused)?, "the pause holds it");
+
+        // Issue #13: held for a later wave of its batch, it waits unrated.
+        let mut paced = snapshot.clone();
+        paced.state.workspace.batches[&BatchId::new("run")?]
+            .pace
+            .held
+            .push(id.clone());
+        assert!(!in_flight(&paced)?, "a later wave rates it");
 
         let mut failed = snapshot.clone();
         failed.state.items.get_mut(&id).ok_or("no 102")?.class = crate::domain::Class::Blocked;
@@ -2526,6 +2535,12 @@ mod tests {
         (
             19,
             "ae1125291d10de7ad8ac6ed33d174f94bb1801355032755c57cc6f9faa7b4701",
+        ),
+        // Issue #13: the `settings` doc's `questionsAtOnce`, the open rating Questions a batch
+        // holds (its ratings in flight counted with them) before it rates more.
+        (
+            20,
+            "1cec8f104b61e9bc1633c3adab5724cbd6d4aa82e961c73c42bbe766cbf7c50d",
         ),
     ];
 

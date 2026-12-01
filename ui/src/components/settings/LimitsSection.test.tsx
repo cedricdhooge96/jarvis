@@ -233,6 +233,29 @@ describe("Limits and usage (board 5.16)", () => {
     expect(field()).toHaveProperty("value", "25");
   });
 
+  // Issue #13: the rating Questions at once, a row as the rate card's threshold's, in the same whole-layer doc.
+  test("the rating questions at once are a rule row: Rating questions at once [4] per batch, 1 to 20, Apply sends it", async () => {
+    const app = mountApp({ fixture: seed() });
+    await openSettings("limits");
+    const row = () => section().querySelector<HTMLElement>("[data-part=questions-at-once]")!;
+    const field = () => within(row()).getByRole("textbox", { name: "Rating questions at once, per batch" });
+    expect(row().textContent).toContain("per batch");
+    expect(field()).toHaveProperty("value", "4");
+    expect(row().querySelector("[data-part=source]")?.textContent).toBe("Default");
+
+    await userEvent.clear(field());
+    await userEvent.type(field(), "21");
+    expect(row().textContent).toContain("A whole number from 1 to 20.");
+    await userEvent.clear(field());
+    await userEvent.type(field(), "3");
+    await apply();
+
+    await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("1 change applied"));
+    const docs = sent(app.transport.sent, "inbox.add").filter((request) => request.doc.kind === "settings");
+    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: 80, holdAbove: 95 }, questionsAtOnce: 3, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
+    expect(row().querySelector("[data-part=source]")?.textContent).toBe("Set here");
+  });
+
   // D17 U6 A: on a phone the row is the usage rules' shape: its name with the chip at its right, the number under it.
   test("on a phone the rate card's threshold puts its chip beside its name", async () => {
     await page.viewport(390, 844);

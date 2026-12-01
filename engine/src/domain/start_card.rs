@@ -1138,18 +1138,62 @@ pub(crate) fn usage_note(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) 
     })
 }
 
-/// The rate card's answer that rates the Items.
+/// An old rate card's answer that rates every Item (before issue #13), read as [`RATE_ALL`].
 pub(crate) const RATE: &str = "Rate";
 
-/// The rate card's why (issue #12): how many of its Items are other people's issues (their
-/// assignees do not hold the user), before the cost: "<n> of them are assigned to other people.
-/// Each rating is one paid call. Not now closes the batch."; the cost alone when none is.
-fn rate_evidence(others: usize) -> String {
+/// The rate card's answer that rates every Item, in waves (issue #13, `rating_pace`).
+pub(crate) const RATE_ALL: &str = "Rate all";
+
+/// What a rate card's answer rates (issue #13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RateAnswer {
+    /// "Rate all" (an old card's "Rate"): every Item, in waves.
+    All,
+    /// "Rate <n>": just in time, at most `n` Items rated and not started.
+    Ahead(u16),
+}
+
+impl RateAnswer {
+    /// The rate card's answer `answer` reads (case and the spaces round it aside): "Rate all"
+    /// or "Rate", or "Rate <n>" with `n` at least 1; none for any other text.
+    #[must_use]
+    pub(crate) fn of(answer: &str) -> Option<Self> {
+        let words = answer.trim();
+        if words.eq_ignore_ascii_case(RATE_ALL) || words.eq_ignore_ascii_case(RATE) {
+            return Some(Self::All);
+        }
+        let (rate, n) = words.split_once(' ')?;
+        let n: u16 = n.trim().parse().ok().filter(|n| *n > 0)?;
+        rate.eq_ignore_ascii_case(RATE).then_some(Self::Ahead(n))
+    }
+
+    /// The rate card's bound it sets (`RatePace::ahead`): none for [`Self::All`].
+    #[must_use]
+    pub(crate) fn ahead(self) -> Option<u16> {
+        match self {
+            Self::All => None,
+            Self::Ahead(n) => Some(n),
+        }
+    }
+}
+
+/// The rate card's why: how many Questions its Items can ask and what "Rate <first>" does
+/// (issue #13), how many of its Items are other people's issues (their assignees do not hold
+/// the user; issue #12), then the cost: "This can ask up to <4 n> Questions. Rate <k> rates the
+/// first <k> and the next ones as these start. <n> of them are assigned to other people.
+/// Each rating is one paid call. Not now closes the batch."; no count of other people's when
+/// none is.
+fn rate_evidence(items: usize, first: u16, others: usize) -> String {
     const COST: &str = "Each rating is one paid call. Not now closes the batch.";
+    let asks = format!(
+        "This can ask up to {} Questions. Rate {first} rates the first {first} and the next \
+         ones as these start.",
+        items.saturating_mul(super::rating::MAX_QUESTIONS)
+    );
     match others {
-        0 => COST.to_owned(),
-        1 => format!("1 of them is assigned to other people. {COST}"),
-        n => format!("{n} of them are assigned to other people. {COST}"),
+        0 => format!("{asks} {COST}"),
+        1 => format!("{asks} 1 of them is assigned to other people. {COST}"),
+        n => format!("{asks} {n} of them are assigned to other people. {COST}"),
     }
 }
 
@@ -1186,7 +1230,7 @@ pub(crate) fn rating_held(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>)
         && !cards.any(|(id, question)| {
             inbox.values().any(|doc| {
                 matches!(doc, InboxDoc::Answer { answer, done_at: Some(_), note: None, .. }
-                    if answers(doc, id, question) && answer.trim().eq_ignore_ascii_case(RATE))
+                    if answers(doc, id, question) && RateAnswer::of(answer).is_some())
             })
         })
 }
@@ -1209,8 +1253,9 @@ pub(crate) fn rate_cards_waiting(
 /// Asks the live batch's rate card in `state` at `now` when it would rate more Items (`count`)
 /// than the user's `rateAskAbove` (`inbox::rate_ask_above`: spec §5.4, "the number is a
 /// setting"; 10 by default) and no rate card of it was asked yet: a `confirm`
-/// `<batch>-rate-<k>` "Rate these <n> Items?", Rate or Not now, listing the Items (`items`); its
-/// why counts the Items that are other people's issues ([`rate_evidence`], issue #12).
+/// `<batch>-rate-<k>` "Rate these <n> Items?", "Rate <rateAskAbove>", "Rate all" or "Not now"
+/// (issue #13), listing the Items (`items`); its why says how many Questions they can ask and
+/// counts the Items that are other people's issues ([`rate_evidence`], issue #12).
 /// Its id, or none.
 pub(crate) fn ask_rate(
     state: &mut HudState,
@@ -1219,7 +1264,8 @@ pub(crate) fn ask_rate(
     now: &Timestamp,
 ) -> Option<QuestionId> {
     // The loose group rates as its Items come: it asks no rate card.
-    let above = usize::from(super::inbox::rate_ask_above(inbox));
+    let first = super::inbox::rate_ask_above(inbox);
+    let above = usize::from(first);
     if items.len() <= above || state.workspace.live().is_none() || is_loose(state) {
         return None;
     }
@@ -1255,8 +1301,12 @@ pub(crate) fn ask_rate(
             question: format!("Rate these {} Items?", items.len()),
             recommended: None,
             why: None,
-            evidence: rate_evidence(others),
-            options: vec![RATE.to_owned(), NOT_NOW.to_owned()],
+            evidence: rate_evidence(items.len(), first, others),
+            options: vec![
+                format!("{RATE} {first}"),
+                RATE_ALL.to_owned(),
+                NOT_NOW.to_owned(),
+            ],
             draft: None,
             items: Some(items.to_vec()),
             window: None,

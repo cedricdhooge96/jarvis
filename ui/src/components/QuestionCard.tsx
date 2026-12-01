@@ -61,9 +61,14 @@ export type QuestionCardProps = {
    * permission card offers ALWAYS ALLOW too (`mayChangeWhatRuns`); none before the first snapshot.
    */
   gateway?: Pick<GatewayView, "devicesChangeWhatRuns"> | null;
-  /** "Question 2 of 3": its place among the open Questions, permission prompts left out. */
+  /** "Question 2 of 3": its place among the open Questions, permission prompts left out; the focus queue's card, its place in the queue. */
   position: number;
   total: number;
+  /**
+   * The focus queue's one card (issue #13): how many Items the queue's cards are about ("QUESTION 1 of 87 · 39 Items"),
+   * and its Skip for now, which puts the card at the queue's end (none while it is the only card). None: any other card.
+   */
+  queue?: { items: number; onSkip: (() => void) | null } | null;
   isEntering: boolean;
   /** Whether the card shows its Item's tldr and links: the Item panel shows them for the selected Item. */
   showsTldr: boolean;
@@ -91,6 +96,11 @@ export type QuestionCardProps = {
   /** Puts a text on the clipboard: a REPORT card's Copy as text; the page's clipboard by default (`copyText`). */
   copy?(text: string): Promise<void>;
 };
+
+/** "39 Items", "1 Item": the Items of the focus queue's cards. */
+function queueItemsWords(items: number): string {
+  return `${String(items)} ${items === 1 ? "Item" : "Items"}`;
+}
 
 /** No Item planned first: a start card's facts when the caller names none. */
 const NONE_PLANNED_FIRST: ReadonlySet<ItemId> = new Set();
@@ -170,9 +180,11 @@ export function QuestionCard(props: QuestionCardProps) {
   const word = card.head ?? ASK_WORDS[card.ask];
   // The plain-word cards carry no count of the open questions: they name their Item as the plan card does (D13 U4 B).
   // A design pick names its round from round 2 on, as a QA plan does (issue #3).
+  // The focus queue's card counts the queue's Items too (issue #13): "QUESTION 1 of 87 · 39 Items".
+  const counted = !isOpen || total <= 1 ? word : `${word} ${position} of ${total}${props.queue ? ` · ${queueItemsWords(props.queue.items)}` : ""}`;
   const head = card.head
     ? itemHead(word, question, item)
-    : `${!isOpen || total <= 1 ? word : `${word} ${position} of ${total}`} · ${brainstorm && item ? `Brainstorm · ${item.title}` : questionSubject(question, item)}${roundWords(card.round)}`;
+    : `${counted} · ${brainstorm && item ? `Brainstorm · ${item.title}` : questionSubject(question, item)}${roundWords(card.round)}`;
   // A Question carries no tldr or links of its own: the card shows its Item's (Ruling 38).
   const tldr = item?.tldr ?? "";
   const links = item?.links ?? [];

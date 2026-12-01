@@ -1632,6 +1632,7 @@ mod tests {
                 board_error: None,
                 elsewhere: std::collections::BTreeMap::new(),
                 usage_marks: None,
+                pace: crate::domain::rating_pace::RatePace::default(),
             },
         );
         first_state(

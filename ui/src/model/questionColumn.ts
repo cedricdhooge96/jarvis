@@ -46,10 +46,16 @@ function newestFirst<T>(timeOf: (value: T) => string | null | undefined) {
  * is selected while its own batch is in the workspace and it was asked at or after that batch's `beganAt`, as the
  * engine dates a start card (`answers.rs`, `asked_before_the_batch`); another batch, older or newer, moves nothing.
  * `elsewhere` lists the items whose open questions it leaves out, with their counts, in the order of `questions`.
+ * The focus queue's one card (`focusId`, issue #13) shows whatever is selected.
  */
 export function questionsFor<Q extends Pick<StoredQuestion, "id" | "kind" | "item" | "status" | "askedAt"> & { batch?: BatchId | null }>(
   questions: readonly Q[],
-  { itemIds, selectedItemId, batches }: { itemIds: ReadonlySet<ItemId>; selectedItemId: ItemId | null; batches: Readonly<Partial<Record<BatchId, Pick<Batch, "beganAt">>>> },
+  {
+    itemIds,
+    selectedItemId,
+    batches,
+    focusId = null,
+  }: { itemIds: ReadonlySet<ItemId>; selectedItemId: ItemId | null; batches: Readonly<Partial<Record<BatchId, Pick<Batch, "beganAt">>>>; focusId?: QuestionId | null },
 ): { shown: Q[]; elsewhere: { itemId: ItemId; count: number }[] } {
   const isItsBatchsCard = (question: Q) => {
     const batch = isStartCard(question) || isRateCard(question) ? startCardBatch(question) : null;
@@ -57,6 +63,7 @@ export function questionsFor<Q extends Pick<StoredQuestion, "id" | "kind" | "ite
     return began !== undefined && Date.parse(question.askedAt) >= began;
   };
   const isShown = (question: Q) =>
+    question.id === focusId ||
     question.item === selectedItemId ||
     ((!question.item || !itemIds.has(question.item)) && (!selectedItemId || awaitsAnswer(question) || isItsBatchsCard(question)));
   const elsewhere = new Map<ItemId, number>();

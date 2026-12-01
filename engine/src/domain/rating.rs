@@ -42,7 +42,7 @@ pub const RATER_TIMEOUT: Duration = Duration::from_mins(15);
 pub(crate) const RATINGS_AT_ONCE: usize = 3;
 
 /// The most Questions one rating may ask.
-const MAX_QUESTIONS: usize = 4;
+pub(crate) const MAX_QUESTIONS: usize = 4;
 
 /// The most options one rating Question may offer.
 const MAX_OPTIONS: usize = 3;

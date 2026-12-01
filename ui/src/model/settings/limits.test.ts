@@ -3,7 +3,7 @@ import type { HostView } from "../../protocol/generated/HostView";
 import { applySteps } from "./apply";
 import { stage, EMPTY_DRAFT, refusal } from "./draft";
 import { unsendable } from "./rows";
-import { agentsKey, holdRows, RATE_ASK_KEY, rateAskAboveOf, ruleAtKey, ruleOnKey, usageMeters, usageRulesOf } from "./limits";
+import { agentsKey, holdRows, QUESTIONS_KEY, questionsAtOnceOf, RATE_ASK_KEY, rateAskAboveOf, ruleAtKey, ruleOnKey, usageMeters, usageRulesOf } from "./limits";
 import { settingsOf } from "./settings";
 import { hostOf, itemOf, settingsDoc, viewOf } from "./test-support";
 
@@ -95,6 +95,47 @@ describe("the rate card's threshold (spec §5.4: the number is a setting)", () =
     expect(refusal(rate, "999")).toBeNull();
     expect(refusal(rate, "0")).toBe("A whole number from 1 to 999.");
     expect(refusal(rate, "1000")).toBe("A whole number from 1 to 999.");
+  });
+});
+
+describe("the rating Questions at once (issue #13)", () => {
+  test("it is the newest settings doc's, else 4: the doc is a whole layer", () => {
+    expect(questionsAtOnceOf([])).toBe(4);
+    const older = settingsDoc({ questionsAtOnce: 2 }, "2026-11-10T08:00:00.000Z", "a");
+    expect(questionsAtOnceOf([older])).toBe(2);
+    const newer = settingsDoc({ rateAskAbove: 25 }, "2026-11-10T09:00:00.000Z", "b");
+    expect(questionsAtOnceOf([newer, older])).toBe(4);
+  });
+
+  test("a desktop sets it; a remote tab has none (a limit, §10 rule 7)", () => {
+    const of = (role: "desktop" | "remote") => settingsOf(viewOf({ role, inbox: [settingsDoc({ questionsAtOnce: 2 })] })).find((each) => each.key === QUESTIONS_KEY);
+    expect([of("desktop")?.live, of("desktop")?.source, of("desktop")?.label]).toEqual([2, "set", "Rating questions at once"]);
+    expect(of("remote")).toBeUndefined();
+  });
+
+  test("Apply writes it with the values that hold, and another change keeps it", () => {
+    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25, questionsAtOnce: 2 })] });
+    const settings = settingsOf(view);
+    const questions = settings.find((each) => each.key === QUESTIONS_KEY)!;
+    const rate = settings.find((each) => each.key === RATE_ASK_KEY)!;
+    const doc = (fields: object) => ({ kind: "settings", ...fields, at: new Date(NOW).toISOString(), doneAt: null, note: null });
+    expect(applySteps(view, stage(EMPTY_DRAFT, questions, "6"), NOW)).toEqual([
+      { keys: [QUESTIONS_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25, questionsAtOnce: 6 }) } },
+    ]);
+    expect(applySteps(view, stage(EMPTY_DRAFT, rate, "30"), NOW)).toEqual([
+      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 30, questionsAtOnce: 2 }) } },
+    ]);
+    // Back at the default it is left out: absent is 4.
+    expect(applySteps(view, stage(EMPTY_DRAFT, questions, "4"), NOW)).toEqual([
+      { keys: [QUESTIONS_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25 }) } },
+    ]);
+  });
+
+  test("it is a whole number from 1 to 20", () => {
+    const questions = settingsOf(viewOf()).find((each) => each.key === QUESTIONS_KEY)!;
+    expect(refusal(questions, "20")).toBeNull();
+    expect(refusal(questions, "0")).toBe("A whole number from 1 to 20.");
+    expect(refusal(questions, "21")).toBe("A whole number from 1 to 20.");
   });
 });
 

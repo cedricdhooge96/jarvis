@@ -7,6 +7,8 @@ import {
   holdRows,
   MAX_AGENTS,
   MIN_AGENTS,
+  QUESTIONS_KEY,
+  questionsAtOnceOf,
   RATE_ASK_KEY,
   rateAskAboveOf,
   ruleAtKey,
@@ -126,7 +128,16 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
           }
           return <RuleRow key={rule} rule={rule} on={on} at={at} onStage={onStage} />;
         })}
-        <RateAskRow shown={shownOf(RATE_ASK_KEY)} live={rateAskAboveOf(view.inbox)} onStage={onStage} />
+        <CountRow part="rate-ask" lead={RATE_ASK_LEAD} unit="Items" help={LIMITS_HELP.rateAskAbove} shown={shownOf(RATE_ASK_KEY)} live={rateAskAboveOf(view.inbox)} onStage={onStage} />
+        <CountRow
+          part="questions-at-once"
+          lead={QUESTIONS_LEAD}
+          unit="per batch"
+          help={LIMITS_HELP.questionsAtOnce}
+          shown={shownOf(QUESTIONS_KEY)}
+          live={questionsAtOnceOf(view.inbox)}
+          onStage={onStage}
+        />
       </Stack>
       <Stack gap="tight" data-part="holds-now">
         <Label>
@@ -217,44 +228,55 @@ function RuleRow({ rule, on, at, onStage }: RuleRowProps) {
 /** The rate card's threshold's words (spec §5.4): "Ask before rating more than [10] Items". */
 const RATE_ASK_LEAD = "Ask before rating more than";
 
-type RateAskRowProps = {
-  /** The threshold's setting as its row shows it; none on a remote tab, which reads `live` (Ruling R30). */
+/** The rating Questions at once's words (issue #13): "Rating questions at once [4] per batch". */
+const QUESTIONS_LEAD = "Rating questions at once";
+
+type CountRowProps = {
+  /** Its `data-part`, and its field's (`<part>-at`). */
+  part: string;
+  /** Its words before the number. */
+  lead: string;
+  /** The word after the number: "Items", "per batch". */
+  unit: string;
+  help: string;
+  /** The setting as its row shows it; none on a remote tab, which reads `live` (Ruling R30). */
   shown: ShownSetting | undefined;
-  /** The threshold that holds now (`rateAskAboveOf`). */
+  /** The number that holds now. */
   live: number;
   onStage(key: SettingKey, value: SettingValue): void;
 };
 
 /**
- * The rate card's threshold (`settings.rateAskAbove`, spec §5.4: above it a source asks "Rate these N Items?" first), in
- * the usage rules' row shape: its words, its number of Items and its DEFAULT or SET HERE chip; a remote tab reads it, as
- * the usage rules (§10 rule 7, Ruling R30).
+ * A number of the `settings` doc in the usage rules' row shape: its words, its number and its unit, and its DEFAULT or
+ * SET HERE chip; a remote tab reads it, as the usage rules (§10 rule 7, Ruling R30). The rate card's threshold
+ * (`settings.rateAskAbove`, spec §5.4: above it a source asks "Rate these N Items?" first) and the rating Questions at
+ * once (`settings.questionsAtOnce`, issue #13) are its two.
  */
-function RateAskRow({ shown, live, onStage }: RateAskRowProps) {
+function CountRow({ part, lead, unit, help, shown, live, onStage }: CountRowProps) {
   if (shown === undefined) {
     return (
-      <div data-part="rate-ask">
-        <SettingRow label={RATE_ASK_LEAD} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.rateAskAbove}>
-          <ReadOnlyValue>{`${live} Items`}</ReadOnlyValue>
+      <div data-part={part}>
+        <SettingRow label={lead} mark={READ_ONLY_REPO_NOTE} tone="default" help={help}>
+          <ReadOnlyValue>{`${live} ${unit}`}</ReadOnlyValue>
         </SettingRow>
       </div>
     );
   }
   return (
-    <div data-part="rate-ask">
-      <ShownSettingRow shown={shown} label={RATE_ASK_LEAD} sourceLook="chip">
+    <div data-part={part}>
+      <ShownSettingRow shown={shown} label={lead} sourceLook="chip">
         <Cluster>
           <TextField
             look="number"
-            label={`${RATE_ASK_LEAD}, in Items`}
+            label={unit === "Items" ? `${lead}, in Items` : `${lead}, ${unit}`}
             labelLook="hidden"
             inputMode="numeric"
             value={shown.value === null ? "" : String(shown.value)}
             error={shown.refusal}
-            data-part="rate-ask-at"
+            data-part={`${part}-at`}
             onChange={(event) => onStage(shown.setting.key, event.currentTarget.value)}
           />
-          <TextField.Unit>Items</TextField.Unit>
+          <TextField.Unit>{unit}</TextField.Unit>
         </Cluster>
       </ShownSettingRow>
     </div>

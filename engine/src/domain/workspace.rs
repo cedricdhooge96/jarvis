@@ -439,6 +439,11 @@ pub struct Batch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub usage_marks: Option<super::batch_report::UsageMarks>,
+    /// Engine-only (issue #13): the pace of its ratings, its last wave and the rate card's
+    /// bound (`rating_pace`). Not written while idle.
+    #[serde(default, skip_serializing_if = "super::rating_pace::RatePace::is_idle")]
+    #[ts(skip)]
+    pub pace: super::rating_pace::RatePace,
 }
 
 impl Batch {

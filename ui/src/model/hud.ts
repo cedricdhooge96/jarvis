@@ -4,7 +4,7 @@
  * subject (`fromStore`, `hex`, `prMove`, `questionCard`, `questionColumn`, `items`, `request`, `messages`, `inboxDocs`,
  * `time`, `spoken`, `commands`, `types`, `cell`, `ask`, `held`, `question`, `mergeCard`, `cleanUpCard`, `setupCard`, `planCard`, `reportCard`, `brainstorm`, `workspace`,
  * `historyWords`, `prLines`, `folder`, `step`, `batches`, `addWork`, `sources`, `batchMenu`, `batchReport`, `nextDay`, `ratingLine`, `flowLayers`, `fullPrompt`, `flowFile`,
- * `recommended`); this module
+ * `recommended`, `questionQueue`); this module
  * calls them and does not restate them.
  */
 import type { EngineState } from "../protocol/generated/EngineState";
@@ -20,7 +20,7 @@ import type { UsageWindow } from "../protocol/generated/UsageWindow";
 import type { Workspace } from "../protocol/generated/Workspace";
 import { isObject } from "./json";
 import { asksByItem } from "./ask";
-import { batchChips, batchMark, chipFor, inHive, type BatchChip } from "./batches";
+import { ALL, batchChips, batchMark, chipFor, inHive, type BatchChip, type ChipValue } from "./batches";
 import { cellFacts } from "./cell";
 import { clockTime } from "./time";
 import { type GroupCounts, groupCounts, itemId } from "./items";
@@ -131,6 +131,14 @@ function reactorStateOf(workspace: Pick<Workspace, "paused">, items: ViewModelIn
     return "paused";
   }
   return items.some((item) => item.worker?.state === "working") ? "working" : "waiting";
+}
+
+/**
+ * The reactor's counts under the shown chip (issue #13): the whole workspace's under All, else the cells the hive
+ * shows under it (`cells`), so "39 need you" counts only the chip's Items.
+ */
+export function groupsUnderChip(groups: GroupCounts, cells: readonly Pick<Hex, "label">[], shown: ChipValue): GroupCounts {
+  return shown === ALL ? groups : groupCounts(cells.map((cell) => cell.label));
 }
 
 export function toViewModel({ workspace, items, questions, commands, hosts, parked, itemViews, batchViews, engine, now }: ViewModelInput): ViewModel {

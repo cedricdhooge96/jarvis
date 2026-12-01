@@ -29,14 +29,15 @@ export type ChoiceCardProps = QuestionCardProps & {
  * answer goes out as the `answer` doc `inboxAnswer` writes; the card stays locked until the reply,
  * and the snapshot closes it. A typed answer uploads the card's files first and carries their
  * records. A choice about an Item also offers "I need to clarify": an answer with `clarify` and
- * the free answer's text (no files), which leaves the card open, waiting for the user. Read-only
+ * the free answer's text (no files), which leaves the card open, waiting for the user. The focus queue's card (issue #13)
+ * also offers Skip for now (never the Item's Skip), which sends nothing and puts the card at the queue's end. Read-only
  * (a closed Question, opened from its row) the options are rows, the chosen one marked, and a
  * free answer shows as written, with the files it carried. A start card is no plain card (`StartCard`). A window card (board 5.13) shows the
  * usage window it asks about as a bar (`Meter`) under its options, its reset time the evidence under the bar. Board 5.7's
  * approaches (a choice with `notes`, Ruling R19) show each name over its note (`OptionRow.Approach`). A plan is no plain card:
  * the Plan card (`PlanCard`) has its own body.
  */
-export function ChoiceCard({ question, card, drafts, answering, writable, send, now, onAnswered, onClarified, onNotice }: ChoiceCardProps) {
+export function ChoiceCard({ question, card, drafts, answering, writable, send, now, queue, onAnswered, onClarified, onNotice }: ChoiceCardProps) {
   const { isSending, reply } = useReply({
     lock: answering,
     id: question.id,
@@ -177,11 +178,19 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
       ) : freeAnswer ? (
         <Card.Draft>{freeAnswer}</Card.Draft>
       ) : null}
-      {canClarify(question) && takesText ? (
+      {(canClarify(question) && takesText) || (isOpen && queue?.onSkip) ? (
         <Card.Actions data-part="clarify">
-          <Button data-action="clarify" data-question={card.id} disabled={isLocked} onClick={clarify}>
-            I need to clarify
-          </Button>
+          {canClarify(question) && takesText ? (
+            <Button data-action="clarify" data-question={card.id} disabled={isLocked} onClick={clarify}>
+              I need to clarify
+            </Button>
+          ) : null}
+          {isOpen && queue?.onSkip ? (
+            // Issue #13: the focus queue's card goes to the queue's end; nothing is sent.
+            <Button data-action="skip" data-question={card.id} onClick={queue.onSkip}>
+              Skip for now
+            </Button>
+          ) : null}
         </Card.Actions>
       ) : null}
       <Attachments items={question.attachments ?? []} getAsset={assets.get} />

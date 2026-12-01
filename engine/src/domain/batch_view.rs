@@ -249,6 +249,7 @@ pub(crate) fn loose_batch(state: &HudState, refs: Vec<String>) -> Batch {
         board_error: None,
         elsewhere: BTreeMap::new(),
         usage_marks: None,
+        pace: super::rating_pace::RatePace::default(),
     }
 }
 
