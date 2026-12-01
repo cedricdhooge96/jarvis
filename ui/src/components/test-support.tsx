@@ -563,6 +563,7 @@ export function mountApp({
   notifications,
   heldClick,
   hiveFolded = false,
+  inRoot = false,
 }: {
   fixture?: FixtureName | StripFixture;
   status?: EngineStatus;
@@ -585,6 +586,11 @@ export function mountApp({
    * before (`HIVE_OPEN_KEY`), so a test at the phone's width reaches its cells.
    */
   hiveFolded?: boolean;
+  /**
+   * Renders into a `<div id="root">` on the body, as `main.tsx` does, so `index.css`'s wide-window rules for `#root`
+   * (its height and clipped overflow) hold; by default Testing Library's own container, which no rule names.
+   */
+  inRoot?: boolean;
 } = {}): Mounted {
   if (!hiveFolded) {
     window.localStorage.setItem(HIVE_OPEN_KEY, "true");
@@ -612,6 +618,7 @@ export function mountApp({
         onForget={runtime.onForget}
       />
     </StrictMode>,
+    inRoot ? { container: document.body.appendChild(Object.assign(document.createElement("div"), { id: "root" })) } : {},
   );
   return { ...runtime, transport, clock, shellFake, playerFake, view };
 }

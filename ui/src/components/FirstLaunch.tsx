@@ -48,6 +48,7 @@ import { Label } from "./ui/Label";
 import { Pane } from "./ui/Pane";
 import { ReasonList } from "./ui/ReasonList";
 import { ScreenHeading } from "./ui/ScreenHeading";
+import { ScrollPage } from "./ui/ScrollPage";
 import { StepTrail } from "./ui/StepTrail";
 import { TextField } from "./ui/TextField";
 import { TextLink } from "./ui/TextLink";
@@ -56,7 +57,11 @@ import { Wordmark } from "./ui/Wordmark";
 /** Why a press while a machine list is on its way sends nothing. */
 const STILL_SENDING = "The last change is still on its way. Press again once it lands.";
 
-/** The frame of both screens: the header, then the screen, at most as wide as board 3.1's column. */
+/**
+ * The frame of both screens: the header, then the screen, at most as wide as board 3.1's column. It sits in a
+ * `ScrollPage`, the window's width, so the screen scrolls at the wide breakpoint too, its scrollbar at the window's edge
+ * (issue #4).
+ */
 const FRAME = "mx-auto flex w-full max-w-5xl flex-col gap-4 px-8 py-5 max-wide:px-4 max-wide:py-4";
 const HEADER = "flex flex-wrap items-center gap-x-3.5 gap-y-2";
 /** Another alias: its field, then Test and add beside it, under it on a phone; an edge rule above, as the aliases' rows. */
@@ -117,26 +122,28 @@ export function FirstLaunch({ hosts, candidates, may, sshAliases, repos, clonesO
     setState({ step, continued: true });
   }
   return (
-    <div className={FRAME} data-hud="" data-view="first-launch" data-part="first-launch" data-step={step}>
-      <SetupHeader step={step} />
-      {banner}
-      {step === "machines" ? (
-        <MachinesScreen
-          hosts={hosts}
-          candidates={candidates}
-          may={may}
-          sshAliases={sshAliases}
-          send={send}
-          shell={shell}
-          onNotice={onNotice}
-          picks={picks}
-          onPicks={setPicks}
-          onContinued={() => setState({ step: "machines", continued: true })}
-        />
-      ) : (
-        <RepositoriesScreen hosts={hosts} repos={repos} clonesOn={clonesOn} send={send} now={now} onNotice={onNotice} />
-      )}
-    </div>
+    <ScrollPage>
+      <div className={FRAME} data-hud="" data-view="first-launch" data-part="first-launch" data-step={step}>
+        <SetupHeader step={step} />
+        {banner}
+        {step === "machines" ? (
+          <MachinesScreen
+            hosts={hosts}
+            candidates={candidates}
+            may={may}
+            sshAliases={sshAliases}
+            send={send}
+            shell={shell}
+            onNotice={onNotice}
+            picks={picks}
+            onPicks={setPicks}
+            onContinued={() => setState({ step: "machines", continued: true })}
+          />
+        ) : (
+          <RepositoriesScreen hosts={hosts} repos={repos} clonesOn={clonesOn} send={send} now={now} onNotice={onNotice} />
+        )}
+      </div>
+    </ScrollPage>
   );
 }
 
@@ -385,11 +392,13 @@ function MachinesScreen({ hosts, candidates, may, sshAliases, send, shell, onNot
 /** A remote tab of a store that is not set up yet (D2): this line, and nothing else. */
 export function SetUpOnTheDesktop() {
   return (
-    <div className={FRAME} data-hud="" data-view="set-up-on-the-desktop">
-      <header className={HEADER}>
-        <Wordmark />
-      </header>
-      <Pane.Note tone="plain">{SET_UP_ON_DESKTOP}</Pane.Note>
-    </div>
+    <ScrollPage>
+      <div className={FRAME} data-hud="" data-view="set-up-on-the-desktop">
+        <header className={HEADER}>
+          <Wordmark />
+        </header>
+        <Pane.Note tone="plain">{SET_UP_ON_DESKTOP}</Pane.Note>
+      </div>
+    </ScrollPage>
   );
 }

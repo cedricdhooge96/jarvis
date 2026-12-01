@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, describe, expect, test } from "vitest";
+import "../index.css";
 import type { HostView } from "../protocol/generated/HostView";
 import type { Request } from "../protocol/generated/Request";
 import { LOCAL_HOST } from "../transport/localHost";
-import { mountApp, seeded, unmountAll, type Mounted } from "./test-support";
+import { atWindow, mountApp, PHONE_WINDOW, seeded, unmountAll, type Mounted } from "./test-support";
 
 afterEach(unmountAll);
 
@@ -36,6 +37,22 @@ function card(name: string): HTMLElement {
   }
   return found;
 }
+/**
+ * The nearest box above `element` the user can scroll (by the wheel, touch or the keyboard): its `overflow-y` is `auto`
+ * or `scroll` (the page's own scroller: anything but `hidden` or `clip`) and its content is taller than it. A box that
+ * clips scrolls only for a script, so it is none.
+ */
+function userScroller(element: Element): HTMLElement | null {
+  for (let box = element.parentElement; box !== null; box = box.parentElement) {
+    const { overflowY } = getComputedStyle(box);
+    const scrolls = box === document.scrollingElement ? overflowY !== "hidden" && overflowY !== "clip" : overflowY === "auto" || overflowY === "scroll";
+    if (scrolls && box.scrollHeight > box.clientHeight) {
+      return box;
+    }
+  }
+  return null;
+}
+
 const hostsSets = (app: Mounted) => app.transport.sent.filter((request): request is Extract<Request, { type: "hosts.set" }> => request.type === "hosts.set");
 
 describe("the first launch (D1, D2, board 3.1)", () => {
@@ -297,6 +314,36 @@ describe("the first launch (D1, D2, board 3.1)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByTestId("hive")).toBeTruthy();
     expect(app.transport.sent.some((request) => request.type === "inbox.add" && request.doc.kind === "command" && request.doc.type === "setupPassed")).toBe(true);
+  });
+
+  // Issue #4: from 1200px, index.css clips `html`, `body` and `#root` to the window; the first launch scrolls itself there,
+  // to the window's edge, as the page does below 1200px.
+  test.each([
+    ["wide", [1280, 720]],
+    ["phone", PHONE_WINDOW],
+  ] as const)("the_repositories_screen_scrolls_to_its_last_row_on_a_%s_window", async (_, size) => {
+    await atWindow(size, async () => {
+      const app = mountApp({ fixture: FRESH, inRoot: true });
+      const root = await machinesScreen();
+      await userEvent.click(within(root).getByRole("button", { name: "Continue" }));
+      await screen.findByRole("heading", { level: 1, name: "Which repositories should Jarvis work in?" });
+      const clones = Array.from({ length: 30 }, (_, k) => ({ repo: `acme/repo-${k}`, path: `~/Repositories/repo-${k}` }));
+      app.transport.setHosts([{ ...LOCAL_HOST, clones }]);
+      const last = await waitFor(() => {
+        const found = root.querySelector<HTMLElement>('[data-repo="acme/repo-29"]');
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      expect(last.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight);
+      const scroller = userScroller(last);
+      expect(scroller, "a box the user can scroll holds the rows").not.toBeNull();
+      expect(scroller!.scrollHeight).toBeGreaterThan(scroller!.clientHeight);
+      // The scroller spans the window, its scrollbar at the window's edge; the frame keeps board 3.1's column.
+      expect(scroller!.getBoundingClientRect().right).toBe(window.innerWidth);
+      expect(root.getBoundingClientRect().width).toBeLessThanOrEqual(1024);
+      scroller!.scrollTop = scroller!.scrollHeight;
+      await waitFor(() => expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight));
+    });
   });
 
   test("test_and_add_names_the_helper_before_the_press", async () => {
