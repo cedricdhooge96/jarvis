@@ -62,6 +62,7 @@ use super::rules::{
     clean_up_work_of, clean_ups_ended, if_fails, noted, planner_busy, pr_reads,
     review_card_answered, stopped, taken, to_the_planner, umbrella_reads,
 };
+use super::seeded;
 use super::setup_card::{self, CONFIRMED_IN_SETTINGS};
 use super::start_card::{self, LEFT_OUT_ALL, is_gate, passed};
 use super::step_strip::enter_step;
@@ -256,6 +257,10 @@ pub(crate) fn take_answer(
         }
         return only(Some(gone_note(state, question)));
     };
+    // The test data card (issue #15) needs no live batch and no Board commit.
+    if seeded::is_card(question, asked) {
+        return Some(seeded::take_answer(state, (id, doc), question, asked, now));
+    }
     if setup_card::is_setup_card(asked) {
         return Some(setup_card::take_setup_answer(
             state,
@@ -3099,6 +3104,33 @@ mod tests {
             panic!("{doc:?}");
         };
         note.clone()
+    }
+
+    /// Issue #15: the test data card is answered with no live batch, whatever the board.
+    #[test]
+    fn keep_it_on_the_test_data_card_drops_the_mark_with_no_batch() {
+        use crate::domain::seeded::{self, SeededMark};
+        let mut state = HudState::default();
+        state
+            .questions
+            .insert(QuestionId::new("acme-demo-7-1").unwrap(), rating_question());
+        state.seeded = Some(SeededMark::of(&state, []));
+        let card_state = seeded::at_release_start(&state, &BTreeMap::new(), &now())
+            .state
+            .unwrap();
+        let card = &card_state.questions[&QuestionId::new(seeded::CARD).unwrap()];
+        let asked = card.asked_at().as_str().to_owned();
+        let (note, patch) = taken(take_at(
+            &card_state,
+            BoardCommit::Awaited,
+            seeded::CARD,
+            &asked,
+            seeded::KEEP_IT,
+        ));
+        assert_eq!(note, None);
+        let after = patch.state.unwrap();
+        assert_eq!(after.seeded, None);
+        assert_eq!(after.questions, state.questions);
     }
 
     #[test]

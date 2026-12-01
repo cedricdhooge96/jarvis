@@ -192,6 +192,8 @@ fn scrub_engine_only(state: &mut crate::domain::HudState) {
     // The flow files' versions hold prompt texts (P4 Task 11): the snapshot's `flows.<repo>.file`
     // shows where each stands.
     state.flow_files.clear();
+    // What a seed wrote (issue #15): the test data card says what the user needs of it.
+    state.seeded = None;
     for item in state.items.values_mut() {
         scrub_item(item);
     }

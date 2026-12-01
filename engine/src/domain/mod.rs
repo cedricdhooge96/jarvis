@@ -77,6 +77,7 @@ pub mod review;
 pub mod routing;
 pub(crate) mod rules;
 mod scope;
+pub mod seeded;
 pub mod setup_call;
 pub mod setup_card;
 pub mod setup_detect;
@@ -202,4 +203,10 @@ pub struct HudState {
     )]
     #[ts(skip)]
     pub flow_files: BTreeMap<RepoName, flow_file::FileRecord>,
+    /// Engine-only: what a debug engine's `--seed` wrote into this store from a fixture
+    /// (`seeded`, issue #15), so a release engine sets its inbox docs aside and asks the test
+    /// data card. A store no seed wrote, or one whose card was answered, leaves the key out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub seeded: Option<seeded::SeededMark>,
 }

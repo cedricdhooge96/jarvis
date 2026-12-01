@@ -66,7 +66,8 @@ const CLONED = ["acme/demo", "acme/api"];
 const TAURI_DRIVER = process.env.TAURI_DRIVER ?? join(homedir(), ".cargo", "bin", "tauri-driver");
 /** `WebKitWebDriver` when it is not on PATH (a local run from an unpacked package). */
 const NATIVE_DRIVER = process.env.JARVIS_NATIVE_DRIVER;
-const IDENTIFIER = "dev.jarvis.hud";
+/** The debug shell's identifier (`shell/src/identity.rs`, issue #15): its data folder is `$XDG_DATA_HOME/<it>`. */
+const IDENTIFIER = "dev.jarvis.hud.debug";
 
 let driver;
 let bus;

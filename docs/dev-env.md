@@ -19,6 +19,29 @@ target/debug/jarvis-shell
 The gates are in "Gates" below. `npm test` at the root runs the repository's own tests: the
 fixtures, the e2e helpers, the scripts and the check that no file names a deleted path.
 
+### The debug build's data folder (issue #15)
+
+A debug build (`debug_assertions`: `cargo tauri build --debug`, `cargo tauri dev`, `cargo build`,
+`cargo run`, the e2e app, a debug acceptance bundle) runs under its own identifier,
+`dev.jarvis.hud.debug`, so it never opens the release app's store. No Tauri CLI command merges a
+debug-only config (only `tauri.<os>.conf.json` and `--config`), so the shell sets it on the
+generated context before the app is built (`shell/src/identity.rs`); `tauri.conf.json` and
+`release.yml`'s `--config` merge keep `dev.jarvis.hud`. What follows the identifier at run time
+follows it: the data folder (`~/.local/share/dev.jarvis.hud.debug` on Linux,
+`~/Library/Application Support/dev.jarvis.hud.debug` on macOS, `%APPDATA%\dev.jarvis.hud.debug` on
+Windows: the store, `prefs.json`, the gateway's socket), the log folder (on Linux
+`<data folder>/logs/Jarvis.log`, on macOS `~/Library/Logs/dev.jarvis.hud.debug`), the webview's data
+folder (Linux, Windows) and the single-instance plugin's name, so a debug build runs beside the
+installed app. A macOS debug bundle's `Info.plist` keeps `dev.jarvis.hud` (notifications,
+`NSUserDefaults`). The bare engine's default folder off Linux is `dev.jarvis.hud.debug` in a debug
+build too (`serve::default_data_dir`). The e2e harness writes a scenario's store under
+`$XDG_DATA_HOME/dev.jarvis.hud.debug` (`e2e-app/wdio.conf.mjs`).
+
+`--seed` needs `--dev`. A seed marks what it wrote (the state's engine-only `seeded`); a release
+engine (no `--dev`) sets each fixture doc aside at its start, into `seeded-inbox.json` beside the
+store, and asks the test data card while the seed's Items are there (`docs/hud-contract.md`,
+"Seeded data"). A store seeded before the mark is known by the fixtures' inbox ids alone.
+
 ## Build order
 
 1. `node shell/scripts/stage-engine.mjs` before any `cargo` gate (tauri-build needs
@@ -106,13 +129,13 @@ The whole set; a change runs only what it touches (CLAUDE.md, Scoped retesting).
   (nine steps, about 22 s of `dev.apply`); a spec plays it through the debug-only command
   `dev_play_sequence` (`playSequence` in `e2e-app/support.mjs`), each step
   `JARVIS_SEQUENCE_STEP_MS` long when set (the command reads it, the tray never). `dev.apply`
-  commits to the real `store.json`, and the debug and release builds share one data folder
-  (`dev.jarvis.hud`), so it plays only on an empty or seeded data folder, never on one that held a
-  real batch (one the engine made, closed too: the shell refuses with "this data folder holds a
-  real Run"), because the seed would delete its Items and its Workers' ids. To
-  watch it on a used machine, start the debug build on a data folder of its own: on Linux
+  commits to the debug build's `store.json` (`dev.jarvis.hud.debug`, never the release app's, see
+  "The debug build's data folder"), so it plays only on an empty or seeded data folder, never on
+  one that held a real batch (one the engine made, closed too: the shell refuses with "this data
+  folder holds a real Run"), because the seed would delete its Items and its Workers' ids. To
+  watch it on a debug folder you used, start the debug build on a data folder of its own: on Linux
   `XDG_DATA_HOME=$(mktemp -d) target/debug/jarvis-shell`; on macOS, which reads no
-  `XDG_DATA_HOME` (the folder is `~/Library/Application Support/dev.jarvis.hud`),
+  `XDG_DATA_HOME` (the folder is `~/Library/Application Support/dev.jarvis.hud.debug`),
   `HOME=$(mktemp -d) target/debug/jarvis-shell`.
 
 ## The gateway e2e

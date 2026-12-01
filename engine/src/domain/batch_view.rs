@@ -302,6 +302,7 @@ pub(crate) fn view(state: &HudState, focus: &Focus) -> HudState {
         repos: state.repos.clone(),
         session_logs: state.session_logs.clone(),
         flow_files: state.flow_files.clone(),
+        seeded: state.seeded.clone(),
     }
 }
 

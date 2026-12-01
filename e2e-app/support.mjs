@@ -224,7 +224,7 @@ export function originEnv(origins) {
   };
 }
 
-/** The app data folder of this spec's app: `$XDG_DATA_HOME/dev.jarvis.hud`. */
+/** The app data folder of this spec's app (a debug build): `$XDG_DATA_HOME/dev.jarvis.hud.debug`. */
 export function dataDir() {
   const dir = process.env.JARVIS_E2E_DATA_DIR;
   if (!dir) {
