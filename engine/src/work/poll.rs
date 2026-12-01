@@ -18,7 +18,8 @@
 //! Between probes it does the work the Run hands it on its channel ([`PollWork`]: the read
 //! of a Research Item's issue comments, its report comment and its issues, the claim before a first start
 //! (spec §9.1: the assign, its viewer read once per Run, and the card's move to in progress),
-//! the PR writes, the open of a pushed branch's PR with its reviewers and card move, P1 Task 10),
+//! the PR writes, the open of a pushed branch's PR with its reviewers and card move, P1 Task 10,
+//! a card's catch-up of the move its claim or its PR missed, issue #44),
 //! each outcome sent as a probe's is. An Item read again ([`PollWork::ClassifyAgain`], a clone found for an Item
 //! blocked for none) ends the wait: the next probe runs at once with the Item in its diff, as
 //! read, not named changed ([`read_again`]). So does a new source ([`PollWork::Follow`]: the
@@ -61,6 +62,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::start::{Seen, entries_of, hold_step, key_of, move_card};
 use super::{LIMIT_WAIT_FLOOR, SetupBook, WorkOutcome, patiently, publish, writes};
 use crate::domain::ai_reviewer::AiReviewer;
+use crate::domain::card_catch_up::Missed;
 use crate::domain::claim::{AssignStep, Assigned, BesideOthers, assign_step};
 use crate::domain::follow::AskAgain;
 use crate::domain::follow::LOG_LINES;
@@ -399,6 +401,16 @@ pub(super) enum PollWork {
         /// Its issue.
         key: IssueKey,
     },
+    /// The card of an Item moved where its missed move would have put it
+    /// ([`Work::CatchUpCard`], issue #44).
+    CatchUpCard {
+        /// The Item.
+        item: ItemId,
+        /// Its issue.
+        key: IssueKey,
+        /// The move it missed.
+        missed: Missed,
+    },
     /// An Item's issue closed ([`Work::CloseIssue`]), a comment first when one is given.
     CloseIssue {
         /// The Item.
@@ -568,6 +580,11 @@ impl PollWork {
                     item: item.clone(),
                     key: key.clone(),
                 }),
+                Work::CatchUpCard { item, key, missed } => Some(Self::CatchUpCard {
+                    item: item.clone(),
+                    key: key.clone(),
+                    missed: *missed,
+                }),
                 Work::HoldCard { item, key, why } => Some(Self::HoldCard {
                     item: item.clone(),
                     key: key.clone(),
@@ -649,6 +666,7 @@ impl PollWork {
                 | WorkOutcome::ReviewsRequested { .. }
                 | WorkOutcome::MergeTried { .. }
                 | WorkOutcome::Moved { .. }
+                | WorkOutcome::CardCaughtUp { .. }
                 | WorkOutcome::IssueClosed { .. }
                 | WorkOutcome::UmbrellaRead { .. }
                 | WorkOutcome::PrOpened { .. }
@@ -1177,6 +1195,7 @@ impl Poll {
             PollWork::Claim { item, key, beside } => self.claim(item, &key, beside).await,
             PollWork::MoveDone { item, key } => self.move_to_done(item, &key).await,
             PollWork::MoveReview { item, key } => self.move_to_review(item, &key).await,
+            PollWork::CatchUpCard { item, key, missed } => self.catch_up(item, &key, missed).await,
             PollWork::HoldCard { item, key, why } => {
                 let hold = self.move_to_hold(&item, &key, &why).await;
                 // Its own move never wakes the poll, as the On Hold step's does not.
@@ -1929,6 +1948,27 @@ impl Poll {
         WorkOutcome::Moved {
             item,
             status: review,
+            outcome,
+        }
+    }
+
+    /// The move of `item`'s card (its issue `key`) that its claim or its PR missed (issue #44,
+    /// `card_catch_up`), to the Status `missed` names under its Setup's words, as
+    /// [`Self::move_to_done`] moves one.
+    async fn catch_up(&mut self, item: ItemId, key: &IssueKey, missed: Missed) -> WorkOutcome {
+        let setup = self.setup(&key.repo);
+        let status = missed.status(&setup.status_words()).to_owned();
+        let outcome = self.move_to(key, &status, setup.moves_cards()).await;
+        if outcome == HoldOutcome::Moved {
+            self.own_status(key, &status);
+        }
+        if let HoldOutcome::Refused(reason) = &outcome {
+            tracing::warn!(%item, number = key.number, reason, "the card did not catch up");
+        }
+        WorkOutcome::CardCaughtUp {
+            item,
+            status,
+            missed,
             outcome,
         }
     }

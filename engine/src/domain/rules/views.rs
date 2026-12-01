@@ -92,9 +92,9 @@ use super::super::workspace::BatchState;
 use super::pause::held_out;
 use super::{
     Begin, BoardCommit, BoardRead, NotResumed, Patch, Taking, Wake, Work, WorkContext, WorkOutcome,
-    WorkResult, WorkspaceFacts, apply_in_view, dispatched, resume, resuming, routed,
-    settings_taken, stopped, take_doc, take_in_view, take_on_workspace, taken, umbrella_reads,
-    umbrellas_changed, with_patch_docs,
+    WorkResult, WorkspaceFacts, apply_in_view, dispatched, reads_for_new_words, resume, resuming,
+    routed, settings_taken, stopped, take_doc, take_in_view, take_on_workspace, taken,
+    umbrella_reads, umbrellas_changed, with_patch_docs,
 };
 
 /// Whether each task's Board commit landed, by the task's id (a batch's, or `loose`): the
@@ -371,13 +371,22 @@ fn taken_by_target(
                 match take_on_workspace(state, inbox, id, doc, ctx, facts)? {
                     Taking::Taken(mut patch) => {
                         // A `repoSettings` doc reads again the PRs every batch follows in its
-                        // repository, each batch on its own view.
+                        // repository, each batch on its own view; new Board words (a
+                        // `repoSetup` doc, a setup card's Yes) read again each Item whose card
+                        // may catch up (issue #44), once its batch has its Board commit.
                         let next = patch.state.clone().unwrap_or_else(|| state.clone());
+                        let docs = with_patch_docs(inbox, &patch).into_owned();
                         for focus in foci(&next) {
                             let seen = view(&next, &focus);
-                            patch
-                                .work
-                                .extend(settings_taken(&seen, doc, boards(&focus.task())));
+                            let board = boards(&focus.task());
+                            patch.work.extend(settings_taken(&seen, doc, board));
+                            if !board.holds(&seen) {
+                                patch.work.extend(reads_for_new_words(
+                                    (state, inbox),
+                                    (&next, &docs),
+                                    &seen,
+                                ));
+                            }
                         }
                         Taking::Taken(dispatch_foci(patch, state, inbox, None, true, ctx, boards))
                     }
@@ -646,6 +655,7 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::MergeTried { item, .. }
         | WorkOutcome::Claimed { item, .. }
         | WorkOutcome::Moved { item, .. }
+        | WorkOutcome::CardCaughtUp { item, .. }
         | WorkOutcome::IssueClosed { item, .. }
         | WorkOutcome::HoldMoved { item, .. }
         | WorkOutcome::UmbrellaRead { item, .. } => Decider::Item(item),

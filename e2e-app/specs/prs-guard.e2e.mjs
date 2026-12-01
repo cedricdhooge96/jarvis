@@ -34,6 +34,8 @@ const HELD_BY_LINE = {
   "would close umbrella ": ["AddComment", "CloseIssue"],
   // Issue #42: an umbrella's close moves its card to Done with it.
   "would move to ": ["MoveStatus"],
+  // Issue #44: a card's catch-up of a move its claim or its PR missed.
+  "would move card to ": ["MoveStatus"],
   "would merge ": ["MergePullRequest"],
   // Issue #32: a red check on the PR's text is an edit of the PR, and an opened PR is assigned and joins its project.
   "would edit PR ": ["UpdatePullRequest"],

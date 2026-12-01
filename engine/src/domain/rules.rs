@@ -104,6 +104,7 @@ use super::answers::{
 use super::asked::{ask, next_question_id};
 use super::board::{self, CloneCandidate};
 use super::board::{BoardIds, FirstState, IssueKey, Row, UmbrellaChild, first_state};
+use super::card_catch_up::{self, Missed};
 use super::carry::{CarryMode, FROM_THE_HUD, carry, dropped_workers, to_rate};
 use super::checks::{self, ChecksResult};
 use super::claim::{self, Assigned, BesideOthers};
@@ -716,6 +717,18 @@ pub enum Work {
         /// Its issue.
         key: IssueKey,
     },
+    /// Move the card of an Item whose claim's or PR's move did not land to where Jarvis would
+    /// have put it (issue #44, [`card_catch_up::missed`]): the poll's task moves it to the
+    /// Status `missed` names under the Setup's words (held under the write guard) and sends
+    /// [`WorkOutcome::CardCaughtUp`].
+    CatchUpCard {
+        /// The Item.
+        item: ItemId,
+        /// Its issue.
+        key: IssueKey,
+        /// The move it missed.
+        missed: Missed,
+    },
     /// Close an Item's issue (Task 13: the "Part of" `choice`'s "Close it"), with a comment
     /// first when one is given (Task 14's umbrella): the poll's task closes it (held under the
     /// write guard) and sends [`WorkOutcome::IssueClosed`].
@@ -1112,6 +1125,7 @@ impl Work {
             | Self::Claim { item, .. }
             | Self::MoveDone { item, .. }
             | Self::MoveReview { item, .. }
+            | Self::CatchUpCard { item, .. }
             | Self::CloseIssue { item, .. }
             | Self::ReadUmbrella { item, .. }
             | Self::ClassifyAgain { item, .. }
@@ -1211,6 +1225,7 @@ impl Work {
             | Self::Claim { .. }
             | Self::MoveDone { .. }
             | Self::MoveReview { .. }
+            | Self::CatchUpCard { .. }
             | Self::CloseIssue { .. }
             | Self::ReadUmbrella { .. }
             | Self::ClassifyAgain { .. }
@@ -1295,6 +1310,7 @@ impl Work {
             | Self::Claim { .. }
             | Self::MoveDone { .. }
             | Self::MoveReview { .. }
+            | Self::CatchUpCard { .. }
             | Self::CloseIssue { .. }
             | Self::ReadUmbrella { .. }
             | Self::ClassifyAgain { .. }
@@ -1870,6 +1886,18 @@ pub enum WorkOutcome {
         item: ItemId,
         /// The done Status word.
         status: String,
+        /// What came of it.
+        outcome: HoldOutcome,
+    },
+    /// What a [`Work::CatchUpCard`] came to (issue #44): the Status it was moved to and
+    /// GitHub's outcome.
+    CardCaughtUp {
+        /// The Item.
+        item: ItemId,
+        /// The Status word.
+        status: String,
+        /// The move it missed.
+        missed: Missed,
         /// What came of it.
         outcome: HoldOutcome,
     },
@@ -2972,6 +3000,12 @@ pub(crate) fn apply_in_view(
             status,
             outcome,
         } => moved_done(state, item, status, outcome, now, ctx.write_guard),
+        WorkOutcome::CardCaughtUp {
+            item,
+            status,
+            missed,
+            outcome,
+        } => card_caught_up(state, item, status, *missed, outcome, now),
         WorkOutcome::IssueClosed {
             item,
             number,
@@ -4679,8 +4713,14 @@ fn claimed(
     let before = item.history.len();
     let was = item.step;
     item.add_once(now, claim::line_of(login, assigned), began_at);
-    if let Some((status, outcome)) = moved {
-        item.add_once(now, move_line(status, outcome), began_at);
+    match moved {
+        Some((status, outcome)) => item.add_once(now, move_line(status, outcome), began_at),
+        // Issue #44: no move was sent, as the Setup has no Board words (an issue other people
+        // have moves nothing before the claim card's Yes, and its line says so).
+        None if !matches!(assigned, Assigned::AsksFirst(_)) => {
+            item.add_once(now, card_catch_up::NO_BOARD_WORDS.to_owned(), began_at);
+        }
+        None => {}
     }
     // The claim is done, landed or not: the Worker implements, and no resume sends it again.
     if item.step == Some(FlowStep::Claim) {
@@ -4808,6 +4848,92 @@ fn move_line(status: &str, outcome: &HoldOutcome) -> String {
         HoldOutcome::Paused => pr_merge::could_not_move_to(status, "the workspace is paused"),
         HoldOutcome::Refused(reason) => pr_merge::could_not_move_to(status, reason),
     }
+}
+
+/// What a [`Work::CatchUpCard`] commits on Item `id` (issue #44): its one line
+/// ([`card_catch_up::line`]), written once.
+fn card_caught_up(
+    state: &HudState,
+    id: &ItemId,
+    status: &str,
+    missed: Missed,
+    outcome: &HoldOutcome,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let line = card_catch_up::line(status, missed, outcome);
+    if state
+        .items
+        .get(id)?
+        .lines_since(None)
+        .any(|written| written == line)
+    {
+        return None;
+    }
+    let mut next = state.clone();
+    next.items.get_mut(id)?.add_line(now, line);
+    Some(Patch {
+        state: Some(next),
+        ..Patch::default()
+    })
+}
+
+/// The card moves the board's `rows` show `next` (a board read after its carry) missed
+/// (issue #44, [`card_catch_up::missed`]): one [`Work::CatchUpCard`] per Item whose Setup has
+/// Board words and whose card is behind, none for a parked Item.
+fn card_catch_ups(
+    next: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    rows: &[Row],
+    parked: &BTreeSet<ItemId>,
+    guarded: bool,
+) -> Vec<Work> {
+    rows.iter()
+        .filter(|row| !parked.contains(&row.id))
+        .filter_map(|row| {
+            let item = next.items.get(&row.id)?;
+            let setup = setup_of(next, inbox, &item.repo);
+            if !setup.moves_cards() {
+                return None;
+            }
+            let missed = card_catch_up::missed(item, row, &setup.status_words(), guarded)?;
+            Some(Work::CatchUpCard {
+                item: row.id.clone(),
+                key: item.issue_key()?,
+                missed,
+            })
+        })
+        .collect()
+}
+
+/// The reads a change of the Setups asks (issue #44): each Item of `seen` (a view of the state
+/// after the change) whose card a catch-up may move, in a repository whose Board words
+/// [`card_catch_up::words_changed`] from `state` and `inbox` (before) to `next` and `docs`
+/// (after), read again ([`Work::ClassifyAgain`]), so the board read that follows catches its
+/// card up.
+pub(super) fn reads_for_new_words(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    (next, docs): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    seen: &HudState,
+) -> Vec<Work> {
+    let mut changed: BTreeMap<&str, bool> = BTreeMap::new();
+    seen.items
+        .iter()
+        .filter(|(_, item)| card_catch_up::may_catch_up(item))
+        .filter(|(_, item)| {
+            *changed.entry(item.repo.as_str()).or_insert_with(|| {
+                card_catch_up::words_changed(
+                    &setup_of(state, inbox, &item.repo),
+                    &setup_of(next, docs, &item.repo),
+                )
+            })
+        })
+        .filter_map(|(id, item)| {
+            Some(Work::ClassifyAgain {
+                item: id.clone(),
+                key: item.issue_key()?,
+            })
+        })
+        .collect()
 }
 
 /// What a [`Work::MoveDone`] commits on Item `id` (Task 13), whatever its Class now: the
@@ -8709,6 +8835,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Claim { .. }
         | Work::MoveDone { .. }
         | Work::MoveReview { .. }
+        | Work::CatchUpCard { .. }
         | Work::CloseIssue { .. }
         | Work::ReadUmbrella { .. }
         | Work::ClassifyAgain { .. }
@@ -10974,6 +11101,15 @@ fn boarded(
         // A clean up the engine died in: each whose line never landed and whose card is not open.
         work.extend(clean_ups_again(&first, inbox, ctx.write_guard));
     }
+    // The card moves the Items it works on missed (issue #44), at a resumed and a new Board
+    // commit alike.
+    work.extend(card_catch_ups(
+        &first,
+        inbox,
+        &read.rows,
+        &parked,
+        ctx.write_guard,
+    ));
     // Each umbrella's children (Task 14), at a resumed and a new Board commit alike: an
     // umbrella starts no Worker, so no start card holds it (Ruling R37). A close the engine
     // may have died in is decided again (its comment is not posted twice: `work/writes`).
@@ -11773,6 +11909,7 @@ fn changed(
             | Work::Claim { .. }
             | Work::MoveDone { .. }
             | Work::MoveReview { .. }
+            | Work::CatchUpCard { .. }
             | Work::CloseIssue { .. }
             | Work::ReadUmbrella { .. }
             | Work::ClassifyAgain { .. }
@@ -11799,6 +11936,7 @@ fn changed(
         .chain(stops)
         .chain(umbrellas)
         .chain(board_done_reads(state, &next))
+        .chain(card_catch_ups(&next, inbox, &change.rows, &parked, guarded))
         .collect();
     Patch {
         state: Some(next),

@@ -3,6 +3,7 @@
 //! outcome of the claim blocks or delays the start.
 
 use super::*;
+use crate::domain::card_catch_up::{self, Missed};
 use crate::domain::claim::{self, Assigned};
 use crate::domain::flow_step::FlowStep;
 use crate::domain::pr_merge;
@@ -599,5 +600,228 @@ fn the_claim_cards_no_leaves_the_issue_as_it_is() {
         history_of(&next, ITEM).contains(&"left the assignees of #15 as they are: ann"),
         "{:?}",
         history_of(&next, ITEM)
+    );
+}
+
+// Issue #44: a card the claim did not move catches up, and the claim says why it did not.
+
+/// The `Work::CatchUpCard`s of `patch`: each Item and the move it missed.
+fn catch_ups(patch: &Patch) -> Vec<(&str, Missed)> {
+    patch
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            Work::CatchUpCard { item, missed, .. } => Some((item.as_str(), *missed)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// acme-demo-15's row with its card at `status`.
+fn row_at(status: &str) -> Row {
+    let mut at = row("acme/demo", 15);
+    at.fields.status = Some(status.to_owned());
+    at
+}
+
+/// [`running`] with acme-demo-15's claim landed on a Setup with no Board words.
+fn claimed_with_no_words() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = running();
+    let next = claimed(&state, &inbox, Assigned::Done, None)
+        .unwrap()
+        .state
+        .unwrap();
+    (next, inbox)
+}
+
+/// A `repoSetup` doc of acme/demo that sets the Agents' tests' Board words.
+fn board_words_doc() -> (InboxId, InboxDoc) {
+    let doc = serde_json::from_value(json!({
+        "kind": "repoSetup", "repo": "acme/demo", "rows": agents_rows(),
+        "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+    (id("1793534400500-repo-setup-board"), doc)
+}
+
+/// What the catch-up of `ITEM` to `status` that came to `outcome` commits on `state`.
+fn caught_up(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    status: &str,
+    outcome: HoldOutcome,
+) -> HudState {
+    apply_at(
+        state,
+        inbox,
+        &result(
+            START,
+            WorkOutcome::CardCaughtUp {
+                item: item_id(ITEM),
+                status: status.to_owned(),
+                missed: Missed::Claim,
+                outcome,
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap()
+}
+
+#[test]
+fn a_claim_with_no_board_words_says_why_the_card_did_not_move() {
+    let (next, _) = claimed_with_no_words();
+
+    let lines = history_of(&next, ITEM);
+    assert!(lines.contains(&"assigned acme-demo"), "{lines:?}");
+    assert!(lines.contains(&card_catch_up::NO_BOARD_WORDS), "{lines:?}");
+
+    // A claim that moved its card, or asked first, says nothing of the kind.
+    let (state, inbox) = running();
+    let moved = claimed(
+        &state,
+        &inbox,
+        Assigned::Done,
+        Some(("In Progress".to_owned(), HoldOutcome::Moved)),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    assert!(!history_of(&moved, ITEM).contains(&card_catch_up::NO_BOARD_WORDS));
+    let asked = claimed(
+        &state,
+        &inbox,
+        Assigned::AsksFirst(vec!["ann".to_owned()]),
+        None,
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    assert!(!history_of(&asked, ITEM).contains(&card_catch_up::NO_BOARD_WORDS));
+}
+
+#[test]
+fn adding_board_words_moves_the_card_of_a_started_item() {
+    let (state, inbox) = claimed_with_no_words();
+    let (doc_id, doc) = board_words_doc();
+
+    let taken = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    let reads: Vec<&str> = taken
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            Work::ClassifyAgain { item, .. } => Some(item.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reads, [ITEM], "only the started Item is read again");
+    let next = taken.state.clone().unwrap_or(state);
+    let mut docs = inbox.clone();
+    docs.insert(doc_id, doc);
+    docs.extend(taken.inbox);
+
+    let read = changed(
+        &next,
+        &docs,
+        change(vec![row_at("Todo"), row("acme/demo", 16)]),
+    );
+
+    assert_eq!(catch_ups(&read), [(ITEM, Missed::Claim)]);
+    let moved = caught_up(
+        &read.state.unwrap(),
+        &docs,
+        "In Progress",
+        HoldOutcome::Moved,
+    );
+    let lines = history_of(&moved, ITEM);
+    assert!(
+        lines.contains(&"card moved to In Progress: missed at the claim"),
+        "{lines:?}"
+    );
+
+    // Once per Item per Status: a card moved back by hand stays where it is put.
+    let again = changed(
+        &moved,
+        &docs,
+        change(vec![row_at("Todo"), row("acme/demo", 16)]),
+    );
+    assert_eq!(catch_ups(&again), []);
+}
+
+#[test]
+fn an_item_with_a_pr_goes_to_in_review_not_in_progress() {
+    let (state, inbox) = claimed_with_no_words();
+    let mut state = with_rows(&state, agents_rows());
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    item.class = Class::InReview;
+    item.next = Some(String::new());
+    item.pr = Some(crate::domain::item::Pr::opened(31));
+    item.worker.as_mut().unwrap().state = WorkerState::Done;
+    let mut in_progress = row_at("In Progress");
+    in_progress.class = Class::InReview;
+    let linked = crate::domain::LinkedPr {
+        url: "https://github.com/acme/demo/pull/31".to_owned(),
+        state: crate::domain::PullRequestState::Open,
+        is_draft: false,
+        head_ref_name: "gh-15".to_owned(),
+    };
+    in_progress.pr = Some(linked.clone());
+    in_progress.prs = vec![linked];
+
+    let read = changed(
+        &state,
+        &inbox,
+        change(vec![in_progress, row("acme/demo", 16)]),
+    );
+
+    assert_eq!(catch_ups(&read), [(ITEM, Missed::Pr)]);
+}
+
+#[test]
+fn no_catch_up_without_board_words_off_the_hold_word_or_from_done() {
+    let (state, inbox) = claimed_with_no_words();
+    let none = changed(
+        &state,
+        &inbox,
+        change(vec![row_at("Todo"), row("acme/demo", 16)]),
+    );
+    assert_eq!(catch_ups(&none), [], "no Board words: no card moves");
+
+    let state = with_rows(&state, agents_rows());
+    for status in ["On Hold", "Done", "In Progress"] {
+        let read = changed(
+            &state,
+            &inbox,
+            change(vec![row_at(status), row("acme/demo", 16)]),
+        );
+        assert_eq!(catch_ups(&read), [], "{status}");
+    }
+}
+
+#[test]
+fn a_catch_up_the_guard_held_is_a_would_line_and_a_refusal_says_why() {
+    let (state, inbox) = claimed_with_no_words();
+    let state = with_rows(&state, agents_rows());
+
+    let held = caught_up(&state, &inbox, "In Progress", HoldOutcome::Guarded);
+    assert!(
+        history_of(&held, ITEM).contains(&"would move card to In Progress: missed at the claim"),
+        "{:?}",
+        history_of(&held, ITEM)
+    );
+
+    let refused = caught_up(
+        &state,
+        &inbox,
+        "In Progress",
+        HoldOutcome::Refused("no card for #15".to_owned()),
+    );
+    assert!(
+        history_of(&refused, ITEM)
+            .contains(&"card not moved to In Progress: no card for #15 (missed at the claim)"),
+        "{:?}",
+        history_of(&refused, ITEM)
     );
 }

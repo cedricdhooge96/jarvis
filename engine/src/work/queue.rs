@@ -233,6 +233,7 @@ impl RatingQueue {
                 | Work::Claim { .. }
                 | Work::MoveDone { .. }
                 | Work::MoveReview { .. }
+                | Work::CatchUpCard { .. }
                 | Work::CloseIssue { .. }
                 | Work::ReadUmbrella { .. }
                 | Work::ClassifyAgain { .. }
