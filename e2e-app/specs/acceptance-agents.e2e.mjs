@@ -640,7 +640,8 @@ describe("the real Agents' try: the research session, the design route and the O
             });
             entry.answered = done.note === null || done.note === undefined;
           } else if (role === "design" && led(question, PICK)) {
-            const options = question.options ?? [];
+            // The proposals: every option but the last one, the revise (issue #3), names its URL last.
+            const options = (question.options ?? []).filter((option) => /^https?:\/\//.test(urlOf(option)));
             entry.pick = { id: qid, options, links: null, linked: false, answer: options[0] ?? null };
             const done = await press(async () => {
               // The proposals as the Item panel's links (2C-U9): recorded, and the role's pass needs them.

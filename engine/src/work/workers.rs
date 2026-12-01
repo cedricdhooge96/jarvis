@@ -412,6 +412,7 @@ async fn agent_start_prompt(
                 &order.flow,
                 role,
                 &facts.answers,
+                &facts.design_rounds,
                 copies.as_deref(),
                 issue.as_ref(),
                 read.setup,

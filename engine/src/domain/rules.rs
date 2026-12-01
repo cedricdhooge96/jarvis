@@ -9753,14 +9753,16 @@ impl WorkerRead<'_> {
 
     /// The design Agent's turn ended on `proposals` (its last text `text`, hashed `hash`):
     /// each proposal's URL added to the Item's links under its title (2C-U9: the HUD's Item
-    /// panel shows them), the pick `choice` asked with one `<title> <url>` option each
-    /// ([`WorkerRead::agent_asked`]), the line "design: <k> proposals".
+    /// panel shows them), the pick `choice` of the next round (`design::next_round`, issue #3)
+    /// asked with one `<title> <url>` option each ([`WorkerRead::agent_asked`]), the line
+    /// "design: <k> proposals" (from round 2 on ", round <r>").
     fn proposed(
         &self,
         text: &str,
         proposals: &[design::Proposal],
         hash: TextHash,
     ) -> Option<Patch> {
+        let round = design::next_round(self.state, self.inbox, self.id);
         self.agent_asked(text, hash, design::is_pick, |item| {
             let links = item.links.get_or_insert_with(Vec::new);
             for proposal in proposals {
@@ -9771,8 +9773,8 @@ impl WorkerRead<'_> {
                     });
                 }
             }
-            item.add_line(self.now, design::proposals_ready(proposals.len()));
-            design::pick_choice(item, self.id, proposals, self.now)
+            item.add_line(self.now, design::proposals_ready(proposals.len(), round));
+            design::pick_choice(item, self.id, proposals, round, self.now)
         })
     }
 

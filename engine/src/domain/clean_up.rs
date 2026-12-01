@@ -973,6 +973,7 @@ pub fn question(
         merge: None,
         clean_up: Some(facts),
         setup: None,
+        round: None,
         asked_at: now.clone(),
     }
 }

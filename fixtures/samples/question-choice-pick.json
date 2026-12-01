@@ -1,0 +1,15 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-15",
+  "question": "Settings page: which design?",
+  "recommended": null,
+  "evidence": "the design Agent's proposals",
+  "options": [
+    "Dense table https://example.test/r1",
+    "Dense table with a side index https://example.test/r2",
+    "New proposals (answer Revise: <your feedback>)"
+  ],
+  "draft": null,
+  "round": 2,
+  "askedAt": "2026-11-01T12:00:00.000Z"
+}

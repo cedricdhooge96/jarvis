@@ -37,7 +37,17 @@ export type PlainCard = {
    * on board 5.14's blocked line; absent on every other card.
    */
   reason?: string;
+  /** A design pick's round (the `choice`'s `round`, issue #3), from 1; absent on every other card. */
+  round?: number;
 };
+
+/**
+ * What a card's head adds for its `round` (a QA plan's, a design pick's): ` · round <r>` from round 2 on, nothing for
+ * the first round or none.
+ */
+export function roundWords(round: number | undefined): string {
+  return round !== undefined && round > 1 ? ` · round ${round}` : "";
+}
 
 /** A failure card's id (D11, the engine's `rules::if_fails`): `fail-<item id>-<k>`. */
 const FAILURE_CARD = /^fail-.+-\d+$/;
@@ -241,6 +251,7 @@ export function questionCard(doc: QuestionDoc): QuestionCard {
     ask: ask === "permission" || ask === "plan" || ask === "qa" ? "question" : ask,
     title: failed?.title ?? doc.question,
     ...(failed === null ? {} : { reason: failed.reason }),
+    ...(doc.kind === "choice" && Number.isInteger(doc.round) ? { round: doc.round } : {}),
     head,
     window: head === USAGE_HEAD && doc.kind === "confirm" ? (doc.window ?? null) : null,
     evidence: doc.evidence ?? null,

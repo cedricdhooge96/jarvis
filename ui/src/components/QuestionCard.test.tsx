@@ -8,6 +8,7 @@ import failJson from "../../../fixtures/samples/question-choice-fail.json";
 import cleanUpJson from "../../../fixtures/samples/question-choice-clean-up.json";
 import mergeJson from "../../../fixtures/samples/question-choice-merge.json";
 import usageJson from "../../../fixtures/samples/question-confirm-usage.json";
+import pickJson from "../../../fixtures/samples/question-choice-pick.json";
 import planJson from "../../../fixtures/samples/question-plan.json";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { Question } from "../protocol/generated/Question";
@@ -369,5 +370,26 @@ describe("the card's kind", () => {
     expect(within(card).queryByRole("button", { name: "Show the files" })).toBeNull();
     expect(within(card).getByRole("textbox")).toBeTruthy();
     expect(within(card).getByText(/\?\? scratch\/notes\.md/)).toBeTruthy();
+  });
+
+  // Issue #3: a design pick names its round on its head from round 2 on, as the QA card does; still a gold question
+  // card with its options, the revise last, and its free answer for `Revise: <feedback>`.
+  test("a design pick of round 2 is a gold question card whose head names its round", async () => {
+    const pick = { ...(pickJson as QuestionOf<"choice">), item: "acme-demo-101" as ItemId };
+    mountApp({ fixture: seeded({ items: { "acme-demo-101": SAMPLES.item }, questions: { "acme-demo-101-3": pick } }) });
+    const card = await screen.findByTestId("question-acme-demo-101-3");
+    const { label, time } = headOf(card);
+
+    expect(label.textContent).toBe("QUESTION · demo-101 · round 2");
+    expect([getComputedStyle(card).borderTopColor, getComputedStyle(label).color, getComputedStyle(time).color]).toEqual([GOLD, GOLD, GOLD]);
+    expect(within(card).getAllByRole("radio").map((row) => row.textContent)).toEqual(pick.options.map((option) => expect.stringContaining(option)));
+    expect(within(card).getByRole("textbox")).toBeTruthy();
+  });
+
+  test("a design pick of round 1 names no round, as a first QA plan names none", async () => {
+    const first = { ...(pickJson as QuestionOf<"choice">), item: "acme-demo-101" as ItemId, round: 1 };
+    mountApp({ fixture: seeded({ items: { "acme-demo-101": SAMPLES.item }, questions: { "acme-demo-101-2": first } }) });
+
+    expect(headOf(await screen.findByTestId("question-acme-demo-101-2")).label.textContent).toBe("QUESTION · demo-101");
   });
 });

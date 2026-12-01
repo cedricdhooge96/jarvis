@@ -3,8 +3,8 @@ use crate::domain::answers::SUPERSEDED;
 use crate::domain::carry::examples;
 use crate::domain::commands::ITEM_SKIPPED;
 use crate::domain::design::{
-    EXISTING, GENERATE, NOT_A_PICK, NOT_A_URL, OWN_DESIGN, OWN_DESIGN_VALUE, is_pick, is_route,
-    no_proposals, route_choice,
+    EXISTING, GENERATE, NOT_A_PICK, NOT_A_URL, OWN_DESIGN, OWN_DESIGN_VALUE, Proposal,
+    REVISE_OPTION, Round, is_pick, is_route, no_proposals, route_choice,
 };
 use crate::domain::rating::Design;
 use crate::domain::worker::{Role, start_facts};
@@ -87,10 +87,12 @@ fn design_of(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Option<St
         .design
 }
 
-/// acme-demo-15's route answered Generate and its design Agent running.
+/// acme-demo-15's route answered Generate and its design Agent running, on the agents
+/// Setup's flow (step 4b on; no copy of the flow an earlier start took).
 fn design_running() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (mut state, mut inbox) = running();
     needs_design(&mut state);
+    state.items.get_mut(&item_id(ITEM)).unwrap().flow_run = None;
     let route = route_choice(&state.items[&item_id(ITEM)], &item_id(ITEM), &now());
     inbox.insert(
         id("1793534400301-answer-r"),
@@ -321,9 +323,9 @@ fn the_own_design_route_fills_its_sentence() {
     );
 }
 
-/// 2C-U9: the design Agent's `PROPOSALS:` block asks the pick, one `<title> <url>`
-/// option each, and puts each URL in the Item's links; the Agent is `done` and the
-/// Item waits for the pick.
+/// 2C-U9: the design Agent's `PROPOSALS:` block asks the pick of round 1, one `<title> <url>`
+/// option each and the revise last (issue #3), and puts each URL in the Item's links; the
+/// Agent is `done` and the Item waits for the pick.
 #[test]
 fn proposals_ask_the_pick_and_add_the_links() {
     let (state, inbox) = design_running();
@@ -336,7 +338,10 @@ fn proposals_ask_the_pick_and_add_the_links() {
     let pick = &next.questions[&patch.asked[0]];
     assert!(is_pick(pick));
     let Question::Choice {
-        question, options, ..
+        question,
+        options,
+        round,
+        ..
     } = pick
     else {
         panic!("not a choice: {pick:?}");
@@ -348,8 +353,10 @@ fn proposals_ask_the_pick_and_add_the_links() {
             "Sections with a side index https://example.test/p1",
             "Cards per setting https://example.test/p2",
             "One long form with anchors https://example.test/p3",
+            REVISE_OPTION,
         ]
     );
+    assert_eq!(*round, Some(1));
     let item = &next.items[&item_id(ITEM)];
     let links: Vec<(&str, &str)> = item
         .links
@@ -535,5 +542,139 @@ fn the_picked_url_fills_design() {
     assert_eq!(
         design_of(&next, &inbox),
         Some("https://example.test/p2".to_owned())
+    );
+}
+
+/// The answer that asks for a new round of proposals (issue #3).
+const REVISE: &str = "Revise: denser table, no cards";
+
+/// The design Agent's second round of proposals.
+const ROUND_2: &str = "Two denser ones.\nPROPOSALS:\n\
+    Dense table https://example.test/r1\n\
+    Dense table with a side index https://example.test/r2";
+
+/// [`proposed`]'s pick answered [`REVISE`], and the design Agent of round 2 running as the
+/// one of round 1 ran.
+fn revised() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox, pick) = proposed();
+    let (patch, inbox) = answered(&state, &inbox, &pick, "1793534400305-answer-p", REVISE);
+    let mut next = patch.state.unwrap();
+    let (running, _) = design_running();
+    next.items.get_mut(&item_id(ITEM)).unwrap().worker =
+        running.items[&item_id(ITEM)].worker.clone();
+    (next, inbox)
+}
+
+/// Issue #3: the pick's `Revise: <feedback>` is taken and starts the design Agent again, its
+/// start's facts naming the round's proposals and the feedback; no Worker starts and no design
+/// is picked.
+#[test]
+fn a_revise_answer_starts_the_design_agent_again_with_the_round() {
+    let (state, inbox, pick) = proposed();
+
+    let (patch, inbox) = answered(&state, &inbox, &pick, "1793534400305-answer-p", REVISE);
+
+    assert_eq!(
+        note_of_any(&patch.inbox[&id("1793534400305-answer-p")]),
+        None
+    );
+    assert_eq!(patch.asked, Vec::<QuestionId>::new());
+    assert_eq!(
+        starts_of(&patch),
+        vec![&StartKind::Agent { role: Role::Design }]
+    );
+    let next = patch.state.unwrap();
+    let agent = StartKind::Agent { role: Role::Design };
+    let facts = start_facts(&next, &inbox, &item_id(ITEM), None, &agent).unwrap();
+    let proposal = |title: &str, k: u32| Proposal {
+        title: title.to_owned(),
+        url: format!("https://example.test/p{k}"),
+    };
+    assert_eq!(
+        facts.design_rounds,
+        vec![Round {
+            proposals: vec![
+                proposal("Sections with a side index", 1),
+                proposal("Cards per setting", 2),
+                proposal("One long form with anchors", 3),
+            ],
+            feedback: "denser table, no cards".to_owned(),
+        }]
+    );
+    assert_eq!(design_of(&next, &inbox), None, "no design is picked");
+}
+
+/// Issue #3: round 2's proposals ask the pick of round 2 (its line names the round), with the
+/// revise again; a pick of it starts the Item's own Worker with its URL.
+#[test]
+fn the_next_rounds_proposals_ask_its_pick_and_a_pick_starts_the_worker() {
+    let (state, inbox) = revised();
+
+    let patch = apply_at(&state, &inbox, &polled(ended_row(), ROUND_2, None)).unwrap();
+
+    assert_eq!(patch.asked.len(), 1);
+    let pick = patch.asked[0].clone();
+    let next = patch.state.unwrap();
+    let Question::Choice { round, options, .. } = &next.questions[&pick] else {
+        panic!("not a choice: {:?}", next.questions[&pick]);
+    };
+    assert_eq!(*round, Some(2));
+    assert_eq!(
+        options,
+        &[
+            "Dense table https://example.test/r1",
+            "Dense table with a side index https://example.test/r2",
+            REVISE_OPTION,
+        ]
+    );
+    let item = &next.items[&item_id(ITEM)];
+    assert!(
+        item.history
+            .values()
+            .any(|line| line == "design: 2 proposals, round 2"),
+        "{:?}",
+        item.history
+    );
+    assert_eq!(item.next.as_deref(), Some(WAITS_FOR_ANSWER));
+
+    let (patch, inbox) = answered(
+        &next,
+        &inbox,
+        &pick,
+        "1793534400306-answer-p",
+        "Dense table https://example.test/r1",
+    );
+
+    assert_eq!(starts_of(&patch), vec![&StartKind::First]);
+    assert_eq!(
+        design_of(&patch.state.unwrap(), &inbox),
+        Some("https://example.test/r1".to_owned())
+    );
+}
+
+/// Issue #3: the revise option picked as is has no feedback: it is noted and the pick asked
+/// again in its own round, nothing started.
+#[test]
+fn the_revise_option_alone_asks_the_pick_again_in_its_round() {
+    let (state, inbox, pick) = proposed();
+
+    let (again, _) = answered(
+        &state,
+        &inbox,
+        &pick,
+        "1793534400305-answer-p",
+        REVISE_OPTION,
+    );
+
+    assert_eq!(
+        note_of_any(&again.inbox[&id("1793534400305-answer-p")]),
+        Some(NOT_A_PICK)
+    );
+    assert_eq!(starts_of(&again), Vec::<&StartKind>::new());
+    let asked = &again.state.as_ref().unwrap().questions[&again.asked[0]];
+    assert!(is_pick(asked));
+    assert!(
+        matches!(asked, Question::Choice { round: Some(1), .. }),
+        "{asked:?}"
     );
 }

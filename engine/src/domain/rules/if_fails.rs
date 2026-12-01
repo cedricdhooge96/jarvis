@@ -274,6 +274,7 @@ pub(crate) fn fail_card(
         merge: None,
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: now.clone(),
     }
 }

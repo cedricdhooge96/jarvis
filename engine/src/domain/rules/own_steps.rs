@@ -1400,6 +1400,7 @@ fn fail_card(id: &ItemId, reason: &str, point: OwnPoint, now: &Timestamp) -> Que
         merge: None,
         clean_up: None,
         setup: None,
+        round: None,
         asked_at: now.clone(),
     }
 }

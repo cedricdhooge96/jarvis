@@ -2,7 +2,7 @@ import { ASK_WORDS } from "../model/ask";
 import { rateCardOf, startCardOf, type StartFacts } from "../model/startCard";
 import { awaitsAnswer, type StoredItem, type StoredQuestion } from "../model/types";
 import { clockTime } from "../model/time";
-import { isQaCard, questionCard } from "../model/questionCard";
+import { isQaCard, questionCard, roundWords } from "../model/questionCard";
 import { mergeCard } from "../model/mergeCard";
 import { cleanUpCard } from "../model/cleanUpCard";
 import { setupCard } from "../model/setupCard";
@@ -163,9 +163,10 @@ export function QuestionCard(props: QuestionCardProps) {
   // cards (board 5.13) are gold questions with a word of their own: "STRONGER MODEL?", "USAGE".
   const word = card.head ?? ASK_WORDS[card.ask];
   // The plain-word cards carry no count of the open questions: they name their Item as the plan card does (D13 U4 B).
+  // A design pick names its round from round 2 on, as a QA plan does (issue #3).
   const head = card.head
     ? itemHead(word, question, item)
-    : `${!isOpen || total <= 1 ? word : `${word} ${position} of ${total}`} · ${brainstorm && item ? `Brainstorm · ${item.title}` : questionSubject(question, item)}`;
+    : `${!isOpen || total <= 1 ? word : `${word} ${position} of ${total}`} · ${brainstorm && item ? `Brainstorm · ${item.title}` : questionSubject(question, item)}${roundWords(card.round)}`;
   // A Question carries no tldr or links of its own: the card shows its Item's (Ruling 38).
   const tldr = item?.tldr ?? "";
   const links = item?.links ?? [];

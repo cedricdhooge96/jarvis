@@ -4606,7 +4606,8 @@ fn generate_runs_gh_7_design_then_the_pick_starts_gh_7_with_the_url() {
         json!([
             "Sections with a side index https://example.test/p1",
             "Cards per setting https://example.test/p2",
-            "One long form with anchors https://example.test/p3"
+            "One long form with anchors https://example.test/p3",
+            "New proposals (answer Revise: <your feedback>)"
         ])
     );
     let links: Vec<&Value> = item(&asked, "acme-demo-7")["links"]
@@ -4639,6 +4640,104 @@ fn generate_runs_gh_7_design_then_the_pick_starts_gh_7_with_the_url() {
     let stdin = worker["stdin"].as_str().unwrap();
     assert!(stdin.contains("Design: https://example.test/p2"), "{stdin}");
     assert_eq!(bg_of(&site, "gh-7-design").len(), 1);
+}
+
+/// Issue #3: the pick's `Revise: <feedback>` starts `gh-7-design` again, its prompt naming
+/// round 1's proposals and the feedback; its new proposals ask the pick of round 2, whose
+/// pick starts the Item's own Worker `gh-7` with that URL.
+#[test]
+fn a_revise_runs_gh_7_design_again_and_its_second_pick_starts_gh_7() {
+    const PICK: &str = "the design Agent's proposals";
+    const REVISE: &str = "New proposals (answer Revise: <your feedback>)";
+    let site = agents_site();
+    let fake = common::fake_of(&testkit::github::agents_fixtures_dir());
+    for other in [
+        "acme-api-8",
+        "acme-demo-5",
+        "acme-demo-6",
+        "acme-demo-9",
+        "acme-demo-11",
+        "acme-demo-12",
+    ] {
+        site.rate_as(other, Some(&json!({"mode": "error"})));
+    }
+    let mut engine = Engine::serve_with(&site, &fake, &[]);
+    engine.set_up(&common::agents_setup());
+    engine.start(START_ID);
+    let settled = engine.settled(START_ID);
+    let route = evidenced(
+        &settled,
+        "acme-demo-7",
+        "the rating says the issue needs a design",
+    )
+    .expect("the route, before the gate");
+    answer_with(
+        &mut engine,
+        &route,
+        "1793534400005-answer-r",
+        "Generate 3 to 5 proposals",
+    );
+    let waiting =
+        engine.until(|frame| item(frame, "acme-demo-7")["next"] == "design: waits for the gate");
+    engine.yes(&waiting, "1793534400006-answer-g");
+    let asked = engine.until(|frame| evidenced(frame, "acme-demo-7", PICK).is_some());
+    let first = evidenced(&asked, "acme-demo-7", PICK).unwrap();
+    assert_eq!(first.1["round"], 1);
+    assert_eq!(first.1["options"][3], REVISE);
+
+    answer_with(
+        &mut engine,
+        &first,
+        "1793534400007-answer-p",
+        "Revise: denser table, no cards",
+    );
+    let again = engine.until(|frame| {
+        evidenced(frame, "acme-demo-7", PICK).is_some_and(|(_, pick)| pick["round"] == 2)
+    });
+
+    let designs = bg_of(&site, "gh-7-design");
+    assert_eq!(designs.len(), 2, "the design Agent started again");
+    let stdin = designs[1]["stdin"].as_str().unwrap();
+    assert!(
+        stdin.contains(
+            "Round 1's proposals, which the owner did not pick:\n\
+             Sections with a side index https://example.test/p1\n\
+             Cards per setting https://example.test/p2\n\
+             One long form with anchors https://example.test/p3\n\
+             The owner's feedback on round 1 (the new proposals follow it): denser table, no cards"
+        ),
+        "{stdin}"
+    );
+    let second = evidenced(&again, "acme-demo-7", PICK).unwrap();
+    assert_eq!(
+        second.1["options"],
+        json!([
+            "Dense table https://example.test/r1",
+            "Dense table with a side index https://example.test/r2",
+            REVISE
+        ])
+    );
+    assert!(
+        history(&again, "acme-demo-7").contains(&"design: 2 proposals, round 2".to_owned()),
+        "{:?}",
+        history(&again, "acme-demo-7")
+    );
+    assert_eq!(bg_of(&site, "gh-7").len(), 0, "the Worker waits for a pick");
+
+    answer_with(
+        &mut engine,
+        &second,
+        "1793534400008-answer-p",
+        "Dense table https://example.test/r1",
+    );
+    engine.until(|frame| has_worker_id(frame, "acme-demo-7") && bg_of(&site, "gh-7").len() == 1);
+
+    let stdin = bg_of(&site, "gh-7")[0]["stdin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(stdin.contains("Design: https://example.test/r1"), "{stdin}");
+    assert_eq!(bg_of(&site, "gh-7-design").len(), 2);
 }
 
 // Plan 3A Task 9: the follow's fixes, on the `fixtures/github-prs/` board.

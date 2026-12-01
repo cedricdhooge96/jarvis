@@ -1322,6 +1322,10 @@ pub struct StartFacts {
     pub design: Option<String>,
     /// The repository's conflict way (`settings_of`): `{conflict}` of the worker prompt.
     pub conflict: ConflictWay,
+    /// A design Agent's start ([`StartKind::Agent`] of [`Role::Design`]): the ended rounds of
+    /// the Item's pick (`design::rounds`, issue #3), which its `{answers}` name; empty for any
+    /// other start.
+    pub(crate) design_rounds: Vec<design::Round>,
 }
 
 /// The [`StartFacts`] of Item `id` with `port` (a `Work::Dispatch`'s), with the taken answers
@@ -1390,6 +1394,10 @@ pub(crate) fn start_facts(
         .as_ref()
         .filter(|rating| rating.design == Design::Needed)
         .and_then(|_| design::design_value(state, inbox, id));
+    let design_rounds = match kind {
+        StartKind::Agent { role: Role::Design } => design::rounds(state, inbox, id),
+        _ => Vec::new(),
+    };
     Some(StartFacts {
         id: id.clone(),
         item: item.clone(),
@@ -1399,6 +1407,7 @@ pub(crate) fn start_facts(
         message,
         design,
         conflict: flow::of_item(state, inbox, item).conflict(),
+        design_rounds,
     })
 }
 
@@ -1615,8 +1624,9 @@ pub(crate) const PLANNER_NOT_YET: &str = "the planner's prompt is filled with it
 /// [`design::prompt`] with the design check's system; `{facts}` is [`agent_facts`], `{issue}`
 /// the issue's text the start read ([`issue_text`] of `issue`: the Agent has no `gh`). The design
 /// Agent's `{answers}` are the Item's taken `answers`, as the Worker gets them (2C ruling,
-/// 2026-11-06), and its `{copies}` the folder on the clone's host it saves each proposal's
-/// page in (3A-U6). No port, no extras: an Agent does one step and runs no dev server
+/// 2026-11-06), then the pick's ended `rounds`, each its proposals and the owner's feedback
+/// (`design::with_rounds`, issue #3), and its `{copies}` the folder on the clone's host it saves
+/// each proposal's page in (3A-U6). No port, no extras: an Agent does one step and runs no dev server
 /// (2C-U8). The Brainstorm session's prompt judges step B2 under the repository's `setup`.
 ///
 /// # Errors
@@ -1633,6 +1643,7 @@ pub(crate) fn agent_prompt(
     flow: &ResolvedFlow,
     role: Role,
     answers: &[TakenAnswer],
+    rounds: &[design::Round],
     copies: Option<&Path>,
     issue: Option<&IssueData<'_>>,
     setup: &ResolvedSetup,
@@ -1663,14 +1674,17 @@ pub(crate) fn agent_prompt(
                 facts,
                 issue,
                 system,
-                answers: answers_text(
-                    item.rating
-                        .as_ref()
-                        .ok_or_else(|| "the Item is not rated".to_owned())?,
-                    &answers
-                        .iter()
-                        .map(|taken| (taken.question.clone(), taken.answer.clone(), Vec::new()))
-                        .collect::<Vec<_>>(),
+                answers: design::with_rounds(
+                    answers_text(
+                        item.rating
+                            .as_ref()
+                            .ok_or_else(|| "the Item is not rated".to_owned())?,
+                        &answers
+                            .iter()
+                            .map(|taken| (taken.question.clone(), taken.answer.clone(), Vec::new()))
+                            .collect::<Vec<_>>(),
+                    ),
+                    rounds,
                 ),
             })
         }
@@ -2870,6 +2884,7 @@ mod tests {
             message: None,
             design: None,
             conflict: ConflictWay::Merge,
+            design_rounds: Vec::new(),
         }
     }
 
@@ -3882,6 +3897,7 @@ mod tests {
             &research,
             Role::Cause,
             &[],
+            &[],
             None,
             Some(&issue),
             &crate::domain::repo_setup::ResolvedSetup::defaults(),
@@ -3893,6 +3909,7 @@ mod tests {
             clone,
             &workflow,
             Role::Design,
+            &[],
             &[],
             Some(copies),
             Some(&issue),
@@ -3912,6 +3929,7 @@ mod tests {
             clone,
             &workflow,
             Role::Design,
+            &[],
             &[],
             Some(copies),
             None,
@@ -3952,6 +3970,7 @@ mod tests {
             &research,
             Role::Cause,
             &[],
+            &[],
             None,
             None,
             &crate::domain::repo_setup::ResolvedSetup::defaults(),
@@ -3984,6 +4003,7 @@ mod tests {
             &workflow,
             Role::Design,
             &[],
+            &[],
             Some(copies),
             None,
             &crate::domain::repo_setup::ResolvedSetup::defaults(),
@@ -4015,6 +4035,7 @@ mod tests {
             &workflow,
             Role::Design,
             &[taken("Which form?", "A POST form")],
+            &[],
             Some(copies),
             None,
             &crate::domain::repo_setup::ResolvedSetup::defaults(),
@@ -4029,6 +4050,35 @@ mod tests {
                 .contains("open questions (follow them; a proposal never contradicts one):\nnone"),
             "the design prompt says none with no answers: {design}"
         );
+        // Issue #3: a design Agent started again by a `Revise:` answer reads each ended round.
+        let revised = agent_prompt(
+            &entry,
+            clone,
+            &workflow,
+            Role::Design,
+            &[taken("Which form?", "A POST form")],
+            &[crate::domain::design::Round {
+                proposals: vec![crate::domain::design::Proposal {
+                    title: "Cards".to_owned(),
+                    url: "https://example.test/p1".to_owned(),
+                }],
+                feedback: "denser table, no cards".to_owned(),
+            }],
+            Some(copies),
+            None,
+            &crate::domain::repo_setup::ResolvedSetup::defaults(),
+        )
+        .unwrap();
+        assert!(
+            revised.contains(
+                "never contradicts one):\nWhich form?: A POST form\n\n\
+                 Round 1's proposals, which the owner did not pick:\n\
+                 Cards https://example.test/p1\n\
+                 The owner's feedback on round 1 (the new proposals follow it): denser table, \
+                 no cards\n"
+            ),
+            "{revised}"
+        );
 
         let bare = flow_with(json!({}));
         let none = agent_prompt(
@@ -4036,6 +4086,7 @@ mod tests {
             clone,
             &bare,
             Role::Cause,
+            &[],
             &[],
             None,
             None,
@@ -4050,6 +4101,7 @@ mod tests {
                 &bare,
                 Role::Design,
                 &[],
+                &[],
                 Some(copies),
                 None,
                 &crate::domain::repo_setup::ResolvedSetup::defaults()
@@ -4063,6 +4115,7 @@ mod tests {
                 clone,
                 &workflow,
                 Role::Cause,
+                &[],
                 &[],
                 None,
                 None,
