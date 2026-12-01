@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use testkit::claude::FakeConfig;
 use testkit::github::FakeGithub;
-use testkit::proc::{gone, script};
+use testkit::proc::{gone, plain_shell, script};
 
 /// The first commit of a publishable clone (a fixed author, date and message, as e2e-app's
 /// `makeClone` makes it): the commit the fake Workers' `READY:` lines name, so the engine's push
@@ -134,6 +134,7 @@ impl Site {
             fs::create_dir_all(site.path(folder)).unwrap();
         }
         script(&site.path("bin/gh"), GH);
+        plain_shell(&site.path("plain-shell"));
         site.release_logins();
         for repo in repos {
             let (_, name) = repo.split_once('/').unwrap();
@@ -545,6 +546,9 @@ impl Engine {
             // developer's: the fake's Workers keep their state there (Ruling 2A-P16).
             .env("CLAUDE_CONFIG_DIR", site.claude_config())
             .env("PATH", site.path("path"))
+            // A shell that reads no profile: the probe looks for the tools on its `PATH`
+            // (issue #24), which a machine's profile would change.
+            .env("SHELL", site.path("plain-shell"))
             .env("FAKE_CLAUDE_FIXTURES", site.path("claude"))
             .env("FAKE_CLAUDE_LOG", site.path("claude.log"))
             // The helper's `<state dir>`, where `stage` writes the attachments: the site's,

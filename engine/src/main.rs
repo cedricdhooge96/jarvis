@@ -20,7 +20,8 @@ enum Command {
     /// Boxed: the options are most of the enum's size, more so on Windows, whose paths are larger.
     Serve(Box<ServeOptions>),
     Host {
-        /// Take the login shell's environment first (`--login-env`, an `ssh` host's launcher).
+        /// Take the login shell's environment first (`--login-env`: an `ssh` or a `wsl` host's
+        /// launcher, issue #24; the local one has the session's own).
         login_env: bool,
     },
 }

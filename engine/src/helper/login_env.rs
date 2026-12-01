@@ -1,8 +1,11 @@
 //! The login environment (`jarvis-engine host --login-env`, spec §4.2): what a login shell on the
-//! host exports, for a helper `ssh` started with a shell's bare environment.
+//! host exports, for a helper `ssh` started with a shell's bare environment, or `wsl.exe --exec`
+//! with none (issue #24). The local helper does without: it has the session's environment, and
+//! the interactive read (`shell_path`, `$SHELL -ilc`) reads the login files too.
 //!
-//! The helper takes it before anything else runs, so its probe's `PATH`, which a rating's and a
-//! Worker's `PATH` are built from, is the login shell's: no second `PATH` path is added.
+//! The helper takes it before anything else runs, so its own `PATH` is the login shell's. The
+//! probe's `PATH`, which a rating's and a Worker's `PATH` are built from, is the command `PATH`
+//! (the interactive shell's, issue #24), which falls back to this one when that shell gives none.
 //!
 //! The read starts no thread, which is what lets `main` call `set_var` after it: a pipe held by a
 //! daemon a profile started never ends, so a reader thread could be neither joined nor left

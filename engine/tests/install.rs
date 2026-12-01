@@ -109,6 +109,8 @@ impl Machine {
             .env_clear()
             .env("HOME", self.path("home"))
             .env("PATH", self.path("path"))
+            // No shell to ask (issue #24): the helper's own `PATH`, this one, is the one searched.
+            .env("SHELL", "/bin/false")
             .env("TMPDIR", self.dir.path())
             .env("XDG_STATE_HOME", self.path("state"))
             .env("CLAUDE_CONFIG_DIR", self.path("config"))

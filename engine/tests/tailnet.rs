@@ -99,6 +99,8 @@ impl Site {
             .env_remove("RUST_LOG")
             .env("HOME", path.path())
             .env("PATH", path.path())
+            // No shell to ask (issue #24): the helper's own `PATH`, this one, is the one searched.
+            .env("SHELL", "/bin/false")
             .env(STATE_ENV, self.tailnet.state_path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -809,6 +811,8 @@ fn an_engine_that_starts_on_reads_tailscale() {
         .env_remove("RUST_LOG")
         .env("HOME", path.path())
         .env("PATH", path.path())
+        // No shell to ask (issue #24): the helper's own `PATH`, this one, is the one searched.
+        .env("SHELL", "/bin/false")
         .env(STATE_ENV, site.tailnet.state_path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

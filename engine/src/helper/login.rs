@@ -23,6 +23,7 @@
 //! another address than the one it prints), and only the HUD opens the printed one.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Stdio;
@@ -74,6 +75,16 @@ pub(crate) struct Recipe {
     /// Variables set for it.
     pub(crate) env: Vec<(&'static str, &'static str)>,
     pub(crate) reads_code: bool,
+    /// Its `PATH`: the one the last probe searched (issue #24); none keeps the helper's own.
+    pub(crate) path: Option<OsString>,
+}
+
+impl Recipe {
+    /// This recipe with `path` as its `PATH` ([`Recipe::path`]).
+    #[must_use]
+    pub(crate) fn on_path(self, path: Option<OsString>) -> Self {
+        Self { path, ..self }
+    }
 }
 
 /// Claude Code's sign-in runs `$BROWSER <url>` itself, and opens another address than the one
@@ -110,6 +121,7 @@ pub(crate) fn recipe<S: std::hash::BuildHasher>(
         args,
         env,
         reads_code,
+        path: None,
     })
 }
 
@@ -146,6 +158,9 @@ pub(crate) fn start(recipe: &Recipe) -> std::io::Result<(Started, Option<ChildSt
 fn command(recipe: &Recipe) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(&recipe.program);
     command.args(&recipe.args).envs(recipe.env.iter().copied());
+    if let Some(path) = &recipe.path {
+        command.env("PATH", path);
+    }
     if let Some(home) = std::env::home_dir() {
         command.current_dir(home);
     }
@@ -522,6 +537,28 @@ mod tests {
         assert_eq!(recipe(Tool::Gh, &tools).unwrap().env, []);
     }
 
+    /// Issue #24: a sign-in runs on the `PATH` the last probe searched (an npm install of
+    /// `claude` is an `env node` script that finds nvm's `node` there); with none, on the
+    /// helper's own.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_runs_on_the_probes_path() {
+        let tools = HashMap::from([(ProbedTool::Claude, PathBuf::from("/opt/claude"))]);
+        let path_of = |recipe: &super::Recipe| {
+            super::command(recipe)
+                .as_std()
+                .get_envs()
+                .find(|(name, _)| *name == "PATH")
+                .and_then(|(_, value)| value.map(std::ffi::OsStr::to_owned))
+        };
+        let probed = recipe(Tool::Claude, &tools)
+            .unwrap()
+            .on_path(Some("/home/u/.nvm/bin:/usr/bin".into()));
+        assert_eq!(path_of(&probed), Some("/home/u/.nvm/bin:/usr/bin".into()));
+        let own = recipe(Tool::Claude, &tools).unwrap().on_path(None);
+        assert_eq!(path_of(&own), None);
+    }
+
     /// Review M1: a line of the sign-in's output that holds a code the helper wrote to its
     /// stdin (a sign-in that echoes it, in an error line) never leaves the helper.
     #[tokio::test]
@@ -577,6 +614,7 @@ mod tests {
             args: vec!["-c", "echo 'Paste code here if prompted > '; read line"],
             env: Vec::new(),
             reads_code: true,
+            path: None,
         };
         let (started, stdin) = super::start(&waits).unwrap();
         let (frames, _received) = tokio::sync::mpsc::channel(64);

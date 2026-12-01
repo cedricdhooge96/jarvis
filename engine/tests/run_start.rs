@@ -528,6 +528,27 @@ fn a_start_with_no_logged_in_host_shows_why_once_every_host_reported() {
     );
 }
 
+/// Issue #24: with no `gh` on the machine (no path set, none on its `PATH`), the board error
+/// names that, not a login.
+#[test]
+fn a_start_with_no_gh_on_the_machine_says_gh_was_not_found_on_its_path() {
+    let site = Site::new();
+    fs::remove_file(site.path("bin/gh")).unwrap();
+    let fake = fake();
+    let mut engine = serve_until(&site, &fake, &[], common::CLONES.len(), |host| {
+        host["probe"].is_object() && host["probe"]["gh"].is_null()
+    });
+
+    let unread = engine.run(&project());
+
+    assert_eq!(
+        batch(&unread.value)["boardError"],
+        "gh was not found on this machine's PATH: install it in Settings, Machines, or set its \
+         gh path there, then Rescan"
+    );
+    assert_eq!(batch(&unread.value)["state"], "booting");
+}
+
 /// 3B-U4, Ruling F-a: a Run that shows `NO_GH` asks for the logins again at its next read, so
 /// a `gh auth login` meanwhile lets the same Run go on, with no new start and no Rescan.
 #[test]

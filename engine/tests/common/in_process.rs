@@ -103,10 +103,12 @@ fn connected_after(
         &format!(
             // GIT_ALLOW_PROTOCOL: a clone the engine starts (P5-R38) takes only local files,
             // never GitHub's.
-            "#!/bin/sh\n{before}unset RUST_LOG\nexport HOME={} PATH={} FAKE_CLAUDE_FIXTURES={} \
+            // SHELL: one that reads no profile, so the probe's `PATH` is the site's (issue #24).
+            "#!/bin/sh\n{before}unset RUST_LOG\nexport HOME={} PATH={} SHELL={} FAKE_CLAUDE_FIXTURES={} \
              FAKE_CLAUDE_LOG={} CLAUDE_CONFIG_DIR={} GIT_ALLOW_PROTOCOL=file\nexec {} \"$@\"\n",
             path_of("home"),
             path_of("path"),
+            path_of("plain-shell"),
             path_of("claude"),
             path_of("claude.log"),
             quoted(site.claude_config().to_str().unwrap()),

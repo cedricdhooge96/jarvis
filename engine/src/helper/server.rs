@@ -2,8 +2,9 @@
 //!
 //! One loop owns the helper's state: the tools of the last probe, the real paths of the last
 //! scan's clones, the command `PATH` (read once, from `hello` on, `command::command_env`, with whether an API key is set there; a
-//! probe waits for it, as it looks for the command reviewers `codex` and `gemini` there) and
-//! the running calls. It starts each `exec`, `serve` and `command` itself, so a `cancel` always
+//! probe waits for it, as it looks for the tools and the command reviewers `codex` and
+//! `gemini` there, issue #24: the `PATH` it searched is the one their versions, login checks,
+//! token and sign-ins run with) and the running calls. It starts each `exec`, `serve` and `command` itself, so a `cancel` always
 //! finds a call that was started (a `command` or `serve` that waits for the command `PATH` is
 //! a pending request until then), each `install`'s recipe (`install`), each `login`'s sign-in (`login`, which takes the `input`s of its id) and each `clone`'s (`clone`, user-flow P5 D11). Slow work (a probe, a scan, a login check, a call) runs on
 //! its own task and comes back to the loop, which updates the state before the reply is
@@ -39,7 +40,7 @@ use super::{clone, install, login, ports, read, serve, stage, trust};
 use crate::domain::tools::{SignInCode, Tool};
 use crate::host::protocol::{
     Auth, ClaudeAuth, CommandCall, Exec, GhAuth, HELPER_PROTOCOL, HelperErrorCode, HelperReply,
-    HelperRequest, MAX_LINE_BYTES, Probe, StagedFile, ToolInfo,
+    HelperRequest, MAX_LINE_BYTES, PathFrom, Probe, StagedFile, ToolInfo,
 };
 use crate::lines::{Line, LineReader};
 use crate::store::{Clock as _, SystemClock};
@@ -109,6 +110,7 @@ where
         done: done_tx,
         grace,
         tools: HashMap::new(),
+        tool_path: None,
         clones: Vec::new(),
         calls: HashMap::new(),
         pending: HashMap::new(),
@@ -146,11 +148,12 @@ where
 
 /// What a task hands back to the loop.
 enum Finished {
-    /// A probe: the reply, and the tools it found for `exec`.
+    /// A probe: the reply, the tools it found for `exec`, and the `PATH` they run with.
     Probed {
         id: String,
         probe: Probe,
         tools: HashMap<ProbedTool, PathBuf>,
+        tool_path: OsString,
     },
     /// A scan: the clones and roots, and the clones' real paths for `exec`'s `cwd` check.
     Scanned {
@@ -202,6 +205,9 @@ struct Server {
     grace: Duration,
     /// The last probe's tools.
     tools: HashMap<ProbedTool, PathBuf>,
+    /// The `PATH` the last probe searched, which its tools' login checks and sign-ins run with
+    /// (issue #24); none before the first probe, when no tool is known either.
+    tool_path: Option<OsString>,
     /// The real paths of the last scan's clones.
     clones: Vec<PathBuf>,
     /// The running calls, by id.
@@ -285,26 +291,16 @@ impl Server {
                 tracing::debug!(id, "probe");
                 let command_path = Arc::clone(&self.command_path);
                 self.spawn_pending(id.clone(), async move {
-                    let (probe, tools) = run_probe(&overrides, &command_path).await;
-                    Finished::Probed { id, probe, tools }
+                    let (probe, tools, tool_path) = run_probe(&overrides, &command_path).await;
+                    Finished::Probed {
+                        id,
+                        probe,
+                        tools,
+                        tool_path,
+                    }
                 });
             }
-            HelperRequest::Auth { id } => {
-                tracing::debug!(id, "auth");
-                let claude = self.tools.get(&ProbedTool::Claude).cloned();
-                let gh = self.tools.get(&ProbedTool::Gh).cloned();
-                self.spawn_pending(id.clone(), async move {
-                    let auth = Auth {
-                        claude: claude_auth(claude.as_deref()).await,
-                        gh: gh_auth(gh.as_deref()).await,
-                    };
-                    let reply = HelperReply::Auth {
-                        id: id.clone(),
-                        auth,
-                    };
-                    Finished::Reply { id, reply }
-                });
-            }
+            HelperRequest::Auth { id } => self.auth(id),
             HelperRequest::Clones { id, roots } => {
                 tracing::debug!(id, roots = roots.len(), "clones");
                 self.pending.insert(id.clone(), None);
@@ -381,13 +377,35 @@ impl Server {
         }
     }
 
+    /// `auth`: the last probe's tools' login checks, on the `PATH` it searched, on a task a
+    /// `cancel` can abort.
+    fn auth(&mut self, id: String) {
+        tracing::debug!(id, "auth");
+        let claude = self.tools.get(&ProbedTool::Claude).cloned();
+        let gh = self.tools.get(&ProbedTool::Gh).cloned();
+        let path = self.tool_path.clone();
+        self.spawn_pending(id.clone(), async move {
+            let path = path.as_deref();
+            let auth = Auth {
+                claude: claude_auth(claude.as_deref(), path).await,
+                gh: gh_auth(gh.as_deref(), path).await,
+            };
+            let reply = HelperReply::Auth {
+                id: id.clone(),
+                auth,
+            };
+            Finished::Reply { id, reply }
+        });
+    }
+
     /// `token`: `gh auth token` on a task a `cancel` can abort.
     fn token(&mut self, id: String) {
         // The value is never logged: only that a token was asked for.
         tracing::debug!(id, "token");
         let gh = self.tools.get(&ProbedTool::Gh).cloned();
+        let path = self.tool_path.clone();
         self.spawn_pending(id.clone(), async move {
-            let reply = token(id.clone(), gh.as_deref()).await;
+            let reply = token(id.clone(), gh.as_deref(), path.as_deref()).await;
             Finished::Reply { id, reply }
         });
     }
@@ -672,7 +690,7 @@ impl Server {
     /// takes each `input` of its id.
     async fn login(&mut self, id: String, tool: Tool) {
         let recipe = match login::recipe(tool, &self.tools) {
-            Ok(recipe) => recipe,
+            Ok(recipe) => recipe.on_path(self.tool_path.clone()),
             Err(refusal) => return self.send(refused(id, &refusal)).await,
         };
         tracing::debug!(id, ?tool, "login");
@@ -842,8 +860,14 @@ impl Server {
                 tracing::debug!(id, "a cancelled request's result, dropped");
                 return;
             }
-            Finished::Probed { id, probe, tools } => {
+            Finished::Probed {
+                id,
+                probe,
+                tools,
+                tool_path,
+            } => {
                 self.tools = tools;
+                self.tool_path = Some(tool_path);
                 HelperReply::Probe { id, probe }
             }
             Finished::Scanned { id, scan, real } => {
@@ -1019,19 +1043,25 @@ fn in_wsl_at(marker: &Path) -> bool {
 /// The command reviewers the probe looks for on the command `PATH` (D10: the presets).
 const REVIEWERS: [&str; 2] = ["codex", "gemini"];
 
-/// Finds the tools on this process's `PATH` (or at their overrides) and the command reviewers
-/// on the command `PATH` (read first if no `hello` started it), and reads their versions.
+/// What a probe hands back to the loop: its reply, the tools it found, and the `PATH` they
+/// run with (the folders it searched), which `auth` and `login` use too.
+type Probed = (Probe, HashMap<ProbedTool, PathBuf>, OsString);
+
+/// Finds the tools (at their overrides, else on the command `PATH`, read first if no `hello`
+/// started it, issue #24: a Dock start's own `PATH` is launchd's) and the command reviewers,
+/// and reads their versions on that `PATH` (an npm install of `claude` is an `env node`
+/// script that finds nvm's `node` there).
 async fn run_probe(
     overrides: &ToolOverrides,
     command_path: &OnceCell<command::CommandEnv>,
-) -> (Probe, HashMap<ProbedTool, PathBuf>) {
+) -> Probed {
     let home = std::env::home_dir();
+    let command_env = command_path.get_or_init(command::command_env).await;
+    let command_path = &command_env.path;
     // C4: `~/.local/bin`, where an install from Jarvis puts a tool, even while `PATH` lacks it.
-    let path_var = probe::with_local_bin(
-        &std::env::var_os("PATH").unwrap_or_default(),
-        home.as_deref(),
-    );
+    let path_var = probe::with_local_bin(command_path, home.as_deref());
     let in_wsl = in_wsl_at(Path::new(WSL_INTEROP));
+    let tool_path = command::child_path(&path_var, in_wsl);
     let mut tools = HashMap::new();
     let mut info = |tool: ProbedTool| {
         let found = probe::find_tool(tool, &path_var, overrides, in_wsl)?;
@@ -1048,12 +1078,10 @@ async fn run_probe(
         info(ProbedTool::Gh),
         info(ProbedTool::Git),
     );
-    let command_env = command_path.get_or_init(command::command_env).await;
-    let command_path = &command_env.path;
     let probe = Probe {
-        claude: tool_info(claude).await,
-        gh: tool_info(gh).await,
-        git: tool_info(git).await,
+        claude: tool_info(claude, &tool_path).await,
+        gh: tool_info(gh, &tool_path).await,
+        git: tool_info(git, &tool_path).await,
         reviewers: reviewers(command_path, in_wsl).await,
         // D16: set in the helper's own environment or in the interactive shell's; never its value.
         api_key: probe::api_key_set(|name| std::env::var_os(name)) || command_env.api_key,
@@ -1066,11 +1094,19 @@ async fn run_probe(
             .into_iter()
             .filter(|folder| folder.to_str().is_some())
             .collect(),
+        path_from: Some(if command_env.from_shell {
+            PathFrom::Shell
+        } else {
+            PathFrom::Own
+        }),
+        started_without_shell_path: probe::started_without_shell_path(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ),
         // Read last, past the tools' `--version` runs, so the reply carries the clock as it is
         // now: the fields are evaluated in this order.
         now: Some(SystemClock.now()),
     };
-    (probe, tools)
+    (probe, tools, tool_path)
 }
 
 /// Each of [`REVIEWERS`] found on `command_path`, with its version read on that `PATH` (an npm
@@ -1094,9 +1130,10 @@ async fn reviewers(command_path: &OsString, in_wsl: bool) -> BTreeMap<String, To
     first.into_iter().chain(second).collect()
 }
 
-async fn tool_info(path: Option<PathBuf>) -> Option<ToolInfo> {
+/// A tool the probe found, with its version read with `tool_path` as its `PATH`.
+async fn tool_info(path: Option<PathBuf>, tool_path: &OsStr) -> Option<ToolInfo> {
     let path = path?;
-    let version = version_of(&path, None, TOOL_TIMEOUT).await;
+    let version = version_of(&path, Some(tool_path), TOOL_TIMEOUT).await;
     Some(ToolInfo { path, version })
 }
 
@@ -1122,11 +1159,11 @@ const CLAUDE_ACCOUNT_FIELD: &str = "email";
 
 /// `claude auth status --json`: logged in when it exits 0 and says `loggedIn: true`, with the
 /// account its [`CLAUDE_ACCOUNT_FIELD`] names, when it names one.
-async fn claude_auth(claude: Option<&Path>) -> ClaudeAuth {
+async fn claude_auth(claude: Option<&Path>, path_var: Option<&OsStr>) -> ClaudeAuth {
     let Some(claude) = claude else {
         return ClaudeAuth::default();
     };
-    let status = output(claude, &["auth", "status", "--json"])
+    let status = output(claude, &["auth", "status", "--json"], path_var)
         .await
         .filter(|out| out.status.success())
         .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok());
@@ -1149,15 +1186,15 @@ async fn claude_auth(claude: Option<&Path>) -> ClaudeAuth {
 /// names. Its `--json` form always exits 0, so the text form is read. `--active` first (a
 /// broken second account must not read as logged out); a `gh` before 2.40 has no such flag
 /// and exits 1 on it, so a failure asks again without it.
-async fn gh_auth(gh: Option<&Path>) -> GhAuth {
+async fn gh_auth(gh: Option<&Path>, path_var: Option<&OsStr>) -> GhAuth {
     const STATUS: [&str; 4] = ["auth", "status", "--hostname", "github.com"];
     let Some(gh) = gh else {
         return GhAuth::default();
     };
     let active = [STATUS.as_slice(), &["--active"]].concat();
-    let mut out = output(gh, &active).await;
+    let mut out = output(gh, &active, path_var).await;
     if !out.as_ref().is_some_and(|out| out.status.success()) {
-        out = output(gh, &STATUS).await;
+        out = output(gh, &STATUS, path_var).await;
     }
     let Some(out) = out.filter(|out| out.status.success()) else {
         return GhAuth::default();
@@ -1188,7 +1225,7 @@ fn gh_login(text: &str) -> Option<String> {
 
 /// `gh auth token`, as the `token` reply. Neither the token nor `gh`'s output is logged or
 /// put in an error.
-async fn token(id: String, gh: Option<&Path>) -> HelperReply {
+async fn token(id: String, gh: Option<&Path>, path_var: Option<&OsStr>) -> HelperReply {
     let Some(gh) = gh else {
         return error(
             Some(id),
@@ -1196,7 +1233,8 @@ async fn token(id: String, gh: Option<&Path>) -> HelperReply {
             "gh was not found by the last probe",
         );
     };
-    let Some(out) = output(gh, &["auth", "token", "--hostname", "github.com"]).await else {
+    let Some(out) = output(gh, &["auth", "token", "--hostname", "github.com"], path_var).await
+    else {
         return error(Some(id), HelperErrorCode::Io, "gh auth token did not run");
     };
     let token = String::from_utf8(out.stdout)
@@ -1212,10 +1250,11 @@ async fn token(id: String, gh: Option<&Path>) -> HelperReply {
 }
 
 /// Runs `program args` with no stdin and its output captured, in a process group of its own
-/// that is killed after [`TOOL_TIMEOUT`] (and once it ends, for what it left behind); none
-/// when it could not run or ran out of time. Its output is never logged.
-async fn output(program: &Path, args: &[&str]) -> Option<Output> {
-    output_with(program, args, None, TOOL_TIMEOUT).await
+/// that is killed after [`TOOL_TIMEOUT`] (and once it ends, for what it left behind), with
+/// `path_var` as its `PATH` when given (the last probe's); none when it could not run or ran
+/// out of time. Its output is never logged.
+async fn output(program: &Path, args: &[&str], path_var: Option<&OsStr>) -> Option<Output> {
+    output_with(program, args, path_var, TOOL_TIMEOUT).await
 }
 
 /// [`output`], with `path_var` as the program's `PATH` when given, and `limit` for

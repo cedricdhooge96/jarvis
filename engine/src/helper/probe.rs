@@ -9,6 +9,11 @@
 //! the folder exists, so the first probe after an install would not find the tool.
 //!
 //! [`api_key_set`] says whether an API key is set (user-flow P5, D16): a flag, never the value.
+//!
+//! The `PATH` the probe searches is the command `PATH` (`command::command_env`: the user's
+//! interactive shell's, else the helper's own), so a Worker gets the `PATH` a check runs on
+//! (issue #24). [`started_without_shell_path`] says the helper's own is launchd's
+//! [`LAUNCHD_PATH`]: Jarvis started from the Dock, Finder or Spotlight.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -76,6 +81,18 @@ pub(crate) fn config_dir_var() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+/// The `PATH` launchd gives an app started from the Dock, Finder or Spotlight: the system's
+/// folders only, none of Homebrew's or a version manager's (issue #24).
+pub(crate) const LAUNCHD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// Whether `own`, the helper's own `PATH`, is launchd's [`LAUNCHD_PATH`] (issue #24): Jarvis
+/// started without the user's shell's `PATH`. Exactly that value: a terminal's start, or a
+/// profile's, adds a folder to it.
+#[must_use]
+pub(crate) fn started_without_shell_path(own: &OsStr) -> bool {
+    own == LAUNCHD_PATH
 }
 
 /// The variables that hold an API key the agent tool would use over the user's plan (D16).
@@ -176,8 +193,23 @@ mod tests {
 
     use super::{
         ProbedTool, ToolOverrides, api_key_set, candidates, config_dir, find_tool,
-        searched_folders, with_local_bin,
+        searched_folders, started_without_shell_path, with_local_bin,
     };
+
+    /// Issue #24: launchd's `PATH` exactly is a start from the Dock; one folder more is not.
+    #[test]
+    fn launchds_own_path_is_a_start_without_the_shells_path() {
+        assert!(started_without_shell_path(
+            "/usr/bin:/bin:/usr/sbin:/sbin".as_ref()
+        ));
+        for other in [
+            "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "/usr/bin:/bin",
+            "",
+        ] {
+            assert!(!started_without_shell_path(other.as_ref()), "{other}");
+        }
+    }
 
     /// C4: the probe after an install finds the tool in `~/.local/bin` while `PATH` lacks it,
     /// after `PATH`'s own folders; a `PATH` that holds it already is kept as it is.

@@ -2,7 +2,9 @@
 //! groups.
 //!
 //! Each test spawns the real binary with `PATH` set to a temp folder of stub `claude`, `gh`
-//! and `git` scripts (then `/usr/bin` and `/bin` for the stubs' own `sh`, `sleep` and `cat`).
+//! and `git` scripts (then `/usr/bin` and `/bin` for the stubs' own `sh`, `sleep` and `cat`),
+//! and `SHELL` a plain shell that reads no profile (issue #24: the probe looks on the
+//! interactive shell's `PATH`, which a machine's profile would change), unless a test gives one.
 //! Every read waits at most [`READ_TIMEOUT`], so a helper that hangs fails the test instead of
 //! blocking it. Unix only: the stubs are `#!/bin/sh` scripts.
 
@@ -29,7 +31,7 @@ use jarvis_engine::host::protocol::HELPER_PROTOCOL;
 use jarvis_engine::store::{Clock as _, SystemClock};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use testkit::proc::{gone, script};
+use testkit::proc::{gone, plain_shell, script};
 
 /// The longest wait for a frame that should come. Only a hang reaches it, so it is far above a
 /// fast run: 16 test threads on a 4-core hosted runner once took over 5 s for one frame.
@@ -49,6 +51,9 @@ case "$1" in
   *) exit 64 ;;
 esac
 "#;
+
+/// The `PATH` launchd gives an app started from the Dock, Finder or Spotlight (issue #24).
+const LAUNCHD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 const GH: &str = r#"#!/bin/sh
 case "$1 $2" in
@@ -106,6 +111,7 @@ impl Host {
         }
         fs::create_dir_all(dir.path().join("home")).unwrap();
         fs::create_dir_all(dir.path().join("config")).unwrap();
+        plain_shell(&dir.path().join("plain-shell"));
         let clone = dir.path().join("repos").join("acme-demo");
         fs::create_dir_all(clone.join(".git")).unwrap();
         fs::create_dir_all(clone.join("src")).unwrap();
@@ -148,11 +154,15 @@ impl Host {
         self.spawn(&[], None)
     }
 
-    /// The helper as an `ssh` host's launcher starts it, with `shell` as `$SHELL` (none: unset).
+    /// The helper as an `ssh` host's launcher starts it, with `shell` as `$SHELL` (none: empty,
+    /// which the helper reads as unset).
     fn login_helper(&self, shell: Option<&Path>) -> Helper {
-        let shell = shell.map(|shell| shell.to_str().unwrap());
-        let env: Vec<_> = shell.iter().map(|shell| ("SHELL", *shell)).collect();
-        self.spawn_with(&["--login-env"], &env, Some(&self.path("config")))
+        let shell = shell.map_or("", |shell| shell.to_str().unwrap());
+        self.spawn_with(
+            &["--login-env"],
+            &[("SHELL", shell)],
+            Some(&self.path("config")),
+        )
     }
 
     /// A login shell at `<temp>/<name>`: `body`, called as `$SHELL -lc <script>`.
@@ -173,7 +183,7 @@ impl Host {
             .arg("host")
             .args(args)
             .env_remove("RUST_LOG")
-            .env_remove("SHELL")
+            .env("SHELL", self.path("plain-shell"))
             .env_remove("CLAUDE_CONFIG_DIR")
             .env("PATH", path_var)
             .env("HOME", self.path("home"))
@@ -375,21 +385,23 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
 /// Helper 7 (user flow P5, Task 1) goes with engine 0.7.1: a host whose helper is 0.7.0 gets
 /// this build at its next `hello`. Issue #9 changed what a `serve` does (its stdout read, its
 /// `exit`'s `tail` filled), not a frame's shape: the `exit` frame's `tail` was there, and an
-/// engine reads a `serve`'s exit with no `tail` as before, so the protocol stays 7.
+/// engine reads a `serve`'s exit with no `tail` as before, so the protocol stays 7. Helper 8
+/// (issue #24: the probe looks on the interactive shell's `PATH`, its reply's `pathFrom` and
+/// `startedWithoutShellPath`) goes with engine 0.7.2.
 #[test]
-fn the_version_is_0_7_1_and_helper_7() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.1", 7));
+fn the_version_is_0_7_2_and_helper_8() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.2", 8));
 }
 
 #[test]
-fn hello_answers_protocol_7() {
+fn hello_answers_protocol_8() {
     let host = Host::new();
     let mut helper = host.helper(&[]);
     let reply = helper.ask(&json!({"type": "hello", "id": "h", "protocol": HELPER_PROTOCOL}));
     assert_eq!(
         reply,
         json!({
-            "type": "hello", "id": "h", "protocol": 7,
+            "type": "hello", "id": "h", "protocol": 8,
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH
         })
@@ -421,9 +433,86 @@ fn probe_finds_the_stub_tools() {
             "home": host.path("home"),
             "config": host.path("config"),
             "path": [bin, "/usr/bin", "/bin", host.local_bin()],
+            "pathFrom": "shell",
             "apiKey": false
         })
     );
+}
+
+/// A folder `shell/bin` only the interactive shell's `PATH` holds (as nvm's, which `.zshrc`
+/// loads), with `claude` and `gh` there and `fakenode`, which `claude` needs on its `PATH` (an
+/// npm install is an `env node` script); and that shell, which puts it and the stubs' folder
+/// before the `PATH` it was given.
+fn dock_shell(host: &Host) -> (PathBuf, PathBuf) {
+    let folder = host.path("shell/bin");
+    fs::create_dir_all(&folder).unwrap();
+    fs::rename(host.bin().join("gh"), folder.join("gh")).unwrap();
+    fs::remove_file(host.bin().join("claude")).unwrap();
+    let claude = CLAUDE.replacen(
+        "#!/bin/sh\n",
+        "#!/bin/sh\ncommand -v fakenode >/dev/null || exit 127\n",
+        1,
+    );
+    script(&folder.join("claude"), &claude);
+    script(&folder.join("fakenode"), "#!/bin/sh\n");
+    let shell = host.login_shell(
+        "interactive",
+        &format!(
+            "PATH=\"{}:{}:$PATH\"; export PATH\nexec /bin/sh -c \"$2\"",
+            folder.display(),
+            host.bin().display()
+        ),
+    );
+    (folder, shell)
+}
+
+/// Issue #24: Jarvis started from the Dock has launchd's `PATH`. The probe looks for the tools
+/// on the interactive shell's `PATH` (as a check runs on), reads their versions and logins on
+/// it, reports it as the `PATH` it searched, and says the helper started without it.
+#[test]
+fn a_dock_start_probes_the_tools_on_the_interactive_shells_path() {
+    let host = Host::new();
+    let (folder, shell) = dock_shell(&host);
+    let mut helper = host.helper(&[("SHELL", shell.to_str().unwrap()), ("PATH", LAUNCHD_PATH)]);
+    let reply = helper.ask(&json!({"type": "probe", "id": "p", "overrides": {}}));
+    assert_eq!(
+        reply["claude"],
+        json!({"path": folder.join("claude"), "version": "2.1.0 (Claude Code)"}),
+        "{reply}"
+    );
+    assert_eq!(reply["gh"]["path"], json!(folder.join("gh")), "{reply}");
+    assert_eq!(
+        reply["git"]["path"],
+        json!(host.bin().join("git")),
+        "{reply}"
+    );
+    let mut path = vec![
+        folder.to_str().unwrap().to_owned(),
+        host.bin().to_str().unwrap().to_owned(),
+    ];
+    path.extend(LAUNCHD_PATH.split(':').map(str::to_owned));
+    path.push(host.local_bin().to_str().unwrap().to_owned());
+    assert_eq!(searched(&reply), path, "{reply}");
+    assert_eq!(reply["pathFrom"], "shell", "{reply}");
+    assert_eq!(reply["startedWithoutShellPath"], true, "{reply}");
+    let reply = helper.ask(&json!({"type": "auth", "id": "a"}));
+    assert_eq!(reply["claude"]["loggedIn"], true, "{reply}");
+}
+
+/// Issue #24: a shell that gives no `PATH` leaves the helper's own, launchd's: no tool there,
+/// and the probe says where its `PATH` came from.
+#[test]
+fn a_dock_start_whose_shell_gives_no_path_probes_the_helpers_own() {
+    let host = Host::new();
+    let shell = host.login_shell("broken", "exit 1");
+    let mut helper = host.helper(&[("SHELL", shell.to_str().unwrap()), ("PATH", LAUNCHD_PATH)]);
+    let reply = helper.ask(&json!({"type": "probe", "id": "p", "overrides": {}}));
+    assert_eq!(reply["claude"], Value::Null, "{reply}");
+    assert_eq!(reply["pathFrom"], "own", "{reply}");
+    assert_eq!(reply["startedWithoutShellPath"], true, "{reply}");
+    let mut path: Vec<String> = LAUNCHD_PATH.split(':').map(str::to_owned).collect();
+    path.push(host.local_bin().to_str().unwrap().to_owned());
+    assert_eq!(searched(&reply), path, "{reply}");
 }
 
 /// A profile that adds the folder `added` to `PATH`, then what the shell was given.

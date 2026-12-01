@@ -9,6 +9,7 @@ import type { HostTestResult } from "../protocol/generated/HostTestResult";
 import type { HostView } from "../protocol/generated/HostView";
 import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
+import { NO_SHELL_PATH_LINE, STARTED_WITHOUT_SHELL_PATH } from "../model/machines";
 import { READ_ONLY_TAG, readOnlyLine } from "../model/role";
 import { useSshAdd } from "../hooks/useSshAdd";
 import { MachinesSection, type MachinesSectionProps } from "./MachinesSection";
@@ -230,6 +231,21 @@ describe("the Hosts section", () => {
     expect(within(rowOf("globex")).getByText("connecting")).toBeTruthy();
     expect(within(local).getByRole<HTMLInputElement>("textbox", { name: "claude path of This PC" }).value).toBe("/opt/acme/claude");
     expect(within(rowOf("globex")).getByRole<HTMLInputElement>("textbox", { name: "gh path of globex" }).value).toBe("/usr/local/bin/gh");
+  });
+
+  test("a machine's details list the PATH its helper searched, and a Dock start with no shell PATH is the card's gold line (issue #24)", () => {
+    const launchd = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/Users/reviewer-a/.local/bin"];
+    const dock: HostView = { ...LOCAL, name: "This Mac", system: "macOS", probe: { ...LOCAL.probe!, path: launchd, pathFrom: "own", startedWithoutShellPath: true } };
+    const shell: HostView = { ...LOCAL, probe: { ...LOCAL.probe!, path: ["/opt/homebrew/bin", ...launchd], pathFrom: "shell", startedWithoutShellPath: true } };
+    mount([dock, shell]);
+    const folders = (name: string) => [...rowOf(name).querySelectorAll("[data-part=helper-path] dd > span")].map((line) => line.textContent);
+    expect(folders("This Mac")).toEqual(launchd);
+    expect(folders("This PC")).toEqual(["/opt/homebrew/bin", ...launchd]);
+    expect(within(rowOf("This Mac")).getByText(NO_SHELL_PATH_LINE).dataset.part).toBe("path-note");
+    expect(within(rowOf("This PC")).getByText(`${STARTED_WITHOUT_SHELL_PATH}: it uses the one your shell gives.`).dataset.part).toBe("path-note");
+    const lines = (name: string) => [...document.querySelectorAll(`[data-machine="${name}"] [data-part=path-line]`)].map((line) => line.textContent);
+    expect(lines("This Mac")).toEqual([NO_SHELL_PATH_LINE]);
+    expect(lines("This PC")).toEqual([]);
   });
 
   test("no card has Remove: an untick removes a WSL or SSH machine (P5-R27, D4)", () => {

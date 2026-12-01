@@ -13,6 +13,21 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
+/// A shell for a helper's `SHELL` that reads no profile: called as `-lc <script>` (the login
+/// environment) or `-ilc <script>` (the command `PATH`, which the probe looks for the tools on,
+/// issue #24), it runs the script with the environment it was given, so the helper's tools
+/// are the ones on the `PATH` the test set (e2e's `PLAIN_SHELL`). A machine's profile would put
+/// its own folders first, and its real `claude` or `gh` with them.
+pub const PLAIN_SHELL: &str = "#!/bin/sh\nexec /bin/sh -c \"$2\"\n";
+
+/// Writes [`PLAIN_SHELL`] at `path`, for a helper's `SHELL`.
+///
+/// # Panics
+/// As [`script`].
+pub fn plain_shell(path: &Path) {
+    script(path, PLAIN_SHELL);
+}
+
 /// Writes an executable script at `path`. The test process never opens it for writing: another
 /// test's fork would inherit that fd until its `exec`, and running the script meanwhile fails
 /// with `ETXTBSY`. So the text goes to a source file beside it (`<path>.src`) and `cp`, a
