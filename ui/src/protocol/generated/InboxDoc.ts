@@ -475,6 +475,17 @@ close: boolean,
  */
 startAgain?: boolean, 
 /**
+ * With `close` (issue #14): each Item that did not start stays in the closed batch,
+ * so nothing rates, asks or starts it, and its open Questions go. Absent: false.
+ */
+dropQuestions?: boolean, 
+/**
+ * Remove the closed batch (issue #14, `batch_remove`): the batch, the Items that stay
+ * in it, their Questions, its cards, its docs and its report leave the store. Never a
+ * GitHub write. Absent: false.
+ */
+remove?: boolean, 
+/**
  * When the HUD wrote it.
  */
 at: Timestamp, 

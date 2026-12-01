@@ -2022,13 +2022,18 @@ pub struct Patch {
     /// beside its work: the store appends them to `routing.jsonl` once the commit landed, and
     /// never stores them.
     pub events: Vec<RoutingLine>,
+    /// Each doc the commit deletes from the inbox once its own docs went in: a closed batch's
+    /// Remove (issue #14, `batch_remove`). The store applies it; nothing else writes it.
+    pub dropped: BTreeSet<InboxId>,
 }
 
 impl Patch {
-    /// Folds `other`, a rule's patch decided on this one's state, into this one: its docs, its
-    /// Questions to notify, its work and its routing lines. Its state, if any, is returned for the caller to go on from.
+    /// Folds `other`, a rule's patch decided on this one's state, into this one: its docs (and
+    /// the docs it drops), its Questions to notify, its work and its routing lines. Its state,
+    /// if any, is returned for the caller to go on from.
     fn fold(&mut self, other: Self) -> Option<HudState> {
         self.inbox.extend(other.inbox);
+        self.dropped.extend(other.dropped);
         self.asked.extend(other.asked);
         self.work.extend(other.work);
         self.events.extend(other.events);
@@ -2202,16 +2207,17 @@ fn routed(
     patch
 }
 
-/// `inbox` with `patch`'s docs over it.
+/// `inbox` with `patch`'s docs over it, and without the docs it drops.
 fn with_patch_docs<'a>(
     inbox: &'a BTreeMap<InboxId, InboxDoc>,
     patch: &Patch,
 ) -> Cow<'a, BTreeMap<InboxId, InboxDoc>> {
-    if patch.inbox.is_empty() {
+    if patch.inbox.is_empty() && patch.dropped.is_empty() {
         return Cow::Borrowed(inbox);
     }
     let mut docs = inbox.clone();
     docs.extend(patch.inbox.clone());
+    docs.retain(|id, _| !patch.dropped.contains(id));
     Cow::Owned(docs)
 }
 
@@ -10903,6 +10909,7 @@ fn boarded(
         asked,
         work,
         events: Vec::new(),
+        dropped: BTreeSet::new(),
     }
 }
 
@@ -11710,6 +11717,7 @@ fn changed(
         asked,
         work,
         events: Vec::new(),
+        dropped: BTreeSet::new(),
     }
 }
 

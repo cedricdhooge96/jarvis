@@ -270,7 +270,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
     const allBatches = read.workspace?.batches ?? NO_BATCHES;
     return {
       // The Batches list and each batch's report in the board's words (Ruling R19, board 6.3).
-      batchList: batchEntries({ workspace: read.workspace, items: read.items, batchViews: snapshot?.batchViews ?? {}, reports: snapshot?.reports ?? {}, inbox: snapshot?.inbox ?? NO_INBOX }),
+      batchList: batchEntries({ workspace: read.workspace, items: read.items, questions: Object.values(snapshot?.state?.questions ?? {}), batchViews: snapshot?.batchViews ?? {}, reports: snapshot?.reports ?? {}, inbox: snapshot?.inbox ?? NO_INBOX }),
       reports: Object.fromEntries(
         Object.entries(snapshot?.reports ?? {}).flatMap(([id, report]) => {
           const batch = allBatches[id];

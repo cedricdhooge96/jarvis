@@ -750,3 +750,97 @@ fn a_close_hands_a_listed_item_to_the_other_batch() {
         "no left line"
     );
 }
+
+/// Every string `value` holds, keys included.
+fn strings_of(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(values) => values.iter().for_each(|value| strings_of(value, out)),
+        Value::Object(map) => {
+            for (key, value) in map {
+                out.push(key.clone());
+                strings_of(value, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The writes the fake GitHub served: each REST call but a read, and each GraphQL mutation.
+fn writes(fake: &testkit::github::FakeGithub) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|request| {
+            if request.path.ends_with("/graphql") {
+                request.body.as_ref().is_some_and(|body| {
+                    body["query"]
+                        .as_str()
+                        .is_some_and(|query| query.trim_start().starts_with("mutation"))
+                })
+            } else {
+                request.method != "GET"
+            }
+        })
+        .count()
+}
+
+/// Issue #14 end to end: b1 waits at its start card; a close that drops the Questions keeps its
+/// Items that did not start in it, and its Remove deletes the batch, its Items, their Questions,
+/// its cards and its docs from `store.json`, with no GitHub write. `batchIds` stays.
+#[test]
+fn a_closed_batchs_remove_leaves_no_field_that_names_it() {
+    let site = Site::new();
+    let fake = fake();
+    let mut engine = in_process::serve(&site, &fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    engine.current_once(|frame| at_its_gate(frame, "b1"));
+
+    engine.send(
+        &json!({"type": "inbox.add", "req": "c", "id": "1793534400090-batch-settings-c",
+        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "close": true, "dropQuestions": true, "at": "2026-11-01T12:07:00.000Z",
+        "doneAt": null, "note": null}}),
+    );
+    let closed =
+        engine.until(|frame| frame["state"]["workspace"]["batches"]["b1"]["state"] == "closed");
+    assert!(
+        closed["state"]["questions"]
+            .as_object()
+            .is_none_or(|questions| questions.keys().all(|id| !id.starts_with("b1-"))),
+        "its open start card goes"
+    );
+    let written = writes(&fake);
+
+    engine.send(
+        &json!({"type": "inbox.add", "req": "r", "id": "1793534400100-batch-settings-r",
+        "doc": {"kind": "batchSettings", "batch": "b1", "agentsAtOnce": null, "newItems": null,
+        "close": false, "remove": true, "at": "2026-11-01T12:08:00.000Z",
+        "doneAt": null, "note": null}}),
+    );
+    let removed = engine.until(|frame| frame["state"]["workspace"]["batches"].get("b1").is_none());
+    assert!(
+        removed["state"]["items"]
+            .as_object()
+            .is_none_or(|items| items.values().all(|item| item["batch"] != "b1")),
+        "no Item of b1 is left"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(writes(&fake), written, "a Remove writes nothing to GitHub");
+
+    let stored: Value =
+        serde_json::from_str(&std::fs::read_to_string(site.path("data/store.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        stored["hud"]["workspace"]["batchIds"], 1,
+        "no id is used again"
+    );
+    let mut found = Vec::new();
+    strings_of(&stored["hud"], &mut found);
+    strings_of(&stored["inbox"], &mut found);
+    let named: Vec<&String> = found
+        .iter()
+        .filter(|text| *text == "b1" || text.starts_with("b1-"))
+        .collect();
+    assert_eq!(named, Vec::<&String>::new(), "the store names b1 nowhere");
+}

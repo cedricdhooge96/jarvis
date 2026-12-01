@@ -427,11 +427,13 @@ pub(crate) fn left_closed_line(name: &str) -> String {
 /// Whether an Item of a batch that closes becomes loose (Ruling R16): it has not ended (not
 /// `done`, not skipped, not left blocked by the user's end card, P3 Task 6). One not started
 /// ([`was_started`]) waits for the user's Yes (R12); a running one goes on as loose work. An
-/// Item that ended stays in the closed batch, for its report.
+/// Item that ended stays in the closed batch, for its report, unless its Worker is live: an
+/// Item with a live Worker always leaves, so none stays in a closed batch (issue #14).
 #[must_use]
 pub(crate) fn leaves_on_close(item: &Item) -> bool {
-    !matches!(item.class, Class::Done | Class::Skipped)
-        && !super::batch_report::is_left_blocked(item)
+    has_live_worker(item)
+        || (!matches!(item.class, Class::Done | Class::Skipped)
+            && !super::batch_report::is_left_blocked(item))
 }
 
 /// Whether `item` was started: it has a live Worker, or a PR a Worker of it made (a PR it only

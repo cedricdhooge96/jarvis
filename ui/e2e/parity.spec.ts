@@ -2982,7 +2982,9 @@ for (const viewport of PARITY_VIEWPORTS) {
       await calm(page);
       await checkAndSave(page, "all done for now", `${shots}report-all-done.png`, { part: batches(page) });
       await report.getByRole("button", { name: "Close the batch" }).click();
-      await expect(batches(page).getByRole("button", { name: /^label ui/ })).toHaveCount(0);
+      // Issue #14: closed, it has no chip over the hive and no report, but stays in the list for its Remove.
+      await expect(batches(page).getByRole("button", { name: /^label ui/ })).toHaveText([/^label ui · closed/]);
+      await expect(report).toHaveCount(0);
     });
 
     test("the Batches list with a batch's own menu open: agents at once, new Items, Close (Ruling R19)", async ({ page, hud }) => {
@@ -3004,9 +3006,33 @@ for (const viewport of PARITY_VIEWPORTS) {
       await menu.getByRole("button", { name: "Close the batch" }).click();
       const dialog = page.getByRole("dialog", { name: "Close epic #40?" });
       await expect(dialog).toBeVisible();
-      // Rulings R16, R12: the running Items go on as loose work, the ones not started wait for the user's Yes.
-      await expect(dialog.locator("[data-part=confirm-detail]")).toHaveText("5 Items go on as loose work. 2 Items wait for your Yes. 2 blocked Items stay blocked, as loose work.");
+      // Issue #14 (Rulings R16, R12): what stops first, then what goes on: each live Worker runs on as loose work, the
+      // Items not started wait for the user's Yes, and their open Questions stay.
+      const detail = dialog.locator("[data-part=confirm-detail]");
+      await expect(detail).toHaveText("Jarvis stops the start of 2 Items. 7 Workers run on as loose work. 2 Items wait for your Yes. 2 open Questions stay.");
       await checkAndSave(page, "close asks first", `${shots}batches-close-confirm.png`, { part: dialog });
+      // The close may drop the open Questions of the Items that did not start: they stay in the closed batch.
+      const drop = dialog.getByRole("switch", { name: /Drop their open Questions/ });
+      await expect(drop).toHaveAttribute("aria-checked", "false");
+      await drop.click();
+      await expect(detail).toHaveText("Jarvis stops the rating and the start of 2 Items: they stay in the closed batch. 7 Workers run on as loose work. 2 open Questions go.");
+      await checkAndSave(page, "close drops the Questions", `${shots}batches-close-drop.png`, { part: dialog });
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+    });
+
+    test("a closed batch stays in the Batches list, its one action Remove behind a confirm (issue #14)", async ({ page, hud }) => {
+      await openBatches(page, hud, { workspace: { batches: { b2: { state: "closed" } } } }, ["b3"]);
+      const chip = batches(page).getByRole("button", { name: /^epic #40 · closed/ });
+      await expect(chip).toBeVisible();
+      await chip.click();
+      const menu = page.locator("[data-part=batch-menu][data-batch=b2]");
+      await expect(menu.getByRole("button")).toHaveText(["Remove the batch"]);
+      await calm(page);
+      await checkAndSave(page, "a closed batch's menu", `${shots}batches-closed-menu.png`, { part: batches(page) });
+      await menu.getByRole("button", { name: "Remove the batch" }).click();
+      const dialog = page.getByRole("dialog", { name: "Remove epic #40?" });
+      await expect(dialog.locator("[data-part=confirm-detail]")).toHaveText(/^Jarvis deletes epic #40, its \d+ Items, their Questions and its report\. GitHub keeps every issue and PR as they are\.$/);
+      await checkAndSave(page, "remove asks first", `${shots}batches-remove-confirm.png`, { part: dialog });
       await dialog.getByRole("button", { name: "Cancel" }).click();
     });
 

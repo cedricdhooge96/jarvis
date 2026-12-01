@@ -71,6 +71,8 @@ use super::{AdoptedRow, adopt_rows, in_context_full, orphans};
 mod agents_dispatch;
 /// User-flow P3 Task 3: many batches and the loose group.
 mod batch_end;
+/// Issue #14: a close names what stops; a closed batch's Remove.
+mod batch_remove;
 
 mod batches;
 
