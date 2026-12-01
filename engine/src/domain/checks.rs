@@ -553,6 +553,7 @@ mod tests {
             command: command("npm run dev"),
             port: 5173,
             worker_ports: 5183,
+            start_timeout_secs: crate::domain::repo_setup::START_TIMEOUT_DEFAULT_SECS,
         });
         assert!(!nothing_tested(&setup));
         assert!(!nothing_tested(&monorepo()));

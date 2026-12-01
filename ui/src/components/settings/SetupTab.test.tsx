@@ -27,7 +27,7 @@ const SITE = {
         install: "pnpm install",
         checks: ["pnpm lint", "pnpm test"],
         parts: null,
-        devServer: { command: "pnpm dev", port: 3000, workerPorts: 3010 },
+        devServer: { command: "pnpm dev", port: 3000, workerPorts: 3010, startTimeoutSecs: 120 },
         filesToCopy: null,
         prTemplate: null,
         reviewers: null,
@@ -138,10 +138,28 @@ test("the Setup rows line up: one baseline per row, one right edge for every fie
       remove: offBy(within(checks).getByRole("button", { name: "Remove check 1" })),
     }).toEqual({ label: true, chip: true, reset: true, remove: true });
     const right = (row: string, name: string) => Math.round(within(rowOf(row)).getByRole("textbox", { name }).getBoundingClientRect().right);
-    expect([right("Checks", "Check 1"), right("Checks", "Check 2"), right("Dev server", "Dev server port"), right("PR template", "PR template")]).toEqual(
+    expect([right("Checks", "Check 1"), right("Checks", "Check 2"), right("Dev server", "Dev server start timeout, in seconds"), right("PR template", "PR template")]).toEqual(
       Array.from({ length: 4 }, () => right("Install", "Install")),
     );
   });
+});
+
+// Issue #9: the dev server's start timeout is a field of its own, after the port; a port typed in keeps it (the port's
+// edit used to stage the command and the port alone, which dropped every other field of the server).
+test("the dev server's start timeout is its own field, and a port typed in keeps it", async () => {
+  const app = await openSite();
+  const field = (name: string) => within(rowOf("Dev server")).getByRole("textbox", { name });
+
+  expect(field("Dev server start timeout, in seconds")).toHaveProperty("value", "120 s");
+  await userEvent.clear(field("Dev server start timeout, in seconds"));
+  await userEvent.type(field("Dev server start timeout, in seconds"), "300");
+  await userEvent.clear(field("Dev server port"));
+  await userEvent.type(field("Dev server port"), "8280");
+  expect(field("Dev server start timeout, in seconds")).toHaveProperty("value", "300");
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+
+  await waitFor(() => expect(setupDocs(app)).toHaveLength(1));
+  expect(setupDocs(app)[0]!.rows.devServer).toEqual({ command: "pnpm dev", port: 8280, workerPorts: 8290, startTimeoutSecs: 300 });
 });
 
 test("a check with a quote is refused before Apply, in the engine's words", async () => {

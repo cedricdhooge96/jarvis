@@ -299,7 +299,7 @@ function setupCard(askedAt) {
         install: { value: "npm ci", source: "found", file: "package-lock.json" },
         checks: { value: [], source: "empty" },
         parts: { value: [], source: "empty" },
-        devServer: { value: { command: "npm run dev", port: 3000, workerPorts: 3010 }, source: "proposed" },
+        devServer: { value: { command: "npm run dev", port: 3000, workerPorts: 3010, startTimeoutSecs: 30 }, source: "proposed" },
         prTemplate: { value: ".github/pull_request_template.md", source: "found", file: ".github/pull_request_template.md" },
         reviewers: { value: { kind: "codeowners" }, source: "found", file: "CODEOWNERS" },
     };
@@ -391,7 +391,7 @@ const SITE = {
     entry: {
         state: "confirmed",
         proposal: {
-            setup: { ...NO_ROWS, install: "pnpm install", checks: ["pnpm lint", "pnpm test"], devServer: { command: "pnpm dev", port: 3000, workerPorts: 3010 } },
+            setup: { ...NO_ROWS, install: "pnpm install", checks: ["pnpm lint", "pnpm test"], devServer: { command: "pnpm dev", port: 3000, workerPorts: 3010, startTimeoutSecs: 30 } },
             sources: {
                 install: { kind: "found", file: "pnpm-lock.yaml" },
                 checks: { kind: "found", file: ".github/workflows/ci.yml" },

@@ -2,8 +2,8 @@
 import type { Command } from "./Command";
 
 /**
- * A dev server (D19): its command, the port it listens on, and the first of the 16 ports its
- * Workers take.
+ * A dev server (D19): its command, the port it listens on, the first of the 16 ports its
+ * Workers take, and how long a start waits for it to listen (issue #9).
  */
 export type DevServer = { 
 /**
@@ -17,4 +17,9 @@ port: number,
 /**
  * The first Worker port.
  */
-workerPorts: number, };
+workerPorts: number, 
+/**
+ * How long a start waits for it to listen, in seconds ([`START_TIMEOUT_SECS`]); 30 when
+ * left out ([`START_TIMEOUT_DEFAULT_SECS`]).
+ */
+startTimeoutSecs: number, };

@@ -1,6 +1,7 @@
 import type { SettingKey, SettingValue } from "../../model/settings/settings";
 import { MOVED_ROWS_LINK, pageOfSetupRow, setupKeyOf, setupValueOf, stagedSetup, STATUS_WORDS } from "../../model/settings/setupRows";
 import { READ_ONLY_REPO_NOTE } from "../../model/role";
+import { START_TIMEOUT } from "../../model/setupCard";
 import type { SetupRow } from "../../protocol/generated/SetupRow";
 import type { ShownSetting } from "../../model/settings/rows";
 import { Button } from "../ui/Button";
@@ -164,9 +165,18 @@ function LineList({ label, one, value, stage, row }: { label: string; one: strin
   );
 }
 
-/** A dev server: its command and its port side by side; both emptied, none. A new port takes new Worker ports. */
+/** A start timeout as its field shows it: a number sent by the engine with its unit ("120 s"), a typed text as typed. */
+const secondsText = (value: unknown): string => (typeof value === "number" ? `${value} s` : textOf(value));
+
+/**
+ * A dev server: its command, its port and its start timeout side by side (issue #9); command and port both emptied,
+ * none. Each field keeps the others' values; a new port takes new Worker ports.
+ */
 function DevServerFields({ label, value, stage, row, what = label }: { label: string; value: unknown; stage: Stage; row?: SetupRow; what?: string }) {
   const server = isRecord(value) ? value : {};
+  // Emptied of its command and its port, the server is none: its other fields go with them.
+  const staged = (next: Record<string, unknown>) => stage(textOf(next["command"]).trim() === "" && textOf(next["port"]).trim() === "" ? { command: "", port: "" } : next);
+  const withoutWorkerPorts = Object.fromEntries(Object.entries(server).filter(([key]) => key !== "workerPorts"));
   return (
     <div className="flex min-w-0 flex-wrap gap-2" data-setup-row={row}>
       <div className="flex min-w-0 grow-3 basis-60">
@@ -176,7 +186,7 @@ function DevServerFields({ label, value, stage, row, what = label }: { label: st
           labelLook="hidden"
           placeholder="none"
           value={textOf(server["command"])}
-          onChange={(event) => stage({ ...server, command: event.target.value, port: server["port"] ?? "" })}
+          onChange={(event) => staged({ ...server, command: event.target.value, port: server["port"] ?? "" })}
         />
       </div>
       <div className="flex min-w-0 grow basis-24">
@@ -187,7 +197,20 @@ function DevServerFields({ label, value, stage, row, what = label }: { label: st
           inputMode="numeric"
           placeholder="port"
           value={textOf(server["port"])}
-          onChange={(event) => stage({ command: server["command"] ?? "", port: event.target.value })}
+          onChange={(event) => staged({ ...withoutWorkerPorts, command: server["command"] ?? "", port: event.target.value })}
+        />
+      </div>
+      <div className="flex min-w-0 grow basis-24">
+        <TextField
+          look="line"
+          label={`${what} start timeout, in seconds`}
+          labelLook="hidden"
+          inputMode="numeric"
+          placeholder={`${START_TIMEOUT.default} s`}
+          // No server, no timeout: it waits for a command or a port.
+          disabled={textOf(server["command"]).trim() === "" && textOf(server["port"]).trim() === ""}
+          value={secondsText(server["startTimeoutSecs"])}
+          onChange={(event) => staged({ ...server, command: server["command"] ?? "", port: server["port"] ?? "", startTimeoutSecs: event.target.value })}
         />
       </div>
     </div>

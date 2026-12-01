@@ -23,6 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
+use jarvis_engine::domain::repo_setup::START_TIMEOUT_DEFAULT_SECS;
 use jarvis_engine::domain::{AgentEnv, CliAgent, HostTools, TASK_LEAD, ToolPolicy};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -821,7 +822,10 @@ impl Engine {
         if !moved.as_object().is_some_and(serde_json::Map::is_empty) {
             self.set_flows(&moved);
         }
-        let rows = setup_rows.as_object().cloned().unwrap_or_default();
+        let rows = with_start_timeouts(&setup_rows)
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         self.until(|frame| {
             CLONES.iter().all(|repo| {
                 frame["repos"].as_array().is_some_and(|listed| {
@@ -1368,6 +1372,30 @@ impl<'a> DevServer<'a> {
             thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// `rows` as the snapshot shows them: a dev server that names no start timeout, the whole
+/// repository's or a Part's, shows the default 30 s (issue #9).
+pub fn with_start_timeouts(rows: &Value) -> Value {
+    let mut rows = rows.clone();
+    let timed = |server: &mut Value| {
+        if let Some(server) = server.as_object_mut() {
+            server
+                .entry("startTimeoutSecs")
+                .or_insert(json!(START_TIMEOUT_DEFAULT_SECS));
+        }
+    };
+    if let Some(server) = rows.get_mut("devServer") {
+        timed(server);
+    }
+    if let Some(parts) = rows.get_mut("parts").and_then(Value::as_array_mut) {
+        for part in parts {
+            if let Some(server) = part.get_mut("devServer") {
+                timed(server);
+            }
+        }
+    }
+    rows
 }
 
 /// The file of a site whose engines set its repositories up on these rows as they serve.

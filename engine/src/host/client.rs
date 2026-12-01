@@ -194,6 +194,9 @@ pub struct ServeExit {
     pub signal: Option<i32>,
     /// The last 64 KiB of its stderr.
     pub stderr_tail: Option<String>,
+    /// The last 16 KiB of its stdout and stderr, interleaved as read (issue #9); none from a
+    /// helper older than engine 0.7.1.
+    pub output: Option<String>,
 }
 
 /// The end of a `command` call ([`HostClient::command`]).
@@ -1161,28 +1164,33 @@ impl ServeCall {
                 code,
                 signal,
                 stderr_tail,
+                tail,
                 ..
             } => Ok(ServeExit {
                 code,
                 signal,
                 stderr_tail,
+                output: tail,
             }),
             other => Err(HostError::Unexpected(other.kind())),
         }
     }
 
     /// Stops the server and waits up to `within` for its end, so its port is free before
-    /// another server takes it: a `cancel` that keeps the call routed, then its `exit`.
-    /// Dropping the call afterwards sends nothing more.
-    pub(crate) async fn stop(&mut self, within: Duration) {
+    /// another server takes it: a `cancel` that keeps the call routed, then its `exit`, which
+    /// it gives back (none when it did not come in time, or the helper is gone). Dropping the
+    /// call afterwards sends nothing more.
+    pub(crate) async fn stop(&mut self, within: Duration) -> Option<ServeExit> {
         if let Ok(line) = line_of(&HelperRequest::Cancel {
             id: self.id.clone(),
         }) {
             self.client.send_line(line);
         }
-        if tokio::time::timeout(within, self.exit()).await.is_err() {
+        let Ok(exit) = tokio::time::timeout(within, self.exit()).await else {
             tracing::debug!(id = self.id, "the stopped server did not end in time");
-        }
+            return None;
+        };
+        exit.ok()
     }
 
     async fn next(&mut self) -> Result<HelperReply, HostError> {

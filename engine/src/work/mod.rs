@@ -1884,6 +1884,7 @@ mod machine_tests {
             command: Command::parse("npm run dev").unwrap(),
             port: worker_ports - 1,
             worker_ports,
+            start_timeout_secs: crate::domain::repo_setup::START_TIMEOUT_DEFAULT_SECS,
         });
         setup
     }
@@ -1934,6 +1935,7 @@ mod machine_tests {
                 command: Command::parse("npm run storybook").unwrap(),
                 port: 6006,
                 worker_ports: 6106,
+                start_timeout_secs: crate::domain::repo_setup::START_TIMEOUT_DEFAULT_SECS,
             }),
         }];
         let book = SetupBook {

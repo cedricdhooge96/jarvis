@@ -63,6 +63,11 @@ describe("the help texts", () => {
     expect(long.map(([where, help]) => `${where}: ${String(help)}`)).toEqual([]);
   });
 
+  test("the Dev server row says how long Jarvis waits for the server and what it shows when it does not come up (issue #9)", () => {
+    expect(SETUP_HELP.devServer).toMatch(/30 s unless you set 5 to 600/);
+    expect(SETUP_HELP.devServer).toMatch(/its last lines of output/);
+  });
+
   test("the Parts row says what a part is and when Jarvis runs its checks", () => {
     expect(SETUP_HELP.parts).toMatch(/folder of a monorepo/);
     expect(SETUP_HELP.parts).toMatch(/only when a change touches/);

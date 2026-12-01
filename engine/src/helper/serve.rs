@@ -1,8 +1,11 @@
 //! One `serve` call (D19): a dev server, any program the Setup's `command` names, run with
 //! no shell in a clone of the last scan, found and run on the command `PATH` as a `command`'s
 //! program is (Ruling R22). It is answered `started {pid}` once it runs and
-//! `exit` when it ends, with the last [`TAIL_BYTES`] of its stderr; its output is not
-//! streamed (stdout goes nowhere). It runs in its own process group as an `exec` call does,
+//! `exit` when it ends, with the last [`TAIL_BYTES`] of its stderr and (issue #9) the last
+//! [`OUTPUT_BYTES`] of its stdout and stderr together, interleaved as read, as a check's
+//! `tail` (Maven writes its errors to stdout); its output is not streamed. A server stopped
+//! before it listened (a start past its timeout) is ended by `cancel`, and its `exit` carries
+//! what it printed too. It runs in its own process group as an `exec` call does,
 //! and `cancel` and the helper's exit stop it the same way (TERM, the grace, KILL): the
 //! server dies with the helper, so with the app (I8), while a Worker outlives both.
 
@@ -10,23 +13,28 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 use super::command;
-use super::exec::{Group, Refusal, Tail, exit_frame, inside_a_clone, stop_call};
+use super::exec::{self, Group, Refusal, Tail, exit_frame, inside_a_clone, stop_call};
 use crate::host::protocol::{HelperErrorCode, HelperReply};
 
 /// The bytes of stderr the `exit` frame carries at most: the last ones.
 const TAIL_BYTES: usize = 64 * 1024;
 
-/// How long the stderr pipe is read after the server ended: a process that left its group
-/// may hold the pipe open for good.
-const STDERR_DRAIN: Duration = Duration::from_secs(1);
+/// The bytes of stdout and stderr together the `exit` frame's `tail` carries at most: the last
+/// ones, as a check's.
+const OUTPUT_BYTES: usize = command::TAIL_BYTES;
+
+/// How long the pipes are read after the server ended: a process that left its group may hold
+/// them open for good.
+const DRAIN: Duration = Duration::from_secs(1);
 
 /// A started server: its group, for `cancel` and the helper's exit, its pid, and the child to
 /// [`run`].
@@ -83,7 +91,7 @@ pub(crate) fn start(
         .current_dir(command::start_dir(&cwd))
         .env("PATH", command::child_path(path_var, in_wsl))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // A backstop: the group kill is what takes the grandchildren too.
         .kill_on_drop(true);
@@ -114,7 +122,8 @@ pub(crate) fn start(
 
 /// Runs a started server to its end, or until `stop` fires (or its sender is dropped): then
 /// TERM, `grace`, KILL to its group. Whatever it left in its group is killed. Its `exit`
-/// frame, with the last [`TAIL_BYTES`] of its stderr.
+/// frame, with the last [`TAIL_BYTES`] of its stderr and, as its `tail`, the last
+/// [`OUTPUT_BYTES`] of its stdout and stderr together.
 pub(crate) async fn run(
     id: String,
     served: Served,
@@ -124,10 +133,15 @@ pub(crate) async fn run(
     let Served {
         group, mut child, ..
     } = served;
-    let tail = child
+    let output = Arc::new(Mutex::new(Tail::new(OUTPUT_BYTES)));
+    let stderr = child
         .stderr
         .take()
-        .map(|pipe| tokio::spawn(keep_tail(pipe)));
+        .map(|pipe| tokio::spawn(keep_tail(pipe, TAIL_BYTES, Arc::clone(&output))));
+    let stdout = child
+        .stdout
+        .take()
+        .map(|pipe| tokio::spawn(keep_tail(pipe, 0, Arc::clone(&output))));
     let ended = tokio::select! {
         status = child.wait() => Some(status),
         _ = stop => None,
@@ -137,23 +151,17 @@ pub(crate) async fn run(
         None => stop_call(&group, &mut child, grace).await,
     };
     group.kill();
-    let stderr_tail = match tail {
-        Some(tail) => {
-            let abort = tail.abort_handle();
-            match tokio::time::timeout(STDERR_DRAIN, tail).await {
-                Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
-                Ok(Err(_)) => String::new(),
-                Err(_) => {
-                    tracing::debug!("a served program's stderr is still open: its tail is cut");
-                    abort.abort();
-                    String::new()
-                }
-            }
-        }
-        None => String::new(),
-    };
+    let stderr_tail = drained(stderr).await;
+    drained(stdout).await;
+    let output = exec::lock(&output).text();
     match status {
-        Ok(status) => exit_frame(id, status, false, Some(stderr_tail)),
+        Ok(status) => {
+            let mut frame = exit_frame(id, status, false, Some(stderr_tail));
+            if let HelperReply::Exit { tail, .. } = &mut frame {
+                *tail = Some(output);
+            }
+            frame
+        }
         Err(error) => HelperReply::Error {
             id: Some(id),
             code: HelperErrorCode::Io,
@@ -162,16 +170,42 @@ pub(crate) async fn run(
     }
 }
 
-/// Reads `pipe` to its end, keeping its last [`TAIL_BYTES`].
-async fn keep_tail(mut pipe: impl AsyncRead + Unpin) -> Vec<u8> {
-    let mut tail = Tail::new(TAIL_BYTES);
+/// What a pipe's reader kept, waited for at most [`DRAIN`]; empty for no pipe, or for one
+/// still open then (a process that left the group holds it: its tail is cut).
+async fn drained(reader: Option<JoinHandle<Vec<u8>>>) -> String {
+    let Some(reader) = reader else {
+        return String::new();
+    };
+    let abort = reader.abort_handle();
+    match tokio::time::timeout(DRAIN, reader).await {
+        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+        Ok(Err(_)) => String::new(),
+        Err(_) => {
+            tracing::debug!("a served program's output is still open: its tail is cut");
+            abort.abort();
+            String::new()
+        }
+    }
+}
+
+/// Reads `pipe` to its end, keeping its last `max` bytes, and adds each read to `output` as it
+/// comes, so stdout and stderr interleave there as read.
+async fn keep_tail(
+    mut pipe: impl AsyncRead + Unpin,
+    max: usize,
+    output: Arc<Mutex<Tail>>,
+) -> Vec<u8> {
+    let mut tail = Tail::new(max);
     let mut buffer = vec![0; 16 * 1024];
     loop {
         match pipe.read(&mut buffer).await {
             Ok(0) => return tail.into_bytes(),
-            Ok(read) => tail.push(&buffer[..read]),
+            Ok(read) => {
+                tail.push(&buffer[..read]);
+                exec::lock(&output).push(&buffer[..read]);
+            }
             Err(error) => {
-                tracing::debug!(%error, "reading a served program's stderr failed");
+                tracing::debug!(%error, "reading a served program's output failed");
                 return tail.into_bytes();
             }
         }
@@ -180,14 +214,39 @@ async fn keep_tail(mut pipe: impl AsyncRead + Unpin) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TAIL_BYTES, keep_tail};
+    use std::sync::{Arc, Mutex};
+
+    use super::{OUTPUT_BYTES, TAIL_BYTES, Tail, keep_tail};
 
     #[tokio::test]
     async fn the_tail_keeps_the_last_bytes_only() {
         let mut bytes = vec![b'a'; TAIL_BYTES + 10];
         bytes.extend_from_slice(b"end");
-        let tail = keep_tail(bytes.as_slice()).await;
+        let output = Arc::new(Mutex::new(Tail::new(OUTPUT_BYTES)));
+        let tail = keep_tail(bytes.as_slice(), TAIL_BYTES, Arc::clone(&output)).await;
         assert_eq!(tail.len(), TAIL_BYTES);
         assert!(tail.ends_with(b"aend"));
+        let output = output.lock().unwrap().text();
+        assert_eq!(output.len(), OUTPUT_BYTES);
+        assert!(output.ends_with("aend"));
+    }
+
+    /// Issue #9: stdout and stderr go into one output, in the order they were read; stdout
+    /// keeps no tail of its own.
+    #[tokio::test]
+    async fn stdout_and_stderr_share_one_output() {
+        let output = Arc::new(Mutex::new(Tail::new(OUTPUT_BYTES)));
+        let stdout = keep_tail(
+            b"[ERROR] BUILD FAILURE\n".as_slice(),
+            0,
+            Arc::clone(&output),
+        )
+        .await;
+        keep_tail(b"warning\n".as_slice(), TAIL_BYTES, Arc::clone(&output)).await;
+        assert_eq!(stdout, Vec::<u8>::new());
+        assert_eq!(
+            output.lock().unwrap().text(),
+            "[ERROR] BUILD FAILURE\nwarning\n"
+        );
     }
 }

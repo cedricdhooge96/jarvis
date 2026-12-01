@@ -1618,7 +1618,8 @@
               "value": {
                 "command": "npm run dev",
                 "port": 3000,
-                "workerPorts": 3010
+                "workerPorts": 3010,
+                "startTimeoutSecs": 30
               },
               "source": "proposed"
             },
@@ -1717,7 +1718,8 @@
             "devServer": {
               "command": "pnpm dev",
               "port": 3000,
-              "workerPorts": 3010
+              "workerPorts": 3010,
+              "startTimeoutSecs": 30
             },
             "filesToCopy": null,
             "prTemplate": null,

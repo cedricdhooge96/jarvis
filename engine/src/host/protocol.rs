@@ -416,8 +416,9 @@ pub(crate) enum HelperReply {
         /// PATH`); none on an `exec`, whose output is streamed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stderr_tail: Option<String>,
-        /// The last 16 KiB of a `tail` `command`'s stdout and stderr, interleaved as read; none
-        /// on a `whole` one, an `exec` and a `serve`.
+        /// The last 16 KiB of a `tail` `command`'s or (engine 0.7.1, issue #9) a `serve`'s
+        /// stdout and stderr, interleaved as read; none on a `whole` one, an `exec`, and a
+        /// `serve` of an older helper.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tail: Option<String>,
         /// A `whole` `command`'s stdout from its start, up to its `max_bytes`; none on any

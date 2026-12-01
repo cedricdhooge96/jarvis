@@ -263,6 +263,7 @@ async fn a_clone_with_a_lock_file_and_scripts_is_read() {
             command: command("npm run dev"),
             port: 5173,
             worker_ports: 5183,
+            start_timeout_secs: jarvis_engine::domain::repo_setup::START_TIMEOUT_DEFAULT_SECS,
         })
     );
     assert!(!proposal.no_tests);
