@@ -419,6 +419,7 @@ fn an_answer_to_an_old_generic_prompt_confirm_is_superseded() {
             "Run acme/demo#15 on the generic prompt?".to_owned(),
             "the clone cannot load the worker skill fix-issue".to_owned(),
             None,
+            crate::domain::question::YesNo::Yes.because("The generic prompt does the same work."),
             &now(),
         ),
     );

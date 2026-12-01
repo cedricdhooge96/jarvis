@@ -4,4 +4,4 @@
  * older than its engine, and the gateway closes a tab of another protocol with "reload". The
  * generated bindings' hash per number is pinned in that test (`BINDINGS_BY_PROTOCOL`).
  */
-export const PROTOCOL_VERSION = 17;
+export const PROTOCOL_VERSION = 18;

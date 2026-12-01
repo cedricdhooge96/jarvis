@@ -929,7 +929,8 @@ fn a_project_run_rates_each_todo_item_and_asks_the_gate() {
             (
                 id,
                 json!({"item": question["item"], "question": question["question"],
-                       "recommended": question["recommended"], "options": question["options"]}),
+                       "recommended": question["recommended"], "why": question["why"],
+                       "options": question["options"]}),
             )
         })
         .collect();

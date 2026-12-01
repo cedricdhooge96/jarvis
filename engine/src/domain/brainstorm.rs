@@ -518,6 +518,7 @@ pub(crate) fn choice_card(
         Turn::Design(_) => return None,
     };
     Some(Question::Choice {
+        why: None,
         item: Some(id.clone()),
         repo: None,
         question: question.clone(),

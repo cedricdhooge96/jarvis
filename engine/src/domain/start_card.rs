@@ -1254,6 +1254,7 @@ pub(crate) fn ask_rate(
             repo: Some(String::new()),
             question: format!("Rate these {} Items?", items.len()),
             recommended: None,
+            why: None,
             evidence: rate_evidence(others),
             options: vec![RATE.to_owned(), NOT_NOW.to_owned()],
             draft: None,

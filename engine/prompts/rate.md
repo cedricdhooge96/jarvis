@@ -301,9 +301,11 @@ need none or one.
   refuses a fifth.
 - A Question with one reasonable reading is not a Question: decide it, and let the TLDR carry
   the reading.
-- Each Question has the answer you recommend, its evidence (a `file:line`, a comment's author
-  and date, or the parent's decision) and at most three short options, the recommended one among
-  them, so the user can answer with one tap.
+- Each Question has at most three short options, so the user can answer with one tap;
+  `recommended`, the index in `options` of the one you recommend (0 for the first: always one of
+  the options, never a sentence of its own, which the engine refuses); `why`, one plain sentence
+  saying why that option; and its evidence (a `file:line`, a comment's author and date, or the
+  parent's decision).
 - When a linked pull request exists, ask only what it leaves open: a question the branch already
   settles is not a question.
 
@@ -369,9 +371,10 @@ the shopper whose checkout comes second should see.
   "questions": [
     {
       "question": "When the second checkout loses the coupon, should its order go through at full price?",
-      "recommended": "Yes, at full price, with the coupon shown as already used.",
-      "evidence": "src/checkout/coupons.ts:48 completes an order at full price when its coupon expired during checkout",
-      "options": ["Yes, at full price", "No, stop the checkout"]
+      "options": ["Yes, at full price", "No, stop the checkout"],
+      "recommended": 0,
+      "why": "It is what the checkout already does when a coupon expires on the way, with the coupon shown as used.",
+      "evidence": "src/checkout/coupons.ts:48 completes an order at full price when its coupon expired during checkout"
     }
   ],
   "dependsOn": []
@@ -405,15 +408,17 @@ linked. Tests exist in both areas.
   "questions": [
     {
       "question": "Are saved carts for signed-in customers only?",
-      "recommended": "Yes: a saved cart lives on the account, so it follows the customer.",
-      "evidence": "src/api/customers.ts:14 is the only place the shop keeps a customer's data",
-      "options": ["Signed-in only", "Guests too, in the browser"]
+      "options": ["Signed-in only", "Guests too, in the browser"],
+      "recommended": 0,
+      "why": "A saved cart lives on the account, so it follows the customer to another device.",
+      "evidence": "src/api/customers.ts:14 is the only place the shop keeps a customer's data"
     },
     {
       "question": "How long is a saved cart kept?",
-      "recommended": "30 days, as abandoned orders are.",
-      "evidence": "src/api/orders/cleanup.ts:8 drops abandoned orders after 30 days",
-      "options": ["30 days", "Until the customer deletes it"]
+      "options": ["30 days", "Until the customer deletes it"],
+      "recommended": 0,
+      "why": "The shop keeps abandoned orders that long, and a saved cart is the same kind of thing.",
+      "evidence": "src/api/orders/cleanup.ts:8 drops abandoned orders after 30 days"
     }
   ],
   "dependsOn": []

@@ -52,22 +52,24 @@
         "questions": [
           {
             "question": "Which format does the export write?",
-            "recommended": "CSV",
-            "evidence": "reviewer-a, 2026-10-27: the finance sheet reads CSV",
             "options": [
               "CSV",
               "JSON",
               "Both"
-            ]
+            ],
+            "recommended": 0,
+            "why": "The finance sheet, the export's one reader, takes CSV.",
+            "evidence": "reviewer-a, 2026-10-27: the finance sheet reads CSV"
           },
           {
             "question": "Does the export keep the table's filter?",
-            "recommended": "Yes",
-            "evidence": "src/runs/RunList.tsx:42 filters the rows",
             "options": [
               "Yes",
               "No"
-            ]
+            ],
+            "recommended": 0,
+            "why": "The table already filters its rows, so the export holds what the user sees.",
+            "evidence": "src/runs/RunList.tsx:42 filters the rows"
           }
         ],
         "dependsOn": []
@@ -99,6 +101,7 @@
             "item": "acme-demo-101",
             "question": "Which format does the export write?",
             "recommended": "CSV",
+            "why": "The finance sheet, the export's one reader, takes CSV.",
             "evidence": "reviewer-a, 2026-10-27: the finance sheet reads CSV",
             "options": [
               "CSV",
@@ -113,6 +116,7 @@
             "item": "acme-demo-101",
             "question": "Does the export keep the table's filter?",
             "recommended": "Yes",
+            "why": "The table already filters its rows, so the export holds what the user sees.",
             "evidence": "src/runs/RunList.tsx:42 filters the rows",
             "options": [
               "Yes",

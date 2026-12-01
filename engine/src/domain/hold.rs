@@ -155,6 +155,13 @@ const DEPENDS_ON_EVIDENCE: &str = "On Hold proposal: the rating's dependsOn name
 /// What leads the `evidence` of a proposal from a Worker's `BLOCKED:` line, before its reason.
 const WORKER_EVIDENCE: &str = "On Hold proposal: the Worker reported BLOCKED: ";
 
+/// Why a proposal recommends Yes (issue #25).
+const PROPOSAL_WHY: &str =
+    "Its work cannot go on until what it waits on is done, and Jarvis asks to continue it then.";
+
+/// Why the continue `confirm` recommends Yes (issue #25).
+const CONTINUE_WHY: &str = "Nothing it waited on is open now.";
+
 /// The `next` of an Item while its rating's `dependsOn` is read
 /// (`rules::Work::ReadDepends`): the dispatch holds it, and a resumed Board commit sends
 /// a read the engine died in again.
@@ -556,7 +563,14 @@ pub(crate) fn proposal(
             format!("On Hold until {waits} {close}: {reason}"),
         ),
     };
-    Question::yes_no(item_id, question, evidence, Some(draft), now)
+    Question::yes_no(
+        item_id,
+        question,
+        evidence,
+        Some(draft),
+        YesNo::Yes.because(PROPOSAL_WHY),
+        now,
+    )
 }
 
 /// Whether `question` is an On Hold proposal: a `confirm` whose `evidence` starts with
@@ -774,6 +788,7 @@ pub fn continue_question(item: &ItemId, n: &str, now: &Timestamp) -> Question {
         format!("The blockers of #{n} are closed. Continue #{n}?"),
         HELD_BLOCKERS_CLOSED.to_owned(),
         None,
+        YesNo::Yes.because(CONTINUE_WHY),
         now,
     )
 }
@@ -1822,6 +1837,7 @@ mod tests {
                 repo: None,
                 question: "Continue #6?".to_owned(),
                 recommended: None,
+                why: None,
                 evidence: "the blockers closed".to_owned(),
                 options: vec!["Yes".to_owned(), "No".to_owned()],
                 draft: None,

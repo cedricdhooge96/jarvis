@@ -294,10 +294,16 @@ pub enum Question {
         repo: Option<String>,
         /// The question text.
         question: String,
-        /// The option Jarvis recommends.
+        /// The option Jarvis recommends: one of `options`, word for word (a card asked
+        /// before issue #25 may hold a text that only starts with one).
         recommended: Option<String>,
-        /// Why.
+        /// What shows it: a file and line, a comment, a parent decision, a fact read.
         evidence: String,
+        /// Why Jarvis recommends that option, in one sentence (issue #25); absent with no
+        /// recommendation and on a card asked before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        why: Option<String>,
         /// The options.
         options: Vec<String>,
         /// A Brainstorm approaches card's notes (Ruling R19 of P4): `notes[i]` is the note of
@@ -345,10 +351,15 @@ pub enum Question {
         repo: Option<String>,
         /// The question text.
         question: String,
-        /// The option Jarvis recommends.
+        /// The option Jarvis recommends: one of `options`, word for word.
         recommended: Option<String>,
-        /// Why.
+        /// What shows it, or what the question is about.
         evidence: String,
+        /// Why Jarvis recommends that option, in one sentence (issue #25); absent with no
+        /// recommendation and on a card asked before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        why: Option<String>,
         /// The options.
         options: Vec<String>,
         /// The comment the answer would post.
@@ -608,24 +619,54 @@ impl YesNo {
     pub(crate) fn options() -> Vec<String> {
         vec![YES.to_owned(), NO.to_owned()]
     }
+
+    /// This answer recommended, for the reason `why` (one sentence, issue #25).
+    #[must_use]
+    pub(crate) fn because(self, why: &str) -> Recommendation {
+        Recommendation {
+            answer: self,
+            why: why.to_owned(),
+        }
+    }
+
+    /// The option's word: [`YES`] or [`NO`].
+    fn word(self) -> &'static str {
+        match self {
+            Self::Yes => YES,
+            Self::No => NO,
+        }
+    }
+}
+
+/// The answer a yes/no `confirm` recommends, and why (issue #25): every [`Question::yes_no`]
+/// names one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Recommendation {
+    /// The recommended answer.
+    answer: YesNo,
+    /// Why, in one sentence.
+    why: String,
 }
 
 impl Question {
-    /// The `confirm` of Item `item`, with no recommendation, asked at `now`.
+    /// The `confirm` of Item `item`, Yes or No, recommending `recommendation`'s answer for its
+    /// reason, asked at `now`.
     #[must_use]
     pub(crate) fn yes_no(
         item: &ItemId,
         question: String,
         evidence: String,
         draft: Option<String>,
+        recommendation: Recommendation,
         now: &Timestamp,
     ) -> Self {
         Self::Confirm {
             item: Some(item.clone()),
             repo: None,
             question,
-            recommended: None,
+            recommended: Some(recommendation.answer.word().to_owned()),
             evidence,
+            why: Some(recommendation.why),
             options: YesNo::options(),
             draft,
             items: None,
@@ -893,7 +934,7 @@ mod title {
 
 #[cfg(test)]
 mod shapes {
-    use super::{CleanUpFile, FileChange, QaFacts, QaState, Question};
+    use super::{CleanUpFile, FileChange, QaFacts, QaState, Question, YesNo};
     use crate::domain::ItemId;
     use serde_json::{Value, json};
 
@@ -976,6 +1017,59 @@ mod shapes {
                 }
             ),
             "{question:?}"
+        );
+    }
+
+    /// Issue #25: a `choice` and a `confirm` say why Jarvis recommends its option; a card asked
+    /// before the `why` reads with none and writes no key.
+    #[test]
+    fn a_choice_and_a_confirm_carry_why_and_an_older_card_reads_without_it() {
+        for text in [
+            include_str!("../../../fixtures/samples/question-choice.json"),
+            include_str!("../../../fixtures/samples/question-confirm.json"),
+        ] {
+            let sample: Value = serde_json::from_str(text).unwrap();
+            assert!(sample["why"].as_str().is_some_and(|why| !why.is_empty()));
+            assert_eq!(round_trip(&sample), sample);
+            let mut older = sample.clone();
+            older.as_object_mut().unwrap().remove("why");
+            let question: Question = serde_json::from_value(older.clone()).unwrap();
+            assert!(
+                matches!(
+                    &question,
+                    Question::Choice { why: None, .. } | Question::Confirm { why: None, .. }
+                ),
+                "{question:?}"
+            );
+            assert_eq!(round_trip(&older), older);
+        }
+    }
+
+    /// Issue #25: a `confirm` made by [`Question::yes_no`] names its recommended option and
+    /// why.
+    #[test]
+    fn a_yes_no_confirm_names_its_recommended_option_and_why() {
+        let item = ItemId::new("acme-demo-101").unwrap();
+        let confirm = Question::yes_no(
+            &item,
+            "Close umbrella #7?".to_owned(),
+            "every child is closed".to_owned(),
+            None,
+            YesNo::Yes.because("Its work is done."),
+            &crate::domain::examples::at("2026-11-19T10:00:00.000Z"),
+        );
+        let Question::Confirm {
+            recommended,
+            why,
+            options,
+            ..
+        } = &confirm
+        else {
+            panic!("{confirm:?}");
+        };
+        assert_eq!(
+            (recommended.as_deref(), why.as_deref(), options.clone()),
+            (Some("Yes"), Some("Its work is done."), YesNo::options())
         );
     }
 

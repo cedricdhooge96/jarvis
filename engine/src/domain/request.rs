@@ -639,6 +639,7 @@ fn ask(
             repo: Some(String::new()),
             question: WHICH_REPOSITORY.to_owned(),
             recommended: None,
+            why: None,
             evidence: id.as_str().to_owned(),
             options,
             notes: None,

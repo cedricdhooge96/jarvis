@@ -95,21 +95,57 @@ pub struct RatingQuestion {
                        answer without opening the issue."
     )]
     pub question: String,
-    /// The answer the rater would give.
-    #[schemars(description = "The answer you recommend, which the user can take with one tap.")]
-    pub recommended: String,
-    /// Its evidence: a file and line, a comment's author and date, or a parent decision.
-    #[schemars(
-        description = "Why you recommend it: a file and line, a comment's author and date, or \
-                       the parent's decision."
-    )]
-    pub evidence: String,
     /// At most three options.
     #[schemars(
-        description = "At most three short answers the user picks from, the recommended one \
-                       among them."
+        description = "At most three short answers the user picks from with one tap, the one \
+                       you recommend among them."
     )]
     pub options: Vec<String>,
+    /// The option the rater recommends (issue #25).
+    #[schemars(
+        with = "u32",
+        description = "The index in options of the answer you recommend, from 0 for the first \
+                       option: always one of the options, never a text of its own."
+    )]
+    pub recommended: Recommended,
+    /// Why, in one sentence; empty on a rating stored before issue #25.
+    #[serde(default)]
+    #[schemars(
+        description = "Why you recommend that option, in one plain sentence the user reads on \
+                       a phone; the file and line or the comment go in evidence."
+    )]
+    pub why: String,
+    /// Its evidence: a file and line, a comment's author and date, or a parent decision.
+    #[schemars(
+        description = "What shows it: a file and line, a comment's author and date, or the \
+                       parent's decision."
+    )]
+    pub evidence: String,
+}
+
+/// The option a rating Question recommends (issue #25): its index in the Question's `options`,
+/// as the rater answers; a rating stored before the index holds the rater's free text, which
+/// may name no option (the rating check refuses one in a new answer).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+#[ts(export)]
+pub enum Recommended {
+    /// The index of the recommended option, from 0.
+    Index(usize),
+    /// A stored rating's free text, from before the index.
+    Text(String),
+}
+
+impl Recommended {
+    /// The recommended option of `options`: the one at the index; none for an index past them
+    /// or a stored free text.
+    #[must_use]
+    pub fn option<'a>(&self, options: &'a [String]) -> Option<&'a String> {
+        match self {
+            Self::Index(index) => options.get(*index),
+            Self::Text(_) => None,
+        }
+    }
 }
 
 /// Whether an Item gets a work plan before its Worker (spec §2): the rater's own judgment.
@@ -230,7 +266,8 @@ const ENGINE_FIELDS: [&str; 5] = ["tier", "bigRepo", "copilot", "cherryPick", "r
 /// `minimum: 0` beside it stays). Every word is a plain `enum` (a documented variant would be
 /// a `oneOf` of `const`s). The engine's fields ([`ENGINE_FIELDS`]) are left out, and every
 /// other field is required, `signals` as one object, never null: a rating a call returns
-/// always has them, which only the stored read may lack (A3, A14).
+/// always has them, which only the stored read may lack (A3, A14). Each Question's fields are
+/// all required too, its `recommended` an option's index (issue #25).
 #[must_use]
 pub fn rating_schema() -> String {
     let mut schema = SchemaSettings::draft2020_12()
@@ -249,18 +286,33 @@ pub fn rating_schema() -> String {
         for field in ENGINE_FIELDS {
             properties.remove(field);
         }
-        for property in properties.values_mut() {
-            if let Some(property) = property.as_object_mut() {
-                property.remove("default");
-            }
-        }
         if let Some(signals) = properties.get_mut("signals") {
             not_null(signals);
         }
-        let required: Vec<Value> = properties.keys().cloned().map(Value::String).collect();
-        schema["required"] = Value::Array(required);
+        if let Some(question) = properties
+            .get_mut("questions")
+            .and_then(|questions| questions.get_mut("items"))
+        {
+            // A Question's `why` has a default only so that a stored rating reads (issue #25).
+            require_all(question);
+        }
     }
+    require_all(&mut schema);
     schema.to_string()
+}
+
+/// `object` with no property's `default` and every property required.
+fn require_all(object: &mut Value) {
+    let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for property in properties.values_mut() {
+        if let Some(property) = property.as_object_mut() {
+            property.remove("default");
+        }
+    }
+    let required: Vec<Value> = properties.keys().cloned().map(Value::String).collect();
+    object["required"] = Value::Array(required);
 }
 
 /// `schema` written as a plain `enum` of strings when it is a `oneOf` of string `const`s (the
@@ -339,6 +391,18 @@ pub enum RatingRefusal {
     /// A Question without text; counts from 1.
     #[error("question {0} is empty")]
     EmptyQuestion(usize),
+    /// A Question whose `recommended` is not the index of one of its options (issue #25): an
+    /// index past them, a free text, or no option at all; `question` counts from 1.
+    #[error("{}", not_an_option(*question, *options))]
+    NotAnOption {
+        /// Which Question.
+        question: usize,
+        /// How many options it has.
+        options: usize,
+    },
+    /// A Question with no `why` (issue #25); counts from 1.
+    #[error("question {0} has no why")]
+    NoWhy(usize),
     /// No TLDR.
     #[error("the tldr is empty")]
     EmptyTldr,
@@ -348,6 +412,16 @@ pub enum RatingRefusal {
     /// `plan: needed` with an empty `planReason` (spec §2).
     #[error("plan needed has no reason")]
     PlanWithoutReason,
+}
+
+/// The reason of [`RatingRefusal::NotAnOption`], in the words the retry's prompt quotes.
+fn not_an_option(question: usize, options: usize) -> String {
+    match options.checked_sub(1) {
+        None => format!("question {question} has no option to recommend"),
+        Some(last) => format!(
+            "question {question}'s recommended is not the index of one of its options, 0 to {last}"
+        ),
+    }
 }
 
 /// `n` as JSON writes it: `101`, or `"req-1"` with its quotes.
@@ -421,7 +495,8 @@ pub fn parse_rating(value: &Value) -> Result<Rating, RatingRefusal> {
 /// # Errors
 /// The first rule it breaks: no signals (a rater's answer always has them; only a stored
 /// rating made before them lacks them), another Item's `n`, a
-/// plan needed with no reason, more than four Questions, a Question with more than three options or no text, an empty
+/// plan needed with no reason, more than four Questions, a Question with more than three options or no text, a
+/// Question whose `recommended` is not one of its options' index or that has no `why` (issue #25), an empty
 /// TLDR, a TLDR with no sentence that starts with "Done when" (D21).
 pub(crate) fn validate(rating: &Rating, rules: &RatingRules) -> Result<(), RatingRefusal> {
     if rating.signals.is_none() {
@@ -448,6 +523,15 @@ pub(crate) fn validate(rating: &Rating, rules: &RatingRules) -> Result<(), Ratin
                 question: index + 1,
                 options: question.options.len(),
             });
+        }
+        if question.recommended.option(&question.options).is_none() {
+            return Err(RatingRefusal::NotAnOption {
+                question: index + 1,
+                options: question.options.len(),
+            });
+        }
+        if question.why.trim().is_empty() {
+            return Err(RatingRefusal::NoWhy(index + 1));
         }
     }
     if rating.tldr.trim().is_empty() {
@@ -1114,7 +1198,7 @@ fn project_rules(input: &RaterInput<'_>) -> String {
 /// The Item's own `tier` is that cell clamped to the repository's `bounds` (spec §8.5: the
 /// cell it would start on), and its route goes (a new rating resets it); a Research Item's plan
 /// goes after it ([`no_plan_for_research`]). One `choice` per rating question, its id from
-/// `next_id`.
+/// `next_id`, its `recommended` the option the index names and its `why` the rater's (issue #25).
 /// Spec §2: a Research Item (`research::is_research`, its flow's kind) gets no Worker, so its
 /// rating's `plan` is `none`, whatever the rater said; the rules apply it after
 /// [`rating_entry`], where the Item's flow is read.
@@ -1181,8 +1265,9 @@ pub(crate) fn rating_entry(
                     item: Some(id.clone()),
                     repo: None,
                     question: question.question.clone(),
-                    recommended: Some(question.recommended.clone()),
+                    recommended: question.recommended.option(&question.options).cloned(),
                     evidence: question.evidence.clone(),
+                    why: Some(question.why.clone()).filter(|why| !why.trim().is_empty()),
                     options: question.options.clone(),
                     notes: None,
                     draft: None,
@@ -1208,10 +1293,10 @@ mod tests {
     use super::{
         BranchCheck, ChangedFile, CherryPickRule, Comment, CopilotRule, Decided, LinkedPrFacts,
         ParentFacts, PlanNeed, RaterInput, Rating, RatingFacts, RatingPr, RatingRefusal,
-        RatingRules, TextHash, Tier, branch_check_argv, branch_listed, cherry_pick_branch,
-        copilot_for, is_branch_name, linked_pr_of, parse_rating, rater_prompt, rating_entry,
-        rating_fields, rating_schema, resume_branch_of, resume_not_used, text_hash, validate,
-        with_override_note,
+        RatingRules, Recommended, TextHash, Tier, branch_check_argv, branch_listed,
+        cherry_pick_branch, copilot_for, is_branch_name, linked_pr_of, parse_rating, rater_prompt,
+        rating_entry, rating_fields, rating_schema, resume_branch_of, resume_not_used, text_hash,
+        validate, with_override_note,
     };
     use crate::domain::board::{IssueState, LinkedPr, PullRequestState};
     use crate::domain::examples::cell;
@@ -1638,9 +1723,9 @@ mod tests {
         .concat();
         let mut found = Vec::new();
         properties(&schema, "rating", &mut found);
-        // 12 top-level fields (no track since P4, D4; none of the engine's), 5 signals, 4 of a
+        // 12 top-level fields (no track since P4, D4; none of the engine's), 5 signals, 5 of a
         // Question, 2 of a link.
-        assert_eq!(found.len(), 23, "{found:?}");
+        assert_eq!(found.len(), 24, "{found:?}");
         for (path, property) in found {
             let description = property["description"].as_str().unwrap_or("");
             assert!(!description.is_empty(), "{path} has no description");
@@ -1731,6 +1816,94 @@ mod tests {
         };
         assert_eq!(refusal(&question), "question 1 is empty");
         assert_eq!(refusal(&tldr), "the tldr is empty");
+    }
+
+    /// Issue #25: a Question names its recommended option by the option's index, so the card
+    /// can mark it; an index past the options, a free text and a Question with no option are
+    /// refused, and the rater is asked again.
+    #[test]
+    fn a_recommended_answer_that_is_none_of_the_options_is_refused() {
+        let mut past = rating_value();
+        past["questions"][1]["recommended"] = json!(2);
+        let mut text = rating_value();
+        text["questions"][0]["recommended"] = json!("CSV, as the finance sheet reads it.");
+        let mut none = rating_value();
+        none["questions"][0]["options"] = json!([]);
+        let refusal = |value: &Value| {
+            validate(&parse_rating(value).unwrap(), &rules(101))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            [refusal(&past), refusal(&text), refusal(&none)],
+            [
+                "question 2's recommended is not the index of one of its options, 0 to 1",
+                "question 1's recommended is not the index of one of its options, 0 to 2",
+                "question 1 has no option to recommend",
+            ]
+        );
+    }
+
+    /// Issue #25: each Question says why in one sentence of its own, which the card shows on
+    /// its recommended option.
+    #[test]
+    fn a_question_with_no_why_is_refused() {
+        let mut blank = rating_value();
+        blank["questions"][1]["why"] = json!(" ");
+        assert_eq!(
+            validate(&parse_rating(&blank).unwrap(), &rules(101))
+                .unwrap_err()
+                .to_string(),
+            "question 2 has no why"
+        );
+    }
+
+    /// Issue #25: the schema asks each Question for every field (`why` too, which a stored
+    /// rating may lack), its recommended option as an index.
+    #[test]
+    fn the_schema_asks_each_question_for_an_option_index_and_a_why() {
+        let schema: Value = serde_json::from_str(&rating_schema()).unwrap();
+        let question = &schema["properties"]["questions"]["items"];
+        assert_eq!(
+            (
+                &question["properties"]["recommended"]["type"],
+                &question["required"]
+            ),
+            (
+                &json!("integer"),
+                &json!(["evidence", "options", "question", "recommended", "why"])
+            )
+        );
+    }
+
+    /// A rating stored before issue #25 holds a free `recommended` text and no `why`: it still
+    /// reads, and writes back as it was.
+    #[test]
+    fn a_rating_stored_with_a_free_text_recommendation_still_reads() {
+        let mut stored = rating_value();
+        stored["questions"][0]["recommended"] = json!("CSV, as the finance sheet reads it.");
+        stored["questions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("why");
+        let rating = parse_rating(&stored).unwrap();
+        assert_eq!(
+            (
+                &rating.questions[0].recommended,
+                rating.questions[0].why.as_str(),
+                &rating.questions[1].recommended
+            ),
+            (
+                &Recommended::Text("CSV, as the finance sheet reads it.".to_owned()),
+                "",
+                &Recommended::Index(0)
+            )
+        );
+        let written = serde_json::to_value(&rating).unwrap();
+        assert_eq!(
+            written["questions"][0]["recommended"],
+            json!("CSV, as the finance sheet reads it.")
+        );
     }
 
     /// D4: the rating has no track; the engine picks the flow. Its schema and its prompt name

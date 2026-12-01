@@ -281,6 +281,11 @@ pub fn no_checked_commit() -> String {
     push_did_not_run("no commit passed the checks")
 }
 
+/// Why the branch card recommends Yes (issue #25): the branch is the Item's own
+/// `worktree-<name>` from an earlier try, and no PR is open on it.
+const BRANCH_WHY: &str =
+    "It holds an earlier try of this Item that no open PR uses, and this try's commit is newer.";
+
 /// The id prefix of Item `item`'s branch card: `branch-<item>`.
 #[must_use]
 pub fn branch_card_prefix(item: &ItemId) -> String {
@@ -324,6 +329,7 @@ pub(crate) fn branch_card(
         ),
         format!("{branch} at {}, last commit {date}", sha12(&remote.oid)),
         None,
+        YesNo::Yes.because(BRANCH_WHY),
         now,
     )
 }

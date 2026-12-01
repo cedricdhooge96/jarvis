@@ -257,6 +257,7 @@ fn route_choice_offering(
         repo: None,
         question: format!("{}: how do we get a design?", item.title),
         recommended: None,
+        why: None,
         evidence: ROUTE_EVIDENCE.to_owned(),
         options,
         notes: None,
@@ -285,6 +286,7 @@ pub(crate) fn pick_choice(
         repo: None,
         question: format!("{}: which design?", item.title),
         recommended: None,
+        why: None,
         evidence: PICK_EVIDENCE.to_owned(),
         options: proposals
             .iter()

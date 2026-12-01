@@ -125,7 +125,9 @@ test("leaves out an empty evidence paragraph", async () => {
   mountApp({ fixture: seeded({ questions: { "acme-demo-101-1": { ...SAMPLES.choice, evidence: "" } } }) });
   const card = await screen.findByTestId("question-acme-demo-101-1");
 
-  expect([...card.querySelectorAll("p")].map((paragraph) => paragraph.textContent)).toEqual([]);
+  // The recommended option's help (issue #25) is its why alone.
+  expect([...card.querySelectorAll("p:not([data-part=help])")].map((paragraph) => paragraph.textContent)).toEqual([]);
+  expect(card.querySelector("[data-part=help]")?.textContent).toBe(SAMPLES.choice.why);
 });
 
 test("labels the question card with repo-n", async () => {

@@ -170,6 +170,7 @@ fn an_open_reviewer_card_of_an_old_store_still_takes_its_answer() {
         repo: Some("acme/demo".to_owned()),
         question: "Who reviews acme/demo?".to_owned(),
         recommended: Some("reviewer-a".to_owned()),
+        why: None,
         evidence: "The Worker asks this login to review its PR.".to_owned(),
         options: vec!["reviewer-a".to_owned(), "reviewer-b".to_owned()],
         notes: None,

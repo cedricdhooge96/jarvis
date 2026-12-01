@@ -1,4 +1,5 @@
 import { createContext, use, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import { useHelp } from "./Help";
 import { recipe } from "./recipe";
 import { FOCUS_RING } from "./focusRing";
 import { PRESSED } from "./pressed";
@@ -194,4 +195,43 @@ function OptionRowApproach({ name, note }: { name: string; note: string | null }
   );
 }
 
-export const OptionRow = Object.assign(OptionRowRoot, { Static: OptionRowStatic, Group: OptionRowGroup, Radio: OptionRowRadio, Approach: OptionRowApproach });
+/** The recommended row and its ? on one line (the ? at its end, the row the rest), the words under both. */
+const whyRow = recipe({ base: "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-2", variants: {}, defaults: {} });
+
+/** A line of the help's words: the reason in the text's colour, its evidence under it in mono (a file and line reads as one). */
+const whyLine = recipe({
+  base: "block",
+  variants: { part: { reason: "text-fg", evidence: "mt-1 font-mono [overflow-wrap:anywhere]" } },
+  defaults: { part: "reason" },
+});
+
+/**
+ * The recommended option with why Jarvis recommends it (issue #25): its row (an `OptionRow` or an `OptionRow.Radio`), a ?
+ * at the end of the row's line ("About the recommendation", `useHelp`, issue #6: a press, a tap, Enter or Space opens it,
+ * never a hover), and under the row, while open, the reason over its evidence. The ? is the row's sibling, never inside
+ * it: a button holds no button. In an `OptionRow.Group` the arrows still move between the radios only.
+ */
+function OptionRowWhy({ why, evidence, children }: { why: string; evidence: string | null; children: ReactNode }) {
+  const help = useHelp(
+    "the recommendation",
+    <>
+      <span className={whyLine({ part: "reason" })}>{why}</span>
+      {evidence ? <span className={whyLine({ part: "evidence" })}>{evidence}</span> : null}
+    </>,
+  );
+  return (
+    <div data-part="recommendation" className={whyRow()}>
+      {children}
+      {help.toggle}
+      {help.text}
+    </div>
+  );
+}
+
+export const OptionRow = Object.assign(OptionRowRoot, {
+  Static: OptionRowStatic,
+  Group: OptionRowGroup,
+  Radio: OptionRowRadio,
+  Approach: OptionRowApproach,
+  Why: OptionRowWhy,
+});

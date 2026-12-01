@@ -26,6 +26,9 @@ const CLOSE_EVIDENCE: &str = "every child is closed and this batch merged none o
 /// [`is_close_confirm`] still finds.
 const CLOSE_EVIDENCE_SCHEMA_7: &str = "every child is closed and this Run merged none of them";
 
+/// Why the close `confirm` recommends Yes (issue #25).
+const CLOSE_WHY: &str = "Every child issue is closed, so the umbrella has no work left.";
+
 /// What the close rule asks of an umbrella whose children are all closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Close {
@@ -194,6 +197,7 @@ pub(crate) fn close_confirm(id: &ItemId, n: u32, draft: String, now: &Timestamp)
         format!("Close umbrella #{n}?"),
         CLOSE_EVIDENCE.to_owned(),
         Some(draft),
+        YesNo::Yes.because(CLOSE_WHY),
         now,
     )
 }

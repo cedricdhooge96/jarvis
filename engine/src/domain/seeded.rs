@@ -216,6 +216,7 @@ fn card(left: Count, docs: usize, now: &Timestamp) -> Question {
         repo: Some(String::new()),
         question: CARD_QUESTION.to_owned(),
         recommended: Some(REMOVE_IT.to_owned()),
+        why: None,
         evidence: format!(
             "A debug build's --seed wrote this data folder from a fixture.{set_aside} {} of it \
              {verb} still here. Remove it takes them out; Keep it keeps them as your own.",

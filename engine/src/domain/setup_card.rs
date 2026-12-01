@@ -201,6 +201,7 @@ fn card(
         repo: Some(repo.to_string()),
         question: format!("{HOW}{repo}"),
         recommended: Some(LOOKS_RIGHT.to_owned()),
+        why: None,
         evidence,
         options: vec![LOOKS_RIGHT.to_owned(), EDIT.to_owned()],
         notes: None,

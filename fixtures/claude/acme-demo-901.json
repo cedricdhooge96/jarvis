@@ -6,9 +6,10 @@
     "questions": [
       {
         "question": "Should the export include archived runs?",
-        "recommended": "No, only the runs the list shows.",
-        "evidence": "src/runs/list.ts:42 filters archived runs out",
-        "options": ["Only the listed runs", "Every run"]
+        "options": ["Only the listed runs", "Every run"],
+        "recommended": 0,
+        "why": "The export holds what the list shows, and the list leaves archived runs out.",
+        "evidence": "src/runs/list.ts:42 filters archived runs out"
       }
     ]
   }
