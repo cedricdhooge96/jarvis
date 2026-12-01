@@ -164,7 +164,7 @@ impl Machine {
 
 /// Whether a batch's reader performs `work` (it reads or writes its source's board, Ruling R18):
 /// a rating, a request's read, a PR's facts read, an Item read again, and the GitHub writes that
-/// read the reader's board (a claim, a card's move to done, the On Hold writes and their check,
+/// read the reader's board (a claim, a card's move to done or its catch-up, the On Hold writes and their check,
 /// a Research report's comment and issues, a PR's open with its card's move, a `dependsOn`'s or a blocker's read).
 /// Every other `Work` is the executor's.
 #[must_use]
@@ -178,6 +178,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::Claim { .. }
         | Work::MoveDone { .. }
         | Work::MoveReview { .. }
+        | Work::CatchUpCard { .. }
         | Work::Hold(_)
         | Work::CheckHold { .. }
         | Work::Comment { .. }

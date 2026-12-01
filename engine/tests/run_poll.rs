@@ -3236,6 +3236,43 @@ fn the_claim_assigns_and_moves_the_card_once() {
     );
 }
 
+/// Issue #44: a claim on a Setup with no Board words says why its card did not move; once the
+/// Board words come (a `repoSetup` doc), the board is read again and the card moved to the
+/// in-progress word, once, with one line that names the catch-up.
+#[test]
+fn new_board_words_catch_up_the_card_the_claim_missed() {
+    let site = Site::new();
+    let board = Board::new(&site);
+
+    let (mut engine, claimed) = claimed_17(&site, &board, false);
+
+    let lines = history(&claimed, "acme-demo-17");
+    assert!(
+        lines.contains(&"card not moved: the Setup has no Board words".to_owned()),
+        "{lines:?}"
+    );
+    assert_eq!(moves_of(&board.fake, "PVTI_acme7_17"), 0);
+    let id = "1793534400020-repoSetup-b";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "repoSetup", "repo": "acme/demo",
+        "rows": {"board": common::board_setup()["board"]},
+        "at": "2026-11-01T12:09:00.000Z", "doneAt": null, "note": null}}));
+    let caught = "card moved to In Progress: missed at the claim".to_owned();
+    let moved = engine.until(|frame| history(frame, "acme-demo-17").contains(&caught));
+
+    assert_eq!(moves_of(&board.fake, "PVTI_acme7_17"), 1);
+    let after = engine.settled_after_change();
+    let after = engine.probed_after(&after);
+    assert_eq!(moves_of(&board.fake, "PVTI_acme7_17"), 1, "once");
+    let lines = history(&after, "acme-demo-17");
+    assert_eq!(
+        lines.iter().filter(|line| **line == caught).count(),
+        1,
+        "{lines:?}"
+    );
+    assert_eq!(item(&moved, "acme-demo-17")["class"], "todo");
+}
+
 #[test]
 fn a_user_who_is_assigned_is_not_assigned_again() {
     let site = Site::new();

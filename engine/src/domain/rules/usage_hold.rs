@@ -78,6 +78,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::Claim { .. }
         | Work::MoveDone { .. }
         | Work::MoveReview { .. }
+        | Work::CatchUpCard { .. }
         | Work::CloseIssue { .. }
         | Work::Comment { .. }
         | Work::CreateIssues { .. }

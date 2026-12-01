@@ -8,7 +8,9 @@
 //! `Work::Claim` out beside a first start; the poll's task assigns and moves (`work/poll.rs`,
 //! [`assign_step`]), and `rules` writes what [`Assigned`] and the move came to. The claim never
 //! removes an assignee, and no outcome of it blocks or delays the start. The card's lines are
-//! `pr_merge`'s move lines.
+//! `pr_merge`'s move lines; a Setup with no Board words moves none, and says so
+//! (`card_catch_up::NO_BOARD_WORDS`). A move the claim missed catches up at a later board read
+//! (issue #44, `card_catch_up`), for an Item whose claim [`ran_to_the_move`].
 //!
 //! Another person's issue (issue #12: its assignees do not hold the user) is neither assigned
 //! nor moved: the claim asks first, the claim card ([`claim_card`], a `confirm`
@@ -242,6 +244,15 @@ pub(crate) fn is_claim_line(line: &str) -> bool {
 #[must_use]
 pub(crate) fn claimed_since(item: &Item, since: Option<u64>) -> bool {
     item.lines_since(since).any(is_claim_line)
+}
+
+/// Whether the claim of `item` ran to its card's move (issue #44): a claim line that is not
+/// the claim card's ask (issue #12: another person's issue is moved only on the user's Yes,
+/// whose claim writes its own line).
+#[must_use]
+pub(crate) fn ran_to_the_move(item: &Item) -> bool {
+    item.lines_since(None)
+        .any(|line| is_claim_line(line) && !line.starts_with(ASKS_FIRST))
 }
 
 /// Whether `item` still needs its claim in the Run that began at `since`: it has an issue (a

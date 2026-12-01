@@ -386,6 +386,7 @@ fn kind(work: &Work) -> &'static str {
         Work::Claim { .. } => "claim",
         Work::MoveDone { .. } => "moveDone",
         Work::MoveReview { .. } => "moveReview",
+        Work::CatchUpCard { .. } => "catchUpCard",
         Work::CloseIssue { .. } => "closeIssue",
         Work::ReadUmbrella { .. } => "readUmbrella",
         Work::ClassifyAgain { .. } => "classifyAgain",
