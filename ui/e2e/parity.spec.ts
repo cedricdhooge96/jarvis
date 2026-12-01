@@ -877,7 +877,7 @@ const SETUP_ROWS = [
   ["Dev server", "npm run dev · port 3000", "Proposed"],
   ["PR template", ".github/pull_request_template.md", "Found"],
   ["Reviewers", "from CODEOWNERS", "Found"],
-  ["Board", "none", "set this or leave it"],
+  ["Board", "none: Jarvis moves no card", "set this or leave it"],
   // User-flow P4 (board 3.5's last three): each with its link into Settings.
   ["Issue creation", "draft and confirm · Change", "Default"],
   ["Permissions", "safe auto · 0 commands always allowed · Change", "Default"],
@@ -1317,7 +1317,7 @@ for (const viewport of PARITY_VIEWPORTS) {
  */
 
 // "done today": #108 and #98 merged this morning (their `merged` lines); the done arc draws the done cells.
-const REACTOR_NAME = "17 need you, 12 working, 6 waiting, 3 blocked, 2 done today";
+const REACTOR_NAME = "17 need you, 12 working, 8 waiting, 3 blocked, 2 done today";
 
 /** The ring's arcs in drawing order: each one's part, stroke and animation. */
 async function reactorArcs(page: Page) {
@@ -1359,7 +1359,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       expect(running).toBe(0);
       await expect(page.getByTestId("core")).toHaveText("17NEED YOU");
       await expect(page.getByTestId("countdown")).toHaveCount(0);
-      await expect(page.locator("[data-part=counts]")).toHaveText("17 need you · 12 working · 6 waiting · 3 blocked · 2 done today");
+      await expect(page.locator("[data-part=counts]")).toHaveText("17 need you · 12 working · 8 waiting · 3 blocked · 2 done today");
       await expect(page.locator("[data-part=usage]")).toHaveText("5h 64% · 7d 38%");
       await expect(page.locator("[data-part=agent]")).toHaveCount(0);
       mkdirSync(shots, { recursive: true });
@@ -2034,7 +2034,7 @@ async function showCardOf(page: Page, item: string, id: string): Promise<number>
 }
 
 /** The batch chips of the parity state, in the order the batches began (board 5.1, D4; D9: the done list's is green). */
-const PARITY_CHIPS = ["All", "fixes list · 2/2 · done", "iteration 12 · 1/26", "epic #40 · 0/9", "loose · 3"];
+const PARITY_CHIPS = ["All", "fixes list · 2/2 · done", "iteration 12 · 1/28", "epic #40 · 0/9", "loose · 3"];
 
 /** The same chips' words on a phone (board 5.1's phone: no counts, an iteration as "iter <n>"). */
 const PARITY_SHORT_CHIPS = ["All", "fixes list · done", "iter 12", "epic #40", "loose"];
