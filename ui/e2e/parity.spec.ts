@@ -1471,18 +1471,38 @@ for (const viewport of PARITY_VIEWPORTS) {
       // Decision D8: Copilot is a PR bot inside the Review group, no row of its own; U2 A: SET HERE is gold.
       await expect(setup.getByText("Copilot review")).toHaveCount(0);
       await expect(rows.locator("[data-source='set here']")).toHaveCSS("color", GOLD);
-      // Board P1-T-B's `.srow`: beside a tall control the row's name and chip sit at its top, level with the control's
-      // first line (parity pass 1, M3); on a phone the control wraps under the name, and the chip follows it.
+      // Board P1-T-B's `.srow`: beside a tall control the row's name and chip sit level with the control's first line,
+      // on its baseline (parity pass 1, M3; issue #5); on a phone the control wraps under the name, and the chip follows it.
       for (const name of ["Board words"]) {
         const row = rows.filter({ has: page.locator("[data-part=label]", { hasText: new RegExp(`^${name}$`) }) });
-        const tops = await row.evaluate((element) => {
+        const lines = await row.evaluate((element) => {
+          // A part's first text's baseline: its glyphs' top plus its face's ascent, read from a sample line in that face.
+          const baseline = (part: string) => {
+            const walker = document.createTreeWalker(element.querySelector(`[data-part=${part}]`)!, NodeFilter.SHOW_TEXT, { acceptNode: (node) => (node.textContent?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+            const text = walker.nextNode()!;
+            const glyphs = document.createRange();
+            glyphs.selectNodeContents(text);
+            const style = getComputedStyle(text.parentElement!);
+            const sample = document.createElement("div");
+            sample.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap;font:${style.font}`;
+            const mark = document.createElement("span");
+            mark.style.cssText = "display:inline-block;width:0;height:0";
+            const words = document.createTextNode("Xg");
+            sample.append(mark, words);
+            document.body.append(sample);
+            const own = document.createRange();
+            own.selectNodeContents(words);
+            const ascent = mark.getBoundingClientRect().bottom - own.getBoundingClientRect().top;
+            sample.remove();
+            return glyphs.getClientRects()[0]!.top + ascent;
+          };
           const top = (part: string) => element.querySelector(`[data-part=${part}]`)!.getBoundingClientRect().top;
-          return [top("label"), top("control"), top("aside")].map(Math.round);
+          return { baselines: [baseline("label"), baseline("control"), baseline("aside")].map(Math.round), tops: [top("control"), top("aside")] };
         });
         if (narrow) {
-          expect(tops[2], `${name}: its chip under the control's top`).toBeGreaterThan(tops[1]!);
+          expect(lines.tops[1], `${name}: its chip under the control's top`).toBeGreaterThan(lines.tops[0]!);
         } else {
-          expect(tops, `${name}: its name and chip at the control's top`).toEqual([tops[1], tops[1], tops[1]]);
+          expect(lines.baselines, `${name}: its name and chip on the control's first line`).toEqual([lines.baselines[1], lines.baselines[1], lines.baselines[1]]);
         }
       }
       await expect(setup.getByRole("textbox", { name: "Install" })).toHaveValue("pnpm install");

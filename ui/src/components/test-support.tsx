@@ -685,6 +685,49 @@ export function nextFrames(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
 
+/** A line of sample text in `style`'s face, size and spacing at `lineHeight`: its height, its baseline and its glyphs' top, from its top. */
+function sampleLine(style: CSSStyleDeclaration, lineHeight: string): { height: number; baseline: number; glyphTop: number } {
+  const line = document.createElement("div");
+  line.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap;font:${style.font};letter-spacing:${style.letterSpacing};line-height:${lineHeight}`;
+  // An empty inline-block sits on its line's baseline.
+  const mark = document.createElement("span");
+  mark.style.cssText = "display:inline-block;width:0;height:0";
+  const text = document.createTextNode("Xg");
+  line.append(mark, text);
+  document.body.append(line);
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  const box = line.getBoundingClientRect();
+  const read = { height: box.height, baseline: mark.getBoundingClientRect().bottom - box.top, glyphTop: range.getBoundingClientRect().top - box.top };
+  line.remove();
+  return read;
+}
+
+/**
+ * Where the first line of `element`'s text sits: its baseline's y on the page. An input's typed text (centred in its
+ * content box), or the first text inside any other element (its glyphs' box starts the face's ascent over the
+ * baseline). Read against a sample line in the same face, so parts in different faces compare (a label, a mono chip, a field).
+ */
+export function baselineOf(element: Element): number {
+  if (element instanceof HTMLInputElement) {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    const top = box.top + Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.paddingTop);
+    const height = box.bottom - Number.parseFloat(style.borderBottomWidth) - Number.parseFloat(style.paddingBottom) - top;
+    const line = sampleLine(style, style.lineHeight);
+    return top + (height - line.height) / 2 + line.baseline;
+  }
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, { acceptNode: (node) => (node.textContent?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+  const text = walker.nextNode();
+  if (text?.parentElement == null) {
+    throw new Error("no text to read a baseline from");
+  }
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  const line = sampleLine(getComputedStyle(text.parentElement), "normal");
+  return range.getClientRects()[0]!.top + line.baseline - line.glyphTop;
+}
+
 /** The two layouts' windows: the three-column desktop and the phone (spec §5.5). */
 export const DESKTOP_WINDOW = [1440, 900] as const;
 export const PHONE_WINDOW = [390, 844] as const;

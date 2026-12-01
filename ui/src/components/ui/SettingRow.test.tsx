@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../../index.css";
-import { atWindow, DESKTOP_WINDOW, PHONE_WINDOW, unmountAll } from "../test-support";
+import { atWindow, baselineOf, DESKTOP_WINDOW, PHONE_WINDOW, unmountAll } from "../test-support";
 import { Segmented } from "./Segmented";
 import { SettingRow } from "./SettingRow";
 import { Switch } from "./Switch";
@@ -220,27 +220,85 @@ test("a row's source mark reads in capitals, as a lead names it (SET HERE), its 
   expect([mark.textContent, getComputedStyle(mark).textTransform]).toEqual(["set here", "uppercase"]);
 });
 
-// Board P1-T-B's `.srow` (align-items: flex-start): beside a tall control (Board words, Cherry-pick) the name, the
-// chip and Reset sit at the row's top, level with the control's first line, not in its vertical middle.
-test("place fill aligns the words, the aside and Reset to the top of a tall control", async () => {
+// Issue #5: beside a field the name, the field's first line of text, the chip, Reset and a line's Remove share one
+// baseline (board P1-T-B's `.srow` set them at the row's top, which left the field's text 20px under its name).
+test("place fill sets the words, the control's first line, the aside, Reset and a line's action on one baseline", async () => {
   await at(1440, 900, () => {
     render(
-      <SettingRow label="Board words" mark="" tone="set" place="fill" back="layer" onUseDefault={() => undefined} aside={<span data-testid="chip">DEFAULT</span>}>
-        <input aria-label="First" />
-        <input aria-label="Second" />
-        <input aria-label="Third" />
-        <input aria-label="Fourth" />
+      <SettingRow label="Checks" mark="" tone="set" place="fill" back="layer" onUseDefault={() => undefined} aside={<span data-testid="chip">FOUND · PACKAGE.JSON</span>}>
+        <SettingRow.Lines>
+          <SettingRow.Line action={<button type="button">Remove</button>}>
+            <input aria-label="Check 1" className="min-h-12 border px-3 py-2.5 font-mono text-base" defaultValue="pnpm lint" />
+          </SettingRow.Line>
+          <SettingRow.Line action={<button type="button">Remove</button>}>
+            <input aria-label="Check 2" className="min-h-12 border px-3 py-2.5 font-mono text-base" defaultValue="pnpm test" />
+          </SettingRow.Line>
+        </SettingRow.Lines>
       </SettingRow>,
     );
-    const row = screen.getByRole("group", { name: "Board words" });
-    const control = partOf(row, "control").getBoundingClientRect();
-    const tops = [
-      row.querySelector<HTMLElement>("[data-part=label]")!.getBoundingClientRect().top,
-      screen.getByTestId("chip").getBoundingClientRect().top,
-      within(row).getByRole("button", { name: "Reset Board words" }).getBoundingClientRect().top,
-    ];
-    expect(control.height).toBeGreaterThan(80);
-    expect(tops.map((top) => Math.round(top - control.top))).toEqual([0, 0, 0]);
+    const row = screen.getByRole("group", { name: "Checks" });
+    const field = baselineOf(screen.getByRole("textbox", { name: "Check 1" }));
+    const parts = {
+      label: baselineOf(row.querySelector("[data-part=label]")!),
+      chip: baselineOf(screen.getByTestId("chip")),
+      reset: baselineOf(within(row).getByRole("button", { name: "Reset Checks" })),
+      remove: baselineOf(within(row).getAllByRole("button", { name: "Remove" })[0]!),
+    };
+    expect(Object.fromEntries(Object.entries(parts).map(([part, y]) => [part, Math.abs(y - field) <= 1]))).toEqual({ label: true, chip: true, reset: true, remove: true });
+  });
+});
+
+// Issue #5: a card's rows (`SettingRow.Grid`) share their columns, so a wider chip or a Reset in one row does not end
+// its field earlier than the others'; a line's action (Remove) has a column of its own, so its field ends there too.
+test("the fill rows of one Grid end their fields at one right edge, whatever their aside, Reset and line actions", async () => {
+  await at(1440, 900, () => {
+    render(
+      <SettingRow.Grid>
+        <SettingRow label="Install" mark="" tone="default" place="fill" aside={<span>DEFAULT</span>}>
+          <input aria-label="Install" />
+        </SettingRow>
+        <SettingRow label="Checks" mark="staged" tone="staged" place="fill" back="layer" onUseDefault={() => undefined} aside={<span>FOUND · PACKAGE.JSON</span>}>
+          <SettingRow.Lines>
+            <SettingRow.Line action={<button type="button">Remove</button>}>
+              <input aria-label="Check 1" />
+            </SettingRow.Line>
+          </SettingRow.Lines>
+        </SettingRow>
+        <SettingRow label="PR template" mark="" tone="default" place="fill" aside={<span>PROPOSED</span>}>
+          <input aria-label="PR template" />
+        </SettingRow>
+      </SettingRow.Grid>,
+    );
+    const right = (name: string) => Math.round(screen.getByRole("textbox", { name }).getBoundingClientRect().right);
+    const left = (name: string) => Math.round(screen.getByRole("textbox", { name }).getBoundingClientRect().left);
+    expect([right("Install"), right("Check 1")]).toEqual([right("PR template"), right("PR template")]);
+    expect([left("Install"), left("Check 1")]).toEqual([left("PR template"), left("PR template")]);
+    // The chips start on one line too, the widest one's width the column's.
+    const chips = [...document.querySelectorAll<HTMLElement>("[data-part=aside]")].map((aside) => Math.round(aside.getBoundingClientRect().left));
+    expect(new Set(chips).size).toBe(1);
+  });
+});
+
+// Board P1-T-B on a phone: the control goes under the name, its chip and Reset on the line under it, Reset at its end.
+test("on the phone a fill row puts its control under its name, then its chip and Reset on one line", async () => {
+  await at(390, 844, () => {
+    render(
+      <SettingRow.Grid>
+        <SettingRow label="Checks" mark="staged" tone="staged" place="fill" back="layer" onUseDefault={() => undefined} aside={<span data-testid="chip">FOUND · PACKAGE.JSON</span>}>
+          <input aria-label="Check 1" />
+        </SettingRow>
+      </SettingRow.Grid>,
+    );
+    const row = screen.getByRole("group", { name: "Checks" });
+    const mark = partOf(row, "staged-mark").getBoundingClientRect();
+    const field = screen.getByRole("textbox", { name: "Check 1" }).getBoundingClientRect();
+    const chip = screen.getByTestId("chip").getBoundingClientRect();
+    const reset = within(row).getByRole("button", { name: "Reset Checks" });
+    expect(field.top).toBeGreaterThanOrEqual(mark.bottom);
+    expect(chip.top).toBeGreaterThanOrEqual(field.bottom);
+    expect(Math.abs(baselineOf(reset) - baselineOf(screen.getByTestId("chip")))).toBeLessThanOrEqual(1);
+    expect(Math.round(row.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(row).paddingRight) - reset.getBoundingClientRect().right)).toBe(0);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 });
 

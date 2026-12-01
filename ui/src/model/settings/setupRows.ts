@@ -604,11 +604,33 @@ export function setupDescriptorOf(key: SettingKey): Pick<Setting, "section" | "c
   };
 }
 
-/** A staged value in words: the wire's, else what was typed. */
-function shownWords(row: SetupRow, value: SettingValue): string {
+/** A staged value as the wire holds it, else as it was typed. */
+function wireOrTyped(row: SetupRow, value: SettingValue): unknown {
   const raw = setupValueOf(value);
   const wire = setupWire(row, raw);
-  return wordsOfValue(row, wire.ok ? wire.value : raw);
+  return wire.ok ? wire.value : raw;
+}
+
+/** A staged value in words: the wire's, else what was typed. */
+function shownWords(row: SetupRow, value: SettingValue): string {
+  return wordsOfValue(row, wireOrTyped(row, value));
+}
+
+/** The rows whose value is a list, and the word for one of its entries: their short words count them. */
+const LIST_NOUNS: Partial<Readonly<Record<SetupRow, readonly [one: string, many: string]>>> = {
+  checks: ["check", "checks"],
+  parts: ["part", "parts"],
+  filesToCopy: ["file", "files"],
+  allowList: ["command", "commands"],
+};
+
+/** A value in short words (issue #5): a list by its count ("3 checks"), any other value in its words. */
+function briefWords(row: SetupRow, value: unknown): string {
+  const noun = LIST_NOUNS[row];
+  if (noun === undefined || !Array.isArray(value)) {
+    return wordsOfValue(row, value);
+  }
+  return value.length === 0 ? "none" : `${value.length} ${value.length === 1 ? noun[0] : noun[1]}`;
 }
 
 /**
@@ -627,6 +649,11 @@ export function setupSettingsOf(view: SettingsView, repo: string): Setting[] {
       fallback: canonicalJson(below.value),
       source: shown.source.kind === "setHere" ? "set" : "default",
       show: (value: SettingValue) => (value === null ? `${wordsOfValue(row, below.value)} (${origin.words.toLowerCase()})` : shownWords(row, value)),
+      // The row's chip says where a value comes from: its staged mark says only what it was, a list by its count.
+      brief: (value: SettingValue) => {
+        const was = value === null ? below.value : wireOrTyped(row, value);
+        return { short: briefWords(row, was), whole: wordsOfValue(row, was) };
+      },
       origin: originOf(row, shown),
       fallbackOrigin: origin,
       ...(view.role === "remote" && DESKTOP_ROWS.has(row) ? { offer: { values: [], useDefault: false } } : {}),

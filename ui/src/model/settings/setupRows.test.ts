@@ -123,6 +123,34 @@ describe("the Setup tab's rows", () => {
     expect([checks.show(checks.live), checks.origin?.words]).toEqual(["npm test", "Proposed"]);
   });
 
+  test("a staged row's mark says what it was in short, with no source in brackets: its chip says that (issue #5)", () => {
+    const shown = view({
+      repoEntries: {
+        [REPO]: {
+          state: "confirmed",
+          connectedAt: "2026-11-18T09:00:00.000Z",
+          proposal: {
+            setup: { ...EMPTY_ROWS, install: "pnpm install", checks: ["pnpm lint", "pnpm test"] },
+            sources: { install: { kind: "found", file: "pnpm-lock.yaml" }, checks: { kind: "found", file: ".github/workflows/ci.yml" } },
+            noTests: false,
+          },
+        },
+      },
+    });
+    // The first edit of a FOUND row stages over none (`currentOf`), so `was` is the layer under it, source and all.
+    const draft = chosen(shown, { checks: stagedSetup(["pnpm lint", "pnpm test", "pnpm build"]), install: stagedSetup("pnpm i"), filesToCopy: stagedSetup([]) });
+    const rows = shownSettings(settingsOf(shown), draft, changesOf(shown, draft));
+    const of = (row: SetupRow) => rows.find((each) => each.setting.key === setupKey(REPO, row))!;
+
+    // The whole value stays the Apply bar's (and the mark's tooltip's); the mark reads it short.
+    expect([of("checks").was, of("checks").wasMark]).toEqual(["pnpm lint · pnpm test (found · ci file)", { short: "2 checks", whole: "pnpm lint · pnpm test" }]);
+    expect([of("install").was, of("install").wasMark]).toEqual(["pnpm install (found · lockfile)", { short: "pnpm install", whole: "pnpm install" }]);
+    // A row set here was its own value: one file, counted.
+    expect([of("filesToCopy").was, of("filesToCopy").wasMark]).toEqual([".env.local", { short: "1 file", whole: ".env.local" }]);
+    // A row with nothing staged was nothing.
+    expect(of("devServer").wasMark).toBeNull();
+  });
+
   test("a remote tab sees the command rows read only", () => {
     const remote = view({ role: "remote" });
 
