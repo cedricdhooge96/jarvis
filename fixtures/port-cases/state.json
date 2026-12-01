@@ -333,7 +333,8 @@
                 "label": "Parent #18",
                 "url": "https://github.com/acme/demo/issues/18"
               }
-            ]
+            ],
+            "parent": "acme-demo-18"
           },
           "acme-demo-13": {
             "n": 13,

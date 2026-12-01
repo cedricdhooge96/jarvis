@@ -488,6 +488,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         url: None,
         tldr: None,
         links: None,
+        parent: None,
         worker: None,
         pr: None,
         next: None,

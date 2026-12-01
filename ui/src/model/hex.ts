@@ -112,10 +112,17 @@ export type Hex = {
   chip: ChipValue;
   /** Its batch mark under the number (`batchMark`, D4: `E40`, `LOOSE`); null: no mark line. */
   mark: string | null;
+  /**
+   * The umbrellas whose territory it may sit on, the first first (`umbrellaPlaceFor`, issue #45): its epic batch's
+   * epic, then its issue's parent. None: it sits on no territory.
+   */
+  umbrellas: readonly ItemId[];
+  /** What a territory's tab names it by, should it lead one (issue #45): its batch's mark when it is its batch's epic (`E40`), else `#<n>`. */
+  epicName: string;
 };
 
-/** Where a cell is in the workspace: its batch chip and its mark (`batches.ts`). */
-export type CellPlace = Pick<Hex, "chip" | "mark">;
+/** Where a cell is in the workspace: its batch chip and its mark (`batches.ts`), and its umbrellas (`territory.ts`). */
+export type CellPlace = Pick<Hex, "chip" | "mark"> & Partial<Pick<Hex, "umbrellas" | "epicName">>;
 
 const NO_PLACE: CellPlace = { chip: LOOSE, mark: null };
 
@@ -143,6 +150,8 @@ export function hexFor(item: HudItem, facts: CellFacts = NO_FACTS, place: CellPl
     workerState: item.worker?.state ?? null,
     review: item.pr?.review ?? null,
     prNumber: item.pr?.number ?? null,
+    umbrellas: [],
+    epicName: `#${item.n}`,
     ...place,
   };
 }

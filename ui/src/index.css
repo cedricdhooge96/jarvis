@@ -193,6 +193,12 @@
    */
   --color-cell-selection: var(--color-focus);
   --color-cell-selection-keyline: var(--color-surface-field);
+  /*
+   * Component: an umbrella's territory in the hive (issue #45, design U1): the ground its children and its tab share,
+   * and the one edge round it. The edge keeps 3:1 to the ground and the hive (tokens.test.ts).
+   */
+  --color-territory-ground: var(--color-slate-deep);
+  --color-territory-edge: var(--color-fg-muted);
   --color-scrollbar-thumb: var(--color-edge);
   /* Component: the QR code's ground and modules (board 7.4), the one light part of the HUD, so any phone's camera reads it. */
   --color-qr-ground: var(--color-white);
@@ -457,6 +463,32 @@
     }
   }
 
+  /*
+   * An umbrella's territory (issue #45, design U1): its ground under the cells, the field's own px (no viewBox), its
+   * tiles in the ground's colour (a hairline of it hides their seams) and one edge, clipped to the tiles so 2px of its
+   * 4 show inside wherever a neighbour lies. It takes no pointer and never moves.
+   */
+  .hive-ground {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .hive-ground-tile {
+    fill: var(--color-territory-ground);
+    stroke: var(--color-territory-ground);
+    stroke-width: 1px;
+  }
+
+  .hive-ground-edge {
+    fill: none;
+    stroke: var(--color-territory-edge);
+    stroke-width: 4px;
+  }
+
   .cell {
     --glow: var(--cell-ink, var(--color-accent));
     /* The lift a hovered and a selected cell share (issue #34): a glow around the cell, and the accent in its fill. */
@@ -468,6 +500,11 @@
     width: 150px;
     height: 130px;
     transition: filter 160ms ease-out;
+  }
+
+  /* A cell on a territory's ground (issue #45, design U1: 138 in a 150 tile), so the ground shows round it. */
+  .cell.on-ground {
+    scale: 0.92;
   }
 
   .cell .hx {
@@ -756,6 +793,12 @@
 
     .cell.in-fold-merged .cell-outline {
       stroke: color-mix(in srgb, var(--color-state-merged) 70%, transparent);
+      stroke-width: 2px;
+    }
+
+    /* An open territory's epic cell (issue #45): its outline the territory's edge. */
+    .cell.in-fold-epic .cell-outline {
+      stroke: var(--color-territory-edge);
       stroke-width: 2px;
     }
   }

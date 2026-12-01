@@ -4,6 +4,9 @@ import {
   customProperties,
   GATE_RINGS,
   gateArcPaths,
+  DESKTOP_HIVE,
+  groundEdge,
+  hexPoints,
   hivePositions,
   hiveLayout,
   hiveWidth,
@@ -176,6 +179,88 @@ describe("the board's reflow on a 390 px phone", () => {
       { x: 0, y: 485 },
     ]);
     expect(layout.cells[WORKING_WORDS.indexOf("TODO")]?.phoneSlot).toBeNull();
+  });
+});
+
+describe("an umbrella's territory (issue #45, design U1)", () => {
+  /** The canvas's Main artboard: the E40 territory's six children first, then I12's three cells and a loose one. */
+  const CANVAS: CellWord[] = ["QUESTION", "WORKING", "PR · CI", "BLOCKED", "MERGED", "MERGED", "WORKING", "TODO", "TODO", "MERGED"];
+  const E40 = { key: "epic:acme-web-40", first: 0, count: 6 } as const;
+
+  test("the tab takes a band over the territory's first row, as the artboard draws it: every cell of that row moves down", () => {
+    const layout = hiveLayout(CANVAS, 0, 3, new Set(), [E40]);
+    expect(layout.add.position).toEqual({ x: 0, y: 40 });
+    expect(layout.cells.slice(0, 6).map(({ position }) => position)).toEqual([
+      { x: 113, y: 105 },
+      { x: 226, y: 40 },
+      { x: 0, y: 170 },
+      { x: 113, y: 235 },
+      { x: 226, y: 170 },
+      { x: 0, y: 300 },
+    ]);
+    const [territory] = layout.territories;
+    // Over the first row's cells of the territory, from its first cell's left to its row's last one's right.
+    expect(territory?.tab).toEqual({ x: 121, y: 5, width: 251 });
+    expect(territory?.ground).toEqual(layout.cells.slice(0, 6).map(({ position }) => position));
+    expect(customProperties({ kind: "field", layout })["--field-height"]).toBe(`${4 * 130 + 40 + 65}px`);
+  });
+
+  test("a territory that begins lower clears the cells above its tab, and every later row moves down with it", () => {
+    const words: CellWord[] = ["WORKING", "WORKING", "TODO", "TODO", "QUESTION", "TODO", "MERGED"];
+    const plain = hiveLayout(words, 0, 3);
+    const layout = hiveLayout(words, 0, 3, new Set(), [{ key: "epic:acme-demo-40", first: 4, count: 3 }]);
+    const [territory] = layout.territories;
+    const tab = territory!.tab;
+    // The rows above the band stay; the hex above the tab (column 1, row 0) hangs to y 195 at its middle, 180 under the tab.
+    expect(layout.cells.slice(0, 2).map(({ position }) => position)).toEqual(plain.cells.slice(0, 2).map(({ position }) => position));
+    expect(tab.x).toBe(234);
+    expect(tab.y).toBeGreaterThanOrEqual(181 + 5);
+    const shift = layout.cells[4]!.position.y - plain.cells[4]!.position.y;
+    expect(tab.y + 30 + 5).toBeLessThanOrEqual(layout.cells[4]!.position.y);
+    // The band's row moves whole (the cells before the territory in it too), and every row after it.
+    for (const index of [2, 3, 4, 5, 6]) {
+      expect(layout.cells[index]!.position.y - plain.cells[index]!.position.y, `cell ${index}`).toBe(shift);
+    }
+  });
+
+  test("a territory never begins in a row another territory holds a cell of: its ground stays one piece", () => {
+    const words: CellWord[] = ["QUESTION", "TODO", "BLOCKED", "TODO"];
+    const layout = hiveLayout(words, 0, 3, new Set(), [
+      { key: "epic:acme-demo-40", first: 0, count: 2 },
+      { key: "epic:acme-demo-50", first: 2, count: 2 },
+    ]);
+    // The first holds slots 1 and 2 (row 0); the second starts row 1 at column 0, its slot 3 left empty.
+    expect(layout.cells.map(({ position }) => position.x)).toEqual([113, 226, 0, 113]);
+    expect(layout.territories[1]!.ground[0]!.y).toBeGreaterThan(layout.territories[0]!.ground[1]!.y);
+  });
+
+  test("on a phone the territory is a fold, open: its epic cell, then its children on the same ground, never in TODO or MERGED folds", () => {
+    const open = hiveLayout(CANVAS, 0, 3, new Set(["epic:acme-web-40"]), [E40]);
+    expect(open.phoneOrder).toEqual(["epic:acme-web-40", 0, 1, 2, 3, 4, 5, 6, "TODO", "MERGED"]);
+    expect(open.folds.map(({ word, count }) => [word, count])).toEqual([
+      ["TODO", 2],
+      ["MERGED", 1],
+    ]);
+    const [territory] = open.territories;
+    expect(territory?.phoneSlot).toEqual({ x: 84, y: 48 });
+    expect(territory?.phoneGround).toEqual([territory?.phoneSlot, ...open.cells.slice(0, 6).map(({ phoneSlot }) => phoneSlot)]);
+  });
+
+  test("shut, the phone shows the epic cell alone, its children hidden", () => {
+    const shut = hiveLayout(CANVAS, 0, 3, new Set(), [E40]);
+    expect(shut.phoneOrder).toEqual(["epic:acme-web-40", 6, "TODO", "MERGED"]);
+    expect(shut.cells.slice(0, 6).every(({ phoneSlot }) => phoneSlot === null)).toBe(true);
+    expect(shut.territories[0]?.phoneGround).toEqual([{ x: 84, y: 48 }]);
+  });
+
+  test("the ground's edge runs only where the territory meets the outside: no line between two of its cells", () => {
+    const one = groundEdge([{ x: 0, y: 0 }], DESKTOP_HIVE);
+    expect(one.split("M")).toHaveLength(7);
+    // Two cells one above the other share their middle edge, which draws no line.
+    const two = groundEdge([{ x: 0, y: 0 }, { x: 0, y: 130 }], DESKTOP_HIVE);
+    expect(two.split("M")).toHaveLength(11);
+    expect(two).not.toContain("M37.5 130 L112.5 130");
+    expect(hexPoints({ x: 0, y: 0 }, DESKTOP_HIVE)).toBe("37.5,0 112.5,0 150,65 112.5,130 37.5,130 0,65");
   });
 });
 

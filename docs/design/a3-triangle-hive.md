@@ -125,6 +125,19 @@ Phone hive rule (Remote Part B Task 8, which replaced "at most 8 cells": the pho
 Under 1200px the page is one column, max-width 720px, padding 16px; the TLDR panel and all cards come before the hive.
 Width budget: 358px content; hive 280px; reactor 260px.
 
+
+### An umbrella's territory (issue #45, design U1)
+
+Source: the canvas "Umbrella rendering", artboard Main (U1 "Territory", the maintainer's pick; Hub, Lanes, Feature card and Flow map were not built). An umbrella Item whose children are cells of the same view shows as a territory, not as a cell: its children sit together on one ground with one edge, under a tab that names the epic; the UMBRELLA cell goes.
+
+- **Which children** (`ui/src/model/territory.ts`, `groupHive`): a cell's umbrellas are the epic of its `epic` batch, then its issue's parent (the engine's `Item.parent`, protocol 20); it sits under the first that is an `umbrella` cell of the hive's view (after the batch chip's filter), never itself. An umbrella with a child leads a territory and is no child of another; one with no child in view keeps its single UMBRELLA cell.
+- **Order**: the territory ranks at its most urgent child (its children come together at the first of them in the view model's order), and its children keep their own order inside it; every other cell keeps the actionability order. A territory never begins in a row an earlier territory holds a cell of (it takes the next row), so no tab band cuts a ground.
+- **Desktop** (`geometry.ts`, `hiveLayout`): a band over the territory's first row, as tall as its tab needs to clear the cells above it (40px over the first row, the artboard's; more lower down, where the row above hangs into it), moves that row and every later one down. The tab (`Territory.Tab`) is 30px tall, from its first cell's left (+8px) to its row's last cell's right (−4px): the ground's fill, a 1px edge, `<name> · <TITLE> · <merged>/<all>` in mono capitals (`E40 · CHECKOUT REDESIGN · 2/6`; the name is the batch's mark for the epic of its own batch, else `#<n>`; the title is cut with an ellipsis), a real button named by the territory's words (`E40 · Checkout redesign · 2 of 6 merged · 1 asks you · 1 blocked · 1 task open`) that opens the epic's panel; selected, it wears the selection's 3px line (issue #34).
+- **Ground** (`Territory.Ground`): the union of its children's tiles in `--color-territory-ground` (slate-deep), one edge in `--color-territory-edge` (the muted colour) where a tile meets the outside, 2px inside the tiles; the children's cells sit at 0.92 in their tiles (`HexCell` `ground="territory"`, the artboard's 138 in 150), so the ground shows round each of them. The edge keeps 3:1 to the ground and the hive.
+- **Counts** (`Territory.Counts`): under the hive, one line per territory, `E40 · ● 2 of 6 merged · ● 1 asks you · ● 1 blocked · 1 task open`: merged always, the others only above 0; a coloured count (merged green, asks you gold, blocked red) has its dot, `task(s) open` (the waiting children) is muted with none. The line is a button that opens the epic's panel too (a phone's way to it), 44px tall on a phone.
+- **Phone**: the territory is a fold like `TODO ×n`: an epic cell (`EPIC`, `E40 ×6`, `show` or `hide`, `aria-expanded`), its children after it on the same ground; open by default while a child needs the user (board 0.2's group), then the viewer's tap decides. Its children never go into the TODO or MERGED folds.
+- **State system**: the ground, the edge, the tab and the epic cell never move (the epic acts on nothing); the breathe and the orbit stay on the child that needs the user or that Jarvis works. Every count is a word. Reduced motion stops every loop, as before.
+
 ## Reactor
 
 SVG, viewBox `0 0 480 480`, centre (240, 240). Layers, outside in:
@@ -458,7 +471,7 @@ Cell content: line 1 the state word (mono), line 2 the repo-n or PR number, line
 | Resume                    | `hex`       | `cyan`                    | none        | `RESUME`                                                                  |
 | Todo                      | `hex`       | `muted` (whole cell text) | none        | `TODO`                                                                    |
 | Chained                   | `hex`       | `muted`                   | none        | `CHAINED`                                                                 |
-| Umbrella                  | `hex`       | `muted`                   | none        | `UMBRELLA`                                                                |
+| Umbrella                  | `hex`       | `muted`                   | none        | `UMBRELLA` (with a child in view: no cell, its territory's tab instead)   |
 | Done                      | `hex`       | `green`                   | none        | `MERGED` + `#pr`                                                          |
 | Skipped                   | `hex`       | `muted`                   | none        | `SKIPPED`                                                                 |
 

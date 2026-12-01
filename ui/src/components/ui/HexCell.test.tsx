@@ -449,6 +449,27 @@ describe("the other kinds", () => {
     expect([...screen.getByTestId("cell").classList]).toEqual(["cell", "cell-todo", "is-selected", "max-wide:hidden", "flip", "in-fold-merged"]);
   });
 
+  // Issue #45, design U1: a cell on a territory's ground is drawn smaller in its tile, so the ground shows round it;
+  // a phone's epic cell, open, is outlined in the territory's edge.
+  test("a cell on a territory's ground sits smaller in its tile, and an open epic fold wears the territory's edge", async () => {
+    await atWindow(PHONE_WINDOW, () => {
+      render(
+        <>
+          <HexCell state={state("QUESTION")} ground="territory" data-testid="child" style={{ "--px": "0px", "--py": "0px" }}>
+            <Pressable variant="hex">ASK</Pressable>
+          </HexCell>
+          <HexCell state={state("UMBRELLA")} ground="territory" fold="epic-fold" shown="narrow" data-testid="epic" style={{ "--px": "84px", "--py": "48px" }}>
+            <Pressable variant="hex">EPIC</Pressable>
+          </HexCell>
+        </>,
+      );
+      expect(getComputedStyle(screen.getByTestId("child")).scale).toBe("0.92");
+      expect([...screen.getByTestId("epic").classList]).toEqual(["cell", "cell-todo", "wide:hidden", "in-fold-epic", "on-ground"]);
+      const outline = getComputedStyle(screen.getByTestId("epic").querySelector(".cell-outline")!);
+      expect([outline.stroke, outline.strokeWidth]).toEqual([MUTED, "2px"]);
+    });
+  });
+
   test("a rejected request wears BLOCKED's look, a pending one TODO's; neither names a word", () => {
     render(
       <>

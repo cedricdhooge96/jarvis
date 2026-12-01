@@ -4,6 +4,8 @@ import { afterEach, describe, expect, test } from "vitest";
 import inboxRequestJson from "../../../fixtures/samples/inbox-request.json";
 import mergeChoiceJson from "../../../fixtures/samples/question-choice-merge.json";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
+import type { Item } from "../protocol/generated/Item";
+import type { ItemId } from "../protocol/generated/ItemId";
 import type { Question } from "../protocol/generated/Question";
 import { loadFixture } from "../transport/fixture";
 import { LOCAL_HOST } from "../transport/localHost";
@@ -264,6 +266,88 @@ describe("hive order", () => {
     await userEvent.click(fold);
     expect(fold.getAttribute("aria-expanded")).toBe("false");
     expect(cellOf("acme-demo-102").style.getPropertyValue("--px")).toBe("");
+  });
+});
+
+// Issue #45, design U1 "Territory": an umbrella's children share one ground under a tab that is the epic.
+describe("an umbrella's territory", () => {
+  const child = (n: number, fields: Partial<Item> = {}) => item({ n, title: `Part ${n}`, class: "todo", worker: null, pr: null, parent: "acme-demo-40" as ItemId, ...fields });
+  const TERRITORY = seeded({
+    items: {
+      "acme-demo-12": item({ n: 12, title: "Loose work", class: "todo", worker: null, pr: null }),
+      "acme-demo-40": item({ n: 40, title: "Checkout redesign", class: "umbrella", worker: null, pr: null }),
+      "acme-demo-41": child(41, { class: "done" }),
+      "acme-demo-42": child(42),
+      "acme-demo-44": child(44),
+    },
+    questions: { "acme-demo-44-1": { ...SAMPLES.choice, item: "acme-demo-44" as ItemId } },
+  });
+  const LABEL = "#40 · Checkout redesign · 1 of 3 merged · 1 asks you · 1 task open";
+
+  test("the umbrella's cell goes: its children follow its tab, together, at its asking child's place, on one ground", async () => {
+    await atWindow(DESKTOP_WINDOW, async () => {
+      mountApp({ fixture: TERRITORY });
+      const tab = await screen.findByRole("button", { name: LABEL });
+      expect(screen.queryByTestId("hex-acme-demo-40")).toBeNull();
+      // The asking child ranks first, so the territory does; its children keep their own order in it.
+      expect(hexOrder().filter((id) => id.startsWith("hex-acme"))).toEqual(["hex-acme-demo-44", "hex-acme-demo-42", "hex-acme-demo-41", "hex-acme-demo-12"]);
+      expect(tab.compareDocumentPosition(screen.getByTestId("hex-acme-demo-44")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      for (const id of ["acme-demo-44", "acme-demo-42", "acme-demo-41"]) {
+        expect(cellOf(id).classList.contains("on-ground"), id).toBe(true);
+      }
+      expect(cellOf("acme-demo-12").classList.contains("on-ground")).toBe(false);
+      expect(screen.getByTestId("hive").querySelectorAll("svg[data-part=ground-wide] polygon[data-part=tile]")).toHaveLength(3);
+      expect(document.querySelector("[data-part=hive-label] p")?.textContent).toBe("Hive · 4 items · 1 epic");
+      expect(screen.getByTestId("territory-counts-#40")).toHaveTextContent("#40 · 1 of 3 merged · 1 asks you · 1 task open");
+    });
+  });
+
+  test("a press on the tab opens the epic's panel and the tab wears the selection; a child keeps its own", async () => {
+    await atWindow(DESKTOP_WINDOW, async () => {
+      mountApp({ fixture: TERRITORY });
+      const tab = await screen.findByRole("button", { name: LABEL });
+      expect(tab.getAttribute("aria-pressed")).toBe("false");
+      await userEvent.click(tab);
+      await waitFor(() => expect(tab.getAttribute("aria-pressed")).toBe("true"));
+      expect(document.querySelector("[data-part=tldr]")?.textContent).toContain("Checkout redesign");
+      await userEvent.click(screen.getByTestId("hex-acme-demo-42"));
+      await waitFor(() => expect(cellOf("acme-demo-42").classList.contains("is-selected")).toBe(true));
+      expect(tab.getAttribute("aria-pressed")).toBe("false");
+    });
+  });
+
+  test("on a phone the territory is a fold, open by default while a child asks: the epic cell, then its children", async () => {
+    await atWindow(PHONE_WINDOW, async () => {
+      mountApp({ fixture: TERRITORY });
+      const epic = await screen.findByRole("button", { name: `${LABEL}, 3 items` });
+      expect(epic).toBe(screen.getByTestId("hex-epic-acme-demo-40"));
+      expect(epic.textContent).toContain("EPIC");
+      expect(epic.textContent).toContain("#40 ×3");
+      expect(epic.getAttribute("aria-expanded")).toBe("true");
+      // The merged child stays on the ground: no MERGED fold takes it.
+      expect(screen.queryByTestId("hex-fold-merged")).toBeNull();
+      expect(cellOf("acme-demo-41").style.getPropertyValue("--px")).not.toBe("");
+      epic.focus();
+      await userEvent.tab();
+      expect(document.activeElement).toBe(screen.getByTestId("hex-acme-demo-44"));
+      await userEvent.click(epic);
+      expect(epic.getAttribute("aria-expanded")).toBe("false");
+      expect(cellOf("acme-demo-41").style.getPropertyValue("--px")).toBe("");
+      expect(screen.getByTestId("hive").querySelectorAll("svg[data-part=ground-narrow] polygon[data-part=tile]")).toHaveLength(1);
+    });
+  });
+
+  test("on a phone a territory with no asking child is shut by default", async () => {
+    await atWindow(PHONE_WINDOW, async () => {
+      mountApp({ fixture: seeded({ items: { "acme-demo-40": item({ n: 40, class: "umbrella", worker: null, pr: null }), "acme-demo-41": child(41) } }) });
+      expect((await screen.findByTestId("hex-epic-acme-demo-40")).getAttribute("aria-expanded")).toBe("false");
+    });
+  });
+
+  test("an umbrella with no child in view keeps its own cell", async () => {
+    mountApp({ fixture: seeded({ items: { "acme-demo-40": item({ n: 40, class: "umbrella", worker: null, pr: null }), "acme-demo-12": item({ n: 12, worker: null, pr: null }) } }) });
+    expect((await screen.findByTestId("hex-acme-demo-40")).textContent).toContain("UMBRELLA");
+    expect(screen.queryByTestId("hex-epic-acme-demo-40")).toBeNull();
   });
 });
 

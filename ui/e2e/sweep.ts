@@ -126,6 +126,8 @@ async function hiddenFromTouch(page: Page): Promise<string[]> {
       (element.matches("[data-part=step-name]") && element.closest("[data-action=open-step]") != null) ||
       // A Needs you row's cut title (board 7.6's phone): the row opens its card, whose head and title say it whole.
       (element.matches("[data-part=ask-title]") && element.closest("[data-action=open-ask]") != null) ||
+      // A territory tab's cut title (issue #45): the tab opens the epic's panel, whose title is the whole name.
+      (element.matches("[data-part=tab-title]") && element.closest("[data-action=select]") != null) ||
       // A picked picture's cut name: its thumbnail opens the viewer, whose title is the whole name.
       (element.matches("[data-part=file-stem]") && element.closest("li")?.querySelector("button[aria-haspopup=dialog]") != null);
     const nameOf = (element: Element) => {

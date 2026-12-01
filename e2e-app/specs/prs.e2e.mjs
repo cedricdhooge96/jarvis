@@ -197,7 +197,8 @@ describe("following PRs to their merge on the fakes (Plan 3A)", () => {
   it("umbrella #23, its children closed by others, asks to close; Yes comments a line per child and closes it once", async () => {
     const [id, confirm] = await waitForQuestion("acme-demo-23", CLOSE_23);
     expect(confirm.draft).toContain("acme/demo#24: https://github.com/acme/demo/pull/34, merged 2026-11-01");
-    await select("acme-demo-23");
+    // #24 and #25 are Items of the view: #23 leads their territory (issue #45) and has no hex; its tab opens its panel.
+    await select("acme-demo-23", { territory: true });
 
     await answer(id, "Yes");
 

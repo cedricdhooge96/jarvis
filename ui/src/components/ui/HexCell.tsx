@@ -79,11 +79,13 @@ const hexCell = recipe({
     shown: { always: "", wide: WIDE_ONLY, narrow: NARROW_ONLY },
     motion: { still: "", flip: "flip" },
     // An open phone fold, outlined in its word's tone (`.in-fold-*`): on the fold's own cell only.
-    fold: { none: "", "todo-fold": "in-fold-todo", "merged-fold": "in-fold-merged" },
+    fold: { none: "", "todo-fold": "in-fold-todo", "merged-fold": "in-fold-merged", "epic-fold": "in-fold-epic" },
+    // On an umbrella's territory (issue #45): smaller in its tile, so the ground and its edge show round it (`.on-ground`).
+    ground: { none: "", territory: "on-ground" },
     // `peek`: a small cell in a row, not at a slot (`.is-peek`, board 7.6's folded hive): its number only.
     size: { full: "", peek: "is-peek" },
   },
-  defaults: { kind: "item", state: "none", selected: "no", arriving: "no", shown: "always", motion: "still", fold: "none", size: "full" },
+  defaults: { kind: "item", state: "none", selected: "no", arriving: "no", shown: "always", motion: "still", fold: "none", ground: "none", size: "full" },
 });
 
 /** The add tile's points, which every frame polygon takes (`viewBox="0 0 150 130"`). */
@@ -108,8 +110,10 @@ export type HexCellProps = Shared &
         arriving?: boolean;
         /** Its word just changed: it plays `flip` once. */
         flipping?: boolean;
-        /** On an open phone fold's own cell: its outline in the fold's tone. */
-        fold?: "none" | "todo-fold" | "merged-fold";
+        /** On an open phone fold's own cell: its outline in the fold's tone (an epic's, the territory's edge). */
+        fold?: "none" | "todo-fold" | "merged-fold" | "epic-fold";
+        /** `territory`: on an umbrella's ground (issue #45), drawn smaller in its tile. */
+        ground?: "none" | "territory";
         /** `full` (default): a hive cell at its slot; `peek`: a 52 by 46 cell in a row, its number only (board 7.6). */
         size?: "full" | "peek";
       }
@@ -176,7 +180,7 @@ export function HexCell(props: HexCellProps) {
       </div>
     );
   }
-  const { kind, state, selected, arriving, flipping, fold, size, shown, style, children, ...cell } = props;
+  const { kind, state, selected, arriving, flipping, fold, ground, size, shown, style, children, ...cell } = props;
   const name = STATE_CLASSES[state.word];
   return (
     <div
@@ -192,6 +196,7 @@ export function HexCell(props: HexCellProps) {
         shown,
         motion: flipping ? "flip" : "still",
         fold,
+        ground,
         size,
       })}
       style={style as CSSProperties | undefined}
