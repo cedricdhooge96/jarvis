@@ -5,6 +5,7 @@ import "../../index.css";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { OwnStep } from "../../protocol/generated/OwnStep";
 import { emptyFlowPatch, emptyLayer } from "../../model/flowLayers";
+import { GATEWAY_OFF } from "../../transport/fixture";
 import { cleanUp, flowsDoc, flowsDocsSent, IMPLEMENT_SET_HERE, openFlows, SET_HERE } from "./flows-test-support";
 
 afterEach(cleanUp);
@@ -172,6 +173,21 @@ test("adding an own step carries a full prompt set here back (Ruling R4)", async
   await waitFor(() => expect(flowsDocsSent(app)).toHaveLength(1));
   const feature = flowsDocsSent(app)[0]!.layer.flows["feature"];
   expect([feature?.own?.[0]?.name, feature?.steps.implement?.prompt]).toEqual(["Ready?", "Implement the issue my way."]);
+});
+
+test("issue #10: with the desktop's switch on, a remote tab changes an own step's command and adds one, as the desktop does", async () => {
+  const app = await openFlows({ inbox: [flowsDoc(WITH_LINT)], role: "remote", gateway: { ...GATEWAY_OFF, enabled: true, listening: true, devicesChangeWhatRuns: true } });
+
+  expect(within(slot("after implement")).getByRole("button")).toBeTruthy();
+  await userEvent.click(card("o1").querySelector<HTMLElement>("[data-action=open-step]")!);
+  await waitFor(() => expect(panel().dataset["step"]).toBe("o1"));
+  expect(panel().querySelector("[data-part=own-lock]")).toBeNull();
+  const command = within(row("Command")).getByRole("textbox");
+  await userEvent.clear(command);
+  await userEvent.type(command, "npm run lint:all");
+  await apply();
+  await waitFor(() => expect(flowsDocsSent(app)).toHaveLength(1));
+  expect(flowsDocsSent(app)[0]!.layer.flows["feature"]?.own?.[0]?.kind).toEqual({ kind: "command", command: "npm run lint:all" });
 });
 
 test("a_remote_tab_cannot_add_or_delete_an_own_step", async () => {

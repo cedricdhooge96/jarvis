@@ -15,9 +15,10 @@ import type { LiveNotice } from "./machines";
 
 /**
  * Which banner the slot shows: the engine status, the notice, a remote tab's new Questions
- * (`QuestionAlert`), the board error, the GitHub or host notice, the pause, or none.
+ * (`QuestionAlert`), the board error, the GitHub or host notice, the pause, or none; on the desktop, a paired device's
+ * change of what runs (issue #10, `RemoteChangeBanner`) right after the HUD's own notice.
  */
-export type ShownBanner = "engine" | "notice" | "alert" | "board" | "live" | "paused" | null;
+export type ShownBanner = "engine" | "notice" | "remoteChange" | "alert" | "board" | "live" | "paused" | null;
 
 /** What the workspace has to say in the slot: a batch's board error, and whether it is paused. */
 export type WorkspaceFacts = { boardError: string | null; paused: boolean };
@@ -27,7 +28,8 @@ const NO_FACTS: WorkspaceFacts = { boardError: null, paused: false };
 /**
  * `newQuestions` is a remote tab's count of Questions since its viewer last dismissed them: it
  * shows after the HUD's own notice and over the facts that stand until they clear, since it asks
- * the viewer to act and goes once dismissed.
+ * the viewer to act and goes once dismissed. `remoteChanges` is the desktop's count of open notices of a paired device's
+ * change of what runs (issue #10): it shows before the Questions, as it may ask to end that device's access.
  */
 export function shownBanner(
   engine: EngineState,
@@ -35,12 +37,16 @@ export function shownBanner(
   live: LiveNotice | null = null,
   workspace: WorkspaceFacts = NO_FACTS,
   newQuestions = 0,
+  remoteChanges = 0,
 ): ShownBanner {
   if (engine !== "ready") {
     return "engine";
   }
   if (notice !== null) {
     return "notice";
+  }
+  if (remoteChanges > 0) {
+    return "remoteChange";
   }
   if (newQuestions > 0) {
     return "alert";

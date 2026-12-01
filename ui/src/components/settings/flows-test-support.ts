@@ -5,6 +5,7 @@
 import { waitFor, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { expect } from "vitest";
+import type { GatewayView } from "../../protocol/generated/GatewayView";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
@@ -71,10 +72,16 @@ export const flowsDocsSent = (app: Mounted) =>
   app.transport.sent.flatMap((request: Request) => (request.type === "inbox.add" && request.doc.kind === "flows" ? [request.doc as Extract<InboxDoc, { kind: "flows" }>] : []));
 
 /** Settings › Repositories › acme/site › Flows. */
-export async function openFlows({ inbox = [], role = "desktop", issues, more = {} }: { inbox?: InboxEntry[]; role?: "desktop" | "remote"; issues?: Record<string, FixtureIssue[]>; more?: Record<string, (typeof SITE)["acme/site"]> } = {}): Promise<Mounted> {
+export async function openFlows({
+  inbox = [],
+  role = "desktop",
+  issues,
+  more = {},
+  gateway,
+}: { inbox?: InboxEntry[]; role?: "desktop" | "remote"; issues?: Record<string, FixtureIssue[]>; more?: Record<string, (typeof SITE)["acme/site"]>; gateway?: GatewayView } = {}): Promise<Mounted> {
   // Board 3.6's desktop: the step list and the panel beside it.
   await resizeWindow(DESKTOP_WINDOW);
-  const app = mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site", ...Object.keys(more)] }, repos: { ...SITE, ...more }, inbox, ...(issues === undefined ? {} : { issues }) }), role });
+  const app = mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site", ...Object.keys(more)] }, repos: { ...SITE, ...more }, inbox, ...(issues === undefined ? {} : { issues }) }), role, ...(gateway === undefined ? {} : { gateway }) });
   await openSettings("repositories");
   await waitFor(() => expect(section().querySelector("[data-repo-page=setup]")).toBeTruthy());
   await userEvent.click(within(section()).getByRole("tab", { name: "Flows" }));

@@ -115,8 +115,9 @@ use crate::domain::probe::{PrKey, followed_prs};
 use crate::domain::prompt::{self, PromptStep};
 use crate::domain::qa::{self, TunnelKey, tunnels_wanted};
 use crate::domain::relay::words_of;
+use crate::domain::remote_edit::{self, WhatRuns};
 use crate::domain::repo_settings::{bounds_of, raises_a_bound, with_desktop_values};
-use crate::domain::repo_setup::{newest_setup_docs, resets_the_commands, setup_of, ties_without};
+use crate::domain::repo_setup::{newest_setup_docs, setup_of, ties_without};
 use crate::domain::request::lost_add_work_reads;
 use crate::domain::review::{self, ReviewResult};
 use crate::domain::rules::{
@@ -1767,8 +1768,21 @@ impl Actor {
                 enabled,
                 port,
                 pair_by_itself,
+                devices_change_what_runs,
             } => {
-                let outcome = self.set_gateway(enabled, port, pair_by_itself);
+                let outcome =
+                    self.set_gateway(enabled, port, pair_by_itself, devices_change_what_runs);
+                self.answer(req, before, outcome)?;
+            }
+            Request::GatewayKeep { req, change } => {
+                let outcome = match self
+                    .store
+                    .change_gateway(|gateway| gateway.keep_change(&change))
+                {
+                    Ok(Some(_)) => Ok(None),
+                    Ok(None) => Err(wire(&StoreError::NotFound)),
+                    Err(error) => Err(wire(&error)),
+                };
                 self.answer(req, before, outcome)?;
             }
             Request::GatewayPair { req } => {
@@ -1849,24 +1863,26 @@ impl Actor {
                 let refusal = error_of(ErrorCode::Invalid, &reason);
                 return self.reply(Some(req.clone()), Err(refusal));
             }
-            // Ruling R16: nor sets nor resets a command row the desktop set, judged against
-            // the newest taken doc now; a refused doc is never stored, so never the newest.
-            if let Request::InboxAdd { req, doc, .. } = &request
-                && let Some(reason) = resets_the_commands(doc, self.store.inbox())
-            {
-                tracing::info!(%device, "a remote repoSetup doc that changes the commands is refused");
-                let refusal = error_of(ErrorCode::Invalid, &reason);
-                return self.reply(Some(req.clone()), Err(refusal));
-            }
-            // D17: a remote device changes switches and choices in the flows and My defaults,
-            // not what runs.
-            if let Request::InboxAdd { req, doc, .. } = &request
-                && let Some(reason) =
-                    flow::changes_what_runs(self.store.state(), doc, self.store.inbox())
-            {
-                tracing::info!(%device, "a remote flows doc that changes what runs is refused");
-                let refusal = error_of(ErrorCode::Invalid, &reason);
-                return self.reply(Some(req.clone()), Err(refusal));
+            // Ruling R16, D17, issue #10: what runs (the Setup's commands, permissions and Tie,
+            // a flow's texts, own steps and step 9) is the desktop's unless its switch "Paired
+            // devices can change commands and instructions" is on, read now, at this doc, so a
+            // switch turned off refuses the next doc; judged against the newest taken docs
+            // now, and a refused doc is never stored, so never the newest.
+            let mut what_runs = WhatRuns::default();
+            if let Request::InboxAdd { req, doc, .. } = &request {
+                match remote_edit::judge(
+                    self.store.gateway().devices_change_what_runs,
+                    self.store.state(),
+                    doc,
+                    self.store.inbox(),
+                ) {
+                    Ok(changed) => what_runs = changed,
+                    Err(reason) => {
+                        tracing::info!(%device, "a remote doc that changes what runs is refused");
+                        let refusal = error_of(ErrorCode::Invalid, &reason);
+                        return self.reply(Some(req.clone()), Err(refusal));
+                    }
+                }
             }
             // The gate refused a doc naming the rater's access (Review Focus 6); one that
             // names neither keeps the desktop's, and every other key it leaves out, as a doc is
@@ -1879,11 +1895,67 @@ impl Actor {
                 },
                 other => other,
             };
-            return self.handle(request);
+            let taking = match &request {
+                Request::InboxAdd { id, doc, .. } if !what_runs.is_empty() => {
+                    remote_edit::repo_of(doc).map(|repo| (id.clone(), repo))
+                }
+                _ => None,
+            };
+            self.handle(request)?;
+            if let Some((doc, repo)) = taking {
+                self.note_remote_change(device, doc, repo, what_runs)?;
+            }
+            return Ok(());
         }
         tracing::info!(%device, "a request of a device no longer paired is refused");
         let refusal = error_of(ErrorCode::Invalid, &"this device is no longer paired");
         self.reply(Some(request.req().to_owned()), Err(refusal))
+    }
+
+    /// Issue #10: a paired device's doc `doc` of `repo` that changed what runs, once taken, is
+    /// kept in the gateway with the device and an open notice, and the desktop is told at once
+    /// ("Checks changed from Pixel"). A doc the inbox did not take (refused, or not yet) and
+    /// one kept already (the same doc sent again) are not.
+    fn note_remote_change(
+        &mut self,
+        device: &DeviceId,
+        doc: InboxId,
+        repo: String,
+        what_runs: WhatRuns,
+    ) -> Result<(), ServeError> {
+        let Some(at) = self.store.inbox().get(&doc).and_then(InboxDoc::done_at) else {
+            return Ok(());
+        };
+        let Some(name) = self
+            .store
+            .gateway()
+            .devices
+            .iter()
+            .find(|stored| stored.id == *device)
+            .map(|stored| stored.name.clone())
+        else {
+            return Ok(());
+        };
+        let change = what_runs.change(doc, device.clone(), name, repo, at.clone());
+        let title = change.title();
+        let question = QuestionId::new(format!("remote-change-{}", change.doc));
+        match self
+            .store
+            .change_gateway(|gateway| gateway.note_change(change))
+        {
+            Ok(None) => return Ok(()),
+            Ok(Some(_)) => {}
+            Err(error) => {
+                tracing::warn!(%device, %error, "a remote change could not be kept");
+                return Ok(());
+            }
+        }
+        tracing::info!(%device, %title, "a paired device changed what runs");
+        self.publish();
+        if let Ok(question) = question {
+            self.send(Event::Notify { question, title })?;
+        }
+        Ok(())
     }
 
     /// The handshake: the current snapshot, then the reply. Another protocol gets a
@@ -2312,15 +2384,17 @@ impl Actor {
         Ok(())
     }
 
-    /// Commits the gateway's new settings and, when given, "pair by itself"; a field left out
-    /// stays as stored, so the section's Apply (the switch alone) never undoes a `remote.on` in
-    /// flight. A change of the settings ends what the old ones' listener showed, and the
-    /// gateway reads the new ones. A change of the switch alone is no new start (D7).
+    /// Commits the gateway's new settings and, when given, "pair by itself" and "Paired devices
+    /// can change commands and instructions" (issue #10); a field left out stays as stored, so
+    /// the section's Apply (the switches alone) never undoes a `remote.on` in flight. A change
+    /// of the settings ends what the old ones' listener showed, and the gateway reads the new
+    /// ones. A change of a switch alone is no new start (D7).
     fn set_gateway(
         &mut self,
         enabled: Option<bool>,
         port: Option<u16>,
         pair_by_itself: Option<bool>,
+        devices_change_what_runs: Option<bool>,
     ) -> Outcome {
         let stored = self.store.gateway().settings;
         let settings = GatewaySettings::new(
@@ -2329,7 +2403,17 @@ impl Actor {
         )
         .map_err(|refusal| wire(&StoreError::Invalid(refusal.to_string())))?;
         self.store
-            .set_gateway(settings, pair_by_itself)
+            .change_gateway(|gateway| {
+                gateway.settings = settings;
+                if let Some(on) = pair_by_itself {
+                    gateway.pair_by_itself = on;
+                }
+                if let Some(on) = devices_change_what_runs {
+                    gateway.devices_change_what_runs = on;
+                }
+                // The same settings again commit too.
+                true
+            })
             .map_err(|error| wire(&error))?;
         self.republish_gateway();
         Ok(None)

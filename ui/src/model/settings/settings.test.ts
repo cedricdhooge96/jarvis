@@ -65,10 +65,13 @@ describe("settingsOf", () => {
     expect(limits.every((setting) => setting.crumb === "LIMITS AND USAGE")).toBe(true);
   });
 
-  test("the Remote HUD's one setting is pair by itself, on by default; turning it on and the port are no settings (D7, D10)", () => {
+  test("the Remote HUD's settings are pair by itself, on by default, and what paired devices may change, off by default; turning it on and the port are no settings (D7, D10, issue #10)", () => {
     const settings = settingsOf(viewOf({ gateway: gatewayOf({ enabled: true, port: 18800, pairByItself: false, devices: [deviceOf("phone")] }) }));
 
-    expect(settings.filter((setting) => setting.section === "remote").map((setting) => setting.key)).toEqual(["remote.pairByItself"]);
+    expect(settings.filter((setting) => setting.section === "remote").map((setting) => setting.key)).toEqual(["remote.pairByItself", "remote.devicesChangeWhatRuns"]);
+    expect(byKey(settings, "remote.devicesChangeWhatRuns")).toMatchObject({ label: "Paired devices can change commands and instructions", live: false, fallback: false, source: "default" });
+    // A remote tab has neither: it may not send gateway.set.
+    expect(settingsOf(viewOf({ role: "remote", gateway: gatewayOf() })).filter((setting) => setting.section === "remote")).toEqual([]);
     expect(byKey(settings, "remote.pairByItself")).toMatchObject({ crumb: "REMOTE HUD", label: "Pair by itself", live: false, fallback: true, source: "set" });
     expect(byKey(settings, "remote.pairByItself").show(true)).toBe("on");
   });

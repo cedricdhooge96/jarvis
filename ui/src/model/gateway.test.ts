@@ -19,7 +19,7 @@ import {
   tailscaleLine,
 } from "./gateway";
 
-const OFF: GatewayView = { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
+const OFF: GatewayView = { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, devicesChangeWhatRuns: false, changes: [], channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
 const RUNNING: GatewayView = { ...OFF, tailscale: { ...OFF.tailscale, state: { kind: "running" } } };
 const ADDRESS = "https://desk.tail-example.invalid";
 

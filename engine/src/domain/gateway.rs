@@ -14,6 +14,12 @@
 //! (browsers, systems, a number for a name taken), the asks' bound ([`may_ask`], at most
 //! [`MAX_ASKS`]), the pair address ([`pair_url`]) and which device a join by itself replaces
 //! ([`Gateway::replaced_by_a_join`], D18).
+//!
+//! Issue #10: the desktop's switch "Paired devices can change commands and instructions"
+//! ([`Gateway::devices_change_what_runs`], off by default) and the changes of what runs paired
+//! devices made while it was on ([`Gateway::changes`], `remote_edit::RemoteChange`), each with an
+//! open notice until the desktop keeps it ([`Gateway::keep_change`]) or revokes the device
+//! ([`Gateway::revoke`]).
 
 use std::fmt;
 
@@ -22,6 +28,8 @@ use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::Timestamp;
+use super::ids::InboxId;
+use super::remote_edit::{MAX_REMOTE_CHANGES, RemoteChange};
 
 /// The longest device name, in characters.
 pub(crate) const MAX_DEVICE_NAME: usize = 64;
@@ -392,8 +400,20 @@ pub struct Gateway {
     /// it closes no socket. A store before schema 11 reads [`PAIR_BY_ITSELF_DEFAULT`].
     #[serde(default = "pair_by_itself_default")]
     pub pair_by_itself: bool,
+    /// Whether a paired device may change what runs (issue #10): the Setup's commands, the
+    /// permission mode, the allow list and the Tie, and a repository's flow texts, own steps
+    /// and step 9 (`remote_edit::judge`). Off by default and in a store from before it; set
+    /// only by `gateway.set`, which no remote client may send. Stored only while on, so a
+    /// store that never turned it on keeps its bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub devices_change_what_runs: bool,
     /// The paired devices.
     pub devices: Vec<Device>,
+    /// The changes of what runs paired devices made (issue #10), oldest first, at most
+    /// [`MAX_REMOTE_CHANGES`]: the settings' history names the device, and each open one is a
+    /// notice on the desktop.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<RemoteChange>,
 }
 
 /// [`PAIR_BY_ITSELF_DEFAULT`], for serde.
@@ -407,7 +427,9 @@ impl Default for Gateway {
         Self {
             settings: GatewaySettings::default(),
             pair_by_itself: PAIR_BY_ITSELF_DEFAULT,
+            devices_change_what_runs: false,
             devices: Vec::new(),
+            changes: Vec::new(),
         }
     }
 }
@@ -426,11 +448,47 @@ impl Gateway {
             .collect()
     }
 
-    /// Forgets device `id`, its hash with it; `false` when no device has that id.
+    /// Forgets device `id`, its hash with it, and closes the notice of each change it made
+    /// (issue #10: the notice's Revoke ends its access; the changes stay in the history);
+    /// `false` when no device has that id.
     pub fn revoke(&mut self, id: &DeviceId) -> bool {
         let before = self.devices.len();
         self.devices.retain(|device| device.id != *id);
-        self.devices.len() != before
+        let revoked = self.devices.len() != before;
+        if revoked {
+            self.changes
+                .iter_mut()
+                .filter(|change| change.device == *id)
+                .for_each(|change| change.open = false);
+        }
+        revoked
+    }
+
+    /// Keeps `change` (issue #10), its notice open, unless its doc is kept already (the same
+    /// doc sent again is one change); the oldest goes past [`MAX_REMOTE_CHANGES`]. `true` when
+    /// it was added.
+    pub fn note_change(&mut self, change: RemoteChange) -> bool {
+        if self.changes.iter().any(|kept| kept.doc == change.doc) {
+            return false;
+        }
+        self.changes.push(change);
+        let over = self.changes.len().saturating_sub(MAX_REMOTE_CHANGES);
+        self.changes.drain(..over);
+        true
+    }
+
+    /// Closes the notice of the change doc `doc` made (the desktop's Keep, issue #10); the
+    /// change stays in the history. `false` when no open notice is that doc's.
+    pub fn keep_change(&mut self, doc: &InboxId) -> bool {
+        let Some(change) = self
+            .changes
+            .iter_mut()
+            .find(|change| change.doc == *doc && change.open)
+        else {
+            return false;
+        };
+        change.open = false;
+        true
     }
 
     /// The device a join by itself named `base` (the fixed lists' name, no number) replaces
@@ -776,6 +834,7 @@ mod tests {
         Pairing, PairingAsk, PairingCode, PortRefusal, Token, TokenHash, device_name_of, may_ask,
         pair_url,
     };
+    use super::{MAX_REMOTE_CHANGES, RemoteChange};
     use crate::domain::Timestamp;
 
     const NOW: &str = "2026-11-09T12:00:00.000Z";
@@ -1148,6 +1207,90 @@ mod tests {
         }
     }
 
+    /// Issue #10: the switch "Paired devices can change commands and instructions" is off in a
+    /// new store and in a store written before it, and a store before it keeps no change.
+    #[test]
+    fn devices_change_what_runs_is_off_by_default_and_in_an_older_store() {
+        assert!(!Gateway::default().devices_change_what_runs);
+        let older: Gateway = serde_json::from_value(serde_json::json!({
+            "settings": {"enabled": true, "port": 18765}, "pairByItself": true, "devices": []
+        }))
+        .unwrap();
+        assert!(!older.devices_change_what_runs);
+        assert_eq!(older.changes, Vec::new());
+        let on = Gateway {
+            devices_change_what_runs: true,
+            ..Gateway::default()
+        };
+        let stored = serde_json::to_value(&on).unwrap();
+        assert_eq!(stored["devicesChangeWhatRuns"], true);
+        assert_eq!(serde_json::from_value::<Gateway>(stored).unwrap(), on);
+    }
+
+    fn change(doc: &str, device: &str) -> RemoteChange {
+        crate::domain::remote_edit::WhatRuns {
+            rows: vec![crate::domain::repo_setup::SetupRow::Checks],
+            flows: Vec::new(),
+        }
+        .change(
+            crate::domain::InboxId::new(doc).unwrap(),
+            DeviceId::new(device).unwrap(),
+            DeviceName::new("Pixel 9").unwrap(),
+            "acme/demo".to_owned(),
+            at(NOW),
+        )
+    }
+
+    /// Issue #10: each remote change is kept once, its notice open, the newest
+    /// [`MAX_REMOTE_CHANGES`] of them; Keep closes one notice and keeps the change.
+    #[test]
+    fn a_remote_change_is_noted_once_and_kept_by_the_desktop() {
+        let mut gateway = Gateway::default();
+        assert!(gateway.note_change(change("d-1", "0000000000000001")));
+        assert!(
+            !gateway.note_change(change("d-1", "0000000000000001")),
+            "the same doc again (a resend) is one change"
+        );
+        assert_eq!(gateway.changes.len(), 1);
+        assert!(gateway.keep_change(&crate::domain::InboxId::new("d-1").unwrap()));
+        assert!(!gateway.changes[0].open, "its notice closed");
+        assert_eq!(gateway.changes.len(), 1, "the change stays in its history");
+        assert!(
+            !gateway.keep_change(&crate::domain::InboxId::new("d-1").unwrap()),
+            "no open notice"
+        );
+        for n in 2..=(MAX_REMOTE_CHANGES + 1) {
+            gateway.note_change(change(&format!("d-{n}"), "0000000000000001"));
+        }
+        assert_eq!(gateway.changes.len(), MAX_REMOTE_CHANGES);
+        assert_eq!(gateway.changes[0].doc.as_str(), "d-2", "the oldest went");
+    }
+
+    /// Issue #10: Revoke on a remote change's notice ends the device's access, and closes
+    /// every open notice of that device; another device's stays open.
+    #[test]
+    fn a_revoke_closes_the_devices_notices() {
+        let mut gateway = Gateway {
+            devices: vec![
+                device("0000000000000001", NOW),
+                device("0000000000000002", NOW),
+            ],
+            ..Gateway::default()
+        };
+        gateway.note_change(change("d-1", "0000000000000001"));
+        gateway.note_change(change("d-2", "0000000000000002"));
+
+        assert!(gateway.revoke(&DeviceId::new("0000000000000001").unwrap()));
+
+        assert_eq!(gateway.devices.len(), 1);
+        let open: Vec<_> = gateway
+            .changes
+            .iter()
+            .map(|change| (change.doc.as_str(), change.open))
+            .collect();
+        assert_eq!(open, [("d-1", false), ("d-2", true)]);
+    }
+
     #[test]
     fn the_gateway_starts_off_on_port_18765() {
         let settings = GatewaySettings::default();
@@ -1219,7 +1362,8 @@ mod tests {
         assert_eq!(serde_json::from_value::<Device>(stored).unwrap(), device);
     }
 
-    /// Schema 11: the store's keys are `settings`, `pairByItself` and `devices`; a gateway
+    /// Schema 11: the store's keys are `settings`, `pairByItself` and `devices` (issue #10's
+    /// `devicesChangeWhatRuns` only while on, `changes` only once a device made one); a gateway
     /// stored before (no `pairByItself`, no device's `pairedBy`) reads with the switch at its
     /// default and each device paired with a code.
     #[test]

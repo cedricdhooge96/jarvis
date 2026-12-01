@@ -29,6 +29,8 @@ export const gatewayOf = (fields: Partial<GatewayView> = {}): GatewayView => ({
   tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } },
   asks: [],
   devices: [],
+  devicesChangeWhatRuns: false,
+  changes: [],
   ...fields,
 });
 

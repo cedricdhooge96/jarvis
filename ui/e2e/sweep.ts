@@ -369,7 +369,7 @@ export const PAIRED: GatewayView = {
   port: 18765,
   listening: true,
   error: null,
-  pairByItself: false,
+  pairByItself: false, devicesChangeWhatRuns: false, changes: [],
   channel: "socket",
   tailscale: { state: { kind: "running" }, dnsName: "desk.tail-example.invalid", login: "user@example.invalid", tagged: false, serve: { kind: "off" } },
   asks: [],

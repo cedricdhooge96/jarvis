@@ -6,7 +6,7 @@ import { defaultMyDefaults } from "../transport/fixtureViews";
 
 function working(): SnapshotFrame {
   const fixture = loadFixture("working");
-  return { rev: 1, engineVersion: "0.4.0", state: fixture.hud, inbox: fixture.inbox, hosts: [], hostCandidates: [], github: { state: "ok" }, gateway: { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] }, classes: { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" }, flows: {}, myDefaults: defaultMyDefaults(), repos: [], strips: {}, itemViews: {}, batchViews: {}, reports: {}, holds: [] };
+  return { rev: 1, engineVersion: "0.4.0", state: fixture.hud, inbox: fixture.inbox, hosts: [], hostCandidates: [], github: { state: "ok" }, gateway: { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, devicesChangeWhatRuns: false, changes: [], channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] }, classes: { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" }, flows: {}, myDefaults: defaultMyDefaults(), repos: [], strips: {}, itemViews: {}, batchViews: {}, reports: {}, holds: [] };
 }
 
 /** A storage that keeps what it is given. */

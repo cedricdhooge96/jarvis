@@ -524,6 +524,23 @@ impl Store {
         })
     }
 
+    /// Changes the gateway by `change`, a rule of [`Gateway`]'s (issue #10: the switch
+    /// "Paired devices can change commands and instructions" with the settings, a remote
+    /// change noted or kept), in one commit; none when `change` says it changed nothing.
+    ///
+    /// # Errors
+    /// [`StoreError::Io`].
+    pub fn change_gateway(
+        &mut self,
+        change: impl FnOnce(&mut Gateway) -> bool,
+    ) -> Result<Option<Commit>, StoreError> {
+        let mut gateway = self.data.gateway.clone();
+        if !change(&mut gateway) {
+            return Ok(None);
+        }
+        self.commit(|data| data.gateway = gateway).map(Some)
+    }
+
     /// Adds a paired device, in one commit.
     ///
     /// # Errors

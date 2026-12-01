@@ -16,11 +16,12 @@ import { flowDescriptorOf, flowScopeOf, flowSettingsOf, isPromptKey, layerKeyOf,
 import { mineDescriptorOf, mineKeyOf, mineSettingsOf } from "./myDefaults";
 import { sameSetupValue, setupDescriptorOf, setupKeyOf, setupSettingsOf, type SetupOrigin } from "./setupRows";
 import type { SettingsView } from "./view";
+import type { ChangedBy } from "../remoteChanges";
 
 /**
  * A setting's key: `repo:<owner/name>:<rule>`,
  * `setup:<owner/name>:<row>` (a Setup row, `setupRows.ts`), `agents:<machine>` and `usage.<rule>[.on]` (`limits.ts`),
- * `remote.pairByItself`.
+ * `remote.pairByItself`, `remote.devicesChangeWhatRuns`.
  */
 export type SettingKey = string;
 
@@ -29,6 +30,8 @@ export type SettingValue = string | number | boolean | null;
 
 export type Setting = {
   key: SettingKey;
+  /** Issue #10: the paired device that changed it last, and when (a Setup row's history); none for one no device changed. */
+  changedBy?: ChangedBy;
   section: SectionId;
   /** Where it lives, as a Changed or Search row names it: "REPOSITORIES › acme/demo". */
   crumb: string;
@@ -86,6 +89,9 @@ export type Setting = {
 export type Descriptor = Pick<Setting, "section" | "crumb" | "label" | "keywords" | "fallback" | "show" | "help">;
 
 export const REMOTE_PAIR_BY_ITSELF_KEY = "remote.pairByItself";
+
+/** Issue #10: "Paired devices can change commands and instructions", the desktop's switch (`gateway.set`'s `devicesChangeWhatRuns`). */
+export const REMOTE_DEVICES_CHANGE_KEY = "remote.devicesChangeWhatRuns";
 
 const REPO_PREFIX = "repo:";
 
@@ -176,6 +182,10 @@ const REMOTE = "REMOTE HUD";
 const PAIR_BY_ITSELF_HELP =
   "While it is on, a device that joins through Tailscale as your own Tailscale user pairs with no code. Any other device types the one-time code and waits for your PAIR. Example: your phone, signed in to your tailnet as you.";
 
+/** Issue #10: what the switch lets a paired device change, and what it never does (`remote_edit::judge`). */
+export const DEVICES_CHANGE_HELP =
+  "While it is on, a paired device changes the Setup's commands, permissions and machines, and a flow's instructions, full prompts, review settings and own steps, as this desktop does. Each change names the device and shows a notice here with Revoke. Example: set the checks from your phone.";
+
 // Limits and usage's settings (agents at once per machine, the usage rules) are `limits.ts`'s (P3 Task 17, board 5.16).
 const FIXED: Readonly<Record<SettingKey, Descriptor>> = {
   // The engine's `PAIR_BY_ITSELF_DEFAULT` (Ruling P6-R1): on.
@@ -186,6 +196,16 @@ const FIXED: Readonly<Record<SettingKey, Descriptor>> = {
     keywords: ["tailscale", "pair", "by itself", "phone", "devices", "remote", PAIR_BY_ITSELF_HELP],
     help: PAIR_BY_ITSELF_HELP,
     fallback: true,
+    show: (value) => (value === true ? "on" : "off"),
+  },
+  // Issue #10: off by default (the engine's `Gateway::default`).
+  [REMOTE_DEVICES_CHANGE_KEY]: {
+    section: "remote",
+    crumb: REMOTE,
+    label: "Paired devices can change commands and instructions",
+    keywords: ["remote", "phone", "devices", "commands", "instructions", "checks", "prompt", "allowed commands", DEVICES_CHANGE_HELP],
+    help: DEVICES_CHANGE_HELP,
+    fallback: false,
     show: (value) => (value === true ? "on" : "off"),
   },
 };
@@ -275,7 +295,9 @@ function derivedSettings(view: SettingsView): Setting[] {
     ...flowSettingsOf(view, row.repo),
   ]);
   const remote =
-    gateway !== null && maySend(view.role, "gateway.set") ? valued(REMOTE_PAIR_BY_ITSELF_KEY, gateway.pairByItself) : [];
+    gateway !== null && maySend(view.role, "gateway.set")
+      ? [...valued(REMOTE_PAIR_BY_ITSELF_KEY, gateway.pairByItself), ...valued(REMOTE_DEVICES_CHANGE_KEY, gateway.devicesChangeWhatRuns)]
+      : [];
   // My defaults (D23): its flows, then its mode, list and bounds.
   const mine = view.myDefaults === null ? [] : [...flowSettingsOf(view, MY_DEFAULTS), ...mineSettingsOf(view)];
   return [...rules, ...mine, ...limitsSettingsOf(view), ...remote];

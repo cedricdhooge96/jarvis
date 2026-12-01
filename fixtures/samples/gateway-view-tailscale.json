@@ -4,6 +4,7 @@
   "listening": true,
   "error": null,
   "pairByItself": true,
+  "devicesChangeWhatRuns": true,
   "channel": "socket",
   "tailscale": {
     "state": { "kind": "running" },
@@ -36,6 +37,19 @@
       "pairedAt": "2026-11-30T08:45:00.000Z",
       "lastSeenAt": "2026-11-30T08:45:00.000Z",
       "connected": false
+    }
+  ],
+  "changes": [
+    {
+      "doc": "1796000000000-repoSetup-r",
+      "device": "00000000000000c3",
+      "name": "Chrome on Android",
+      "repo": "acme/demo",
+      "at": "2026-11-30T09:05:00.000Z",
+      "rows": ["checks"],
+      "flows": [],
+      "what": "Checks",
+      "open": true
     }
   ]
 }

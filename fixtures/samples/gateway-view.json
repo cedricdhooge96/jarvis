@@ -4,6 +4,7 @@
   "listening": false,
   "error": "port 18800 is taken",
   "pairByItself": true,
+  "devicesChangeWhatRuns": false,
   "channel": "loopback",
   "tailscale": {
     "state": { "kind": "missing" },
@@ -22,5 +23,6 @@
       "lastSeenAt": "2026-11-09T12:01:30.000Z",
       "connected": false
     }
-  ]
+  ],
+  "changes": []
 }

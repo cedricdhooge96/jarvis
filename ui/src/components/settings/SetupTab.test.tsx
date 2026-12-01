@@ -6,6 +6,9 @@ import type { HostView } from "../../protocol/generated/HostView";
 import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import type { Request } from "../../protocol/generated/Request";
+import type { RemoteChange } from "../../protocol/generated/RemoteChange";
+import { READ_ONLY_REPO_NOTE } from "../../model/role";
+import { GATEWAY_OFF } from "../../transport/fixture";
 import { LOCAL_HOST } from "../../transport/localHost";
 import { SETUP_HELP } from "../../model/settings/setupRows";
 import { atWindow, baselineOf, DESKTOP_WINDOW, mountApp, openSettings, SAMPLES, seeded, settingsDialog, unmountAll, type Mounted } from "../test-support";
@@ -325,4 +328,41 @@ test("each Setup row and the section open their help: About Parts says what a pa
   for (const name of ["About Mode", "About Always allowed in acme/site", "About Machines"]) {
     expect(section().querySelector(`[aria-label="${name}"]`), name).not.toBeNull();
   }
+});
+
+/** A paired device's change of the checks of acme/site (issue #10), as the snapshot's gateway keeps it. */
+const CHECKS_CHANGE: RemoteChange = {
+  doc: "1796000000000-repoSetup-r",
+  device: "00000000000000c3",
+  name: "Chrome on Android",
+  repo: "acme/site",
+  at: "2026-11-18T09:05:00.000Z",
+  rows: ["checks"],
+  flows: [],
+  what: "Checks",
+  open: true,
+};
+
+test("issue #10: a remote tab with the desktop's switch on edits the checks, and the row names the device that changed it last", async () => {
+  const gateway = { ...GATEWAY_OFF, enabled: true, listening: true, devicesChangeWhatRuns: true, changes: [CHECKS_CHANGE] };
+  const app = mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos: SITE }), gateway, role: "remote" });
+  await openSettings("repositories");
+  await waitFor(() => expect(pageOf("setup")).toBeTruthy());
+
+  expect(rowOf("Checks").querySelector("[data-part=changed-from]")?.textContent).toMatch(/^changed from Chrome on Android /);
+  expect(rowOf("Install").querySelector("[data-part=changed-from]")).toBeNull();
+  // Not read only: a check is added, and Apply sends it.
+  await userEvent.click(within(rowOf("Checks")).getByRole("button", { name: "+ Add a check" }));
+  await userEvent.type(within(rowOf("Checks")).getAllByRole("textbox")[2]!, "pnpm build");
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+  await waitFor(() => expect(setupDocs(app).at(-1)?.rows.checks).toEqual(["pnpm lint", "pnpm test", "pnpm build"]));
+});
+
+test("issue #10: with the switch off a remote tab reads the checks only, as before", async () => {
+  mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, state: "working", repos: ["acme/site"] }, repos: SITE }), gateway: { ...GATEWAY_OFF, enabled: true, listening: true }, role: "remote" });
+  await openSettings("repositories");
+  await waitFor(() => expect(pageOf("setup")).toBeTruthy());
+
+  expect(within(rowOf("Checks")).queryByRole("button", { name: "+ Add a check" })).toBeNull();
+  expect(rowOf("Checks").textContent).toContain(READ_ONLY_REPO_NOTE);
 });

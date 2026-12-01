@@ -30,6 +30,18 @@ export const PAIRS_AGAIN_LINE = "This device pairs again by itself while Pair by
 export const DEVICE_MAY_LINE =
   "A paired device may answer cards, allow or deny, message an agent and pause. It may not change machines or permission lists, or raise model limits.";
 
+/** Issue #10: the same with the desktop's switch on: a paired device changes commands and instructions too. */
+export const DEVICE_MAY_CHANGE_LINE =
+  "A paired device may answer cards, allow or deny, message an agent and pause, and change a repository's commands, permissions and flow instructions. It may not change machines or pairing, or raise model limits.";
+
+/** The switch's name (issue #10, `gateway.set`'s `devicesChangeWhatRuns`). */
+export const DEVICES_CHANGE_WORDS = "Paired devices can change commands and instructions";
+
+/** What a paired device may do, as the desktop's switch for what runs says (issue #10). */
+export function deviceMayLine(gateway: Pick<GatewayView, "devicesChangeWhatRuns">): string {
+  return gateway.devicesChangeWhatRuns ? DEVICE_MAY_CHANGE_LINE : DEVICE_MAY_LINE;
+}
+
 /** Board 7.4: under the QR code, what it is for and how long it works (D5). */
 export const QR_LINE = "Scan the code with the phone. It works once, for 10 minutes.";
 

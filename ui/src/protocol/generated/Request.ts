@@ -230,7 +230,14 @@ port?: number,
  * Whether a join by the desktop's own Tailscale user on the Tailscale-only channel
  * pairs by itself; absent: as stored.
  */
-pairByItself?: boolean, } | { "type": "gateway.pair", 
+pairByItself?: boolean, 
+/**
+ * Whether a paired device may change what runs (issue #10: "Paired devices can change
+ * commands and instructions", `remote_edit::judge`); absent: as stored. A change of it
+ * alone closes no socket, and a remote doc is judged on the switch as stored when the
+ * actor takes it, so off refuses the next one at once.
+ */
+devicesChangeWhatRuns?: boolean, } | { "type": "gateway.pair", 
 /**
  * The caller's request id.
  */
@@ -266,7 +273,15 @@ req: string,
 /**
  * The device.
  */
-device: DeviceId, } | { "type": "issues.list", 
+device: DeviceId, } | { "type": "gateway.keep", 
+/**
+ * The caller's request id.
+ */
+req: string, 
+/**
+ * The `repoSetup` or `flows` doc whose change the notice shows.
+ */
+change: InboxId, } | { "type": "issues.list", 
 /**
  * The caller's request id.
  */

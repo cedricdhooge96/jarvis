@@ -1137,7 +1137,7 @@ fn the_gateway_requests_through_stdin() {
             "pairByItself": true, "channel": "loopback",
             "tailscale": {"state": {"kind": "missing"}, "dnsName": null, "login": null,
                 "tagged": false, "serve": {"kind": "off"}},
-            "asks": [], "devices": []})
+            "asks": [], "devices": [], "devicesChangeWhatRuns": false, "changes": []})
     );
 
     engine.send(&json!({"type": "gateway.set", "req": "s", "enabled": true, "port": 18800}));

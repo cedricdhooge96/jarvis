@@ -24,8 +24,8 @@ import {
   stepGroups,
   textLimits,
 } from "./flows";
-import { viewOf } from "./test-support";
-import { STEP_FIELDS } from "./flows";
+import { gatewayOf, viewOf } from "./test-support";
+import { STEP_FIELDS, whatRunsLocked } from "./flows";
 import { unsendable } from "./rows";
 import { mineKey } from "./myDefaults";
 import { stagedSetup } from "./setupRows";
@@ -130,6 +130,21 @@ describe("the settings", () => {
     expect(offer("flow:acme/site:feature:implement:instructions")).toEqual({ values: [], useDefault: false });
     expect(offer("flow:acme/site:feature:review:options")).toEqual({ values: [], useDefault: false });
     expect(offer("flow:acme/site:feature:claim:on")).toBeUndefined();
+  });
+
+  test("issue #10: with the desktop's switch on, a remote tab changes a repository's instructions, prompts, step 9 and own steps", () => {
+    const view = { ...viewWith(), role: "remote" as const, gateway: gatewayOf({ devicesChangeWhatRuns: true }) };
+    const settings = flowSettingsOf(view, REPO);
+    const of = (key: string) => settings.find((setting) => setting.key === key);
+    expect(of("flow:acme/site:feature:implement:instructions")?.offer).toBeUndefined();
+    expect(of("flow:acme/site:feature:review:options")?.offer).toBeUndefined();
+    expect(of("flow:acme/site:feature:implement:prompt")?.offer).toBeUndefined();
+    expect(of(ownKey(REPO, "feature"))?.choicesOnly).toBeUndefined();
+    expect(whatRunsLocked(view, REPO)).toBe(false);
+    // My defaults stays the desktop's, and the switch off locks a repository again.
+    expect(whatRunsLocked(view, MY_DEFAULTS)).toBe(true);
+    expect(whatRunsLocked({ ...view, gateway: gatewayOf() }, REPO)).toBe(true);
+    expect(whatRunsLocked({ ...view, role: "desktop" }, MY_DEFAULTS)).toBe(false);
   });
 });
 

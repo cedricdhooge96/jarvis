@@ -1,6 +1,7 @@
 import { use, type ReactNode } from "react";
 import { settingElementId, sourceMark, type ShownSetting } from "../../model/settings/rows";
 import { MonoChip } from "../ui/MonoChip";
+import { changedByWords } from "../../model/remoteChanges";
 import { SettingRow, type SettingRowProps } from "../ui/SettingRow";
 import { LandedSetting } from "./landed";
 
@@ -55,6 +56,17 @@ export function ShownSettingRow({ shown, sourceOf, onUseDefault, place, note, hi
   // A Setup row says where its value comes from in its chip at the line's end (board P1-T-B), so its mark line is
   // empty until it is staged; Reset goes back one layer.
   const { origin } = setting;
+  // Issue #10: who changed it last from a paired device, after the row's own note.
+  const changed =
+    setting.changedBy === undefined ? undefined : <span data-part="changed-from">{changedByWords(setting.changedBy)}</span>;
+  const notes =
+    changed === undefined || note === undefined ? (note ?? changed) : (
+      <>
+        {note}
+        {" · "}
+        {changed}
+      </>
+    );
   const words =
     tone === "staged" ? (
       <>
@@ -70,13 +82,13 @@ export function ShownSettingRow({ shown, sourceOf, onUseDefault, place, note, hi
       </>
     );
   const mark =
-    note === undefined || words === null ? (
-      (note ?? words)
+    notes === undefined || words === null ? (
+      (notes ?? words)
     ) : (
       <>
         {words}
         {" · "}
-        {note}
+        {notes}
       </>
     );
   return (

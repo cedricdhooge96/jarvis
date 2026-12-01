@@ -67,6 +67,7 @@ mod question;
 pub mod rater_bench;
 mod rating;
 pub(crate) mod relay;
+pub mod remote_edit;
 pub(crate) mod remote_path;
 pub(crate) mod repo_asks;
 pub mod repo_settings;
