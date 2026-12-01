@@ -30,6 +30,7 @@ use super::commands::{
 };
 use super::design;
 use super::dispatch::{DEV_SERVER_DOWN, Held, WAITS_FOR_ANSWER, held_for_a_while, start_port};
+use super::dispute;
 use super::flow::{self, SkipWhy, plan_rule_for};
 use super::flow_step::BuiltInStep;
 use super::follow;
@@ -60,8 +61,8 @@ use super::review;
 use super::routing::{self, Route, Trigger};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, ask_me, blocked_end, branch_card_answered,
-    claim_card_answered, clean_up_work_of, clean_ups_ended, if_fails, noted, planner_busy,
-    pr_reads, review_card_answered, stopped, taken, to_the_planner, umbrella_reads,
+    claim_card_answered, clean_up_work_of, clean_ups_ended, disputes, if_fails, noted,
+    planner_busy, pr_reads, review_card_answered, stopped, taken, to_the_planner, umbrella_reads,
 };
 use super::seeded;
 use super::setup_card::{self, CONFIRMED_IN_SETTINGS};
@@ -351,6 +352,9 @@ pub(crate) fn take_answer(
     }
     if review::is_review_card(question, asked) {
         return take_review_card(state, inbox, (id, doc), question, asked, ctx, board);
+    }
+    if dispute::is_card(question, asked) {
+        return take_dispute_card(state, inbox, (id, doc), question, asked, ctx, board);
     }
     if publish::is_branch_card(question, asked) {
         return take_branch_card(state, inbox, (id, doc), question, asked, ctx, board);
@@ -1384,6 +1388,40 @@ fn take_review_card(
         None => return Take::Noted(ANSWER_YES_OR_NO).taking(id, doc, now),
     };
     let Some(mut patch) = review_card_answered(state, inbox, item_id, yes, ctx) else {
+        return Take::Noted(SUPERSEDED).taking(id, doc, now);
+    };
+    patch.inbox.extend(taken(id, doc, now, None));
+    Some(Taking::Taken(patch))
+}
+
+/// The answer to Item `id`'s dispute card (`dispute-<item>-<k>`, issue #31: the Worker disputes
+/// a review finding): "Worker is right: drop this finding", "Reviewer is right: apply it" or the
+/// user's own words, its ruling (`rules::disputes::answered`). As a card of fixed options it
+/// needs no live batch; a clarify is refused with [`dispute::NO_CLARIFY`] and an empty answer
+/// with [`dispute::EMPTY_ANSWER`], the card left as it was. A second answer, an Item gone, or a
+/// card no longer waiting (a newer end's) is [`SUPERSEDED`].
+fn take_dispute_card(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, doc): (&InboxId, &InboxDoc),
+    question: &QuestionId,
+    asked: &Question,
+    ctx: &WorkContext<'_>,
+    board: BoardCommit,
+) -> Option<Taking> {
+    let now = ctx.wake.now;
+    let (item_id, answer) =
+        match fixed_card_answer(state, inbox, (id, doc), question, asked, board, false) {
+            Ok(found) => found,
+            Err(Take::Noted(ONE_OF_ITS_OPTIONS)) => {
+                return Take::Noted(dispute::NO_CLARIFY).taking(id, doc, now);
+            }
+            Err(take) => return take.taking(id, doc, now),
+        };
+    let Some(ruling) = dispute::Ruling::read(answer) else {
+        return Take::Noted(dispute::EMPTY_ANSWER).taking(id, doc, now);
+    };
+    let Some(mut patch) = disputes::answered(state, inbox, (item_id, question), ruling, ctx) else {
         return Take::Noted(SUPERSEDED).taking(id, doc, now);
     };
     patch.inbox.extend(taken(id, doc, now, None));

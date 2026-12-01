@@ -215,6 +215,7 @@ fn card(
             trust,
         }),
         round: None,
+        dispute: None,
         asked_at: now.clone(),
     }
 }

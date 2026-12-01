@@ -1234,6 +1234,10 @@ fn draft_next(row: &Row) -> Option<String> {
 }
 
 /// One row's first Item: the board's facts, no rating; an unrated Class shows its issue facts.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line per field of the Item a row makes"
+)]
 pub(super) fn item_of(row: &Row) -> Item {
     let unrated = |n: ItemNumber, repo: String, class: Class, next: Option<String>| Item {
         batch: None,
@@ -1263,6 +1267,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         merged_head: None,
         checked_ignored: None,
         review: None,
+        disputes: crate::domain::dispute::Disputes::default(),
         start_taken_back_at: None,
         held_for_yes: false,
         kept_from_batch: false,

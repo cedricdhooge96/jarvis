@@ -1,0 +1,27 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-15",
+  "question": "The worker disputes a review finding. Who is right?",
+  "recommended": null,
+  "evidence": "Or answer in your own words: the worker and the next review read your answer.",
+  "options": [
+    "Worker is right: drop this finding",
+    "Reviewer is right: apply it"
+  ],
+  "notes": [
+    "The finding no longer blocks at this place, and the Item goes on. For example: the review passes at this commit. A later change at this place makes it block again.",
+    "The worker gets the finding back with your ruling and fixes it. For example: it changes the code at this place, then the checks and the review run again."
+  ],
+  "draft": null,
+  "dispute": {
+    "severity": "important",
+    "place": "CHANGELOG.md:12",
+    "finding": "The entry belongs under 1.4.0, the version this change ships in.",
+    "reviewers": [
+      "claude"
+    ],
+    "reason": "v1.4.0 is tagged: `git tag --list v1.4.0` prints it, so the entry goes under 1.5.0 (CHANGELOG.md:3).",
+    "sha": "3f9a2c1d4e5f"
+  },
+  "askedAt": "2026-11-01T12:00:00.000Z"
+}

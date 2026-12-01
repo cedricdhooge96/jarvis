@@ -965,6 +965,13 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub review: Option<super::review::ReviewRecord>,
+    /// Engine-only (issue #31): the Worker's review disputes (`dispute::Disputes`): the open
+    /// end's disputes while their cards wait, the findings the user dropped (which do not block
+    /// while the code at their place stays), and the user's own answers the next review run
+    /// reads. The HUD reads the cards, never this.
+    #[serde(default, skip_serializing_if = "super::dispute::Disputes::is_empty")]
+    #[ts(skip)]
+    pub disputes: super::dispute::Disputes,
     /// Engine-only (Ruling I-8): when (epoch ms) a Stop took back the Item's start in flight
     /// (`rules::stopped`), whose `--bg` may have run. The Item's next start is an orphan's
     /// whose one rule sees the rows that started since then (less `agents::CLOCK_SKEW`), so

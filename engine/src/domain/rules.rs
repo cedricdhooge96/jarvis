@@ -36,7 +36,10 @@
 //! findings to the same session as a fix round, escalates, blocks, or asks whether to go on
 //! without a reviewer that did not run. An end at the reviewed commit gets the same findings
 //! back (no reviewer runs again), and a fix round's end whose text repeats the last one acted
-//! on is acted on once its new turn is known to have run (`FixTurn`).
+//! on is acted on once its new turn is known to have run (`FixTurn`). A `FIXED:` whose
+//! `Dispute R<k>:` blocks dispute the round's findings asks the dispute cards instead, no round
+//! counted, and the findings the user dropped do not block while their code stays ([`disputes`],
+//! issue #31).
 //!
 //! Step verdicts (user-flow P4 Task 3, Review Focus 2): each step's entry asks its verdict
 //! (`flow::step_verdict`, `flow::plan_rule_for`) and reads no switch itself; a skip the user
@@ -175,7 +178,7 @@ use super::worker::{
     asked_by_worker, is_input_wait, last_line, worker_line,
 };
 use super::workspace::{Batch, BatchState, Source, Usage};
-use super::{brainstorm, design, epic, guard, log_purge, research, umbrella, worker};
+use super::{brainstorm, design, dispute, epic, guard, log_purge, research, umbrella, worker};
 
 /// The history line of an Item whose start in flight the batch's close took back, before the
 /// Worker's name (Ruling I-8, [`stopped`]).
@@ -1467,6 +1470,10 @@ pub enum WorkOutcome {
         sha: String,
         /// Each reviewer's findings, or why it did not run.
         result: ReviewResult,
+        /// The findings the user dropped that still hold at `sha`, each at its line there
+        /// (issue #31, `dispute::moved`); none when the run read none (a known result, a run
+        /// that stopped): the Item's waivers at `sha` hold.
+        waivers: Option<Vec<dispute::Waiver>>,
     },
     /// What a [`Work::RunOwnCommand`] came to at the commit `sha` (P4 Task 5).
     OwnCommandRan {
@@ -2776,9 +2783,12 @@ pub(crate) fn apply_in_view(
             (result, ignored.as_ref(), changed.as_deref()),
             ctx,
         ),
-        WorkOutcome::Reviewed { item, sha, result } => {
-            review_ran(state, inbox, item, sha, result, ctx)
-        }
+        WorkOutcome::Reviewed {
+            item,
+            sha,
+            result,
+            waivers,
+        } => review_ran(state, inbox, item, (sha, waivers.clone()), result, ctx),
         WorkOutcome::OwnCommandRan {
             item,
             step,
@@ -7550,6 +7560,30 @@ fn checks_failed(
     Some(patch)
 }
 
+/// The agent's commit `sha` of Item `id` (`item`) on to its Checks: the own steps after
+/// implement first on every agent commit, a PR's fix round's too (Ruling R14 of P4), not a
+/// cherry-pick's (its change was checked on the merged PR), then [`checks_begin`]. The end of
+/// a review dispute whose rulings were drops alone goes on so too (issue #31).
+fn to_checks_at(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, item): (&ItemId, &mut Item),
+    sha: &str,
+    (guarded, now): (bool, &Timestamp),
+) -> Vec<Work> {
+    if item.cherry_pick_of.is_none() {
+        return own_steps::go_on_at(
+            state,
+            inbox,
+            (id, item),
+            OwnPoint::AfterImplement,
+            Some(sha),
+            (guarded, now),
+        );
+    }
+    checks_begin(state, inbox, id, item, sha, (guarded, now))
+}
+
 /// A fix round's resume of `item`'s own Worker landed at `now` (its `Resumed`): its turn stamps
 /// the landing (`FixTurn::landed_at`), so a repeated end past the grace is acted on.
 fn fix_turn_landed(item: &mut Item, now: &Timestamp) {
@@ -7683,12 +7717,15 @@ pub(super) fn review_held_again(
 
 /// The [`Work::RunReview`] of Item `id` (`item`) at `sha`: with the findings `known` of a
 /// review at that commit whose blocking findings went back to the agent (no reviewer runs
-/// again, Review Focus 4).
+/// again, Review Focus 4), unless the user answered a disputed finding in their own words.
 fn review_work(id: &ItemId, item: &Item, sha: &str) -> Work {
+    // The user's own answer to a disputed finding goes to the next run (issue #31): the
+    // reviewers run afresh to read it.
     let known = item
         .review
         .as_ref()
         .filter(|record| record.at(sha) && record.status == ReviewStatus::Blocking)
+        .filter(|_| item.disputes.answers.is_empty())
         .map(ReviewRecord::as_result);
     Work::RunReview {
         item: id.clone(),
@@ -7712,7 +7749,7 @@ fn review_ran(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
-    sha: &str,
+    (sha, waivers): (&str, Option<Vec<dispute::Waiver>>),
     result: &ReviewResult,
     ctx: &WorkContext<'_>,
 ) -> Option<Patch> {
@@ -7726,10 +7763,24 @@ fn review_ran(
         return None;
     }
     let mut next = state.clone();
+    // Issue #31: a finding at a place the user dropped one does not block (nor go to the PR's
+    // notes) while the code there stays as it was.
+    let in_force = disputes::read_waivers(
+        next.items.get_mut(id)?,
+        sha,
+        (waivers, !result.ran().is_empty()),
+        now,
+    );
+    let (findings, waived) = dispute::split(result.findings(), &in_force);
+    if !waived.is_empty() {
+        next.items
+            .get_mut(id)?
+            .add_line(now, dispute::waived_line(waived.len(), sha));
+    }
     let record = ReviewRecord {
         sha: worker::sha12(sha).to_owned(),
         status: ReviewStatus::Blocking,
-        findings: result.findings(),
+        findings,
         ran: result.ran(),
         not_run: Vec::new(),
     };
@@ -9665,6 +9716,7 @@ impl WorkerRead<'_> {
         let after_deny = self.worker.delivered
             && matches!(result, WorkerResult::Blocked(_))
             && relay::denied_last(self.state, self.inbox, self.id);
+        let mut disputed = None;
         match result {
             WorkerResult::Question { text, recommended } => {
                 let question = Question::Text {
@@ -9731,22 +9783,14 @@ impl WorkerRead<'_> {
                 item.add_line(now, worker::ready_line(&sha));
                 work.extend(self.to_checks(item, &sha));
             }
-            WorkerResult::Fixed { sha, replies } => {
-                item.add_line(now, worker::fixed_line(&sha));
-                // The replies wait for the push (P1 Task 11); a key the round did not give is a
-                // line.
-                let dropped = match item.pr.as_mut().and_then(|pr| pr.open_round.as_mut()) {
-                    Some(round) => round.take_replies(&replies),
-                    None => replies
-                        .iter()
-                        .map(|(key, _)| fix_round::unknown_key(&key.to_string()))
-                        .collect(),
-                };
-                for line in dropped {
-                    item.add_line(now, line);
-                }
-                work.extend(self.to_checks(item, &sha));
-            }
+            WorkerResult::Fixed {
+                sha,
+                replies,
+                disputes: blocks,
+            } => match self.fixed_end(item, &sha, &replies, &blocks) {
+                Ok(checks) => work.extend(checks),
+                Err(found) => disputed = Some((sha, found)),
+            },
             WorkerResult::Blocked(reason) => {
                 // Its FAIL may come later (the proposal's No, a blocker read that failed): the
                 // hand-over carries this turn's last message (spec §8.6).
@@ -9756,7 +9800,56 @@ impl WorkerRead<'_> {
                 return self.blocked(next, &reason, after_deny, hash, asked);
             }
         }
+        if let Some(end) = disputed {
+            asked.extend(self.ask_disputes(&mut next, end));
+        }
         Some(self.ended_patch(next, hash, asked, work))
+    }
+
+    /// The Item's Worker's `FIXED: <sha>` end with its `Reply <key>:` blocks `replies` and its
+    /// `Dispute R<k>:` blocks `blocks`: the line "fixed at <sha12>", the replies kept for the
+    /// push (P1 Task 11; a key the round did not give is a line), then its Checks; or, when a
+    /// block disputes a blocking finding of the review's round (issue #31), the disputes, whose
+    /// cards ask at once: the end is no fix round, and nothing runs until the user rules.
+    fn fixed_end(
+        &self,
+        item: &mut Item,
+        sha: &str,
+        replies: &[(worker::ThreadKey, String)],
+        blocks: &[(worker::ThreadKey, String)],
+    ) -> Result<Vec<Work>, disputes::Found> {
+        item.add_line(self.now, worker::fixed_line(sha));
+        let dropped = match item.pr.as_mut().and_then(|pr| pr.open_round.as_mut()) {
+            Some(round) => round.take_replies(replies),
+            None => replies
+                .iter()
+                .map(|(key, _)| fix_round::unknown_key(&key.to_string()))
+                .collect(),
+        };
+        for line in dropped {
+            item.add_line(self.now, line);
+        }
+        match disputes::disputed(self.state, self.inbox, item, blocks, self.now) {
+            Some(found) => Err(found),
+            None => Ok(self.to_checks(item, sha)),
+        }
+    }
+
+    /// The dispute cards of the Item's end at `sha` (`found`), asked in `next`
+    /// (`disputes::ask_disputes`); none when one could not be asked.
+    fn ask_disputes(
+        &self,
+        next: &mut HudState,
+        (sha, found): (String, disputes::Found),
+    ) -> Vec<QuestionId> {
+        disputes::ask_disputes(
+            self.state,
+            self.inbox,
+            (self.id, next),
+            (&sha, found),
+            self.now,
+        )
+        .unwrap_or_default()
     }
 
     /// The Item's Worker ended on `BLOCKED: <reason>` (`after_deny`: right after the user's
@@ -10334,23 +10427,10 @@ impl WorkerRead<'_> {
         // An own step's `step:` message, or its fix round, ended (P4 Task 5); the own steps
         // after implement come first.
         own_steps::session_ended(self.state, self.inbox, item, self.now);
-        // Every agent commit, a PR's fix round's too (Ruling R14 of P4); not a cherry-pick's
-        // (its change was checked on the merged PR).
-        if item.cherry_pick_of.is_none() {
-            return own_steps::go_on_at(
-                self.state,
-                self.inbox,
-                (self.id, item),
-                OwnPoint::AfterImplement,
-                Some(sha),
-                (self.guarded, self.now),
-            );
-        }
-        checks_begin(
+        to_checks_at(
             self.state,
             self.inbox,
-            self.id,
-            item,
+            (self.id, item),
             sha,
             (self.guarded, self.now),
         )
@@ -12529,6 +12609,7 @@ fn plan_reviewed(
 }
 
 pub(crate) mod ask_me;
+pub(crate) mod disputes;
 pub mod file_card;
 pub(crate) mod if_fails;
 pub(crate) mod own_steps;

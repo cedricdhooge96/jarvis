@@ -495,6 +495,7 @@ fn the_reviews_card_runs_or_skips_the_review() {
                     findings: Vec::new(),
                 }],
             },
+            waivers: None,
         },
     );
     let landed = apply_at(&run.state.unwrap(), &inbox, &reviewed).unwrap();

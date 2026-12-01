@@ -531,6 +531,7 @@ pub(crate) fn choice_card(
         clean_up: None,
         setup: None,
         round: None,
+        dispute: None,
         asked_at: now.clone(),
     })
 }

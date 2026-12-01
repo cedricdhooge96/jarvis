@@ -55,6 +55,7 @@ fn reviewed(sha: &str, result: ReviewResult) -> WorkResult {
             item: item_id(ITEM),
             sha: sha.to_owned(),
             result,
+            waivers: None,
         },
     )
 }
@@ -737,4 +738,229 @@ fn a_second_reviewers_critical_finding_is_the_round() {
     );
     let next = patch.state.unwrap();
     assert_eq!(lines_of(&next, ITEM, "review round 1 sent"), 1);
+}
+
+/// Issue #31: the Worker disputes a blocking finding (`Dispute R1:` above its `FIXED:` at the
+/// same commit). The end is no fix round: the dispute card asks at once, nothing runs. The
+/// user's "Worker is right: drop this finding" then sends the review at the same commit, which
+/// passes over the dropped finding with no new round, and the Item goes on to its publish.
+#[test]
+fn a_dropped_finding_passes_the_next_review_at_the_same_commit() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let fixing = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![critical()])))
+        .unwrap()
+        .state
+        .unwrap();
+    let disputed = format!(
+        "Title: Sort the list\n\nIt sorts by name.\n\nDispute R1: The lock does not leak: \
+         `drop(guard)` at src/a.rs:14 frees it.\nFIXED: {SHA}"
+    );
+
+    let asked = apply_at(&resumed_fix(fixing), &inbox, &ended(&disputed)).unwrap();
+
+    let card = qid("dispute-acme-demo-15-1");
+    assert_eq!(asked.asked, vec![card.clone()]);
+    assert!(asked.work.is_empty(), "{:?}", asked.work);
+    let asking = asked.state.unwrap();
+    assert_eq!(lines_of(&asking, ITEM, "review round 1 sent"), 1);
+    assert_eq!(review::rounds_in_a_row(item_of(&asking)), 1);
+    let Question::Choice {
+        options, dispute, ..
+    } = &asking.questions[&card]
+    else {
+        panic!("a choice: {:?}", asking.questions[&card]);
+    };
+    assert_eq!(
+        options,
+        &[
+            "Worker is right: drop this finding".to_owned(),
+            "Reviewer is right: apply it".to_owned()
+        ]
+    );
+    let facts = dispute.as_ref().expect("the dispute's facts");
+    assert_eq!(facts.place, "src/a.rs:12");
+    assert_eq!(facts.finding, "the lock leaks");
+    assert_eq!(
+        facts.reason,
+        "The lock does not leak: `drop(guard)` at src/a.rs:14 frees it."
+    );
+
+    let (doc_id, drop) = answer_to(&asking, &card, "Worker is right: drop this finding");
+    let dropped = taken_patch(&asking, &inbox, &doc_id, &drop);
+
+    let known = match dropped.work.as_slice() {
+        [
+            Work::RunReview {
+                sha,
+                known: Some(known),
+                ..
+            },
+        ] if sha == SHA => known.clone(),
+        other => panic!("the review at the same commit: {other:?}"),
+    };
+    let passed = apply_at(&dropped.state.unwrap(), &inbox, &reviewed(SHA, known)).unwrap();
+    assert!(
+        matches!(passed.work.as_slice(), [Work::Push { sha, .. }] if sha == SHA),
+        "{:?}",
+        passed.work
+    );
+    let next = passed.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 2 sent"), 0);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+}
+
+/// Issue #31: the state whose Worker disputed R1 at [`SHA`] (the card `dispute-acme-demo-15-1`
+/// open), and the card's id.
+fn disputing() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
+    let (state, inbox) = reviewing(&[claude()]);
+    let fixing = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![critical()])))
+        .unwrap()
+        .state
+        .unwrap();
+    let disputed = format!("Dispute R1: `drop(guard)` at src/a.rs:14 frees it.\nFIXED: {SHA}");
+    let asked = apply_at(&resumed_fix(fixing), &inbox, &ended(&disputed)).unwrap();
+    (asked.state.unwrap(), inbox, qid("dispute-acme-demo-15-1"))
+}
+
+/// Issue #31: the user's own answer goes to the Worker, counts no round, and the next review at
+/// the same commit runs the reviewers afresh (never the known findings), which read it once.
+#[test]
+fn an_own_answer_goes_to_the_worker_and_to_a_fresh_review() {
+    let (asking, inbox, card) = disputing();
+    let (doc_id, own) = answer_to(&asking, &card, "Keep the lock, but name why in a comment.");
+
+    let answered = taken_patch(&asking, &inbox, &doc_id, &own);
+
+    let text = resumed_with(&answered);
+    assert!(text.starts_with("fix: review at 3f9a2c1."), "{text}");
+    assert!(
+        text.contains(
+            "[R1] Critical src/a.rs:12 the lock leaks The administrator answers: Keep the lock, \
+             but name why in a comment."
+        ),
+        "{text}"
+    );
+    let fixing = answered.state.unwrap();
+    assert_eq!(
+        lines_of(
+            &fixing,
+            ITEM,
+            "you ruled on R1: answer: Keep the lock, but name why in a comment."
+        ),
+        1
+    );
+    assert_eq!(review::rounds_in_a_row(item_of(&fixing)), 1);
+    assert_eq!(item_of(&fixing).disputes.answers.len(), 1);
+
+    let again = apply_at(
+        &resumed_fix(fixing),
+        &inbox,
+        &ended(&format!("Named it.\nFIXED: {SHA}")),
+    )
+    .unwrap();
+    assert_eq!(again.work, vec![run_review(SHA, 1)]);
+    let passed = apply_at(
+        &again.state.unwrap(),
+        &inbox,
+        &reviewed(SHA, by_claude(Vec::new())),
+    )
+    .unwrap();
+    assert_eq!(
+        item_of(passed.state.as_ref().unwrap()).disputes.answers,
+        Vec::new()
+    );
+}
+
+/// Issue #31: "Reviewer is right: apply it" sends the finding back with the ruling, and counts
+/// no review round.
+#[test]
+fn apply_sends_the_finding_back_with_no_round() {
+    let (asking, inbox, card) = disputing();
+    let (doc_id, apply) = answer_to(&asking, &card, "Reviewer is right: apply it");
+
+    let answered = taken_patch(&asking, &inbox, &doc_id, &apply);
+
+    assert!(
+        resumed_with(&answered)
+            .contains("[R1] Critical src/a.rs:12 the lock leaks The reviewer is right: apply it."),
+        "{}",
+        resumed_with(&answered)
+    );
+    let fixing = answered.state.unwrap();
+    assert_eq!(lines_of(&fixing, ITEM, "review round 2 sent"), 0);
+    assert_eq!(review::rounds_in_a_row(item_of(&fixing)), 1);
+    assert_eq!(item_of(&fixing).step, Some(FlowStep::FixRound));
+}
+
+/// Issue #31: a dispute card takes no clarify, and a dispute whose key names no finding of the
+/// round is a line, the end going on as any `FIXED:`.
+#[test]
+fn a_clarify_is_refused_and_an_unknown_key_is_a_line() {
+    let (asking, inbox, card) = disputing();
+    let (doc_id, mut clarify) = answer_to(&asking, &card, "What lock?");
+    if let InboxDoc::Answer { clarify: flag, .. } = &mut clarify {
+        *flag = true;
+    }
+    let noted = taken_patch(&asking, &inbox, &doc_id, &clarify);
+    assert!(noted.work.is_empty(), "{:?}", noted.work);
+    assert_eq!(
+        note_of_any(noted.inbox.values().next().unwrap()),
+        Some(crate::domain::dispute::NO_CLARIFY)
+    );
+
+    let (state, inbox) = reviewing(&[claude()]);
+    let fixing = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![critical()])))
+        .unwrap()
+        .state
+        .unwrap();
+    let unknown = format!("Dispute R7: no such one.\nFIXED: {FIXED_SHA}");
+    let went_on = apply_at(&resumed_fix(fixing), &inbox, &ended(&unknown)).unwrap();
+    assert_eq!(went_on.asked, Vec::<QuestionId>::new());
+    assert_eq!(went_on.work, vec![run_review(FIXED_SHA, 1)]);
+    assert_eq!(
+        lines_of(
+            went_on.state.as_ref().unwrap(),
+            ITEM,
+            "the worker disputes R7: no such finding"
+        ),
+        1
+    );
+}
+
+/// Issue #31: a dropped finding whose place changed counts again: the run's read lapses it, a
+/// line says so, and the finding blocks (a review round).
+#[test]
+fn a_lapsed_waiver_blocks_again() {
+    let (asking, inbox, card) = disputing();
+    let (doc_id, drop) = answer_to(&asking, &card, "Worker is right: drop this finding");
+    let mut dropped = taken_patch(&asking, &inbox, &doc_id, &drop).state.unwrap();
+    let item = dropped.items.get_mut(&item_id(ITEM)).unwrap();
+    assert_eq!(item.disputes.waivers.len(), 1);
+    item.next = Some(review::running(FIXED_SHA));
+    let lapsed = super::result(
+        START,
+        WorkOutcome::Reviewed {
+            item: item_id(ITEM),
+            sha: FIXED_SHA.to_owned(),
+            result: by_claude(vec![critical()]),
+            waivers: Some(Vec::new()),
+        },
+    );
+
+    let patch = apply_at(&dropped, &inbox, &lapsed).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(
+        lines_of(
+            &next,
+            ITEM,
+            "the code at src/a.rs:12 changed: the dropped finding counts again"
+        ),
+        1
+    );
+    assert_eq!(lines_of(&next, ITEM, "review round 2 sent"), 1);
+    assert_eq!(item_of(&next).disputes.waivers, Vec::new());
 }

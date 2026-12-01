@@ -30,6 +30,7 @@ mod commands;
 pub(crate) mod design;
 pub mod design_check;
 pub(crate) mod dispatch;
+pub mod dispute;
 pub(crate) mod epic;
 #[cfg(test)]
 pub(crate) mod examples;
