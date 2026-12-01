@@ -38,7 +38,7 @@ const SITE: RepoView = {
     ...DEFAULTS,
     install: { value: "pnpm install", source: { kind: "found", file: "pnpm-lock.yaml" } },
     checks: { value: ["pnpm lint", "pnpm test"], source: { kind: "found", file: ".github/workflows/ci.yml" } },
-    devServer: { value: { command: "pnpm dev", port: 3000, workerPorts: 3010 }, source: { kind: "proposed" } },
+    devServer: { value: { command: "pnpm dev", port: 3000, workerPorts: 3010, startTimeoutSecs: 30 }, source: { kind: "proposed" } },
     filesToCopy: { value: [".env.local"], source: { kind: "setHere" } },
     prTemplate: { value: null, source: { kind: "setHere" } },
   },
@@ -198,6 +198,33 @@ describe("a command row", () => {
       repos: [{ ...SITE, setup: { ...SITE.setup, install: { value: "pnpm install", source: { kind: "setHere" } }, reviewers: { value: { kind: "none" }, source: { kind: "setHere" } } } }],
     });
     expect(step && settled(after, step, spaced).left.toSorted()).toEqual([setupKey(REPO, "install"), setupKey(REPO, "reviewers")]);
+  });
+});
+
+describe("a dev server's start timeout (issue #9)", () => {
+  const server = { command: "mvn quarkus:dev", port: 8280 };
+
+  test("left out it is 30 s; typed, a whole number of seconds from 5 to 600, with or without its s", () => {
+    expect(setupWire("devServer", server)).toEqual({ ok: true, value: { ...server, workerPorts: 8290, startTimeoutSecs: 30 } });
+    for (const [typed, secs] of [[120, 120], ["120", 120], ["120 s", 120], [" 5s ", 5], ["600", 600], ["", 30]] as const) {
+      expect(setupWire("devServer", { ...server, startTimeoutSecs: typed }), JSON.stringify(typed)).toEqual({ ok: true, value: { ...server, workerPorts: 8290, startTimeoutSecs: secs } });
+    }
+  });
+
+  test("outside 5 to 600 s, or not a whole number, it is refused before Apply", () => {
+    for (const typed of [4, "601", "1.5", "two minutes", -30]) {
+      expect(setupWire("devServer", { ...server, startTimeoutSecs: typed }), JSON.stringify(typed)).toEqual({
+        ok: false,
+        why: "the dev server's start timeout is a whole number of seconds from 5 to 600",
+      });
+    }
+  });
+
+  test("a Part's dev server has one too", () => {
+    expect(setupWire("parts", [{ path: "apps/api", checks: [], devServer: { ...server, startTimeoutSecs: "90" } }])).toEqual({
+      ok: true,
+      value: [{ path: "apps/api", checks: [], devServer: { ...server, workerPorts: 8290, startTimeoutSecs: 90 } }],
+    });
   });
 });
 

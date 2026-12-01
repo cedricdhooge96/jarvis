@@ -56,14 +56,13 @@ use crate::domain::design_check::{FOLDER_NOTE, FOLDER_NOTE_TEXT, copies_folder};
 use crate::domain::flow::ResolvedFlow;
 use crate::domain::flow_step::BuiltInStep;
 use crate::domain::prompt::{self, PromptStep};
-use crate::domain::repo_setup::{DevServer, DevServerAt, ResolvedSetup};
+use crate::domain::repo_setup::{DevServer, DevServerAt, ResolvedSetup, with_last_output};
 
 use crate::domain::held_call::Grant;
 use crate::domain::planner::{PlannerInput, plan_file, plan_folder, planner_prompt};
 use crate::domain::relay::{Words, queue_text, relay_argv};
 use crate::domain::repo_asks::RepoFacts;
 use crate::domain::routing::{HANDOVER_AHEAD, HANDOVER_DIFFSTAT, HANDOVER_STATUS, handover_note};
-use crate::domain::text::quote;
 use crate::domain::transcript::TranscriptTail;
 use crate::domain::worker::{
     AGENTS_ARGV, AGENTS_POLL, FillPlace, FollowedWorker, IssueData, ROW_WAIT, Role, StartFacts,
@@ -2620,10 +2619,8 @@ fn host_of(
     hosts.host_with_clone(host, &repos)
 }
 
-/// How long a dev server started now has to listen on its port.
-const SERVE_WAIT: Duration = Duration::from_secs(30);
-
-/// How often its port is read while it comes up.
+/// How often a dev server's port is read while it comes up, within its start timeout
+/// ([`DevServer::start_timeout`], issue #9: the Setup's, 30 s by default).
 const SERVE_POLL: Duration = Duration::from_millis(500);
 
 /// The dev servers of a Run (D19), each on its machine (P3 Task 7: an Item's dev server runs on
@@ -2713,10 +2710,11 @@ impl DevServers {
     /// the "nothing listens" check of a start, a `QA:` line and a reconcile
     /// ([`Work::Serve`](crate::domain::Work::Serve)): none for a Setup with no dev server
     /// (`dev`); else `ports [port]` on that machine, and when nothing listens,
-    /// `serve {argv, cwd: clone}` and its port read every [`SERVE_POLL`] for up to
-    /// [`SERVE_WAIT`]: its port once it listens, else why not (a refused `command`, a program
-    /// the helper did not find, the server's end with its stderr's last line, or a port still
-    /// closed). A server that never listened is stopped.
+    /// `serve {argv, cwd: clone}` and its port read every [`SERVE_POLL`] for up to its start
+    /// timeout ([`DevServer::start_timeout`], issue #9): its port once it listens, else why not
+    /// (a refused `command`, a program the helper did not find, the server's end, or a port
+    /// still closed, each of the last two with the last lines it printed on stdout and stderr,
+    /// [`with_last_output`]). A server that never listened is stopped, and its end waited for.
     pub(super) async fn ensure(
         &self,
         hosts: &HostTokens,
@@ -2807,55 +2805,87 @@ async fn serve_if_down(
         other => other.to_string(),
     })?;
     tracing::info!(%repo, %host, pid, port, "serve: the dev server started");
-    let deadline = Instant::now() + SERVE_WAIT;
+    let wait = dev.start_timeout();
+    let deadline = Instant::now() + wait;
     let up = {
         let exit = call.exit();
         tokio::pin!(exit);
         loop {
             tokio::select! {
                 ended = &mut exit => break Err(match ended {
-                    Ok(exit) => ended_why(dev.command.words(), &exit),
-                    Err(error) => error.to_string(),
+                    Ok(exit) => Ended::Exited(exit),
+                    Err(error) => Ended::Lost(error.to_string()),
                 }),
                 () = sleep(SERVE_POLL) => {
                     if listens(client.ports(&[port]).await)? {
                         break Ok(port);
                     }
                     if Instant::now() >= deadline {
-                        break Err(format!(
-                            "nothing listens on port {port} {} s after the start",
-                            SERVE_WAIT.as_secs()
-                        ));
+                        break Err(Ended::TimedOut);
                     }
                 }
             }
         }
     };
-    match &up {
-        Ok(_) => *slot = Some(call),
-        Err(reason) => tracing::warn!(%repo, reason, "serve: the dev server did not start"),
-    }
-    up
+    let reason = match up {
+        Ok(port) => {
+            *slot = Some(call);
+            return Ok(port);
+        }
+        Err(Ended::Exited(exit)) => ended_why(dev.command.words(), &exit),
+        Err(Ended::Lost(reason)) => reason,
+        // Issue #9: stopped here, and its end waited for, so its output is read (dropping
+        // the call would stop it unread).
+        Err(Ended::TimedOut) => {
+            let stopped = call.stop(crate::helper::server::GRACE + SERVE_POLL).await;
+            let reason = format!(
+                "nothing listens on port {port} {} s after the start",
+                wait.as_secs()
+            );
+            match stopped {
+                Some(exit) => with_last_output(&reason, output_of(dev.command.words(), &exit)),
+                None => reason,
+            }
+        }
+    };
+    tracing::warn!(%repo, reason, "serve: the dev server did not start");
+    Err(reason)
 }
 
-/// Why a served program ended: how, and its stderr's last non-empty line (the whole tail
-/// goes to the log).
+/// How a dev server that did not listen ended its wait.
+enum Ended {
+    /// It ended by itself.
+    Exited(ServeExit),
+    /// Its helper failed or went: why.
+    Lost(String),
+    /// Nothing listened on its port within its start timeout.
+    TimedOut,
+}
+
+/// Why a served program ended: how, and the last lines it printed ([`with_last_output`]).
 fn ended_why(argv: &[String], exit: &ServeExit) -> String {
     let how = match (exit.code, exit.signal) {
         (Some(code), _) => format!("exited {code}"),
         (None, Some(signal)) => format!("ended on signal {signal}"),
         (None, None) => "ended".to_owned(),
     };
-    let tail = exit.stderr_tail.as_deref().unwrap_or_default();
+    with_last_output(&how, output_of(argv, exit))
+}
+
+/// What a served program printed: its stdout and stderr together, or only its stderr from a
+/// helper older than engine 0.7.1 (the whole of it goes to the log).
+fn output_of<'a>(argv: &[String], exit: &'a ServeExit) -> &'a str {
+    let output = exit
+        .output
+        .as_deref()
+        .or(exit.stderr_tail.as_deref())
+        .unwrap_or_default();
     tracing::warn!(
         program = argv.first().map(String::as_str),
-        tail,
+        output,
         "serve: the dev server ended"
     );
-    match tail.lines().rev().find(|line| !line.trim().is_empty()) {
-        Some(line) => format!("{how}: {}", quote(line.trim())),
-        None => how,
-    }
+    output
 }
 
 /// How often the Run reads the port of a dev server that did not start, so its Items go

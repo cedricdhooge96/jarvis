@@ -2203,6 +2203,99 @@ fn a_dev_server_that_does_not_come_up_holds_the_items_with_the_reason() {
     drop(by_hand);
 }
 
+/// `dev`'s Setup rows whose server is `node server.mjs <port> <mode>` (the fixture's `fails`
+/// or `never`) with a start timeout of `secs`.
+fn timed_server_rows(dev: &DevServer<'_>, mode: &str, secs: u16) -> Value {
+    let mut rows = dev.setup("server.mjs");
+    rows["devServer"]["command"] = json!(format!("node server.mjs {} {mode}", dev.port));
+    rows["devServer"]["startTimeoutSecs"] = json!(secs);
+    rows
+}
+
+/// The Items held by a dev server whose `next` reads `starts`, for both repositories.
+fn held_by_server(engine: &mut Engine, starts: &str) -> Value {
+    engine.until(|frame| {
+        ["acme-demo-17", "acme-api-5"].iter().all(|id| {
+            item(frame, id)["next"]
+                .as_str()
+                .is_some_and(|next| next.starts_with(starts))
+        })
+    })
+}
+
+/// Starts a batch of both repositories on `rows`, as [`dev_run`] does.
+fn dev_run_on(site: &Site, fake: &testkit::github::FakeGithub, rows: &Value) -> Engine {
+    let mut engine = Engine::serve(site, fake);
+    engine.set_up(rows);
+    engine.start_with(START_ID, 2);
+    let settled = engine.settled(START_ID);
+    engine.yes_as(&settled, "1793534400005-answer-g", "feature");
+    engine
+}
+
+/// Issue #9: a server that does not listen within its repository's start timeout (5 s here,
+/// not the old fixed 30 s) is stopped, and the hold names the timeout and what it printed
+/// last, on stdout and stderr alike: a start that timed out used to show no output at all.
+#[test]
+fn a_dev_server_past_its_start_timeout_holds_the_items_with_its_last_output() {
+    let site = Site::new();
+    let fake = fake();
+    let dev = DevServer::new(&site);
+    let mut engine = dev_run_on(&site, &fake, &timed_server_rows(&dev, "never", 5));
+
+    let held = held_by_server(
+        &mut engine,
+        &format!(
+            "dev server did not start: nothing listens on port {} 5 s after the start",
+            dev.port
+        ),
+    );
+
+    let next = item(&held, "acme-demo-17")["next"].as_str().unwrap();
+    assert!(
+        next.contains("; last output: ")
+            && next.contains("[INFO] Compiling 12 source files")
+            && next.contains("Resolving dependencies"),
+        "{next}"
+    );
+    assert!(next.ends_with("; `retry` tries again"), "{next}");
+    assert_eq!(site.bg_calls(), Vec::<Value>::new(), "no Worker starts");
+    let pids = dev.pids();
+    assert!(!pids.is_empty(), "the server started");
+    for pid in pids {
+        let deadline = std::time::Instant::now() + WAIT;
+        while !gone(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "server {pid} was not stopped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
+/// Issue #9: a server that ends before it listens names its last lines, the stdout ones
+/// too (Maven writes its errors there), not only the last line of its stderr.
+#[test]
+fn a_dev_server_that_exits_names_its_last_stdout_and_stderr_lines() {
+    let site = Site::new();
+    let fake = fake();
+    let dev = DevServer::new(&site);
+    let mut engine = dev_run_on(&site, &fake, &timed_server_rows(&dev, "fails", 30));
+
+    let held = held_by_server(
+        &mut engine,
+        "dev server did not start: exited 1; last output: ",
+    );
+
+    let next = item(&held, "acme-api-5")["next"].as_str().unwrap();
+    assert!(
+        next.contains("[INFO] Scanning for projects... | [ERROR] BUILD FAILURE")
+            && next.contains("warning: the build cache is cold"),
+        "{next}"
+    );
+}
+
 /// A `QA:` line's check finds the dev server dead and starts it again; the author runs only
 /// once that server listens (its check's `Ok`), so the plan's URL leads somewhere.
 ///
@@ -2362,6 +2455,49 @@ fn a_parts_dev_server_that_does_not_come_up_holds_the_qa_plan_naming_the_part() 
     engine.until(|frame| item(frame, "acme-demo-17")["next"] == WAITS_FOR_YOUR_QA);
     assert_eq!(site.qa_calls().len(), 1);
     drop(by_hand);
+}
+
+/// Issue #9: a Part's server waits the Part's own start timeout, and its hold names the Part
+/// and what the server printed last.
+#[test]
+fn a_parts_dev_server_past_its_start_timeout_holds_the_qa_plan_with_its_last_output() {
+    let site = Site::new();
+    let fake = fake();
+    let dev = DevServer::new(&site);
+    site.worker_as(
+        "gh-17",
+        Some(&serves_qa("abc1234", "QA: http://127.0.0.1:1/ @ abc1234")),
+    );
+    let mut engine = Engine::serve(&site, &fake);
+    let mut rows = part_server_rows(&dev, "server.mjs");
+    rows["parts"][0]["devServer"]["command"] = json!(format!("node server.mjs {} never", dev.port));
+    rows["parts"][0]["devServer"]["startTimeoutSecs"] = json!(5);
+    engine.set_up(&rows);
+    engine.start_with(START_ID, 1);
+    let settled = engine.settled(START_ID);
+    engine.yes_as(&settled, "1793534400005-answer-g", "feature");
+
+    let held = engine.until(|frame| {
+        item(frame, "acme-demo-17")["next"]
+            .as_str()
+            .is_some_and(|next| next.ends_with("; the QA plan waits for it"))
+    });
+
+    let next = item(&held, "acme-demo-17")["next"].as_str().unwrap();
+    assert!(
+        next.starts_with(&format!(
+            "dev server did not start: nothing listens on port {} 5 s after the start; \
+             last output: ",
+            dev.port
+        )) && next.contains("[INFO] Compiling 12 source files")
+            && next.contains("(the part packages/ui)"),
+        "{next}"
+    );
+    assert_eq!(
+        site.qa_calls().len(),
+        0,
+        "no author before the server is up"
+    );
 }
 
 /// The fake Worker of `fixtures/claude/workers/gh-20.json`: its turn holds a Bash call an

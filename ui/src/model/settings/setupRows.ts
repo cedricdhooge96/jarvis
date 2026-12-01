@@ -28,7 +28,7 @@ import type { SetupRow } from "../../protocol/generated/SetupRow";
 import type { SetupSource } from "../../protocol/generated/SetupSource";
 import { inboxDoc } from "../inboxDocs";
 import { ALLOW_EMPTY, namesARunner, textRefusal } from "../allowList";
-import { chipWords, setupRowWords, type SetupChip } from "../setupCard";
+import { chipWords, setupRowWords, START_TIMEOUT, type SetupChip } from "../setupCard";
 import { repoView } from "../setups";
 import type { Setting, SettingKey, SettingValue } from "./settings";
 import type { SettingsView } from "./view";
@@ -65,7 +65,7 @@ export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
   checks:
     "The commands that must pass on the Worker's change before Jarvis opens its PR; a failing one goes back to the same session as a fix round. Each is one line run in the Worker's worktree with no shell, so no &&, | or quotes. Example: pnpm lint.",
   devServer:
-    "The command that starts the repository's dev server and the port it listens on, for manual QA. Once the checks pass, the Worker serves its change on a port of its own, one of the 16 from 10 above this one. Example: pnpm dev on port 3000.",
+    "The command that starts the repository's dev server for manual QA, the port it listens on, and how long Jarvis waits for that port: 30 s unless you set 5 to 600, then it stops the server and holds the work with its last lines of output. Once the checks pass, the Worker serves its change on a port of its own, one of the 16 from 10 above this one. Example: pnpm dev on port 3000, or mvn quarkus:dev on port 8080 with 120 s.",
   reviewers: "Who Jarvis asks to review each PR it opens: the owners in the repository's CODEOWNERS file, a list of logins, or nobody. Jarvis never asks you. Example: a list with alice, bob.",
   parts:
     "A folder of a monorepo with checks of its own. The Checks step runs a part's checks only when a change touches a file in that folder; the whole repository's checks always run. Example: packages/web with pnpm --filter web test.",
@@ -239,9 +239,20 @@ function portOf(value: unknown): number | null {
 /** The ports a dev server's Workers take above its first (`WORKER_PORTS`, 16 in all). */
 const WORKER_PORTS = 16;
 
+/** A start timeout typed in ("120", "120 s") or sent (120): its seconds; none (blank) is the default; null: refused. */
+function startTimeoutOf(value: unknown): number | null {
+  if (blank(value)) {
+    return START_TIMEOUT.default;
+  }
+  const text = typeof value === "number" ? String(value) : isText(value) ? value.trim() : "";
+  const secs = /^(\d+)\s*s?$/.exec(text)?.[1];
+  const timeout = secs === undefined ? Number.NaN : Number(secs);
+  return timeout >= START_TIMEOUT.min && timeout <= START_TIMEOUT.max ? timeout : null;
+}
+
 /**
  * A dev server: its command and port; its first Worker port kept, else the port plus 10 (Ruling R10), and all 16
- * Worker ports below 65536.
+ * Worker ports below 65536; its start timeout, 30 s when none is typed (issue #9).
  */
 function devServerWire(value: unknown, what = "the dev server"): Wire {
   if (blank(value)) {
@@ -262,7 +273,11 @@ function devServerWire(value: unknown, what = "the dev server"): Wire {
   if (workerPorts + WORKER_PORTS - 1 > 65_535) {
     return no(`${what}'s Worker ports go past 65535: choose a lower port`);
   }
-  return ok({ command: command.value, port, workerPorts });
+  const startTimeoutSecs = startTimeoutOf(value["startTimeoutSecs"]);
+  if (startTimeoutSecs === null) {
+    return no(`${what}'s start timeout is a whole number of seconds from ${START_TIMEOUT.min} to ${START_TIMEOUT.max}`);
+  }
+  return ok({ command: command.value, port, workerPorts, startTimeoutSecs });
 }
 
 /** A text that must not be blank, trimmed. */

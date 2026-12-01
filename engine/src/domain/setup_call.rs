@@ -19,7 +19,10 @@ use serde_json::{Map, Value, json};
 use super::cli_agent::{AgentCall, ToolPolicy, UsdCap};
 use super::flow::RaterSettings;
 use super::ids::RepoName;
-use super::repo_setup::{Command, DevServer, SetupProposal, SetupRow, SetupSource, WORKER_PORTS};
+use super::repo_setup::{
+    Command, DevServer, START_TIMEOUT_DEFAULT_SECS, SetupProposal, SetupRow, SetupSource,
+    WORKER_PORTS,
+};
 use super::routing::{DATA_SENTENCE, FenceId, fenced};
 use super::setup_detect::Gap;
 use super::template::{TemplateError, fill};
@@ -268,6 +271,7 @@ fn dev_server_of(value: &Value) -> Result<DevServer, String> {
         command,
         port,
         worker_ports: port + WORKER_PORTS_ABOVE,
+        start_timeout_secs: START_TIMEOUT_DEFAULT_SECS,
     })
 }
 
@@ -409,6 +413,7 @@ mod tests {
                 command: command("npm run dev"),
                 port: 5173,
                 worker_ports: 5183,
+                start_timeout_secs: crate::domain::repo_setup::START_TIMEOUT_DEFAULT_SECS,
             })
         );
         assert_eq!(

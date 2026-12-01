@@ -5,7 +5,7 @@ import type { SetupCardRow as WireRow } from "../protocol/generated/SetupCardRow
 import { ASK_WORDS, askKind, asksByItem } from "./ask";
 import { cellState } from "./cell";
 import { heldReason } from "./held";
-import { chipWords, setupCard, setupEditTarget, testSetupRequest, type SetupCardRow } from "./setupCard";
+import { chipWords, setupCard, setupEditTarget, setupRowWords, testSetupRequest, type SetupCardRow } from "./setupCard";
 import type { StoredItem, StoredQuestion } from "./types";
 
 const { questions, items } = parity.hud as unknown as { questions: Record<string, StoredQuestion>; items: Record<string, StoredItem> };
@@ -125,6 +125,13 @@ describe("the setup card (boards 3.5 and P1-A)", () => {
       "Flow | Feature | code | Default",
     ]);
     expect(card.evidence).toBe("could not read the setup of acme/api: the host is down");
+  });
+
+  test("a dev server's start timeout shows when it is not the default 30 s (issue #9)", () => {
+    const server = { command: "mvn quarkus:dev", port: 8280, workerPorts: 8290 };
+    expect(setupRowWords("devServer", { ...server, startTimeoutSecs: 30 })).toBe("mvn quarkus:dev · port 8280");
+    expect(setupRowWords("devServer", server)).toBe("mvn quarkus:dev · port 8280");
+    expect(setupRowWords("devServer", { ...server, startTimeoutSecs: 120 })).toBe("mvn quarkus:dev · port 8280 · waits 120 s");
   });
 
   test("a value of a shape the HUD does not know shows nothing", () => {

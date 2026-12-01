@@ -33,7 +33,8 @@
             "devServer": {
               "command": "npm run dev --workspace web",
               "port": 5173,
-              "workerPorts": 5183
+              "workerPorts": 5183,
+              "startTimeoutSecs": 30
             }
           }
         ],

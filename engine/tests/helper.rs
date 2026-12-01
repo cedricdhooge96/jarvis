@@ -372,11 +372,13 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
     pids
 }
 
-/// Helper 7 (user flow P5, Task 1) goes with engine 0.7.0: a host whose helper is 0.6.0 gets
-/// this build at its next `hello`.
+/// Helper 7 (user flow P5, Task 1) goes with engine 0.7.1: a host whose helper is 0.7.0 gets
+/// this build at its next `hello`. Issue #9 changed what a `serve` does (its stdout read, its
+/// `exit`'s `tail` filled), not a frame's shape: the `exit` frame's `tail` was there, and an
+/// engine reads a `serve`'s exit with no `tail` as before, so the protocol stays 7.
 #[test]
-fn the_version_is_0_7_0_and_helper_7() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.0", 7));
+fn the_version_is_0_7_1_and_helper_7() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.1", 7));
 }
 
 #[test]
@@ -1835,13 +1837,18 @@ fn serve_starts_a_program_in_a_clone_and_answers_started_then_exit_with_its_stde
     helper.ready(&host);
     // Any program: `git` here only because the stub is on `PATH`; `serve` maps no tool.
     let pid = served(&mut helper, "s", &["git", "out"], &host.clone_dir());
-    let exit = helper.recv();
-    // No `out` frame: a served program's output is not streamed.
+    let mut exit = helper.recv();
+    // No `out` frame: a served program's output is not streamed. Issue #9: its stdout and
+    // stderr together are the `exit`'s `tail` (each pipe read apart, so in either order here).
+    let tail = exit["tail"].take();
     assert_eq!(
         exit,
         json!({"type": "exit", "id": "s", "code": 3, "signal": null, "timedOut": false,
-               "stderrTail": "to stderr\n"})
+               "stderrTail": "to stderr\n", "tail": null})
     );
+    let mut lines: Vec<&str> = tail.as_str().unwrap().lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["to stderr", "to stdout"], "{tail}");
     wait_gone(&pid);
 }
 
@@ -1857,6 +1864,26 @@ fn serve_keeps_the_last_64_kib_of_stderr() {
     let tail = exit["stderrTail"].as_str().unwrap();
     assert_eq!(tail.len(), 64 * 1024, "{}", &tail[tail.len() - 10..]);
     assert!(tail.ends_with("\nlast\n"), "{}", &tail[tail.len() - 10..]);
+}
+
+/// Issue #9: a server stopped before it listened (a start past its timeout) is ended by
+/// `cancel`, and its `exit` carries what it printed on stdout, as Maven prints its build.
+#[test]
+fn a_cancelled_server_names_what_it_printed_on_stdout() {
+    let host = Host::new();
+    let mut helper = host.helper(&[]);
+    helper.ready(&host);
+    let script = "$| = 1; print \"[INFO] Compiling 12 source files\\n\"; sleep 60";
+    let pid = served(&mut helper, "s", &["perl", "-e", script], &host.clone_dir());
+    thread::sleep(Duration::from_millis(500));
+    helper.send(&json!({"type": "cancel", "id": "s"}));
+    let exit = helper.recv();
+    assert_eq!(
+        (&exit["type"], &exit["tail"]),
+        (&json!("exit"), &json!("[INFO] Compiling 12 source files\n")),
+        "{exit}"
+    );
+    wait_gone(&pid);
 }
 
 #[test]
@@ -2578,12 +2605,14 @@ fn a_server_runs_on_the_interactive_path() {
     let started = helper.ask(&serve("s", &["npm", "run"], &host.clone_dir()));
     assert_eq!(started["type"], "started", "{started}");
     // `npm` (nvm's) ran `node` by its bare name, so on the same `PATH`.
-    let exit = helper.recv();
+    let mut exit = helper.recv();
+    let tail = exit["tail"].take();
     assert_eq!(
         exit,
         json!({"type": "exit", "id": "s", "code": 1, "signal": null, "timedOut": false,
-               "stderrTail": "a warning\n"})
+               "stderrTail": "a warning\n", "tail": null})
     );
+    assert!(tail.as_str().unwrap().contains("a warning\n"), "{tail}");
     let reply = helper.ask(&serve("m", &["pnpm", "dev"], &host.clone_dir()));
     assert_eq!(
         (&reply["code"], &reply["message"]),

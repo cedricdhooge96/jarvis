@@ -137,12 +137,23 @@ function commandWords(value: unknown): Words {
   return list === null ? UNKNOWN : list.length === 0 ? null : list.join(" · ");
 }
 
-/** A dev server's command and port, or none. */
+/**
+ * A dev server's start timeout (issue #9), in seconds: the engine's `START_TIMEOUT_SECS` (5 to 600) and
+ * `START_TIMEOUT_DEFAULT_SECS` (30, what a server that names none waits for its port).
+ */
+export const START_TIMEOUT = { min: 5, max: 600, default: 30 } as const;
+
+/** A dev server's command and port, and its start timeout when it is not the default (issue #9), or none. */
 function devServerWords(value: unknown): Words {
   if (value === null) {
     return null;
   }
-  return isRecord(value) && isText(value["command"]) && typeof value["port"] === "number" ? `${value["command"]} · port ${value["port"]}` : UNKNOWN;
+  if (!(isRecord(value) && isText(value["command"]) && typeof value["port"] === "number")) {
+    return UNKNOWN;
+  }
+  const secs = value["startTimeoutSecs"];
+  const waits = typeof secs === "number" && secs !== START_TIMEOUT.default ? ` · waits ${secs} s` : "";
+  return `${value["command"]} · port ${value["port"]}${waits}`;
 }
 
 /** A monorepo's parts: each folder, and its dev server's port when it has one. */

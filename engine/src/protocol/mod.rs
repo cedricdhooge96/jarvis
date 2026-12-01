@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2477,6 +2477,12 @@ mod tests {
         (
             13,
             "7f6d955da899890244bbdd74f0f3fcf6f36b21370649a1454db665c64ab330a7",
+        ),
+        // Issue #9: a dev server's `startTimeoutSecs` (the Setup's `devServer` row and each
+        // Part's; 30 s when left out).
+        (
+            14,
+            "e24811c5dddc63699cd4d25f7297724b1332e0d73adb89483403d9a4d7483f34",
         ),
     ];
 

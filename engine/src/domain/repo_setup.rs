@@ -46,7 +46,10 @@
 //! touches; every Part's while the change is not read) and the servers of such a QA
 //! ([`ResolvedSetup::qa_servers`], the whole repository's first), and the ports a Worker's start
 //! may take ([`ResolvedSetup::worker_ports`]: the whole repository's server's, then each
-//! Part's, as which Part a change touches is not known at the start). Where a repository's Setup stands
+//! Part's, as which Part a change touches is not known at the start). Each server has its own
+//! start timeout (issue #9, [`DevServer::start_timeout`], 5 to 600 s, 30 s when a Setup names
+//! none), and a start that fails or times out names the last lines it printed
+//! ([`with_last_output`]). Where a repository's Setup stands
 //! ([`SetupState`]) is `HudState.repos`, the published state; the snapshot's `repos` view is
 //! built from it in `protocol/`.
 
@@ -148,8 +151,22 @@ impl<'de> Deserialize<'de> for Command {
     }
 }
 
-/// A dev server (D19): its command, the port it listens on, and the first of the 16 ports its
-/// Workers take.
+/// How long a dev server has to listen on its port when its Setup names no start timeout
+/// (issue #9: the fixed wait before it), in seconds.
+pub const START_TIMEOUT_DEFAULT_SECS: u16 = 30;
+
+/// The start timeouts a dev server may have, in seconds (issue #9): from 5 s, as a server that
+/// listens sooner needs no less, to 10 minutes, past which a start that waits is lost work.
+pub const START_TIMEOUT_SECS: std::ops::RangeInclusive<u16> = 5..=600;
+
+/// The serde default of [`DevServer::start_timeout_secs`]: a Setup stored, or a doc sent,
+/// before it existed.
+const fn start_timeout_default() -> u16 {
+    START_TIMEOUT_DEFAULT_SECS
+}
+
+/// A dev server (D19): its command, the port it listens on, the first of the 16 ports its
+/// Workers take, and how long a start waits for it to listen (issue #9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
@@ -160,6 +177,10 @@ pub struct DevServer {
     pub port: u16,
     /// The first Worker port.
     pub worker_ports: u16,
+    /// How long a start waits for it to listen, in seconds ([`START_TIMEOUT_SECS`]); 30 when
+    /// left out ([`START_TIMEOUT_DEFAULT_SECS`]).
+    #[serde(default = "start_timeout_default")]
+    pub start_timeout_secs: u16,
 }
 
 impl DevServer {
@@ -167,6 +188,69 @@ impl DevServer {
     #[must_use]
     pub fn worker_range(&self) -> Vec<u16> {
         (self.worker_ports..self.worker_ports.saturating_add(WORKER_PORTS)).collect()
+    }
+
+    /// How long a start waits for it to listen on its port.
+    #[must_use]
+    pub fn start_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.start_timeout_secs))
+    }
+
+    /// Why its start timeout is refused, when it is outside [`START_TIMEOUT_SECS`]; `part`
+    /// the folder of the Part it belongs to.
+    fn refusal(&self, part: Option<&str>) -> Option<SetupRefusal> {
+        (!START_TIMEOUT_SECS.contains(&self.start_timeout_secs)).then(|| {
+            SetupRefusal::StartTimeout {
+                part: part.map(str::to_owned),
+                secs: self.start_timeout_secs,
+            }
+        })
+    }
+}
+
+/// The most lines of a failed start's output its reason names ([`with_last_output`]).
+const LAST_OUTPUT_LINES: usize = 5;
+
+/// The most characters of one such line.
+const LAST_OUTPUT_LINE_CHARS: usize = 200;
+
+/// A terminal's colour and cursor codes (`ESC [ … letter`), which a server such as Quarkus
+/// prints and a reason drops.
+#[expect(
+    clippy::expect_used,
+    reason = "a fixed pattern; the tests compile it on every run"
+)]
+static TERMINAL_CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("a valid pattern")
+});
+
+/// Why a dev server did not start, `reason`, with the last lines it printed (`output`: its
+/// stdout and stderr interleaved as read, issue #9, as Maven writes its errors to stdout), on
+/// one line: `<reason>; last output: <line> | <line>`, its last [`LAST_OUTPUT_LINES`] lines
+/// that are not blank, each cut to [`LAST_OUTPUT_LINE_CHARS`] characters, terminal codes and a
+/// line that holds a secret (`tools::redact`) left out. `reason` alone when none is left.
+#[must_use]
+pub fn with_last_output(reason: &str, output: &str) -> String {
+    let lines: Vec<String> = output
+        .split(['\n', '\r'])
+        .map(|line| TERMINAL_CODE.replace_all(line, ""))
+        .map(|line| line.trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| super::tools::redact(&line))
+        .collect();
+    let last: Vec<String> = lines[lines.len().saturating_sub(LAST_OUTPUT_LINES)..]
+        .iter()
+        .map(
+            |line| match line.char_indices().nth(LAST_OUTPUT_LINE_CHARS) {
+                Some((at, _)) => format!("{}…", &line[..at]),
+                None => line.clone(),
+            },
+        )
+        .collect();
+    if last.is_empty() {
+        reason.to_owned()
+    } else {
+        format!("{reason}; last output: {}", last.join(" | "))
     }
 }
 
@@ -449,6 +533,20 @@ pub enum SetupRefusal {
     /// A Tie `Order` that names no machine (P5-C12): it never means `All`.
     #[error("Pick at least one machine, or All")]
     EmptyTie,
+    /// A dev server's start timeout outside [`START_TIMEOUT_SECS`] (issue #9), the whole
+    /// repository's or the Part's at the folder `part`.
+    #[error(
+        "the dev server's start timeout is {} to {} s, not {secs}{}",
+        START_TIMEOUT_SECS.start(),
+        START_TIMEOUT_SECS.end(),
+        part.as_ref().map(|part| format!(" (the part {part})")).unwrap_or_default()
+    )]
+    StartTimeout {
+        /// The Part's folder; none: the whole repository's server.
+        part: Option<String>,
+        /// The refused timeout, in seconds.
+        secs: u16,
+    },
 }
 
 /// Why a remote device's `repoSetup` doc that changes the Tie is refused (user-flow P5, D10):
@@ -735,7 +833,17 @@ impl RepoSetup {
                     why,
                 })
         });
-        cleared.or(blank).or(entry)
+        let start_timeout = self
+            .dev_server
+            .iter()
+            .map(|server| (None, server))
+            .chain(self.parts.iter().flatten().filter_map(|part| {
+                part.dev_server
+                    .as_ref()
+                    .map(|server| (Some(part.path.as_str()), server))
+            }))
+            .find_map(|(part, server)| server.refusal(part));
+        cleared.or(blank).or(entry).or(start_timeout)
     }
 
     /// Whether this layer sets a value for `row`.
@@ -1373,6 +1481,7 @@ mod tests {
             command: command("npm run dev"),
             port,
             worker_ports,
+            start_timeout_secs: START_TIMEOUT_DEFAULT_SECS,
         }
     }
 
@@ -1382,6 +1491,104 @@ mod tests {
             checks: Vec::new(),
             dev_server,
         }
+    }
+
+    /// Issue #9: a dev server stored or sent before the start timeout existed waits 30 s.
+    #[test]
+    fn a_dev_server_without_a_start_timeout_waits_30_s() {
+        let old: DevServer = serde_json::from_value(
+            json!({"command": "npm run dev", "port": 5173, "workerPorts": 5183}),
+        )
+        .unwrap();
+        assert_eq!(old.start_timeout(), std::time::Duration::from_secs(30));
+    }
+
+    /// Issue #9: a slow server (a Maven build, then Quarkus) waits its own start timeout.
+    #[test]
+    fn a_dev_server_waits_its_own_start_timeout() {
+        let slow: DevServer = serde_json::from_value(json!({"command": "mvn quarkus:dev",
+            "port": 8280, "workerPorts": 8290, "startTimeoutSecs": 120}))
+        .unwrap();
+        assert_eq!(slow.start_timeout(), std::time::Duration::from_secs(120));
+        assert_eq!(
+            serde_json::to_value(&slow).unwrap()["startTimeoutSecs"],
+            120
+        );
+    }
+
+    /// Issue #9: a start timeout from 5 to 600 s is taken, the whole repository's and a Part's;
+    /// any other is refused.
+    #[test]
+    fn a_start_timeout_outside_5_to_600_s_is_refused() {
+        let rows = |secs: u16| {
+            serde_json::from_value::<RepoSetup>(json!({"devServer": {"command": "npm run dev",
+                "port": 5173, "workerPorts": 5183, "startTimeoutSecs": secs}}))
+            .unwrap()
+        };
+        let part_rows = |secs: u16| {
+            serde_json::from_value::<RepoSetup>(json!({"parts": [{"path": "apps/web",
+                "checks": [], "devServer": {"command": "npm run dev", "port": 5173,
+                "workerPorts": 5183, "startTimeoutSecs": secs}}]}))
+            .unwrap()
+        };
+        for secs in [5, 120, 600] {
+            assert_eq!(rows(secs).refusal(), None, "{secs}");
+            assert_eq!(part_rows(secs).refusal(), None, "{secs}");
+        }
+        assert_eq!(
+            rows(4).refusal(),
+            Some(SetupRefusal::StartTimeout {
+                part: None,
+                secs: 4
+            })
+        );
+        assert_eq!(
+            rows(601).refusal().unwrap().to_string(),
+            "the dev server's start timeout is 5 to 600 s, not 601"
+        );
+        assert_eq!(
+            part_rows(0).refusal().unwrap().to_string(),
+            "the dev server's start timeout is 5 to 600 s, not 0 (the part apps/web)"
+        );
+    }
+
+    /// Issue #9: what a failed start printed last, on stdout and stderr alike, on one line: its
+    /// last lines, each cut, colour codes and blank lines left out.
+    #[test]
+    fn the_last_output_is_the_last_lines_on_one_line() {
+        let output = "[INFO] Scanning for projects...\n\
+            \x1b[1;31m[ERROR]\x1b[m Failed to execute goal\r\n\n\
+            [ERROR] one\n[ERROR] two\n[ERROR] three\n   \n[ERROR] four\n";
+        assert_eq!(
+            with_last_output("exited 1", output),
+            "exited 1; last output: [ERROR] Failed to execute goal | [ERROR] one | \
+             [ERROR] two | [ERROR] three | [ERROR] four"
+        );
+        let long = format!("{}\n", "x".repeat(500));
+        let cut = with_last_output("exited 1", &long);
+        assert_eq!(
+            cut.chars().count(),
+            "exited 1; last output: ".len() + LAST_OUTPUT_LINE_CHARS + 1,
+            "{cut}"
+        );
+        assert!(cut.ends_with('…'), "{cut}");
+    }
+
+    /// Issue #9: no output, or only blank lines, adds nothing to the reason.
+    #[test]
+    fn a_start_with_no_output_keeps_its_reason() {
+        assert_eq!(with_last_output("exited 1", ""), "exited 1");
+        assert_eq!(with_last_output("exited 1", " \n\r\n"), "exited 1");
+    }
+
+    /// Issue #9: a line that holds a secret is left out whole, as a check's tail leaves it.
+    #[test]
+    fn a_line_with_a_secret_is_left_out_of_the_last_output() {
+        let output = "token ghp_abcdefghijklmnopqrstuvwxyz0123\nport 8280 is taken\n";
+        assert_eq!(
+            with_last_output("exited 1", output),
+            "exited 1; last output: port 8280 is taken"
+        );
     }
 
     /// A Setup with no dev server for the whole repository and these Parts.
