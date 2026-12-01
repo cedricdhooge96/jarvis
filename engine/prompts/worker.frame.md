@@ -1,6 +1,6 @@
 Implement GitHub issue #{n} in {repo}.
 
-The issue, as Jarvis read it from GitHub (its title, body, comments and parent):
+The issue, as Jarvis read it from GitHub (its title, body, comments and parent; its `shortened`, when there is one, names each text Jarvis cut and the full length):
 {issue}
 
 The administrator already answered the open points. Jarvis already assigned the issue to the administrator and moved its card. Change no assignee, label or board field. Design: {design}. Answers to the open questions:

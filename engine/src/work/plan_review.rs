@@ -168,8 +168,8 @@ async fn facts_of(rater: &Rater, order: &PlanReviewOrder) -> Result<Option<Strin
         })
         .await;
         match read {
-            // A struct of strings, numbers and string-keyed maps always serializes.
-            Ok(facts) => return Ok(Some(serde_json::to_string(&facts).unwrap_or_default())),
+            // The same bounded facts as the planner's and the Worker's (issue #33).
+            Ok(facts) => return Ok(Some(crate::domain::issue_facts::prompt_facts(&facts))),
             Err(reason) => {
                 tracing::info!(item = %order.item, reason, "the plan reviewer's issue read failed");
                 failed = reason;

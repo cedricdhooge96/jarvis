@@ -169,9 +169,9 @@ pub(crate) struct StartCall {
 }
 
 /// What the batch read that a fill takes: the repository's Setup and its [`RepoFacts`]
-/// ("me"), and the issue's facts read for this start (one JSON line, the
-/// rater's; none for a request Item, the planner and the cherry-pick Worker) with its branch's PR
-/// from the same read.
+/// ("me"), and the issue's facts read for this start (one JSON line, the rater's, bounded by
+/// `issue_facts::prompt_facts`; none for a request Item and the cherry-pick Worker) with its
+/// branch's PR from the same read.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FillFacts<'a> {
     pub(super) setup: &'a ResolvedSetup,
@@ -345,7 +345,8 @@ async fn stage_plan(client: &HostClient, item: &ItemId, text: &str) -> Result<Pa
 
 /// The prompt of `order`'s Agent of `role` in `clone` on `client`'s host: the planner's
 /// (`planner_prompt`), which fences its data by an id new per start (spec §4, as the
-/// rater's): the TLDR, the taken answers, the design pick, a request's text; else
+/// rater's): the issue's facts the start read (issue #33: the planner has no `gh`), the TLDR,
+/// the taken answers, the design pick, a request's text; else
 /// `agent_prompt`, with the issue's text the start read in a fence new per start (the Agent has
 /// no `gh`), the design Agent's with its copies folder (3A-U6).
 ///
@@ -378,6 +379,7 @@ async fn agent_start_prompt(
                 answers: &facts.answers,
                 design_pick: facts.design.as_deref(),
                 request,
+                issue: read.issue,
                 fence: &fence,
                 step: &order
                     .flow
