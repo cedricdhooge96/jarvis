@@ -29,7 +29,7 @@ import {
 } from "../model/machines";
 import { clockTime } from "../model/time";
 import { isReadOnly, readOnlyNote, type Role } from "../model/role";
-import { sectionLead, STEP_HEADS, stepShows } from "../model/settings/sections";
+import { sectionHelp, sectionLead, STEP_HEADS, stepShows } from "../model/settings/sections";
 import type { HostCandidate } from "../protocol/generated/HostCandidate";
 import type { HostConfig } from "../protocol/generated/HostConfig";
 import type { HostSettings } from "../protocol/generated/HostSettings";
@@ -360,6 +360,7 @@ export function MachinesSection({ hosts, candidates, send, shell, role, onNotice
       // The step has its own head: where it is, and what to do (S-e).
       title={stepShown ? STEP_HEADS["add-ssh"].title : "Machines"}
       lead={stepShown ? STEP_HEADS["add-ssh"].lead : sectionLead("hosts")}
+      help={stepShown ? undefined : sectionHelp("hosts")}
       data-part="hosts"
       readOnly={readOnlyNote(role, "hosts")}
     >

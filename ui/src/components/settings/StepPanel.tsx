@@ -1,8 +1,10 @@
 import { useId, type ReactNode } from "react";
 import { bytesOf, MAX_INSTRUCTIONS } from "../../model/flowLayers";
 import {
+  FIELD_HELP,
   fieldLabel,
   SHARED_LINE,
+  STEP_HELP,
   START_LINE,
   WORKSPACE_LINE,
   type StepField,
@@ -19,6 +21,7 @@ import type { RunWhen } from "../../protocol/generated/RunWhen";
 import type { StepOptions } from "../../protocol/generated/StepOptions";
 import type { StepView } from "../../protocol/generated/StepView";
 import { Button } from "../ui/Button";
+import { useHelp } from "../ui/Help";
 import { MonoChip } from "../ui/MonoChip";
 import { Pane } from "../ui/Pane";
 import { ReadOnlyValue } from "../ui/ReadOnlyValue";
@@ -100,7 +103,7 @@ export function StepPanel({ step, shown, here, neededBy, maySkip, workspace, onO
   const options = step.settings.options.kind;
   const rows = [...shown.entries()];
   return (
-    <StepPanelFrame step={key} number={`Step ${step.number}`} name={step.name} head={head} chips={here === null ? null : <MonoChip.Here>{here}</MonoChip.Here>}>
+    <StepPanelFrame step={key} number={`Step ${step.number}`} name={step.name} head={head} help={STEP_HELP[key]} chips={here === null ? null : <MonoChip.Here>{here}</MonoChip.Here>}>
       {key === "rate" ? <StepLine>{SHARED_LINE}</StepLine> : null}
       {key === "start" ? <StepLine>{START_LINE}</StepLine> : null}
       {key === "workspace" && workspace !== null ? (
@@ -135,6 +138,8 @@ export type StepPanelFrameProps = {
   chips: ReactNode;
   /** `data-own` of an own step's panel: `new` before it is added, `step` after. */
   own?: "new" | "step";
+  /** What the step does, when it runs, an example (issue #6): a ? beside the heading ("About step 9 Review") opens it under the head; none for an own step. */
+  help?: string;
   children: ReactNode;
 };
 
@@ -142,8 +147,9 @@ export type StepPanelFrameProps = {
  * The step panel's frame (board 3.6's right column, the phone's sheet): a group named by its heading, the step's number
  * and name, its chips, then its rows. A built-in step's panel and an own step's (`OwnStepEditor`, the pick S1-A) share it.
  */
-export function StepPanelFrame({ step, number, name, head, chips, own, children }: StepPanelFrameProps) {
+export function StepPanelFrame({ step, number, name, head, chips, own, help: helpWords, children }: StepPanelFrameProps) {
   const headingId = useId();
+  const help = useHelp(`${number.toLowerCase()} ${name}`, helpWords);
   return (
     <div
       role="group"
@@ -156,7 +162,9 @@ export function StepPanelFrame({ step, number, name, head, chips, own, children 
       <Cluster>
         {head === "shown" ? <PanelHeading id={headingId} lead={number} name={name} /> : null}
         {chips}
+        {help.toggle}
       </Cluster>
+      {help.text}
       {children}
     </div>
   );
@@ -168,7 +176,7 @@ function FullPromptRow({ shown, onOpen, remote }: { shown: ShownSetting | undefi
   // A staged Reset shows its layer below's value, so it reads as one by `followsDefault` (I1 of Task 14's review).
   const words = tone === "staged" ? (shown?.followsDefault === true ? "STAGED · back one layer" : "STAGED · a new text") : tone === "set" ? "set here" : "the built-in text, or a lower layer's";
   return (
-    <SettingRow label="Full prompt" mark={words} tone={tone} data-part="full-prompt">
+    <SettingRow label="Full prompt" mark={words} tone={tone} data-part="full-prompt" help={FIELD_HELP.prompt}>
       <Button variant="link" data-action="open-prompt" onClick={onOpen}>
         {remote ? "Read the full prompt" : "Edit the full prompt"}
       </Button>

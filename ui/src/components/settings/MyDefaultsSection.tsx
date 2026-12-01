@@ -5,7 +5,7 @@ import { REPO_SETTING_VALUES, routingNotes } from "../../model/repoSettings";
 import { reviewerTools } from "../../model/reviewRows";
 import { READ_ONLY_REPO_NOTE } from "../../model/role";
 import type { ShownSetting } from "../../model/settings/rows";
-import { sectionLead } from "../../model/settings/sections";
+import { sectionHelp, sectionLead } from "../../model/settings/sections";
 import type { SettingKey, SettingValue } from "../../model/settings/settings";
 import { setupValueOf, stagedSetup } from "../../model/settings/setupRows";
 import type { SettingsView } from "../../model/settings/view";
@@ -54,7 +54,7 @@ export function MyDefaultsSection({ view, settings, onStage, readPrompt }: MyDef
   const own = settings.filter((shown) => mineKeyOf(shown.setting.key) !== null);
   const row = (field: MineField) => own.find((shown) => mineKeyOf(shown.setting.key) === field);
   return (
-    <Dialog.Section look="page" title="My defaults" lead={sectionLead("myDefaults")} data-part="my-defaults">
+    <Dialog.Section look="page" title="My defaults" lead={sectionLead("myDefaults")} help={sectionHelp("myDefaults")} data-part="my-defaults">
       {view.myDefaults === null ? (
         <Dialog.Note>The engine has not said yet.</Dialog.Note>
       ) : (

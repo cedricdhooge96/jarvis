@@ -214,6 +214,33 @@ const LEADS: Record<Exclude<SectionId, "quit">, string> = {
   about: "What is running.",
 };
 
+/** The sections with a lead of their own, in the rail's order (Quit's is by role, `quitHead`). */
+export const SECTION_IDS: readonly Exclude<SectionId, "quit">[] = ["limits", "repositories", "myDefaults", "hosts", "remote", "about"];
+
+/**
+ * Each section's help (issue #6), under its lead when its About is pressed: what it holds, when Jarvis reads it, and an
+ * example, in at most three sentences.
+ */
+const HELP: Record<Exclude<SectionId, "quit">, string> = {
+  limits:
+    "How many agents run at once on each machine, how much of the agent tool's plan is used, and the rules that hold starts. Jarvis reads them before every start: a start waits for a free place and for the usage rules. Example: hold all starts above 95 % of a usage window.",
+  repositories:
+    "Each repository Jarvis works in, with five pages: Setup (the commands and files), Machines, Flows (the steps), Permissions and Models. A value set here wins over My defaults and the built-in default. Example: the checks Jarvis runs on every change.",
+  myDefaults:
+    "The layer under every repository: the flows, the permission mode, the allowed commands and the Workers' lowest and highest model. A repository uses it where its own layers set no value. Example: Ask for every command in every repository.",
+  hosts:
+    "The machines Jarvis knows: this computer, its WSL distros and the SSH machines of your ssh config. Agents run only on a ticked machine, and Jarvis installs its helper on a WSL or SSH machine it uses. Example: tick an SSH machine to run agents on a bigger computer.",
+  remote:
+    "Opens this HUD on your other devices through Tailscale Serve, inside your tailnet only and never through Funnel. Jarvis itself listens only on this computer. Example: your phone pairs once, then reads and answers your cards.",
+  about:
+    "What is running: the engine's version, the protocol, GitHub's state and the agent tool's usage, and on this computer its updates, data folder and log. Read it when something looks out of date or stuck. Example: engine v0.4.0 with GitHub ok.",
+};
+
+/** A section's help, opened under its lead (issue #6). */
+export function sectionHelp(id: Exclude<SectionId, "quit">): string {
+  return HELP[id];
+}
+
 /** A section's lead, the line under its heading. */
 export function sectionLead(id: Exclude<SectionId, "quit">): string {
   return LEADS[id];
@@ -223,10 +250,18 @@ export function sectionLead(id: Exclude<SectionId, "quit">): string {
  * Quit's heading and lead, by role: the desktop's Restart the engine and Quit, or a remote tab's
  * sign-out (it cannot quit the desktop). Its rail row's label is the heading.
  */
-export function quitHead(role: Role): { title: string; lead: string } {
+export function quitHead(role: Role): { title: string; lead: string; help: string } {
   return role === "remote"
-    ? { title: "Sign out", lead: "This browser's way out. It acts at once." }
-    : { title: "Quit", lead: "The two ways to stop what is running. Each acts at once." };
+    ? {
+        title: "Sign out",
+        lead: "This browser's way out. It acts at once.",
+        help: "Forgets this device's token, which signs this browser out of the Remote HUD. The desktop still lists the device until you revoke it there. Example: sign out of a borrowed laptop.",
+      }
+    : {
+        title: "Quit",
+        lead: "The two ways to stop what is running. Each acts at once.",
+        help: "Restart the engine picks the workspace up again while the Workers keep running; Quit Jarvis stops the engine and the Remote HUD. Closing the window does not quit. Example: restart the engine after a machine's tools changed.",
+      };
 }
 
 /** A section's second step's head (S-e): where it is, as its heading, and what to do, as its lead. */

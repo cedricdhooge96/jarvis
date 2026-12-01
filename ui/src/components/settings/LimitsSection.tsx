@@ -15,9 +15,10 @@ import {
   USAGE_RULES,
   usageMeters,
   usageRulesOf,
+  LIMITS_HELP,
   type UsageRule,
 } from "../../model/settings/limits";
-import { sectionLead } from "../../model/settings/sections";
+import { sectionHelp, sectionLead } from "../../model/settings/sections";
 import type { SettingKey, SettingValue } from "../../model/settings/settings";
 import type { SettingsView } from "../../model/settings/view";
 import { READ_ONLY_REPO_NOTE } from "../../model/role";
@@ -60,7 +61,7 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
   const shownOf = (key: SettingKey) => settings.find(({ setting }) => setting.key === key);
   const holds = holdRows(view);
   return (
-    <Dialog.Section look="page" title="Limits and usage" lead={sectionLead("limits")} data-part="limits">
+    <Dialog.Section look="page" title="Limits and usage" lead={sectionLead("limits")} help={sectionHelp("limits")} data-part="limits">
       <Stack gap="tight" data-part="agents-at-once">
         <Label>Agents at once · per machine</Label>
         {view.hosts.map((host) => {
@@ -69,7 +70,7 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
           return (
             <div key={host.name} data-machine={host.name}>
               {shown === undefined ? (
-                <SettingRow label={host.name} mark={READ_ONLY_REPO_NOTE} tone="default">
+                <SettingRow label={host.name} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.agents}>
                   <ReadOnlyValue>{agentsWords(live)}</ReadOnlyValue>
                 </SettingRow>
               ) : (
@@ -117,7 +118,7 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
             const now = usageRulesOf(view.inbox)[rule];
             return (
               <div key={rule} data-rule={rule}>
-                <SettingRow label={USAGE_RULE_WORDS[rule].lead} mark={READ_ONLY_REPO_NOTE} tone="default">
+                <SettingRow label={USAGE_RULE_WORDS[rule].lead} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP[rule]}>
                   <ReadOnlyValue>{now === null ? "off" : `on · ${now} %`}</ReadOnlyValue>
                 </SettingRow>
               </div>
@@ -234,7 +235,7 @@ function RateAskRow({ shown, live, onStage }: RateAskRowProps) {
   if (shown === undefined) {
     return (
       <div data-part="rate-ask">
-        <SettingRow label={RATE_ASK_LEAD} mark={READ_ONLY_REPO_NOTE} tone="default">
+        <SettingRow label={RATE_ASK_LEAD} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.rateAskAbove}>
           <ReadOnlyValue>{`${live} Items`}</ReadOnlyValue>
         </SettingRow>
       </div>

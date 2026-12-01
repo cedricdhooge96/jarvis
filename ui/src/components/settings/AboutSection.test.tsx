@@ -158,7 +158,7 @@ describe("About on a desktop", () => {
     mount();
     await waitFor(() => expect(factOf("Updates")?.textContent).toBe("Up to date (v0.2.0)"));
 
-    expect(section().querySelector("button")).toBeNull();
+    expect(section().querySelector("button:not([data-action=toggle-help])")).toBeNull();
     expect(section().querySelector("[data-action=restart-engine]")).toBeNull();
     expect(section().querySelector("[data-action=quit]")).toBeNull();
   });
@@ -171,7 +171,7 @@ describe("About on a remote tab (Review Focus 5)", () => {
     expect(within(section()).getByRole("heading", { name: "About" })).toBeTruthy();
     expect(within(section()).getByText("What is running.")).toBeTruthy();
     expect(facts().map(([term]) => term)).toEqual(["Engine", "Protocol", "GitHub", "Agent windows"]);
-    expect(section().querySelector("button")).toBeNull();
+    expect(section().querySelector("button:not([data-action=toggle-help])")).toBeNull();
     expect(section().querySelector("[data-action=forget-device]")).toBeNull();
   });
 });

@@ -405,7 +405,8 @@ test.describe("at 1440 × 900", () => {
     await openSettings(page, "about");
     const about = dialogOf(page).locator("[data-part=about]");
     await expect(about).toContainText("/home/reviewer-a/.local/share/dev.jarvis.hud");
-    await expect(about.locator("button")).toHaveCount(0);
+    // No action: its one button is help's About (issue #6), which reads.
+    await expect(about.locator("button:not([data-action=toggle-help])")).toHaveCount(0);
     await shootScreenfuls(page, "desktop/about");
     await devHook(page, "setGithub", { state: "limited", resource: "graphql", until: "2026-10-30T10:30:00.000Z" });
     await expect(about).toContainText("limited: graphql until");
@@ -536,7 +537,8 @@ test.describe("at 390 × 844 with touch, as a remote tab", () => {
     await openHud(page, "working", "remote");
     await openSettings(page, "about");
     const about = dialogOf(page).locator("[data-part=about]");
-    await expect(about.locator("button")).toHaveCount(0);
+    // No action: its one button is help's About (issue #6), which reads.
+    await expect(about.locator("button:not([data-action=toggle-help])")).toHaveCount(0);
     await shootScreenfuls(page, "phone/about-remote");
 
     await openSection(page, "quit");

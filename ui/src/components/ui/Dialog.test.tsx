@@ -611,3 +611,48 @@ test("a sheet sits at the window's foot, its full width, under the accent's edge
     expect(within(sheet).getByRole("heading", { name: "Step 9 Review" })).toBeTruthy();
   });
 });
+
+// Issue #6: a page section's help opens under its lead from the ? at the lead's end.
+test("a page Dialog.Section with help puts About <title> after its lead, and its words under the lead once pressed", async () => {
+  render(
+    <Dialog.Section look="page" title="Repositories" lead="What Jarvis may do." help="Each repository Jarvis works in.">
+      <p>acme/demo</p>
+    </Dialog.Section>,
+  );
+  const section = screen.getByRole("region", { name: "Repositories" });
+  const head = section.querySelector<HTMLElement>("[data-part=section-head]")!;
+  const toggle = within(head).getByRole("button", { name: "About Repositories" });
+  const text = head.querySelector<HTMLElement>("[data-part=help]")!;
+  expect(text.checkVisibility()).toBe(false);
+
+  await userEvent.click(toggle);
+  expect([text.checkVisibility(), text.textContent]).toEqual([true, "Each repository Jarvis works in."]);
+  expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(head.querySelector<HTMLElement>("[data-part=lead]")!.getBoundingClientRect().bottom);
+});
+
+// A lead that wraps on a phone puts its ? at the section's right edge: the ?'s 44px hit area stays inside the section, so
+// nothing sticks out of it (Limits and usage, boards 5.16 and 6.6 at 390 × 844).
+test("on a phone the ? at the end of a page Dialog.Section's long lead keeps its hit area inside the section", async () => {
+  await atWindow(PHONE_WINDOW, () => {
+    render(
+      <Dialog.Section
+        look="page"
+        title="Limits and usage"
+        lead="How many agents run at once on each machine, how much of the plan is used, and what holds work now. A change waits for Apply."
+        help="Each machine runs its own agents."
+      >
+        <p>acme/demo</p>
+      </Dialog.Section>,
+    );
+    const section = screen.getByRole("region", { name: "Limits and usage" });
+    const toggle = within(section).getByRole("button", { name: "About Limits and usage" });
+    const edge = section.getBoundingClientRect().right;
+    expect(toggle.getBoundingClientRect().width, "a 44px target").toBe(44);
+    expect(toggle.getBoundingClientRect().right, "the ? at the end of the lead's line").toBeGreaterThan(edge - 44);
+    const out = [...section.querySelectorAll("*")].filter((child) => child.getBoundingClientRect().right > edge + 0.5);
+    expect(
+      out.map((child) => child.getAttribute("aria-label") ?? child.tagName),
+      "nothing sticks out of the section",
+    ).toEqual([]);
+  });
+});

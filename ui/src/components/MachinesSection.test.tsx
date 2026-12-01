@@ -900,7 +900,8 @@ describe("on a remote client", () => {
 
   test("it is read-only: each host's settings as text, Re-check all, each card's toggle and Rescan its only controls, and the lock's line before anything else", () => {
     mountRemote();
-    const controls = [...section().querySelectorAll<HTMLElement>("button, input, textarea")].filter((control) => control.closest("dialog") === null && !(control as HTMLInputElement).disabled);
+    // Help's About (issue #6) reads, so a remote tab has it too.
+    const controls = [...section().querySelectorAll<HTMLElement>("button:not([data-action=toggle-help]), input, textarea")].filter((control) => control.closest("dialog") === null && !(control as HTMLInputElement).disabled);
     expect(controls.map((control) => control.dataset["action"])).toEqual(["rescan-all", "toggle-host", "rescan-host", "toggle-host", "rescan-host"]);
     // Each machine's tick shows, and takes no press.
     expect([...section().querySelectorAll<HTMLInputElement>("[data-action=tick-machine]")].map((box) => box.disabled)).toEqual([true, true]);

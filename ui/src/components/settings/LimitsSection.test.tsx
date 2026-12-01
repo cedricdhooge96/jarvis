@@ -97,7 +97,8 @@ describe("Limits and usage (board 5.16)", () => {
     await openSettings("limits");
 
     await waitFor(() => expect(machine("Build box")).toBeTruthy());
-    expect(within(machine("Build box")).queryByRole("button")).toBeNull();
+    // Its only button is help's About (issue #6), which reads.
+    expect(within(machine("Build box")).queryAllByRole("button").map((button) => button.dataset["action"])).toEqual(["toggle-help"]);
     expect(machine("Build box").querySelector("[data-part=read-only-value]")?.textContent).toBe("1 agent at once");
   });
 

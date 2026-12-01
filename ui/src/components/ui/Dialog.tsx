@@ -1,4 +1,5 @@
 import { createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref, type RefObject } from "react";
+import { HELP_LINE, useHelp } from "./Help";
 import { Label } from "./Label";
 import { IconButton, type IconButtonProps } from "./IconButton";
 import { BackIcon, CloseIcon, LockIcon } from "./LineIcon";
@@ -396,6 +397,11 @@ export type DialogSectionProps = Omit<ComponentProps<"section">, "className" | "
   titleShown?: "wide" | "always";
   /** A `page`'s line under its heading: what the section is for; none by default. */
   lead?: ReactNode;
+  /**
+   * A `page`'s help (issue #6): more of what it holds, when Jarvis reads it, an example. A ? at its lead's end ("About
+   * <title>") opens it under the lead; none by default (and none without a lead).
+   */
+  help?: string;
   /** A `page` the viewer only reads: its tag ("Read only · changed at the desktop") and the line that says why; none by default. */
   readOnly?: { tag: string; line: string } | null;
 };
@@ -427,8 +433,9 @@ const readOnlyTag = recipe({
  * sections) heads it with a 20px heading, a muted lead, and on a read-only section its tag and its
  * line (`data-part="read-only"`), before anything else, so they show without scrolling.
  */
-function DialogSection({ title, look = "caption", titleShown = "wide", lead, readOnly, children, ...section }: DialogSectionProps) {
+function DialogSection({ title, look = "caption", titleShown = "wide", lead, help: helpWords, readOnly, children, ...section }: DialogSectionProps) {
   const headingId = useId();
+  const help = useHelp(title, lead === undefined || lead === null ? undefined : helpWords);
   return (
     <section {...section} aria-labelledby={headingId} className="flex flex-col gap-2.5">
       {look === "caption" ? (
@@ -440,11 +447,19 @@ function DialogSection({ title, look = "caption", titleShown = "wide", lead, rea
           <h3 id={headingId} tabIndex={-1} className={pageHeading({ shown: titleShown })}>
             {title}
           </h3>
-          {lead === undefined || lead === null ? null : (
+          {lead === undefined || lead === null ? null : help.toggle === null ? (
             <p data-part="lead" className={textLine({ tone: "muted" })}>
               {lead}
             </p>
+          ) : (
+            <div className={HELP_LINE}>
+              <p data-part="lead" className={textLine({ tone: "muted" })}>
+                {lead}
+              </p>
+              {help.toggle}
+            </div>
           )}
+          {help.text}
           {readOnly === undefined || readOnly === null ? null : (
             <div data-part="read-only-note" className={readOnlyNote()}>
               <span data-part="read-only-tag" className={readOnlyTag()}>

@@ -220,8 +220,8 @@ describe("the sections' leads", () => {
     expect(sectionLead("hosts")).toBe("Where agents may run. The same cards as in setup. Tick a machine to let agents run there.");
     expect(sectionLead("limits")).toBe("How many agents run at once on each machine, how much of the plan is used, and what holds work now. A change waits for Apply.");
     expect(sectionLead("about")).toBe("What is running.");
-    expect(quitHead("desktop")).toEqual({ title: "Quit", lead: "The two ways to stop what is running. Each acts at once." });
-    expect(quitHead("remote")).toEqual({ title: "Sign out", lead: "This browser's way out. It acts at once." });
+    expect(quitHead("desktop")).toMatchObject({ title: "Quit", lead: "The two ways to stop what is running. Each acts at once." });
+    expect(quitHead("remote")).toMatchObject({ title: "Sign out", lead: "This browser's way out. It acts at once." });
     expect(CHANGED_NOTE).toBe("Machines are a list, not defaults: they are not shown here.");
   });
 });

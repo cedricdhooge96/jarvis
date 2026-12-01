@@ -89,6 +89,8 @@ export function ShownSettingRow({ shown, sourceOf, onUseDefault, place, note, hi
       tone={tone}
       place={place}
       hint={hint}
+      // Its help (issue #6): what it does, when Jarvis uses it, an example; the model's (`Setting.help`).
+      help={setting.help}
       {...(origin === undefined
         ? {}
         : {
