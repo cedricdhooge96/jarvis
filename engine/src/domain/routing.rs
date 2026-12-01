@@ -2125,6 +2125,7 @@ pub fn ceiling_question(
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: asked_at.clone(),
     }
 }

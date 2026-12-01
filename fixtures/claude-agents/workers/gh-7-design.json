@@ -2,7 +2,7 @@
   "turns": [
     {
       "delayMs": 500,
-      "text": "Three proposals, each published in the acme-ui design system.\nPROPOSALS:\nSections with a side index https://example.test/p1\nCards per setting https://example.test/p2\nOne long form with anchors https://example.test/p3"
+      "text": "Three proposals, one artboard each, in one Design artifact on the acme-ui design system.\nPROPOSALS:\nhttps://example.test/designs/gh-7\nSections with a side index\nCards per setting\nOne long form with anchors"
     }
   ],
   "starts": [
@@ -11,7 +11,7 @@
       "turns": [
         {
           "delayMs": 500,
-          "text": "Two denser proposals, after the owner's feedback.\nPROPOSALS:\nDense table https://example.test/r1\nDense table with a side index https://example.test/r2"
+          "text": "Two denser artboards, added to the same Design artifact after the owner's feedback.\nPROPOSALS:\nhttps://example.test/designs/gh-7\nDense table\nDense table with a side index"
         }
       ]
     }

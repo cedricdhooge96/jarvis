@@ -4736,12 +4736,17 @@ fn answer_with(engine: &mut Engine, (question, asked): &(String, Value), id: &st
         "doneAt": null, "note": null}}));
 }
 
+/// The Design artifact of `fixtures/claude-agents/workers/gh-7-design.json`'s rounds (issue #26).
+const ARTIFACT_7: &str = "https://example.test/designs/gh-7";
+
 /// 2C-U1, spec §7: acme-demo-7's rating (`design: needed`, the Setup's design check)
 /// asks the route before the gate; Generate waits for the Yes, which starts `gh-7-design` on
-/// `opus/medium`; its `PROPOSALS:` block asks the pick and links the proposals; the pick
-/// starts the Item's own Worker `gh-7` with the picked URL as its design.
+/// `opus/medium`; its `PROPOSALS:` block (one Design artifact, an artboard per proposal, issue
+/// #26) asks the pick, its link the artifact and its options the artboards, and links the
+/// artifact; the pick by an artboard's name starts the Item's own Worker `gh-7` with the
+/// artifact and that artboard as its design.
 #[test]
-fn generate_runs_gh_7_design_then_the_pick_starts_gh_7_with_the_url() {
+fn generate_runs_gh_7_design_then_the_pick_starts_gh_7_with_the_artboard() {
     const ROUTE: &str = "the rating says the issue needs a design";
     const PICK: &str = "the design Agent's proposals";
     let site = agents_site();
@@ -4797,28 +4802,28 @@ fn generate_runs_gh_7_design_then_the_pick_starts_gh_7_with_the_url() {
         stdin.starts_with("Draw 3 to 5 design proposals for GitHub issue #7 in acme/demo"),
         "{stdin}"
     );
+    assert!(
+        stdin.contains("Your Design artifact: none yet: start a new one."),
+        "{stdin}"
+    );
     let pick = evidenced(&asked, "acme-demo-7", PICK).unwrap();
     assert_eq!(
         pick.1["options"],
         json!([
-            "Sections with a side index https://example.test/p1",
-            "Cards per setting https://example.test/p2",
-            "One long form with anchors https://example.test/p3",
+            "Sections with a side index",
+            "Cards per setting",
+            "One long form with anchors",
             "New proposals (answer Revise: <your feedback>)"
         ])
     );
+    assert_eq!(pick.1["link"], ARTIFACT_7);
     let links: Vec<&Value> = item(&asked, "acme-demo-7")["links"]
         .as_array()
         .unwrap()
         .iter()
         .map(|link| &link["url"])
         .collect();
-    for k in 1..=3 {
-        assert!(
-            links.contains(&&json!(format!("https://example.test/p{k}"))),
-            "{links:?}"
-        );
-    }
+    assert!(links.contains(&&json!(ARTIFACT_7)), "{links:?}");
     assert_eq!(
         bg_of(&site, "gh-7").len(),
         0,
@@ -4829,19 +4834,25 @@ fn generate_runs_gh_7_design_then_the_pick_starts_gh_7_with_the_url() {
         &mut engine,
         &pick,
         "1793534400007-answer-p",
-        "Cards per setting https://example.test/p2",
+        "Cards per setting",
     );
     engine.until(|frame| has_worker_id(frame, "acme-demo-7") && bg_of(&site, "gh-7").len() == 1);
 
     let worker = &bg_of(&site, "gh-7")[0];
     let stdin = worker["stdin"].as_str().unwrap();
-    assert!(stdin.contains("Design: https://example.test/p2"), "{stdin}");
+    assert!(
+        stdin.contains(
+            "Design: https://example.test/designs/gh-7, its artboard \"Cards per setting\"."
+        ),
+        "{stdin}"
+    );
     assert_eq!(bg_of(&site, "gh-7-design").len(), 1);
 }
 
 /// Issue #3: the pick's `Revise: <feedback>` starts `gh-7-design` again, its prompt naming
-/// round 1's proposals and the feedback; its new proposals ask the pick of round 2, whose
-/// pick starts the Item's own Worker `gh-7` with that URL.
+/// round 1's Design artifact, its artboards and the feedback, and the artifact its new
+/// artboards join (issue #26); they ask the pick of round 2 on the same link, whose pick starts
+/// the Item's own Worker `gh-7` with that artboard.
 #[test]
 fn a_revise_runs_gh_7_design_again_and_its_second_pick_starts_gh_7() {
     const PICK: &str = "the design Agent's proposals";
@@ -4897,23 +4908,28 @@ fn a_revise_runs_gh_7_design_again_and_its_second_pick_starts_gh_7() {
     let stdin = designs[1]["stdin"].as_str().unwrap();
     assert!(
         stdin.contains(
-            "Round 1's proposals, which the owner did not pick:\n\
-             Sections with a side index https://example.test/p1\n\
-             Cards per setting https://example.test/p2\n\
-             One long form with anchors https://example.test/p3\n\
+            "Round 1's artboards in the Design artifact https://example.test/designs/gh-7, \
+             which the owner did not pick:\n\
+             Sections with a side index\n\
+             Cards per setting\n\
+             One long form with anchors\n\
              The owner's feedback on round 1 (the new proposals follow it): denser table, no cards"
+        ),
+        "{stdin}"
+    );
+    assert!(
+        stdin.contains(
+            "Your Design artifact: https://example.test/designs/gh-7, the one of the earlier \
+             rounds: add this round's artboards to it"
         ),
         "{stdin}"
     );
     let second = evidenced(&again, "acme-demo-7", PICK).unwrap();
     assert_eq!(
         second.1["options"],
-        json!([
-            "Dense table https://example.test/r1",
-            "Dense table with a side index https://example.test/r2",
-            REVISE
-        ])
+        json!(["Dense table", "Dense table with a side index", REVISE])
     );
+    assert_eq!(second.1["link"], ARTIFACT_7, "every round in one artifact");
     assert!(
         history(&again, "acme-demo-7").contains(&"design: 2 proposals, round 2".to_owned()),
         "{:?}",
@@ -4925,7 +4941,7 @@ fn a_revise_runs_gh_7_design_again_and_its_second_pick_starts_gh_7() {
         &mut engine,
         &second,
         "1793534400008-answer-p",
-        "Dense table https://example.test/r1",
+        "Dense table",
     );
     engine.until(|frame| has_worker_id(frame, "acme-demo-7") && bg_of(&site, "gh-7").len() == 1);
 
@@ -4933,7 +4949,10 @@ fn a_revise_runs_gh_7_design_again_and_its_second_pick_starts_gh_7() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(stdin.contains("Design: https://example.test/r1"), "{stdin}");
+    assert!(
+        stdin.contains("Design: https://example.test/designs/gh-7, its artboard \"Dense table\"."),
+        "{stdin}"
+    );
     assert_eq!(bg_of(&site, "gh-7-design").len(), 2);
 }
 

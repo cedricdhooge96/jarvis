@@ -1,4 +1,5 @@
-//! Verification claims 1 to 8, 10 and 12 to 15 of the phase 2 spec (6 and 10 for Plan 2C), by hand,
+//! Verification claims 1 to 8, 10 and 12 to 15 of the phase 2 spec (6 and 10 for Plan 2C), and
+//! issue #26's (claim 26: a Design artifact with an artboard per proposal), by hand,
 //! against the real `claude` on this PC, under the user's real config dir (Ruling 2A-P15).
 //! Ignored; the controller runs them, never an implementer:
 //!
@@ -2341,6 +2342,120 @@ fn claim_6_a_bg_session_publishes_an_artifact_with_no_person() {
             "the proposal line",
             "no PROPOSALS: line with a line after it",
         ),
+    }
+}
+
+/// Issue #26's check, by hand: the design Agent's way, one Design artifact with an artboard per
+/// proposal. A `claude --bg` session with no person makes a Design artifact through the
+/// Artifact tool (its quickstart with the intent `design`) with two artboards, publishes it
+/// once, saves each artboard as a page `<copies>/1.html` and `<copies>/2.html`, and ends on the
+/// block the engine reads (`design::parse`): `PROPOSALS:`, the artifact's URL alone, then each
+/// artboard's name. The facts: each tool call and its result, whether the row waited on a
+/// person, the block's lines, whether its first line is an `http(s)` URL alone, and each page's
+/// size. The check passes when an Artifact call made the Design artifact without an error, the
+/// row never waited, the block is `PROPOSALS:` + one URL + the two names, and both pages exist
+/// and are not empty.
+#[test]
+#[ignore = "starts a real claude --bg design session (haiku) that makes a Design artifact; the maintainer runs it by hand"]
+fn claim_26_a_bg_session_makes_a_design_artifact_and_saves_each_artboard() {
+    let scratch = Scratch::new("26");
+    scratch.trust_clone();
+    let copies = scratch.root.join("copies");
+    fs::create_dir_all(&copies).unwrap();
+    let prompt = format!(
+        "Use the Artifact tool's quickstart with the intent 'design' to make one Design \
+         artifact with two artboards, named \"Claim one\" and \"Claim two\", each a card with \
+         its name as its title. Ask me nothing. Publish the artifact once, and keep the URL the \
+         publish gives. Save each artboard as one whole HTML page that draws it alone: \"Claim \
+         one\" as {copies}/1.html and \"Claim two\" as {copies}/2.html. End your reply with the \
+         line PROPOSALS:, then a line with the artifact's URL alone, then the line Claim one, \
+         then the line Claim two. Do nothing else.\n",
+        copies = copies.display()
+    );
+    let (ran, id) = scratch.bg(
+        &[
+            &["--name", DESIGN_AGENT, "--worktree", DESIGN_AGENT][..],
+            &HAIKU_AUTO[..],
+        ]
+        .concat(),
+        &scratch.clone_dir(),
+        &prompt,
+    );
+    let id = id.unwrap_or_else(|| panic!("no id: {:?} {:?}", ran.stdout, ran.stderr));
+    let (row, _) = wait_row(&id, |row| row["sessionId"].is_string()).expect("the row");
+    let session = session_of(&row);
+
+    let start = Instant::now();
+    let mut waited_on = None;
+    while start.elapsed() < TURN_TIMEOUT {
+        let Some(row) = row_of(&id, true) else {
+            thread::sleep(Duration::from_millis(500));
+            continue;
+        };
+        let pending = pending_call(&session);
+        if row_waits(&row) && pending.is_some() {
+            waited_on = pending.map(|call| format!("{} {}", call.name, call.input));
+            break;
+        }
+        if row["state"] != "working"
+            && pending.is_none()
+            && assistant_texts(&session)
+                .iter()
+                .any(|text| text.contains("PROPOSALS:"))
+        {
+            break;
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    fact("26", "seconds watched", start.elapsed().as_secs());
+    for call in &tool_calls(&session) {
+        fact(
+            "26",
+            &format!("tool call {}", call.name),
+            format!("input {} -> {}", call.input, call.result_words()),
+        );
+    }
+    fact(
+        "26",
+        "the row waited on a person (waiting or blocked, with a pending call)",
+        waited_on.as_deref().unwrap_or("no"),
+    );
+    let last_text = assistant_texts(&session)
+        .into_iter()
+        .rfind(|text| !text.trim().is_empty())
+        .unwrap_or_default();
+    fact("26", "the transcript's last text", format!("{last_text:?}"));
+    let lines: Vec<&str> = last_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let block = lines
+        .iter()
+        .rposition(|line| *line == "PROPOSALS:")
+        .map(|at| &lines[at + 1..]);
+    fact(
+        "26",
+        "the block's lines after PROPOSALS:",
+        format!("{block:?}"),
+    );
+    let artifact_alone = block.and_then(|block| block.first()).is_some_and(|line| {
+        !line.contains(char::is_whitespace)
+            && url::Url::parse(line).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+    });
+    fact(
+        "26",
+        "its first line is the artifact's http(s) URL alone",
+        artifact_alone,
+    );
+    for k in 1..=2 {
+        let page = copies.join(format!("{k}.html"));
+        fact(
+            "26",
+            &format!("the page {k}.html, bytes"),
+            fs::metadata(&page)
+                .map_or_else(|error| error.to_string(), |meta| meta.len().to_string()),
+        );
     }
 }
 

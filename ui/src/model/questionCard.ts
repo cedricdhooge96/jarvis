@@ -41,6 +41,11 @@ export type PlainCard = {
   /** A design pick's round (the `choice`'s `round`, issue #3), from 1; absent on every other card. */
   round?: number;
   /**
+   * The one link a choice's options share (the `choice`'s `link`, issue #26): a design pick's Design artifact, whose
+   * artboards the options name, shown once above them. Only an `https` link; absent on every other card.
+   */
+  link?: string;
+  /**
    * Why Jarvis recommends the option at `recommendedIndex`, in one sentence (a `choice`'s or a `confirm`'s `why`, issue
    * #25); absent on a card with none (an older engine's, or one whose evidence says it all).
    */
@@ -258,6 +263,7 @@ export function questionCard(doc: QuestionDoc): QuestionCard {
     title: failed?.title ?? doc.question,
     ...(failed === null ? {} : { reason: failed.reason }),
     ...(doc.kind === "choice" && Number.isInteger(doc.round) ? { round: doc.round } : {}),
+    ...(doc.kind === "choice" && typeof doc.link === "string" && isHttpsLink(doc.link) ? { link: doc.link } : {}),
     head,
     window: head === USAGE_HEAD && doc.kind === "confirm" ? (doc.window ?? null) : null,
     evidence: doc.evidence ?? null,
@@ -269,6 +275,11 @@ export function questionCard(doc: QuestionDoc): QuestionCard {
     allowsText: !onlyItsOptions(doc),
     draft: (doc.kind === "text" ? doc.recommended : doc.draft) ?? null,
   };
+}
+
+/** Whether `url` is an `https` link a card may open (a choice's `link`, issue #26). */
+function isHttpsLink(url: string): boolean {
+  return /^https:\/\/\S+$/.test(url);
 }
 
 /** A user's mark on one test of a QA card. */

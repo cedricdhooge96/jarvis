@@ -426,6 +426,33 @@ describe("the card's kind", () => {
     expect(within(card).getByRole("textbox")).toBeTruthy();
   });
 
+  // Issue #26: the proposals are the artboards of one Design artifact. The card links the artifact once, above the
+  // options, which are the artboards' names; the link is no option, and pressing a name answers with it.
+  test("a design pick links its Design artifact once, above the artboards it offers by name", async () => {
+    const pick = { ...(pickJson as QuestionOf<"choice">), item: "acme-demo-101" as ItemId };
+    const app = mountApp({ fixture: seeded({ items: { "acme-demo-101": SAMPLES.item }, questions: { "acme-demo-101-3": pick } }) });
+    const card = await screen.findByTestId("question-acme-demo-101-3");
+
+    const links = within(card).getAllByRole("link");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["Open the designs", pick.link]]);
+    const radios = within(card).getAllByRole("radio");
+    expect(radios.map((row) => row.textContent)).toEqual(pick.options.map((option) => expect.stringContaining(option)));
+    expect(links[0]!.compareDocumentPosition(radios[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await act(async () => fireEvent.click(option("acme-demo-101-3", 1)));
+    expect(adds(app).map((request) => (request.doc.kind === "answer" ? request.doc.answer : null))).toEqual(["Dense table with a side index"]);
+  });
+
+  test("a design pick an older engine asked, one link per option, shows no link of its own", async () => {
+    const older = { ...(pickJson as QuestionOf<"choice">), item: "acme-demo-101" as ItemId, options: ["Dense table https://example.test/r1", "New proposals (answer Revise: <your feedback>)"] };
+    delete older.link;
+    mountApp({ fixture: seeded({ items: { "acme-demo-101": SAMPLES.item }, questions: { "acme-demo-101-3": older } }) });
+    const card = await screen.findByTestId("question-acme-demo-101-3");
+
+    expect(within(card).queryAllByRole("link")).toEqual([]);
+    expect(within(card).getAllByRole("radio").map((row) => row.textContent)).toEqual(older.options.map((option) => expect.stringContaining(option)));
+  });
+
   test("a design pick of round 1 names no round, as a first QA plan names none", async () => {
     const first = { ...(pickJson as QuestionOf<"choice">), item: "acme-demo-101" as ItemId, round: 1 };
     mountApp({ fixture: seeded({ items: { "acme-demo-101": SAMPLES.item }, questions: { "acme-demo-101-2": first } }) });

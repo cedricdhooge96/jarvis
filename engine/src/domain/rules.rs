@@ -10455,24 +10455,20 @@ impl WorkerRead<'_> {
     }
 
     /// The design Agent's turn ended on `proposals` (its last text `text`, hashed `hash`):
-    /// each proposal's URL added to the Item's links under its title (2C-U9: the HUD's Item
-    /// panel shows them), the pick `choice` of the next round (`design::next_round`, issue #3)
-    /// asked with one `<title> <url>` option each ([`WorkerRead::agent_asked`]), the line
+    /// their Design artifact's URL added to the Item's links once (issue #26; an older block's
+    /// each proposal's URL under its title; 2C-U9: the HUD's Item panel shows them), the pick
+    /// `choice` of the next round (`design::next_round`, issue #3) asked with one option per
+    /// artboard name and the artifact as its `link` ([`WorkerRead::agent_asked`]), the line
     /// "design: <k> proposals" (from round 2 on ", round <r>").
-    fn proposed(
-        &self,
-        text: &str,
-        proposals: &[design::Proposal],
-        hash: TextHash,
-    ) -> Option<Patch> {
+    fn proposed(&self, text: &str, proposals: &design::Proposals, hash: TextHash) -> Option<Patch> {
         let round = design::next_round(self.state, self.inbox, self.id);
         self.agent_asked(text, hash, design::is_pick, |item| {
             let links = item.links.get_or_insert_with(Vec::new);
-            for proposal in proposals {
-                if !links.iter().any(|link| link.url == proposal.url) {
+            for (label, url) in proposals.links() {
+                if !links.iter().any(|link| link.url == url) {
                     links.push(Link {
-                        label: proposal.title.clone(),
-                        url: proposal.url.clone(),
+                        label: label.to_owned(),
+                        url: url.to_owned(),
                     });
                 }
             }

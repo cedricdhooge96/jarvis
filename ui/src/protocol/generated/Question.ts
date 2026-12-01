@@ -88,6 +88,13 @@ round?: number,
  */
 dispute?: DisputeFacts, 
 /**
+ * The one link its options share (issue #26): the design pick's Design artifact,
+ * whose artboards the options name (`design::pick_choice`); the HUD shows it once,
+ * above the options. Absent on any other `choice` and on a pick an older engine asked
+ * (one `<title> <url>` option per proposal).
+ */
+link?: string, 
+/**
  * When it was asked; an answer quotes it.
  */
 askedAt: Timestamp, } | { "kind": "confirm", 

@@ -72,7 +72,7 @@ fn the_frame_keeps_every_placeholder() {
         (PromptStep::PlanReviewer, "data rules editable task"),
         (
             PromptStep::Design,
-            "n repo system clone facts issue answers copies editable",
+            "n repo system clone facts issue answers artifact copies editable",
         ),
         (
             PromptStep::Implement,
@@ -203,7 +203,10 @@ fn your_instructions_end_the_six_prompts() {
     )
     .unwrap();
     let heading = design.find("## Your instructions").unwrap();
-    for frame_part in ["Publish each proposal", "End with the line 'PROPOSALS:'"] {
+    for frame_part in [
+        "Draw the proposals as the artboards of one Design artifact",
+        "End with the line 'PROPOSALS:'",
+    ] {
         assert!(
             design.find(frame_part).unwrap() < heading,
             "{frame_part}: {design}"

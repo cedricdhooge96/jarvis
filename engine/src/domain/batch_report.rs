@@ -527,6 +527,7 @@ pub fn end_card(id: &ItemId, item: &Item, name: &str, now: &Timestamp) -> Questi
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: now.clone(),
     }
 }

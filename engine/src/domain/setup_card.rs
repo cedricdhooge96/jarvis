@@ -216,6 +216,7 @@ fn card(
         }),
         round: None,
         dispute: None,
+        link: None,
         asked_at: now.clone(),
     }
 }

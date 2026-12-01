@@ -1683,8 +1683,9 @@ pub(crate) const PLANNER_NOT_YET: &str = "the planner's prompt is filled with it
 /// the issue's text the start read ([`issue_text`] of `issue`: the Agent has no `gh`). The design
 /// Agent's `{answers}` are the Item's taken `answers`, as the Worker gets them (2C ruling,
 /// 2026-11-06), then the pick's ended `rounds`, each its proposals and the owner's feedback
-/// (`design::with_rounds`, issue #3), and its `{copies}` the folder on the clone's host it saves
-/// each proposal's page in (3A-U6). No port, no extras: an Agent does one step and runs no dev server
+/// (`design::with_rounds`, issue #3), its `{artifact}` the Design artifact of those rounds the
+/// new artboards join (`design::artifact_of`, issue #26), and its `{copies}` the folder on the
+/// clone's host it saves each artboard's page in (3A-U6). No port, no extras: an Agent does one step and runs no dev server
 /// (2C-U8). The Brainstorm session's prompt judges step B2 under the repository's `setup`.
 ///
 /// # Errors
@@ -1725,6 +1726,7 @@ pub(crate) fn agent_prompt(
                 copies.ok_or_else(|| "no folder for the design's local copies".to_owned())?;
             design::prompt(DesignInput {
                 step: &step_of(flow, PromptStep::Design),
+                artifact: design::artifact_of(rounds),
                 copies,
                 n: &item.n,
                 repo: &item.repo,
@@ -4132,10 +4134,10 @@ mod tests {
         );
         assert!(
             design.contains(
-                "the first proposal of your PROPOSALS lines as \
+                "the first artboard of your lines below as \
                  /state/attachments/design-acme-demo-7/1.html"
             ),
-            "the design Agent saves a local copy of each proposal (3A-U6): {design}"
+            "the design Agent saves a local copy of each artboard (3A-U6, issue #26): {design}"
         );
 
         let taken = |question: &str, answer: &str| TakenAnswer {
@@ -4173,10 +4175,10 @@ mod tests {
             Role::Design,
             &[taken("Which form?", "A POST form")],
             &[crate::domain::design::Round {
-                proposals: vec![crate::domain::design::Proposal {
-                    title: "Cards".to_owned(),
-                    url: "https://example.test/p1".to_owned(),
-                }],
+                proposals: crate::domain::design::Proposals::Artboards {
+                    artifact: "https://example.test/d1".to_owned(),
+                    names: vec!["Cards".to_owned(), "Grid".to_owned()],
+                },
                 feedback: "denser table, no cards".to_owned(),
             }],
             Some(copies),
@@ -4187,12 +4189,26 @@ mod tests {
         assert!(
             revised.contains(
                 "never contradicts one):\nWhich form?: A POST form\n\n\
-                 Round 1's proposals, which the owner did not pick:\n\
-                 Cards https://example.test/p1\n\
+                 Round 1's artboards in the Design artifact https://example.test/d1, which the \
+                 owner did not pick:\n\
+                 Cards\n\
+                 Grid\n\
                  The owner's feedback on round 1 (the new proposals follow it): denser table, \
                  no cards\n"
             ),
             "{revised}"
+        );
+        // Issue #26: its new artboards join the earlier rounds' Design artifact.
+        assert!(
+            revised.contains(
+                "Your Design artifact: https://example.test/d1, the one of the earlier rounds: \
+                 add this round's artboards to it"
+            ),
+            "{revised}"
+        );
+        assert!(
+            design.contains("Your Design artifact: none yet: start a new one."),
+            "{design}"
         );
 
         let bare = flow_with(json!({}));

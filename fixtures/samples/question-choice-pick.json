@@ -5,11 +5,12 @@
   "recommended": null,
   "evidence": "the design Agent's proposals",
   "options": [
-    "Dense table https://example.test/r1",
-    "Dense table with a side index https://example.test/r2",
+    "Dense table",
+    "Dense table with a side index",
     "New proposals (answer Revise: <your feedback>)"
   ],
   "draft": null,
   "round": 2,
+  "link": "https://claude.ai/artifact/acme-demo-15-designs",
   "askedAt": "2026-11-01T12:00:00.000Z"
 }

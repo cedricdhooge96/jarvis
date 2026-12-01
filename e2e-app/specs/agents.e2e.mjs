@@ -33,18 +33,17 @@ const ROUTE = "the rating says the issue needs a design";
 const PICK = "the design Agent's proposals";
 const PROPOSAL = "On Hold proposal";
 
-/** The proposals of `fixtures/claude-agents/workers/gh-7-design.json`'s first start, as the pick's options (2C-U9). */
-const PROPOSALS = [
-  "Sections with a side index https://example.test/p1",
-  "Cards per setting https://example.test/p2",
-  "One long form with anchors https://example.test/p3",
-];
+/** The Design artifact of `fixtures/claude-agents/workers/gh-7-design.json`'s rounds: the pick's `link` (issue #26). */
+const ARTIFACT = "https://example.test/designs/gh-7";
+
+/** The artboards of `gh-7-design.json`'s first start, as the pick's options (2C-U9, issue #26). */
+const PROPOSALS = ["Sections with a side index", "Cards per setting", "One long form with anchors"];
 
 /** The pick's last option, after the proposals: a new round from the user's `Revise: <feedback>` (issue #3). */
 const REVISE = "New proposals (answer Revise: <your feedback>)";
 
-/** The proposals of `gh-7-design.json`'s second start, after a `Revise:` answer (issue #3). */
-const ROUND_2 = ["Dense table https://example.test/r1", "Dense table with a side index https://example.test/r2"];
+/** The artboards of `gh-7-design.json`'s second start, after a `Revise:` answer (issue #3), in the same artifact. */
+const ROUND_2 = ["Dense table", "Dense table with a side index"];
 
 /** The Worker and Agent turns end within a poll of the agents list (`AGENTS_POLL`, 15 s), and Items queue for a slot. */
 const WORKER_WAIT = 60_000;
@@ -271,9 +270,9 @@ describe("the Agents in the app: the research session and design Agents and the 
     expect(history("acme-demo-11").some((line) => /^opened #\d+ in acme\/api$/.test(line))).toBe(true);
   });
 
-  it("the design Agent's proposals ask the pick, and the Item panel links them; a Revise: runs gh-7-design again, whose pick names round 2; its pick starts gh-7 with its URL, whose READY: the engine publishes: in-review", async () => {
+  it("the design Agent's artboards ask the pick under the artifact's one link, and the Item panel links it; a Revise: runs gh-7-design again on the same artifact, whose pick names round 2; its pick starts gh-7 with the artboard, whose READY: the engine publishes: in-review", async () => {
     const [id, pick] = await waitForQuestion("acme-demo-7", PICK);
-    expect(pick.options).toEqual([...PROPOSALS, REVISE]);
+    expect([pick.link, pick.options]).toEqual([ARTIFACT, [...PROPOSALS, REVISE]]);
     await select("acme-demo-7");
     // Each option row reads its letter, then the option (`OptionRow`).
     await waitUntil(
@@ -285,10 +284,16 @@ describe("the Agents in the app: the research session and design Agents and the 
     ).catch(async (error) => {
       throw new Error(`${error.message}; the card shows ${JSON.stringify(await cardOptions(id))}`);
     });
+    // Issue #26: the card shows the artifact's link once, above the artboards.
+    await waitInPage(
+      (question, url) => document.querySelectorAll(`[data-testid='question-${question}'] a[href='${url}']`).length === 1,
+      [id, ARTIFACT],
+      { message: `${id} linking its Design artifact once` },
+    );
     const links = await waitUntil(async () => {
       const shown = await panelLinks();
-      return ["https://example.test/p1", "https://example.test/p2", "https://example.test/p3"].every((url) => shown.includes(url)) && shown;
-    }, { message: "acme-demo-7's panel linking the three proposals" });
+      return shown.includes(ARTIFACT) && shown;
+    }, { message: "acme-demo-7's panel linking the Design artifact" });
     expect(links).toContain("https://github.com/acme/demo/issues/7");
     expect(history("acme-demo-7")).toContain("design: 3 proposals");
 
@@ -296,11 +301,12 @@ describe("the Agents in the app: the research session and design Agents and the 
     // its proposals ask the pick of round 2, whose card names its round.
     expect((await answerText(id, "Revise: denser table, no cards")).note).toBeNull();
     const [again, second] = await waitForQuestion("acme-demo-7", PICK);
-    expect([again === id, second.round, second.options]).toEqual([false, 2, [...ROUND_2, REVISE]]);
+    expect([again === id, second.round, second.link, second.options]).toEqual([false, 2, ARTIFACT, [...ROUND_2, REVISE]]);
     expect(bgStarts("gh-7-design")).toHaveLength(2);
     expect(bgStarts("gh-7-design")[1].stdin).toContain(
-      `Round 1's proposals, which the owner did not pick:\n${PROPOSALS.join("\n")}\nThe owner's feedback on round 1 (the new proposals follow it): denser table, no cards`,
+      `Round 1's artboards in the Design artifact ${ARTIFACT}, which the owner did not pick:\n${PROPOSALS.join("\n")}\nThe owner's feedback on round 1 (the new proposals follow it): denser table, no cards`,
     );
+    expect(bgStarts("gh-7-design")[1].stdin).toContain(`Your Design artifact: ${ARTIFACT}, the one of the earlier rounds: add this round's artboards to it`);
     await waitInPage(
       (question) => document.querySelector(`[data-testid='question-${question}']`)?.firstElementChild?.firstElementChild?.textContent?.endsWith(" · round 2") === true,
       [again],
@@ -311,7 +317,7 @@ describe("the Agents in the app: the research session and design Agents and the 
     expect((await answer(again, ROUND_2[0])).note).toBeNull();
 
     await waitUntil(() => bgStarts("gh-7").length === 1, { timeout: WORKER_WAIT, message: "gh-7 started" });
-    expect(bgStarts("gh-7")[0].stdin).toContain("Design: https://example.test/r1");
+    expect(bgStarts("gh-7")[0].stdin).toContain(`Design: ${ARTIFACT}, its artboard "Dense table".`);
     const item = await waitForItem("acme-demo-7", (candidate) => candidate.class === "in-review", { timeout: WORKER_WAIT, message: "acme-demo-7 in review" });
     // The engine opened the PR (user-flow P1 Task 10): the fake GitHub's next number.
     const number = item.pr?.number;

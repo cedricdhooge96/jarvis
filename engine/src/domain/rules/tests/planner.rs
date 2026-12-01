@@ -201,16 +201,16 @@ fn a_design_comes_before_the_plan() {
     let pick = crate::domain::design::pick_choice(
         &state.items[&item_id(ITEM)],
         &item_id(ITEM),
-        &[crate::domain::design::Proposal {
-            title: "Cards".to_owned(),
-            url: "https://example.test/p1".to_owned(),
-        }],
+        &crate::domain::design::Proposals::Artboards {
+            artifact: "https://example.test/d1".to_owned(),
+            names: vec!["Cards".to_owned()],
+        },
         1,
         &now(),
     );
     inbox.insert(
         id("1793534400302-answer-p"),
-        taken_answer("acme-demo-15-2", &pick, "Cards https://example.test/p1"),
+        taken_answer("acme-demo-15-2", &pick, "Cards"),
     );
     state.questions.insert(qid("acme-demo-15-2"), pick);
     let patch = in_agents_context(|ctx| {
@@ -231,7 +231,10 @@ fn a_design_comes_before_the_plan() {
         &PLANNER,
     )
     .unwrap();
-    assert_eq!(facts.design.as_deref(), Some("https://example.test/p1"));
+    assert_eq!(
+        facts.design.as_deref(),
+        Some("https://example.test/d1, its artboard \"Cards\"")
+    );
 }
 
 /// Spec §2: a `hand-off` Item gets its cause Agent, never a planner, whatever its rating or a
