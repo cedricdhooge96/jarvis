@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 use crate::domain::batch_report::BatchReport;
 use crate::domain::flow::{MyDefaultsView, RepoFlows};
+use crate::domain::remote_edit::RemoteChange;
 use crate::domain::repo_setup::{AllowEntry, RepoAccess, ResolvedSetup, SetupState};
 use crate::domain::step_strip::StepStrip;
 use crate::domain::tailnet::{Channel, TailnetState};
@@ -265,6 +266,10 @@ pub struct ClassLabels {
 }
 
 /// The gateway as the snapshot shows it: no token hash, no pairing code.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the wire's view: two stored switches and two live facts, each its own yes or no"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
@@ -280,6 +285,10 @@ pub struct GatewayView {
     /// Whether a join on the Tailscale-only channel by the desktop's own Tailscale user pairs
     /// by itself (D3, D7): stored, set by `gateway.set`.
     pub pair_by_itself: bool,
+    /// Whether a paired device may change what runs (issue #10, "Paired devices can change
+    /// commands and instructions"): stored, set by `gateway.set` at the desktop only; off by
+    /// default.
+    pub devices_change_what_runs: bool,
     /// The way Tailscale's requests come in (D1, D2, D17): `socket` on Mac and Linux,
     /// `loopback` on Windows and in WSL, and until a read found the program.
     pub channel: Channel,
@@ -289,6 +298,10 @@ pub struct GatewayView {
     pub asks: Vec<PairingAskView>,
     /// The paired devices, in pairing order.
     pub devices: Vec<DeviceView>,
+    /// The changes of what runs paired devices made (issue #10), oldest first: the settings'
+    /// history names each device, and each `open` one is a notice on the desktop with Revoke
+    /// and Keep.
+    pub changes: Vec<RemoteChange>,
 }
 
 impl Default for GatewayView {
@@ -300,10 +313,12 @@ impl Default for GatewayView {
             listening: false,
             error: None,
             pair_by_itself: PAIR_BY_ITSELF_DEFAULT,
+            devices_change_what_runs: false,
             channel: Channel::default(),
             tailscale: TailscaleView::default(),
             asks: Vec::new(),
             devices: Vec::new(),
+            changes: Vec::new(),
         }
     }
 }

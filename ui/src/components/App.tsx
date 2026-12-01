@@ -33,7 +33,8 @@ import { spokenLine } from "../model/spoken";
 import { boardErrorText, pausedText, questionAlertText, shownBanner } from "../model/banner";
 import { liveNotice } from "../model/machines";
 import { failedClonesOf } from "../model/ties";
-import { PHONE_MAY_LINE, roleOf, type Role } from "../model/role";
+import { openChanges } from "../model/remoteChanges";
+import { phoneMayLine, roleOf, type Role } from "../model/role";
 import { clonesOnOf, firstLaunchOf, mayContinueOf } from "../model/firstLaunch";
 import { settingsViewOf, type SettingsView } from "../model/settings/view";
 import { agentsAtWork, boardErrorOf, isPaused } from "../model/workspace";
@@ -65,6 +66,7 @@ import { ItemPanel } from "./ItemPanel";
 import { MessageComposer } from "./MessageComposer";
 import { NextMove } from "./NextMove";
 import { PairCards } from "./PairCard";
+import { RemoteChangeBanner } from "./RemoteChangeBanner";
 import { QuestionCard } from "./QuestionCard";
 import { copyText } from "./clipboard";
 import { QuestionRow } from "./QuestionRow";
@@ -413,7 +415,9 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const live = snapshot ? liveNotice(snapshot.github, snapshot.hosts) : null;
   const boardError = boardErrorOf(inputs.workspace);
   const paused = isPaused(inputs.workspace);
-  const banner = shownBanner(engine.state, notice, live, { boardError, paused }, newQuestions);
+  // Issue #10: a paired device's change of what runs, a notice on the desktop only (Revoke and Keep are its requests).
+  const remoteChanges = role === "desktop" ? openChanges(snapshot?.gateway ?? null) : [];
+  const banner = shownBanner(engine.state, notice, live, { boardError, paused }, newQuestions, writable ? remoteChanges.length : 0);
   const elsewhereItems = elsewhere.map(({ itemId, count }) => {
     const item = itemsById.get(itemId);
     return { id: itemId, name: item ? repoAndNumber(item) : itemId, count };
@@ -510,13 +514,15 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
           newBatchRef={newBatchRef}
           pause={pause}
         />
-        {/* One banner slot: the engine status, else the notice, else a remote tab's new Questions, a batch's board error, GitHub's or a host's, the pause. */}
+        {/* One banner slot: the engine status, else the notice, else a paired device's change, a remote tab's new Questions, a batch's board error, GitHub's or a host's, the pause. */}
         {banner === "engine" ? (
           <EngineStatus engine={engine} shell={shell} lastData={view.snapshotAt} />
         ) : banner === "notice" ? (
           <Banner tone="danger" place="hud" data-testid="banner">
             {notice}
           </Banner>
+        ) : banner === "remoteChange" ? (
+          <RemoteChangeBanner changes={remoteChanges} send={store.send} onNotice={setNotice} />
         ) : banner === "alert" && alert ? (
           <Banner as="div" tone="attention" place="hud" role="alert" data-testid="question-alert">
             <Banner.Row>
@@ -571,7 +577,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
             {/* Board 7.6: under the hive, what a phone may do; a remote tab's only, on a phone's screen. */}
             {role === "remote" ? (
               <p className="text-sm/[inherit] text-fg-muted wide:hidden max-wide:order-5" data-part="may">
-                {PHONE_MAY_LINE}
+                {phoneMayLine(snapshot?.gateway ?? null)}
               </p>
             ) : null}
             <section

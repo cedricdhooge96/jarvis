@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { flowScopeOf, MY_DEFAULTS, scopeFlows } from "../../model/settings/flows";
+import { flowScopeOf, MY_DEFAULTS, scopeFlows, whatRunsLocked } from "../../model/settings/flows";
 import { mineKeyOf, type MineField } from "../../model/settings/myDefaults";
 import { REPO_SETTING_VALUES, routingNotes } from "../../model/repoSettings";
 import { reviewerTools } from "../../model/reviewRows";
@@ -77,6 +77,7 @@ export function MyDefaultsSection({ view, settings, onStage, readPrompt }: MyDef
               onNewFlow={null}
               onDeleteFlow={null}
               remote={view.role === "remote"}
+              whatRunsLocked={whatRunsLocked(view, MY_DEFAULTS)}
               readPrompt={readPrompt}
               flowTools={null}
             />

@@ -60,6 +60,13 @@ describe("the workspace's own facts in the slot", () => {
     expect(shownBanner("ready", null, null, NO_FACTS, 0)).toBeNull();
   });
 
+  test("issue #10: a paired device's change of what runs shows below the HUD's own notice and over everything after it", () => {
+    expect(shownBanner("restarting", null, null, NO_FACTS, 0, 1)).toBe("engine");
+    expect(shownBanner("ready", "Keep not sent: io", null, NO_FACTS, 0, 1)).toBe("notice");
+    expect(shownBanner("ready", null, GITHUB_LIMITED, BOTH, 2, 1)).toBe("remoteChange");
+    expect(shownBanner("ready", null, null, NO_FACTS, 0, 0)).toBeNull();
+  });
+
   test("the alert says how many Questions came", () => {
     expect(questionAlertText(1)).toBe("A new Question waits for you.");
     expect(questionAlertText(3)).toBe("3 new Questions wait for you.");

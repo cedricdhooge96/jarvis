@@ -25,7 +25,8 @@
 //! newest layer stores it is [`stored_allow_list`] (Ruling R43: what a doc writes back). A
 //! remote device's doc may not change a row of [`MACHINE_ROWS`] ([`resets_the_commands`]): the
 //! commands, the permission mode, the allow list and the Tie are the desktop's (Rulings R2,
-//! R14, R16; user-flow P5, D10).
+//! R14, R16; user-flow P5, D10), unless the desktop's switch lets paired devices change them
+//! (issue #10, `remote_edit`; [`machine_rows_changed`] names what such a doc changed).
 //!
 //! The row `machines` (user-flow P5, D10, P5-R5) is the repository's **Tie**: the machines it
 //! runs on and their order, [`MachineTie`], `All` by default (every ticked machine in host
@@ -868,17 +869,26 @@ impl RepoSetup {
     /// mode, the allow list) are `other`'s: each row set to the same value, or
     /// cleared in both, or left out of both.
     fn same_commands(&self, other: &Self) -> bool {
-        self.install == other.install
-            && self.checks == other.checks
-            && self.parts == other.parts
-            && self.dev_server == other.dev_server
-            && self.files_to_copy == other.files_to_copy
-            && self.permission_mode == other.permission_mode
-            && self.allow_list == other.allow_list
-            && self.machines == other.machines
-            && MACHINE_ROWS
-                .into_iter()
-                .all(|row| self.cleared.contains(&row) == other.cleared.contains(&row))
+        MACHINE_ROWS
+            .into_iter()
+            .all(|row| !self.row_differs(other, row))
+    }
+
+    /// Whether desktop-only row `row` of this layer differs from `other`'s: its value, or
+    /// whether it is cleared. Any other row reads the same (issue #10 names only these).
+    fn row_differs(&self, other: &Self, row: SetupRow) -> bool {
+        let value = match row {
+            SetupRow::Install => self.install != other.install,
+            SetupRow::Checks => self.checks != other.checks,
+            SetupRow::Parts => self.parts != other.parts,
+            SetupRow::DevServer => self.dev_server != other.dev_server,
+            SetupRow::FilesToCopy => self.files_to_copy != other.files_to_copy,
+            SetupRow::PermissionMode => self.permission_mode != other.permission_mode,
+            SetupRow::AllowList => self.allow_list != other.allow_list,
+            SetupRow::Machines => self.machines != other.machines,
+            SetupRow::PrTemplate | SetupRow::Reviewers | SetupRow::Board => return false,
+        };
+        value || self.cleared.contains(&row) != other.cleared.contains(&row)
     }
 
     /// Why these rows break a rule: a cleared row whose value is never none, or one that is
@@ -1016,6 +1026,25 @@ impl SetupRow {
             Self::PermissionMode => "permissionMode",
             Self::AllowList => "allowList",
             Self::Machines => "machines",
+        }
+    }
+
+    /// The row's label, as the Setup tab shows it (the HUD's `SETUP_LABELS`): the words of a
+    /// remote change's notice (issue #10).
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Install => "Install",
+            Self::Checks => "Checks",
+            Self::Parts => "Parts",
+            Self::DevServer => "Dev server",
+            Self::FilesToCopy => "Files to copy",
+            Self::PrTemplate => "PR template",
+            Self::Reviewers => "Reviewers",
+            Self::Board => "Board words",
+            Self::PermissionMode => "Mode",
+            Self::AllowList => "Allowed commands",
+            Self::Machines => "Machines",
         }
     }
 
@@ -1386,6 +1415,23 @@ pub fn resets_the_commands(
         return Some(TIE_AT_THE_DESKTOP);
     }
     (!rows.same_commands(&newest)).then_some(COMMANDS_AT_THE_DESKTOP)
+}
+
+/// Issue #10: the desktop-only rows ([`MACHINE_ROWS`], in their order) whose value the
+/// `repoSetup` doc `doc` changes against the newest taken doc of its repository in `inbox` (a
+/// row that doc sets and this one leaves out counts, as in [`resets_the_commands`]); none for
+/// a doc of another kind. What a paired device changed, when the desktop let it
+/// (`remote_edit::judge`).
+#[must_use]
+pub fn machine_rows_changed(doc: &InboxDoc, inbox: &BTreeMap<InboxId, InboxDoc>) -> Vec<SetupRow> {
+    let Some((repo, rows)) = doc.repo_setup() else {
+        return Vec::new();
+    };
+    let newest = newest_rows(inbox, &repo).cloned().unwrap_or_default();
+    MACHINE_ROWS
+        .into_iter()
+        .filter(|&row| rows.row_differs(&newest, row))
+        .collect()
 }
 
 /// The rows `proposal` gives over the built-in defaults (each with its own source), with the

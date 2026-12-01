@@ -23,7 +23,9 @@
 //! step off, a step off that an on step needs, a fixed "who decides" changed, "the rating asks"
 //! off step 5, an own step at a point its kind may not take or in a Research or Brainstorm flow,
 //! a label rule to a deleted flow; every reason one per line), what a remote device may not
-//! change ([`changes_what_runs`], D17), a doc taken late that raises step 2's rater
+//! change ([`changes_what_runs`], D17; issue #10's switch lets it, `remote_edit`, but for a flow
+//! added or deleted, [`adds_or_deletes_a_flow`], and what it changed, [`flows_whose_runs_change`]),
+//! a doc taken late that raises step 2's rater
 //! ([`raises_the_rater`], dropped as a late `repoSettings` raise is), and [`verdicts`].
 //!
 //! A flow's kind never changes (Ruling R36): [`kind_fixed_by`] names the layer that fixes it,
@@ -3574,6 +3576,70 @@ pub fn changes_what_runs(
         }
         _ => None,
     }
+}
+
+/// Issue #10: whether the `flows` doc `doc` adds a flow to its repository or deletes one,
+/// against the layers in `inbox` now: the desktop's alone (+ New flow, Delete flow), whatever
+/// the switch "Paired devices can change commands and instructions" says. False for a doc of
+/// another kind.
+#[must_use]
+pub fn adds_or_deletes_a_flow(
+    state: &HudState,
+    doc: &InboxDoc,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> bool {
+    let InboxDoc::Flows { repo, layer, .. } = doc else {
+        return false;
+    };
+    let Ok(repo) = RepoName::new(repo.as_str()) else {
+        return false;
+    };
+    let now = layers_of(state, inbox, Some(&repo));
+    let mut then = layers_below(state, inbox, Some(&repo));
+    then.push((FlowSource::SetHere, layer));
+    let ids = |layers: &[(FlowSource, &FlowLayer)]| -> BTreeSet<FlowId> {
+        flow_ids(layers)
+            .into_iter()
+            .filter(|id| resolve(id, layers).is_some())
+            .collect()
+    };
+    ids(&now) != ids(&then)
+}
+
+/// Issue #10: the flows of the `flows` doc `doc`'s repository whose what runs ([`what_runs`]:
+/// an own step, a full prompt, the plan reviewer's prompt, "Your instructions", step 9's
+/// settings) the doc changes against the layers in `inbox` now, in id order, each with its
+/// name (the doc's, else the one it had); none for a doc of another kind. A flow the doc adds
+/// or deletes counts. What a paired device changed, when the desktop let it
+/// (`remote_edit::judge`).
+#[must_use]
+pub fn flows_whose_runs_change(
+    state: &HudState,
+    doc: &InboxDoc,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Vec<(FlowId, String)> {
+    let InboxDoc::Flows { repo, layer, .. } = doc else {
+        return Vec::new();
+    };
+    let Ok(repo) = RepoName::new(repo.as_str()) else {
+        return Vec::new();
+    };
+    let now = layers_of(state, inbox, Some(&repo));
+    let mut then = layers_below(state, inbox, Some(&repo));
+    then.push((FlowSource::SetHere, layer));
+    let ids: BTreeSet<FlowId> = flow_ids(&now).into_iter().chain(flow_ids(&then)).collect();
+    ids.into_iter()
+        .filter_map(|id| {
+            let was = resolve(&id, &now);
+            let is = resolve(&id, &then);
+            let runs = |flow: &Option<ResolvedFlow>| flow.as_ref().map(what_runs);
+            if runs(&was) == runs(&is) {
+                return None;
+            }
+            let name = is.or(was).map(|flow| flow.name)?;
+            Some((id, name))
+        })
+        .collect()
 }
 
 /// `layer` with no prompt text: each step's full prompt and step 5's plan reviewer's left out

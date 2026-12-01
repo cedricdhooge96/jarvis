@@ -257,7 +257,7 @@ type Queued = { req: string; handle: () => Outcome; resolve: (reply: Reply) => v
 const READY: EngineStatus = { state: "ready", message: null, stderrTail: [] };
 
 /** The gateway of a first start, as the engine shows it: off on its default port, no device. */
-export const GATEWAY_OFF: GatewayView = { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
+export const GATEWAY_OFF: GatewayView = { enabled: false, port: 18765, listening: false, error: null, pairByItself: true, devicesChangeWhatRuns: false, changes: [], channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
 
 /** The fake engine's version, as the engine's snapshot carries its `Cargo.toml`'s. */
 export const FIXTURE_ENGINE_VERSION = "0.0.0-fixture";
@@ -725,6 +725,8 @@ export class FixtureTransport implements Transport {
         return this.#canned(request);
       case "gateway.revoke":
         return this.#revoke(request.device);
+      case "gateway.keep":
+        return this.#keep(request.change);
       case "issues.list":
         return this.#listIssues(request);
       case "source.preview":
@@ -878,12 +880,19 @@ export class FixtureTransport implements Transport {
    * nothing reports that it listens (a driver says so with `setGateway`); a set that carries the switch alone keeps
    * what the driver said.
    */
-  #setGateway({ enabled, port, pairByItself }: Extract<Request, { type: "gateway.set" }>): Outcome {
+  #setGateway({ enabled, port, pairByItself, devicesChangeWhatRuns }: Extract<Request, { type: "gateway.set" }>): Outcome {
     if (pairByItself === undefined) {
       return refused("invalid", "the fixture has no reply for a gateway.set without pairByItself");
     }
     const listener = enabled === undefined && port === undefined ? {} : { listening: false, error: null };
-    this.#gateway = { ...this.#gateway, enabled: enabled ?? this.#gateway.enabled, port: port ?? this.#gateway.port, pairByItself, ...listener };
+    this.#gateway = {
+      ...this.#gateway,
+      enabled: enabled ?? this.#gateway.enabled,
+      port: port ?? this.#gateway.port,
+      pairByItself,
+      devicesChangeWhatRuns: devicesChangeWhatRuns ?? this.#gateway.devicesChangeWhatRuns,
+      ...listener,
+    };
     this.#rev += 1;
     return { ok: true };
   }
@@ -893,7 +902,19 @@ export class FixtureTransport implements Transport {
     if (devices.length === this.#gateway.devices.length) {
       return refused("not_found", "not found");
     }
-    this.#gateway = { ...this.#gateway, devices };
+    // Issue #10: the device's notices close; its changes stay in the history (the engine's `Gateway::revoke`).
+    const changes = this.#gateway.changes.map((change) => (change.device === device ? { ...change, open: false } : change));
+    this.#gateway = { ...this.#gateway, devices, changes };
+    this.#rev += 1;
+    return { ok: true };
+  }
+
+  /** Keep on a remote change's notice (issue #10): it closes; `not_found` with no open notice of that doc. */
+  #keep(doc: string): Outcome {
+    if (!this.#gateway.changes.some((change) => change.doc === doc && change.open)) {
+      return refused("not_found", "not found");
+    }
+    this.#gateway = { ...this.#gateway, changes: this.#gateway.changes.map((change) => (change.doc === doc ? { ...change, open: false } : change)) };
     this.#rev += 1;
     return { ok: true };
   }

@@ -2083,6 +2083,192 @@ mod gateway_tests {
         assert_eq!(entry.get("bySetupDoc"), None, "{entry}");
     }
 
+    /// Issue #10: a paired device's change of what runs is refused while the desktop's switch
+    /// is off, taken once the desktop turned it on (kept with the device, its notice open, the
+    /// desktop told "Checks changed from <device>"), and refused again at once when the
+    /// desktop turns it off. A paired device can neither turn the switch on nor keep the
+    /// notice; the desktop's Keep closes it, and its Revoke ends the device's access.
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one story: off, on, Keep, then off again"
+    )]
+    async fn a_remote_change_of_what_runs_waits_for_the_desktops_switch() {
+        let mut engine = Engine::start().await;
+        let mut connection = engine.link.connections.open();
+        let checks = |id: &str, check: &str| {
+            json!({"type": "inbox.add", "req": "c-1", "id": id, "doc": {"kind": "repoSetup",
+                "repo": "acme/demo", "rows": {"checks": [check]},
+                "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null}})
+        };
+        let conn = connection.number();
+
+        // Off (the default): refused, and the switch cannot be turned on from the device.
+        assert_eq!(
+            engine
+                .remote(conn, checks("1796000000000-repoSetup-a", "npm test"))
+                .await,
+            Ok(true)
+        );
+        let Some(Event::Reply(reply)) = within_5_s(connection.reply()).await else {
+            panic!("a reply")
+        };
+        let error = reply.error.unwrap();
+        assert_eq!(
+            error.message,
+            crate::domain::repo_setup::COMMANDS_AT_THE_DESKTOP
+        );
+        let flip = json!({"type": "gateway.set", "req": "s-1", "devicesChangeWhatRuns": true});
+        assert_eq!(
+            engine
+                .remote(conn, flip)
+                .await
+                .map_err(|refusal| refusal.code),
+            Err(ErrorCode::Invalid),
+            "the device may not turn the switch on"
+        );
+        assert!(
+            !engine.snapshot["gateway"]["devicesChangeWhatRuns"]
+                .as_bool()
+                .unwrap()
+        );
+
+        // On, at the desktop: taken, kept with the device, the desktop told at once.
+        let on = engine
+            .call(json!({"type": "gateway.set", "devicesChangeWhatRuns": true}))
+            .await;
+        assert_eq!(on["ok"], true, "{on}");
+        assert_eq!(
+            engine
+                .remote(conn, checks("1796000000000-repoSetup-b", "npm test"))
+                .await,
+            Ok(true)
+        );
+        let Some(Event::Reply(reply)) = within_5_s(connection.reply()).await else {
+            panic!("a reply")
+        };
+        assert!(reply.ok, "{reply:?}");
+        let notify = loop {
+            let frame = engine.next().await;
+            if frame["type"] == "notify" {
+                break frame;
+            }
+        };
+        assert_eq!(
+            notify,
+            json!({"type": "notify", "question": "remote-change-1796000000000-repoSetup-b",
+                "title": "Checks changed from Chrome on Android"})
+        );
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["changes"][0].is_object())
+            .await;
+        let change = &snapshot["gateway"]["changes"][0];
+        assert_eq!(
+            (
+                &change["doc"],
+                &change["name"],
+                &change["rows"],
+                &change["what"],
+                &change["open"]
+            ),
+            (
+                &json!("1796000000000-repoSetup-b"),
+                &json!("Chrome on Android"),
+                &json!(["checks"]),
+                &json!("Checks"),
+                &json!(true)
+            )
+        );
+        assert_eq!(
+            snapshot["repos"][0]["setup"]["checks"]["value"],
+            json!(["npm test"]),
+            "{snapshot}"
+        );
+
+        // The device may not close the desktop's notice; the desktop's Keep does.
+        let keep = json!({"type": "gateway.keep", "req": "k-1",
+            "change": "1796000000000-repoSetup-b"});
+        assert_eq!(
+            engine
+                .remote(conn, keep)
+                .await
+                .map_err(|refusal| refusal.code),
+            Err(ErrorCode::Invalid)
+        );
+        let kept = engine
+            .call(json!({"type": "gateway.keep", "change": "1796000000000-repoSetup-b"}))
+            .await;
+        assert_eq!(kept["ok"], true, "{kept}");
+        let again = engine
+            .call(json!({"type": "gateway.keep", "change": "1796000000000-repoSetup-b"}))
+            .await;
+        assert_eq!(again["error"]["code"], "not_found", "{again}");
+
+        // Off again, at the desktop: the next remote change is refused at once.
+        let off = engine
+            .call(json!({"type": "gateway.set", "devicesChangeWhatRuns": false}))
+            .await;
+        assert_eq!(off["ok"], true, "{off}");
+        assert_eq!(
+            engine
+                .remote(
+                    conn,
+                    checks("1796000000000-repoSetup-c", "npm run test:all")
+                )
+                .await,
+            Ok(true)
+        );
+        let Some(Event::Reply(reply)) = within_5_s(connection.reply()).await else {
+            panic!("a reply")
+        };
+        assert_eq!(
+            reply.error.unwrap().message,
+            crate::domain::repo_setup::COMMANDS_AT_THE_DESKTOP
+        );
+        let store: Value = serde_json::from_str(&engine.store_text()).unwrap();
+        assert!(store["inbox"]["1796000000000-repoSetup-c"].is_null());
+        assert_eq!(store["gateway"]["changes"][0]["open"], false);
+    }
+
+    /// Issue #10: Revoke on a remote change's notice is `gateway.revoke` of its device: its
+    /// access ends and its notices close; the change stays in the history.
+    #[tokio::test]
+    async fn revoking_the_device_closes_its_change_notices() {
+        let mut engine = Engine::start().await;
+        let mut connection = engine.link.connections.open();
+        let on = engine
+            .call(json!({"type": "gateway.set", "devicesChangeWhatRuns": true}))
+            .await;
+        assert_eq!(on["ok"], true, "{on}");
+        let doc = json!({"type": "inbox.add", "req": "c-1", "id": "1796000000000-flows-a",
+            "doc": {"kind": "flows", "repo": "acme/demo",
+                "layer": {"flows": {"feature": {"steps": {"implement": {"instructions": "Small."}}}}},
+                "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null}});
+        assert_eq!(engine.remote(connection.number(), doc).await, Ok(true));
+        let Some(Event::Reply(reply)) = within_5_s(connection.reply()).await else {
+            panic!("a reply")
+        };
+        assert!(reply.ok, "{reply:?}");
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["changes"][0].is_object())
+            .await;
+        assert_eq!(
+            snapshot["gateway"]["changes"][0]["what"], "The Feature flow",
+            "{snapshot}"
+        );
+        let device = snapshot["gateway"]["changes"][0]["device"].clone();
+
+        let revoked = engine
+            .call(json!({"type": "gateway.revoke", "device": device}))
+            .await;
+        assert_eq!(revoked["ok"], true, "{revoked}");
+
+        let snapshot = engine
+            .snapshot_where(|snapshot| snapshot["gateway"]["devices"] == json!([]))
+            .await;
+        assert_eq!(snapshot["gateway"]["changes"][0]["open"], false);
+    }
+
     /// User-flow P2 fix round 1: the port stamps a plan answer with the device too; a client's
     /// own `via` is refused.
     #[tokio::test]

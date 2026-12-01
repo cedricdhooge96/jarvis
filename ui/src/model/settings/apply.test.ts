@@ -74,7 +74,15 @@ describe("applySteps", () => {
     const view = viewOf({ gateway: gatewayOf({ enabled: true, port: 18800 }) });
 
     expect(applySteps(view, staged(view, { "remote.pairByItself": false }), NOW)).toEqual([
-      { keys: ["remote.pairByItself"], send: { kind: "request", request: { type: "gateway.set", pairByItself: false } } },
+      { keys: ["remote.pairByItself"], send: { kind: "request", request: { type: "gateway.set", pairByItself: false, devicesChangeWhatRuns: false } } },
+    ]);
+  });
+
+  test("issue #10: gateway.set sends the switch for paired devices beside pair by itself, each as staged or stored", () => {
+    const view = viewOf({ gateway: gatewayOf({ enabled: true, port: 18800 }) });
+
+    expect(applySteps(view, staged(view, { "remote.devicesChangeWhatRuns": true }), NOW)).toEqual([
+      { keys: ["remote.devicesChangeWhatRuns"], send: { kind: "request", request: { type: "gateway.set", pairByItself: true, devicesChangeWhatRuns: true } } },
     ]);
   });
 

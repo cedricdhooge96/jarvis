@@ -83,7 +83,7 @@ impl From<Refusal> for ProtocolError {
 ///   remote `repoSetup` doc passes the gate: whether its command rows differ from the newest
 ///   taken doc's (Rulings R16, R17: a remote tab neither sets, clears nor resets what runs on
 ///   the machine, and may repeat it unchanged) needs the inbox, so the actor checks it
-///   (`repo_setup::resets_the_commands`).
+///   (`remote_edit::judge`, which issue #10's desktop switch, read at each doc, opens).
 /// - [`Source::Remote`] may not accept a flow file (`Use it` or `Accept` to a `flowfile-` card)
 ///   nor send a `flows` doc with `imported`: either brings commands that run on the machine
 ///   (P4 Task 11); `flows.save` is in [`Request::remote_refusal`].
@@ -664,6 +664,21 @@ mod tests {
                 "pairByItself": false}),
             json!({"type": "gateway.set", "req": "r-1", "enabled": true, "port": 18765}),
             json!({"type": "gateway.revoke", "req": "r-1", "device": "00000000000000a1"}),
+        ] {
+            desktop_only(&line)?;
+        }
+        Ok(())
+    }
+
+    /// Issue #10: the switch "Paired devices can change commands and instructions" is the
+    /// desktop's alone, so a paired device cannot turn it on for itself, nor close the
+    /// desktop's notice of a change it made (`gateway.keep`), whatever the switch says.
+    #[test]
+    fn the_devices_change_what_runs_switch_and_keep_stay_desktop_only() -> TestResult {
+        for line in [
+            json!({"type": "gateway.set", "req": "r-1", "devicesChangeWhatRuns": true}),
+            json!({"type": "gateway.set", "req": "r-1", "devicesChangeWhatRuns": false}),
+            json!({"type": "gateway.keep", "req": "r-1", "change": "1796000000000-repoSetup-a"}),
         ] {
             desktop_only(&line)?;
         }

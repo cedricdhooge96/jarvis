@@ -11,7 +11,7 @@ import { changesOf, EMPTY_DRAFT, choose, refusal, type Draft } from "./draft";
 import { shownSettings, unsendable } from "./rows";
 import { settingsOf, type Setting, type SettingValue } from "./settings";
 import { commandRefusal, commandText, NONE, pageOfSetupRow, REPO_PAGES, reviewWire, SETUP_ROWS, setupKey, setupSettingsOf, setupWire, stagedSetup, storedSetupRefusal } from "./setupRows";
-import { viewOf } from "./test-support";
+import { gatewayOf, viewOf } from "./test-support";
 import type { SettingsView } from "./view";
 
 const NOW = Date.parse("2026-11-18T10:00:00.000Z");
@@ -158,6 +158,14 @@ describe("the Setup tab's rows", () => {
     expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "permissionMode", "allowList", "machines"]);
     expect(refusal(settingOf(remote, "checks"), stagedSetup(["npm test"]))).toBe("changing the commands Jarvis runs is done at the desktop");
     expect(refusal(settingOf(remote, "reviewers"), stagedSetup({ kind: "none" }))).toBeNull();
+  });
+
+  test("issue #10: with the desktop's switch on, a remote tab changes the command rows as the desktop does", () => {
+    const remote = view({ role: "remote", gateway: gatewayOf({ devicesChangeWhatRuns: true }) });
+
+    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual([]);
+    expect(refusal(settingOf(remote, "checks"), stagedSetup(["npm test"]))).toBeNull();
+    expect(refusal(settingOf(remote, "allowList"), stagedSetup([{ text: "npm test", match: "exact", granted: true, source: "setHere" }]))).toBeNull();
   });
 });
 

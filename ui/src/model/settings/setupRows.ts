@@ -30,6 +30,8 @@ import { inboxDoc } from "../inboxDocs";
 import { ALLOW_EMPTY, namesARunner, textRefusal } from "../allowList";
 import { chipWords, setupRowWords, START_TIMEOUT, type SetupChip } from "../setupCard";
 import { repoView } from "../setups";
+import { mayChangeWhatRuns } from "../role";
+import { setupChangesOf } from "../remoteChanges";
 import type { Setting, SettingKey, SettingValue } from "./settings";
 import type { SettingsView } from "./view";
 
@@ -690,7 +692,9 @@ function briefWords(row: SetupRow, value: unknown): string {
  * "<value> (found)"). A remote tab may stage no command row: it is offered nothing (read only).
  */
 export function setupSettingsOf(view: SettingsView, repo: string): Setting[] {
+  const changes = setupChangesOf(view.gateway, repo);
   return rowsOf(view, repo).flatMap(({ row, shown, below }) => {
+    const changedBy = changes[row];
     const origin = originOf(row, below);
     const descriptor = setupDescriptorOf(setupKey(repo, row));
     return {
@@ -707,7 +711,8 @@ export function setupSettingsOf(view: SettingsView, repo: string): Setting[] {
       },
       origin: originOf(row, shown),
       fallbackOrigin: origin,
-      ...(view.role === "remote" && DESKTOP_ROWS.has(row) ? { offer: { values: [], useDefault: false } } : {}),
+      ...(!mayChangeWhatRuns(view.role, view.gateway) && DESKTOP_ROWS.has(row) ? { offer: { values: [], useDefault: false } } : {}),
+      ...(changedBy === undefined ? {} : { changedBy }),
     };
   });
 }

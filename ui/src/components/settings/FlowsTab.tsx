@@ -89,8 +89,13 @@ export type FlowsTabProps = {
   onNewFlow: ((from: FlowView, name: string) => void) | null;
   /** Delete flow (Ruling R5): a user flow out of the scope, sent at once after a confirm; none where flows cannot be deleted (a remote tab, My defaults). */
   onDeleteFlow: ((flow: FlowView) => void) | null;
-  /** A paired browser (D17): switches and choices only; no own step added or deleted, no full prompt changed. */
+  /** A paired browser (D17): no flow deleted, restored, imported or saved. */
   remote: boolean;
+  /**
+   * Whether what runs is read only here (D17, `whatRunsLocked`): a remote tab's switches and choices only, no own step
+   * added or deleted, no full prompt or Your instructions changed; issue #10's switch lifts it for a repository's flows.
+   */
+  whatRunsLocked: boolean;
   /** Reads a full prompt for its editor (`prompt.get`). */
   readPrompt(request: PromptRequest): Promise<PromptRead>;
   /** A repository's tools row (board 3.6): its reads, its inbox (the versions' layers) and its flow file; none in My defaults. */
@@ -152,8 +157,8 @@ function ownSummary(step: OwnStep): string {
  * Brainstorm by their own steps), each step a slim card: its number, name and one line, its model, the cyan `This repo`
  * badge, the decides chip (`Auto` or `You`) and its switch, or `Required`. Code flows show their own steps after their
  * points (a violet card with the `Yours` chip, numbered from its place, D14) and the dashed `+ YOUR STEP` rows at D13's
- * five points, which open the own-step editor (`OwnStepEditor`, the pick S1-A); on a remote tab they read "at the
- * desktop" and do not open (D17). A card opens its step's panel beside the list (`StepPanel`, or an own step's editor);
+ * five points, which open the own-step editor (`OwnStepEditor`, the pick S1-A); where what runs is locked (a remote tab,
+ * unless the desktop lets paired devices change it, issue #10) they read "at the desktop" and do not open (D17). A card opens its step's panel beside the list (`StepPanel`, or an own step's editor);
  * a step an agent reads opens its full prompt (`PromptEditor`, the pick S2-A), a page in place of the list. On the phone
  * the cards fold to their names, the switch and the decides chip change in place, and the panel opens in a sheet.
  * Every value waits for Apply. A repository's tools row (board 3.6, user-flow P4 Task 15) opens a page in place of the
@@ -163,7 +168,7 @@ function ownSummary(step: OwnStep): string {
  * offers Save to the repository on the desktop (D19, `FlowSave`: a page that shows what it writes, then sends); My defaults
  * has none (each tool reads one repository). A new own step's id is minted, `o` and 12 random characters (Ruling R33).
  */
-export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: chosenStep, onStep, classes, tools, workspace, onOpenSetup, onStage, onNewFlow, onDeleteFlow, remote, readPrompt, flowTools }: FlowsTabProps) {
+export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: chosenStep, onStep, classes, tools, workspace, onOpenSetup, onStage, onNewFlow, onDeleteFlow, remote, whatRunsLocked, readPrompt, flowTools }: FlowsTabProps) {
   const wide = useWide();
   const flow = flows.find((each) => each.id === chosen) ?? flows[0];
   const [naming, setNaming] = useState(false);
@@ -242,7 +247,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
           numbers={steps.map((each) => each.number)}
           tone={ownRow?.tone ?? "default"}
           live={flow.own.find((each) => each.id === step.id)}
-          remote={remote}
+          remote={whatRunsLocked}
           classes={classes}
           tools={tools}
           onStage={stageOwn}
@@ -273,7 +278,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
         tools={tools}
         onStage={onStage}
         head={head}
-        prompt={takesPrompt(key) ? { shown: byKey.get(flowKey(scope, flow.id, key, "prompt")), onOpen: () => setPrompt(key), remote } : null}
+        prompt={takesPrompt(key) ? { shown: byKey.get(flowKey(scope, flow.id, key, "prompt")), onOpen: () => setPrompt(key), remote: whatRunsLocked } : null}
       />
     );
   };
@@ -362,7 +367,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
   /** The own steps at `point` and its dashed row: it opens the editor, or on a remote tab says where to add one. */
   const pointOf = ({ point, label }: (typeof OWN_POINTS)[number]) => [
     ...own.filter((step) => step.point === point).map(ownCardOf),
-    remote ? (
+    whatRunsLocked ? (
       <StepCard.Slot key={`own-${point}`} data-point={label}>
         + Your step · at the desktop
       </StepCard.Slot>
@@ -576,7 +581,7 @@ export function FlowsTab({ scope, flows, settings, flow: chosen, onFlow, step: c
             main: byKey.get(flowKey(scope, flow.id, promptStep.key, "prompt")),
             ...(promptStep.key === "plan" ? { planReviewer: byKey.get(flowKey(scope, flow.id, promptStep.key, "reviewerPrompt")) } : {}),
           }}
-          remote={remote}
+          remote={whatRunsLocked}
           here={here}
           instructions={instructionsOf(promptStep)}
           read={readPrompt}

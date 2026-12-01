@@ -238,6 +238,17 @@ pub enum Request {
         )]
         #[ts(optional)]
         pair_by_itself: Option<bool>,
+        /// Whether a paired device may change what runs (issue #10: "Paired devices can change
+        /// commands and instructions", `remote_edit::judge`); absent: as stored. A change of it
+        /// alone closes no socket, and a remote doc is judged on the switch as stored when the
+        /// actor takes it, so off refuses the next one at once.
+        #[serde(
+            rename = "devicesChangeWhatRuns",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional)]
+        devices_change_what_runs: Option<bool>,
     },
     /// Asks for a pairing code; the reply's `result` is `GatewayPairResult` (the code, when it
     /// ends, 10 minutes on, and the pair address the QR code shows, D5). It replaces any
@@ -291,6 +302,16 @@ pub enum Request {
         req: String,
         /// The device.
         device: DeviceId,
+    },
+    /// Keep on a remote change's notice (issue #10): closes the desktop's notice of the change
+    /// doc `change` made; the change stays, and the setting's history still names the device.
+    /// `not_found` when no open notice is that doc's. Desktop only.
+    #[serde(rename = "gateway.keep")]
+    GatewayKeep {
+        /// The caller's request id.
+        req: String,
+        /// The `repoSetup` or `flows` doc whose change the notice shows.
+        change: InboxId,
     },
     /// Lists a connected repository's open issues for Pick issues (D13): the reply's `result`
     /// is `IssueList`, at most 50 (one GitHub search, `repo:<r> is:issue is:open` and the
@@ -408,7 +429,7 @@ pub enum Request {
 }
 
 /// Every request's `type`, as the frames name them.
-pub const REQUEST_TYPES: [&str; 33] = [
+pub const REQUEST_TYPES: [&str; 34] = [
     "hello",
     "inbox.add",
     "inbox.withdraw",
@@ -429,6 +450,7 @@ pub const REQUEST_TYPES: [&str; 33] = [
     "gateway.set",
     "gateway.pair",
     "gateway.revoke",
+    "gateway.keep",
     "gateway.answer",
     "remote.on",
     "remote.off",
@@ -492,6 +514,7 @@ impl Request {
             Self::GatewaySet { .. } => "gateway.set",
             Self::GatewayPair { .. } => "gateway.pair",
             Self::GatewayRevoke { .. } => "gateway.revoke",
+            Self::GatewayKeep { .. } => "gateway.keep",
             Self::GatewayAnswer { .. } => "gateway.answer",
             Self::RemoteOn { .. } => "remote.on",
             Self::RemoteOff { .. } => "remote.off",
@@ -532,6 +555,7 @@ impl Request {
             | Self::GatewaySet { req, .. }
             | Self::GatewayPair { req, .. }
             | Self::GatewayRevoke { req, .. }
+            | Self::GatewayKeep { req, .. }
             | Self::GatewayAnswer { req, .. }
             | Self::RemoteOn { req }
             | Self::RemoteOff { req }
@@ -571,6 +595,7 @@ impl Request {
             | Self::GatewaySet { req: id, .. }
             | Self::GatewayPair { req: id, .. }
             | Self::GatewayRevoke { req: id, .. }
+            | Self::GatewayKeep { req: id, .. }
             | Self::GatewayAnswer { req: id, .. }
             | Self::RemoteOn { req: id }
             | Self::RemoteOff { req: id }
@@ -606,15 +631,22 @@ impl Request {
             Self::HostTest { .. } => {
                 Some("host.test runs a host's connect path; test a host at the desktop")
             }
-            Self::GatewaySet { .. } => {
-                Some("gateway.set turns the desktop's gateway on or off; set it at the desktop")
-            }
+            // Issue #10: "pair by itself" and "Paired devices can change commands and
+            // instructions" too: a paired device never widens its own reach.
+            Self::GatewaySet { .. } => Some(
+                "gateway.set turns the desktop's gateway on or off and sets what paired devices \
+                 may do; set it at the desktop",
+            ),
             Self::GatewayPair { .. } => {
                 Some("gateway.pair pairs a new device; ask for a code at the desktop")
             }
             Self::GatewayRevoke { .. } => {
                 Some("gateway.revoke forgets a paired device; revoke one at the desktop")
             }
+            Self::GatewayKeep { .. } => Some(
+                "gateway.keep closes the desktop's notice of a remote change; keep it at the \
+                 desktop",
+            ),
             // User-flow P6 (D4, §10 rule 7): the switch changes the desktop's Tailscale.
             Self::RemoteOn { .. } => {
                 Some("remote.on turns the Remote HUD on; turn it on at the desktop")

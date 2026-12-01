@@ -22,7 +22,7 @@ afterEach(async () => {
 const SEED = seeded({ items: { "acme-demo-101": SAMPLES.item }, questions: { "acme-demo-101-1": SAMPLES.choice } });
 
 /** A gateway that is on but could not listen: the Remote HUD section needs the user. */
-const GATEWAY_FAILED: GatewayView = { enabled: true, port: 18765, listening: false, error: "no web root", pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
+const GATEWAY_FAILED: GatewayView = { enabled: true, port: 18765, listening: false, error: "no web root", pairByItself: true, devicesChangeWhatRuns: false, changes: [], channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
 
 /** A listening gateway with one paired device. */
 const GATEWAY_PAIRED: GatewayView = {
@@ -30,7 +30,7 @@ const GATEWAY_PAIRED: GatewayView = {
   port: 18765,
   listening: true,
   error: null,
-  pairByItself: true,
+  pairByItself: true, devicesChangeWhatRuns: false, changes: [],
   channel: "socket",
   tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } },
   asks: [],
@@ -743,7 +743,7 @@ describe("Changed from default and Search (S9, S10)", () => {
     inbox: [repoDoc("acme/api", { workerFloor: "c2/medium" }), repoDoc("acme/demo", { workerCeiling: "c2/high" }, "2026-11-10T09:01:00.000Z")],
   });
   /** The Remote HUD on, on a port of its own, pair by itself off its default. */
-  const GATEWAY_MOVED: GatewayView = { enabled: true, port: 18800, listening: true, error: null, pairByItself: false, channel: "socket", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
+  const GATEWAY_MOVED: GatewayView = { enabled: true, port: 18800, listening: true, error: null, pairByItself: false, devicesChangeWhatRuns: false, changes: [], channel: "socket", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] };
   const links = () => [...main().querySelectorAll<HTMLElement>("[data-setting-link]")].map((each) => each.dataset["settingLink"]);
   const link = (key: string) => main().querySelector<HTMLElement>(`[data-setting-link="${key}"]`)!;
   const pressLink = (key: string) => userEvent.click(link(key).querySelector<HTMLElement>("button")!);

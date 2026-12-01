@@ -84,7 +84,7 @@ describe("FixtureTransport", () => {
     ]);
     expect(snapshot.hostCandidates).toEqual([]);
     expect(snapshot.github).toEqual({ state: "ok" });
-    expect(snapshot.gateway).toEqual({ enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [] });
+    expect(snapshot.gateway).toEqual({ enabled: false, port: 18765, listening: false, error: null, pairByItself: true, channel: "loopback", tailscale: { state: { kind: "missing" }, dnsName: null, login: null, tagged: false, serve: { kind: "off" } }, asks: [], devices: [], devicesChangeWhatRuns: false, changes: [] });
   });
 
   describe("the gateway, as the engine's rules", () => {

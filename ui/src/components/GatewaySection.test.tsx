@@ -3,7 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { renderUnicode } from "uqr";
 import "../index.css";
-import { DEVICE_MAY_LINE, NO_TAILSCALE_LINE, PAIR_BY_ITSELF_NOTE, PAIRS_AGAIN_LINE, QR_LINE, TAILSCALE_DOWNLOAD, WINDOWS_PAIR_LINE } from "../model/gateway";
+import { DEVICE_MAY_CHANGE_LINE, DEVICE_MAY_LINE, DEVICES_CHANGE_WORDS, NO_TAILSCALE_LINE, PAIR_BY_ITSELF_NOTE, PAIRS_AGAIN_LINE, QR_LINE, TAILSCALE_DOWNLOAD, WINDOWS_PAIR_LINE } from "../model/gateway";
 import { READ_ONLY_TAG, readOnlyLine } from "../model/role";
 import { historyTime } from "../model/time";
 import type { DeviceView } from "../protocol/generated/DeviceView";
@@ -293,7 +293,30 @@ describe("the Remote HUD section, on", () => {
     await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
 
     // The switch alone goes: turning the Remote HUD on and off is an action (D7), which an Apply never undoes.
-    await waitFor(() => expect(remoteRequests(app).filter(({ type }) => type === "gateway.set")).toEqual([{ type: "gateway.set", req: expect.any(String), pairByItself: false }]));
+    await waitFor(() => expect(remoteRequests(app).filter(({ type }) => type === "gateway.set")).toEqual([{ type: "gateway.set", req: expect.any(String), pairByItself: false, devicesChangeWhatRuns: false }]));
+  });
+
+  test("issue #10: paired devices can change commands and instructions, off by default, a switch that waits for Apply", async () => {
+    const app = await openGateway({ gateway: SERVED });
+    const row = within(section()).getByRole("group", { name: DEVICES_CHANGE_WORDS });
+    const toggle = within(row).getByRole("switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(part("device-may")?.textContent).toBe(DEVICE_MAY_LINE);
+
+    await userEvent.click(toggle);
+
+    expect([toggle.getAttribute("aria-checked"), toggle.dataset["tone"]]).toEqual(["true", "staged"]);
+    expect(remoteRequests(app).filter(({ type }) => type === "gateway.set")).toEqual([]);
+    await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+
+    await waitFor(() => expect(remoteRequests(app).filter(({ type }) => type === "gateway.set")).toEqual([{ type: "gateway.set", req: expect.any(String), pairByItself: true, devicesChangeWhatRuns: true }]));
+    await waitFor(() => expect(part("device-may")?.textContent).toBe(DEVICE_MAY_CHANGE_LINE));
+  });
+
+  test("issue #10: a remote tab reads the switch for paired devices and cannot change it", async () => {
+    await openGateway({ role: "remote", gateway: { ...SERVED, devicesChangeWhatRuns: true } });
+    expect(part("devices-change")?.textContent).toBe(`${DEVICES_CHANGE_WORDS}: on`);
+    expect(within(section()).queryByRole("switch")).toBeNull();
   });
 
   test("on_windows_pair_by_itself_says_each_device_waits_for_pair", async () => {

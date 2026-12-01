@@ -2,6 +2,7 @@
 import type { Channel } from "./Channel";
 import type { DeviceView } from "./DeviceView";
 import type { PairingAskView } from "./PairingAskView";
+import type { RemoteChange } from "./RemoteChange";
 import type { TailscaleView } from "./TailscaleView";
 
 /**
@@ -30,6 +31,12 @@ error: string | null,
  */
 pairByItself: boolean, 
 /**
+ * Whether a paired device may change what runs (issue #10, "Paired devices can change
+ * commands and instructions"): stored, set by `gateway.set` at the desktop only; off by
+ * default.
+ */
+devicesChangeWhatRuns: boolean, 
+/**
  * The way Tailscale's requests come in (D1, D2, D17): `socket` on Mac and Linux,
  * `loopback` on Windows and in WSL, and until a read found the program.
  */
@@ -45,4 +52,10 @@ asks: Array<PairingAskView>,
 /**
  * The paired devices, in pairing order.
  */
-devices: Array<DeviceView>, };
+devices: Array<DeviceView>, 
+/**
+ * The changes of what runs paired devices made (issue #10), oldest first: the settings'
+ * history names each device, and each `open` one is a notice on the desktop with Revoke
+ * and Keep.
+ */
+changes: Array<RemoteChange>, };

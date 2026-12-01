@@ -9,7 +9,7 @@ import { engineBaseline } from "../model/allowList";
 import { READ_ONLY_REPO_NOTE } from "../model/role";
 import type { ClassLabels } from "../protocol/generated/ClassLabels";
 import type { RepoView } from "../protocol/generated/RepoView";
-import { flowScopeOf, scopeFile, scopeFlows } from "../model/settings/flows";
+import { flowScopeOf, scopeFile, scopeFlows, whatRunsLocked } from "../model/settings/flows";
 import { reviewerTools } from "../model/reviewRows";
 import { tierWords } from "../model/tiers";
 import type { StepKey } from "../protocol/generated/StepKey";
@@ -89,7 +89,7 @@ export type RepositoriesSectionProps = {
   /** Try again of a repository's failed clone on a machine (`repo.clone`, an action: at once, desktop only). */
   onCloneAgain(repo: string, host: string): void;
   /** What the Flows tab reads: each repository's flows, My defaults, the hosts (the reviewer CLIs they found). */
-  view: Pick<SettingsView, "flows" | "myDefaults" | "hosts" | "role" | "inbox">;
+  view: Pick<SettingsView, "flows" | "myDefaults" | "hosts" | "role" | "inbox" | "gateway">;
   /** The Flows tab's flow and step: the dialog's, so the Models tab's "Set in Rate and ask" opens step 2. */
   flow: FlowId | null;
   onFlow(flow: FlowId): void;
@@ -191,6 +191,7 @@ export function RepositoriesSection({ settings, classes, repos: views, onStage, 
               // Deleting a flow changes what runs (D17): the desktop's only.
               onDeleteFlow={view.role === "remote" ? null : (gone) => onDeleteFlow(current.repo, gone)}
               remote={view.role === "remote"}
+              whatRunsLocked={whatRunsLocked(view, current.repo)}
               readPrompt={readPrompt}
               flowTools={{ reads: readFlows(current.repo), inbox: view.inbox, file: scopeFile(view, current.repo) }}
             />

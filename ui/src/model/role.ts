@@ -6,6 +6,7 @@
  * can disable their controls first. Pure: no DOM.
  */
 import type { EngineState } from "../protocol/generated/EngineState";
+import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { RepoSettings } from "../protocol/generated/RepoSettings";
 import type { Request } from "../protocol/generated/Request";
 import { clockTime } from "./time";
@@ -27,6 +28,7 @@ const DESKTOP_ONLY_REQUESTS: ReadonlySet<Request["type"]> = new Set<Request["typ
   "gateway.set",
   "gateway.pair",
   "gateway.revoke",
+  "gateway.keep",
   "remote.on",
   "remote.off",
   "remote.check",
@@ -51,6 +53,16 @@ export const REMOTE_RAISE_REFUSAL = "a remote tab may lower the floor, the ceili
  */
 export const REMOTE_DEFAULT_LINE = "set back to its default at the desktop";
 
+/**
+ * Whether `role` may change what runs (issue #10): the Setup's command rows, permissions and machines, and a repository
+ * flow's instructions, full prompts, step 9 and own steps. The desktop always; a remote tab only while the desktop's switch
+ * "Paired devices can change commands and instructions" is on (`gateway.devicesChangeWhatRuns`), which the engine reads at
+ * each doc (`remote_edit::judge`), so the HUD restates it to offer the controls first.
+ */
+export function mayChangeWhatRuns(role: Role, gateway: Pick<GatewayView, "devicesChangeWhatRuns"> | null): boolean {
+  return role === "desktop" || gateway?.devicesChangeWhatRuns === true;
+}
+
 /** Whether `role` may send a request of `type`. */
 export function maySend(role: Role, type: Request["type"]): boolean {
   return role === "desktop" || !DESKTOP_ONLY_REQUESTS.has(type);
@@ -71,7 +83,7 @@ export const REMOVE_AT_THE_DESKTOP = "Removing work that is not pushed is done a
 /** The Settings sections whose changes the engine refuses from a remote client, and those changes. */
 const SECTION_CHANGES = {
   hosts: ["hosts.set", "host.test"],
-  gateway: ["gateway.set", "gateway.pair", "gateway.revoke", "remote.on", "remote.off", "remote.check"],
+  gateway: ["gateway.set", "gateway.pair", "gateway.revoke", "gateway.keep", "remote.on", "remote.off", "remote.check"],
 } as const satisfies Record<string, readonly Request["type"][]>;
 
 export type GuardedSection = keyof typeof SECTION_CHANGES;
@@ -110,6 +122,15 @@ export function readOnlyNote(role: Role, section: GuardedSection): { tag: string
  */
 export const PHONE_MAY_LINE =
   "This phone may answer cards, allow or deny, message and pause. Machines, permission lists and model limits stay on the desktop.";
+
+/** Issue #10: the same while the desktop lets paired devices change what runs. */
+export const PHONE_MAY_CHANGE_LINE =
+  "This phone may answer cards, allow or deny, message and pause, and change commands and instructions. Machines and model limits stay on the desktop.";
+
+/** What a phone may do, as the desktop's switch for what runs says (issue #10). */
+export function phoneMayLine(gateway: Pick<GatewayView, "devicesChangeWhatRuns"> | null): string {
+  return mayChangeWhatRuns("remote", gateway) ? PHONE_MAY_CHANGE_LINE : PHONE_MAY_LINE;
+}
 
 /** The engine banner's headline in each state but `ready`. */
 const DESKTOP_HEADLINES: Record<Exclude<EngineState, "ready">, string> = {

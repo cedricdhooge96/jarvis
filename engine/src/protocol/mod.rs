@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -317,6 +317,7 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
                 .clone()
                 .or_else(|| live.gateway.channel_note.clone()),
             pair_by_itself: snapshot.gateway.pair_by_itself,
+            devices_change_what_runs: snapshot.gateway.devices_change_what_runs,
             channel: live.gateway.channel,
             tailscale: tailscale_view(&live.gateway.tailnet, &live.gateway.serve),
             asks: live
@@ -343,6 +344,7 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
                     last_seen_at: device.last_seen_at,
                 })
                 .collect(),
+            changes: snapshot.gateway.changes,
         },
         classes: class_labels(CliAgent::Claude),
         flows,
@@ -1000,6 +1002,7 @@ mod tests {
             json!({"type":"gateway.set","req":"r","enabled":true,"port":18765}),
             json!({"type":"gateway.pair","req":"r"}),
             json!({"type":"gateway.revoke","req":"r","device":"00000000000000a1"}),
+            json!({"type":"gateway.keep","req":"r","change":"1796000000000-repoSetup-r"}),
             json!({"type":"gateway.answer","req":"r","ask":"5e1f0a2b3c4d6e7f","pair":false}),
             json!({"type":"remote.on","req":"r"}),
             json!({"type":"remote.off","req":"r"}),
@@ -2485,6 +2488,13 @@ mod tests {
         (
             14,
             "e24811c5dddc63699cd4d25f7297724b1332e0d73adb89483403d9a4d7483f34",
+        ),
+        // Issue #10: paired devices may change what runs behind the desktop's switch:
+        // `GatewayView`'s `devicesChangeWhatRuns` and `changes` (`RemoteChange`), `gateway.set`'s
+        // `devicesChangeWhatRuns` and `gateway.keep`.
+        (
+            15,
+            "7fbef41dce5c14eb789d2f83b19c3b9e7648b9e87a8c57cea8e491ad320b3a82",
         ),
     ];
 

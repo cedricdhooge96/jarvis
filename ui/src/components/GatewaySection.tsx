@@ -3,7 +3,8 @@ import type { PairingState } from "../hooks/usePairing";
 import { useSendLock } from "../hooks/useSendLock";
 import {
   connectedNow,
-  DEVICE_MAY_LINE,
+  deviceMayLine,
+  DEVICES_CHANGE_WORDS,
   gatewayErrorLine,
   gatewayState,
   groupedCode,
@@ -25,7 +26,7 @@ import {
 import { isReadOnly, readOnlyNote, type Role } from "../model/role";
 import { sectionHelp, sectionLead } from "../model/settings/sections";
 import type { ShownSetting } from "../model/settings/rows";
-import { REMOTE_PAIR_BY_ITSELF_KEY, type SettingKey, type SettingValue } from "../model/settings/settings";
+import { REMOTE_DEVICES_CHANGE_KEY, REMOTE_PAIR_BY_ITSELF_KEY, type SettingKey, type SettingValue } from "../model/settings/settings";
 import { historyTime } from "../model/time";
 import type { DeviceView } from "../protocol/generated/DeviceView";
 import type { GatewayView } from "../protocol/generated/GatewayView";
@@ -69,6 +70,9 @@ export type GatewaySectionProps = {
   onNotice(text: string | null): void;
 };
 
+/** Under the switch for paired devices (issue #10): what stays here whatever it says. */
+const DEVICES_CHANGE_HINT = "Off by default. Set only here. Pairing, machines, model limits and this switch stay on this desktop.";
+
 /** What a copy that the browser refused says in the notice. */
 const COPY_REFUSED = "Not copied: the browser refused the clipboard. Type it from the screen.";
 
@@ -109,6 +113,7 @@ export function GatewaySection({ gateway, settings, onStage, send, clock, role, 
   const switchRef = useRef<HTMLButtonElement>(null);
   const readOnly = isReadOnly(role, "gateway");
   const pairByItself = readOnly ? undefined : settings.find(({ setting }) => setting.key === REMOTE_PAIR_BY_ITSELF_KEY);
+  const devicesChange = readOnly ? undefined : settings.find(({ setting }) => setting.key === REMOTE_DEVICES_CHANGE_KEY);
   const stage = remoteStage(gateway);
   const action = remoteAction(gateway);
   const served = stage.kind === "on";
@@ -322,8 +327,23 @@ export function GatewaySection({ gateway, settings, onStage, send, clock, role, 
           setRevoking({ device, isAsking: true });
         }}
       />
+      {/* Issue #10: the desktop's switch for what paired devices may change; a remote tab reads it only (the engine refuses it from there). */}
+      {devicesChange === undefined ? (
+        <Pane.Note tone="plain" data-part="devices-change">{`${DEVICES_CHANGE_WORDS}: ${gateway.devicesChangeWhatRuns ? "on" : "off"}`}</Pane.Note>
+      ) : (
+        <ShownSettingRow shown={devicesChange} hint={DEVICES_CHANGE_HINT}>
+          <Switch
+            checked={devicesChange.value === true}
+            tone={devicesChange.tone === "staged" ? "staged" : "live"}
+            label={devicesChange.value === true ? "On" : "Off"}
+            aria-label={DEVICES_CHANGE_WORDS}
+            data-action="devices-change"
+            onCheckedChange={(on) => onStage(REMOTE_DEVICES_CHANGE_KEY, on)}
+          />
+        </ShownSettingRow>
+      )}
       <Pane.Note tone="muted" data-part="device-may">
-        {DEVICE_MAY_LINE}
+        {deviceMayLine(gateway)}
       </Pane.Note>
       <ConfirmDialog
         open={revoking.isAsking}

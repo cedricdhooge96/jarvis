@@ -17,6 +17,7 @@ import { stage, type Draft } from "./draft";
 import {
   currentOf,
   descriptorOf,
+  REMOTE_DEVICES_CHANGE_KEY,
   REMOTE_PAIR_BY_ITSELF_KEY,
   repoKeyOf,
   sameValue,
@@ -125,6 +126,7 @@ export function applySteps(view: SettingsView, draft: Draft, now: number): Apply
   const remote = staged.filter(({ setting }) => setting.section === "remote").map(({ setting }) => setting.key);
   const { gateway } = view;
   const pairByItself = valueOf(REMOTE_PAIR_BY_ITSELF_KEY);
+  const devicesChange = valueOf(REMOTE_DEVICES_CHANGE_KEY);
   const gatewayStep: ApplyStep[] =
     remote.length === 0 || gateway === null
       ? []
@@ -136,6 +138,7 @@ export function applySteps(view: SettingsView, draft: Draft, now: number): Apply
               request: {
                 type: "gateway.set",
                 pairByItself: typeof pairByItself === "boolean" ? pairByItself : gateway.pairByItself,
+                devicesChangeWhatRuns: typeof devicesChange === "boolean" ? devicesChange : gateway.devicesChangeWhatRuns,
               },
             },
           },
