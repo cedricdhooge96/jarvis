@@ -428,6 +428,87 @@ const OPTION_LABELS: Readonly<Record<StepOptions["kind"], string>> = {
   afterMerge: "Cherry-pick",
 };
 
+/**
+ * Each built-in step's help (issue #6), opened beside its panel's heading: what the step does, when it runs, and an
+ * example, in at most three sentences, as the engine runs it (`flow`, `checks`, `worker`, `publish`, `follow`, `pr_merge`).
+ */
+export const STEP_HELP: Readonly<Record<BuiltInStep, string>> = {
+  issue:
+    "Reads the Item's GitHub issue, or makes one from your words when the work starts as a request. Its option says how: draft it for you to confirm, create it at once, or make no issue. Example: describe a bug in a sentence and confirm the drafted issue.",
+  rate: "A read-only call rates each Item's size, clarity, novelty, risk and tests, and asks you when something is unclear. The rating picks the Worker's model and effort and whether a plan is needed; this step is the same in every flow. Example: a small, clear fix rated for a light model.",
+  start:
+    "The start card: you say Yes to the Items a batch would start, and each row says where it starts or why it waits. A loose Item starts once it is rated, unless you held it for your Yes. Example: start 3 of the 5 Items now.",
+  claim:
+    "Before an issue's first start Jarvis adds you to its assignees and, with a board, moves its card to the in-progress Status. It runs once per batch and never holds the start. Example: issue #12 assigned to you and moved to In Progress.",
+  design:
+    "When the rating says an Item needs a design, Jarvis asks how to get one: proposals from a design agent, an existing design's URL, or the Worker designs it from the issue. You pick a proposal, and the Worker follows it. Example: three layouts for a new settings page.",
+  plan: "A planner agent writes a short work plan, a plan reviewer checks it, and you approve it on the plan card before the Worker starts. By default it runs when the rating asks for a plan. Example: Outcome, Approach, Changes, Not doing, Done when and You decide.",
+  workspace:
+    "Each Worker works in its own git worktree of the clone, on its own branch, so Items never share files. It copies the Setup's files to copy in first; the install runs with the checks. Example: .env.local copied from your clone.",
+  implement:
+    "The Worker, a Claude Code session in the background, makes the change in its worktree and commits it; it never pushes or opens a PR. Its built-in prompt asks for a failing test first wherever the repository has tests. Example: a fix for #12 with its test.",
+  checks:
+    "Jarvis runs the Setup's install and checks on the Worker's commit, in its worktree. A failing check goes back to the same session as a fix round, three times, then once to a fresh session one model up. Example: pnpm lint fails, the Worker fixes it, the checks pass.",
+  review:
+    "The step's reviewers read the Worker's change before the PR: Claude on another model, a command such as codex, or a PR bot on the PR. Findings of a blocking severity go back to the Worker as fix rounds; the others go into the PR body. Example: an Important finding about a missed null check.",
+  qa: "With a dev server set up, the Worker serves its commit on a port of its own and a QA card asks you to test it. Without a dev server the step is skipped. Example: open the link, try the Export button, and answer the card.",
+  publish:
+    "Jarvis pushes the Worker's commit to the Item's own branch, opens the PR with the Worker's text and asks the Setup's reviewers. The Worker never pushes; a refused push blocks the Item. Example: a PR that closes issue #12.",
+  follow:
+    "Jarvis follows the PR's CI, reviews and conflicts, sends what fails back to the Worker as a fix round, then pushes and answers the review threads. Its options say how a conflict is settled and what happens with PRs Jarvis did not open. Example: a red CI check comes back as a fix round.",
+  merge: "Merges the PR by the option's method once it is ready on its head. On Ask me the merge card waits for your Merge now. Example: squash and merge after CI and the review pass.",
+  afterMerge:
+    "After the merge, a cherry-pick rule can put the change on a release branch: a cherry-pick Worker commits it there and Jarvis opens its PR. Its option says whether that PR merges, asks first, or never merges. Example: Release v2 to release/v2.",
+  investigate:
+    "A Research session reads the code and the issue in its own worktree and commits nothing. It ends on a report: the question, the findings, the evidence and the next steps. Example: why the export times out on large files.",
+  report: "The REPORT card shows the session's report: make an issue for each next step, post it as a comment on the issue, or end with Done. Example: two issues made from its next steps.",
+  questions: "A Brainstorm session asks you one question at a time about the subject, each a card you answer; it edits no file. Example: who uses this screen, and how often?",
+  approaches: "The session lays out two or three approaches with their notes, and you pick one. Example: a page of its own, or a panel in the existing one.",
+  shortDesign:
+    "The session writes a short design on the DESIGN card: goal, approach, parts, not doing and open points. Make issues makes one issue per part; Start a Feature flow starts the work. Example: three issues, one per part.",
+  cleanUp:
+    "Removes the Worker's worktree and branch once the work is done, never a branch with commits that were not pushed. On Ask me the clean-up card asks you first. Example: the worktree of #12 removed after its merge.",
+};
+
+/** Each field's help (issue #6), the same on every step that has it; a step's options say their own (`OPTION_HELP`). */
+export const FIELD_HELP: Readonly<Record<Exclude<FlowField, "options">, string>> = {
+  prompt: "The whole text the step's agent reads: Jarvis's frame of facts and result lines around the text you may edit. Your instructions go at its end. Example: tell the planner to keep plans under five steps.",
+  reviewerPrompt: "The whole text the plan reviewer reads before it approves, doubts or sends a plan back to the planner. Example: ask it to doubt every plan that changes the database.",
+  on: "Whether the step runs in this flow. A required step has no switch, and turning off a step that another needs says so. Example: Manual QA off for a library with no screens.",
+  decides:
+    "Automatic: the step goes on by itself. Ask me: a gold card asks you before its work goes out (the plan, the merge and the clean-up have their own card). Example: Ask me on Open the PR to look before each PR.",
+  model: "The model and effort of the step's agent: the engine's choice, the rating's, or one you fix, never above the repository's highest model. Example: opus, high for the plan.",
+  instructions: "Your own short text, at most 4 KiB, that the step's agent reads under Your instructions in its prompt. Use it for the repository's habits. Example: use the test helpers in src/test.",
+  runWhen:
+    "The one condition under which the step runs: always, when the rating asks, a label on the issue, the paths the change touches, a size at least, or a part. Otherwise the step is skipped and says why. Example: Manual QA only when the change touches src/ui/**.",
+  ifFails:
+    "What the step does once it failed after its fix rounds and its one escalation: Stop (the Item is blocked), Retry once, Ask me on a failure card, or Skip to the next step. Example: Skip for an optional review that may flake.",
+};
+
+/** Each step's options' help (issue #6), by their kind; `none` has no row. */
+export const OPTION_HELP: Readonly<Partial<Record<StepOptions["kind"], string>>> = {
+  issue: "How step 1 makes an issue from your words: draft it for you to confirm, create it at once, or no issue, where your words are the Item. Example: draft and confirm for bugs you describe.",
+  rate: "The rater's model, and what a rating may read: the facts Jarvis read, also GitHub's issue, PR and diff, or everything with Bash and the web, which needs your trust in the repository's issues. Example: GitHub, for issues that link their PRs.",
+  design: "Where your design system lives, which the design agent's proposals follow. Example: docs/design-system.md.",
+  plan: "The fields the plan card shows, in order, and about how many words it holds; a field the planner leaves empty reads none. Example: Quick fix's three fields in 57 words.",
+  implement:
+    "A switch the step keeps for its Worker; the engine does not read it yet. The built-in prompt asks for a failing test first wherever the repository has tests: change that in the full prompt or in Your instructions.",
+  checks:
+    "The fix rounds a failing check gets in the same session before its one escalation. Step 8 runs three today and does not read this number yet. Example: 3.",
+  review:
+    "Who reviews the change, which severities block (their findings go back to the Worker), how many fix rounds they get, and what the reviewers look at first. Example: Claude and codex, blocking on Critical and Important.",
+  openPr: "What step 11 does when the rating found the issue's linked PR: continue on it, or always open a new PR on the Item's own branch. Example: a new PR for a quick task.",
+  follow: "How the Worker settles a conflict with the default branch, by a merge or a rebase, and what Jarvis does with a PR it did not open: follow it, only merge it, or only show it. Example: rebase, and only show the others.",
+  merge: "How the PR merges (squash, merge or rebase) and what a PR that lacks its approvals gets: an ask, a wait, or GitHub's own rules. Example: squash.",
+  afterMerge:
+    "The cherry-pick rule: a project field, a pattern on its value and a branch template, and whether a cherry-pick PR merges, asks first or never merges. Example: Release matching v(\\d+) onto release/$1.",
+};
+
+/** A step's field's help: its options' by their kind, any other field's own. */
+export function fieldHelp(field: FlowField, kind: StepOptions["kind"]): string | undefined {
+  return field === "options" ? OPTION_HELP[kind] : FIELD_HELP[field];
+}
+
 /** The caption of `field` of a step whose options are `kind`. */
 export function fieldLabel(field: StepField, kind: StepOptions["kind"]): string {
   return field === "options" ? OPTION_LABELS[kind] : FIELD_LABELS[field];
@@ -508,6 +589,9 @@ function desktopOnly(step: BuiltInStep, field: StepField): boolean {
   return field === "instructions" || (step === "review" && field === "options");
 }
 
+/** A setting's `help`, where there is one. */
+const withHelp = (help: string | undefined): { help?: string } => (help === undefined ? {} : { help });
+
 /** A crumb of a scope's flows, the flow or "every flow" named last. */
 function crumbOf(scope: FlowScope, where: string): string {
   return scope === MY_DEFAULTS ? `MY DEFAULTS › FLOWS › ${where}` : `REPOSITORIES › ${scope} › FLOWS › ${where}`;
@@ -579,7 +663,9 @@ export function flowSettingsOf(view: SettingsView, scope: FlowScope): Setting[] 
             section: sectionOf(scope),
             crumb: scope === MY_DEFAULTS ? `MY DEFAULTS › FLOWS › ${crumbFlow}` : `REPOSITORIES › ${scope} › FLOWS › ${crumbFlow}`,
             label: `${key === "rate" ? "Step" : `${flow.name} step`} ${step.number} ${step.name}: ${fieldLabel(field, step.settings.options.kind)}`,
-            keywords: ["flow", "step", flow.name, step.name, FIELD_LABELS[field]],
+            // A step's options' help is its own, so Search finds the row by its words; a field's help is every step's.
+            keywords: ["flow", "step", flow.name, step.name, FIELD_LABELS[field], ...(field === "options" ? [OPTION_HELP[step.settings.options.kind] ?? ""] : [])],
+            ...withHelp(fieldHelp(field, step.settings.options.kind)),
             live: canonicalJson(fixed ?? step.settings[field]),
             fallback: canonicalJson(fallbackValue),
             source: source === here ? "set" : "default",
@@ -671,6 +757,7 @@ function promptSettingsOf(view: SettingsView, scope: FlowScope, seen: Set<Settin
             crumb: crumbOf(scope, step.key === "rate" ? "every flow" : flow.name),
             label: `${step.key === "rate" ? "Step" : `${flow.name} step`} ${step.number} ${step.name}: ${FIELD_LABELS[field]}`,
             keywords: ["flow", "step", "prompt", flow.name, step.name],
+            help: FIELD_HELP[field],
             live: set === here ? PROMPT_SET_HERE : canonicalJson(null),
             fallback: canonicalJson(null),
             source: set === here ? "set" : "default",

@@ -7,6 +7,7 @@ import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import type { Request } from "../../protocol/generated/Request";
 import { LOCAL_HOST } from "../../transport/localHost";
+import { SETUP_HELP } from "../../model/settings/setupRows";
 import { atWindow, baselineOf, DESKTOP_WINDOW, mountApp, openSettings, SAMPLES, seeded, settingsDialog, unmountAll, type Mounted } from "../test-support";
 
 afterEach(unmountAll);
@@ -256,4 +257,26 @@ test("the mode and the list are the Permissions tab's: no row of theirs in the S
   await userEvent.type(within(rowOf("Install")).getByRole("textbox", { name: "Install" }), " --x");
   await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
   await waitFor(() => expect(setupDocs(app).at(-1)?.rows.install).toBe("pnpm install --x"));
+});
+
+// Issue #6: every Setup row says what it does on a press of its About, and the section says what it holds.
+test("each Setup row and the section open their help: About Parts says what a part is", async () => {
+  await openSite();
+  for (const label of ["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "Board words"]) {
+    expect(within(rowOf(label)).getByRole("button", { name: `About ${label}` }), label).toBeTruthy();
+  }
+  const text = rowOf("Parts").querySelector<HTMLElement>("[data-part=help]")!;
+  expect(text.checkVisibility()).toBe(false);
+
+  await userEvent.click(within(rowOf("Parts")).getByRole("button", { name: "About Parts" }));
+
+  expect(text.checkVisibility()).toBe(true);
+  expect(text.textContent).toBe(SETUP_HELP.parts);
+  // The section's own About, under its lead.
+  await userEvent.click(within(section().querySelector<HTMLElement>("[data-part=section-head]")!).getByRole("button", { name: "About Repositories" }));
+  expect(section().querySelector<HTMLElement>("[data-part=section-head] [data-part=help]")?.checkVisibility()).toBe(true);
+  // The Permissions and Machines tabs' rows have theirs.
+  for (const name of ["About Mode", "About Always allowed in acme/site", "About Machines"]) {
+    expect(section().querySelector(`[aria-label="${name}"]`), name).not.toBeNull();
+  }
 });

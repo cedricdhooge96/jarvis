@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { EMPTY_DRAFT, stage } from "./draft";
 import { gatewayOf, repoDoc, viewOf } from "./test-support";
 import { changedFromDefault, search, searchHeading } from "./find";
+import { SETUP_HELP } from "./setupRows";
 import { settingsOf } from "./settings";
 
 const keys = (settings: readonly { key: string }[]) => settings.map((setting) => setting.key);
@@ -81,8 +82,10 @@ describe("search", () => {
     // Its eleven Setup rows (the permission mode, the allow list and the Tie too), then its floor and ceiling: the
     // step-shaped rows, the five rules and the rater's settings moved into the flows in user-flow P4.
     expect(keys(search(view, "acme/tools").settings)).toHaveLength(13);
-    // "pr" starts "PR", never the "pr" inside "approvals".
-    expect(keys(search(view, "tools pr").settings)).toEqual(["setup:acme/tools:prTemplate"]);
+    // "pr" starts "PR", never the "pr" inside "approvals": the PR template, and the rows whose help names the PR
+    // (issue #6: Search reads a row's help too), but not the install, whose help says no "PR".
+    expect(keys(search(view, "tools pr").settings)).toEqual(["setup:acme/tools:checks", "setup:acme/tools:reviewers", "setup:acme/tools:prTemplate", "setup:acme/tools:board", "setup:acme/tools:allowList"]);
+    expect(SETUP_HELP.allowList).toMatch(/\bPERMISSION\b/);
   });
 
   test.each([

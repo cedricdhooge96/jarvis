@@ -1,6 +1,7 @@
 import { createContext, use, useId, type ComponentProps, type ReactNode } from "react";
 import { Button } from "./Button";
 import { FOCUS_RING_INSET } from "./focusRing";
+import { HELP_LINE, useHelp } from "./Help";
 import { PRESSED } from "./pressed";
 import { recipe } from "./recipe";
 
@@ -59,7 +60,10 @@ const words = recipe({
 
 const crumb = recipe({ base: "font-mono text-xs text-fg-muted", variants: {}, defaults: {} });
 
-const label = recipe({ base: "text-sm leading-normal font-semibold text-fg", variants: {}, defaults: {} });
+const label = recipe({ base: "min-w-0 text-sm leading-normal font-semibold text-fg", variants: {}, defaults: {} });
+
+/** The label's line with its help's ? after it (issue #6). */
+const labelLine = recipe({ base: HELP_LINE, variants: {}, defaults: {} });
 
 /** The mark line: mono 12px, muted for a default, the accent for a value set here, gold while staged. */
 const mark = recipe({
@@ -179,10 +183,15 @@ export type SettingRowProps =
       landed?: boolean;
       /** Muted lines about this setting ("4 used", what a choice does), inside the row under its control; none by default. */
       hint?: ReactNode;
+      /**
+       * What the setting does, when Jarvis uses it, and an example (issue #6): a ? after the label ("About <label>")
+       * opens it inside the row, under its control and its hint; none by default.
+       */
+      help?: string;
       onOpen?: never;
     })
   /** A link to the setting's own row (Changed and Search, Ruling SP-8): no control here. */
-  | (SettingRowShared & { onOpen(): void; children?: never; place?: never; aside?: never; asideAt?: never; landed?: never; hint?: never });
+  | (SettingRowShared & { onOpen(): void; children?: never; place?: never; aside?: never; asideAt?: never; landed?: never; hint?: never; help?: never });
 
 function Words({
   label: name,
@@ -193,7 +202,13 @@ function Words({
   kind,
   place = "end",
   lead = false,
-}: Pick<SettingRowShared, "label" | "mark" | "tone" | "crumb"> & { labelId?: string; kind: "control" | "link"; place?: "end" | "under" | "fill"; lead?: boolean }) {
+  help = null,
+}: Pick<SettingRowShared, "label" | "mark" | "tone" | "crumb"> & { labelId?: string; kind: "control" | "link"; place?: "end" | "under" | "fill"; lead?: boolean; help?: ReactNode }) {
+  const named = (
+    <span id={labelId} data-part="label" className={label()}>
+      {name}
+    </span>
+  );
   return (
     <span className={words({ place, lead: lead ? "yes" : "no" })}>
       {where === undefined ? null : (
@@ -201,9 +216,14 @@ function Words({
           {where}
         </span>
       )}
-      <span id={labelId} data-part="label" className={label()}>
-        {name}
-      </span>
+      {help === null ? (
+        named
+      ) : (
+        <span className={labelLine()}>
+          {named}
+          {help}
+        </span>
+      )}
       <span data-part={tone === "staged" ? "staged-mark" : "mark"} className={mark({ tone, kind })}>
         {line}
       </span>
@@ -230,8 +250,9 @@ function SettingRowRoot(props: SettingRowProps) {
   );
 }
 
-function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: backTo = "default", onOpen, place = "end", aside: after, asideAt = "end", landed = false, hint, children, ...div }: SettingRowProps) {
+function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: backTo = "default", onOpen, place = "end", aside: after, asideAt = "end", landed = false, hint, help: helpWords, children, ...div }: SettingRowProps) {
   const labelId = useId();
+  const help = useHelp(name, helpWords);
   const way = BACK[backTo];
   const useDefault =
     onUseDefault === undefined ? null : (
@@ -257,7 +278,7 @@ function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: 
     // The card's columns: the words, the control (a field and a line's action), the chip and Reset (issue #5).
     return (
       <div role="group" aria-labelledby={labelId} {...div} data-landed={landed ? "" : undefined} className={row({ kind: "fill", tone, landed: landed ? "yes" : "no", align: "baseline" })}>
-        <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} />
+        <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} help={help.toggle} />
         <div data-part="control" className={slot({ place })}>
           {children}
         </div>
@@ -272,12 +293,13 @@ function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: 
             {hint}
           </div>
         )}
+        {help.text}
       </div>
     );
   }
   return (
     <div role="group" aria-labelledby={labelId} {...div} data-landed={landed ? "" : undefined} className={row({ kind: "control", tone, landed: landed ? "yes" : "no", align: "center" })}>
-      <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} lead={asideAt === "name" && hasAside} />
+      <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} lead={asideAt === "name" && hasAside} help={help.toggle} />
       {useDefault}
       {asideAt !== "head" || !hasAside ? null : (
         <div data-part="aside" className={aside({ at: asideAt })}>
@@ -297,6 +319,7 @@ function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: 
           {hint}
         </div>
       )}
+      {help.text}
     </div>
   );
 }

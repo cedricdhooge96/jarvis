@@ -35,6 +35,8 @@ export type Setting = {
   label: string;
   /** More words Search finds it by. */
   keywords: readonly string[];
+  /** What it does, when Jarvis uses it, and an example (issue #6): its row's help, which a press opens; none for a row with none. */
+  help?: string;
   /** What is true now: a rule's effective value. */
   live: SettingValue;
   /** Its default: a rule's, the Remote HUD's pair by itself on. */
@@ -81,7 +83,7 @@ export type Setting = {
 };
 
 /** What a key says of its setting with no view. */
-export type Descriptor = Pick<Setting, "section" | "crumb" | "label" | "keywords" | "fallback" | "show">;
+export type Descriptor = Pick<Setting, "section" | "crumb" | "label" | "keywords" | "fallback" | "show" | "help">;
 
 export const REMOTE_PAIR_BY_ITSELF_KEY = "remote.pairByItself";
 
@@ -133,6 +135,16 @@ const RULE_LABELS: { readonly [K in RepoSettingKey]: string } = {
   workerCeiling: "Highest model",
 };
 
+/**
+ * The Workers' bounds' help (issue #6), as `routing` and `dispatch` clamp a Tier: the rating picks a model and an effort,
+ * the bounds clamp it at each start. My defaults' bounds read it too.
+ */
+export const RULE_HELP: { readonly [K in RepoSettingKey]: string } = {
+  workerFloor: "The weakest model and effort a Worker of this repository starts on. Jarvis picks each Item's model and effort from its rating and raises it to this floor at each start. Example: haiku, medium.",
+  workerCeiling:
+    "The strongest model and effort a Worker or an agent of this repository runs on. Jarvis lowers a start to it, and an escalation goes past it only when you answer Try once on its card. Example: opus, high.",
+};
+
 /** A setting's caption. */
 export function ruleLabel(rule: RepoSettingKey): string {
   return RULE_LABELS[rule];
@@ -155,10 +167,14 @@ function ruleKeywords(rule: RepoSettingKey, classes: ClassLabels | null): string
     workerFloor: ["worker", "floor", "lowest", "tier", "model", "effort"],
     workerCeiling: ["worker", "ceiling", "highest", "tier", "model", "effort", "billing"],
   };
-  return [rule, ...more[rule], ...values];
+  return [rule, ...more[rule], ...values, RULE_HELP[rule]];
 }
 
 const REMOTE = "REMOTE HUD";
+
+/** Pair by itself's help (issue #6), as `domain::tailnet` judges a join (D3). */
+const PAIR_BY_ITSELF_HELP =
+  "While it is on, a device that joins through Tailscale as your own Tailscale user pairs with no code. Any other device types the one-time code and waits for your PAIR. Example: your phone, signed in to your tailnet as you.";
 
 // Limits and usage's settings (agents at once per machine, the usage rules) are `limits.ts`'s (P3 Task 17, board 5.16).
 const FIXED: Readonly<Record<SettingKey, Descriptor>> = {
@@ -167,7 +183,8 @@ const FIXED: Readonly<Record<SettingKey, Descriptor>> = {
     section: "remote",
     crumb: REMOTE,
     label: "Pair by itself",
-    keywords: ["tailscale", "pair", "by itself", "phone", "devices", "remote"],
+    keywords: ["tailscale", "pair", "by itself", "phone", "devices", "remote", PAIR_BY_ITSELF_HELP],
+    help: PAIR_BY_ITSELF_HELP,
     fallback: true,
     show: (value) => (value === true ? "on" : "off"),
   },
@@ -197,6 +214,7 @@ export function descriptorOf(key: SettingKey, classes: ClassLabels | null = null
     crumb: `REPOSITORIES › ${repo}`,
     label: ruleLabel(rule),
     keywords: ruleKeywords(rule, classes),
+    help: RULE_HELP[rule],
     fallback: REPO_DEFAULTS[rule],
     show: (value) => (value === null ? `default (${ruleWords(REPO_DEFAULTS[rule], classes)})` : ruleWords(value, classes)),
   };

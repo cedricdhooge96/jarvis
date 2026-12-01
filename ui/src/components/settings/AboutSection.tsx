@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { useUpdater, type Updater } from "../../hooks/useUpdater";
 import { hasLiveAgent } from "../../model/workspace";
 import { agentWindowsText, githubFact, NOT_READ_YET } from "../../model/settings/about";
-import { sectionLead } from "../../model/settings/sections";
+import { sectionHelp, sectionLead } from "../../model/settings/sections";
 import { INSTALL_DETAIL, installable, installQuestion, readLine, type UpdateLine } from "../../model/settings/update";
 import type { SettingsView } from "../../model/settings/view";
 import { PROTOCOL_VERSION } from "../../protocol/version";
@@ -31,7 +31,7 @@ export type AboutSectionProps = {
  */
 export function AboutSection({ view, clock, shell }: AboutSectionProps) {
   return (
-    <Dialog.Section look="page" title="About" lead={sectionLead("about")} data-part="about">
+    <Dialog.Section look="page" title="About" lead={sectionLead("about")} help={sectionHelp("about")} data-part="about">
       {shell === null ? (
         <FactList look="panel" data-part="about-facts">
           <RunningFacts view={view} clock={clock} />

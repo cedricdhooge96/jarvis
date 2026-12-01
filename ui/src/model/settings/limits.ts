@@ -43,6 +43,18 @@ export const USAGE_RULE_WORDS: Readonly<Record<UsageRule, { lead: string; name: 
   holdAbove: { lead: "Hold all starts above", name: "Hold all starts" },
 };
 
+/**
+ * The help of Limits and usage's rows (issue #6), as the engine holds a start (`dispatch::Places`, `routing::window`,
+ * `rules::usage_hold`, `start_card::ask_rate`).
+ */
+export const LIMITS_HELP = {
+  agents: "How many agents run at the same time on this machine, from 1 to 4. A start waits until both its batch and this machine have a free place. Example: 2 on a laptop you also work on.",
+  askAbove: "Above this share of the week's usage, every start asks you first with a usage card. Jarvis reads the usage from the agent tool's own calls. Example: 80 %.",
+  holdAbove:
+    "Above this share of either usage window, five hours or seven days, starts wait with no card, and so do the one-shot calls such as ratings and reviews. They go on once the usage drops. Example: 95 %.",
+  rateAskAbove: "When a batch would rate more Items than this, it asks you first: Rate these Items?, Rate or Not now. Each rating is a call of the agent tool. Example: 10.",
+} as const;
+
 /** Why a threshold is refused: the meters count 0 to 100. */
 export const THRESHOLD_RANGE = "A whole number from 1 to 100.";
 
@@ -104,7 +116,8 @@ export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
       section: "limits",
       crumb: CRUMB,
       label: `Agents at once on ${host}`,
-      keywords: ["agents", "at once", "machine", "workers", host],
+      keywords: ["agents", "at once", "machine", "workers", host, LIMITS_HELP.agents],
+      help: LIMITS_HELP.agents,
       fallback: DEFAULT_AGENTS,
       show: (value) => String(value),
     };
@@ -114,7 +127,8 @@ export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
       section: "limits",
       crumb: CRUMB,
       label: "Ask before rating more than",
-      keywords: ["rate", "rating", "items", "usage", "ask", "source"],
+      keywords: ["rate", "rating", "items", "usage", "ask", "source", LIMITS_HELP.rateAskAbove],
+      help: LIMITS_HELP.rateAskAbove,
       fallback: DEFAULT_RATE_ASK_ABOVE,
       show: (value) => `${String(value)} Items`,
     };
@@ -124,9 +138,10 @@ export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
     return null;
   }
   const { lead, name } = USAGE_RULE_WORDS[named.rule];
+  const help = LIMITS_HELP[named.rule];
   return named.part === "on"
-    ? { section: "limits", crumb: CRUMB, label: name, keywords: ["usage", "rule", "week", lead], fallback: true, show: (value) => (value === true ? "on" : "off") }
-    : { section: "limits", crumb: CRUMB, label: `${name} above`, keywords: ["usage", "rule", "percent", "week", lead], fallback: USAGE_RULE_DEFAULTS[named.rule], show: percent };
+    ? { section: "limits", crumb: CRUMB, label: name, keywords: ["usage", "rule", "week", lead, help], help, fallback: true, show: (value) => (value === true ? "on" : "off") }
+    : { section: "limits", crumb: CRUMB, label: `${name} above`, keywords: ["usage", "rule", "percent", "week", lead, help], help, fallback: USAGE_RULE_DEFAULTS[named.rule], show: percent };
 }
 
 /**

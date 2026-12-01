@@ -7,7 +7,7 @@ import { counted } from "../model/settings/apply";
 import { changesOf, type Change } from "../model/settings/draft";
 import { changedFromDefault, search } from "../model/settings/find";
 import { settingElementId, shownSettings, type ShownSetting } from "../model/settings/rows";
-import { firstSection, sectionLead, sectionRows, stepShows, type SectionId, type SectionRow } from "../model/settings/sections";
+import { firstSection, sectionHelp, sectionLead, sectionRows, stepShows, type SectionId, type SectionRow } from "../model/settings/sections";
 import type { SetupTarget } from "../model/setupCard";
 import { layeredRepoOf, repoKeyOf, settingsOf, type Setting, type SettingKey, type SettingValue } from "../model/settings/settings";
 import { EMPTY_SETUP, inboxRepoSetup, pageOfSetupRow, repoPageOf, setupKeyOf, type RepoPage } from "../model/settings/setupRows";
@@ -593,7 +593,7 @@ function SectionBody({ section, view, settings, staged, repo, onChooseRepo, flow
       return <MachinesSection hosts={view.hosts} candidates={candidates} send={send} shell={shell} role={view.role} onNotice={onNotice} sshAdd={sshAdd} />;
     case "remote":
       return view.gateway === null ? (
-        <Dialog.Section look="page" title="Remote HUD" lead={sectionLead("remote")}>
+        <Dialog.Section look="page" title="Remote HUD" lead={sectionLead("remote")} help={sectionHelp("remote")}>
           <Dialog.Note>The engine has not said yet.</Dialog.Note>
         </Dialog.Section>
       ) : (

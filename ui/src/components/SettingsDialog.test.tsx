@@ -260,7 +260,7 @@ describe("the APP group's sections by role", () => {
     const labels = [row("about"), row("quit")].map((each) => each.querySelector("[data-part=label]")!.textContent);
     await userEvent.click(row("about"));
     const about = dialog().querySelector<HTMLElement>("[data-part=about]")!;
-    const facts = [within(about).queryByText(`v${FIXTURE_ENGINE_VERSION}`) !== null, within(about).queryByText(String(PROTOCOL_VERSION)) !== null, about.querySelector("button")];
+    const facts = [within(about).queryByText(`v${FIXTURE_ENGINE_VERSION}`) !== null, within(about).queryByText(String(PROTOCOL_VERSION)) !== null, about.querySelector("button:not([data-action=toggle-help])")];
     await userEvent.click(row("quit"));
     const signOut = dialog().querySelector<HTMLElement>("[data-part=quit-section]")!;
 

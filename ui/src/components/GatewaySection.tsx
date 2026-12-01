@@ -23,7 +23,7 @@ import {
   type RemoteStage,
 } from "../model/gateway";
 import { isReadOnly, readOnlyNote, type Role } from "../model/role";
-import { sectionLead } from "../model/settings/sections";
+import { sectionHelp, sectionLead } from "../model/settings/sections";
 import type { ShownSetting } from "../model/settings/rows";
 import { REMOTE_PAIR_BY_ITSELF_KEY, type SettingKey, type SettingValue } from "../model/settings/settings";
 import { historyTime } from "../model/time";
@@ -284,7 +284,7 @@ export function GatewaySection({ gateway, settings, onStage, send, clock, role, 
   );
 
   return (
-    <Dialog.Section look="page" title="Remote HUD" lead={sectionLead("remote")} data-part="gateway" readOnly={readOnlyNote(role, "gateway")}>
+    <Dialog.Section look="page" title="Remote HUD" lead={sectionLead("remote")} help={sectionHelp("remote")} data-part="gateway" readOnly={readOnlyNote(role, "gateway")}>
       {error}
       {readOnly ? (
         <Pane.Note tone="plain" data-part="remote-state">

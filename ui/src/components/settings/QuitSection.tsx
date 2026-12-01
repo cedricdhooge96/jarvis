@@ -31,9 +31,9 @@ export type QuitSectionProps = {
  * out, its section named Sign out (Review Focus 5: it has no Restart and no Quit). About holds the facts.
  */
 export function QuitSection({ role, shell, restart, staged, onForget, onNotice }: QuitSectionProps) {
-  const { title, lead } = quitHead(role);
+  const { title, lead, help } = quitHead(role);
   return (
-    <Dialog.Section look="page" title={title} lead={lead} data-part="quit-section">
+    <Dialog.Section look="page" title={title} lead={lead} help={help} data-part="quit-section">
       {shell !== null ? <DesktopActions shell={shell} restart={restart} staged={staged} onNotice={onNotice} /> : onForget !== null ? <RemoteActions onForget={onForget} /> : null}
     </Dialog.Section>
   );

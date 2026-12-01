@@ -371,7 +371,8 @@ describe("the gateway's error", () => {
 describe("the Remote HUD section on a remote client", () => {
   test("a_remote_tab_shows_the_section_read_only_and_no_qr_code", async () => {
     const app = await openGateway({ role: "remote", gateway: { ...SERVED, tailscale: { ...SERVED.tailscale, login: null }, devices: [{ ...PHONE, connected: true }, LAPTOP] } });
-    const controls = [...section().querySelectorAll("button, input, a, [role=switch]")].filter((control) => control.closest("dialog") === section().closest("dialog"));
+    // Help's About (issue #6) reads, so a remote tab has it too.
+    const controls = [...section().querySelectorAll("button:not([data-action=toggle-help]), input, a, [role=switch]")].filter((control) => control.closest("dialog") === section().closest("dialog"));
     expect(controls).toEqual([]);
     expect([part("read-only-tag")?.textContent, part("read-only")?.textContent]).toEqual([READ_ONLY_TAG, readOnlyLine("gateway")]);
     expect(part("remote-state")?.textContent).toBe("on");

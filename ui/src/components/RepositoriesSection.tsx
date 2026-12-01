@@ -24,7 +24,7 @@ import { SetupTab } from "./settings/SetupTab";
 import { ShownSettingRow } from "./settings/ShownSettingRow";
 import { ActionsList } from "./ui/ActionsRow";
 import { Button } from "./ui/Button";
-import { sectionLead } from "../model/settings/sections";
+import { sectionHelp, sectionLead } from "../model/settings/sections";
 import { Dialog } from "./ui/Dialog";
 import { Pane } from "./ui/Pane";
 import { ReasonList } from "./ui/ReasonList";
@@ -128,7 +128,7 @@ export function RepositoriesSection({ settings, classes, repos: views, onStage, 
   const listId = useId();
 
   return (
-    <Dialog.Section look="page" title="Repositories" lead={sectionLead("repositories")} data-part="repositories">
+    <Dialog.Section look="page" title="Repositories" lead={sectionLead("repositories")} help={sectionHelp("repositories")} data-part="repositories">
       {/* The repositories' tabs, and "+ Connect a repository" at the line's end (board 3.11), under them on a short line. */}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         {current === undefined ? null : (

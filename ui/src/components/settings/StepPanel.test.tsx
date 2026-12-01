@@ -6,6 +6,7 @@ import { flowCase } from "../../transport/fixtureViews";
 import type { FlowLayer } from "../../protocol/generated/FlowLayer";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import { emptyFlowPatch, emptyLayer, emptyPatch } from "../../model/flowLayers";
+import { FIELD_HELP, OPTION_HELP, STEP_HELP } from "../../model/settings/flows";
 import { cleanUp, flowsDoc, flowsDocsSent, openFlows, planReviewerFrame, promptAt, SET_HERE } from "./flows-test-support";
 
 afterEach(cleanUp);
@@ -339,4 +340,26 @@ test("a reviewer's name is in the text face; only a command is mono (Ruling R50)
   const name = group().querySelector<HTMLElement>("[data-reviewer='1'] [data-part=entry-text]")!;
   const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim().split(",")[0]!;
   expect(getComputedStyle(name).fontFamily.split(",")[0]).not.toBe(mono);
+});
+
+// Issue #6: a step says what it does beside its heading, and each of its values on its row: Run when, If it fails, Who
+// decides and its own options.
+test("a step and each of its values open their help", async () => {
+  await openFlows();
+  await select("review");
+
+  await userEvent.click(within(panel()).getByRole("button", { name: "About step 9 Review" }));
+  const stepHelp = [...panel().querySelectorAll<HTMLElement>("[data-part=help]")].find((each) => each.textContent === STEP_HELP.review);
+  expect(stepHelp?.checkVisibility()).toBe(true);
+  for (const [name, help] of [
+    ["Who decides", FIELD_HELP.decides],
+    ["Run when", FIELD_HELP.runWhen],
+    ["If it fails", FIELD_HELP.ifFails],
+  ] as const) {
+    await userEvent.click(within(row(name)).getByRole("button", { name: `About ${name}` }));
+    expect(row(name).querySelector<HTMLElement>("[data-part=help]")?.textContent, name).toBe(help);
+  }
+  await select("publish");
+  await userEvent.click(within(row("Linked PR")).getByRole("button", { name: "About Linked PR" }));
+  expect(row("Linked PR").querySelector<HTMLElement>("[data-part=help]")?.textContent).toBe(OPTION_HELP.openPr);
 });

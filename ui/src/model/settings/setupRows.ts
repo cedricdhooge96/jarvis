@@ -55,6 +55,33 @@ export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
   machines: "Machines",
 };
 
+/**
+ * Each row's help (issue #6): what it does, when Jarvis uses it, and an example, in at most three sentences, as the
+ * engine does it (`repo_setup`, `checks`, `worker`, `allow_list`, `dispatch`). Its row opens it (`SettingRow`'s
+ * `help`), and Search finds the row by its words.
+ */
+export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
+  install: "The command that installs the dependencies in the Worker's worktree. The Checks step runs it first, before the checks, and only when a check is set. Example: pnpm install --frozen-lockfile.",
+  checks:
+    "The commands that must pass on the Worker's change before Jarvis opens its PR; a failing one goes back to the same session as a fix round. Each is one line run in the Worker's worktree with no shell, so no &&, | or quotes. Example: pnpm lint.",
+  devServer:
+    "The command that starts the repository's dev server and the port it listens on, for manual QA. Once the checks pass, the Worker serves its change on a port of its own, one of the 16 from 10 above this one. Example: pnpm dev on port 3000.",
+  reviewers: "Who Jarvis asks to review each PR it opens: the owners in the repository's CODEOWNERS file, a list of logins, or nobody. Jarvis never asks you. Example: a list with alice, bob.",
+  parts:
+    "A folder of a monorepo with checks of its own. The Checks step runs a part's checks only when a change touches a file in that folder; the whole repository's checks always run. Example: packages/web with pnpm --filter web test.",
+  filesToCopy:
+    "Files your clone has that git ignores, which a new worktree lacks: the Worker copies them from your clone into its worktree first. Jarvis does not count them as changes. Example: .env.local.",
+  prTemplate: "The file in the worktree whose shape the Worker's PR text follows. With none, the PR says what changed, why, and how it was tested. Example: .github/PULL_REQUEST_TEMPLATE.md.",
+  board:
+    "The Status words Jarvis moves an Item's project card to (in progress at the claim, in review once its PR is open, on hold, done) and the project fields the rating reads, such as Size. With no board Jarvis moves no card. Example: In Progress, In Review, On Hold, Done.",
+  permissionMode:
+    "How an agent's commands get through, at every start and resume. Safe auto lets the agent tool's own safety check pass safe commands; Ask for every command lets file edits through and sends any command not on the list to you as a PERMISSION card. Example: Ask for a repository that deploys from scripts.",
+  allowList:
+    "Commands an agent of this repository runs without a PERMISSION card: an exact command, or a prefix that lets every command starting with its words run. A proposed command grants nothing until you tick it. Example: pnpm test.",
+  machines:
+    "The machines this repository's agents run on: all ticked machines in the Machines list's order, or an order of your own. A start goes to the first of them that is up, holds the clone and has a free place; one in your order without the clone gets one. Example: this machine first, then an SSH machine.",
+};
+
 /** More words Search finds a row by. */
 const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
   install: ["setup", "install", "command", "lockfile"],
@@ -588,7 +615,7 @@ function rowsOf(view: SettingsView, repo: string): { row: SetupRow; shown: Shown
 }
 
 /** A setting of a Setup row with no view (a staged key whose repository went): its caption and words. */
-export function setupDescriptorOf(key: SettingKey): Pick<Setting, "section" | "crumb" | "label" | "keywords" | "fallback" | "show"> | null {
+export function setupDescriptorOf(key: SettingKey): Pick<Setting, "section" | "crumb" | "label" | "keywords" | "fallback" | "show" | "help"> | null {
   const named = setupKeyOf(key);
   if (named === null) {
     return null;
@@ -598,7 +625,9 @@ export function setupDescriptorOf(key: SettingKey): Pick<Setting, "section" | "c
     section: "repositories",
     crumb: `REPOSITORIES › ${repo}`,
     label: SETUP_LABELS[row],
-    keywords: [row, ...KEYWORDS[row]],
+    // Its help's words too (issue #6): "monorepo" finds Parts.
+    keywords: [row, ...KEYWORDS[row], SETUP_HELP[row]],
+    help: SETUP_HELP[row],
     fallback: null,
     show: (value) => (value === null ? "back one layer" : shownWords(row, value)),
   };

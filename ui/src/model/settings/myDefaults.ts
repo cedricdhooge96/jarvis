@@ -13,8 +13,8 @@ import { inboxMyDefaults } from "../inboxDocs";
 import { REPO_DEFAULTS, REPO_SETTING_VALUES } from "../repoSettings";
 import { tierWords } from "../tiers";
 import { layerWith, MY_DEFAULTS, stagedOf as stagedFlows } from "./flows";
-import type { Descriptor, Setting, SettingKey, SettingValue } from "./settings";
-import { canonicalJson, setupValueOf } from "./setupRows";
+import { RULE_HELP, type Descriptor, type Setting, type SettingKey, type SettingValue } from "./settings";
+import { canonicalJson, SETUP_HELP, setupValueOf } from "./setupRows";
 import type { SettingsView } from "./view";
 
 /** My defaults' own values, beside its flows. */
@@ -45,6 +45,14 @@ const KEYWORDS: Readonly<Record<MineField, readonly string[]>> = {
   allowList: ["my defaults", "permissions", "allow", "always", "commands"],
   workerFloor: ["my defaults", "models", "worker", "floor", "lowest"],
   workerCeiling: ["my defaults", "models", "worker", "ceiling", "highest"],
+};
+
+/** Each field's help: a repository's row's (issue #6), read when asked (the maps sit in modules that import this one). */
+const HELP: Readonly<Record<MineField, () => string>> = {
+  permissionMode: () => SETUP_HELP.permissionMode,
+  allowList: () => SETUP_HELP.allowList,
+  workerFloor: () => RULE_HELP.workerFloor,
+  workerCeiling: () => RULE_HELP.workerCeiling,
 };
 
 const MODE_WORDS: Readonly<Record<PermissionMode, string>> = { safeAuto: "Safe auto", ask: "Ask for every command" };
@@ -82,7 +90,9 @@ export function mineDescriptorOf(key: SettingKey): Descriptor | null {
     section: "myDefaults",
     crumb: field === "permissionMode" || field === "allowList" ? "MY DEFAULTS › PERMISSIONS" : "MY DEFAULTS › MODELS",
     label: LABELS[field],
-    keywords: KEYWORDS[field],
+    // The same help as a repository's row (issue #6), and its words for Search.
+    keywords: [...KEYWORDS[field], HELP[field]()],
+    help: HELP[field](),
     fallback: canonicalJson(BUILT_IN[field]),
     show: (value) => (value === null ? `default (${wordsOf(field, BUILT_IN[field], null)})` : wordsOf(field, setupValueOf(value), null)),
   };

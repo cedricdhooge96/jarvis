@@ -27,6 +27,9 @@ const foldToggle = recipe({
 /** The +/− box, which carries the toggle's focus ring. */
 const BOX = `grid size-6 place-items-center border border-edge font-mono text-base leading-none group-hover/fold:border-accent-hover group-hover/fold:text-accent-hover ${PRESSED_IN_GROUP.fold} group-focus-visible/fold:outline-2 group-focus-visible/fold:outline-offset-2 group-focus-visible/fold:outline-focus`;
 
+/** The help's box (issue #6): the fold's box with a ?, in the accent and tinted while its help is open. */
+const HELP_BOX = `${BOX} group-aria-expanded/fold:border-accent group-aria-expanded/fold:bg-accent-tint group-aria-expanded/fold:text-accent`;
+
 export type FoldToggleProps = Omit<
   ComponentProps<"button">,
   "className" | "style" | "children" | "type" | "onClick" | "aria-label" | "aria-expanded" | "aria-controls"
@@ -107,5 +110,36 @@ function FoldToggleChip({ expanded, onToggle, label, controls, ...button }: Fold
   );
 }
 
-/** `FoldToggle` is the icon-only box; `FoldToggle.Link` is its words alone; `FoldToggle.Chip` its words in a chip. */
-export const FoldToggle = Object.assign(FoldToggleRoot, { Link: FoldToggleLink, Chip: FoldToggleChip });
+/**
+ * The ? box that opens and folds a part's help (issue #6, `useHelp`): the icon toggle's 44px hit area and 24px box, a ?
+ * in it whatever its state, the box in the accent and tinted while the help is open; named by `label` ("About Parts"),
+ * which is its tooltip too.
+ */
+function FoldToggleHelp({ expanded, onToggle, label, controls, ...button }: Omit<FoldToggleProps, "word">) {
+  const { trigger, tooltip } = useTooltip<HTMLButtonElement>(label, { ...button, "aria-label": label });
+  return (
+    <>
+      <button
+        type="button"
+        {...button}
+        {...trigger}
+        aria-expanded={expanded}
+        aria-controls={controls}
+        aria-label={label}
+        className={foldToggle({ look: "icon" })}
+        onClick={onToggle}
+      >
+        <span className={HELP_BOX} aria-hidden="true">
+          ?
+        </span>
+      </button>
+      {tooltip}
+    </>
+  );
+}
+
+/**
+ * `FoldToggle` is the icon-only box; `FoldToggle.Link` is its words alone; `FoldToggle.Chip` its words in a chip;
+ * `FoldToggle.Help` the ? box of a part's help.
+ */
+export const FoldToggle = Object.assign(FoldToggleRoot, { Link: FoldToggleLink, Chip: FoldToggleChip, Help: FoldToggleHelp });

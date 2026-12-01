@@ -611,3 +611,21 @@ test("a sheet sits at the window's foot, its full width, under the accent's edge
     expect(within(sheet).getByRole("heading", { name: "Step 9 Review" })).toBeTruthy();
   });
 });
+
+// Issue #6: a page section's help opens under its lead from the ? at the lead's end.
+test("a page Dialog.Section with help puts About <title> after its lead, and its words under the lead once pressed", async () => {
+  render(
+    <Dialog.Section look="page" title="Repositories" lead="What Jarvis may do." help="Each repository Jarvis works in.">
+      <p>acme/demo</p>
+    </Dialog.Section>,
+  );
+  const section = screen.getByRole("region", { name: "Repositories" });
+  const head = section.querySelector<HTMLElement>("[data-part=section-head]")!;
+  const toggle = within(head).getByRole("button", { name: "About Repositories" });
+  const text = head.querySelector<HTMLElement>("[data-part=help]")!;
+  expect(text.checkVisibility()).toBe(false);
+
+  await userEvent.click(toggle);
+  expect([text.checkVisibility(), text.textContent]).toEqual([true, "Each repository Jarvis works in."]);
+  expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(head.querySelector<HTMLElement>("[data-part=lead]")!.getBoundingClientRect().bottom);
+});
