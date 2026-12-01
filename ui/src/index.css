@@ -185,6 +185,14 @@
   /* Component: the reactor's own levers. */
   --color-reactor-housing: var(--color-housing);
   --color-reactor-shell: var(--color-core-shell);
+  /*
+   * Component: a selected hive cell's line (issue #34) and the keyline it lies on, outside the cell's ring. Beside a
+   * ring the focus colour alone reads 2.2:1 to red, 1.3 to gold and 1.2 to green, and no colour reads 3:1 to the field
+   * and to red and gold at once; on the keyline, the line reads 14.6:1 and the keyline 6.6:1 to red, 11.2 to gold and
+   * 12.3 to green (tokens.test.ts).
+   */
+  --color-cell-selection: var(--color-focus);
+  --color-cell-selection-keyline: var(--color-surface-field);
   --color-scrollbar-thumb: var(--color-edge);
   /* Component: the QR code's ground and modules (board 7.4), the one light part of the HUD, so any phone's camera reads it. */
   --color-qr-ground: var(--color-white);
@@ -451,6 +459,9 @@
 
   .cell {
     --glow: var(--cell-ink, var(--color-accent));
+    /* The lift a hovered and a selected cell share (issue #34): a glow around the cell, and the accent in its fill. */
+    --lift-glow: drop-shadow(0 0 10px color-mix(in srgb, var(--glow) 45%, transparent));
+    --lift-fill: color-mix(in srgb, var(--cell-fill, var(--color-surface-cell)), var(--color-accent) 10%);
     position: absolute;
     left: var(--x);
     top: var(--y);
@@ -676,8 +687,32 @@
   }
 
   /*
-   * The outline, outside the state's ring, which stays (R13): the selection's 1px, the keyboard focus's 2px, an
-   * open phone fold's group and a press. None shows by default.
+   * A selected cell's line (issue #34): 3px, wider than any ring (2.4px at most) and than focus's and a press's 2px
+   * outline, outside the ring, which stays, so the selection and the state show together. It lies on a keyline of the
+   * hive's own colour, 1.5px on each side, so it keeps 3:1 beside a neighbour's red, gold or green ring and on the hive
+   * (`--color-cell-selection`). Scaled out past the outline, so the keyline clears the cell's own ring on a desktop and
+   * a phone, and focus's outline shows inside it.
+   */
+  .cell-selection,
+  .cell-selection-keyline {
+    transform: scale(1.1);
+    transform-box: view-box;
+    transform-origin: center;
+  }
+
+  .cell-selection {
+    stroke: var(--color-cell-selection);
+    stroke-width: 3px;
+  }
+
+  .cell-selection-keyline {
+    stroke: var(--color-cell-selection-keyline);
+    stroke-width: 6px;
+  }
+
+  /*
+   * The outline, outside the state's ring, which stays (R13): the keyboard focus's 2px, an open phone fold's group
+   * and a press. None shows by default.
    */
   .cell-outline {
     stroke: transparent;
@@ -689,14 +724,22 @@
   }
 
   /* Over its neighbours (a later cell's hex would hide the outline's outer half); hover and press stay above. */
-  .cell.is-selected,
   .cell:has(.hx:focus-visible),
   .cell[class*="in-fold-"] {
     z-index: 1;
   }
 
-  .cell.is-selected .cell-outline {
-    stroke: var(--color-focus);
+  /*
+   * A selected cell wears the hover's lift, outside `(hover: hover)`, so a phone shows it too (issue #34). It stays
+   * over a hovered or pressed neighbour (2), whose hex would cover its line on their shared edge.
+   */
+  .cell.is-selected {
+    z-index: 3;
+    filter: var(--lift-glow);
+  }
+
+  .cell.is-selected:not(.add-tile) .hx {
+    background: var(--lift-fill);
   }
 
   .cell:has(.hx:focus-visible) .cell-outline {
@@ -763,11 +806,11 @@
   @media (hover: hover) {
     .cell:has(button.hx:hover:not(:disabled)) {
       z-index: 2;
-      filter: drop-shadow(0 0 10px color-mix(in srgb, var(--glow) 45%, transparent));
+      filter: var(--lift-glow);
     }
 
     .cell:not(.add-tile) button.hx:hover {
-      background: color-mix(in srgb, var(--cell-fill, var(--color-surface-cell)), var(--color-accent) 10%);
+      background: var(--lift-fill);
     }
 
     .add-tile:has(.hx:hover:not(:disabled)) .add-outline {

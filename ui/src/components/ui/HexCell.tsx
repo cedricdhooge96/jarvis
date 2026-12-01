@@ -36,7 +36,10 @@ const STATE_CLASSES = {
   UNKNOWN: "cell-todo",
 } as const satisfies Record<CellWord, string>;
 
-/** The frame's parts (`.cell-frame`): which a state draws. The outline (selection, focus, a fold, a press) is every cell's. */
+/**
+ * The frame's parts (`.cell-frame`): which a state draws. The outline (focus, a fold, a press) is every cell's; the
+ * selection's line on its keyline (`.cell-selection`, outside the ring) only a selected cell's.
+ */
 type Part = "glow" | "ring" | "orbit" | "hatch" | "flash";
 
 const ASK: readonly Part[] = ["glow", "ring"];
@@ -99,7 +102,7 @@ export type HexCellProps = Shared &
         kind?: "item";
         /** The cell's state (`cellState`): its look, and `data-word`, `data-sub` and `data-group` on the root. */
         state: CellState;
-        /** The selected Item: a 1px outline in the focus colour outside the state's ring, which stays (R13). */
+        /** The selected Item: the hover's lift and a 3px line on a keyline outside the state's ring, which stays (R13, issue #34). */
         selected?: boolean;
         /** It just flipped to BLOCKED or MERGED: the flash or the check's sweep plays once. */
         arriving?: boolean;
@@ -119,8 +122,8 @@ export type HexCellProps = Shared &
     | { kind: "add" }
   );
 
-/** The frame over the hex: the state's parts, then the outline. A pattern's id is the cell's own (`useId`). */
-function Frame({ parts, paused }: { parts: readonly Part[]; paused: boolean }) {
+/** The frame over the hex: the state's parts, the selection's line, then the outline. A pattern's id is the cell's own (`useId`). */
+function Frame({ parts, paused, selected }: { parts: readonly Part[]; paused: boolean; selected: boolean }) {
   const hatch = `${useId()}-hatch`;
   const has = (part: Part) => parts.includes(part);
   return (
@@ -139,6 +142,12 @@ function Frame({ parts, paused }: { parts: readonly Part[]; paused: boolean }) {
       {has("ring") ? <polygon className="cell-ring" points={HEX_POINTS} vectorEffect="non-scaling-stroke" /> : null}
       {has("flash") ? <polygon className="cell-flash" points={HEX_POINTS} /> : null}
       {has("orbit") ? <polygon className="cell-orbit" points={HEX_POINTS} pathLength="300" vectorEffect="non-scaling-stroke" /> : null}
+      {selected ? (
+        <>
+          <polygon className="cell-selection-keyline" points={HEX_POINTS} vectorEffect="non-scaling-stroke" />
+          <polygon className="cell-selection" points={HEX_POINTS} vectorEffect="non-scaling-stroke" />
+        </>
+      ) : null}
       <polygon className="cell-outline" points={HEX_POINTS} vectorEffect="non-scaling-stroke" />
     </svg>
   );
@@ -163,7 +172,7 @@ export function HexCell(props: HexCellProps) {
     return (
       <div {...cell} className={hexCell({ kind, state: rejected ? "BLOCKED" : "TODO", selected: selected ? "yes" : "no", shown })} style={style as CSSProperties | undefined}>
         {children}
-        <Frame parts={rejected ? RING : NONE} paused={false} />
+        <Frame parts={rejected ? RING : NONE} paused={false} selected={selected === true} />
       </div>
     );
   }
@@ -189,7 +198,7 @@ export function HexCell(props: HexCellProps) {
     >
       {children}
       {/* HELD · PAUSED wears the hatch (D6, board 6.6): its state says so, so no caller passes it. */}
-      <Frame parts={PARTS[name]} paused={state.word === "HELD" && state.sub === "PAUSED"} />
+      <Frame parts={PARTS[name]} paused={state.word === "HELD" && state.sub === "PAUSED"} selected={selected === true} />
     </div>
   );
 }
