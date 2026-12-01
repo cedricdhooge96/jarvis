@@ -661,9 +661,17 @@ export async function capMachinesAgents(agents) {
     return;
   }
   const capped = hosts.map(({ name, kind, settings }) => ({ name, kind, settings: { ...settings, agentsAtOnce: Math.min(agentsOf({ settings }), agents) } }));
-  const reply = await engineRequest("hosts.set", { hosts: capped });
-  if (!reply.ok) {
-    throw new Error(`hosts.set with at most ${agents} agents at once was refused: ${JSON.stringify(reply.error ?? null)}`);
+  // Sent as sendInboxDoc sends, and read back from the store: at a spec's first step the HUD may hold no channel
+  // yet, so engineRequest's tap would never see the reply (a refused list never reaches the store, and times out).
+  const error = await browser.execute(
+    (request) => window.__TAURI_INTERNALS__.invoke("engine_send", { request }).then(
+      () => null,
+      (reason) => String(reason),
+    ),
+    { type: "hosts.set", req: `cap-${agents}-${Math.random().toString(36).slice(2, 8)}`, hosts: capped },
+  );
+  if (error !== null) {
+    throw new Error(`hosts.set with at most ${agents} agents at once was not sent: ${error}`);
   }
   await waitUntil(() => (readStore().hosts ?? []).every((host) => agentsOf(host) <= agents), { message: `every machine at most ${agents} agents at once` });
 }
