@@ -1002,6 +1002,13 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(skip)]
     pub labels: Vec<String>,
+    /// Engine-only (issue #12): the issue's assignees as the newest read of it gave them, when
+    /// the user is not among them (none when the user has it, or nobody does): other people's
+    /// issue. The rate card counts these Items and the start card names them before any paid
+    /// call (`start_card`). Not written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub assigned_to_others: Vec<String>,
     /// Engine-only (user-flow P4 Task 3): the paths the Worker's change touches against the
     /// default branch, as the newest run of the Checks read them, with the commit they were read
     /// at (a rule reads them for that commit only); none while not read (the Checks not run, or

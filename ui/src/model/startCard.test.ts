@@ -182,6 +182,28 @@ describe("startCardOf", () => {
   });
 });
 
+// Issue #12: the start card says whose issues its batch takes and how many rows are other people's, before any paid call.
+describe("other people's issues", () => {
+  test("a row names who has another person's issue; the card counts them under its batch's filter", () => {
+    const view = startCardOf(card([row(102, { assignedTo: ["ann", "bob"] }), row(103), row(104, { assignedTo: ["ann"] })]), facts({ batches: { b2: { ...batch, source: { type: "view", project: "acme/6", view: 2 } } } }));
+
+    expect(view?.rows.map((each) => each.assignedTo)).toEqual([["ann", "bob"], [], ["ann"]]);
+    expect([view?.assignees, view?.others]).toEqual(["Filter: all assignees · 2 of 3 assigned to other people", 2]);
+  });
+
+  test("my iteration's card says so; a source with no board filter says only the count, and nothing with none", () => {
+    expect(startCardOf(card([row(102)]), facts())?.assignees).toBe("Filter: assigned to me");
+    const epic = { b2: { ...batch, source: { type: "epic", ref: "acme/demo#40" } } as Batch };
+    expect(startCardOf(card([row(102, { assignedTo: ["ann"] }), row(103)]), facts({ batches: epic }))?.assignees).toBe("1 of 2 assigned to other people");
+    expect(startCardOf(card([row(102)]), facts({ batches: epic }))?.assignees).toBeNull();
+  });
+
+  test("a row in another batch is not counted", () => {
+    const view = startCardOf(card([row(102, { assignedTo: ["ann"], inBatch: "Sprint 11" }), row(103)]), facts());
+    expect([view?.assignees, view?.others]).toEqual(["Filter: assigned to me", 0]);
+  });
+});
+
 describe("startFooter", () => {
   test("the_footer_counts_start_now_and_wait by the engine's startsNow", () => {
     // The engine's answer per row (Ruling R22); the HUD forecasts nothing: #104 on this machine waits though it is free.
@@ -353,6 +375,7 @@ describe("rateCardOf", () => {
       title: "Rate these 24 Items?",
       evidence: "A source with more than 10 Items asks first.",
       options: ["Rate", "Not now"],
+      assignees: "Filter: assigned to me",
     });
     expect(rateCardOf({ ...rate, id: "b4-1" } as StoredQuestion, { batches: {} })).toBeNull();
   });

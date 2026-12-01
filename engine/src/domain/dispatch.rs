@@ -50,7 +50,7 @@ use super::HudState;
 use super::asked::ask;
 use super::board::CloneCandidate;
 use super::brainstorm;
-use super::claim;
+use super::claim::{self, BesideOthers};
 use super::cli_agent::CliAgent;
 use super::design::{self, DESIGN_WAITS_FOR_GATE, Route};
 use super::flow;
@@ -1833,7 +1833,11 @@ pub(crate) fn dispatch_again(
             kind,
         });
         if let Some(key) = claim {
-            work.push(Work::Claim { item, key });
+            work.push(Work::Claim {
+                item,
+                key,
+                beside: BesideOthers::Ask,
+            });
         }
     }
     for (item, why) in held {
@@ -2363,6 +2367,7 @@ mod tests {
                         repo: crate::domain::RepoName::new("acme/demo").unwrap(),
                         number: 3,
                     },
+                    beside: crate::domain::claim::BesideOthers::Ask,
                 }
             ]
         );
@@ -2422,6 +2427,7 @@ mod tests {
                         repo: crate::domain::RepoName::new("acme/demo").unwrap(),
                         number: 1,
                     },
+                    beside: crate::domain::claim::BesideOthers::Ask,
                 }
             ]
         );

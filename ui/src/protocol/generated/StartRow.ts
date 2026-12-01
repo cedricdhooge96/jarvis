@@ -82,4 +82,10 @@ waits?: StartWait,
  * hold rule's `holdAbove`, or the ask rule's `askAbove` for its Usage card; absent while the
  * probe reads the usage, and for any other wait. The HUD's footer says it, never guesses it.
  */
-usageAbove?: number, };
+usageAbove?: number, 
+/**
+ * Who has the Item's issue when the user is not among them (issue #12): another person's
+ * issue, whose claim asks before it adds the user. Absent when the user has it, or nobody
+ * does.
+ */
+assignedTo?: Array<string>, };

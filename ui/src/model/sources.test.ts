@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Source } from "../protocol/generated/Source";
-import { MY_ITERATION, SOURCE_CARDS, parseSource, sourceName } from "./sources";
+import { MY_ITERATION, SOURCE_CARDS, assigneeWords, namesAnAssignee, parseSource, sourceAssignees, sourceName } from "./sources";
 
 describe("parseSource", () => {
   test("reads each card's own field", () => {
@@ -9,7 +9,7 @@ describe("parseSource", () => {
     expect(parseSource("label:bug in acme/demo", "label").source).toEqual({ type: "label", repo: "acme/demo", label: "bug" });
     expect(parseSource('milestone "v2.0" in acme/demo', "label").source).toEqual({ type: "label", repo: "acme/demo", milestone: "v2.0" });
     expect(parseSource("acme/demo#4 #7 other/sdk#12", "list").source).toEqual({ type: "list", refs: ["acme/demo#4", "acme/demo#7", "other/sdk#12"] });
-    expect(parseSource("acme/6 view 3 label:bug", "view").source).toEqual({ type: "view", project: "acme/6", view: 3, query: "label:bug" });
+    expect(parseSource("acme/6 view 3 label:bug", "view").source).toEqual({ type: "view", project: "acme/6", view: 3, query: "label:bug assignee:@me" });
   });
 
   test("takes a keyword on any card, and it wins over the card", () => {
@@ -26,11 +26,11 @@ describe("parseSource", () => {
   test("reads a pasted GitHub link", () => {
     expect(parseSource("https://github.com/acme/demo/issues/40", "epic").source).toEqual({ type: "epic", ref: "acme/demo#40" });
     expect(parseSource("https://github.com/acme/demo/issues/40", "list").source).toEqual({ type: "list", refs: ["acme/demo#40"] });
-    expect(parseSource("https://github.com/orgs/acme/projects/6/views/3?filterQuery=label%3Abug", "iteration").source).toEqual({
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/3?filterQuery=label%3Abug", "view").source).toEqual({
       type: "view",
       project: "acme/6",
       view: 3,
-      query: "label:bug",
+      query: "label:bug assignee:@me",
     });
     expect(parseSource("https://github.com/orgs/acme/projects/6", "iteration").source).toEqual({ type: "iteration", project: "acme/6", query: MY_ITERATION });
     expect(parseSource("https://github.com/acme/demo/issues?q=is%3Aopen+label%3Abug", "label").source).toEqual({
@@ -54,9 +54,37 @@ describe("parseSource", () => {
     expect(parseSource("make it faster", "list").error).toBe("Not a source: make it faster. Give an issue, an epic, a board link or a label.");
   });
 
+  // Issue #12: a view takes every assignee's issues unless Jarvis adds `assignee:@me` to its filter.
+  test("the Board view card adds assignee:@me unless only mine is off or the filter names an assignee", () => {
+    expect(parseSource("acme/6 view 2", "view").source).toEqual({ type: "view", project: "acme/6", view: 2, query: "assignee:@me" });
+    expect(parseSource("acme/6 view 2", "view", false).source).toEqual({ type: "view", project: "acme/6", view: 2 });
+    expect(parseSource("acme/6 view 2 label:bug", "view", false).source).toEqual({ type: "view", project: "acme/6", view: 2, query: "label:bug" });
+    expect(parseSource("acme/6 view 2 assignee:ann", "view").source).toEqual({ type: "view", project: "acme/6", view: 2, query: "assignee:ann" });
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/2", "view").source).toEqual({ type: "view", project: "acme/6", view: 2, query: "assignee:@me" });
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/2?filterQuery=no%3Aassignee", "view").source).toEqual({ type: "view", project: "acme/6", view: 2, query: "no:assignee" });
+    // A view typed on another card is the Board view card's: its choice applies.
+    expect(parseSource("acme/6 view 2", "epic").source).toEqual({ type: "view", project: "acme/6", view: 2, query: "assignee:@me" });
+  });
+
+  // Issue #12: my iteration keeps assignee:@me, over a view too, unless its filter names an assignee.
+  test("the My iteration card keeps assignee:@me over a view and a filter", () => {
+    expect(parseSource("acme/6 view 2", "iteration").source).toEqual({ type: "iteration", project: "acme/6", view: 2, query: MY_ITERATION });
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/2", "iteration").source).toEqual({ type: "iteration", project: "acme/6", view: 2, query: MY_ITERATION });
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/3?filterQuery=label%3Abug", "iteration").source).toEqual({
+      type: "iteration",
+      project: "acme/6",
+      view: 3,
+      query: "label:bug assignee:@me",
+    });
+    expect(parseSource("https://github.com/orgs/acme/projects/6?filterQuery=label%3Abug", "iteration").source).toEqual({ type: "iteration", project: "acme/6", query: "label:bug assignee:@me" });
+    expect(parseSource("https://github.com/orgs/acme/projects/6?filterQuery=assignee%3Abob", "iteration").source).toEqual({ type: "iteration", project: "acme/6", query: "assignee:bob" });
+    expect(parseSource("acme/6 status:Todo", "iteration").source).toEqual({ type: "iteration", project: "acme/6", query: "status:Todo assignee:@me" });
+    expect(parseSource("acme/6 view 2", "iteration", false).source).toEqual({ type: "iteration", project: "acme/6", view: 2, query: MY_ITERATION });
+  });
+
   test("a number loses its leading zeros", () => {
-    expect(parseSource("acme/6 view 03 label:bug", "view").source).toEqual({ type: "view", project: "acme/6", view: 3, query: "label:bug" });
-    expect(parseSource("https://github.com/orgs/acme/projects/6/views/03", "view").source).toEqual({ type: "view", project: "acme/6", view: 3 });
+    expect(parseSource("acme/6 view 03 label:bug", "view").source).toEqual({ type: "view", project: "acme/6", view: 3, query: "label:bug assignee:@me" });
+    expect(parseSource("https://github.com/orgs/acme/projects/6/views/03", "view").source).toEqual({ type: "view", project: "acme/6", view: 3, query: "assignee:@me" });
     expect(parseSource("acme/demo#007", "list").source).toEqual({ type: "list", refs: ["acme/demo#7"] });
   });
 });
@@ -65,18 +93,52 @@ describe("sourceName", () => {
   test("names a batch after its source in a few words, as board 4.3's epic #40", () => {
     const cases: [Source, string][] = [
       [{ type: "iteration", project: "acme/6", query: MY_ITERATION }, "my iteration"],
-      [{ type: "iteration", project: "acme/6", query: "label:bug" }, "board acme/6"],
+      [{ type: "iteration", project: "acme/6", query: "label:bug" }, "board acme/6 · all assignees"],
+      [{ type: "iteration", project: "acme/6", query: "label:bug assignee:@me" }, "board acme/6 · assigned to me"],
+      [{ type: "iteration", project: "acme/6", view: 2, query: MY_ITERATION }, "my iteration · view 2"],
       [{ type: "epic", ref: "acme/demo#40" }, "epic #40"],
       [{ type: "label", repo: "acme/demo", label: "bug" }, "label bug"],
       [{ type: "label", repo: "acme/demo", milestone: "v2" }, "milestone v2"],
       [{ type: "label", repo: "acme/demo", search: "export" }, '"export"'],
-      [{ type: "view", project: "acme/6", view: 3 }, "view 3"],
+      [{ type: "view", project: "acme/6", view: 3 }, "view 3 · all assignees"],
+      [{ type: "view", project: "acme/6", view: 3, query: "assignee:@me" }, "view 3 · assigned to me"],
       [{ type: "list", refs: ["acme/demo#4"] }, "issue #4"],
       [{ type: "list", refs: ["acme/demo#4", "acme/demo#7"] }, "2 issues"],
     ];
     for (const [source, name] of cases) {
       expect(sourceName(source)).toBe(name);
     }
+  });
+});
+
+// Issue #12: the words of whom a board filter takes Items of, as the engine's `board::assignee_words` says them.
+describe("assigneeWords", () => {
+  test("reads the filter's assignee qualifiers, a quoted value none", () => {
+    const cases: [string | undefined, string][] = [
+      [undefined, "all assignees"],
+      ["", "all assignees"],
+      ["iteration:@current", "all assignees"],
+      [MY_ITERATION, "assigned to me"],
+      ["assignee:ann,@me label:bug", "assigned to ann, me"],
+      ["assignee:ann assignee:bob", "assigned to ann, bob"],
+      ["no:assignee", "no assignee"],
+      ["-assignee:ann,bob", "not assigned to ann, bob"],
+      ['label:"assignee:ann"', "all assignees"],
+    ];
+    for (const [filter, words] of cases) {
+      expect(assigneeWords(filter)).toBe(words);
+    }
+  });
+
+  test("a filter names an assignee by any assignee qualifier", () => {
+    expect(["assignee:@me", "label:bug -assignee:ann", "no:assignee", "has:assignee"].map(namesAnAssignee)).toEqual([true, true, true, true]);
+    expect(["label:bug", 'label:"assignee:ann"', ""].map(namesAnAssignee)).toEqual([false, false, false]);
+  });
+
+  test("a board source says whose Items it takes; another source says nothing", () => {
+    expect(sourceAssignees({ type: "view", project: "acme/6", view: 2 })).toBe("all assignees");
+    expect(sourceAssignees({ type: "iteration", project: "acme/6", query: MY_ITERATION })).toBe("assigned to me");
+    expect(sourceAssignees({ type: "epic", ref: "acme/demo#40" })).toBeNull();
   });
 });
 

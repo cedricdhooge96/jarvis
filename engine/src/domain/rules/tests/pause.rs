@@ -228,6 +228,7 @@ fn samples() -> Vec<Work> {
         Work::Claim {
             item: item.clone(),
             key: key(),
+            beside: crate::domain::claim::BesideOthers::Ask,
         },
         Work::MoveDone {
             item: item.clone(),

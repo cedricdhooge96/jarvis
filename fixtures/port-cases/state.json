@@ -283,7 +283,10 @@
             "source": "board",
             "class": "todo",
             "worker": null,
-            "pr": null
+            "pr": null,
+            "assignedToOthers": [
+              "reviewer-a"
+            ]
           },
           "acme-demo-15": {
             "n": 15,

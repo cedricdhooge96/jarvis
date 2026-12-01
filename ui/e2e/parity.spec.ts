@@ -2406,7 +2406,7 @@ const SOURCES = [
   { kind: "iteration", card: "My iteration", field: "Board", line: "acme/6", understood: "iteration 12 · 6 Items", name: "my iteration" },
   { kind: "epic", card: "Epic, start to end", field: "Epic", line: "acme/demo#40", understood: "epic #40 · 9 sub-issues in acme/demo", name: "epic #40" },
   { kind: "label", card: "Label or milestone", field: "Label or milestone", line: "label:bug in acme/demo", understood: "label bug · 2 open issues", name: "label bug" },
-  { kind: "view", card: "Board view", field: "Board view", line: "acme/6 view 3", understood: "view 3 of acme/6 · 4 Items", name: "view 3" },
+  { kind: "view", card: "Board view", field: "Board view", line: "acme/6 view 3", understood: "view 3 of acme/6 · 4 Items", name: "view 3 · assigned to me" },
   { kind: "list", card: "Hand-picked", field: "Issues", line: "acme/demo#108 #110", understood: "2 issues in acme/demo", name: "2 issues" },
 ] as const;
 
@@ -2455,6 +2455,8 @@ for (const viewport of PARITY_VIEWPORTS) {
         await expect(read).toHaveText(`Understood${understood}`);
         await expect(read.getByText("Understood", { exact: true })).toHaveCSS("color", GREEN);
         await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue(name);
+        // Issue #12: only the Board view card asks whose issues a view takes; on by default.
+        await expect(dialog.getByRole("switch", { name: /Only issues assigned to me/ })).toHaveCount(kind === "view" ? 1 : 0);
         await expect(dialog.getByRole("button", { name: "Create batch" })).toBeEnabled();
         await calm(page);
         await checkAndSave(page, `New batch, ${card}`, `${shots}new-batch-${kind}.png`, { part: dialog });
@@ -2531,13 +2533,14 @@ const startRow = (n: number, title: string, extra: Record<string, unknown> = {})
 /**
  * Board 4.4's card for a new batch `b4` (epic #52): #130 with a question first, #131 on opus with data at risk, #132 on
  * this machine and planned first, #133 whose PR #57 the batch follows, and #110, which iteration 12 holds (listed, not
- * counted); P3-B A's card for the loose #24; board 4.5's "Rate these 24 Items?" for a booting batch `b5`.
+ * counted); P3-B A's card for the loose #24; board 4.5's "Rate these 24 Items?" for a booting batch `b5`, a view of every
+ * assignee's issues. Issue #12: #131 is another person's issue (ann's), and its claim asks first (`claim-acme-demo-131-1`).
  */
 const START_PATCH = {
   workspace: {
     batches: {
       b4: { ...state.workspace.batches["b2"]!, id: "b4", name: "epic #52", mark: "E52", source: { type: "epic", ref: "acme/demo#52" }, agentsAtOnce: 3, beganAt: Date.parse(START_ASKED) - 60_000 },
-      b5: { ...state.workspace.batches["b2"]!, id: "b5", name: "label ui", mark: "UI", source: { type: "label", repo: "acme/demo", label: "ui", milestone: null, search: null }, state: "booting", beganAt: Date.parse(START_ASKED) - 30_000 },
+      b5: { ...state.workspace.batches["b2"]!, id: "b5", name: "view 2 · all assignees", mark: "V2", source: { type: "view", project: "acme/6", view: 2 }, state: "booting", beganAt: Date.parse(START_ASKED) - 30_000 },
     },
   },
   items: {
@@ -2554,7 +2557,7 @@ const START_PATCH = {
       item: null,
       rows: [
         startRow(130, "Add CSV export", { questionFirst: true }),
-        startRow(131, "Bulk delete orders", { tier: "c3/high", size: "many", risk: "data", flow: "quick-fix" }),
+        startRow(131, "Bulk delete orders", { tier: "c3/high", size: "many", risk: "data", flow: "quick-fix", assignedTo: ["ann"] }),
         startRow(132, "Save filter presets", { host: "This machine", size: "few" }),
         startRow(133, "Page the order history", { size: "few", follows: 57 }),
         startRow(110, "Archive old orders", { host: "This machine", inBatch: "iteration 12" }),
@@ -2569,8 +2572,19 @@ const START_PATCH = {
       repo: "",
       question: "Rate these 24 Items?",
       recommended: null,
-      evidence: "A source with more than 10 Items asks first.",
+      evidence: "18 of them are assigned to other people. Each rating is one paid call. Not now closes the batch.",
       options: ["Rate", "Not now"],
+      draft: null,
+      askedAt: START_ASKED,
+    },
+    "claim-acme-demo-131-1": {
+      kind: "confirm",
+      item: "acme-demo-131",
+      repo: null,
+      question: "#131 is assigned to ann. Add acme-demo too?",
+      recommended: null,
+      evidence: "Yes adds acme-demo beside ann and moves its card to In Progress. No leaves the issue and its card as they are. Jarvis never removes an assignee; the work starts either way.",
+      options: ["Yes", "No"],
       draft: null,
       askedAt: START_ASKED,
     },
@@ -2648,6 +2662,11 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(rows.nth(0).locator("[data-part=note]")).toHaveText("has a question for you first");
       await expect(rows.nth(0).locator("[data-part=note]")).toHaveCSS("color", GOLD);
       await expect(rows.nth(4).locator("[data-part=note]")).toHaveText("in batch iteration 12: listed, not counted");
+      // Issue #12: another person's issue names who has it, muted; the card counts such rows in gold, before Start.
+      await expect(rows.nth(1).locator("[data-part=assigned]")).toHaveText("assigned to ann");
+      await expect(rows.nth(1).locator("[data-part=assigned]")).toHaveCSS("color", MUTED);
+      await expect(card.locator("[data-part=assignees]")).toHaveText("1 of 4 assigned to other people");
+      await expect(card.locator("[data-part=assignees]")).toHaveCSS("color", GOLD);
       // 4a M5: #132 is planned first; #133's PR is followed: nothing starts now, its later sessions take its chips.
       await expect(rows.nth(2).locator("[data-part=plan-first]")).toHaveText("plan first");
       await expect(rows.nth(3).locator("[data-part=follows]")).toHaveText("follows PR #57");
@@ -2693,13 +2712,30 @@ for (const viewport of PARITY_VIEWPORTS) {
       await openStart(page, hud);
       const card = page.getByTestId("question-b5-rate-1");
       const grew = await showCard(page, "b5-rate-1");
-      await expect(card.locator("> div").first()).toHaveText("START? · BATCH label uiacme/demo");
+      await expect(card.locator("> div").first()).toHaveText("START? · BATCH view 2 · all assigneesacme/demo");
       await expect(card.getByRole("heading")).toHaveText("Rate these 24 Items?");
-      await expect(card).toContainText("A source with more than 10 Items asks first.");
+      // Issue #12: whose issues the view takes, and how many are other people's, before any paid call.
+      await expect(card.locator("[data-part=assignees]")).toHaveText("Filter: all assignees");
+      await expect(card).toContainText("18 of them are assigned to other people. Each rating is one paid call. Not now closes the batch.");
       await expect(card.getByRole("button")).toHaveText(["Rate", "Not now"]);
       await expect(card.getByRole("button", { name: "Rate" })).toHaveCSS("background-color", GOLD);
       await calm(page);
       await checkAndSave(page, "the rate card", `${shots}start-card-rate.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    // Issue #12: the claim asks before it adds the user to another person's issue: a gold Yes or No.
+    test("the claim card: #131 is assigned to ann. Add acme-demo too?", async ({ page, hud }) => {
+      await openStart(page, hud);
+      const card = page.getByTestId("question-claim-acme-demo-131-1");
+      const grew = await showCardOf(page, "acme-demo-131", "claim-acme-demo-131-1");
+      await expect(card.getByRole("heading")).toHaveText("#131 is assigned to ann. Add acme-demo too?");
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card).toContainText("Jarvis never removes an assignee; the work starts either way.");
+      await calm(page);
+      await checkAndSave(page, "the claim card", `${shots}claim-card.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }

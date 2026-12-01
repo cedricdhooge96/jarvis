@@ -336,6 +336,7 @@ fn board(repo: &str, n: u32) -> WorkOutcome {
             updated_at: None,
             brief: String::new(),
             assignees: Vec::new(),
+            others: Vec::new(),
             parent: None,
             blockers: Vec::new(),
             labels: Vec::new(),

@@ -68,6 +68,7 @@ const CLEARED: &[(&str, &[&str])] = &[
             "keptFromBatch",
             "requestText",
             "labels",
+            "assignedToOthers",
             "changedPaths",
             "leftBlocked",
             "route",
@@ -194,6 +195,7 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     item.kept_from_batch = true;
     item.request_text = Some("THE REQUEST TEXT".to_owned());
     item.labels = vec!["bug".to_owned()];
+    item.assigned_to_others = vec!["ann".to_owned()];
     item.changed_paths = Some(of(json!({"sha": "abc", "paths": ["a.rs"]}))?);
     item.left_blocked = true;
     let tier = json!("c2/high");

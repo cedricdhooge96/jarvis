@@ -103,7 +103,7 @@ use super::board::{self, CloneCandidate};
 use super::board::{BoardIds, FirstState, IssueKey, Row, UmbrellaChild, first_state};
 use super::carry::{CarryMode, FROM_THE_HUD, carry, dropped_workers, to_rate};
 use super::checks::{self, ChecksResult};
-use super::claim::{self, Assigned};
+use super::claim::{self, Assigned, BesideOthers};
 use super::clean_up::{self, CleanUp, IgnoredAtChecks, IgnoredRead};
 use super::cli_agent::CliAgent;
 use super::commands::{
@@ -683,12 +683,17 @@ pub enum Work {
     /// when the Setup has a board, moves its card to the in-progress Status, and sends
     /// [`WorkOutcome::Claimed`]. Handed out beside a first start ([`dispatch::dispatch_again`])
     /// and again at a resumed Board commit ([`claims_again`]); never under the write guard,
-    /// which holds the start itself.
+    /// which holds the start itself. An issue other people have is not assigned: the claim
+    /// asks first (issue #12, [`Assigned::AsksFirst`]), and the user's Yes on the claim card
+    /// sends it again with `beside` [`BesideOthers::Allowed`].
     Claim {
         /// The Item.
         item: ItemId,
         /// Its issue.
         key: IssueKey,
+        /// Whether the user may be added beside other people who have the issue.
+        #[serde(default, skip_serializing_if = "BesideOthers::is_ask")]
+        beside: BesideOthers,
     },
     /// Move the card of an Item whose PR merged to its Setup's done Status (Plan 3A Task
     /// 13): the poll's task moves it (held under the write guard) and sends
@@ -2871,7 +2876,7 @@ pub(crate) fn apply_in_view(
             login,
             assigned,
             moved,
-        } => claimed(state, item, login, assigned, moved.as_ref(), now),
+        } => claimed(state, inbox, item, (login, assigned), moved.as_ref(), now),
         WorkOutcome::Moved {
             item,
             status,
@@ -4546,12 +4551,14 @@ pub(super) fn left_to_you(id: &ItemId, item: &mut Item, number: u32, now: &Times
 }
 
 /// What a [`Work::Claim`] commits on Item `id` (spec §9.1): its lines, and its flow step
-/// `Claim` made `Implement`; nothing else.
+/// `Claim` made `Implement`. A claim that asks first ([`Assigned::AsksFirst`], issue #12: other
+/// people have the issue) also asks the claim card ([`claim::claim_card`], one per Item, an
+/// open one replaced); the start goes on whatever the user answers.
 fn claimed(
     state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
-    login: &str,
-    assigned: &Assigned,
+    (login, assigned): (&str, &Assigned),
     moved: Option<&(String, HoldOutcome)>,
     now: &Timestamp,
 ) -> Option<Patch> {
@@ -4568,7 +4575,74 @@ fn claimed(
     if item.step == Some(FlowStep::Claim) {
         enter_step(item, Some(FlowStep::Implement), now);
     }
-    (item.history.len() != before || item.step != was).then(|| Patch {
+    let changed = item.history.len() != before || item.step != was;
+    let Assigned::AsksFirst(others) = assigned else {
+        return changed.then(|| Patch {
+            state: Some(next),
+            ..Patch::default()
+        });
+    };
+    if item.history.len() == before {
+        // Asked already: the same line was there.
+        return changed.then(|| Patch {
+            state: Some(next),
+            ..Patch::default()
+        });
+    }
+    let key = item.issue_key()?;
+    let setup = setup_of(state, inbox, key.repo.as_str());
+    let in_progress = setup
+        .moves_cards()
+        .then(|| setup.status_words().in_progress);
+    let question = claim::claim_card(id, key.number, login, others, in_progress.as_deref(), now);
+    next.questions.retain(|qid, asked| {
+        !(claim::is_claim_card(qid, asked)
+            && asked.item() == Some(id)
+            && !hold::answered(qid, asked, inbox))
+    });
+    let qid = ask(
+        &mut next,
+        &state.questions,
+        inbox,
+        &claim::claim_card_prefix(id),
+        question,
+    )?;
+    Some(Patch {
+        state: Some(next),
+        asked: vec![qid],
+        ..Patch::default()
+    })
+}
+
+/// The user's answer `yes` on Item `id`'s claim card (issue #12); none when the Item has no
+/// issue. Yes: the claim again with [`BesideOthers::Allowed`] (the user added beside them, the
+/// card moved). No: the line [`claim::left_as_they_are`], nothing sent.
+pub(super) fn claim_card_answered(
+    state: &HudState,
+    id: &ItemId,
+    others: &[String],
+    yes: bool,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    let key = item.issue_key()?;
+    if yes {
+        return Some(Patch {
+            work: vec![Work::Claim {
+                item: id.clone(),
+                key,
+                beside: BesideOthers::Allowed,
+            }],
+            ..Patch::default()
+        });
+    }
+    item.add_once(
+        now,
+        claim::left_as_they_are(key.number, others),
+        state.workspace.began_at(),
+    );
+    Some(Patch {
         state: Some(next),
         ..Patch::default()
     })
@@ -4603,6 +4677,7 @@ fn claims_again(state: &HudState, guarded: bool) -> Vec<Work> {
             Some(Work::Claim {
                 item: id.clone(),
                 key: item.issue_key()?,
+                beside: BesideOthers::Ask,
             })
         })
         .collect()

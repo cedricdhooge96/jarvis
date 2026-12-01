@@ -695,6 +695,9 @@ pub struct Row {
     pub brief: String,
     /// Who has it.
     pub assignees: Vec<String>,
+    /// Who has it when the user is not among them: other people's issue (issue #12); none when
+    /// the user has it or nobody does.
+    pub others: Vec<String>,
     /// Its parent issue.
     pub parent: Option<ParentIssue>,
     /// Its open blockers that have a URL.
@@ -758,6 +761,23 @@ fn row_of(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> Row {
         Some(repo) => ItemId::of_issue(repo, item.n.unwrap_or_default()),
         None => ItemId::of_draft(&item.title),
     };
+    let assignees: Vec<String> = issue.map_or_else(Vec::new, |issue| {
+        issue
+            .assignees
+            .nodes
+            .iter()
+            .map(|assignee| assignee.login.clone())
+            .collect()
+    });
+    // Issue #12: another person's issue is one whose assignees do not hold the user.
+    let others = if assignees
+        .iter()
+        .any(|login| login.eq_ignore_ascii_case(ctx.me))
+    {
+        Vec::new()
+    } else {
+        assignees.clone()
+    };
     Row {
         id,
         key: item.key(),
@@ -770,14 +790,8 @@ fn row_of(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> Row {
         title: item.title.clone(),
         updated_at: issue.map(|issue| issue.updated_at.clone()),
         brief: brief_of(issue.map_or("", |issue| issue.body.as_str())),
-        assignees: issue.map_or_else(Vec::new, |issue| {
-            issue
-                .assignees
-                .nodes
-                .iter()
-                .map(|assignee| assignee.login.clone())
-                .collect()
-        }),
+        assignees,
+        others,
         parent: issue.and_then(|issue| issue.parent.clone()),
         blockers: issue.map_or_else(Vec::new, |issue| {
             issue
@@ -1072,6 +1086,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         kept_from_batch: false,
         request_text: None,
         labels: Vec::new(),
+        assigned_to_others: Vec::new(),
         changed_paths: None,
         left_blocked: false,
         route: None,
@@ -1102,6 +1117,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         why,
     );
     item.labels.clone_from(&row.labels);
+    item.assigned_to_others.clone_from(&row.others);
     item.pr = row
         .pr
         .as_ref()
@@ -1141,10 +1157,99 @@ pub(super) fn item_of(row: &Row) -> Item {
     item
 }
 
+/// The words of a project filter that takes every assignee's Items (issue #12).
+pub(crate) const ALL_ASSIGNEES: &str = "all assignees";
+
+/// The words of a project filter that takes only the user's Items (`assignee:@me`).
+pub(crate) const ASSIGNED_TO_ME: &str = "assigned to me";
+
+/// A project filter's terms: its words, a double-quoted value with its spaces one word
+/// (`label:"needs review"`), as GitHub's filter bar reads them.
+fn filter_terms(filter: &str) -> Vec<&str> {
+    let mut terms = Vec::new();
+    let mut start = None;
+    let mut quoted = false;
+    for (at, letter) in filter.char_indices() {
+        if letter == '"' {
+            quoted = !quoted;
+        }
+        if is_js_space(letter) && !quoted {
+            if let Some(begun) = start.take() {
+                terms.push(&filter[begun..at]);
+            }
+        } else if start.is_none() {
+            start = Some(at);
+        }
+    }
+    if let Some(begun) = start {
+        terms.push(&filter[begun..]);
+    }
+    terms
+}
+
+/// Whom a project filter takes Items of (issue #12), as a batch's name says it: "assigned to
+/// <logins>" for its `assignee:` values (`@me` read "me"), "no assignee" for `no:assignee`,
+/// "not assigned to <logins>" for its `-assignee:` values, else [`ALL_ASSIGNEES`]. A quoted
+/// value is never a qualifier.
+#[must_use]
+pub(crate) fn assignee_words(filter: Option<&str>) -> String {
+    let terms = filter.map(filter_terms).unwrap_or_default();
+    let values = |qualifier: &str| -> Vec<String> {
+        terms
+            .iter()
+            .filter_map(|term| term.strip_prefix(qualifier))
+            .flat_map(|value| value.split(','))
+            .filter(|login| !login.is_empty())
+            .map(|login| {
+                if login.eq_ignore_ascii_case("@me") {
+                    "me".to_owned()
+                } else {
+                    login.trim_matches('"').to_owned()
+                }
+            })
+            .collect()
+    };
+    let assigned = values("assignee:");
+    if !assigned.is_empty() {
+        return format!("assigned to {}", assigned.join(", "));
+    }
+    if terms
+        .iter()
+        .any(|term| term.eq_ignore_ascii_case("no:assignee"))
+    {
+        return "no assignee".to_owned();
+    }
+    let not = values("-assignee:");
+    if !not.is_empty() {
+        return format!("not assigned to {}", not.join(", "));
+    }
+    ALL_ASSIGNEES.to_owned()
+}
+
 /// A project view's saved filter joined with the scope's own query: the board read's filter.
+/// A term of the query the view's filter already holds is not said twice (issue #12: "My
+/// iteration" over a view adds `iteration:@current assignee:@me` to a view that may filter the
+/// current iteration itself).
 #[must_use]
 pub(crate) fn view_query(view_filter: Option<&str>, query: Option<&str>) -> String {
-    let parts: Vec<&str> = [view_filter, query]
+    let held: BTreeSet<&str> = view_filter
+        .map(filter_terms)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let own = query.map(|query| {
+        let terms = filter_terms(query);
+        if terms.iter().any(|term| held.contains(term)) {
+            terms
+                .into_iter()
+                .filter(|term| !held.contains(term))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            query.to_owned()
+        }
+    });
+    let parts: Vec<&str> = [view_filter, own.as_deref()]
         .into_iter()
         .flatten()
         .filter(|part| !part.is_empty())
@@ -1612,6 +1717,68 @@ mod tests {
             !default.moves_cards(),
             "the default Setup names no board: no card moves, as the default profile"
         );
+    }
+
+    /// Issue #12: a row names who has its issue when the user is not among them (another
+    /// person's issue); none when the user has it, or nobody does. Its Item keeps them.
+    #[test]
+    fn a_row_names_other_people_only_when_the_user_is_not_among_them() {
+        let file = cases("classify");
+        let clones = clones(&file);
+        let status = |_: &RepoName| StatusWords::default();
+        let ctx = BoardContext {
+            me: file["me"].as_str().unwrap(),
+            clones: &clones,
+            elsewhere: &BTreeSet::new(),
+            status: &status,
+        };
+        let assigned = |n: u32, logins: &[&str]| {
+            let nodes: Vec<Value> = logins.iter().map(|login| json!({"login": login})).collect();
+            entry_of(
+                &file,
+                &json!({"item": {"n": n}, "issue": {"assignees": {"nodes": nodes}}}),
+            )
+        };
+        let entries = [
+            assigned(1, &["ann", "bob"]),
+            assigned(2, &["acme-demo", "bob"]),
+            assigned(3, &[]),
+        ];
+
+        let rows = rows_of(&entries, &ctx);
+        let others = |n: u32| {
+            let row = rows.iter().find(|row| row.n == n).unwrap();
+            (row.others.clone(), item_of(row).assigned_to_others)
+        };
+
+        assert_eq!(
+            others(1),
+            (
+                vec!["ann".to_owned(), "bob".to_owned()],
+                vec!["ann".to_owned(), "bob".to_owned()]
+            )
+        );
+        assert_eq!(others(2), (Vec::new(), Vec::new()), "the user has it too");
+        assert_eq!(others(3), (Vec::new(), Vec::new()), "nobody has it");
+    }
+
+    /// Issue #12: the words of whom a project filter takes Items of: its `assignee:` values
+    /// (`@me` read "me"), `no:assignee`, a `-assignee:`, else every assignee.
+    #[test]
+    fn a_filters_assignee_words() {
+        for (filter, words) in [
+            (None, "all assignees"),
+            (Some(""), "all assignees"),
+            (Some("iteration:@current"), "all assignees"),
+            (Some("iteration:@current assignee:@me"), "assigned to me"),
+            (Some("assignee:ann,@me label:bug"), "assigned to ann, me"),
+            (Some("assignee:ann assignee:bob"), "assigned to ann, bob"),
+            (Some("no:assignee"), "no assignee"),
+            (Some("-assignee:ann,bob"), "not assigned to ann, bob"),
+            (Some("label:\"assignee:ann\""), "all assignees"),
+        ] {
+            assert_eq!(super::assignee_words(filter), words, "{filter:?}");
+        }
     }
 
     #[test]

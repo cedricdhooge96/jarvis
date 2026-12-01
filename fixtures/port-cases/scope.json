@@ -433,6 +433,21 @@
       "filter": "iteration:@current -status:Done label:\"needs review\",backend",
       "query": "assignee:@me $HOME `x`",
       "joined": "iteration:@current -status:Done label:\"needs review\",backend assignee:@me $HOME `x`"
+    },
+    {
+      "filter": "iteration:@current",
+      "query": "iteration:@current assignee:@me",
+      "joined": "iteration:@current assignee:@me"
+    },
+    {
+      "filter": "iteration:@current assignee:@me",
+      "query": "assignee:@me",
+      "joined": "iteration:@current assignee:@me"
+    },
+    {
+      "filter": "label:\"needs review\" status:Todo",
+      "query": "label:\"needs review\"   assignee:@me",
+      "joined": "label:\"needs review\" status:Todo assignee:@me"
     }
   ]
 }
