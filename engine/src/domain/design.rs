@@ -1,11 +1,15 @@
 //! The design route rules (spec §7, Plan 2C): the design Agent's prompt, the `PROPOSALS:`
 //! block its turn ends on, the route `choice` and the pick `choice`, and the `{design}` value
-//! a Worker's prompt gets from their answers. The pick takes a proposal, a design's URL or a
-//! `Revise: <feedback>` answer (issue #3): a revise ends the pick's round and starts the design
-//! Agent again ([`wants_proposals`]), its `{answers}` naming each earlier round's proposals and
-//! feedback ([`rounds`], [`with_rounds`]), and its proposals ask the pick of the next round. The
-//! Agent's start and the Questions' asking are `rules`' and `answers`'; this module only
-//! decides.
+//! a Worker's prompt gets from their answers. The Agent draws its proposals as the artboards of
+//! one Design artifact (issue #26): its block names the artifact's URL, then each artboard, and
+//! the pick shows the artifact's link once (the `choice`'s `link`) over one option per artboard
+//! name; a block and a pick of one artifact per proposal (`<title> <url>` lines, before issue
+//! #26) still read. The pick takes a proposal, a design's URL or a `Revise: <feedback>` answer
+//! (issue #3): a revise ends the pick's round and starts the design Agent again
+//! ([`wants_proposals`]), its `{answers}` naming each earlier round's proposals and feedback
+//! ([`rounds`], [`with_rounds`]) and its `{artifact}` the Design artifact the new artboards join
+//! ([`artifact_of`]), and its proposals ask the pick of the next round. The Agent's start and
+//! the Questions' asking are `rules`' and `answers`'; this module only decides.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,8 +26,9 @@ use super::template::TemplateError;
 
 // The design Agent's prompt is the frame `engine/prompts/design.frame.md` around step 4b's
 // editable text (`engine/prompts/design.md`, D15). The frame's names are `n`, `repo`, `clone`,
-// `facts`, `issue`, `system`, `answers` and `copies` (3A-U6: the folder it saves each
-// proposal's page in, `design_check::copies_folder` on the clone's host).
+// `facts`, `issue`, `system`, `answers`, `artifact` (issue #26: the Design artifact of the
+// earlier rounds, else none yet) and `copies` (3A-U6: the folder it saves each artboard's page
+// in, `design_check::copies_folder` on the clone's host).
 
 /// `{answers}` with no answer (`worker::answers_text`'s word for none).
 const NO_ANSWERS: &str = "none";
@@ -86,6 +91,17 @@ const NO_PROPOSAL_LINE: &str = "no proposal line";
 const MORE_THAN_FIVE: &str = "more than 5 proposals";
 const LINE_WITHOUT_URL: &str = "a line without a URL";
 const LINE_WITHOUT_TITLE: &str = "a line without a title";
+const NO_ARTBOARD_LINE: &str = "no artboard line";
+const ARTBOARD_WITH_URL: &str = "an artboard line with a URL";
+const TWO_ARTBOARDS_ALIKE: &str = "two artboards with one name";
+const ARTBOARD_NAMED_REVISE: &str = "an artboard named Revise:";
+
+/// The Item's link to the Design artifact of its proposals (issue #26: one link, not one per
+/// proposal).
+const ARTIFACT_LABEL: &str = "Design proposals";
+
+/// `{artifact}` before any round made a Design artifact (issue #26).
+const NO_ARTIFACT_YET: &str = "none yet: start a new one";
 
 /// What the design Agent's prompt is filled from.
 #[derive(Debug, Clone)]
@@ -106,14 +122,17 @@ pub(crate) struct DesignInput<'a> {
     /// `{answers}`: the owner's answers to the rating's Questions, as the Worker gets them
     /// (`worker::answers_text`; `none` when there are none).
     pub answers: String,
-    /// `{copies}`: the folder on the clone's host the Agent saves each proposal's page in, as
+    /// The Design artifact of the earlier rounds ([`artifact_of`], issue #26), which this
+    /// round's artboards join (`{artifact}`); none in the first round.
+    pub artifact: Option<&'a str>,
+    /// `{copies}`: the folder on the clone's host the Agent saves each artboard's page in, as
     /// `<k>.html` (3A-U6), so the design check reads a local copy.
     pub copies: &'a Path,
     /// Step 4b's settings: its full prompt and "Your instructions" (D15).
     pub step: &'a StepSettings,
 }
 
-/// One design proposal: its title and the artifact's URL.
+/// One design proposal of a block from before issue #26: its title and its own artifact's URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Proposal {
     /// A short title.
@@ -130,11 +149,117 @@ impl Proposal {
     }
 }
 
+/// The proposals of one design Agent's turn: one round's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Proposals {
+    /// One Design artifact with an artboard per proposal (issue #26): its `http(s)` URL and
+    /// each artboard's name, in the block's order (the order of their pages in `{copies}`).
+    Artboards {
+        /// The Design artifact's URL.
+        artifact: String,
+        /// Each artboard's name, 1 to 5, no two alike.
+        names: Vec<String>,
+    },
+    /// One artifact per proposal: a block, or a pick, from before issue #26.
+    Pages(Vec<Proposal>),
+}
+
+impl Proposals {
+    /// How many proposals the round has.
+    #[must_use]
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Artboards { names, .. } => names.len(),
+            Self::Pages(pages) => pages.len(),
+        }
+    }
+
+    /// The pick's options for them, in order: each artboard's name, or each page's
+    /// `<title> <url>`.
+    #[must_use]
+    fn options(&self) -> Vec<String> {
+        match self {
+            Self::Artboards { names, .. } => names.clone(),
+            Self::Pages(pages) => pages.iter().map(Proposal::option).collect(),
+        }
+    }
+
+    /// The one link the pick's options share: the Design artifact's URL; none for pages.
+    #[must_use]
+    fn link(&self) -> Option<&str> {
+        match self {
+            Self::Artboards { artifact, .. } => Some(artifact),
+            Self::Pages(_) => None,
+        }
+    }
+
+    /// The Item's links to them, `(label, url)`: the Design artifact once ([`ARTIFACT_LABEL`]),
+    /// or each page under its title.
+    #[must_use]
+    pub(crate) fn links(&self) -> Vec<(&str, &str)> {
+        match self {
+            Self::Artboards { artifact, .. } => vec![(ARTIFACT_LABEL, artifact.as_str())],
+            Self::Pages(pages) => pages
+                .iter()
+                .map(|page| (page.title.as_str(), page.url.as_str()))
+                .collect(),
+        }
+    }
+
+    /// The proposals a pick `choice` offered: its `link`'s artboards (its options but
+    /// [`REVISE_OPTION`]), or, on a pick with no link, each `<title> <url>` option.
+    #[must_use]
+    fn of_pick(pick: &Question) -> Self {
+        let offered = pick
+            .options()
+            .iter()
+            .filter(|option| option.as_str() != REVISE_OPTION);
+        match pick {
+            Question::Choice {
+                link: Some(artifact),
+                ..
+            } => Self::Artboards {
+                artifact: artifact.clone(),
+                names: offered.cloned().collect(),
+            },
+            _ => Self::Pages(
+                offered
+                    .filter_map(|option| proposal_of(option).ok())
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The lines that name them in a later round's `{answers}`: the Design artifact, then
+    /// each artboard's name; or each page's `<title> <url>`.
+    #[must_use]
+    fn named(&self, k: u32) -> String {
+        match self {
+            Self::Artboards { artifact, names } => format!(
+                "Round {k}'s artboards in the Design artifact {artifact}, which the owner did \
+                 not pick:\n{}",
+                names.join("\n")
+            ),
+            Self::Pages(pages) => format!(
+                "Round {k}'s proposals, which the owner did not pick:\n{}",
+                pages
+                    .iter()
+                    .map(Proposal::option)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+        }
+    }
+}
+
 /// What an answer to the pick `choice` says ([`pick_of`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PickAnswer<'a> {
-    /// The design at this `http(s)` URL: an option `<title> <url>`, or a URL as free text.
-    Design(&'a str),
+    /// The proposal at this place of the pick's options, 1 first: an artboard's name (in any
+    /// case), or an older pick's `<title> <url>` option (or its URL alone).
+    Proposal(usize),
+    /// A design at this `http(s)` URL that no option holds, as free text (an existing design).
+    Url(&'a str),
     /// New proposals, drawn from this feedback (`Revise: <feedback>`, issue #3).
     Revise(&'a str),
 }
@@ -144,7 +269,7 @@ pub(crate) enum PickAnswer<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Round {
     /// The proposals the round's pick offered, in its order.
-    pub proposals: Vec<Proposal>,
+    pub proposals: Proposals,
     /// The owner's feedback on them.
     pub feedback: String,
 }
@@ -175,37 +300,85 @@ pub(crate) fn prompt(input: DesignInput<'_>) -> Result<String, TemplateError> {
         .with("issue", input.issue)
         .with("system", input.system)
         .with("answers", input.answers)
+        .with("artifact", artifact_text(input.artifact))
         .with("copies", input.copies.display().to_string());
     prompt::compose(PromptStep::Design, input.step, &frame)
 }
 
+/// `{artifact}` (issue #26): the earlier rounds' Design artifact, which this round's artboards
+/// join, or [`NO_ARTIFACT_YET`].
+fn artifact_text(artifact: Option<&str>) -> String {
+    artifact.map_or_else(
+        || NO_ARTIFACT_YET.to_owned(),
+        |url| {
+            format!(
+                "{url}, the one of the earlier rounds: add this round's artboards to it beside \
+                 the earlier ones, change no earlier artboard, and publish it again at the same \
+                 URL"
+            )
+        },
+    )
+}
+
 /// The proposals of a design Agent's ended turn: the non-empty lines after its last
-/// [`PROPOSALS`] line, each `<title> <url>` with an `http(s)` URL as its last word, 1 to 5.
-/// None: no `PROPOSALS:` line (the no-result path). `Err` names why the block is refused.
+/// [`PROPOSALS`] line. Its first line an `http(s)` URL alone: the Design artifact, then one
+/// line per artboard with its name, 1 to 5 (issue #26). Else, as before issue #26, each line
+/// `<title> <url>` with an `http(s)` URL as its last word, 1 to 5. None: no `PROPOSALS:` line
+/// (the no-result path). `Err` names why the block is refused.
 #[must_use]
-pub(crate) fn parse(last_text: &str) -> Option<Result<Vec<Proposal>, String>> {
+pub(crate) fn parse(last_text: &str) -> Option<Result<Proposals, String>> {
     let lines: Vec<&str> = last_text.lines().map(str::trim).collect();
     let start = lines.iter().rposition(|line| *line == PROPOSALS)?;
-    Some(proposals(&lines[start + 1..]))
+    Some(proposals(&lines[start + 1..]).map_err(str::to_owned))
 }
 
 /// The proposals of the lines after a `PROPOSALS:` line, blank lines skipped.
-fn proposals(lines: &[&str]) -> Result<Vec<Proposal>, String> {
+fn proposals(lines: &[&str]) -> Result<Proposals, &'static str> {
     let lines: Vec<&str> = lines
         .iter()
         .copied()
         .filter(|line| !line.is_empty())
         .collect();
-    if lines.is_empty() {
-        return Err(NO_PROPOSAL_LINE.to_owned());
+    match lines.split_first() {
+        None => Err(NO_PROPOSAL_LINE),
+        Some((first, names)) if is_http_url(first) => artboards(first, names),
+        Some(_) if lines.len() > MAX_PROPOSALS => Err(MORE_THAN_FIVE),
+        Some(_) => lines
+            .into_iter()
+            .map(proposal_of)
+            .collect::<Result<_, _>>()
+            .map(Proposals::Pages),
     }
-    if lines.len() > MAX_PROPOSALS {
-        return Err(MORE_THAN_FIVE.to_owned());
+}
+
+/// The artboards of the Design artifact at `artifact` (issue #26), one per line of `names`:
+/// 1 to 5, none with a URL as its last word (a `<title> <url>` line in an artboards block),
+/// none starting `Revise:` (the pick would read it as a revise), no two alike in any case.
+fn artboards(artifact: &str, names: &[&str]) -> Result<Proposals, &'static str> {
+    if names.is_empty() {
+        return Err(NO_ARTBOARD_LINE);
     }
-    lines
-        .into_iter()
-        .map(|line| proposal_of(line).map_err(str::to_owned))
-        .collect()
+    if names.len() > MAX_PROPOSALS {
+        return Err(MORE_THAN_FIVE);
+    }
+    if names.iter().any(|name| picked_url(name).is_some()) {
+        return Err(ARTBOARD_WITH_URL);
+    }
+    if names.iter().any(|name| revise_feedback(name).is_some()) {
+        return Err(ARTBOARD_NAMED_REVISE);
+    }
+    let alike = names.iter().enumerate().any(|(at, name)| {
+        names[..at]
+            .iter()
+            .any(|earlier| earlier.eq_ignore_ascii_case(name))
+    });
+    if alike {
+        return Err(TWO_ARTBOARDS_ALIKE);
+    }
+    Ok(Proposals::Artboards {
+        artifact: artifact.to_owned(),
+        names: names.iter().map(|name| (*name).to_owned()).collect(),
+    })
 }
 
 /// The proposal of one line `<title> <url>`, its URL the last word.
@@ -267,18 +440,19 @@ fn route_choice_offering(
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: now.clone(),
     }
 }
 
 /// The pick `choice` "<title>: which design?" of `item` (`item_id`) in its `round` (from 1,
-/// [`next_round`]), one `<title> <url>` option per proposal, then [`REVISE_OPTION`], asked at
-/// `now`.
+/// [`next_round`]), asked at `now`: one option per artboard name with the Design artifact as
+/// its `link` (issue #26), or one `<title> <url>` option per page, then [`REVISE_OPTION`].
 #[must_use]
 pub(crate) fn pick_choice(
     item: &Item,
     item_id: &ItemId,
-    proposals: &[Proposal],
+    proposals: &Proposals,
     round: u32,
     now: &Timestamp,
 ) -> Question {
@@ -290,8 +464,8 @@ pub(crate) fn pick_choice(
         why: None,
         evidence: PICK_EVIDENCE.to_owned(),
         options: proposals
-            .iter()
-            .map(Proposal::option)
+            .options()
+            .into_iter()
             .chain([REVISE_OPTION.to_owned()])
             .collect(),
         notes: None,
@@ -301,6 +475,7 @@ pub(crate) fn pick_choice(
         setup: None,
         round: Some(round),
         dispute: None,
+        link: proposals.link().map(str::to_owned),
         asked_at: now.clone(),
     }
 }
@@ -338,25 +513,49 @@ pub(crate) fn route_of(answer: &str) -> Result<Route, &'static str> {
     }
 }
 
-/// What `answer` to the pick `choice` says: `Revise: <feedback>` (trimmed, `Revise:` in any
-/// case, some feedback after it) asks for new proposals, whatever URL the feedback holds;
-/// else an option `<title> <url>`, or an `http(s)` URL as free text, names a design.
+/// What `answer` to the pick `choice` `pick` says: `Revise: <feedback>` (trimmed, `Revise:` in
+/// any case, some feedback after it) asks for new proposals, whatever URL the feedback holds;
+/// else one of its options but [`REVISE_OPTION`] (an artboard's name in any case, issue #26; an
+/// older pick's `<title> <url>`) names that proposal, as does an older pick's option's URL; else
+/// an `http(s)` URL as the answer's last word names that design.
 ///
 /// # Errors
 ///
 /// [`NOT_A_PICK`] for any other answer: a revise with no feedback, [`REVISE_OPTION`] itself.
-pub(crate) fn pick_of(answer: &str) -> Result<PickAnswer<'_>, &'static str> {
+pub(crate) fn pick_of<'a>(
+    pick: &Question,
+    answer: &'a str,
+) -> Result<PickAnswer<'a>, &'static str> {
     let answer = answer.trim();
-    let feedback = answer
+    match revise_feedback(answer) {
+        Some("") => return Err(NOT_A_PICK),
+        Some(feedback) => return Ok(PickAnswer::Revise(feedback)),
+        None => {}
+    }
+    let offered = || {
+        pick.options()
+            .iter()
+            .filter(|option| option.as_str() != REVISE_OPTION)
+            .zip(1..)
+    };
+    let named = offered().find(|(option, _)| option.trim().eq_ignore_ascii_case(answer));
+    if let Some((_, at)) = named {
+        return Ok(PickAnswer::Proposal(at));
+    }
+    let url = picked_url(answer).ok_or(NOT_A_PICK)?;
+    Ok(offered()
+        .find(|(option, _)| picked_url(option) == Some(url))
+        .map_or(PickAnswer::Url(url), |(_, at)| PickAnswer::Proposal(at)))
+}
+
+/// The feedback of a `Revise: <feedback>` answer (trimmed; `Revise:` in any case), empty for
+/// none; none for any other answer.
+fn revise_feedback(answer: &str) -> Option<&str> {
+    answer
         .get(..REVISE.len())
         .filter(|lead| lead.eq_ignore_ascii_case(REVISE))
         .and_then(|_| answer.get(REVISE.len()..))
-        .map(str::trim);
-    match feedback {
-        Some("") => Err(NOT_A_PICK),
-        Some(feedback) => Ok(PickAnswer::Revise(feedback)),
-        None => picked_url(answer).map(PickAnswer::Design).ok_or(NOT_A_PICK),
-    }
+        .map(str::trim)
 }
 
 /// The URL a pick answer names: its last word, when that is an `http(s)` URL (an option
@@ -368,9 +567,24 @@ fn picked_url(answer: &str) -> Option<&str> {
         .filter(|word| is_http_url(word))
 }
 
+/// The design the `pick`'s proposal at `at` (1 first) names: the Design artifact and the
+/// artboard's name (issue #26), or an older pick's option's URL.
+fn proposal_design(pick: &Question, at: usize) -> Option<String> {
+    let option = pick.options().get(at.checked_sub(1)?)?;
+    match pick {
+        Question::Choice {
+            link: Some(artifact),
+            ..
+        } => Some(format!("{artifact}, its artboard \"{option}\"")),
+        _ => picked_url(option).map(str::to_owned),
+    }
+}
+
 /// The `{design}` of `item` from the taken answers in `inbox` (with no note): the route's
-/// Existing URL; [`OWN_DESIGN_VALUE`] for the Worker's own design; for Generate, the URL the taken
-/// pick names. None while the route or the pick has no such answer.
+/// Existing URL; [`OWN_DESIGN_VALUE`] for the Worker's own design; for Generate, what the taken
+/// pick names: the Design artifact's URL and the picked artboard's name (issue #26), an older
+/// pick's proposal's URL, or a URL given as free text. None while the route or the pick has no
+/// such answer.
 #[must_use]
 pub(crate) fn design_value(
     state: &HudState,
@@ -380,10 +594,14 @@ pub(crate) fn design_value(
     match route(state, inbox, item)? {
         Route::Existing(url) => Some(url),
         Route::OwnDesign => Some(OWN_DESIGN_VALUE.to_owned()),
-        Route::Generate => match pick_of(newest_answer(state, inbox, item, is_pick)?) {
-            Ok(PickAnswer::Design(url)) => Some(url.to_owned()),
-            Ok(PickAnswer::Revise(_)) | Err(_) => None,
-        },
+        Route::Generate => {
+            let (pick, answer) = newest_answered(state, inbox, item, is_pick)?;
+            match pick_of(pick, answer) {
+                Ok(PickAnswer::Proposal(at)) => proposal_design(pick, at),
+                Ok(PickAnswer::Url(url)) => Some(url.to_owned()),
+                Ok(PickAnswer::Revise(_)) | Err(_) => None,
+            }
+        }
     }
 }
 
@@ -395,7 +613,7 @@ pub(crate) fn route(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     item: &ItemId,
 ) -> Option<Route> {
-    route_of(newest_answer(state, inbox, item, is_route)?).ok()
+    route_of(newest_answered(state, inbox, item, is_route)?.1).ok()
 }
 
 /// Whether `item`'s design Agent is to draw proposals (issue #3): it has no pick `choice` yet,
@@ -409,15 +627,16 @@ pub(crate) fn wants_proposals(
 ) -> bool {
     !has_pick(state, item)
         || matches!(
-            newest_answer(state, inbox, item, is_pick).map(pick_of),
+            newest_answered(state, inbox, item, is_pick)
+                .map(|(pick, answer)| pick_of(pick, answer)),
             Some(Ok(PickAnswer::Revise(_)))
         )
 }
 
 /// The ended rounds of `item`'s pick, oldest first (issue #3): each pick `choice` whose taken
-/// answer (no note) is a `Revise:` one, with the proposals it offered (its options but
-/// [`REVISE_OPTION`]) and that feedback. A pick asked again for a refused answer is no round of
-/// its own: the refused answer carries its note.
+/// answer (no note) is a `Revise:` one, with the proposals it offered ([`Proposals::of_pick`])
+/// and that feedback. A pick asked again for a refused answer is no round of its own: the
+/// refused answer carries its note.
 #[must_use]
 pub(crate) fn rounds(
     state: &HudState,
@@ -429,17 +648,13 @@ pub(crate) fn rounds(
         .iter()
         .filter(|(_, question)| is_pick(question) && question.item() == Some(item))
         .filter_map(|(id, question)| {
-            let Ok(PickAnswer::Revise(feedback)) = pick_of(taken_answer(id, question, inbox)?)
+            let Ok(PickAnswer::Revise(feedback)) =
+                pick_of(question, taken_answer(id, question, inbox)?)
             else {
                 return None;
             };
-            let proposals = question
-                .options()
-                .iter()
-                .filter_map(|option| proposal_of(option).ok())
-                .collect();
             let round = Round {
-                proposals,
+                proposals: Proposals::of_pick(question),
                 feedback: feedback.to_owned(),
             };
             Some((question.asked_at().epoch_millis(), round))
@@ -461,9 +676,17 @@ pub(crate) fn next_round(
         .saturating_add(1)
 }
 
+/// The Design artifact the next round's artboards join (issue #26): the newest ended round's
+/// that has one; none before any (or after rounds of one artifact per proposal only).
+#[must_use]
+pub(crate) fn artifact_of(rounds: &[Round]) -> Option<&str> {
+    rounds.iter().rev().find_map(|round| round.proposals.link())
+}
+
 /// The design Agent's `{answers}` (issue #3): the owner's `answers` text (`none` when there
-/// are none), then each ended round's proposals and the owner's feedback on them; `answers`
-/// alone with no round.
+/// are none), then each ended round's proposals (its Design artifact and artboard names, issue
+/// #26, or its `<title> <url>` lines) and the owner's feedback on them; `answers` alone with no
+/// round.
 #[must_use]
 pub(crate) fn with_rounds(answers: String, rounds: &[Round]) -> String {
     if rounds.is_empty() {
@@ -471,11 +694,9 @@ pub(crate) fn with_rounds(answers: String, rounds: &[Round]) -> String {
     }
     let owners = (answers != NO_ANSWERS).then_some(answers);
     let ended = rounds.iter().zip(1..).map(|(round, k)| {
-        let proposals: Vec<String> = round.proposals.iter().map(Proposal::option).collect();
         format!(
-            "Round {k}'s proposals, which the owner did not pick:\n{}\nThe owner's feedback on \
-             round {k} (the new proposals follow it): {}",
-            proposals.join("\n"),
+            "{}\nThe owner's feedback on round {k} (the new proposals follow it): {}",
+            round.proposals.named(k),
             round.feedback
         )
     });
@@ -496,8 +717,9 @@ pub(crate) fn has_pick(state: &HudState, item: &ItemId) -> bool {
 }
 
 /// The proposal `item`'s taken pick names, 1 first (its option's place in the newest pick
-/// `choice` with a taken answer): its local copy is `design_check::proposal_file` of it
-/// (3A-U6). None while no pick is taken, or for a pick that names a URL no option holds (a
+/// `choice` with a taken answer, [`PickAnswer::Proposal`]): its local copy is
+/// `design_check::proposal_file` of it (3A-U6), the page the design Agent saved for that
+/// artboard. None while no pick is taken, or for a pick that names a URL no option holds (a
 /// design given by URL, fetched by the check instead).
 #[must_use]
 pub(crate) fn picked_proposal(
@@ -505,44 +727,29 @@ pub(crate) fn picked_proposal(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     item: &ItemId,
 ) -> Option<usize> {
-    let (options, answer) = state
-        .questions
-        .iter()
-        .filter(|(_, question)| is_pick(question) && question.item() == Some(item))
-        .filter_map(|(id, question)| {
-            let Question::Choice { options, .. } = question else {
-                return None;
-            };
-            taken_answer(id, question, inbox).map(|answer| (question.asked_at(), options, answer))
-        })
-        .max_by_key(|(asked_at, _, _)| asked_at.epoch_millis())
-        .map(|(_, options, answer)| (options, answer))?;
-    let Ok(PickAnswer::Design(url)) = pick_of(answer) else {
-        return None;
-    };
-    options
-        .iter()
-        .position(|option| picked_url(option) == Some(url))
-        .map(|at| at + 1)
+    let (pick, answer) = newest_answered(state, inbox, item, is_pick)?;
+    match pick_of(pick, answer) {
+        Ok(PickAnswer::Proposal(at)) => Some(at),
+        Ok(PickAnswer::Url(_) | PickAnswer::Revise(_)) | Err(_) => None,
+    }
 }
 
-/// The taken answer (no note) of `item`'s newest Question of the kind `is_kind` names that
-/// has one.
-fn newest_answer<'a>(
+/// `item`'s newest Question of the kind `is_kind` names that has a taken answer (no note),
+/// with that answer.
+fn newest_answered<'a>(
     state: &'a HudState,
     inbox: &'a BTreeMap<InboxId, InboxDoc>,
     item: &ItemId,
     is_kind: fn(&Question) -> bool,
-) -> Option<&'a str> {
+) -> Option<(&'a Question, &'a str)> {
     state
         .questions
         .iter()
         .filter(|(_, question)| is_kind(question) && question.item() == Some(item))
         .filter_map(|(id, question)| {
-            taken_answer(id, question, inbox).map(|answer| (question.asked_at(), answer))
+            taken_answer(id, question, inbox).map(|answer| (question, answer))
         })
-        .max_by_key(|(asked_at, _)| asked_at.epoch_millis())
-        .map(|(_, answer)| answer)
+        .max_by_key(|(question, _)| question.asked_at().epoch_millis())
 }
 
 /// The history line of a design Agent's `k` proposals in the pick's `round`: from round 2 on
@@ -587,6 +794,27 @@ mod tests {
         }
     }
 
+    /// One artifact per proposal (a block or a pick from before issue #26).
+    fn pages(proposals: &[(&str, &str)]) -> Proposals {
+        Proposals::Pages(
+            proposals
+                .iter()
+                .map(|(title, url)| proposal(title, url))
+                .collect(),
+        )
+    }
+
+    /// The Design artifact `artifact` with an artboard per name (issue #26).
+    fn artboards(artifact: &str, names: &[&str]) -> Proposals {
+        Proposals::Artboards {
+            artifact: artifact.to_owned(),
+            names: names.iter().map(|name| (*name).to_owned()).collect(),
+        }
+    }
+
+    /// The Design artifact of the artboard tests.
+    const ARTIFACT: &str = "https://claude.ai/artifact/design-1";
+
     /// A `PROPOSALS:` block of `count` titled URLs.
     fn block(count: u32) -> String {
         let lines: Vec<String> = (1..=count)
@@ -600,10 +828,10 @@ mod tests {
         let text = "Drew them.\nPROPOSALS: nope\nPROPOSALS:\nCompact list https://example.test/p1\n\n  Card grid view http://example.test/p2  \n";
         assert_eq!(
             parse(text),
-            Some(Ok(vec![
-                proposal("Compact list", "https://example.test/p1"),
-                proposal("Card grid view", "http://example.test/p2"),
-            ]))
+            Some(Ok(pages(&[
+                ("Compact list", "https://example.test/p1"),
+                ("Card grid view", "http://example.test/p2"),
+            ])))
         );
         let five = block(5);
         assert_eq!(parse(&five).unwrap().unwrap().len(), 5);
@@ -611,7 +839,7 @@ mod tests {
             "PROPOSALS:\nOld https://example.test/old\nPROPOSALS:\nNew https://example.test/new";
         assert_eq!(
             parse(earlier),
-            Some(Ok(vec![proposal("New", "https://example.test/new")])),
+            Some(Ok(pages(&[("New", "https://example.test/new")]))),
             "the lines after the last PROPOSALS: line"
         );
     }
@@ -638,8 +866,9 @@ mod tests {
             );
         }
         assert_eq!(
-            parse("PROPOSALS:\nhttps://example.test/p1"),
-            Some(Err("a line without a title".to_owned()))
+            parse("PROPOSALS:\nhttps://example.test/p1 \nCompact list https://example.test/p2"),
+            Some(Err("an artboard line with a URL".to_owned())),
+            "a URL alone first reads as a Design artifact (issue #26)"
         );
     }
 
@@ -759,14 +988,18 @@ mod tests {
         let pick = pick_choice(
             &item(),
             &item_id(),
-            &[
-                proposal("Compact", "https://example.test/p1"),
-                proposal("Grid", "https://example.test/p2"),
-            ],
+            &pages(&[
+                ("Compact", "https://example.test/p1"),
+                ("Grid", "https://example.test/p2"),
+            ]),
             1,
             &at("2026-11-06T12:10:00.000Z"),
         );
         assert!(is_pick(&pick));
+        assert!(
+            matches!(pick, Question::Choice { link: None, .. }),
+            "an older pick has no link: {pick:?}"
+        );
         assert_eq!(
             pick.options(),
             [
@@ -821,6 +1054,14 @@ mod tests {
     /// feedback names; a revise with no feedback, and the revise option itself, are no pick.
     #[test]
     fn a_revise_answer_asks_for_new_proposals_with_its_feedback() {
+        let pick = pick_choice(
+            &item(),
+            &item_id(),
+            &pages(&[("Grid", "https://example.test/p2")]),
+            1,
+            &at("2026-11-06T12:10:00.000Z"),
+        );
+        let pick_of = |answer: &'static str| super::pick_of(&pick, answer);
         assert_eq!(
             pick_of("Revise: denser table, no cards"),
             Ok(PickAnswer::Revise("denser table, no cards"))
@@ -846,11 +1087,11 @@ mod tests {
         }
         assert_eq!(
             pick_of("Grid https://example.test/p2"),
-            Ok(PickAnswer::Design("https://example.test/p2"))
+            Ok(PickAnswer::Proposal(1))
         );
         assert_eq!(
             pick_of("https://example.test/mine"),
-            Ok(PickAnswer::Design("https://example.test/mine"))
+            Ok(PickAnswer::Url("https://example.test/mine"))
         );
     }
 
@@ -860,7 +1101,7 @@ mod tests {
         let pick = pick_choice(
             &item(),
             &item_id(),
-            &[proposal("Dense table", "https://example.test/r2")],
+            &pages(&[("Dense table", "https://example.test/r2")]),
             2,
             &at("2026-11-06T12:30:00.000Z"),
         );
@@ -888,17 +1129,17 @@ mod tests {
         let first = pick_choice(
             &item(),
             &item_id(),
-            &[
-                proposal("Compact", "https://example.test/p1"),
-                proposal("Grid", "https://example.test/p2"),
-            ],
+            &pages(&[
+                ("Compact", "https://example.test/p1"),
+                ("Grid", "https://example.test/p2"),
+            ]),
             1,
             &at("2026-11-06T12:10:00.000Z"),
         );
         let second = pick_choice(
             &item(),
             &item_id(),
-            &[proposal("Dense table", "https://example.test/r2")],
+            &pages(&[("Dense table", "https://example.test/r2")]),
             2,
             &at("2026-11-06T12:20:00.000Z"),
         );
@@ -921,10 +1162,10 @@ mod tests {
         );
         assert!(wants_proposals(&state, &inbox, &item_id()));
         let ended = vec![Round {
-            proposals: vec![
-                proposal("Compact", "https://example.test/p1"),
-                proposal("Grid", "https://example.test/p2"),
-            ],
+            proposals: pages(&[
+                ("Compact", "https://example.test/p1"),
+                ("Grid", "https://example.test/p2"),
+            ]),
             feedback: "denser table, no cards".to_owned(),
         }];
         assert_eq!(rounds(&state, &inbox, &item_id()), ended);
@@ -955,14 +1196,14 @@ mod tests {
     fn the_design_answers_name_each_ended_round() {
         let ended = [
             Round {
-                proposals: vec![
-                    proposal("Compact", "https://example.test/p1"),
-                    proposal("Grid", "https://example.test/p2"),
-                ],
+                proposals: pages(&[
+                    ("Compact", "https://example.test/p1"),
+                    ("Grid", "https://example.test/p2"),
+                ]),
                 feedback: "denser table, no cards".to_owned(),
             },
             Round {
-                proposals: vec![proposal("Dense table", "https://example.test/r2")],
+                proposals: pages(&[("Dense table", "https://example.test/r2")]),
                 feedback: "keep the side index".to_owned(),
             },
         ];
@@ -984,6 +1225,220 @@ mod tests {
         assert!(
             with_rounds("none".to_owned(), &ended[..1]).starts_with("Round 1's proposals"),
             "no `none` before the rounds"
+        );
+    }
+
+    /// Issue #26: a block whose first line is a URL alone names one Design artifact, then one
+    /// artboard per line, in order (blank lines skipped, each name trimmed).
+    #[test]
+    fn an_artboards_block_names_the_artifact_then_each_artboard() {
+        let text = format!(
+            "Drew them on one canvas.\nPROPOSALS:\n{ARTIFACT}\n\nSections with a side index\n  \
+             Cards per setting \nOne long form with anchors\n"
+        );
+        let read = parse(&text).unwrap().unwrap();
+        assert_eq!(
+            read,
+            artboards(
+                ARTIFACT,
+                &[
+                    "Sections with a side index",
+                    "Cards per setting",
+                    "One long form with anchors"
+                ]
+            )
+        );
+        assert_eq!(read.len(), 3);
+        assert_eq!(read.links(), [("Design proposals", ARTIFACT)]);
+        let five: Vec<String> = (1..=5).map(|k| format!("Board {k}")).collect();
+        let block = format!("PROPOSALS:\n{ARTIFACT}\n{}", five.join("\n"));
+        assert_eq!(parse(&block).unwrap().unwrap().len(), 5);
+    }
+
+    /// Issue #26: an artifact with no artboard line, six artboards, an artboard line that ends
+    /// on a URL, one named `Revise:` or two alike (in any case) are refused, each with its
+    /// reason.
+    #[test]
+    fn an_artboards_block_refuses_what_the_pick_could_not_read() {
+        let six: Vec<String> = (1..=6).map(|k| format!("Board {k}")).collect();
+        for (names, reason) in [
+            (String::new(), "no artboard line"),
+            (six.join("\n"), "more than 5 proposals"),
+            (
+                "Cards\nGrid https://example.test/p2".to_owned(),
+                "an artboard line with a URL",
+            ),
+            (
+                "Cards\nrevise: a darker one".to_owned(),
+                "an artboard named Revise:",
+            ),
+            (
+                "Cards\nGrid\ncards".to_owned(),
+                "two artboards with one name",
+            ),
+        ] {
+            assert_eq!(
+                parse(&format!("PROPOSALS:\n{ARTIFACT}\n{names}")),
+                Some(Err(reason.to_owned())),
+                "{names}"
+            );
+        }
+    }
+
+    /// Issue #26: the pick of a Design artifact shows its link once and offers each artboard's
+    /// name, then the revise; its round as before.
+    #[test]
+    fn an_artboards_pick_links_the_artifact_once_and_offers_each_name() {
+        let pick = pick_choice(
+            &item(),
+            &item_id(),
+            &artboards(ARTIFACT, &["Cards per setting", "Dense table"]),
+            1,
+            &at("2026-11-06T12:10:00.000Z"),
+        );
+        assert!(is_pick(&pick));
+        let Question::Choice {
+            options,
+            link,
+            round,
+            ..
+        } = &pick
+        else {
+            panic!("not a choice: {pick:?}");
+        };
+        assert_eq!(link.as_deref(), Some(ARTIFACT));
+        assert_eq!(
+            options,
+            &["Cards per setting", "Dense table", REVISE_OPTION]
+        );
+        assert_eq!(*round, Some(1));
+    }
+
+    /// Issue #26: a pick by an artboard's name (in any case, as typed too) is that proposal by
+    /// its place; `{design}` names the Design artifact and the artboard, and its local copy is
+    /// the artboard's page. A URL as free text still names that design (the artifact's own URL
+    /// too, with no artboard), and a name the pick does not offer is no pick.
+    #[test]
+    fn a_pick_by_an_artboard_name_names_the_artifact_and_the_artboard() {
+        let route = route_choice(&item(), &item_id(), &at("2026-11-06T12:00:00.000Z"));
+        let pick = pick_choice(
+            &item(),
+            &item_id(),
+            &artboards(ARTIFACT, &["Cards per setting", "Dense table"]),
+            1,
+            &at("2026-11-06T12:10:00.000Z"),
+        );
+        assert_eq!(pick_of(&pick, "Dense table"), Ok(PickAnswer::Proposal(2)));
+        assert_eq!(
+            pick_of(&pick, "  dense TABLE "),
+            Ok(PickAnswer::Proposal(2))
+        );
+        assert_eq!(pick_of(&pick, ARTIFACT), Ok(PickAnswer::Url(ARTIFACT)));
+        assert_eq!(pick_of(&pick, "Grid"), Err(NOT_A_PICK));
+        assert_eq!(pick_of(&pick, REVISE_OPTION), Err(NOT_A_PICK));
+
+        let (route_q, pick_q) = ("acme-demo-101-1", "acme-demo-101-2");
+        let (state, inbox) = answered(
+            vec![(route_q, route.clone()), (pick_q, pick.clone())],
+            &[(route_q, GENERATE), (pick_q, "Dense table")],
+        );
+        assert_eq!(
+            design_value(&state, &inbox, &item_id()).as_deref(),
+            Some("https://claude.ai/artifact/design-1, its artboard \"Dense table\"")
+        );
+        assert_eq!(picked_proposal(&state, &inbox, &item_id()), Some(2));
+        assert!(!wants_proposals(&state, &inbox, &item_id()));
+
+        let (state, inbox) = answered(
+            vec![(route_q, route), (pick_q, pick)],
+            &[(route_q, GENERATE), (pick_q, "https://example.test/mine")],
+        );
+        assert_eq!(
+            design_value(&state, &inbox, &item_id()).as_deref(),
+            Some("https://example.test/mine")
+        );
+        assert_eq!(picked_proposal(&state, &inbox, &item_id()), None);
+    }
+
+    /// Issue #26: a pick stored before it (one `<title> <url>` option per proposal) still
+    /// reads: its option, or its option's URL alone, is that proposal, and `{design}` its URL.
+    #[test]
+    fn an_older_pick_of_one_artifact_per_proposal_still_reads() {
+        let route = route_choice(&item(), &item_id(), &at("2026-11-06T12:00:00.000Z"));
+        let stored: Question = serde_json::from_value(json!({
+            "kind": "choice", "item": "acme-demo-101",
+            "question": "Add the export button to the run list: which design?",
+            "recommended": null, "evidence": PICK_EVIDENCE,
+            "options": ["Compact https://example.test/p1", "Grid https://example.test/p2",
+                REVISE_OPTION],
+            "draft": null, "round": 1, "askedAt": "2026-11-06T12:10:00.000Z"
+        }))
+        .unwrap();
+        let (route_q, pick_q) = ("acme-demo-101-1", "acme-demo-101-2");
+        for answer in ["Grid https://example.test/p2", "https://example.test/p2"] {
+            let (state, inbox) = answered(
+                vec![(route_q, route.clone()), (pick_q, stored.clone())],
+                &[(route_q, GENERATE), (pick_q, answer)],
+            );
+            assert_eq!(
+                design_value(&state, &inbox, &item_id()).as_deref(),
+                Some("https://example.test/p2"),
+                "{answer}"
+            );
+            assert_eq!(
+                picked_proposal(&state, &inbox, &item_id()),
+                Some(2),
+                "{answer}"
+            );
+        }
+    }
+
+    /// Issue #26: a revised round of a Design artifact keeps its artifact and artboards: the
+    /// next round's `{answers}` name them and the feedback, and its `{artifact}` is that
+    /// artifact, which the new artboards join; before any round, a new one.
+    #[test]
+    fn a_revised_artboards_round_hands_its_artifact_to_the_next() {
+        let route = route_choice(&item(), &item_id(), &at("2026-11-06T12:00:00.000Z"));
+        let first = pick_choice(
+            &item(),
+            &item_id(),
+            &artboards(ARTIFACT, &["Compact", "Grid"]),
+            1,
+            &at("2026-11-06T12:10:00.000Z"),
+        );
+        let (route_q, first_q) = ("acme-demo-101-1", "acme-demo-101-2");
+        let (state, inbox) = answered(
+            vec![(route_q, route), (first_q, first)],
+            &[
+                (route_q, GENERATE),
+                (first_q, "Revise: denser table, no cards"),
+            ],
+        );
+        assert!(wants_proposals(&state, &inbox, &item_id()));
+        let ended = rounds(&state, &inbox, &item_id());
+        assert_eq!(
+            ended,
+            [Round {
+                proposals: artboards(ARTIFACT, &["Compact", "Grid"]),
+                feedback: "denser table, no cards".to_owned(),
+            }]
+        );
+        assert_eq!(artifact_of(&ended), Some(ARTIFACT));
+        assert_eq!(artifact_of(&[]), None);
+        assert_eq!(
+            with_rounds("none".to_owned(), &ended),
+            "Round 1's artboards in the Design artifact https://claude.ai/artifact/design-1, \
+             which the owner did not pick:\n\
+             Compact\n\
+             Grid\n\
+             The owner's feedback on round 1 (the new proposals follow it): denser table, no cards"
+        );
+        assert_eq!(artifact_text(None), "none yet: start a new one");
+        assert_eq!(
+            artifact_text(Some(ARTIFACT)),
+            "https://claude.ai/artifact/design-1, the one of the earlier rounds: add this \
+             round's artboards to it beside the earlier ones, change no earlier artboard, and \
+             publish it again at the same URL"
         );
     }
 }

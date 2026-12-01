@@ -5,8 +5,8 @@
 //! `rules`'.
 //!
 //! A `-p` call has no Artifact read (claim F), so the check reads a local copy of the design:
-//! the design Agent saves each proposal as `<k>.html` in the Item's copies folder on the
-//! clone's host ([`copies_folder`], under the helper's stage folder, the app's data folder
+//! the design Agent saves each proposal (an artboard of its one Design artifact, issue #26) as
+//! `<k>.html` in the Item's copies folder on the clone's host ([`copies_folder`], under the helper's stage folder, the app's data folder
 //! there), and the pick keeps the picked file's name on the Item (`item.designCopy`). A
 //! design given by URL is fetched once into the same folder when it is readable; else the
 //! check is skipped ([`NO_LOCAL_COPY`], G4 `na`).
@@ -420,8 +420,9 @@ pub(crate) fn copies_folder(item: &ItemId) -> String {
     format!("design-{item}")
 }
 
-/// The file the design Agent saves proposal `k` (1 first, its line in the `PROPOSALS:`
-/// block) as, in [`copies_folder`].
+/// The file the design Agent saves proposal `k` as, in [`copies_folder`]: 1 first, its
+/// artboard's line after the Design artifact's in the `PROPOSALS:` block (issue #26; an older
+/// block's `<title> <url>` line), its option's place in the pick.
 #[must_use]
 pub(crate) fn proposal_file(k: usize) -> String {
     format!("{k}.html")

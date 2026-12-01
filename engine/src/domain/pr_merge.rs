@@ -468,6 +468,7 @@ fn choice(
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: now.clone(),
     }
 }
@@ -504,6 +505,7 @@ pub(crate) fn confirm_choice(
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: now.clone(),
     }
 }
@@ -1149,6 +1151,7 @@ pub(crate) fn part_of_choice(item: &ItemId, number: u32, n: u32, now: &Timestamp
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: now.clone(),
     }
 }

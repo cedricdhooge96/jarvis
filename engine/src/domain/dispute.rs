@@ -443,6 +443,7 @@ pub fn card(
             reason: reason.to_owned(),
             sha: sha12(sha).to_owned(),
         }),
+        link: None,
         asked_at: now.clone(),
     }
 }

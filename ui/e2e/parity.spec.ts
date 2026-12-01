@@ -3575,6 +3575,14 @@ const DISPUTE = {
   askedAt: "2026-10-30T09:59:30.000Z",
 };
 
+/** The design pick of issue #26 for #109: round 2's artboards of one Design artifact (`question-choice-pick.json`). */
+const PICK_ID = "acme-demo-109-pick-2";
+const PICK = {
+  ...(JSON.parse(readFileSync(new URL("../../fixtures/samples/question-choice-pick.json", import.meta.url), "utf8")) as Record<string, unknown>),
+  item: "acme-demo-109",
+  askedAt: "2026-10-30T09:59:40.000Z",
+};
+
 /** Board 5.14's strip of a Research Item at R1 (D6): its seven steps, as the engine numbers them. */
 const RESEARCH_STRIP: StepStrip = {
   marks: [
@@ -3704,6 +3712,29 @@ for (const viewport of PARITY_VIEWPORTS) {
       await card.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "the dispute card", `${shots}card-dispute.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("the design pick is today's gold choice: its Design artifact linked once, above the artboards (issue #26)", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { questions: { [PICK_ID]: PICK } });
+      const grew = await showCardOf(page, "acme-demo-109", PICK_ID);
+      const card = page.getByTestId(`question-${PICK_ID}`);
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("heading")).toHaveText("Settings page: which design?");
+      // One link, the artifact's, in the MERGE? card's label look; the options are the artboards' names, the revise last.
+      const link = card.getByRole("link");
+      await expect(link).toHaveCount(1);
+      await expect(link).toHaveAttribute("href", "https://claude.ai/artifact/acme-demo-15-designs");
+      await expect(link).toHaveText("Open the designs");
+      await expect(card.getByRole("radio")).toHaveText([/^ADense table/, /^BDense table with a side index/, /^CNew proposals \(answer Revise: <your feedback>\)/]);
+      const [linkBox, firstOption] = await Promise.all([link.boundingBox(), card.getByRole("radio").first().boundingBox()]);
+      expect(linkBox!.y + linkBox!.height, "the link above the options").toBeLessThanOrEqual(firstOption!.y);
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "the design pick", `${shots}card-design-pick.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }

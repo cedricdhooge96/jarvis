@@ -180,7 +180,7 @@ function history(item) {
   return Object.values(item?.history ?? {});
 }
 
-/** The URL of a pick option `<title> <url>` (2C-U9): its last word. */
+/** The URL of a pick option `<title> <url>` (2C-U9, a pick asked before issue #26): its last word. */
 function urlOf(option) {
   return option.trim().split(/\s+/).at(-1);
 }
@@ -354,7 +354,7 @@ function standingOf(role, entry, item, open) {
   }
   if (role === "design") {
     if (entry.picked && !entry.pick?.linked) {
-      return { failed: `the Item's panel did not link the ${entry.pick?.options?.length ?? 0} proposals (2C-U9): it shows ${JSON.stringify(entry.pick?.links ?? null)}` };
+      return { failed: `the Item's panel did not link ${entry.pick?.artifact ? "the Design artifact" : `the ${entry.pick?.options?.length ?? 0} proposals`} (2C-U9, issue #26): it shows ${JSON.stringify(entry.pick?.links ?? null)}` };
     }
     const started = lines.some((line) => /^worker \S+ started\b/.test(line) && !/-design\b/.test(line));
     return entry.picked && started ? { passed: true } : item.worker?.state === "failed" && !entry.picked ? { failed: `the design Agent failed: ${JSON.stringify(next)}` } : null;
@@ -484,7 +484,7 @@ function report(record) {
           ? [`The REPORT card \`${entry.report.id}\`: ${entry.report.question}`, "", `The comment it posts (${entry.report.posted ? "posted" : "NOT posted"}):`, "", ...fenced(String(entry.report.text ?? "").split("\n")), ""]
           : []),
         ...(entry.pick
-          ? [`The pick \`${entry.pick.id}\`: options ${JSON.stringify(entry.pick.options)}; the panel ${entry.pick.linked ? "linked each" : "did NOT link each"}: ${JSON.stringify(entry.pick.links)}; answered **${entry.pick.answer}**`, ""]
+          ? [`The pick \`${entry.pick.id}\`: ${entry.pick.artifact ? `the Design artifact ${entry.pick.artifact}, ` : ""}options ${JSON.stringify(entry.pick.options)}; the panel ${entry.pick.linked ? "linked each" : "did NOT link each"}: ${JSON.stringify(entry.pick.links)}; answered **${entry.pick.answer}**`, ""]
           : []),
         ...(entry.skippedAfterStart ? ["Its Worker was skipped as soon as it started on the pick: the try opens no PR.", ""] : []),
         "The Item at the end:",
@@ -640,17 +640,21 @@ describe("the real Agents' try: the research session, the design route and the O
             });
             entry.answered = done.note === null || done.note === undefined;
           } else if (role === "design" && led(question, PICK)) {
-            // The proposals: every option but the last one, the revise (issue #3), names its URL last.
-            const options = (question.options ?? []).filter((option) => /^https?:\/\//.test(urlOf(option)));
-            entry.pick = { id: qid, options, links: null, linked: false, answer: options[0] ?? null };
+            // The proposals (issue #26): one Design artifact, the pick's `link`, and an option per artboard name, every
+            // option but the last one, the revise (issue #3). A pick an older engine asked names a URL last on each option.
+            const options = question.link
+              ? (question.options ?? []).slice(0, -1)
+              : (question.options ?? []).filter((option) => /^https?:\/\//.test(urlOf(option)));
+            const urls = question.link ? [question.link] : options.map(urlOf);
+            entry.pick = { id: qid, artifact: question.link ?? null, options, links: null, linked: false, answer: options[0] ?? null };
             const done = await press(async () => {
-              // The proposals as the Item panel's links (2C-U9): recorded, and the role's pass needs them.
+              // The Design artifact (or each proposal) as the Item panel's links (2C-U9): recorded, and the role's pass needs them.
               entry.pick.links = await waitUntil(
                 async () => {
                   const shown = await panelLinks();
-                  return options.length > 0 && options.every((option) => shown.includes(urlOf(option))) && shown;
+                  return options.length > 0 && urls.every((url) => shown.includes(url)) && shown;
                 },
-                { timeout: TAKEN_TIMEOUT, message: `${id}'s panel linking the ${options.length} proposals` },
+                { timeout: TAKEN_TIMEOUT, message: `${id}'s panel linking the ${question.link ? "Design artifact" : `${options.length} proposals`}` },
               ).then(
                 (shown) => {
                   entry.pick.linked = true;

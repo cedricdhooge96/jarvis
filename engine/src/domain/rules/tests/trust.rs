@@ -180,6 +180,7 @@ fn an_open_reviewer_card_of_an_old_store_still_takes_its_answer() {
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: now(),
     };
     state

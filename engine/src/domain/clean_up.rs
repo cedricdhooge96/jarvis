@@ -976,6 +976,7 @@ pub fn question(
         setup: None,
         round: None,
         dispute: None,
+        link: None,
         asked_at: now.clone(),
     }
 }

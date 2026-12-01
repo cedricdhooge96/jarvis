@@ -2720,10 +2720,10 @@ mod tests {
         let pick = crate::domain::design::pick_choice(
             &state.items[&item_id("acme-demo-1")],
             &item_id("acme-demo-1"),
-            &[crate::domain::design::Proposal {
-                title: "Cards".to_owned(),
-                url: "https://example.test/p1".to_owned(),
-            }],
+            &crate::domain::design::Proposals::Artboards {
+                artifact: "https://example.test/d1".to_owned(),
+                names: vec!["Cards".to_owned()],
+            },
             1,
             &Timestamp::new(ASKED).unwrap(),
         );

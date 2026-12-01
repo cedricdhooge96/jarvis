@@ -3,14 +3,26 @@ use crate::domain::answers::SUPERSEDED;
 use crate::domain::carry::examples;
 use crate::domain::commands::ITEM_SKIPPED;
 use crate::domain::design::{
-    EXISTING, GENERATE, NOT_A_PICK, NOT_A_URL, OWN_DESIGN, OWN_DESIGN_VALUE, Proposal,
+    EXISTING, GENERATE, NOT_A_PICK, NOT_A_URL, OWN_DESIGN, OWN_DESIGN_VALUE, Proposals,
     REVISE_OPTION, Round, is_pick, is_route, no_proposals, route_choice,
 };
 use crate::domain::rating::Design;
 use crate::domain::worker::{Role, start_facts};
 
 const ITEM: &str = "acme-demo-15";
-const PROPOSALS: &str = "Three proposals, each published.\nPROPOSALS:\n\
+
+/// The Design artifact of acme-demo-15's proposals (issue #26).
+const ARTIFACT: &str = "https://claude.ai/artifact/d15";
+
+/// The design Agent's first round: one Design artifact, an artboard per proposal (issue #26).
+const PROPOSALS: &str = "Three proposals, one artboard each.\nPROPOSALS:\n\
+    https://claude.ai/artifact/d15\n\
+    Sections with a side index\n\
+    Cards per setting\n\
+    One long form with anchors";
+
+/// The same proposals as a block from before issue #26: one artifact each.
+const OLD_PROPOSALS: &str = "Three proposals, each published.\nPROPOSALS:\n\
     Sections with a side index https://example.test/p1\n\
     Cards per setting https://example.test/p2\n\
     One long form with anchors https://example.test/p3";
@@ -326,9 +338,10 @@ fn the_own_design_route_fills_its_sentence() {
     );
 }
 
-/// 2C-U9: the design Agent's `PROPOSALS:` block asks the pick of round 1, one `<title> <url>`
-/// option each and the revise last (issue #3), and puts each URL in the Item's links; the
-/// Agent is `done` and the Item waits for the pick.
+/// 2C-U9, issue #26: the design Agent's `PROPOSALS:` block asks the pick of round 1 with its
+/// Design artifact as the `link`, one option per artboard name and the revise last (issue #3),
+/// and puts the artifact in the Item's links once; the Agent is `done` and the Item waits for
+/// the pick.
 #[test]
 fn proposals_ask_the_pick_and_add_the_links() {
     let (state, inbox) = design_running();
@@ -344,6 +357,7 @@ fn proposals_ask_the_pick_and_add_the_links() {
         question,
         options,
         round,
+        link,
         ..
     } = pick
     else {
@@ -353,15 +367,63 @@ fn proposals_ask_the_pick_and_add_the_links() {
     assert_eq!(
         options,
         &[
+            "Sections with a side index",
+            "Cards per setting",
+            "One long form with anchors",
+            REVISE_OPTION,
+        ]
+    );
+    assert_eq!(link.as_deref(), Some(ARTIFACT));
+    assert_eq!(*round, Some(1));
+    let item = &next.items[&item_id(ITEM)];
+    let links: Vec<(&str, &str)> = item
+        .links
+        .iter()
+        .flatten()
+        .map(|link| (link.label.as_str(), link.url.as_str()))
+        .collect();
+    assert_eq!(links, [("Design proposals", ARTIFACT)]);
+    assert_eq!(item.next.as_deref(), Some(WAITS_FOR_ANSWER));
+    assert!(
+        item.history
+            .values()
+            .any(|line| line == "design: 3 proposals"),
+        "{:?}",
+        item.history
+    );
+    let worker = worker_of(&next, ITEM);
+    assert_eq!(
+        (worker.role, worker.state),
+        (Some(Role::Design), WorkerState::Done)
+    );
+}
+
+/// Issue #26's fallback: a block from before it (one `<title> <url>` line per proposal, a
+/// design Agent started on the older prompt) still asks the pick, one `<title> <url>` option
+/// each and no `link`, and links each proposal under its title; its option starts the Item's
+/// Worker with that URL.
+#[test]
+fn an_older_block_asks_a_pick_of_one_link_per_proposal() {
+    let (state, inbox) = design_running();
+
+    let patch = apply_at(&state, &inbox, &polled(ended_row(), OLD_PROPOSALS, None)).unwrap();
+
+    let next = patch.state.unwrap();
+    let pick_id = patch.asked[0].clone();
+    let Question::Choice { options, link, .. } = &next.questions[&pick_id] else {
+        panic!("not a choice: {:?}", next.questions[&pick_id]);
+    };
+    assert_eq!(
+        options,
+        &[
             "Sections with a side index https://example.test/p1",
             "Cards per setting https://example.test/p2",
             "One long form with anchors https://example.test/p3",
             REVISE_OPTION,
         ]
     );
-    assert_eq!(*round, Some(1));
-    let item = &next.items[&item_id(ITEM)];
-    let links: Vec<(&str, &str)> = item
+    assert_eq!(*link, None);
+    let links: Vec<(&str, &str)> = next.items[&item_id(ITEM)]
         .links
         .iter()
         .flatten()
@@ -375,18 +437,18 @@ fn proposals_ask_the_pick_and_add_the_links() {
             ("One long form with anchors", "https://example.test/p3"),
         ]
     );
-    assert_eq!(item.next.as_deref(), Some(WAITS_FOR_ANSWER));
-    assert!(
-        item.history
-            .values()
-            .any(|line| line == "design: 3 proposals"),
-        "{:?}",
-        item.history
+
+    let (patch, inbox) = answered(
+        &next,
+        &inbox,
+        &pick_id,
+        "1793534400304-answer-p",
+        "Cards per setting https://example.test/p2",
     );
-    let worker = worker_of(&next, ITEM);
+    assert_eq!(starts_of(&patch), vec![&StartKind::First]);
     assert_eq!(
-        (worker.role, worker.state),
-        (Some(Role::Design), WorkerState::Done)
+        design_of(&patch.state.unwrap(), &inbox),
+        Some("https://example.test/p2".to_owned())
     );
 }
 
@@ -446,7 +508,19 @@ fn a_malformed_proposals_block_blocks_no_proposals() {
         ),
         (
             "PROPOSALS:\nhttps://example.test/p1".to_owned(),
+            "no artboard line",
+        ),
+        (
+            "PROPOSALS:\nCards https://example.test/p1\nhttps://example.test/p2".to_owned(),
             "a line without a title",
+        ),
+        (
+            format!("PROPOSALS:\n{ARTIFACT}\nCards\nGrid https://example.test/p2"),
+            "an artboard line with a URL",
+        ),
+        (
+            format!("PROPOSALS:\n{ARTIFACT}\nCards\ncards"),
+            "two artboards with one name",
         ),
     ] {
         let (state, inbox) = design_running();
@@ -502,11 +576,11 @@ fn the_agents_blocked_blocks_no_proposals_with_its_reason() {
     );
 }
 
-/// The pick's answer, an option, is taken and the Item's own Worker starts with its
-/// URL as `{design}`; an answer that names no proposal nor URL asks it again under a
-/// new id.
+/// The pick's answer, an artboard's name (issue #26), is taken and the Item's own Worker starts
+/// with the Design artifact and that artboard as `{design}`; an answer that names no proposal
+/// nor URL asks it again under a new id, with its link.
 #[test]
-fn the_picked_url_fills_design() {
+fn the_picked_artboard_fills_design() {
     let (state, inbox, pick) = proposed();
 
     let (again, _) = answered(
@@ -522,9 +596,12 @@ fn the_picked_url_fills_design() {
     );
     assert_eq!(again.asked.len(), 1);
     assert_ne!(again.asked[0], pick);
-    assert!(is_pick(
-        &again.state.as_ref().unwrap().questions[&again.asked[0]]
-    ));
+    let asked = &again.state.as_ref().unwrap().questions[&again.asked[0]];
+    assert!(is_pick(asked));
+    assert!(
+        matches!(asked, Question::Choice { link: Some(link), .. } if link == ARTIFACT),
+        "{asked:?}"
+    );
     assert_eq!(starts_of(&again), Vec::<&StartKind>::new());
 
     let (patch, inbox) = answered(
@@ -532,7 +609,7 @@ fn the_picked_url_fills_design() {
         &inbox,
         &pick,
         "1793534400304-answer-p",
-        "Cards per setting https://example.test/p2",
+        "Cards per setting",
     );
 
     assert_eq!(
@@ -544,17 +621,19 @@ fn the_picked_url_fills_design() {
     assert_eq!(worker_of(&next, ITEM).role, None, "the Item's own Worker");
     assert_eq!(
         design_of(&next, &inbox),
-        Some("https://example.test/p2".to_owned())
+        Some("https://claude.ai/artifact/d15, its artboard \"Cards per setting\"".to_owned())
     );
 }
 
 /// The answer that asks for a new round of proposals (issue #3).
 const REVISE: &str = "Revise: denser table, no cards";
 
-/// The design Agent's second round of proposals.
+/// The design Agent's second round of proposals: two new artboards of the same Design artifact
+/// (issue #26).
 const ROUND_2: &str = "Two denser ones.\nPROPOSALS:\n\
-    Dense table https://example.test/r1\n\
-    Dense table with a side index https://example.test/r2";
+    https://claude.ai/artifact/d15\n\
+    Dense table\n\
+    Dense table with a side index";
 
 /// [`proposed`]'s pick answered [`REVISE`], and the design Agent of round 2 running as the
 /// one of round 1 ran.
@@ -589,18 +668,17 @@ fn a_revise_answer_starts_the_design_agent_again_with_the_round() {
     let next = patch.state.unwrap();
     let agent = StartKind::Agent { role: Role::Design };
     let facts = start_facts(&next, &inbox, &item_id(ITEM), None, &agent).unwrap();
-    let proposal = |title: &str, k: u32| Proposal {
-        title: title.to_owned(),
-        url: format!("https://example.test/p{k}"),
-    };
     assert_eq!(
         facts.design_rounds,
         vec![Round {
-            proposals: vec![
-                proposal("Sections with a side index", 1),
-                proposal("Cards per setting", 2),
-                proposal("One long form with anchors", 3),
-            ],
+            proposals: Proposals::Artboards {
+                artifact: ARTIFACT.to_owned(),
+                names: vec![
+                    "Sections with a side index".to_owned(),
+                    "Cards per setting".to_owned(),
+                    "One long form with anchors".to_owned(),
+                ],
+            },
             feedback: "denser table, no cards".to_owned(),
         }]
     );
@@ -618,17 +696,28 @@ fn the_next_rounds_proposals_ask_its_pick_and_a_pick_starts_the_worker() {
     assert_eq!(patch.asked.len(), 1);
     let pick = patch.asked[0].clone();
     let next = patch.state.unwrap();
-    let Question::Choice { round, options, .. } = &next.questions[&pick] else {
+    let Question::Choice {
+        round,
+        options,
+        link,
+        ..
+    } = &next.questions[&pick]
+    else {
         panic!("not a choice: {:?}", next.questions[&pick]);
     };
     assert_eq!(*round, Some(2));
     assert_eq!(
         options,
         &[
-            "Dense table https://example.test/r1",
-            "Dense table with a side index https://example.test/r2",
-            REVISE_OPTION,
+            "Dense table",
+            "Dense table with a side index",
+            REVISE_OPTION
         ]
+    );
+    assert_eq!(
+        link.as_deref(),
+        Some(ARTIFACT),
+        "every round in one artifact"
     );
     let item = &next.items[&item_id(ITEM)];
     assert!(
@@ -645,13 +734,13 @@ fn the_next_rounds_proposals_ask_its_pick_and_a_pick_starts_the_worker() {
         &inbox,
         &pick,
         "1793534400306-answer-p",
-        "Dense table https://example.test/r1",
+        "Dense table",
     );
 
     assert_eq!(starts_of(&patch), vec![&StartKind::First]);
     assert_eq!(
         design_of(&patch.state.unwrap(), &inbox),
-        Some("https://example.test/r1".to_owned())
+        Some("https://claude.ai/artifact/d15, its artboard \"Dense table\"".to_owned())
     );
 }
 

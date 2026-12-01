@@ -15,6 +15,7 @@ import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
 import { Meter } from "./ui/Meter";
 import { OptionRow } from "./ui/OptionRow";
+import { TextLink } from "./ui/TextLink";
 
 export type ChoiceCardProps = QuestionCardProps & {
   card: PlainCard | QaCard;
@@ -35,7 +36,8 @@ export type ChoiceCardProps = QuestionCardProps & {
  * free answer shows as written, with the files it carried. A start card is no plain card (`StartCard`). A window card (board 5.13) shows the
  * usage window it asks about as a bar (`Meter`) under its options, its reset time the evidence under the bar. Board 5.7's
  * approaches (a choice with `notes`, Ruling R19) show each name over its note (`OptionRow.Approach`). A plan is no plain card:
- * the Plan card (`PlanCard`) has its own body.
+ * the Plan card (`PlanCard`) has its own body. A design pick shows its one Design artifact as a link once, above the
+ * artboards its options name (`link`, issue #26), as the MERGE? card shows its PR's links.
  */
 export function ChoiceCard({ question, card, drafts, answering, writable, send, now, queue, onAnswered, onClarified, onNotice }: ChoiceCardProps) {
   const { isSending, reply } = useReply({
@@ -103,6 +105,14 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
     <>
       {question.refusedBefore ? <Card.Note>{refusalText(question.refusedBefore)}</Card.Note> : null}
       {card.kind === "confirm" && card.draft ? <Card.Draft>{card.draft}</Card.Draft> : null}
+      {/* Issue #26: a design pick's one Design artifact, above the artboards its options name. */}
+      {"link" in card && card.link ? (
+        <Card.Links>
+          <TextLink look="label" href={card.link}>
+            Open the designs
+          </TextLink>
+        </Card.Links>
+      ) : null}
       {isOpen && isRadioGroup ? (
         <OptionRow.Group aria-label={card.title} initial={Math.max(card.recommendedIndex, 0)}>
           {card.options.map((option, index) =>
