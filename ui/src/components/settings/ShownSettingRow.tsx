@@ -38,7 +38,8 @@ export type ShownSettingRowProps = {
  * One staged setting's row in a section: a `SettingRow` with its element id (`settingElementId`),
  * focusable by a script alone (`tabIndex={-1}`: a Changed or Search link moves the focus to it), and
  * its mark: "default", or "set here" (a rule names its default), each in a `[data-source-of]`
- * span with the bare words; or, while staged, "STAGED · was <old>" and, when the live value moved
+ * span with the bare words; or, while staged, "STAGED · was <old>" (in short where the setting has short words, its
+ * whole words then the tooltip: "was 3 checks", issue #5) and, when the live value moved
  * since, "changed elsewhere: now <value>" (the staged value stays, Review Focus 2). The row a
  * Changed or Search link just opened (`LandedSetting`) is marked as landed. A `note` follows the
  * mark's words. A Setup row (its setting has an `origin`) shows its source as a chip at the line's end
@@ -46,7 +47,7 @@ export type ShownSettingRowProps = {
  * with `sourceLook="chip"` (DEFAULT or SET HERE), its way back Use default.
  */
 export function ShownSettingRow({ shown, sourceOf, onUseDefault, place, note, hint, sourceAt = "end", label, sourceLook = "line", children }: ShownSettingRowProps) {
-  const { setting, tone: shownTone, was, elsewhere } = shown;
+  const { setting, tone: shownTone, wasMark, elsewhere } = shown;
   const landed = use(LandedSetting) === setting.key;
   const source = sourceMark(shown);
   // A cap's mark claims no default (M6): its tone is the source mark's, muted.
@@ -56,7 +57,12 @@ export function ShownSettingRow({ shown, sourceOf, onUseDefault, place, note, hi
   const { origin } = setting;
   const words =
     tone === "staged" ? (
-      `STAGED · was ${String(was)}${elsewhere === null ? "" : ` · changed elsewhere: now ${elsewhere}`}`
+      <>
+        {"STAGED · was "}
+        {/* A cut value's whole words in its tooltip, as a file chip's name; the Apply bar's line says them too. */}
+        <span title={wasMark === null || wasMark.short === wasMark.whole ? undefined : wasMark.whole}>{wasMark?.short}</span>
+        {elsewhere === null ? null : ` · changed elsewhere: now ${elsewhere}`}
+      </>
     ) : origin !== undefined || sourceLook === "chip" ? null : (
       <>
         <span data-source-of={sourceOf}>{source.words}</span>

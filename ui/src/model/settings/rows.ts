@@ -30,6 +30,11 @@ export type ShownSetting = {
   tone: "default" | "set" | "staged";
   /** What the staged value replaced, in words (`Change.from`); null when not staged. */
   was: string | null;
+  /**
+   * The same as its row's mark says it (`Setting.brief`, else `was` for both): `short` in the mark, `whole` its tooltip
+   * where they differ; null when not staged.
+   */
+  wasMark: { short: string; whole: string } | null;
   /** What holds now when it moved since the value was staged (`Change.elsewhere`); null otherwise. */
   elsewhere: string | null;
   /** It follows its default: what Use default stages is staged, or it is at its default with nothing staged. Use default has nothing to do. */
@@ -53,7 +58,7 @@ export function shownSettings(settings: readonly Setting[], draft: Draft, change
     const mayUseDefault = (setting.offer?.useDefault ?? true) && setting.noReset !== true;
     if (entry === undefined) {
       const line = setting.show(setting.live);
-      return { setting, value: setting.live, tone: setting.source, was: null, elsewhere: null, followsDefault: setting.source === "default", linkUseDefault: setting.source !== "default" && mayUseDefault, refusal: null, line };
+      return { setting, value: setting.live, tone: setting.source, was: null, wasMark: null, elsewhere: null, followsDefault: setting.source === "default", linkUseDefault: setting.source !== "default" && mayUseDefault, refusal: null, line };
     }
     const change = changes.find((each) => each.key === setting.key);
     const was = change?.from ?? setting.show(entry.seen);
@@ -62,6 +67,7 @@ export function shownSettings(settings: readonly Setting[], draft: Draft, change
       value: entry.value === null ? setting.fallback : entry.value,
       tone: "staged",
       was,
+      wasMark: setting.brief?.(entry.seen) ?? { short: was, whole: was },
       elsewhere: change?.elsewhere ?? null,
       // What Use default stages: none for a rule, the default's value for agents and the Remote HUD.
       followsDefault: entry.value === stagedOf(setting, null),

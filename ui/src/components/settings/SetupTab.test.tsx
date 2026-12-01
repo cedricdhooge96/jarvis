@@ -7,7 +7,7 @@ import type { InboxDoc } from "../../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../../protocol/generated/InboxEntry";
 import type { Request } from "../../protocol/generated/Request";
 import { LOCAL_HOST } from "../../transport/localHost";
-import { mountApp, openSettings, SAMPLES, seeded, settingsDialog, unmountAll, type Mounted } from "../test-support";
+import { atWindow, baselineOf, DESKTOP_WINDOW, mountApp, openSettings, SAMPLES, seeded, settingsDialog, unmountAll, type Mounted } from "../test-support";
 
 afterEach(unmountAll);
 
@@ -104,7 +104,10 @@ test("every Setup row shows its value and its source chip; a check typed in read
 
   await userEvent.click(within(rowOf("Checks")).getByRole("button", { name: "+ Add a check" }));
   await userEvent.type(within(rowOf("Checks")).getAllByRole("textbox")[2]!, "pnpm build");
-  expect(rowOf("Checks").querySelector("[data-part=staged-mark]")?.textContent).toMatch(/^STAGED · was pnpm lint · pnpm test/);
+  // Issue #5: the mark says what the row was in short, never the source its chip says; the whole list is its tooltip.
+  const mark = rowOf("Checks").querySelector<HTMLElement>("[data-part=staged-mark]")!;
+  expect(mark.textContent).toBe("STAGED · was 2 checks");
+  expect(mark.querySelector("[title]")?.getAttribute("title")).toBe("pnpm lint · pnpm test");
   expect(setupDocs(app)).toEqual([]);
 
   await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
@@ -116,6 +119,28 @@ test("every Setup row shows its value and its source chip; a check typed in read
   await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
   await waitFor(() => expect(chipOf("Checks")).toBe("Found · CI file"));
   expect(setupDocs(app).at(-1)?.rows.checks).toBeNull();
+});
+
+// Issue #5: on the desktop the name, each field's text, the chip, Reset and Remove of a row share one baseline, and every
+// field of the tab ends on one edge, however wide its row's chip and whether or not it has Reset or Remove.
+test("the Setup rows line up: one baseline per row, one right edge for every field", async () => {
+  await atWindow(DESKTOP_WINDOW, async () => {
+    await openSite();
+    await userEvent.type(within(rowOf("Checks")).getByRole("textbox", { name: "Check 1" }), " --quiet");
+    const checks = rowOf("Checks");
+    const field = baselineOf(within(checks).getByRole("textbox", { name: "Check 1" }));
+    const offBy = (element: Element) => Math.abs(baselineOf(element) - field) <= 1;
+    expect({
+      label: offBy(checks.querySelector("[data-part=label]")!),
+      chip: offBy(checks.querySelector("[data-part=source]")!),
+      reset: offBy(within(checks).getByRole("button", { name: "Reset Checks" })),
+      remove: offBy(within(checks).getByRole("button", { name: "Remove check 1" })),
+    }).toEqual({ label: true, chip: true, reset: true, remove: true });
+    const right = (row: string, name: string) => Math.round(within(rowOf(row)).getByRole("textbox", { name }).getBoundingClientRect().right);
+    expect([right("Checks", "Check 1"), right("Checks", "Check 2"), right("Dev server", "Dev server port"), right("PR template", "PR template")]).toEqual(
+      Array.from({ length: 4 }, () => right("Install", "Install")),
+    );
+  });
 });
 
 test("a check with a quote is refused before Apply, in the engine's words", async () => {

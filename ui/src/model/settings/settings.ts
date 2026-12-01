@@ -44,6 +44,11 @@ export type Setting = {
   /** A value in words. */
   show(value: SettingValue): string;
   /**
+   * A value as its row's mark says what a staged value replaced, where `show` says more: `short` ("3 checks") and
+   * `whole` (each check), neither naming the source a Setup row's chip says (issue #5); none: `show` for both.
+   */
+  brief?(value: SettingValue): { short: string; whole: string };
+  /**
    * The Apply bar's words for a change from `seen` to `value`, where `show` would read the same on both sides (a list
    * whose one entry changed inside: an own step's who decides, parity M1); none: `show` of each.
    */

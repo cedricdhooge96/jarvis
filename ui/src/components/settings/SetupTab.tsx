@@ -7,6 +7,7 @@ import { Button } from "../ui/Button";
 import { ReadOnlyValue } from "../ui/ReadOnlyValue";
 import { Pane } from "../ui/Pane";
 import { Segmented } from "../ui/Segmented";
+import { SettingRow } from "../ui/SettingRow";
 import { TextArea } from "../ui/TextArea";
 import { TextField } from "../ui/TextField";
 import { ShownSettingRow } from "./ShownSettingRow";
@@ -35,8 +36,9 @@ export function SetupTab({ rows, onStage, note, onOpenFlows }: SetupTabProps) {
     const row = rowOf(each);
     return row === undefined || pageOfSetupRow(row) === "setup";
   });
+  // One card: its rows share their columns, so every field ends on one edge (issue #5).
   return (
-    <div className="flex min-w-0 flex-col" data-part="setup-rows">
+    <SettingRow.Grid data-part="setup-rows">
       {note === null ? null : (
         <Pane.Note tone="attention" data-part="setup-note">
           {note}
@@ -52,7 +54,7 @@ export function SetupTab({ rows, onStage, note, onOpenFlows }: SetupTabProps) {
           </Button>
         </div>
       )}
-    </div>
+    </SettingRow.Grid>
   );
 }
 
@@ -131,27 +133,34 @@ function OneLine({ label, value, stage, row }: { label: string; value: unknown; 
   return <TextField look="line" label={label} labelLook="hidden" placeholder="none" data-setup-row={row} value={textOf(value)} onChange={(event) => stage(event.target.value)} />;
 }
 
-/** A list, a field per entry (board P1-T-B's checks): Remove beside each, and "+ Add a <one>" under them. */
+/**
+ * A list, a field per entry (board P1-T-B's checks): Remove beside each, on its field's baseline and in the card's
+ * action column, so its field ends where the card's other fields do (issue #5); "+ Add a <one>" under them.
+ */
 function LineList({ label, one, value, stage, row }: { label: string; one: string; value: unknown; stage: Stage; row: SetupRow }) {
   const list = Array.isArray(value) ? value.map(textOf) : [];
   const at = (index: number, text: string | null) => stage(text === null ? list.toSpliced(index, 1) : list.with(index, text));
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-setup-row={row} data-list={label}>
+    <SettingRow.Lines data-setup-row={row} data-list={label}>
       {list.map((text, index) => (
         // The list's own order is the entries' identity: a field's place, as the user sees it.
-        <div key={index} className="flex min-w-0 items-center gap-2">
+        <SettingRow.Line
+          key={index}
+          action={
+            <Button variant="link" aria-label={`Remove ${one} ${index + 1}`} data-action={`remove-${one}`} onClick={() => at(index, null)}>
+              Remove
+            </Button>
+          }
+        >
           <TextField look="line" label={`${one[0]!.toUpperCase()}${one.slice(1)} ${index + 1}`} labelLook="hidden" value={text} onChange={(event) => at(index, event.target.value)} />
-          <Button variant="link" aria-label={`Remove ${one} ${index + 1}`} data-action={`remove-${one}`} onClick={() => at(index, null)}>
-            Remove
-          </Button>
-        </div>
+        </SettingRow.Line>
       ))}
       <div>
         <Button variant="link" data-action={`add-${one}`} onClick={() => stage([...list, ""])}>
           {`+ Add a ${one}`}
         </Button>
       </div>
-    </div>
+    </SettingRow.Lines>
   );
 }
 
@@ -224,7 +233,7 @@ function PartsEditor({ value, stage }: { value: unknown; stage: Stage }) {
         return (
           // The list's own order is the parts' identity: a part's place, as the user sees it.
           <Pane key={index} as="div" role="group" aria-label={what}>
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 items-baseline gap-2">
               <TextField look="line" label={`${what} folder`} labelLook="hidden" placeholder="folder" value={textOf(part["path"])} onChange={(event) => at(index, { ...part, path: event.target.value })} />
               <Button variant="link" aria-label={`Remove part ${index + 1}`} data-action="remove-part" onClick={() => at(index, null)}>
                 Remove
