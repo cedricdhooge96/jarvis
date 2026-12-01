@@ -8,6 +8,12 @@
 //! issue's sub-issues and task list leave open (`epic::Unfinished`, issue #42) to its Item, and
 //! an umbrella's line names its open tasks.
 //!
+//! Issue #30: each block the table makes says what ends it (`Row::unblocks`, after the why in
+//! `next`); an In Review Item whose open work is other people's waits on them ([`WAITS_ON`],
+//! a hold the HUD shows HELD, not BLOCKED); an In Progress card with no open PR is `todo`; and a
+//! `retry` of a block the board made reads the board again ([`blocked_by_the_board`],
+//! [`read_again_line`]).
+//!
 //! The Status words Done, In Progress, In Review and On Hold come from the repository's
 //! Setup, its Board row ([`StatusWords`], spec §3, "Board Status names"). `fixtures/port-cases/` holds the cases; a
 //! case the old Node port could not say is tagged `rustOnly`.
@@ -475,34 +481,122 @@ pub(crate) struct BoardContext<'a> {
     pub status: &'a dyn Fn(&RepoName) -> StatusWords,
 }
 
-/// The Class of one Item and why: the first row of the table that matches wins.
+/// The why of a draft item or a pull request on the board.
+const NOT_AN_ISSUE: &str = "not an issue (a draft item or a pull request on the board)";
+/// The why of an issue the token cannot read.
+const NOT_READABLE: &str = "issue not readable with this token";
+/// The why of an In Review Item with no open PR that closes it and no other person's work.
+const IN_REVIEW_WITHOUT_A_PR: &str = "In Review without an open PR that closes it";
+/// The lead of the why of a foreign blocker's Item: "blocked by <key> (<logins>)".
+const BLOCKED_BY: &str = "blocked by ";
+/// The lead of the why of an In Review Item with no open PR that closes it whose open work is
+/// assigned to other people only (issue #30): "waits on @<login>, @<login>: …". The dispatch
+/// reads it as a hold on those people (`StartWait::Person`), so the HUD shows it waiting, not
+/// blocked.
+const WAITS_ON: &str = "waits on @";
+
+/// Whether `line`, an Item's `next`, says its open work waits on other people ([`WAITS_ON`]).
+#[must_use]
+pub(crate) fn waits_on_a_person(line: &str) -> bool {
+    line.starts_with(WAITS_ON)
+}
+
+/// Whether `item` is `blocked` by its board row's why (issue #30): a board Item with no Worker
+/// whose `next` leads with a why of the Class table's blocks (not an issue, not readable, a
+/// foreign blocker, In Review without a closing PR, another person's work, On Hold with its
+/// blockers closed). A `retry` reads its issue again ([`crate::domain::Work::ClassifyAgain`]).
+#[must_use]
+pub(crate) fn blocked_by_the_board(item: &Item) -> bool {
+    item.class == Class::Blocked
+        && item.source != FROM_THE_HUD
+        && item.worker.is_none()
+        && item.pr.is_none()
+        && item.next.as_deref().is_some_and(|next| {
+            [
+                NOT_AN_ISSUE,
+                NOT_READABLE,
+                IN_REVIEW_WITHOUT_A_PR,
+                BLOCKED_BY,
+                WAITS_ON,
+                HELD_BLOCKERS_CLOSED,
+            ]
+            .iter()
+            .any(|why| next.starts_with(why))
+        })
+}
+
+/// The line a `retry` of an Item [`blocked_by_the_board`] writes (issue #30): its issue is read
+/// again, and the read's change says what it found ([`read_again_line`]).
+pub(crate) const READS_THE_BOARD_AGAIN: &str = "retried from the HUD: reads the board again";
+
+/// What the board read again after a `retry` ([`READS_THE_BOARD_AGAIN`]) found for `item`: "the
+/// board read again: still blocked: <why>", or "the board read again: <class> now".
+#[must_use]
+pub(crate) fn read_again_line(item: &Item) -> String {
+    if item.class == Class::Blocked {
+        let why = item
+            .next
+            .as_deref()
+            .and_then(|next| next.split(" · ").next())
+            .unwrap_or_default();
+        return format!("the board read again: still blocked: {why}");
+    }
+    let class = serde_json::to_value(item.class)
+        .ok()
+        .and_then(|class| class.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    format!("the board read again: {class} now")
+}
+
+/// The Class of one Item and why: the first row of the table that matches wins (the shared
+/// cases read it; the rows read [`classified`]).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn classify(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> (Class, Option<String>) {
-    let because = |class: Class, why: &str| (class, Some(why.to_owned()));
+    let (class, why, _) = classified(entry, ctx);
+    (class, why)
+}
+
+/// The Class of one Item, why, and for a block the board makes what ends it (issue #30): the
+/// first row of the Class table that matches wins; what ends a block is the action a person
+/// or an outside event takes, which the Item's `next` says after the why.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the Class table, one row after the other in its order"
+)]
+fn classified(
+    entry: &BoardEntry,
+    ctx: &ClassifyContext<'_>,
+) -> (Class, Option<String>, Option<String>) {
+    let because = |class: Class, why: &str| (class, Some(why.to_owned()), None);
+    let blocked = |why: String, ends: String| (Class::Blocked, Some(why), Some(ends));
     let item = &entry.item;
     let Some(repo) = &item.repo else {
-        return because(
-            Class::Blocked,
-            "not an issue (a draft item or a pull request on the board)",
+        return blocked(
+            NOT_AN_ISSUE.to_owned(),
+            "waits for it to become an issue".to_owned(),
         );
     };
     let Some(issue) = &entry.issue else {
-        return because(Class::Blocked, "issue not readable with this token");
+        let key = item
+            .key()
+            .map_or_else(|| repo.as_str().to_owned(), |key| key.to_string());
+        return blocked(
+            NOT_READABLE.to_owned(),
+            format!("waits for this token to read {key}"),
+        );
     };
     let status = item.fields.status.as_deref();
     let is = |word: &str| status == Some(word);
     if is(&ctx.status.done) || issue.state == IssueState::Closed {
-        return (Class::Done, None);
+        return (Class::Done, None, None);
     }
     // On Hold without a blocker is the user's own hold. On Hold with a blocker is a wait Jarvis
     // watches: still blocked, it stays blocked or chained; its blockers all closed, it stays
     // blocked, and only the user's Yes makes it Todo.
     let is_held = is(&ctx.status.hold);
     if is_held && issue.blocked_by.nodes.is_empty() {
-        return (
-            Class::Skipped,
-            Some(format!("{} on the board", ctx.status.hold)),
-        );
+        return because(Class::Skipped, &format!("{} on the board", ctx.status.hold));
     }
     let open: Vec<&Blocker> = issue
         .blocked_by
@@ -517,8 +611,9 @@ pub(crate) fn classify(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> (Class,
             .iter()
             .any(|assignee| assignee.login == ctx.me)
     };
-    if let Some(foreign) = open.iter().find(|blocker| !is_mine(blocker)) {
-        let logins: Vec<&str> = foreign
+    let foreign: Vec<&&Blocker> = open.iter().filter(|blocker| !is_mine(blocker)).collect();
+    if let Some(first) = foreign.first() {
+        let logins: Vec<&str> = first
             .assignees
             .nodes
             .iter()
@@ -529,9 +624,14 @@ pub(crate) fn classify(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> (Class,
         } else {
             logins.join(",")
         };
-        return (
-            Class::Blocked,
-            Some(format!("blocked by {} ({owner})", foreign.key())),
+        // The block ends once every foreign blocker closed (the user's own then chain it).
+        let keys: Vec<String> = foreign
+            .iter()
+            .map(|blocker| blocker.key().to_string())
+            .collect();
+        return blocked(
+            format!("{BLOCKED_BY}{} ({owner})", first.key()),
+            format!("waits for {} to close", keys.join(" and ")),
         );
     }
     if !open.is_empty() {
@@ -539,7 +639,7 @@ pub(crate) fn classify(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> (Class,
             .iter()
             .map(|blocker| blocker.key().to_string())
             .collect();
-        return (Class::Chained, Some(format!("after {}", keys.join(","))));
+        return because(Class::Chained, &format!("after {}", keys.join(",")));
     }
     let has_child_in_scope = issue.sub_issues.nodes.iter().any(|child| {
         let key = IssueKey {
@@ -550,27 +650,45 @@ pub(crate) fn classify(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> (Class,
     });
     let summary = issue.sub_issues_summary;
     if summary.total > 0 && has_child_in_scope {
-        return (
+        return because(
             Class::Umbrella,
-            Some(children_closed(
-                summary.completed,
-                summary.total,
-                &issue.body,
-            )),
+            &children_closed(summary.completed, summary.total, &issue.body),
         );
     }
     let prs = open_prs(issue);
     if prs.iter().any(|pr| !pr.is_draft) {
-        return (Class::InReview, None);
+        return (Class::InReview, None, None);
     }
-    if !prs.is_empty() || is(&ctx.status.in_progress) {
-        return (Class::Resume, None);
+    // Issue #30: only an open linked PR (a draft here) is work to resume; an In Progress card
+    // with none is todo, as the rater reads no branch a PR does not name (Ruling B-T2f).
+    if !prs.is_empty() {
+        return (Class::Resume, None, None);
     }
     if is(&ctx.status.in_review) {
-        return because(
-            Class::Blocked,
-            "In Review without an open PR that closes it",
+        let n = item.n.unwrap_or_default();
+        let ends = format!(
+            "waits for a PR that closes #{n}, a close of #{n}, or a move to {}",
+            ctx.status.in_progress
         );
+        // Issue #30: its open work is other people's (the user is not among its assignees): it
+        // waits on them, which the HUD shows as a wait, not a block.
+        let logins: Vec<&str> = issue
+            .assignees
+            .nodes
+            .iter()
+            .map(|assignee| assignee.login.as_str())
+            .collect();
+        let mine = logins
+            .iter()
+            .any(|login| login.eq_ignore_ascii_case(ctx.me));
+        if logins.is_empty() || mine {
+            return blocked(IN_REVIEW_WITHOUT_A_PR.to_owned(), ends);
+        }
+        let why = format!(
+            "{WAITS_ON}{}: In Review, and its open work is theirs",
+            logins.join(", @")
+        );
+        return blocked(why, ends);
     }
     if !ctx.clones.iter().any(|clone| clone.repo == *repo) {
         // P5-R38: no machine holds its clone: it waits for it, and its Tie clones it (the
@@ -578,9 +696,12 @@ pub(crate) fn classify(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> (Class,
         return because(Class::Todo, WAITS_FOR_A_CLONE);
     }
     if is_held {
-        because(Class::Blocked, HELD_BLOCKERS_CLOSED)
+        blocked(
+            HELD_BLOCKERS_CLOSED.to_owned(),
+            "waits for your Yes to continue it".to_owned(),
+        )
     } else {
-        (Class::Todo, None)
+        (Class::Todo, None, None)
     }
 }
 
@@ -723,6 +844,9 @@ pub struct Row {
     pub class: Class,
     /// Why, for a Class that needs one.
     pub why: Option<String>,
+    /// What ends a block the board makes (issue #30): "waits for <key> to close", …; none for
+    /// any other row.
+    pub unblocks: Option<String>,
     /// The project fields.
     pub fields: BoardFields,
     /// The open PR that closes it, a ready one before a draft.
@@ -791,7 +915,7 @@ pub(crate) fn rows_of(entries: &[BoardEntry], ctx: &BoardContext<'_>) -> Vec<Row
 }
 
 fn row_of(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> Row {
-    let (class, why) = classify(entry, ctx);
+    let (class, why, unblocks) = classified(entry, ctx);
     let item = &entry.item;
     let issue = entry.issue.as_ref();
     let prs = issue.map(open_prs).unwrap_or_default();
@@ -828,6 +952,7 @@ fn row_of(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> Row {
         n: item.n.unwrap_or_default(),
         class,
         why,
+        unblocks,
         fields: item.fields.clone(),
         pr,
         prs,
@@ -979,8 +1104,8 @@ fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-/// What an unrated Item shows: its brief, its parent and open blockers as links, and why,
-/// who has it and since when in `next`.
+/// What an unrated Item shows: its brief, its parent and open blockers as links, and why, what
+/// ends a block the board makes (issue #30), who has it and since when in `next`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct IssueFacts {
     /// The brief; none when the body says nothing.
@@ -1020,6 +1145,7 @@ fn facts_with_why(row: &Row, why: Option<&str>) -> IssueFacts {
         .filter(|why| !why.is_empty())
         .map(str::to_owned)
         .into_iter()
+        .chain(row.unblocks.clone())
         .chain([who])
         .chain(updated)
         .collect();
@@ -1096,6 +1222,17 @@ pub(crate) fn first_state(rows: &[Row], input: &FirstState<'_>) -> HudState {
     }
 }
 
+/// The `next` of a row that is no issue: its why, then what ends its block (issue #30).
+fn draft_next(row: &Row) -> Option<String> {
+    let next: Vec<&str> = row
+        .why
+        .iter()
+        .chain(&row.unblocks)
+        .map(String::as_str)
+        .collect();
+    (!next.is_empty()).then(|| next.join(" · "))
+}
+
 /// One row's first Item: the board's facts, no rating; an unrated Class shows its issue facts.
 pub(super) fn item_of(row: &Row) -> Item {
     let unrated = |n: ItemNumber, repo: String, class: Class, next: Option<String>| Item {
@@ -1153,7 +1290,7 @@ pub(super) fn item_of(row: &Row) -> Item {
             ItemNumber::Text(row.id.as_str().to_owned()),
             "-".to_owned(),
             Class::Blocked,
-            row.why.clone(),
+            draft_next(row),
         );
     };
     let why = row.why.clone().filter(|why| !why.is_empty());
@@ -1643,6 +1780,7 @@ mod tests {
                 elsewhere: std::collections::BTreeMap::new(),
                 usage_marks: None,
                 pace: crate::domain::rating_pace::RatePace::default(),
+                status_options: Vec::new(),
             },
         );
         first_state(
@@ -2085,6 +2223,15 @@ mod tests {
             Some(2)
         );
         assert_eq!(item_of(&finished).unfinished, None);
+    }
+
+    /// Issue #30: the HUD's fixture engine reads another person's wait by this lead, from the
+    /// shared `fixtures/hud-lines.json`.
+    #[test]
+    fn the_wait_on_a_person_is_the_huds() {
+        let lines: Value =
+            serde_json::from_str(include_str!("../../../fixtures/hud-lines.json")).unwrap();
+        assert_eq!(lines["waitsOn"], super::WAITS_ON);
     }
 
     /// An Item blocked for no local clone is told by its line, the hint or a near miss's.

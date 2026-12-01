@@ -117,7 +117,7 @@ impl BoardProbe {
         }
     }
 
-    /// Drops the blocker lines of each Item not in `held`: it is not On Hold any more.
+    /// Drops the blocker lines of each Item not in `held`: its blockers are not watched any more.
     pub(crate) fn keep_held(&mut self, held: &BTreeSet<IssueKey>) {
         self.0.retain(
             |key, _| !matches!(key, ProbeKey::Blocker { item, .. } if !held.contains(item)),

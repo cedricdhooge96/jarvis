@@ -305,7 +305,7 @@
             "class": "blocked",
             "worker": null,
             "pr": null,
-            "next": "not an issue (a draft item or a pull request on the board)"
+            "next": "not an issue (a draft item or a pull request on the board) · waits for it to become an issue"
           },
           "acme-demo-10": {
             "n": 10,
@@ -344,7 +344,7 @@
             "class": "blocked",
             "worker": null,
             "pr": null,
-            "next": "blocked by acme/api#5 (reviewer-a) · assigned to acme-demo · updated 2026-10-28",
+            "next": "blocked by acme/api#5 (reviewer-a) · waits for acme/api#5 to close · assigned to acme-demo · updated 2026-10-28",
             "links": [
               {
                 "label": "Blocked by #5",
@@ -375,7 +375,7 @@
             "class": "blocked",
             "worker": null,
             "pr": null,
-            "next": "issue not readable with this token · unassigned"
+            "next": "issue not readable with this token · waits for this token to read acme/demo#30 · unassigned"
           },
           "draft-Export-the-report-as": {
             "n": "draft-Export-the-report-as",
@@ -385,7 +385,7 @@
             "class": "blocked",
             "worker": null,
             "pr": null,
-            "next": "not an issue (a draft item or a pull request on the board)"
+            "next": "not an issue (a draft item or a pull request on the board) · waits for it to become an issue"
           }
         },
         "questions": {}

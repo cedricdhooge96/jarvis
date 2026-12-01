@@ -75,6 +75,8 @@ const STRIPS = {
   "acme-demo-102": { heading: "Step 5 · Plan", facts: "9 min on this step", mark: "step 5 Plan needs you", edge: "rgb(242, 184, 75)" },
   "acme-demo-111": { heading: "Step 8 · Checks", facts: "gh-111 · sonnet · This machine · 6 min on this step", mark: "step 8 Checks failed", edge: "rgb(255, 90, 102)" },
   "acme-demo-116": { heading: "Step 9 · Review", facts: "gh-116 · sonnet · This machine · 3 min on this step", mark: "step 9 Review current", edge: "rgb(79, 216, 255)" },
+  // Issue #30: #128 is blocked only while its review round waits for a place: its step is current, never failed.
+  "acme-demo-128": { heading: "Step 9 · Review", facts: "gh-128 · sonnet · This machine · 4 min on this step", mark: "step 9 Review current", edge: "rgb(79, 216, 255)" },
   "acme-demo-118": { heading: "Step 12 · Follow CI and reviews", facts: "gh-118 · sonnet · This machine · 22 min on this step", mark: "step 12 Follow CI and reviews current", edge: "rgb(79, 216, 255)" },
 } as const;
 
@@ -1937,6 +1939,10 @@ const LONG_SUB_WORDS = {
   "acme-demo-34": ["USAGE", "USAGE", "held-usage"],
   // R43 (P3 Task 7b): the batch's agents at once, its own word; ten letters, whole on a phone too.
   "acme-demo-39": ["BATCH FULL", "BATCH FULL", "held-batch-full"],
+  // Issue #30: a blocked Item that only waits is HELD with the reason, not BLOCKED: #128's review round waits for a
+  // place in its batch (its Worker failed into the round), #129's open work is another person's.
+  "acme-demo-128": ["BATCH FULL", "BATCH FULL", "held-blocked-batch-full"],
+  "acme-demo-129": ["OTHER PERSON", "PERSON", "held-other-person"],
 } as const;
 
 for (const viewport of PARITY_VIEWPORTS) {

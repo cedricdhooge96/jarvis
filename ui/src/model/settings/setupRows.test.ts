@@ -98,7 +98,8 @@ describe("the Setup tab's rows", () => {
     expect(shown["Files to copy"]).toEqual([".env.local", "set here", "Set here"]);
     // A row cleared here reads none, SET HERE.
     expect(shown["PR template"]).toEqual(["none", "set here", "Set here"]);
-    expect(shown["Board words"]).toEqual(["none", "default", "Default"]);
+    // Issue #30: no Board words warns: Jarvis moves no card (no claim, review, hold or done move).
+    expect(shown["Board words"]).toEqual(["none: Jarvis moves no card", "default", "Default"]);
     // Set here is the setting's own source; the others follow a layer below (Reset has nothing to do).
     expect(rows.filter((row) => row.source === "set").map((row) => row.label)).toEqual(["Files to copy", "PR template"]);
     expect([shown["Mode"], shown["Allowed commands"]]).toEqual([

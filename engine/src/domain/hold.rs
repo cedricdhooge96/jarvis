@@ -80,6 +80,14 @@ pub(crate) fn needs_hold(row: &Row, words: &StatusWords) -> bool {
         && row.fields.status.as_deref() != Some(words.hold.as_str())
 }
 
+/// Whether the probe watches `row`'s blockers (issue #30): a `blocked` or `chained` Item that
+/// waits on an open blocker, whatever its card's Status and whether or not its Setup moves
+/// cards; the poll watches a card at the hold word besides.
+#[must_use]
+pub(crate) fn watches_its_blockers(row: &Row) -> bool {
+    matches!(row.class, Class::Blocked | Class::Chained) && !row.blockers.is_empty()
+}
+
 /// The `confirm` each held Item whose blockers all closed gets, "The blockers of #<n> are
 /// closed. Continue #<n>?", asked at `now`. Its id is `next_id` of the Item
 /// (`asked::next_question_id`, `<item id>-<k>`). An Item that has such a `confirm` among
@@ -1512,6 +1520,7 @@ mod tests {
             n,
             class,
             why: Some(why.to_owned()),
+            unblocks: None,
             fields: BoardFields {
                 status: Some(status.to_owned()),
                 ..BoardFields::default()

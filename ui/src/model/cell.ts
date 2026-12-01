@@ -136,7 +136,8 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
  * has not shown (D7); (4) Jarvis acts, whatever the Worker's state
  * (its turn ended): WORKING · CHECKS while it runs the checks (user-flow P1 Task 13), WORKING · PUBLISH while it pushes
  * and opens the PR, WORKING · FIXING while it pushes a PR's fix round and answers its threads (Ruling R47; board 0.1
- * names no publish word, so PUBLISH is the HUD's), all by `jarvisActs`; (5) a blocked or failed Worker, BLOCKED; (6) a
+ * names no publish word, so PUBLISH is the HUD's), all by `jarvisActs`; (5) a blocked or failed Worker, or a blocked
+ * Item, that the engine holds, HELD with its reason (issue #30), else a blocked or failed Worker, BLOCKED; (6) a
  * working Worker, STARTING before its start lands, else WORKING with R10's word, but HELD · PAUSED while the pause holds
  * its start or its next step (D6, its `next` the engine's `paused: ` lead); (7) by class, a PR's by R8 and a
  * todo's HELD by R11, or HELD · PAUSED while the workspace is paused (D6), else TODO, with RATING… while the engine's
@@ -159,6 +160,12 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
   }
   if (acts !== null) {
     return { word: "WORKING", sub: acts, badge };
+  }
+  // Issue #30: a blocked Item the engine holds (a free place, the usage window, a machine, another person's work) only
+  // waits, and goes on without the user: HELD with the reason. BLOCKED is for what a person or an outside event ends.
+  const blocked = worker?.state === "blocked" || worker?.state === "failed" || item.class === "blocked";
+  if (blocked && worker?.state !== "working" && facts.held !== null) {
+    return plain("HELD", facts.held);
   }
   if (worker?.state === "blocked" || worker?.state === "failed") {
     return plain("BLOCKED");
@@ -239,6 +246,7 @@ const PHONE_SUBS: Partial<Record<CellSub, string>> = {
   "NO FREE MACHINE": "NO MACHINE",
   "TWO ACCOUNTS": "2 ACCOUNTS",
   "CLONE FAILED": "NO CLONE",
+  "OTHER PERSON": "PERSON",
 };
 
 /** `PHONE_SUBS` read by any word: a JSX text child is a plain string. */

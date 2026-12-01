@@ -7,4 +7,4 @@
  * MACHINE for `agent` and `machineDown`, BATCH FULL, USAGE, PAUSED, SETUP, AGENTS OFF, TWO ACCOUNTS,
  * CLONING) and the start card's footer.
  */
-export type StartWait = "agent" | "batch" | "usage" | "paused" | "machineDown" | "setup" | "unticked" | "otherAccount" | "cloning" | "cloneFailed";
+export type StartWait = "agent" | "batch" | "usage" | "paused" | "machineDown" | "setup" | "unticked" | "otherAccount" | "cloning" | "cloneFailed" | "person";

@@ -1817,6 +1817,10 @@ function fixtureHolds(hud: HudState, hosts: readonly HostView[]): HoldLine[] {
     if (item.worker?.state === "working") {
       return null;
     }
+    if (line.startsWith(linesJson.waitsOn)) {
+      // Issue #30: another person's open work; the why and what ends the wait.
+      return { wait: "person", reason: line.split(" · ").slice(0, 2).join(" · ") };
+    }
     if (line.startsWith(ACCOUNTS_DISAGREE)) {
       return { wait: "otherAccount", reason: line };
     }

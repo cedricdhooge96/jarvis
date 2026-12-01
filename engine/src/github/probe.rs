@@ -6,11 +6,14 @@
 //!
 //! | Scope | The probe |
 //! | --- | --- |
-//! | `project` | `ProbeProject` (each item's Status and its issue's `updatedAt`, by 100 to 500), then `ProbeIssues` for the blockers of each held Item |
+//! | `project` | `ProbeProject` (each item's Status and its issue's `updatedAt`, by 100 to 500) |
 //! | `epic` | the `EpicTree` read |
 //! | `repo` with a label or a milestone | the REST list the read sends, at the same URLs, so the etag memory answers `304` |
 //! | `repo` with a search | `SearchIssues`, its hits in the scope's repository only |
 //! | `list` | `ProbeIssues` of the listed issues |
+//!
+//! Then, in every scope, `ProbeIssues` for the blockers of each held Item: On Hold, or blocked
+//! or chained on an open blocker (issue #30), whether or not its Setup moves cards.
 
 use std::collections::BTreeMap;
 
@@ -33,8 +36,9 @@ const PROBE_ISSUES: &str = include_str!("queries/probe_issues.graphql");
 /// The board's Status field, by name.
 const STATUS: &str = "Status";
 
-/// One probe of `scope`; `held` are the On Hold Items whose blockers it probes too (a
-/// project's). Its cost is recorded for the poll interval.
+/// One probe of `scope`; `held` are the Items whose blockers it probes too (On Hold, or
+/// blocked or chained on an open blocker, issue #30), in any scope. Its cost is recorded for
+/// the poll interval.
 ///
 /// # Errors
 /// As the reads: [`ReadError::Wait`] while GitHub is limited (a probe stops at the reserve)
@@ -77,20 +81,6 @@ pub async fn probe_with_pulls(
         Source::Iteration { .. } | Source::View { .. } => {
             let (project, query, view) = scope.project().unwrap_or_default();
             probe_project(client, project, query, view, &mut probe, &mut spent).await?;
-            for (key, issue) in
-                read_aliased_keys::<ProbedIssue>(client, &mut spent, &PROBE_ISSUES_READ, held)
-                    .await?
-            {
-                let Some(issue) = issue else { continue };
-                let blockers = issue.blocked_by.nodes.into_iter().map(|blocker| {
-                    let key = IssueKey {
-                        repo: blocker.repository.name_with_owner,
-                        number: blocker.number,
-                    };
-                    (key, blocker.state)
-                });
-                probe.hold(&key, blockers);
-            }
         }
         Source::Epic { .. } | Source::Label { .. } => {
             for listed in listed_issues(client, scope, &mut spent).await? {
@@ -115,6 +105,21 @@ pub async fn probe_with_pulls(
                 }
             }
         }
+    }
+    // Issue #30: the blockers of each held Item, whatever the scope (a list's or an epic's
+    // blocked Item is watched as a project's is).
+    for (key, issue) in
+        read_aliased_keys::<ProbedIssue>(client, &mut spent, &PROBE_ISSUES_READ, held).await?
+    {
+        let Some(issue) = issue else { continue };
+        let blockers = issue.blocked_by.nodes.into_iter().map(|blocker| {
+            let key = IssueKey {
+                repo: blocker.repository.name_with_owner,
+                number: blocker.number,
+            };
+            (key, blocker.state)
+        });
+        probe.hold(&key, blockers);
     }
     let resource = probe_resource(scope);
     let mut pulled = Spent::new(CallKind::Probe);

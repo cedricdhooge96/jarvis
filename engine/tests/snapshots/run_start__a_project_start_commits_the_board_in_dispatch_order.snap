@@ -23,7 +23,7 @@ items:
     next: assigned to acme-demo · updated 2026-10-20
   - class: blocked
     id: acme-demo-15
-    next: "blocked by acme/demo#31 (reviewer-a) · assigned to acme-demo · updated 2026-10-25"
+    next: "blocked by acme/demo#31 (reviewer-a) · waits for acme/demo#31 to close · assigned to acme-demo · updated 2026-10-25"
   - class: done
     id: acme-demo-11
     next: assigned to acme-demo · updated 2026-10-21
@@ -38,19 +38,19 @@ items:
     next: 1/2 children closed · assigned to acme-demo · updated 2026-10-10
   - class: blocked
     id: acme-demo-21
-    next: In Review without an open PR that closes it · assigned to acme-demo · updated 2026-10-13
+    next: "In Review without an open PR that closes it · waits for a PR that closes #21, a close of #21, or a move to In Progress · assigned to acme-demo · updated 2026-10-13"
   - class: blocked
     id: acme-demo-24
-    next: issue not readable with this token · unassigned
+    next: "issue not readable with this token · waits for this token to read acme/demo#24 · unassigned"
   - class: skipped
     id: acme-demo-12
     next: On Hold on the board · unassigned · updated 2026-10-22
   - class: blocked
     id: draft-Sketch-the-onboardin
-    next: not an issue (a draft item or a pull request on the board)
+    next: not an issue (a draft item or a pull request on the board) · waits for it to become an issue
   - class: blocked
     id: draft-Export-the-report-as
-    next: not an issue (a draft item or a pull request on the board)
+    next: not an issue (a draft item or a pull request on the board) · waits for it to become an issue
 iteration: Iteration 4
 repos:
   - acme/api

@@ -419,6 +419,70 @@ fn a_new_item_in_the_scope_is_classified_and_rated() {
     );
 }
 
+/// The recorded acme/demo#15's one blocker, acme/demo#31, closes: the served issue's
+/// `blockedBy` says so (the blocker's close moves no `updatedAt` of #15). Its rating facts are
+/// served too (the recorded board never rates the blocked #15): #13's, as #15's.
+fn close_the_blocker_of_15(board: &Board) {
+    Board::change(&board.fake, &board.facts, |served| {
+        let responses = served["responses"].as_array_mut().unwrap();
+        let mut facts = responses
+            .iter()
+            .find(|response| response["variables"]["number"] == 13)
+            .unwrap()
+            .clone();
+        facts["variables"]["number"] = json!(15);
+        let issue = &mut facts["body"]["data"]["repository"]["issue"];
+        issue["number"] = json!(15);
+        issue["url"] = json!("https://github.com/acme/demo/issues/15");
+        issue["title"] = json!("Add the audit log");
+        issue["blockedBy"]["nodes"] = json!([]);
+        issue["projectItems"]["nodes"][0]["fieldValues"]["nodes"][0]["name"] = json!("Todo");
+        responses.push(facts);
+    });
+    board.change_issues(|served| {
+        for response in served["responses"].as_array_mut().unwrap() {
+            let issue = &mut response["body"]["data"]["repository"]["i15"];
+            if issue.is_object() {
+                issue["blockedBy"]["nodes"][0]["state"] = json!("CLOSED");
+            }
+        }
+    });
+}
+
+/// Issue #30: the probe watches the blocker of a blocked Item whose card is not On Hold (its
+/// Setup moves no card): the blocker's close makes it `todo`.
+#[test]
+fn a_blocked_items_blocker_is_watched_off_hold() {
+    let site = Site::new();
+    let board = Board::new(&site);
+    let (mut engine, settled) = settled(&site, &board);
+    assert_eq!(item(&settled, "acme-demo-15")["class"], "blocked");
+
+    // The poll's baseline probe read the blocker open first.
+    board.sent_more("ProbeIssues", board.sent("ProbeIssues") + 1);
+    close_the_blocker_of_15(&board);
+    let freed = engine.until(|frame| item(frame, "acme-demo-15")["class"] != "blocked");
+
+    assert_eq!(item(&freed, "acme-demo-15")["class"], "todo");
+}
+
+/// Issue #30: a list batch watches its blocked Item's blocker too.
+#[test]
+fn a_list_batch_watches_its_blocked_items_blocker() {
+    let site = Site::new();
+    let board = Board::new(&site);
+    let mut engine = in_process::serve(&site, &board.fake);
+    engine.start_list(START_ID, &["acme/demo#15", "acme/demo#17"]);
+    let _blocked = engine.until(|frame| item(frame, "acme-demo-15")["class"] == "blocked");
+
+    // The poll's baseline probe read the blocker open first.
+    board.sent_more("ProbeIssues", board.sent("ProbeIssues") + 1);
+    close_the_blocker_of_15(&board);
+    let freed = engine.until(|frame| item(frame, "acme-demo-15")["class"] != "blocked");
+
+    assert_eq!(item(&freed, "acme-demo-15")["class"], "todo");
+}
+
 /// Whether `next` is the line of an Item that waits for its clone (P5-R38).
 fn waits_for_its_clone(next: &Value) -> bool {
     next.as_str().is_some_and(|line| {
@@ -2968,7 +3032,7 @@ fn umbrella_23_closes_after_child_21_merges_on_the_fake() {
 /// The closed acme/demo#10 alone on the board: every Item `done`.
 const DONE_CARD: &str = "PVTI_acme7_10";
 
-/// The In Progress acme/demo#22 with no PR: a `resume` Item, whose row starts no Worker.
+/// The In Progress acme/demo#22 on its draft PR #44: a `resume` Item, whose row starts no Worker.
 const RESUME_CARD: &str = "PVTI_acme7_22";
 
 /// A batch on a board whose every Item is `done`, past its first Start with no Worker. No start

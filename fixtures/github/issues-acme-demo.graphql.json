@@ -482,7 +482,14 @@
                 ]
               },
               "closedByPullRequestsReferences": {
-                "nodes": []
+                "nodes": [
+                  {
+                    "url": "https://github.com/acme/demo/pull/44",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "headRefName": "acme-demo/44-work"
+                  }
+                ]
               }
             },
             "i101": {

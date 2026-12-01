@@ -163,8 +163,16 @@ pub(crate) fn carry(
         // server is up or past the new Run's gate (Plan 2B ledger 4, Ruling I-8): the message
         // was taken, so nothing else would send it. The board's Class and PR stand: the Run
         // opened no PR here, and one the board now shows is the Item's.
-        let branch_start =
-            matches!(item.class, Class::InReview | Class::Resume) && waits_on_its_branch(was);
+        // Issue #30: an In Progress card with no PR reads `todo` now; the branch start a
+        // `resume` Item's message made stays `resume` over it.
+        let resumed_branch =
+            item.class == Class::Todo && was.class == Class::Resume && item.pr.is_none();
+        let branch_start = (matches!(item.class, Class::InReview | Class::Resume)
+            || resumed_branch)
+            && waits_on_its_branch(was);
+        if branch_start && resumed_branch {
+            item.class = Class::Resume;
+        }
         // The same Run read again: what the Run itself blocked ("On Hold until …", an ended
         // Worker: an Opus-ceiling `BLOCKED:`, "worker failed twice") stands over a row that
         // reads `todo` or `resume` (Review Focus 2): a comment of its own
@@ -373,16 +381,16 @@ fn taken_back_by_a_new_run(live: &HudState, mode: CarryMode) -> Cow<'_, HudState
     Cow::Owned(healed)
 }
 
-/// A new Run's `resume` row with no open PR whose Item Jarvis claimed (Ruling P3): the In
-/// Progress card is the claim's own move, not a branch to resume, so with no live Worker the
-/// Item is `todo` again and starts as a first start. A hand-moved In Progress card (no claim
-/// line) stays `resume`, as it always was; the same Run read again keeps its own Class by the
+/// A new Run's row with no open PR whose Item Jarvis claimed (Ruling P3): the In Progress card
+/// is the claim's own move, not a branch to resume, so with no live Worker the Item is `todo`
+/// (the board reads such a card `todo` since issue #30; a `resume` row is a draft PR's, which
+/// has one) and starts as a first start; the same Run read again keeps its own Class by the
 /// rules below.
 /// Whether it made the Item a first start again: the start a new batch sends then takes a new
 /// copy of the flow (D3, P4 Task 4, [`forget_the_run`]).
 fn first_start_again(item: &mut Item, was: &Item, mode: CarryMode) -> bool {
     let again = mode == CarryMode::NewBatch
-        && item.class == Class::Resume
+        && matches!(item.class, Class::Resume | Class::Todo)
         && item.pr.is_none()
         && !has_live_worker(was)
         && claimed_since(was, None);
@@ -1710,8 +1718,10 @@ mod tests {
     /// Plan 2B ledger 4: the same Run read again keeps a message's branch start that a down
     /// dev server took back (a `failed` Worker, the start pending) and its `next` on a row
     /// that reads `resume` or `in-review`, under the row's Class and PR (one the board shows
-    /// now is the Item's). A `todo` row takes the board's word. A new Run keeps it too (Ruling
-    /// I-8: a Stop takes a branch start back so; the message was taken, nothing else sends it).
+    /// now is the Item's), and on a `todo` row with no PR, as `resume` (issue #30: an In
+    /// Progress card with no PR reads `todo`). A `chained` row takes the board's word. A new Run
+    /// keeps it too (Ruling I-8: a Stop takes a branch start back so; the message was taken,
+    /// nothing else sends it).
     #[test]
     fn a_taken_back_branch_start_stays_under_the_boards_class_and_pr() {
         let mut was = with_worker(WorkerState::Failed);
@@ -1731,11 +1741,16 @@ mod tests {
         for (read, board_pr, kept_it) in [
             ("resume", None, true),
             ("in-review", Some(pr.clone()), true),
-            ("todo", None, false),
+            ("todo", None, true),
+            ("chained", None, false),
         ] {
             let mut row = item("acme/demo", 7, read);
             row.pr.clone_from(&board_pr);
-            let class = row.class;
+            let class = if read == "todo" {
+                Class::Resume
+            } else {
+                row.class
+            };
             let fresh = state(vec![("acme-demo-7", row)], vec![]);
             let kept = carry(
                 fresh,

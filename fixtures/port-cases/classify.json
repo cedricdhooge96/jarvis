@@ -797,7 +797,7 @@
       "why": null
     },
     {
-      "name": "Status In Progress resumes",
+      "name": "Status In Progress with no PR is todo (issue #30)",
       "entry": {
         "item": {
           "n": 35,
@@ -805,11 +805,11 @@
         },
         "issue": {}
       },
-      "class": "resume",
+      "class": "todo",
       "why": null
     },
     {
-      "name": "Status In Progress without a clone still resumes",
+      "name": "Status In Progress with no PR and no clone waits for its clone (issue #30)",
       "entry": {
         "item": {
           "repo": "globex/tool",
@@ -818,8 +818,8 @@
         },
         "issue": {}
       },
-      "class": "resume",
-      "why": null
+      "class": "todo",
+      "why": "waits for its clone"
     },
     {
       "name": "Status In Review without a PR",
@@ -829,6 +829,88 @@
           "status": "In Review"
         },
         "issue": {}
+      },
+      "class": "blocked",
+      "why": "In Review without an open PR that closes it"
+    },
+    {
+      "name": "Status In Review without a PR, its work another person's, waits on them (issue #30)",
+      "entry": {
+        "item": {
+          "n": 68,
+          "status": "In Review"
+        },
+        "issue": {
+          "assignees": {
+            "nodes": [
+              {
+                "login": "reviewer-a"
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "waits on @reviewer-a: In Review, and its open work is theirs"
+    },
+    {
+      "name": "Status In Review without a PR, its work two other people's (issue #30)",
+      "entry": {
+        "item": {
+          "n": 69,
+          "status": "In Review"
+        },
+        "issue": {
+          "assignees": {
+            "nodes": [
+              {
+                "login": "reviewer-a"
+              },
+              {
+                "login": "guest"
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "waits on @reviewer-a, @guest: In Review, and its open work is theirs"
+    },
+    {
+      "name": "Status In Review without a PR, the user among its assignees (issue #30)",
+      "entry": {
+        "item": {
+          "n": 70,
+          "status": "In Review"
+        },
+        "issue": {
+          "assignees": {
+            "nodes": [
+              {
+                "login": "reviewer-a"
+              },
+              {
+                "login": "acme-demo"
+              }
+            ]
+          }
+        }
+      },
+      "class": "blocked",
+      "why": "In Review without an open PR that closes it"
+    },
+    {
+      "name": "Status In Review without a PR, unassigned (issue #30)",
+      "entry": {
+        "item": {
+          "n": 71,
+          "status": "In Review"
+        },
+        "issue": {
+          "assignees": {
+            "nodes": []
+          }
+        }
       },
       "class": "blocked",
       "why": "In Review without an open PR that closes it"
@@ -1101,7 +1183,7 @@
       "why": null
     },
     {
-      "name": "the profile's progress word resumes",
+      "name": "the profile's progress word with no PR is todo (issue #30)",
       "entry": {
         "item": {
           "n": 66,
@@ -1117,7 +1199,7 @@
         }
       },
       "rustOnly": true,
-      "class": "resume",
+      "class": "todo",
       "why": null
     }
   ]

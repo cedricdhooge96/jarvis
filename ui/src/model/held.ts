@@ -15,10 +15,11 @@ import type { StoredItem } from "./types";
  * adds four words board 0.1 does not list: AGENTS OFF (the Item's machines are not ticked, "agents may not run on
  * <machine>", P5-C6), TWO ACCOUNTS (two ticked machines are signed in to two GitHub accounts, P5-C7), CLONING
  * (its repository's clone is made on the machine its Tie starts it on, D10, final review I2) and CLONE FAILED (its
- * clone on that machine failed and waits for Try again, P5-R39). A free machine lifts
+ * clone on that machine failed and waits for Try again, P5-R39). Issue #30 adds OTHER PERSON: an In Review Item whose
+ * open work is assigned to other people waits on them (its line names them). A free machine lifts
  * none of them, so none is NO FREE MACHINE. A Tie with no machine up is the engine's `machineDown`: NO FREE MACHINE.
  */
-export type HeldReason = "NO FREE MACHINE" | "AGENTS OFF" | "TWO ACCOUNTS" | "CLONING" | "CLONE FAILED" | "BATCH FULL" | "USAGE" | "PAUSED" | "SETUP";
+export type HeldReason = "NO FREE MACHINE" | "AGENTS OFF" | "TWO ACCOUNTS" | "CLONING" | "CLONE FAILED" | "BATCH FULL" | "USAGE" | "PAUSED" | "SETUP" | "OTHER PERSON";
 
 const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   agent: "NO FREE MACHINE",
@@ -32,6 +33,8 @@ const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   usage: "USAGE",
   paused: "PAUSED",
   setup: "SETUP",
+  // Issue #30: its open work is another person's; the line names who and what ends the wait.
+  person: "OTHER PERSON",
 };
 
 /** The board's short word for the engine's reason `wait` (a cell's HELD reason, a line of "What holds work now"). */

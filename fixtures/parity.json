@@ -891,6 +891,45 @@
         "history": {},
         "batch": "run"
       },
+      "acme-demo-128": {
+        "n": 128,
+        "repo": "acme/demo",
+        "title": "Round the order totals",
+        "type": "Feature",
+        "source": "board",
+        "class": "blocked",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Round the order totals.",
+        "worker": {
+          "state": "failed",
+          "port": null,
+          "host": "This machine"
+        },
+        "pr": null,
+        "next": "waits: iteration 12 runs 2 agents at once",
+        "history": {},
+        "step": "review",
+        "batch": "run"
+      },
+      "acme-demo-129": {
+        "n": 129,
+        "repo": "acme/demo",
+        "title": "Document the order API",
+        "type": "Feature",
+        "source": "board",
+        "class": "blocked",
+        "tier": "c2/high",
+        "flow": "feature",
+        "flowProposed": "not small and clear",
+        "tldr": "Document the order API.",
+        "worker": null,
+        "pr": null,
+        "next": "waits on @reviewer-a: In Review, and its open work is theirs · waits for a PR that closes #129, a close of #129, or a move to In Progress · assigned to reviewer-a · updated 2026-10-28",
+        "history": {},
+        "batch": "run"
+      },
       "acme-demo-98": {
         "n": 98,
         "repo": "acme/demo",
@@ -2508,6 +2547,97 @@
         "model": "sonnet",
         "machine": "This machine",
         "since": "2026-10-30T09:57:00.000Z"
+      }
+    },
+    "acme-demo-128": {
+      "marks": [
+        {
+          "key": "issue",
+          "number": "1",
+          "mark": "done"
+        },
+        {
+          "key": "rate",
+          "number": "2",
+          "mark": "done"
+        },
+        {
+          "key": "start",
+          "number": "3",
+          "mark": "done"
+        },
+        {
+          "key": "claim",
+          "number": "4",
+          "mark": "done"
+        },
+        {
+          "key": "design",
+          "number": "4b",
+          "mark": "skipped"
+        },
+        {
+          "key": "plan",
+          "number": "5",
+          "mark": "done"
+        },
+        {
+          "key": "workspace",
+          "number": "6",
+          "mark": "done"
+        },
+        {
+          "key": "implement",
+          "number": "7",
+          "mark": "done"
+        },
+        {
+          "key": "checks",
+          "number": "8",
+          "mark": "done"
+        },
+        {
+          "key": "review",
+          "number": "9",
+          "mark": "current"
+        },
+        {
+          "key": "qa",
+          "number": "10",
+          "mark": "asks"
+        },
+        {
+          "key": "publish",
+          "number": "11",
+          "mark": "next"
+        },
+        {
+          "key": "follow",
+          "number": "12",
+          "mark": "next"
+        },
+        {
+          "key": "merge",
+          "number": "13",
+          "mark": "asks"
+        },
+        {
+          "key": "afterMerge",
+          "number": "14",
+          "mark": "next"
+        },
+        {
+          "key": "cleanUp",
+          "number": "15",
+          "mark": "next"
+        }
+      ],
+      "current": {
+        "step": "review",
+        "agent": "gh-128",
+        "model": "sonnet",
+        "machine": "This machine",
+        "since": "2026-10-30T09:56:00.000Z"
       }
     },
     "acme-demo-118": {

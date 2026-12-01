@@ -48,7 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::HudState;
 use super::asked::ask;
-use super::board::CloneCandidate;
+use super::board::{self, CloneCandidate};
 use super::brainstorm;
 use super::claim::{self, BesideOthers};
 use super::cli_agent::CliAgent;
@@ -1425,6 +1425,16 @@ pub(crate) fn holds_now(
         .collect()
 }
 
+/// Whether `item` is held now (issue #30): its `next` is a line [`holds_now`] lists (a free
+/// place, the usage window, a machine, the Setup, the pause, another person's work), so it
+/// waits and goes on by itself or by that person, and is no block.
+#[must_use]
+pub(crate) fn held_now(item: &Item) -> bool {
+    item.next
+        .as_deref()
+        .is_some_and(|line| hold_of(item, line, &[]).is_some())
+}
+
 /// What Item `item`'s `next` line `line` says holds it ([`holds_now`]); none for any other line.
 fn hold_of(item: &Item, line: &str, machines: &[Machine]) -> Option<(StartWait, String)> {
     if line.starts_with(PAUSED_LEAD) {
@@ -1432,6 +1442,11 @@ fn hold_of(item: &Item, line: &str, machines: &[Machine]) -> Option<(StartWait, 
     }
     if has_live_worker(item) {
         return None;
+    }
+    if board::waits_on_a_person(line) {
+        // Issue #30: its why and what ends it; who has it and since when stay on the Item.
+        let reason: Vec<&str> = line.split(" · ").take(2).collect();
+        return Some((StartWait::Person, reason.join(" · ")));
     }
     if is_unticked_line(line) {
         return Some((StartWait::Unticked, line.to_owned()));
@@ -4569,5 +4584,47 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Issue #30: an In Review Item whose open work is another person's waits on them: "What
+    /// holds work now" lists it with its why and what ends it, and the HUD shows it held.
+    #[test]
+    fn an_item_whose_work_is_another_persons_is_held_on_them() {
+        let mut waiting = crate::domain::carry::examples::item("acme/demo", 12, "blocked");
+        waiting.next = Some(
+            "waits on @reviewer-a: In Review, and its open work is theirs · waits for a PR \
+             that closes #12, a close of #12, or a move to In Progress · assigned to \
+             reviewer-a · updated 2026-10-28"
+                .to_owned(),
+        );
+        let held = super::held_now(&waiting);
+        let state = crate::domain::carry::examples::state(vec![("acme-demo-12", waiting)], vec![]);
+
+        let holds = super::holds_now(&state, &BTreeSet::new(), &[]);
+
+        assert!(held);
+        assert_eq!(
+            holds
+                .iter()
+                .map(|hold| (hold.wait, hold.reason.as_str()))
+                .collect::<Vec<_>>(),
+            [(
+                StartWait::Person,
+                "waits on @reviewer-a: In Review, and its open work is theirs · waits for a PR \
+                 that closes #12, a close of #12, or a move to In Progress"
+            )]
+        );
+    }
+
+    /// Issue #30: a block the board made on a foreign blocker is no hold: it stays blocked
+    /// until the blocker closes.
+    #[test]
+    fn a_foreign_blocker_is_no_hold() {
+        let mut blocked = crate::domain::carry::examples::item("acme/demo", 15, "blocked");
+        blocked.next = Some(
+            "blocked by acme/demo#31 (reviewer-a) · waits for acme/demo#31 to close".to_owned(),
+        );
+
+        assert!(!super::held_now(&blocked));
     }
 }

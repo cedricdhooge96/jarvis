@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -188,6 +188,7 @@ fn scrub_engine_only(state: &mut crate::domain::HudState) {
         batch.elsewhere.clear();
         batch.usage_marks = None;
         batch.pace = crate::domain::rating_pace::RatePace::default();
+        batch.status_options.clear();
     }
     state.session_logs.clear();
     // The flow files' versions hold prompt texts (P4 Task 11): the snapshot's `flows.<repo>.file`
@@ -2560,6 +2561,11 @@ mod tests {
         (
             23,
             "6355f15265d9ebca89c39b61c12b6747af0f79e006e0ccc68ea2fa47d5d04ec9",
+        ),
+        // Issue #30: a start's wait on another person's open work, `StartWait` `person`.
+        (
+            24,
+            "e144e5f41244f55b31485a9f766aa3b25905e1e93af4a40a7bbc511039db6857",
         ),
     ];
 

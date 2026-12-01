@@ -273,6 +273,9 @@ pub enum StartWait {
     Cloning,
     /// Its repository's clone failed on that machine and waits for Try again (P5-R39).
     CloneFailed,
+    /// Its open work is other people's (issue #30): an In Review Item with no open PR that
+    /// closes it, assigned to others only, waits on them.
+    Person,
 }
 
 /// Something Jarvis asks the user.
