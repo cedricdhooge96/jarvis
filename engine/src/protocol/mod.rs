@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -221,6 +221,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.kept_from_batch = false;
     item.request_text = None;
     item.labels.clear();
+    item.assigned_to_others.clear();
     item.changed_paths = None;
     item.left_blocked = false;
     item.route = None;
@@ -2506,6 +2507,12 @@ mod tests {
         (
             16,
             "bed4a5053afea057a1e6c95ded1202441238d5f46824f1d0a5a515adb0665135",
+        ),
+        // Issue #12: a start card's row names who has another person's issue: `StartRow`'s
+        // `assignedTo`.
+        (
+            17,
+            "f0d4d2c561b6eb172164466a9a2ff2855169b580b2d7003c7149f69dea9d9281",
         ),
     ];
 

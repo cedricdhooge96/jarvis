@@ -16,7 +16,7 @@ fn claims(patch: &Patch, id: &str) -> usize {
         .work
         .iter()
         .filter(|work| {
-            matches!(work, Work::Claim { item, key }
+            matches!(work, Work::Claim { item, key, .. }
                 if item.as_str() == id && Some(key) == item_key_of(id).as_ref())
         })
         .count()
@@ -509,5 +509,95 @@ fn a_new_batchs_first_start_takes_a_new_copy_of_the_flow() {
             None
         ),
         crate::domain::flow::Judged::Skipped(crate::domain::flow::SkipWhy::SwitchedOff)
+    );
+}
+
+// Issue #12: the claim asks before it adds the user to another person's issue.
+
+/// The claim card of `ITEM` the claim of `state` asked, with the patch that asked it.
+fn asked_first(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> (Patch, QuestionId) {
+    let patch = claimed(
+        state,
+        inbox,
+        Assigned::AsksFirst(vec!["ann".to_owned()]),
+        None,
+    )
+    .unwrap();
+    let asked = patch.asked.clone();
+    assert_eq!(
+        asked.iter().map(QuestionId::as_str).collect::<Vec<_>>(),
+        ["claim-acme-demo-15-1"],
+        "the claim card rings"
+    );
+    (patch, asked[0].clone())
+}
+
+#[test]
+fn a_claim_of_another_persons_issue_asks_first_and_the_start_goes_on() {
+    let (patch, inbox) = settled_past_gate();
+    let state = patch.state.unwrap();
+    let before = state.items[&item_id(ITEM)].clone();
+
+    let (asked, card) = asked_first(&state, &inbox);
+
+    assert_eq!(asked.work, Vec::<Work>::new(), "nothing is sent");
+    let next = asked.state.unwrap();
+    assert_eq!(
+        next.questions[&card].text(),
+        "#15 is assigned to ann. Add acme-demo too?"
+    );
+    let lines = history_of(&next, ITEM);
+    assert!(
+        lines.contains(&"asks before assigning acme-demo: assigned to ann"),
+        "{lines:?}"
+    );
+    let item = &next.items[&item_id(ITEM)];
+    assert_eq!(
+        item.step,
+        Some(FlowStep::Implement),
+        "the Worker implements"
+    );
+    assert_eq!(item.worker, before.worker);
+    assert!(
+        !claim::due(item, next.workspace.began_at()),
+        "no later start claims it again"
+    );
+}
+
+#[test]
+fn the_claim_cards_yes_adds_the_user_beside_them() {
+    let (patch, inbox) = settled_past_gate();
+    let (asked, card) = asked_first(&patch.state.unwrap(), &inbox);
+    let state = asked.state.unwrap();
+    let (doc_id, doc) = answer_to(&state, &card, "Yes");
+
+    let yes = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert_eq!(
+        yes.work,
+        vec![Work::Claim {
+            item: item_id(ITEM),
+            key: item_key_of(ITEM).unwrap(),
+            beside: claim::BesideOthers::Allowed,
+        }]
+    );
+    assert_eq!(note_of_any(&yes.inbox[&doc_id]), None, "taken");
+}
+
+#[test]
+fn the_claim_cards_no_leaves_the_issue_as_it_is() {
+    let (patch, inbox) = settled_past_gate();
+    let (asked, card) = asked_first(&patch.state.unwrap(), &inbox);
+    let state = asked.state.unwrap();
+    let (doc_id, doc) = answer_to(&state, &card, "No");
+
+    let no = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert_eq!(no.work, Vec::<Work>::new(), "nothing is sent");
+    let next = no.state.unwrap();
+    assert!(
+        history_of(&next, ITEM).contains(&"left the assignees of #15 as they are: ann"),
+        "{:?}",
+        history_of(&next, ITEM)
     );
 }

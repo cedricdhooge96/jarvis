@@ -151,6 +151,32 @@ test("the_name_defaults_to_the_source", async () => {
   expect(nameField().value).toBe("Orders export");
 });
 
+// Issue #12: a view takes every assignee's issues unless Jarvis keeps it to mine.
+test("the Board view card keeps a view to my issues unless Only issues assigned to me is off", async () => {
+  const app = mountApp({ fixture: SEED });
+  await openNewBatch();
+  const cards = within(dialog()).getByRole("radiogroup", { name: "Source" });
+  const onlyMine = () => within(dialog()).queryByRole("switch", { name: /Only issues assigned to me/ });
+  // Only the Board view card has the choice.
+  expect(onlyMine()).toBeNull();
+  await userEvent.click(within(cards).getByRole("radio", { name: /^Board view/ }));
+  expect(onlyMine()?.getAttribute("aria-checked")).toBe("true");
+  await userEvent.fill(sourceField(), "acme/6 view 3");
+  expect(nameField().value).toBe("view 3 · assigned to me");
+
+  await userEvent.click(onlyMine()!);
+  expect([onlyMine()?.getAttribute("aria-checked"), nameField().value]).toEqual(["false", "view 3 · all assignees"]);
+  await waitFor(() => expect(readBack().textContent).toContain("Understood"));
+  await userEvent.click(create());
+  await waitFor(() => expect(newBatchDocs(app.transport.sent)).toHaveLength(1));
+  expect(newBatchDocs(app.transport.sent)[0]).toMatchObject({ source: { type: "view", project: "acme/6", view: 3 }, name: "view 3 · all assignees" });
+
+  // The next open has it on again.
+  await openNewBatch();
+  await userEvent.click(within(within(dialog()).getByRole("radiogroup", { name: "Source" })).getByRole("radio", { name: /^Board view/ }));
+  expect(onlyMine()?.getAttribute("aria-checked")).toBe("true");
+});
+
 test("agents_at_once_steps_one_to_four", async () => {
   mountApp({ fixture: SEED });
   await openNewBatch();

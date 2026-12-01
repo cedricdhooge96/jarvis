@@ -1507,6 +1507,7 @@ mod tests {
             updated_at: None,
             brief: String::new(),
             assignees: Vec::new(),
+            others: Vec::new(),
             parent: None,
             blockers: if waits { vec![blocker] } else { Vec::new() },
             labels: Vec::new(),

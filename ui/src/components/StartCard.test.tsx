@@ -283,6 +283,20 @@ describe("a batch's start card (board 4.4)", () => {
     expect(card.firstElementChild?.lastElementChild?.textContent).toMatch(/^asked \d\d:\d\d$/);
   });
 
+  // Issue #12: before Start, the card says whose issues the batch takes and names the rows that are other people's.
+  test("the card says its filter and how many rows are other people's; such a row names who has it", async () => {
+    const card12: Question = { ...BATCH_CARD, rows: [row(102, "Add CSV export", { assignedTo: ["ann", "bob"] }), row(103, "Save filter presets")] };
+    const { card } = await mountCard({ "run-1": card12 });
+    const [first, second] = rowsOf(card);
+
+    expect(first?.querySelector("[data-part=assigned]")?.textContent).toBe("assigned to ann, bob");
+    expect(second?.querySelector("[data-part=assigned]")).toBeNull();
+    const line = card.querySelector<HTMLElement>("[data-part=assignees]");
+    expect(line?.textContent).toBe("Filter: assigned to me · 1 of 2 assigned to other people");
+    // Gold: the user decides whether other people's issues start.
+    expect(line?.closest("p")?.classList.contains("text-attention")).toBe(true);
+  });
+
   test("on a desktop the card in the column opens board 4.4's wide card: one table line per row, answered from there (R23)", async () => {
     await resizeWindow(DESKTOP_WINDOW);
     try {
@@ -403,6 +417,8 @@ describe("the rate card (board 4.5)", () => {
     expect(card.textContent).toMatch(/^START\? · BATCH My iteration/);
     expect(within(card).getByRole("heading").textContent).toBe("Rate these 24 Items?");
     expect(within(card).getByText("A source with more than 10 Items asks first.")).toBeTruthy();
+    // Issue #12: whose issues the batch takes, before any rating.
+    expect(card.querySelector("[data-part=assignees]")?.textContent).toBe("Filter: assigned to me");
     expect(within(card).queryByLabelText("Free answer")).toBeNull();
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Rate" })));
     expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "run-rate-1", answer: "Rate" });

@@ -401,6 +401,42 @@ fn a_source_over_ten_items_asks_rate_first() {
     assert_eq!(rates(&rate).len(), 11);
 }
 
+/// Issue #12: before any paid call, the rate card says how many of its Items are other people's
+/// issues (the board's assignees, the user not among them); with none, it says nothing of them.
+#[test]
+fn the_rate_card_counts_other_peoples_items() {
+    let (state, inbox) = begin(&HudState::default(), START);
+    let rows: Vec<Row> = (1..=11)
+        .map(|k| {
+            let mut row = row("acme/demo", k);
+            if k <= 3 {
+                row.others = vec!["ann".to_owned()];
+            }
+            row
+        })
+        .collect();
+    let patch = apply_at(&state, &inbox, &result(START, board(rows))).unwrap();
+    let state = patch.state.unwrap();
+    let Question::Confirm { evidence, .. } = &state.questions[&qid("b1-rate-1")] else {
+        panic!("no rate card");
+    };
+    assert_eq!(
+        evidence,
+        "3 of them are assigned to other people. Each rating is one paid call. Not now closes \
+         the batch."
+    );
+
+    let (mine, _) = boarded_over(11);
+    let mine = mine.state.unwrap();
+    let Question::Confirm { evidence, .. } = &mine.questions[&qid("b1-rate-1")] else {
+        panic!("no rate card");
+    };
+    assert_eq!(
+        evidence,
+        "Each rating is one paid call. Not now closes the batch."
+    );
+}
+
 /// The Board commit of a new batch over acme/demo#1 to #`n`, none rated, the user's taken
 /// `settings` doc naming `rate_ask_above`.
 fn boarded_over_with(n: u32, rate_ask_above: u16) -> Patch {

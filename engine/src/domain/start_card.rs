@@ -6,9 +6,10 @@
 //! The first card lists every `todo` Item and every followed PR's Item, and each Item another
 //! open batch holds (§10 rule 8: listed with `inBatch`, never counted nor started). Start admits
 //! its rows but the answer's `leftOut` (Start selected); its `rows` set each changed row's
-//! `Item.startOn` (D14, taken in `answers`). Not now starts nothing: the card is answered, the
-//! batch stays open with its Items `todo`, and no card is asked again until the batch's
-//! `startAgain` ([`start_again`], Ruling R31). The old gate's No still closes the batch. No
+//! `Item.startOn` (D14, taken in `answers`). A row of another person's issue names who has it
+//! (`assignedTo`, issue #12), and the rate card counts such Items before any rating. Not now
+//! starts nothing: the card is answered, the batch stays open with its Items `todo`, and no card
+//! is asked again until the batch's `startAgain` ([`start_again`], Ruling R31). The old gate's No still closes the batch. No
 //! card is empty and none starts work it did not name (Ruling R37, [`first_card`]): a `resume`
 //! Item has a row, a `cherry-pick` one too when no followed PR's row names it, and an
 //! `umbrella` (which starts no Worker) is admitted with no card.
@@ -448,7 +449,8 @@ impl CardFacts<'_> {
 /// its rating's size and risk; `questionFirst` while a rating Question of it has no answer;
 /// `follows` its followed PR's number; `resumes` for a `resume` or `cherry-pick` Item (Start lets
 /// it go on and starts no Worker, Ruling R37); `startsNow` when `starts` has it start, else
-/// `waits` why it waits (Ruling R34) when `starts` says.
+/// `waits` why it waits (Ruling R34) when `starts` says; `assignedTo` who has its issue when the
+/// user is not among them (issue #12, `Item.assigned_to_others`).
 fn row(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -501,6 +503,7 @@ fn row(
         usage_above: answer
             .and_then(|answer| answer.clone().err())
             .and_then(|row| row.usage_above),
+        assigned_to: item.assigned_to_others.clone(),
     }
 }
 
@@ -556,6 +559,7 @@ fn rows(
                 starts_now: false,
                 waits: None,
                 usage_above: None,
+                assigned_to: Vec::new(),
             }
         }));
     }
@@ -1137,6 +1141,18 @@ pub(crate) fn usage_note(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) 
 /// The rate card's answer that rates the Items.
 pub(crate) const RATE: &str = "Rate";
 
+/// The rate card's why (issue #12): how many of its Items are other people's issues (their
+/// assignees do not hold the user), before the cost: "<n> of them are assigned to other people.
+/// Each rating is one paid call. Not now closes the batch."; the cost alone when none is.
+fn rate_evidence(others: usize) -> String {
+    const COST: &str = "Each rating is one paid call. Not now closes the batch.";
+    match others {
+        0 => COST.to_owned(),
+        1 => format!("1 of them is assigned to other people. {COST}"),
+        n => format!("{n} of them are assigned to other people. {COST}"),
+    }
+}
+
 /// The prefix of the live batch's rate cards: `<batch>-rate`.
 fn rate_prefix(state: &HudState) -> String {
     format!("{}-rate", gate_prefix(state))
@@ -1193,7 +1209,8 @@ pub(crate) fn rate_cards_waiting(
 /// Asks the live batch's rate card in `state` at `now` when it would rate more Items (`count`)
 /// than the user's `rateAskAbove` (`inbox::rate_ask_above`: spec §5.4, "the number is a
 /// setting"; 10 by default) and no rate card of it was asked yet: a `confirm`
-/// `<batch>-rate-<k>` "Rate these <n> Items?", Rate or Not now, listing the Items (`items`).
+/// `<batch>-rate-<k>` "Rate these <n> Items?", Rate or Not now, listing the Items (`items`); its
+/// why counts the Items that are other people's issues ([`rate_evidence`], issue #12).
 /// Its id, or none.
 pub(crate) fn ask_rate(
     state: &mut HudState,
@@ -1215,6 +1232,15 @@ pub(crate) fn ask_rate(
     if asked {
         return None;
     }
+    let others = items
+        .iter()
+        .filter(|id| {
+            state
+                .items
+                .get(*id)
+                .is_some_and(|item| !item.assigned_to_others.is_empty())
+        })
+        .count();
     let HudState {
         workspace,
         questions,
@@ -1228,7 +1254,7 @@ pub(crate) fn ask_rate(
             repo: Some(String::new()),
             question: format!("Rate these {} Items?", items.len()),
             recommended: None,
-            evidence: "Each rating is one paid call. Not now closes the batch.".to_owned(),
+            evidence: rate_evidence(others),
             options: vec![RATE.to_owned(), NOT_NOW.to_owned()],
             draft: None,
             items: Some(items.to_vec()),
@@ -1387,6 +1413,36 @@ mod tests {
             Question::Start { rows, .. } => rows.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Issue #12: a row of another person's issue names who has it; a row of the user's own
+    /// (or nobody's) names no one.
+    #[test]
+    fn a_row_names_who_has_another_persons_issue() {
+        let mut state = batch();
+        state
+            .items
+            .get_mut(&item_id("acme-demo-7"))
+            .unwrap()
+            .assigned_to_others = vec!["ann".to_owned()];
+        let GateStep::Asked { id, .. } =
+            gate(&mut state, &BTreeMap::new(), &CardFacts::none(), &now())
+        else {
+            panic!("no card");
+        };
+        let assigned: Vec<(String, Vec<String>)> = rows_of(&state, &id)
+            .into_iter()
+            .map(|row| (row.item.to_string(), row.assigned_to))
+            .collect();
+
+        assert!(
+            assigned.contains(&("acme-demo-7".to_owned(), vec!["ann".to_owned()])),
+            "{assigned:?}"
+        );
+        assert!(
+            assigned.contains(&("acme-demo-9".to_owned(), Vec::new())),
+            "{assigned:?}"
+        );
     }
 
     /// Board 4.4: one card, `<batch>-<k>`, a `start` Question of the batch with no Item; one

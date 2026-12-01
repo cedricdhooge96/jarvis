@@ -30,6 +30,7 @@ import type { Tier } from "../protocol/generated/Tier";
 import { inboxAnswer } from "./inboxDocs";
 import { flowPlanOf, planFirstOf, type Flows } from "./planFirst";
 import { repoSettingsOf } from "./repoSettings";
+import { sourceAssignees } from "./sources";
 import { failedClonesOf } from "./ties";
 import { startTierWords, STEPS, tierWords } from "./tiers";
 import type { StoredCommand, StoredItem, StoredQuestion } from "./types";
@@ -158,6 +159,8 @@ export type StartRowView = {
    * Worker: never on a followed PR, a row in another batch or a row that `resumes`.
    */
   plansFirst: boolean;
+  /** Who has its issue when the user is not among them (issue #12): another person's issue; none otherwise. */
+  assignedTo: string[];
 };
 
 /** A start card, as the user reads it. */
@@ -181,6 +184,13 @@ export type StartCardView = {
   note: string | null;
   /** An old gate's plan (its `draft`), shown as written; null on a `start` Question. */
   plan: string | null;
+  /**
+   * Whose issues its batch takes and how many counted rows are other people's (issue #12): "Filter: all assignees · 2
+   * of 9 assigned to other people", the count alone for a source with no board filter; null with neither.
+   */
+  assignees: string | null;
+  /** How many counted rows are other people's issues. */
+  others: number;
 };
 
 /** "#102", or the id of an Item the board does not hold. */
@@ -235,6 +245,7 @@ function rowView(row: StartRow, facts: StartFacts): StartRowView {
     failedClones: row.waits === "cloneFailed" && repo !== null ? failedClonesOf(facts.repos ?? [], repo) : [],
     usageAbove: row.usageAbove ?? null,
     plansFirst: starts && facts.plansFirst.has(row.item),
+    assignedTo: row.assignedTo ?? [],
   };
 }
 
@@ -267,12 +278,28 @@ function legacyRowView(id: ItemId, item: StartItem, facts: StartFacts): StartRow
     failedClones: [],
     usageAbove: null,
     plansFirst: false,
+    assignedTo: [],
   };
 }
 
 /** "9 ITEMS", "1 ITEM". */
 function itemCount(count: number): string {
   return `${count} ${count === 1 ? "ITEM" : "ITEMS"}`;
+}
+
+/** "Filter: all assignees": whose issues a batch's board source takes (issue #12); null for another source or no batch. */
+function filterOf(batch: Batch | null): string | null {
+  const words = batch === null ? null : sourceAssignees(batch.source);
+  return words === null ? null : `Filter: ${words}`;
+}
+
+/** "Filter: all assignees · 2 of 9 assigned to other people" (issue #12); null with no filter words and no other people's row. */
+function assigneesLine(batch: Batch | null, rows: readonly StartRowView[]): { assignees: string | null; others: number } {
+  const counted = rows.filter((row) => row.inBatch === null);
+  const others = counted.filter((row) => row.assignedTo.length > 0).length;
+  const filter = filterOf(batch);
+  const parts = [...(filter === null ? [] : [filter]), ...(others > 0 ? [`${others} of ${counted.length} assigned to other people`] : [])];
+  return { assignees: parts.length > 0 ? parts.join(" · ") : null, others };
 }
 
 /** A batch's card over `rows`. */
@@ -291,6 +318,7 @@ function batchCard(rows: StartRowView[], batchId: BatchId | null, legacy: boolea
     batchAgents: batch?.agentsAtOnce ?? null,
     note,
     plan,
+    ...assigneesLine(batch, rows),
   };
 }
 
@@ -318,6 +346,7 @@ export function startCardOf(question: StoredQuestion, facts: StartFacts): StartC
       batchAgents: null,
       note: question.note,
       plan: null,
+      ...assigneesLine(null, rows),
     };
   }
   if (question.kind !== "confirm" || !isStartCard(question)) {
@@ -493,6 +522,8 @@ export type RateCardView = {
   evidence: string | null;
   /** The engine's options, Rate first: the first is the card's gold button. */
   options: string[];
+  /** Whose issues its batch takes (issue #12): "Filter: all assignees"; null for a source with no board filter. */
+  assignees: string | null;
 };
 
 /** The rate card of `question` (`<batch id>-rate-<k>`); null for any other Question. */
@@ -508,5 +539,6 @@ export function rateCardOf(question: StoredQuestion, facts: Pick<StartFacts, "ba
     title: question.question,
     evidence: question.evidence || null,
     options: question.options,
+    assignees: filterOf(batch),
   };
 }

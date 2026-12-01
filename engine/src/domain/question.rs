@@ -233,6 +233,12 @@ pub struct StartRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub usage_above: Option<u8>,
+    /// Who has the Item's issue when the user is not among them (issue #12): another person's
+    /// issue, whose claim asks before it adds the user. Absent when the user has it, or nobody
+    /// does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub assigned_to: Vec<String>,
 }
 
 /// Why a start waits (Ruling R34, R43): a start card's row that does not start now

@@ -11,11 +11,64 @@
  *   label      label:L in owner/repo, milestone "M" in owner/repo, an issues link with a search
  *   view       owner/number view n [filter], a view link
  *   list       owner/repo#4 #7 other/repo#12, issue links
+ *
+ * Whose issues a board source takes (issue #12): my iteration keeps `assignee:@me`, over a view or a filter too, unless
+ * the filter names an assignee; the Board view card's "Only issues assigned to me" (on by default) adds it to a view's
+ * filter the same way. A batch's name says it (`assigneeWords`), "all assignees" when the filter names none.
  */
 import type { Source } from "../protocol/generated/Source";
 
 /** The board filter of "My iteration": the current iteration, assigned to me. */
 export const MY_ITERATION = "iteration:@current assignee:@me";
+
+/** The filter term that keeps a board's issues to mine. */
+export const ASSIGNED_TO_ME = "assignee:@me";
+
+/** The words of a board filter that names no assignee. */
+export const ALL_ASSIGNEES = "all assignees";
+
+/** A board filter's terms: its words, a double-quoted value with its spaces one word (`label:"needs review"`). */
+function filterTerms(filter: string): string[] {
+  return filter.match(/(?:"[^"]*"?|\S)+/g) ?? [];
+}
+
+/** Whether a board filter names an assignee: `assignee:`, `-assignee:`, `no:assignee` or `has:assignee` (a quoted value none). */
+export function namesAnAssignee(filter: string): boolean {
+  return filterTerms(filter).some((term) => /^-?assignee:/i.test(term) || /^(?:no|has):assignee$/i.test(term));
+}
+
+/** `filter` keeping my issues: `assignee:@me` added unless it names an assignee. */
+function withMine(filter: string): string {
+  return namesAnAssignee(filter) ? filter : [filter, ASSIGNED_TO_ME].filter(Boolean).join(" ");
+}
+
+/**
+ * Whom a board filter takes issues of, as the engine's `board::assignee_words` says it: "assigned to <logins>" (`@me`
+ * read "me"), "no assignee", "not assigned to <logins>", else "all assignees".
+ */
+export function assigneeWords(filter: string | null | undefined): string {
+  const terms = filterTerms(filter ?? "");
+  const values = (qualifier: string) =>
+    terms
+      .filter((term) => term.startsWith(qualifier))
+      .flatMap((term) => term.slice(qualifier.length).split(","))
+      .filter((login) => login !== "")
+      .map((login) => (login.toLowerCase() === "@me" ? "me" : login.replace(/^"|"$/g, "")));
+  const assigned = values("assignee:");
+  if (assigned.length > 0) {
+    return `assigned to ${assigned.join(", ")}`;
+  }
+  if (terms.some((term) => term.toLowerCase() === "no:assignee")) {
+    return "no assignee";
+  }
+  const not = values("-assignee:");
+  return not.length > 0 ? `not assigned to ${not.join(", ")}` : ALL_ASSIGNEES;
+}
+
+/** Whom a board source (an iteration or a view) takes issues of; null for any other source. */
+export function sourceAssignees(source: Source): string | null {
+  return source.type === "iteration" || source.type === "view" ? assigneeWords(source.query) : null;
+}
 
 /** A source card: one per source kind. */
 export type SourceKind = Source["type"];
@@ -53,9 +106,21 @@ function queryParam(search: string | undefined, name: string): string {
   return new URLSearchParams(search ?? "").get(name) ?? "";
 }
 
-/** A board's iteration: the filter given, else my current one (the only iteration card is My iteration). */
-function iteration(project: string, filter: string): Source {
-  return { type: "iteration", project, query: filter || MY_ITERATION };
+/**
+ * A board's iteration, over its view when one is given: the filter given, keeping `assignee:@me` (issue #12), else my
+ * current one (the only iteration card is My iteration).
+ */
+function iteration(project: string, filter: string, view?: number): Source {
+  return { type: "iteration", project, ...(view === undefined ? {} : { view }), query: filter ? withMine(filter) : MY_ITERATION };
+}
+
+/** A saved view, its filter with `assignee:@me` while only mine is on (issue #12); the My iteration card's is my iteration over it. */
+function viewSource(project: string, view: number, filter: string, card: SourceKind, onlyMine: boolean): Source {
+  if (card === "iteration") {
+    return iteration(project, filter, view);
+  }
+  const query = onlyMine ? withMine(filter) : filter;
+  return { type: "view", project, view, ...(query && { query }) };
 }
 
 /** Issue refs from words (owner/repo#n, #n after a ref, issue links); null when a word is none of them. */
@@ -78,13 +143,13 @@ function refsOf(words: readonly string[]): string[] | null {
 }
 
 /** A board or issues link; null for another link. A board link with no view on the view card needs its view. */
-function linkSource(url: string, card: SourceKind): Source | "no view" | null {
+function linkSource(url: string, card: SourceKind, onlyMine: boolean): Source | "no view" | null {
   const project = PROJECT_URL.exec(url);
   if (project) {
     const [, owner, number, viewText, search] = project;
     const filter = queryParam(search, "filterQuery");
     if (viewText !== undefined) {
-      return { type: "view", project: `${owner}/${number}`, view: Number(viewText), ...(filter && { query: filter }) };
+      return viewSource(`${owner}/${number}`, Number(viewText), filter, card, onlyMine);
     }
     return card === "view" ? "no view" : iteration(`${owner}/${number}`, filter);
   }
@@ -120,16 +185,18 @@ function needs(text: string, need: string): SourceParse {
 /**
  * The source a typed line or a pasted link names, read as New batch's field reads it. `card` is the picked card: it
  * decides what a bare ref means (an epic on the epic card, a list elsewhere); a bare board is my iteration, except on
- * the view card, where it needs its view. A keyword or a link wins over the card.
+ * the view card, where it needs its view; a view on the My iteration card is my iteration over that view. A keyword or a
+ * link wins over the card. `onlyMine` is the Board view card's "Only issues assigned to me" (issue #12, on by default):
+ * a view's filter gets `assignee:@me` unless it names an assignee.
  */
-export function parseSource(line: string | null | undefined, card: SourceKind): SourceParse {
+export function parseSource(line: string | null | undefined, card: SourceKind, onlyMine = true): SourceParse {
   const text = String(line ?? "").trim().replace(/\s+/g, " ");
   if (!text) {
     return { source: null, error: null };
   }
   const words = text.split(" ");
   if (words.length === 1 && /^https?:/.test(text)) {
-    const linked = linkSource(text, card);
+    const linked = linkSource(text, card, onlyMine);
     if (linked === "no view") {
       return needs(text, "Add the view: owner/number view n.");
     }
@@ -146,7 +213,7 @@ export function parseSource(line: string | null | undefined, card: SourceKind): 
   const mine = /^(?:my\s+)?iteration\s+(\S+)$/i.exec(text);
   if (mine) {
     const project = PROJECT.exec(mine[1] ?? "");
-    const linked = !project && linkSource(mine[1] ?? "", "iteration");
+    const linked = !project && linkSource(mine[1] ?? "", "iteration", onlyMine);
     if (linked && linked !== "no view") {
       return done(linked);
     }
@@ -154,7 +221,7 @@ export function parseSource(line: string | null | undefined, card: SourceKind): 
   }
   const view = /^([\w.-]+\/\d+)\s+view\s+(\d+)(?:\s+(.+))?$/i.exec(text);
   if (view?.[1] && view[2]) {
-    return done({ type: "view", project: view[1], view: Number(view[2]), ...(view[3] && { query: view[3] }) });
+    return done(viewSource(view[1], Number(view[2]), view[3] ?? "", card, onlyMine));
   }
   const labelled = labelSource(text);
   if (labelled === "no repo") {
@@ -186,11 +253,17 @@ function numberOf(ref: string): string {
   return `#${ref.split("#")[1] ?? ""}`;
 }
 
-/** The name a batch takes from its source until the user names it: a few words, as board 4.3's "epic #40". */
+/**
+ * The name a batch takes from its source until the user names it: a few words, as board 4.3's "epic #40". A board's
+ * says whose issues it takes when it is not my iteration (issue #12): "view 2 · all assignees".
+ */
 export function sourceName(source: Source): string {
   switch (source.type) {
     case "iteration":
-      return source.query === MY_ITERATION ? "my iteration" : `board ${source.project}`;
+      if (source.query === MY_ITERATION) {
+        return source.view === undefined ? "my iteration" : `my iteration · view ${source.view}`;
+      }
+      return `board ${source.project} · ${assigneeWords(source.query)}`;
     case "epic":
       return `epic ${numberOf(source.ref)}`;
     case "label":
@@ -202,7 +275,7 @@ export function sourceName(source: Source): string {
             ? `"${source.search}"`
             : "open issues";
     case "view":
-      return `view ${source.view}`;
+      return `view ${source.view} · ${assigneeWords(source.query)}`;
     case "list":
       return source.refs.length === 1 ? `issue ${numberOf(source.refs[0] ?? "")}` : `${source.refs.length} issues`;
   }

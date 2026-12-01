@@ -61,7 +61,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::start::{Seen, entries_of, hold_step, key_of, move_card};
 use super::{LIMIT_WAIT_FLOOR, SetupBook, WorkOutcome, patiently, publish, writes};
 use crate::domain::ai_reviewer::AiReviewer;
-use crate::domain::claim::Assigned;
+use crate::domain::claim::{AssignStep, Assigned, BesideOthers, assign_step};
 use crate::domain::follow::AskAgain;
 use crate::domain::follow::LOG_LINES;
 use crate::domain::hold::{
@@ -372,6 +372,8 @@ pub(super) enum PollWork {
         item: ItemId,
         /// Its issue.
         key: IssueKey,
+        /// Whether the user may be added beside other people who have it (issue #12).
+        beside: BesideOthers,
     },
     /// The card of an Item moved On Hold after Resume ([`Work::HoldCard`], P3 Task 5).
     HoldCard {
@@ -532,9 +534,10 @@ impl PollWork {
                     key: key.clone(),
                     order: order.clone(),
                 }),
-                Work::Claim { item, key } => Some(Self::Claim {
+                Work::Claim { item, key, beside } => Some(Self::Claim {
                     item: item.clone(),
                     key: key.clone(),
+                    beside: *beside,
                 }),
                 Work::MoveDone { item, key } => Some(Self::MoveDone {
                     item: item.clone(),
@@ -1132,7 +1135,7 @@ impl Poll {
             | PollWork::RequestReviews { .. }
             | PollWork::Reply { .. }) => self.review_write(job).await?,
             PollWork::Merge { item, key, order } => self.merge(item, &key, order).await,
-            PollWork::Claim { item, key } => self.claim(item, &key).await,
+            PollWork::Claim { item, key, beside } => self.claim(item, &key, beside).await,
             PollWork::MoveDone { item, key } => self.move_to_done(item, &key).await,
             PollWork::HoldCard { item, key, why } => {
                 let hold = self.move_to_hold(&item, &key, &why).await;
@@ -1944,11 +1947,14 @@ impl Poll {
     /// ([`Self::assign`]), then, when its Setup names a board, its card moved to the
     /// in-progress Status, as [`Self::move_to_done`] moves one (no card: a "no card" refusal).
     /// Its own writes never wake it: the assign's `updatedAt` move is its own, as a comment's,
-    /// and a card it moved is at that Status in its memory and its baseline.
-    async fn claim(&mut self, item: ItemId, key: &IssueKey) -> WorkOutcome {
-        let (login, assigned) = self.assign(key).await;
+    /// and a card it moved is at that Status in its memory and its baseline. Another person's
+    /// issue (issue #12) is neither assigned nor moved unless the user said Yes on the claim
+    /// card (`beside`): the claim asks first.
+    async fn claim(&mut self, item: ItemId, key: &IssueKey, beside: BesideOthers) -> WorkOutcome {
+        let (login, assigned) = self.assign(key, beside).await;
         let setup = self.setup(&key.repo);
-        let moved = if setup.moves_cards() {
+        let asks_first = matches!(assigned, Assigned::AsksFirst(_));
+        let moved = if setup.moves_cards() && !asks_first {
             let progress = setup.status_words().in_progress;
             let outcome = self.move_to(key, &progress, true).await;
             if outcome == HoldOutcome::Moved {
@@ -1970,9 +1976,10 @@ impl Poll {
     }
 
     /// The assign half of a claim: the token's user (`ViewerId`, read once per Run) added to
-    /// the issue `key`'s assignees unless the issue as last read holds it. The login, and what
-    /// came of it.
-    async fn assign(&mut self, key: &IssueKey) -> (String, Assigned) {
+    /// the issue `key`'s assignees as [`assign_step`] says of the issue as last read: not when it
+    /// holds the user, nor, before the user's Yes (`beside`), when other people hold it. The
+    /// login, and what came of it.
+    async fn assign(&mut self, key: &IssueKey, beside: BesideOthers) -> (String, Assigned) {
         let viewer = if let Some(viewer) = self.viewer.clone() {
             viewer
         } else {
@@ -1991,19 +1998,23 @@ impl Poll {
                 }
             }
         };
-        let holds = self
+        let assignees: Vec<String> = self
             .issues
             .get(key)
             .and_then(Option::as_ref)
-            .is_some_and(|issue| {
+            .map(|issue| {
                 issue
                     .assignees
                     .nodes
                     .iter()
-                    .any(|assignee| assignee.login == viewer.login)
-            });
-        if holds {
-            return (viewer.login, Assigned::Already);
+                    .map(|assignee| assignee.login.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        match assign_step(&assignees, &viewer.login, beside) {
+            AssignStep::Already => return (viewer.login, Assigned::Already),
+            AssignStep::AskFirst(others) => return (viewer.login, Assigned::AsksFirst(others)),
+            AssignStep::Add => {}
         }
         let assigned = match writes::assign(&self.github, key, &viewer.id).await {
             Ok(WriteOutcome::Sent) => {

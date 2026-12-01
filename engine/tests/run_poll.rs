@@ -3193,6 +3193,66 @@ fn a_user_who_is_assigned_is_not_assigned_again() {
     );
 }
 
+/// Issue #12: acme/demo#17 is another person's (`ann`'s): its claim adds no one and moves no
+/// card, its start goes on, and the claim card asks; its Yes adds the user beside `ann` (never
+/// removing her) and moves the card, once.
+#[test]
+fn a_claim_of_another_persons_issue_asks_first() {
+    let site = Site::new();
+    let board = Board::new(&site);
+    board.change_issues(|served| {
+        served["responses"][0]["body"]["data"]["repository"]["i17"]["assignees"]["nodes"] =
+            json!([{"login": "ann"}]);
+    });
+    gh_17_waits_on_a_question(&site);
+    let mut engine = in_process::serve(&site, &board.fake);
+    engine.set_up_board();
+    engine.start(START_ID);
+    let settled = engine.settled(START_ID);
+    let probed = engine.probed_after(&settled);
+    engine.yes(&probed, "1793534400010-answer-y");
+    let card = "claim-acme-demo-17-1";
+    let asked = engine.until(|frame| frame["state"]["questions"][card].is_object());
+
+    assert!(
+        history(&asked, "acme-demo-17")
+            .contains(&"asks before assigning acme-demo: assigned to ann".to_owned()),
+        "{:?}",
+        history(&asked, "acme-demo-17")
+    );
+    assert_eq!(
+        asked["state"]["questions"][card]["question"],
+        "#17 is assigned to ann. Add acme-demo too?"
+    );
+    assert_eq!(applied(&board.fake, "AddAssignees").len(), 0);
+    assert_eq!(moves_of(&board.fake, "PVTI_acme7_17"), 0);
+    engine.until(|frame| item(frame, "acme-demo-17")["worker"]["id"].is_string());
+    assert_eq!(starts_of(&site, "gh-17"), 1, "the start went on");
+
+    let id = "1793534400020-answer-c";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "answer", "question": card,
+        "questionAskedAt": asked["state"]["questions"][card]["askedAt"],
+        "answer": "Yes", "attachments": [],
+        "at": "2026-11-01T12:07:00.000Z", "doneAt": null, "note": null}}));
+    let moved = engine
+        .until(|frame| history(frame, "acme-demo-17").contains(&"moved to In Progress".to_owned()));
+
+    assert!(
+        history(&moved, "acme-demo-17").contains(&"assigned acme-demo".to_owned()),
+        "{:?}",
+        history(&moved, "acme-demo-17")
+    );
+    let assigns = applied(&board.fake, "AddAssignees");
+    assert_eq!(assigns.len(), 1, "{:?}", mutation_names(&board.fake));
+    assert_eq!(
+        assigns[0]["variables"]["assigneeIds"],
+        json!(["U_acme-demo"]),
+        "only the user is added; ann stays"
+    );
+    assert_eq!(moves_of(&board.fake, "PVTI_acme7_17"), 1);
+}
+
 #[test]
 fn a_repository_with_no_board_moves_nothing() {
     let site = Site::new();

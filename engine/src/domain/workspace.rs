@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Number;
 use ts_rs::TS;
 
+use super::board::{ASSIGNED_TO_ME, assignee_words};
 use super::ids::{BatchId, ItemId, Timestamp};
 
 /// Where a Batch is in its life.
@@ -181,10 +182,20 @@ impl Source {
         }
     }
 
-    /// The name a batch of this source gets when the user names none.
+    /// The name a batch of this source gets when the user names none. A view's, and an
+    /// iteration's whose filter is not my iteration's, says whose Items it takes (issue #12:
+    /// "acme/6 view 2 · all assignees").
     #[must_use]
     pub fn label(&self) -> String {
         match self {
+            Self::Iteration {
+                project,
+                query: Some(query),
+                ..
+            } => match assignee_words(Some(query)) {
+                mine if mine == ASSIGNED_TO_ME => format!("My iteration in {project}"),
+                words => format!("Iteration in {project} · {words}"),
+            },
             Self::Iteration { project, .. } => format!("My iteration in {project}"),
             Self::Epic { reference } => format!("Epic {reference}"),
             Self::Label {
@@ -205,7 +216,14 @@ impl Source {
                     .unwrap_or_else(|| "issues".to_owned());
                 format!("{what} in {repo}")
             }
-            Self::View { project, view, .. } => format!("{project} view {view}"),
+            Self::View {
+                project,
+                view,
+                query,
+            } => format!(
+                "{project} view {view} · {}",
+                assignee_words(query.as_deref())
+            ),
             Self::List { refs } if refs.len() == 1 => refs.first().cloned().unwrap_or_default(),
             Self::List { refs } => format!("{} issues", refs.len()),
         }
@@ -689,6 +707,42 @@ mod tests {
         assert_eq!(
             source(json!({"type": "list", "refs": ["acme/api#1"]})).mark(None),
             "LIST"
+        );
+    }
+
+    /// Issue #12: a view's name says whose Items it takes ("assigned to me", or "all
+    /// assignees" with no assignee filter), and so does an iteration's whose filter is not
+    /// mine; my iteration keeps its name.
+    #[test]
+    fn a_project_sources_name_says_whose_items_it_takes() {
+        let label = |wire: Value| serde_json::from_value::<Source>(wire).unwrap().label();
+        assert_eq!(
+            label(json!({"type": "view", "project": "acme/6", "view": 2,
+                "query": "assignee:@me"})),
+            "acme/6 view 2 · assigned to me"
+        );
+        assert_eq!(
+            label(json!({"type": "view", "project": "acme/6", "view": 2})),
+            "acme/6 view 2 · all assignees"
+        );
+        assert_eq!(
+            label(json!({"type": "view", "project": "acme/6", "view": 2,
+                "query": "label:bug assignee:ann,bob"})),
+            "acme/6 view 2 · assigned to ann, bob"
+        );
+        assert_eq!(
+            label(json!({"type": "iteration", "project": "acme/6",
+                "query": "iteration:@current assignee:@me"})),
+            "My iteration in acme/6"
+        );
+        assert_eq!(
+            label(json!({"type": "iteration", "project": "acme/6"})),
+            "My iteration in acme/6",
+            "an old store's iteration"
+        );
+        assert_eq!(
+            label(json!({"type": "iteration", "project": "acme/6", "query": "label:bug"})),
+            "Iteration in acme/6 · all assignees"
         );
     }
 

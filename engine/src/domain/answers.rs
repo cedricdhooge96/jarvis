@@ -22,6 +22,7 @@ use super::HudState;
 use super::asked::ask;
 use super::batch_report;
 use super::carry::to_rate;
+use super::claim;
 use super::clean_up::{self, CleanUpAnswer};
 use super::commands::{
     ITEM_SKIPPED, NO_SUCH_ITEM, escalate, held_line, of_a_skipped_item, on_port, pending_work,
@@ -59,8 +60,8 @@ use super::review;
 use super::routing::{self, Route, Trigger};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, ask_me, blocked_end, branch_card_answered,
-    clean_up_work_of, clean_ups_ended, if_fails, noted, planner_busy, pr_reads,
-    review_card_answered, stopped, taken, to_the_planner, umbrella_reads,
+    claim_card_answered, clean_up_work_of, clean_ups_ended, if_fails, noted, planner_busy,
+    pr_reads, review_card_answered, stopped, taken, to_the_planner, umbrella_reads,
 };
 use super::seeded;
 use super::setup_card::{self, CONFIRMED_IN_SETTINGS};
@@ -353,6 +354,9 @@ pub(crate) fn take_answer(
     }
     if publish::is_branch_card(question, asked) {
         return take_branch_card(state, inbox, (id, doc), question, asked, ctx, board);
+    }
+    if claim::is_claim_card(question, asked) {
+        return take_claim_card(state, inbox, (id, doc), question, asked, ctx, board);
     }
     if routing::is_window_card(question, asked) {
         return take_window(state, inbox, (id, doc), question, asked, now, board);
@@ -1411,6 +1415,36 @@ fn take_branch_card(
     let Some(mut patch) = publish::card_head(asked)
         .and_then(|(branch, _)| branch_card_answered(state, item_id, branch, yes, ctx))
     else {
+        return Take::Noted(SUPERSEDED).taking(id, doc, now);
+    };
+    patch.inbox.extend(taken(id, doc, now, None));
+    Some(Taking::Taken(patch))
+}
+
+/// An answer to a claim card (`claim-<item>-<k>`, issue #12: another person's issue), in
+/// [`items_answer`]'s order: Yes or No goes to `rules::claim_card_answered`; other text is noted
+/// [`ANSWER_YES_OR_NO`].
+fn take_claim_card(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, doc): (&InboxId, &InboxDoc),
+    question: &QuestionId,
+    asked: &Question,
+    ctx: &WorkContext<'_>,
+    board: BoardCommit,
+) -> Option<Taking> {
+    let now = ctx.wake.now;
+    let (item_id, answer) = match items_answer(state, inbox, (id, doc), question, asked, board) {
+        Ok(found) => found,
+        Err(take) => return take.taking(id, doc, now),
+    };
+    let yes = match YesNo::read(answer) {
+        Some(YesNo::Yes) => true,
+        Some(YesNo::No) => false,
+        None => return Take::Noted(ANSWER_YES_OR_NO).taking(id, doc, now),
+    };
+    let others = claim::card_others(asked);
+    let Some(mut patch) = claim_card_answered(state, item_id, &others, yes, now) else {
         return Take::Noted(SUPERSEDED).taking(id, doc, now);
     };
     patch.inbox.extend(taken(id, doc, now, None));

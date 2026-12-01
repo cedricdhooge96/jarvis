@@ -16,7 +16,8 @@
       "inBatch": null,
       "follows": null,
       "resumes": false,
-      "startsNow": true
+      "startsNow": true,
+      "assignedTo": ["ann"]
     },
     {
       "item": "acme-demo-104",

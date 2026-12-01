@@ -85,7 +85,8 @@ type RowProps = {
 
 /**
  * One row: the Item, its title, its flow, model and machine chips, its size and risk (a `data` or `guard` risk in the
- * board's risk tone), its Out cell, and under it a note and its marks (4a M5: "follows PR #<n>" for a followed PR,
+ * board's risk tone), its Out cell, and under it a note, who has another person's issue (issue #12) and its marks (4a
+ * M5: "follows PR #<n>" for a followed PR,
  * for which nothing starts now; "resumes on your message" for a row whose Start starts no Worker, Ruling R37; "plan
  * first" for an Item the planner takes before its Worker); in the table's columns,
  * or on two lines.
@@ -152,6 +153,13 @@ function Row({ layout, row, pick, leftOut, live, out, named, legacy, onCloneAgai
         {note}
       </span>
     );
+  // Issue #12: another person's issue names who has it; its claim asks before it adds the user.
+  const assigned =
+    row.assignedTo.length === 0 ? null : (
+      <span className="text-xs text-fg-muted" data-part="assigned">
+        {`assigned to ${row.assignedTo.join(", ")}`}
+      </span>
+    );
   const follows = row.follows === null ? null : <MonoChip.Fact data-part="follows">{`follows PR #${row.follows}`}</MonoChip.Fact>;
   const resumes = counted && row.resumes ? <MonoChip.Fact data-part="resumes">resumes on your message</MonoChip.Fact> : null;
   const planFirst =
@@ -163,12 +171,13 @@ function Row({ layout, row, pick, leftOut, live, out, named, legacy, onCloneAgai
   // P5-R39: a row whose clone failed says where and why, with Try again, as Settings › Repositories › Machines does.
   const clones = row.failedClones.length === 0 ? null : <RepoClones clones={row.failedClones} onCloneAgain={onCloneAgain} />;
   const noteLine =
-    noteText === null && follows === null && resumes === null && planFirst === null && clones === null ? null : (
+    noteText === null && follows === null && resumes === null && planFirst === null && assigned === null && clones === null ? null : (
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {follows}
         {resumes}
         {planFirst}
         {noteText}
+        {assigned}
         {clones}
       </span>
     );
@@ -213,8 +222,9 @@ export type StartCardProps = QuestionCardProps & { card: StartCardView; facts: S
 /**
  * A start card (boards 4.4 and P3-B; D5, D14; P3's D11 lifted in P4): its head, "Start these N Items?", a row per Item
  * with a flow chip (the repository's flows), a model chip (the repository's floor to its ceiling) and a machine chip (the machines that hold
- * the clone) the user can change, its size and risk, a note when it has a question first, its marks (a followed PR,
- * plan first), and its Out switch; the engine's note, the footer (how Start N starts: how many now, ask first, wait,
+ * the clone) the user can change, its size and risk, a note when it has a question first, who has another person's
+ * issue, its marks (a followed PR, plan first), and its Out switch; whose issues the batch takes and how many rows are
+ * other people's (issue #12, gold when any is); the engine's note, the footer (how Start N starts: how many now, ask first, wait,
  * from the engine's `startsNow`), then Start N (every counted row), Start
  * selected (the rows not left out) and Not now. A loose Item's card has its one row, Start and Not now. Read-only once
  * answered: the chips it started on, the left-out rows marked.
@@ -268,6 +278,13 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
     </>
   );
   const answeredNote = !isOpen && question.answer ? <Card.Note>{`You answered: ${question.answer}`}</Card.Note> : null;
+  // Issue #12: whose issues the batch takes, and how many rows are other people's (gold: the user decides).
+  const assignees =
+    card.assignees === null ? null : (
+      <Card.Note tone={card.others > 0 ? "attention" : "plain"}>
+        <span data-part="assignees">{card.assignees}</span>
+      </Card.Note>
+    );
   const relay = question.relayNote ? <Card.Note>{question.relayNote}</Card.Note> : null;
   const body = (layout: Layout) => (
     <>
@@ -303,6 +320,7 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
           );
         })}
       </Rows>
+      {assignees}
       {card.note ? <Card.Evidence>{card.note}</Card.Evidence> : null}
       {footer ? <Card.Note tone="attention">{footer}</Card.Note> : null}
       {isOpen ? (
@@ -342,6 +360,7 @@ export function StartCard({ question, card, facts, isEntering, answering, writab
   return (
     <Card kind="start" entering={isEntering} waits={isOpen} data-testid={`question-${question.id}`}>
       {head}
+      {assignees}
       {footer ? <Card.Note tone="attention">{footer}</Card.Note> : null}
       {isOpen ? null : answeredNote}
       <Card.Actions>
@@ -374,7 +393,7 @@ export type RateCardProps = QuestionCardProps & { card: RateCardView };
 
 /**
  * Board 4.5's "Rate these N Items?" card: a source of more than ten Items asks before any rating (§5.4). Its head, the
- * engine's question and why, then its options as buttons, the first (Rate) in gold; read-only once answered.
+ * engine's question, whose issues the batch takes (issue #12; the engine's why counts other people's), the why, then its options as buttons, the first (Rate) in gold; read-only once answered.
  */
 export function RateCard({ question, card, isEntering, answering, writable, send, now, onAnswered, onNotice }: RateCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
@@ -384,6 +403,11 @@ export function RateCard({ question, card, isEntering, answering, writable, send
     <Card kind="start" entering={isEntering} waits={isOpen} data-testid={`question-${question.id}`}>
       <Card.Head label={card.head} time={card.place || `asked ${clockTime(question.askedAt)}`} />
       <Card.Title>{card.title}</Card.Title>
+      {card.assignees === null ? null : (
+        <Card.Note>
+          <span data-part="assignees">{card.assignees}</span>
+        </Card.Note>
+      )}
       {card.evidence ? <Card.Evidence>{card.evidence}</Card.Evidence> : null}
       {isOpen ? (
         <Card.Actions>

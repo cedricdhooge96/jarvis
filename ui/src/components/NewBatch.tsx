@@ -11,6 +11,7 @@ import { Button } from "./ui/Button";
 import { ChoiceCards } from "./ui/ChoiceCards";
 import { Dialog } from "./ui/Dialog";
 import { Stepper } from "./ui/Stepper";
+import { Switch } from "./ui/Switch";
 import { TextField } from "./ui/TextField";
 
 /** The dialog's one send: a second press in the same tick, before the locked render, writes nothing. */
@@ -40,8 +41,9 @@ export type NewBatchProps = {
 
 /**
  * New batch (board 4.3, spec §5.4, D13): a source card, its one field, what Jarvis understood of it (`source.preview`,
- * asked once the typing rests), the batch's name (the source's until the user names it), its agents at once, then
- * Create batch, one `newBatch` doc. A line that names no source says what it needs, and so does a source Jarvis finds
+ * asked once the typing rests), on the Board view card "Only issues assigned to me" (issue #12, on by default: the view's
+ * filter gets `assignee:@me`), the batch's name (the source's until the user names it, which says whose issues a board
+ * takes), its agents at once, then Create batch, one `newBatch` doc. A line that names no source says what it needs, and so does a source Jarvis finds
  * nothing behind; both keep Create off, and so does a preview not answered yet. A preview Jarvis cannot answer says
  * why and leaves Create on: the engine reads the source again when it takes the doc. A failed write says why in the dialog and the banner and keeps what was
  * typed; a sent one clears the form and closes the dialog. A remote tab may create a batch (the engine's gate allows
@@ -50,13 +52,15 @@ export type NewBatchProps = {
 export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSent }: NewBatchProps) {
   const [picked, setPicked] = useState<SourceKind>(FIRST_CARD);
   const [line, setLine] = useState("");
+  // Issue #12: the Board view card's "Only issues assigned to me", on by default.
+  const [onlyMine, setOnlyMine] = useState(true);
   // The name the user typed; null while it follows the source.
   const [typedName, setTypedName] = useState<string | null>(null);
   const [agentsAtOnce, setAgentsAtOnce] = useState<number>(AGENTS_AT_ONCE.initial);
   const [error, setError] = useState<string | null>(null);
   const lock = useSendLock();
   const readId = useId();
-  const parsed = parseSource(line, picked);
+  const parsed = parseSource(line, picked, onlyMine);
   const { source } = parsed;
   // A keyword or a link wins over the card: the card of what the line reads as shows checked.
   const kind = source?.type ?? picked;
@@ -94,6 +98,7 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
     }
     setPicked(FIRST_CARD);
     setLine("");
+    setOnlyMine(true);
     setTypedName(null);
     setAgentsAtOnce(AGENTS_AT_ONCE.initial);
     close();
@@ -115,6 +120,14 @@ export function NewBatch({ open, onClose, returnFocus, send, now, onNotice, onSe
           value={line}
           onChange={(event) => setLine(event.target.value)}
         />
+        {kind === "view" ? (
+          <Switch
+            checked={onlyMine}
+            label="Only issues assigned to me"
+            data-part="only-mine"
+            onCheckedChange={setOnlyMine}
+          />
+        ) : null}
         <ReadBack id={readId} parsedError={parsed.error} hasSource={source !== null} read={read} />
         <TextField label="Name" name="name" data-part="batch-name" autoComplete="off" value={name} onChange={(event) => setTypedName(event.target.value)} />
         <Stepper value={agentsAtOnce} min={AGENTS_AT_ONCE.min} max={AGENTS_AT_ONCE.max} onChange={setAgentsAtOnce} label="Limits for this batch: agents at once" labelLook="row">
