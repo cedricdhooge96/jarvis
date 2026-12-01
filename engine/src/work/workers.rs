@@ -56,7 +56,7 @@ use crate::domain::design_check::{FOLDER_NOTE, FOLDER_NOTE_TEXT, copies_folder};
 use crate::domain::flow::ResolvedFlow;
 use crate::domain::flow_step::BuiltInStep;
 use crate::domain::prompt::{self, PromptStep};
-use crate::domain::repo_setup::{DevServer, ResolvedSetup};
+use crate::domain::repo_setup::{DevServer, DevServerAt, ResolvedSetup};
 
 use crate::domain::held_call::Grant;
 use crate::domain::planner::{PlannerInput, plan_file, plan_folder, planner_prompt};
@@ -2630,13 +2630,16 @@ const SERVE_POLL: Duration = Duration::from_millis(500);
 /// the machine its Worker runs on). One lock per dev-server port and machine, so two starts
 /// never serve one port twice there (two Setups naming the same port share its server: the
 /// second finds the first's listening), each slot holding the `serve` call this Run started
-/// (dropping it stops the server: the Run's end, the helper's); and the repositories, by
-/// machine, whose first Worker of the Run there found their server up. A machine is the one a
-/// check names, else the first that holds the clone ([`DevServers::machine_of`]).
+/// (dropping it stops the server: the Run's end, the helper's); and the servers, by
+/// repository, machine and port, a check of the Run found up there (the whole repository's
+/// one is checked again before a start only when it is not among them). A machine is the one a
+/// check names, else the first that holds the clone ([`DevServers::machine_of`]). A Part's
+/// server (issue #7) is one more server of its repository: checked at a `QA:` line and a
+/// reconcile ([`DevServers::ensure_all`]), stopped as the whole repository's is.
 #[derive(Debug, Default)]
 pub(super) struct DevServers {
     slots: std::sync::Mutex<BTreeMap<ServerKey, Arc<tokio::sync::Mutex<Option<ServeCall>>>>>,
-    checked: std::sync::Mutex<BTreeSet<(RepoName, Option<HostName>)>>,
+    checked: std::sync::Mutex<BTreeSet<Checked>>,
     /// The repositories whose check found or started each server.
     users: std::sync::Mutex<BTreeMap<ServerKey, BTreeSet<RepoName>>>,
 }
@@ -2644,13 +2647,16 @@ pub(super) struct DevServers {
 /// One dev server: its port on its machine.
 type ServerKey = (u16, Option<HostName>);
 
+/// A server a check found up: its repository, its machine and its port.
+type Checked = (RepoName, Option<HostName>, u16);
+
 impl DevServers {
     fn slot(&self, key: &ServerKey) -> Arc<tokio::sync::Mutex<Option<ServeCall>>> {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(slots.entry(key.clone()).or_default())
     }
 
-    fn checked(&self) -> std::sync::MutexGuard<'_, BTreeSet<(RepoName, Option<HostName>)>> {
+    fn checked(&self) -> std::sync::MutexGuard<'_, BTreeSet<Checked>> {
         self.checked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -2675,10 +2681,32 @@ impl DevServers {
         dev: Option<&DevServer>,
     ) -> Option<Result<u16, String>> {
         let machine = Self::machine_of(hosts, repo, host);
-        if self.checked().contains(&(repo.clone(), machine)) {
+        if self.checked().contains(&(repo.clone(), machine, dev?.port)) {
             return None;
         }
         self.ensure(hosts, (repo, host), dev).await
+    }
+
+    /// The servers `servers` of `repo` on the machine `host` ([`DevServers::ensure`] each, in
+    /// order: the whole repository's, then each Part's, issue #7): the first one's port once
+    /// each listens, else the reason of the first that did not start, naming its Part
+    /// ([`DevServerAt::why`]); none for no server.
+    pub(super) async fn ensure_all(
+        &self,
+        hosts: &HostTokens,
+        (repo, host): (&RepoName, Option<&HostName>),
+        servers: &[DevServerAt],
+    ) -> Option<Result<u16, String>> {
+        let mut first = None;
+        for at in servers {
+            match self.ensure(hosts, (repo, host), Some(&at.server)).await? {
+                Ok(port) => {
+                    first.get_or_insert(port);
+                }
+                Err(reason) => return Some(Err(at.why(&reason))),
+            }
+        }
+        first.map(Ok)
     }
 
     /// `repo`'s dev server (D19) on the machine `host` (none: the first that holds the clone),
@@ -2702,7 +2730,7 @@ impl DevServers {
         let mut call = slot.lock().await;
         let outcome = serve_if_down(&mut call, hosts, (repo, machine.as_ref()), dev).await;
         if outcome.is_ok() {
-            self.checked().insert((repo.clone(), machine));
+            self.checked().insert((repo.clone(), machine, dev.port));
             self.users
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -2718,7 +2746,7 @@ impl DevServers {
     /// such a repository checks (and starts) its server again. A server another repository in
     /// use shares stays.
     pub(super) async fn release(&self, in_use: &BTreeSet<RepoName>) {
-        self.checked().retain(|(repo, _)| in_use.contains(repo));
+        self.checked().retain(|(repo, _, _)| in_use.contains(repo));
         let idle: Vec<ServerKey> = {
             let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
             let idle: Vec<ServerKey> = users
@@ -2834,55 +2862,66 @@ fn ended_why(argv: &[String], exit: &ServeExit) -> String {
 /// once the user starts it by hand (Task 15 review).
 pub(crate) const DEV_SERVER_RECHECK: Duration = Duration::from_secs(15);
 
-/// `repo`'s dev-server port when something listens on it now on a machine that holds the clone
-/// and is up (each read, P3 Task 7; never waited for); none without a dev server (`dev`). No
-/// server is started.
-pub(super) async fn dev_server_listens(
+/// The port of the first of `repo`'s dev servers `servers` when something listens on each of
+/// them now on a machine that holds the clone and is up (each read, P3 Task 7; never waited
+/// for); none for no server. No server is started.
+pub(super) async fn dev_servers_listen(
     hosts: &HostTokens,
     repo: &RepoName,
-    dev: Option<&DevServer>,
+    servers: &[DevServerAt],
 ) -> Option<u16> {
-    let dev = dev?;
-    for (_, client) in hosts.clients_with(repo) {
-        if client
-            .ports(&[dev.port])
-            .await
-            .is_ok_and(|ports| ports.contains(&dev.port))
-        {
-            return Some(dev.port);
+    let mut first = None;
+    for at in servers {
+        let port = at.server.port;
+        let mut listens = false;
+        for (_, client) in hosts.clients_with(repo) {
+            if client
+                .ports(&[port])
+                .await
+                .is_ok_and(|ports| ports.contains(&port))
+            {
+                listens = true;
+                break;
+            }
         }
+        if !listens {
+            return None;
+        }
+        first.get_or_insert(port);
     }
-    None
+    first
 }
 
-/// The Worker ports of each dev-server repository of `repos` that listen on a machine that
-/// holds its clone, and the repositories whose dev server listens on one: one `ports` read per
-/// repository and machine that is up now (P3 Task 7: a Worker of the repository may run on any
-/// of them; a machine that is down is not waited for), before the Run settles (Task 15: the
-/// dispatch's `PortFacts`, the machines' ports together). A machine that is down, or whose read
-/// fails, keeps the last set `seen` holds of it (the Run's), so one failed read does not free its
-/// Workers' ports.
+/// The Worker ports of each dev server of `repos` (the whole repository's and each Part's,
+/// issue #7) that listen on a machine that holds its clone, and the repositories whose whole
+/// server listens on one (only that one's down holds a start: a Part's is checked again by its
+/// own recheck): one `ports` read per server and machine that is up now (P3 Task 7: a Worker of
+/// the repository may run on any of them; a machine that is down is not waited for), before the
+/// Run settles (Task 15: the dispatch's `PortFacts`, the machines' ports together). A machine
+/// that is down, or whose read fails, keeps the last set `seen` holds of it (the Run's), so one
+/// failed read does not free its Workers' ports.
 pub(super) async fn read_ports(
     hosts: &HostTokens,
-    repos: &[(RepoName, DevServer)],
+    repos: &[(RepoName, DevServerAt)],
     seen: &mut WorkerPorts,
 ) -> (BTreeSet<u16>, Vec<RepoName>) {
     let mut up = Vec::new();
-    for (repo, dev) in repos {
+    for (repo, at) in repos {
+        let dev = &at.server;
         let mut ports = dev.worker_range();
         ports.push(dev.port);
         for (host, client) in hosts.clients_with(repo) {
             match client.ports(&ports).await {
                 Ok(found) => {
-                    if found.contains(&dev.port) && !up.contains(repo) {
+                    if at.part.is_none() && found.contains(&dev.port) && !up.contains(repo) {
                         up.push(repo.clone());
                     }
                     let workers = found.into_iter().filter(|port| *port != dev.port).collect();
-                    seen.note(repo, &host, Some(workers));
+                    seen.note((repo, dev.port), &host, Some(workers));
                 }
                 Err(error) => {
                     tracing::warn!(%repo, %host, %error, "the Worker ports did not read; the last read kept");
-                    seen.note(repo, &host, None);
+                    seen.note((repo, dev.port), &host, None);
                 }
             }
         }
@@ -2890,16 +2929,22 @@ pub(super) async fn read_ports(
     (seen.listening(), up)
 }
 
-/// The Worker ports found listening, per repository and machine, over a Run's reads.
+/// The Worker ports found listening, per repository, dev server (its port) and machine, over a
+/// Run's reads.
 #[derive(Debug, Default)]
-pub(super) struct WorkerPorts(BTreeMap<(RepoName, HostName), BTreeSet<u16>>);
+pub(super) struct WorkerPorts(BTreeMap<(RepoName, u16, HostName), BTreeSet<u16>>);
 
 impl WorkerPorts {
-    /// Notes `repo`'s read on `host`: a set replaces the last one; none (a failed read) keeps
-    /// it.
-    pub(super) fn note(&mut self, repo: &RepoName, host: &HostName, found: Option<BTreeSet<u16>>) {
+    /// Notes the read of `repo`'s dev server on `server` (its port) on `host`: a set replaces
+    /// the last one; none (a failed read) keeps it.
+    pub(super) fn note(
+        &mut self,
+        (repo, server): (&RepoName, u16),
+        host: &HostName,
+        found: Option<BTreeSet<u16>>,
+    ) {
         if let Some(found) = found {
-            self.0.insert((repo.clone(), host.clone()), found);
+            self.0.insert((repo.clone(), server, host.clone()), found);
         }
     }
 
@@ -3065,15 +3110,29 @@ mod tests {
             crate::domain::HostName::new("Laptop").unwrap(),
         );
         let mut ports = WorkerPorts::default();
-        ports.note(&demo, &desktop, Some(BTreeSet::from([5174])));
-        ports.note(&api, &desktop, Some(BTreeSet::from([6174])));
+        ports.note((&demo, 5173), &desktop, Some(BTreeSet::from([5174])));
+        ports.note((&api, 6173), &desktop, Some(BTreeSet::from([6174])));
         // P3 Task 7: each machine's read is its own; a Worker port busy on Laptop counts.
-        ports.note(&demo, &laptop, Some(BTreeSet::from([5175])));
+        ports.note((&demo, 5173), &laptop, Some(BTreeSet::from([5175])));
 
-        ports.note(&demo, &desktop, None);
-        ports.note(&api, &desktop, Some(BTreeSet::new()));
+        ports.note((&demo, 5173), &desktop, None);
+        ports.note((&api, 6173), &desktop, Some(BTreeSet::new()));
 
         assert_eq!(ports.listening(), BTreeSet::from([5174, 5175]));
+    }
+
+    /// Issue #7: each dev server of a repository (the whole repository's and a Part's) keeps its
+    /// own read: the Part's read does not replace the whole one's.
+    #[test]
+    fn each_dev_server_of_a_repository_keeps_its_own_read() {
+        let demo = RepoName::new("acme/demo").unwrap();
+        let desktop = crate::domain::HostName::new("Desktop").unwrap();
+        let mut ports = WorkerPorts::default();
+
+        ports.note((&demo, 5173), &desktop, Some(BTreeSet::from([5174])));
+        ports.note((&demo, 6006), &desktop, Some(BTreeSet::from([6106])));
+
+        assert_eq!(ports.listening(), BTreeSet::from([5174, 6106]));
     }
 
     /// Fact F16: a `--bg --worktree <name>` session's log folder is the slug of

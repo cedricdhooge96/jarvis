@@ -710,6 +710,64 @@ fn a_pass_with_a_dev_server_asks_the_session_to_serve() {
     assert_eq!(worker_of(&next, ITEM).state, WorkerState::Working);
 }
 
+/// Issue #7: in a repository whose only dev server is the Part `packages/ui`'s, a pass whose
+/// change touches the Part asks the session to serve it on its port; one whose change touches
+/// no Part with a server skips the QA and goes to the publish.
+#[test]
+fn a_pass_that_touches_a_part_with_a_dev_server_asks_the_session_to_serve() {
+    let (state, inbox) = running();
+    let mut state = with_rows(
+        &state,
+        json!({"parts": [{"path": "packages/ui", "checks": ["npm test"],
+            "devServer": {"command": "node server.mjs", "port": 6006, "workerPorts": 6106}}]}),
+    );
+    state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .port = Some(6106);
+    let checking = apply_at(&state, &inbox, &ready(SHA))
+        .unwrap()
+        .state
+        .unwrap();
+    let ran_on = |paths: &[&str]| {
+        super::result(
+            START,
+            WorkOutcome::ChecksRan {
+                item: item_id(ITEM),
+                sha: SHA.to_owned(),
+                result: ChecksResult::Passed,
+                ignored: None,
+                changed: Some(paths.iter().map(|path| (*path).to_owned()).collect()),
+            },
+        )
+    };
+
+    let in_part = apply_at(&checking, &inbox, &ran_on(&["packages/ui/Button.tsx"])).unwrap();
+    assert_eq!(
+        resumed_with(&in_part),
+        "qa-serve: the checks passed at 3f9a2c1. Start your dev server on port 6106 serving \
+         this commit and end with 'QA: <url> @ <sha>'."
+    );
+
+    let outside = apply_at(&checking, &inbox, &ran_on(&["README.md"])).unwrap();
+    assert!(
+        outside
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Push { .. })),
+        "{:?}",
+        outside.work
+    );
+    assert_eq!(
+        lines_of(&outside.state.unwrap(), ITEM, "qa-serve sent at 3f9a2c1"),
+        0
+    );
+}
+
 /// Its `QA:` end at the passed commit goes to today's QA path, with no second run.
 #[test]
 fn a_qa_end_after_the_serve_goes_to_the_qa() {

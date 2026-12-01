@@ -986,6 +986,8 @@ pub enum SkipWhy {
     NoReviewer,
     /// No dev server (step 10).
     NoDevServer,
+    /// Only Parts run a dev server, and the change touches none of them (step 10, issue #7).
+    NoDevServerInTheChange,
     /// The Item's flow has no such step.
     NotInTheFlow,
     /// The user answered Skip it on the step's Ask me card (D10, P4 Task 4).
@@ -1028,6 +1030,9 @@ impl fmt::Display for SkipWhy {
             Self::NoDesign => f.write_str("the rating says no design is needed"),
             Self::NoReviewer => f.write_str("no reviewer set"),
             Self::NoDevServer => f.write_str("no dev server"),
+            Self::NoDevServerInTheChange => {
+                f.write_str("the change touches no part with a dev server")
+            }
             Self::NotInTheFlow => f.write_str("this flow has no such step"),
             Self::YouSkipped => f.write_str("you skipped it"),
             Self::Failed(reason) => f.write_str(reason),
@@ -1358,10 +1363,36 @@ fn todays_reason(
                 None
             }
         }
-        S::Qa if facts.setup.dev_server.value.is_none() => skipped(SkipWhy::NoDevServer),
+        S::Qa => qa_reason(facts),
         _ => None,
     }
 }
+
+/// Why step 10 (manual QA) does not run, if it does not: with no dev server at all (the whole
+/// repository's or a Part's), skipped; with a Part's alone (issue #7), it runs when the change
+/// touches a Part with a server (`ResolvedSetup::qa_parts`), is skipped when it touches none,
+/// and depends on the change while it is not read.
+fn qa_reason(facts: &StepFacts<'_>) -> Option<Judged> {
+    let setup = facts.setup;
+    if setup.dev_server.value.is_some() {
+        return None;
+    }
+    if !setup.runs_a_dev_server() {
+        return Some(Judged::Skipped(SkipWhy::NoDevServer));
+    }
+    match facts.changed_paths {
+        None => Some(Judged::DependsOn(format!(
+            "the change: runs when {QA_PART_RULE}"
+        ))),
+        Some(changed) if setup.qa_parts(Some(changed)).is_empty() => {
+            Some(Judged::Skipped(SkipWhy::NoDevServerInTheChange))
+        }
+        Some(_) => None,
+    }
+}
+
+/// Step 10's rule when only Parts run a dev server (issue #7), in words.
+const QA_PART_RULE: &str = "the change touches a part with a dev server";
 
 /// Whether `path` matches the glob `glob`: `*` any run of characters but `/`, `**` any run of
 /// characters, `/` included (`a/**/b` also matches `a/b`), `?` one character but `/`.
@@ -1574,11 +1605,7 @@ fn facts_of<'a>(
         labels: &item.labels,
         rating: item.rating.as_ref(),
         setup,
-        changed_paths: item
-            .changed_paths
-            .as_ref()
-            .filter(|changed| at.is_none_or(|sha| changed.at(sha)))
-            .map(|changed| changed.paths.as_slice()),
+        changed_paths: item.changed_paths_at(at),
         plan_first: id.and_then(|id| super::planner::plan_command(inbox, id, item)),
     }
 }

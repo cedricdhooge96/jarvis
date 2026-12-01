@@ -4,8 +4,10 @@
 //! Pure: [`dispatch_again`] decides from the state, the inbox (each repository's Setup is read
 //! from both, `repo_setup::setup_of`) and the facts the Run read (the ports that listen);
 //! the Run's I/O runs each [`Work::Dispatch`] it gives
-//! (Task 11). An Item it starts gets its Worker at once, `working` with its port and no id
-//! yet, so a later commit counts it under the agents at once and never starts it twice; the start's
+//! (Task 11). An Item it starts gets its Worker at once, `working` with its port (a free one of
+//! `ResolvedSetup::worker_ports` when the Setup runs a dev server, the whole repository's or a
+//! Part's, issue #7) and no id yet, so a later commit counts it under the agents at once and
+//! never starts it twice; the start's
 //! own result fills in the rest. An issue Item's first start takes its claim in the same patch
 //! (spec §9.1, [`Work::Claim`] while [`super::claim::due`] and step 4's verdict runs, P4 Task 3:
 //! switched off, `skipped Claim on the board: <why>`), its flow step `Claim` until the
@@ -67,7 +69,7 @@ use super::rating::Design;
 use super::repo_asks::waits_on_repo;
 use super::repo_settings::bounds_of;
 use super::repo_setup::{
-    MachineTie, ResolvedSetup, WORKER_PORTS, all_clones_on, is_confirmed, setup_of, tied_machines,
+    MachineTie, ResolvedSetup, all_clones_on, is_confirmed, setup_of, tied_machines,
 };
 use super::research::{RESEARCH_WAITS_FOR_GATE, has_report, is_research, waits_on_read};
 use super::routing::{
@@ -1178,25 +1180,15 @@ pub(crate) fn restart_place(
     let tie = setup_of(view, inbox, &item.repo).machines.value;
     place(view, places, (item, &tie), &Taken::default()).err()
 }
-/// The lowest Worker port from the Setup's dev server's `workerPorts` up (16 of them) that no
-/// live Worker holds (`held`) and nothing listens on; `None` when none is free, and when the
-/// Setup has no dev server (see [`dev_server_ports`]).
+/// The first of the Setup's Worker ports (`ResolvedSetup::worker_ports`: the whole
+/// repository's server's 16, then each Part's, issue #7) that no live Worker holds (`held`)
+/// and nothing listens on; `None` when none is free, and when the Setup has no dev server.
 #[must_use]
 fn free_port(setup: &ResolvedSetup, held: &[u16], listening: &BTreeSet<u16>) -> Option<u16> {
-    let first = dev_server_ports(setup)?;
-    (first..first.saturating_add(WORKER_PORTS))
-        .find(|port| !held.contains(port) && !listening.contains(port))
-}
-
-/// The first Worker port of a Setup that runs a dev server: its dev server's `workerPorts`;
-/// none without a dev server.
-#[must_use]
-fn dev_server_ports(setup: &ResolvedSetup) -> Option<u16> {
     setup
-        .dev_server
-        .value
-        .as_ref()
-        .map(|server| server.worker_ports)
+        .worker_ports()
+        .into_iter()
+        .find(|port| !held.contains(port) && !listening.contains(port))
 }
 
 /// Which `todo` Items start now and why the others wait (spec §3, "Dispatch"; D23). In
@@ -1334,7 +1326,7 @@ fn to_dispatch(
             dispatching.held.push((id.clone(), held));
             continue;
         }
-        let port = if !agent && dev_server_ports(setup).is_some() {
+        let port = if !agent && setup.runs_a_dev_server() {
             let Some(port) = free_port(setup, &ports, &facts.ports.listening) else {
                 dispatching.held.push((id.clone(), Held::Port));
                 continue;
@@ -1517,7 +1509,7 @@ pub(crate) fn start_port(
         return Err(Held::DevServer(reason.clone()));
     }
     let setup = setup_of(state, inbox, &item.repo);
-    if dev_server_ports(&setup).is_none() {
+    if !setup.runs_a_dev_server() {
         return Ok(None);
     }
     free_port(&setup, &held_ports(state), &ports.listening)
@@ -1525,20 +1517,31 @@ pub(crate) fn start_port(
         .ok_or(Held::Port)
 }
 
-/// Whether `item`'s repository's Setup runs a dev server. A Worker's `QA:` line then waits
-/// for the server's `Ok` before the QA author runs (spec §2).
+/// Whether the QA of `item`'s change at the commit `sha` uses a dev server: its repository's
+/// whole one, or a server of a Part the change touches ([`qa_parts`], issue #7). A Worker's
+/// `QA:` line then waits for the servers' `Ok` before the QA author runs (spec §2).
 #[must_use]
 pub(crate) fn runs_a_dev_server(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     item: &Item,
+    sha: &str,
 ) -> bool {
-    has_dev_server(&setup_of(state, inbox, &item.repo))
+    let setup = setup_of(state, inbox, &item.repo);
+    setup.dev_server.value.is_some() || !setup.qa_parts(item.changed_paths_at(Some(sha))).is_empty()
 }
 
-/// Whether `setup` runs a dev server: the Item's QA needs one (spec §6.2 step 10).
-pub(crate) fn has_dev_server(setup: &ResolvedSetup) -> bool {
-    setup.dev_server.value.is_some()
+/// The folders of the Parts whose dev servers the QA of `item`'s change at the commit `sha`
+/// uses (`ResolvedSetup::qa_parts`, issue #7): those its change touches, as the Checks' diff
+/// read it at that commit; every Part with a server when that change was not read.
+#[must_use]
+pub(crate) fn qa_parts(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &Item,
+    sha: &str,
+) -> Vec<String> {
+    setup_of(state, inbox, &item.repo).qa_parts(item.changed_paths_at(Some(sha)))
 }
 
 /// Whether step 4 claims Item `id` (`starting`, in the commit's state) at its first start:
@@ -3035,13 +3038,71 @@ mod tests {
         let item = &state.items[&item_id("acme-demo-1")];
         let ports = PortFacts::default();
         assert_eq!(super::start_port(&state, &inbox(4), item, &ports), Ok(None));
-        assert!(!super::runs_a_dev_server(&state, &inbox(4), item));
+        assert!(!super::runs_a_dev_server(
+            &state,
+            &inbox(4),
+            item,
+            "abc1234"
+        ));
         let served = with_rows(&state, dev_rows(4120));
         assert_eq!(
             super::start_port(&served, &inbox(4), item, &ports),
             Ok(Some(4120))
         );
-        assert!(super::runs_a_dev_server(&served, &inbox(4), item));
+        assert!(super::runs_a_dev_server(
+            &served,
+            &inbox(4),
+            item,
+            "abc1234"
+        ));
+    }
+
+    /// Issue #7: a repository whose only dev server is a Part's gives a start its Worker port
+    /// from the Part's Worker ports, and its QA waits for the Part's server when the change
+    /// touches the Part (`Item.changedPaths` at the QA's commit), not when it touches none.
+    #[test]
+    fn a_parts_dev_server_gives_a_start_its_port_and_serves_the_qa_of_its_change() {
+        let state = batch_of(vec![("acme-demo-1", todo(1))]);
+        let state = with_rows(
+            &state,
+            json!({"parts": [{"path": "packages/ui", "checks": [],
+                "devServer": {"command": "node server.mjs", "port": 6006, "workerPorts": 6106}}]}),
+        );
+        let ports = PortFacts::default();
+        let mut item = state.items[&item_id("acme-demo-1")].clone();
+
+        assert_eq!(
+            super::start_port(&state, &inbox(4), &item, &ports),
+            Ok(Some(6106))
+        );
+        item.changed_paths = Some(crate::domain::item::ChangedPaths {
+            sha: "abc1234def56".to_owned(),
+            paths: vec!["packages/ui/Button.tsx".to_owned()],
+        });
+        assert!(super::runs_a_dev_server(
+            &state,
+            &inbox(4),
+            &item,
+            "abc1234"
+        ));
+        assert_eq!(
+            super::qa_parts(&state, &inbox(4), &item, "abc1234"),
+            vec!["packages/ui"]
+        );
+        item.changed_paths = Some(crate::domain::item::ChangedPaths {
+            sha: "abc1234def56".to_owned(),
+            paths: vec!["README.md".to_owned()],
+        });
+        assert!(!super::runs_a_dev_server(
+            &state,
+            &inbox(4),
+            &item,
+            "abc1234"
+        ));
+        assert!(
+            super::runs_a_dev_server(&state, &inbox(4), &item, "fff9999"),
+            "another commit's change is not read: every Part's server"
+        );
     }
 
     /// Plan 2B Task 6 review: a start outside the dispatch (a message's branch Worker) takes

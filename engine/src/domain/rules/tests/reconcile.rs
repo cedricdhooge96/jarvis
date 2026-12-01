@@ -65,6 +65,49 @@ fn a_new_runs_board_adopts_a_live_row_under_the_items_clone() {
     );
 }
 
+/// Issue #7: a reconcile checks the dev server of the Part a Worker in its QA serves, as it
+/// checks the whole repository's: the Part's server is gone with the old helper too.
+#[test]
+fn a_reconcile_checks_the_parts_server_of_a_worker_in_its_qa() {
+    let (state, inbox) = running();
+    let mut state = with_rows(
+        &state,
+        json!({"parts": [{"path": "packages/ui", "checks": [],
+            "devServer": {"command": "node server.mjs", "port": 6006, "workerPorts": 6106}}]}),
+    );
+    let item = state.items.get_mut(&item_id("acme-demo-15")).unwrap();
+    item.add_line(&now(), "ready at 3f9a2c1".to_owned());
+    item.add_line(&now(), "qa-serve sent at 3f9a2c1".to_owned());
+    item.changed_paths = Some(crate::domain::item::ChangedPaths {
+        sha: "3f9a2c1".to_owned(),
+        paths: vec!["packages/ui/Button.tsx".to_owned()],
+    });
+    let reconcile = result(
+        START,
+        WorkOutcome::Reconciled {
+            host: local(),
+            rows: Vec::new(),
+            clones: BTreeMap::from([(
+                RepoName::new("acme/demo").unwrap(),
+                PathBuf::from("/code/demo"),
+            )]),
+            again: false,
+        },
+    );
+
+    let patch = apply_at(&state, &inbox, &reconcile).unwrap();
+
+    assert!(
+        patch.work.contains(&Work::Serve {
+            repo: RepoName::new("acme/demo").unwrap(),
+            host: Some(crate::domain::HostName::new("local").unwrap()),
+            parts: vec!["packages/ui".to_owned()],
+        }),
+        "{:?}",
+        patch.work
+    );
+}
+
 /// A resumed Run's reconcile: the newer live row of acme-demo-15's Worker is adopted, and
 /// each Worker on the host has its tail read now.
 #[test]
@@ -108,6 +151,7 @@ fn a_reconcile_adopts_a_newer_live_row_and_reads_every_tail() {
                 repo: RepoName::new("acme/demo").unwrap(),
                 // The machine its Worker runs on (P3 Task 7).
                 host: Some(crate::domain::HostName::new("local").unwrap()),
+                parts: Vec::new(),
             },
             Work::Tail {
                 item: item_id("acme-demo-15")

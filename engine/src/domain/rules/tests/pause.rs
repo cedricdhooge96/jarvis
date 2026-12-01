@@ -146,6 +146,7 @@ fn samples() -> Vec<Work> {
         Work::Serve {
             repo: repo.clone(),
             host: None,
+            parts: Vec::new(),
         },
         Work::Qa {
             item: item.clone(),

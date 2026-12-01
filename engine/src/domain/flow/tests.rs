@@ -1006,6 +1006,45 @@ mod verdict {
         );
     }
 
+    /// Issue #7: a Part's dev server runs the manual QA of a change that touches the Part. With
+    /// no server for the whole repository, step 10 runs when the change touches a Part with a
+    /// server, is skipped when it touches none, and depends on the change before it is read.
+    #[test]
+    fn a_parts_dev_server_runs_the_qa_of_a_change_in_the_part() {
+        let parts = setup_with(json!({"parts": [
+            {"path": "packages/components", "checks": [],
+                "devServer": {"command": "npm run storybook -w packages/components",
+                    "port": 6006, "workerPorts": 6106}},
+            {"path": "packages/utils", "checks": [], "devServer": null}
+        ]}));
+        let item = rated_item("few", PlanNeed::None, Design::None);
+        let feature = resolved("feature", &[]);
+        let of = |changed: Option<&[String]>| {
+            verdict_of(
+                &feature,
+                &facts(Some(&item), &[], &parts, changed),
+                BuiltInStep::Qa,
+            )
+        };
+        let in_components = ["packages/components/src/Button.tsx".to_owned()];
+        let in_utils = ["packages/utils/src/date.ts".to_owned()];
+
+        assert_eq!(
+            of(Some(&in_components)),
+            Verdict::AsksYou("test it by hand".to_owned())
+        );
+        assert_eq!(
+            of(Some(&in_utils)),
+            skipped("the change touches no part with a dev server")
+        );
+        assert_eq!(
+            of(None),
+            Verdict::DependsOn(
+                "the change: runs when the change touches a part with a dev server".to_owned()
+            )
+        );
+    }
+
     /// A step whose needed step is skipped is skipped too (14 needs 13).
     #[test]
     fn a_step_whose_needed_step_is_skipped_is_skipped() {

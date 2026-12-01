@@ -1209,6 +1209,17 @@ impl Item {
             .or_else(|| self.start_on.as_ref()?.host.as_ref())
     }
 
+    /// The paths its change touches, as the Checks' diff read them at the commit `at` (none:
+    /// the newest read, whatever its commit); none when no diff of that commit was read, as
+    /// another commit's paths are not this one's (P4 Task 3, fix round 1 I2).
+    #[must_use]
+    pub(crate) fn changed_paths_at(&self, at: Option<&str>) -> Option<&[String]> {
+        self.changed_paths
+            .as_ref()
+            .filter(|changed| at.is_none_or(|sha| changed.at(sha)))
+            .map(|changed| changed.paths.as_slice())
+    }
+
     /// Drops the Item's Tier and its rating together, so the Item is rated again: the store's
     /// read when one of its stored Tier words is no Tier (Task 4a). A Tier never stays without
     /// its rating, as a start needs the rating.

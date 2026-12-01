@@ -115,7 +115,7 @@ use super::dispatch::{
     BOARD_READ_RETRY, DEV_SERVER_DOWN, DEV_SERVER_RETRY, DispatchFacts, Held, Places, PortFacts,
     REPO_ANSWERED_RETRY, WAITS_FOR_ANSWER, WAITS_FOR_PORT, WAITS_FOR_THE_BOARD,
     WAITS_FOR_THE_WINDOW_CARD, WRITES_THE_TRUST, WindowCheck, WindowFacts, ask_window_card,
-    before_the_gate, dispatch_again, runs_a_dev_server, start_cell, start_port,
+    before_the_gate, dispatch_again, qa_parts, runs_a_dev_server, start_cell, start_port,
     takes_the_design_route, trust_writes, window_room,
 };
 use super::fix_round::{self, OpenRound};
@@ -498,10 +498,11 @@ pub enum Work {
         /// The Item.
         item: ItemId,
     },
-    /// See that the dev server of a repository listens, and start it when nothing does (a
-    /// Worker's `QA:` line: the URL it names must lead somewhere, Ruling 2A-P23; a reconcile's
-    /// repository with a live Worker, Ruling 2A-P9). The Run's Worker side runs it
-    /// (`workers::ensure_dev_server`, a no-op for a Setup with no dev server) and sends
+    /// See that the dev servers of a repository listen, and start each that nothing listens
+    /// on (a Worker's `QA:` line: the URL it names must lead somewhere, Ruling 2A-P23; a
+    /// reconcile's repository with a live Worker, Ruling 2A-P9): the whole repository's, then
+    /// the servers of `parts` (issue #7, `ResolvedSetup::qa_servers`). The Run's Worker side
+    /// runs it (`workers::ensure_dev_server`, a no-op for a Setup with none of them) and sends
     /// [`WorkOutcome::DevServer`].
     Serve {
         /// The repository whose dev server.
@@ -510,6 +511,11 @@ pub enum Work {
         /// machine that holds the clone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<HostName>,
+        /// The folders of the Parts whose dev servers the QA uses too
+        /// (`ResolvedSetup::qa_parts`); none: the whole repository's server alone (a store
+        /// written before issue #7).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parts: Vec<String>,
     },
     /// Run the QA author for a Worker's `QA:` line (spec §4, Manual QA): one `claude -p` on
     /// Sonnet in the Worker's worktree on its host (`work/qa.rs`), answered with
@@ -5961,7 +5967,8 @@ fn qa_after_serve(state: &HudState, repo: &RepoName) -> Vec<Work> {
 }
 
 /// The work a `QA: <url> @ <sha>` line of Item `id` asks (at the line, and at a `retry` of
-/// its failed author): the dev server's check ([`Work::Serve`], Ruling 2A-P23) and, with no
+/// its failed author): the dev servers' check ([`Work::Serve`], Ruling 2A-P23: the whole
+/// repository's and those of the Parts its change at `sha` touches, issue #7) and, with no
 /// dev server or a URL `n/a`, the author at once ([`Work::Qa`]). With one, the plan's URL
 /// must lead somewhere (spec §2): its check's `Ok` asks the author ([`dev_served`]). None
 /// for a repository name that is none.
@@ -5976,8 +5983,9 @@ pub(super) fn qa_asks(
     let mut work = vec![Work::Serve {
         repo: item.repo_name()?,
         host: item.machine().cloned(),
+        parts: qa_parts(state, inbox, item, &sha),
     }];
-    if url == NO_URL || !runs_a_dev_server(state, inbox, item) {
+    if url == NO_URL || !runs_a_dev_server(state, inbox, item, &sha) {
         work.push(Work::Qa {
             item: id.clone(),
             url,
@@ -7647,6 +7655,28 @@ fn qa_landed(
     Some(patch)
 }
 
+/// Notes in `serves` a dev servers' check of a repository on a machine with the Parts
+/// `parts` (issue #7): one check per repository and machine, naming each Part once.
+fn serve_once(
+    serves: &mut Vec<(RepoName, Option<HostName>, Vec<String>)>,
+    (repo, host): (RepoName, Option<HostName>),
+    parts: Vec<String>,
+) {
+    match serves
+        .iter_mut()
+        .find(|(was, on, _)| *was == repo && *on == host)
+    {
+        Some((_, _, named)) => {
+            for part in parts {
+                if !named.contains(&part) {
+                    named.push(part);
+                }
+            }
+        }
+        None => serves.push((repo, host, parts)),
+    }
+}
+
 /// What the reconcile of `host`'s `rows` commits (Task 14, D7): each Item whose live Worker
 /// runs on `host` is reconciled against its repository's clone there (`agents::reconcile`):
 /// an adopted row's id and sessionId go on the Worker, with the line "adopted <id>"
@@ -7673,7 +7703,7 @@ fn reconciled(
     };
     let mut next = state.clone();
     let mut work = Vec::new();
-    let mut serves: Vec<(RepoName, Option<HostName>)> = Vec::new();
+    let mut serves: Vec<(RepoName, Option<HostName>, Vec<String>)> = Vec::new();
     let mut authors = Vec::new();
     let mut adopted = false;
     let mut republished = false;
@@ -7742,7 +7772,7 @@ fn reconciled(
         // once with no dev server (with one, its check's `Ok` asks it, [`dev_served`]).
         if waits_for_the_plan(item)
             && let Some((url, sha)) = qa::qa_line_of(item)
-            && (url == NO_URL || !runs_a_dev_server(state, inbox, item))
+            && (url == NO_URL || !runs_a_dev_server(state, inbox, item, &sha))
         {
             authors.push(Work::Qa {
                 item: id.clone(),
@@ -7751,22 +7781,26 @@ fn reconciled(
             });
         }
         // An Agent runs no dev server (2C-U8): only a Worker's repository is checked, on the
-        // machine its Worker runs on (P3 Task 7).
+        // machine its Worker runs on (P3 Task 7), with the Parts whose servers its QA uses
+        // while it is in its QA (issue #7).
         if worker.role.is_none()
             && let Some(repo) = item.repo_name()
-            && !serves.contains(&(repo.clone(), worker.host.clone()))
         {
-            serves.push((repo, worker.host.clone()));
+            let parts = checks::result_sha_of(item)
+                .filter(|_| checks::qa_serving(item))
+                .map(|sha| qa_parts(state, inbox, item, &sha))
+                .unwrap_or_default();
+            serve_once(&mut serves, (repo, worker.host.clone()), parts);
         }
     }
-    // The dev server of each repository with a live Worker here: after a relaunch the one
-    // the engine started is gone with the old helper (Task 15, Ruling 2A-P9). Before the
-    // tails, so a `QA:` line among them finds it up.
+    // The dev servers of each repository with a live Worker here: after a relaunch the ones
+    // the engine started are gone with the old helper (Task 15, Ruling 2A-P9). Before the
+    // tails, so a `QA:` line among them finds them up.
     let tails = std::mem::take(&mut work);
     work.extend(
         serves
             .into_iter()
-            .map(|(repo, host)| Work::Serve { repo, host }),
+            .map(|(repo, host, parts)| Work::Serve { repo, host, parts }),
     );
     work.extend(tails);
     work.extend(authors);
