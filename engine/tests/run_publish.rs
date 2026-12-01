@@ -35,7 +35,8 @@ use jarvis_engine::domain::{
 };
 use jarvis_engine::host::{Hosts, HostsOptions};
 use jarvis_engine::work::publish::{
-    FetchOrder, OpenOrder, PushOrder, delete_head, fetch_base, open_pr, push, read_branch, request,
+    FetchOrder, OpenOrder, PushOrder, delete_head, edit, fetch_base, open_pr, place, push,
+    read_branch, request,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -1105,4 +1106,64 @@ async fn a_default_branch_that_does_not_read_blocks_the_push() {
     }
     assert_eq!(site.pushed(), None, "nothing was pushed");
     assert_eq!(sent(&nothing_served, "RefOf"), 2);
+}
+
+/// Issue #32: the opened PR gets the user as assignee and joins its issue's project, and a red
+/// check on its text is fixed by an edit of the PR (`UpdatePullRequest`), never a commit: the
+/// PR reads the new title and body.
+#[tokio::test]
+async fn the_pr_is_placed_and_its_text_is_edited() {
+    use jarvis_engine::domain::WriteOutcome;
+
+    let fake = prs_fake();
+    let github = github_client::client(&fake);
+    let repo = RepoName::new("acme/demo").unwrap();
+    let order = OpenOrder {
+        repo: &repo,
+        branch: BRANCH,
+        base: None,
+        title: "Sort the list",
+        body: "It sorts.",
+    };
+    let (opened, pr) = open_pr(&github, &mut BTreeMap::new(), &order)
+        .await
+        .unwrap();
+    let PrOpening::Created { number, .. } = opened else {
+        panic!("{opened:?}");
+    };
+    let pr = pr.unwrap();
+
+    let placed = place(&github, &pr, Some("U_reviewer-a"), Some("PVT_acme_7")).await;
+
+    assert_eq!(
+        placed,
+        (Some(Ok(WriteOutcome::Sent)), Some(Ok(WriteOutcome::Sent)))
+    );
+    let assigns = applied(&fake, "AddAssignees");
+    assert_eq!(assigns[0]["variables"]["assignableId"], pr.as_str());
+    let adds = applied(&fake, "AddProjectItem");
+    assert_eq!(adds[0]["variables"]["projectId"], "PVT_acme_7");
+    assert_eq!(adds[0]["variables"]["contentId"], pr.as_str());
+
+    let edited = edit(
+        &github,
+        &repo,
+        (BRANCH, number),
+        "feat: sort the list",
+        "It sorts.\n\nCloses #17",
+    )
+    .await;
+
+    assert_eq!(edited, Ok(WriteOutcome::Sent));
+    let edits = applied(&fake, "UpdatePullRequest");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0]["variables"]["pullRequestId"], pr.as_str());
+    assert_eq!(edits[0]["variables"]["title"], "feat: sort the list");
+    // Another number than the head's open PR is no edit.
+    assert!(
+        edit(&github, &repo, (BRANCH, number + 1), "t", "b")
+            .await
+            .is_err()
+    );
+    assert_eq!(applied(&fake, "UpdatePullRequest").len(), 1);
 }

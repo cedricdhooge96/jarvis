@@ -323,12 +323,13 @@ function setupCard(askedAt) {
 }
 
 /**
- * A Setup layer that sets no row: each row null (`RepoSetup`), but the Tie (`machines`, user-flow P5), which a layer
- * leaves out when it does not set it.
+ * A Setup layer that sets no row: each row null (`RepoSetup`), but the Tie (`machines`, user-flow P5) and the PR text
+ * rows (`prTitlePattern`, `prTextChecks`, issue #32), which a layer leaves out when it does not set them.
  */
+const LEFT_OUT_ROWS = new Set(["machines", "prTitlePattern", "prTextChecks"]);
 const NO_ROWS = Object.fromEntries(
     Object.keys(readJson("./repo-setup.json").defaults)
-        .filter((row) => row !== "machines")
+        .filter((row) => !LEFT_OUT_ROWS.has(row))
         .map((row) => [row, null]),
 );
 

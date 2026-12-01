@@ -38,6 +38,18 @@
         "kind": "default"
       }
     },
+    "prTitlePattern": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
+    "prTextChecks": {
+      "value": [],
+      "source": {
+        "kind": "default"
+      }
+    },
     "reviewers": {
       "value": {
         "kind": "codeowners"

@@ -555,6 +555,17 @@ pub struct RepoSetup {
     pub files_to_copy: Option<Vec<String>>,
     /// The PR template's path.
     pub pr_template: Option<String>,
+    /// The PR title rule (issue #32): a regular expression the PR's title must match before
+    /// the PR opens (`publish::title_misfit`). Absent when the layer does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub pr_title_pattern: Option<String>,
+    /// The checks on the PR text (issue #32): the names of the CI checks about the PR's title
+    /// or body, whose red asks the Worker for its PR text and edits the PR, never a code
+    /// round (`follow::Fix::PrText`). Absent when the layer does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub pr_text_checks: Option<Vec<String>>,
     /// Who reviews the PR.
     pub reviewers: Option<Reviewers>,
     /// The board: its Status words and the project fields a rating reads.
@@ -601,6 +612,12 @@ pub enum SetupRefusal {
     /// A Tie `Order` that names no machine (P5-C12): it never means `All`.
     #[error("Pick at least one machine, or All")]
     EmptyTie,
+    /// A PR title pattern that is no regular expression (issue #32), with the parser's words.
+    #[error("the PR title pattern is no regular expression: {0}")]
+    TitlePattern(String),
+    /// A check on the PR text that is blank (issue #32).
+    #[error("a check on the PR text cannot be blank")]
+    BlankTextCheck,
     /// A dev server's start timeout outside [`START_TIMEOUT_SECS`] (issue #9), the whole
     /// repository's or the Part's at the folder `part`.
     #[error(
@@ -886,7 +903,11 @@ impl RepoSetup {
             SetupRow::PermissionMode => self.permission_mode != other.permission_mode,
             SetupRow::AllowList => self.allow_list != other.allow_list,
             SetupRow::Machines => self.machines != other.machines,
-            SetupRow::PrTemplate | SetupRow::Reviewers | SetupRow::Board => return false,
+            SetupRow::PrTemplate
+            | SetupRow::PrTitlePattern
+            | SetupRow::PrTextChecks
+            | SetupRow::Reviewers
+            | SetupRow::Board => return false,
         };
         value || self.cleared.contains(&row) != other.cleared.contains(&row)
     }
@@ -936,7 +957,25 @@ impl RepoSetup {
             .or(blank)
             .or(entry)
             .or(start_timeout)
+            .or_else(|| self.pr_text_refusal())
             .or_else(|| self.command_refusal())
+    }
+
+    /// Why this layer's PR text rows break a rule (issue #32): a title pattern that does not
+    /// compile, or a blank check name.
+    fn pr_text_refusal(&self) -> Option<SetupRefusal> {
+        let pattern = self.pr_title_pattern.as_deref().and_then(|pattern| {
+            regex::Regex::new(pattern)
+                .err()
+                .map(|error| SetupRefusal::TitlePattern(error.to_string()))
+        });
+        let blank = self
+            .pr_text_checks
+            .iter()
+            .flatten()
+            .any(|check| check.trim().is_empty())
+            .then_some(SetupRefusal::BlankTextCheck);
+        pattern.or(blank)
     }
 
     /// The first command of this layer that holds a long dash or a curly quote (issue #11),
@@ -983,6 +1022,8 @@ impl RepoSetup {
             SetupRow::DevServer => self.dev_server.is_some(),
             SetupRow::FilesToCopy => self.files_to_copy.is_some(),
             SetupRow::PrTemplate => self.pr_template.is_some(),
+            SetupRow::PrTitlePattern => self.pr_title_pattern.is_some(),
+            SetupRow::PrTextChecks => self.pr_text_checks.is_some(),
             SetupRow::Reviewers => self.reviewers.is_some(),
             SetupRow::Board => self.board.is_some(),
             SetupRow::PermissionMode => self.permission_mode.is_some(),
@@ -1003,6 +1044,8 @@ pub enum SetupRow {
     DevServer,
     FilesToCopy,
     PrTemplate,
+    PrTitlePattern,
+    PrTextChecks,
     Reviewers,
     Board,
     PermissionMode,
@@ -1021,6 +1064,8 @@ impl SetupRow {
             Self::DevServer => "devServer",
             Self::FilesToCopy => "filesToCopy",
             Self::PrTemplate => "prTemplate",
+            Self::PrTitlePattern => "prTitlePattern",
+            Self::PrTextChecks => "prTextChecks",
             Self::Reviewers => "reviewers",
             Self::Board => "board",
             Self::PermissionMode => "permissionMode",
@@ -1040,6 +1085,8 @@ impl SetupRow {
             Self::DevServer => "Dev server",
             Self::FilesToCopy => "Files to copy",
             Self::PrTemplate => "PR template",
+            Self::PrTitlePattern => "PR title pattern",
+            Self::PrTextChecks => "Checks on PR text",
             Self::Reviewers => "Reviewers",
             Self::Board => "Board words",
             Self::PermissionMode => "Mode",
@@ -1054,7 +1101,7 @@ impl SetupRow {
     pub fn may_be_cleared(self) -> bool {
         matches!(
             self,
-            Self::Install | Self::DevServer | Self::PrTemplate | Self::Board
+            Self::Install | Self::DevServer | Self::PrTemplate | Self::PrTitlePattern | Self::Board
         )
     }
 }
@@ -1170,6 +1217,8 @@ pub struct ResolvedSetup {
     pub dev_server: Shown<Option<DevServer>>,
     pub files_to_copy: Shown<Vec<String>>,
     pub pr_template: Shown<Option<String>>,
+    pub pr_title_pattern: Shown<Option<String>>,
+    pub pr_text_checks: Shown<Vec<String>>,
     pub reviewers: Shown<Reviewers>,
     pub board: Shown<Option<Board>>,
     pub permission_mode: Shown<PermissionMode>,
@@ -1200,6 +1249,8 @@ impl ResolvedSetup {
             dev_server: default_row(None),
             files_to_copy: default_row(Vec::new()),
             pr_template: default_row(None),
+            pr_title_pattern: default_row(None),
+            pr_text_checks: default_row(Vec::new()),
             reviewers: default_row(Reviewers::Codeowners),
             board: default_row(None),
             permission_mode: default_row(PermissionMode::SafeAuto),
@@ -1243,6 +1294,8 @@ impl ResolvedSetup {
         over!(optional dev_server, DevServer);
         over!(files_to_copy, FilesToCopy);
         over!(optional pr_template, PrTemplate);
+        over!(optional pr_title_pattern, PrTitlePattern);
+        over!(pr_text_checks, PrTextChecks);
         over!(reviewers, Reviewers);
         over!(optional board, Board);
         over!(permission_mode, PermissionMode);
@@ -2292,6 +2345,40 @@ mod tests {
             }
         );
         assert_eq!(setup.checks.source, SetupSource::Proposed);
+    }
+
+    /// Issue #32: the PR title pattern is a regular expression, and a check on the PR text has
+    /// a name; a doc's rows over the defaults give both.
+    #[test]
+    fn the_pr_text_rows_take_a_pattern_and_check_names() {
+        let rows = |value: Value| serde_json::from_value::<RepoSetup>(value).unwrap();
+        let set =
+            rows(json!({"prTitlePattern": "^(feat|fix): .+", "prTextChecks": ["pr-title-lint"]}));
+        assert_eq!(set.refusal(), None);
+        assert!(matches!(
+            rows(json!({"prTitlePattern": "(feat"})).refusal(),
+            Some(SetupRefusal::TitlePattern(_))
+        ));
+        assert_eq!(
+            rows(json!({"prTextChecks": [" "]})).refusal(),
+            Some(SetupRefusal::BlankTextCheck)
+        );
+        assert_eq!(rows(json!({"cleared": ["prTitlePattern"]})).refusal(), None);
+
+        let setup = ResolvedSetup::defaults().with(&set, &|_| SetupSource::SetHere);
+
+        assert_eq!(
+            setup.pr_title_pattern.value.as_deref(),
+            Some("^(feat|fix): .+")
+        );
+        assert_eq!(setup.pr_text_checks.value, ["pr-title-lint"]);
+        // A layer that does not set them writes neither.
+        assert_eq!(
+            serde_json::to_value(RepoSetup::default())
+                .unwrap()
+                .get("prTitlePattern"),
+            None
+        );
     }
 
     /// A layer clears only a row whose value may be none, and never one it also sets.

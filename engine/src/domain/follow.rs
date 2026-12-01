@@ -18,6 +18,9 @@
 //! User-flow P1 Task 11: the `fix:` texts carry the round's facts ([`fix_text`]: the open threads
 //! under their keys, the comments after the push, each failing check with its job log's tail or
 //! its link, the base branch to merge), so the agent reads nothing from GitHub.
+//! Issue #32: a red check the Setup names as on the PR's text (`prTextChecks`) is no code round:
+//! it sends the Worker a `pr-text:` message ([`Fix::PrText`], once per head, in no round limit),
+//! whose answer edits the PR (`rules`' `Work::EditPr`).
 
 use std::collections::BTreeSet;
 
@@ -31,6 +34,7 @@ use super::ids::{PrNodeId, ReviewerId, ThreadId, Timestamp};
 use super::item::{GateWord, Gates, Item, Link, PendingWork, Pr, has_live_worker};
 use super::pr_facts::{MergeMethod, Mergeable, PrFacts, ReviewDecision};
 use super::pr_merge::{self, MergeAsk, Readiness};
+use super::publish;
 use super::rating::TextHash;
 use super::repo_settings::{CherryPickMerge, ConflictWay, OtherPrs};
 use super::routing;
@@ -468,6 +472,7 @@ fn fails_line(fix: &Fix) -> String {
         Fix::Checks(names) => format!("checks fail: {}", names.join(", ")),
         Fix::Conflict => "the PR conflicts with the default branch".to_owned(),
         Fix::Design(_) => "the design check differs".to_owned(),
+        Fix::PrText { checks, .. } => format!("checks on the PR text fail: {}", checks.join(", ")),
     }
 }
 
@@ -487,6 +492,15 @@ pub(crate) enum Fix {
     /// Fix the design check's differences, its table's rows (U11). No person asked for it:
     /// a bot round (3A-U3).
     Design(String),
+    /// Write the PR's text again (issue #32): the named red checks are the Setup's checks on
+    /// the PR text (`prTextChecks`), which no commit fixes. A `pr-text:` message, never a
+    /// round: the Worker's answer edits the PR (`Work::EditPr`), and no round is counted.
+    PrText {
+        /// The red checks on the PR text.
+        checks: Vec<String>,
+        /// The Setup's PR title pattern, which the message names.
+        pattern: Option<String>,
+    },
 }
 
 /// The kind of a "fix sent" line.
@@ -501,6 +515,8 @@ enum FixKind {
     /// `fix sent: design @ <head12>` (the rows stay out of the line, so its ` @ ` is the
     /// last one).
     Design,
+    /// `fix sent: pr text <names> @ <head12>` (issue #32).
+    PrText,
 }
 
 /// One "fix sent" line read back (Ruling 3A-P5).
@@ -532,6 +548,7 @@ impl FixLine {
             "conflict" => (FixKind::Conflict, false),
             "design" => (FixKind::Design, true),
             checks if checks.starts_with("checks ") => (FixKind::Checks, false),
+            text if text.starts_with("pr text ") => (FixKind::PrText, false),
             _ => return None,
         };
         Some(FixLine {
@@ -570,6 +587,7 @@ pub(crate) fn fix_sent_line(fix: &Fix, head12: &str, at: Option<&Timestamp>) -> 
         Fix::Checks(names) => format!("{FIX_SENT}checks {} @ {head12}", names.join(", ")),
         Fix::Conflict => format!("{FIX_SENT}conflict @ {head12}"),
         Fix::Design(_) => format!("{FIX_SENT}design @ {head12}"),
+        Fix::PrText { checks, .. } => format!("{FIX_SENT}pr text {} @ {head12}", checks.join(", ")),
     }
 }
 
@@ -707,6 +725,17 @@ pub(crate) fn fix_text(
             "fix: design differences on PR #{number} at {}:\n{rows}",
             facts.head
         ),
+        Fix::PrText { checks, pattern } => with_data(
+            publish::pr_text_message(
+                &format!(
+                    "PR #{number}'s checks on its title and body fail: {}. Jarvis edits the PR \
+                     with your new text",
+                    checks.join(", ")
+                ),
+                pattern.as_deref(),
+            ),
+            &check_lines(facts, checks),
+        ),
     }
 }
 
@@ -790,6 +819,11 @@ fn review_text(number: u32, facts: &PrFacts) -> String {
 /// A checks round's text ([`fix_text`]): the checks of `facts` named in `names`.
 fn checks_text(number: u32, facts: &PrFacts, names: &[String]) -> String {
     let head = format!("fix: PR #{number} at {}: checks failed.", facts.head);
+    with_data(head, &check_lines(facts, names))
+}
+
+/// Each check of `facts` named in `names` with the tail of its job's log, or its link.
+fn check_lines(facts: &PrFacts, names: &[String]) -> Vec<String> {
     let mut lines = Vec::new();
     for name in names {
         let check = facts
@@ -812,7 +846,7 @@ fn checks_text(number: u32, facts: &PrFacts, names: &[String]) -> String {
             (None, _) => what,
         });
     }
-    with_data(head, &lines)
+    lines
 }
 
 /// The "fix sent" lines of `item` since the newest line `reset` (all of them with none).
@@ -904,6 +938,11 @@ pub(crate) struct FollowContext<'a> {
     /// round of a kind with a round limit takes it ([`Step::EscalatedFix`]) instead of
     /// blocking.
     pub fix_escalation_left: bool,
+    /// The Setup's checks on the PR text (`prTextChecks`, issue #32): red, they ask the Worker
+    /// for its PR text ([`Fix::PrText`]), never a code round.
+    pub pr_text_checks: &'a [String],
+    /// The Setup's PR title pattern (`prTitlePattern`), which a [`Fix::PrText`] names.
+    pub title_pattern: Option<&'a str>,
 }
 
 /// What one read of an Item's open PR does now, the first rule that applies in the spec's
@@ -947,6 +986,8 @@ pub(crate) fn step(ctx: &FollowContext<'_>) -> Option<Step> {
         designed,
         guarded,
         fix_escalation_left,
+        pr_text_checks,
+        title_pattern,
         ..
     } = *ctx;
     if !gate_passed || facts.draft || (!own && settings.other_prs == OtherPrs::ShowOnly) {
@@ -970,9 +1011,22 @@ pub(crate) fn step(ctx: &FollowContext<'_>) -> Option<Step> {
         }
     };
     let checks = designed && facts.me.is_some() && !has_live_worker(item);
+    let text = PrTextRule {
+        checks: pr_text_checks,
+        pattern: title_pattern,
+    };
     fix(review_step)
         .or_else(|| resolve_step(item, facts, guarded))
-        .or_else(|| fix(checks_step))
+        .or_else(|| {
+            fixes
+                .then(|| pr_text_step(item, facts, text, guarded))
+                .flatten()
+        })
+        .or_else(|| {
+            fixes
+                .then(|| checks_step(item, facts, text, rounds))
+                .flatten()
+        })
         .or_else(|| fix(conflict_step))
         .or_else(|| {
             if checks {
@@ -1270,12 +1324,52 @@ fn review_step(item: &Item, facts: &PrFacts, rounds: Rounds) -> Option<Step> {
     Some(Step::Fix(fix))
 }
 
-fn checks_step(item: &Item, facts: &PrFacts, rounds: Rounds) -> Option<Step> {
-    if facts.failing.is_empty() || sent_at_head(item, FixKind::Checks, &facts.head, rounds.guarded)
-    {
+/// The Setup's rule on the PR's text (issue #32) a [`step`] reads.
+#[derive(Debug, Clone, Copy)]
+struct PrTextRule<'a> {
+    /// The checks on the PR text.
+    checks: &'a [String],
+    /// The PR title pattern.
+    pattern: Option<&'a str>,
+}
+
+impl PrTextRule<'_> {
+    /// Whether the red check `name` is on the PR's text.
+    fn names(self, name: &str) -> bool {
+        self.checks.iter().any(|check| check == name)
+    }
+}
+
+/// Rule 5a (issue #32): a red check on the PR's text, once per head: the Worker writes its PR
+/// text again ([`Fix::PrText`]), and Jarvis edits the PR. No round limit: it is no round.
+fn pr_text_step(item: &Item, facts: &PrFacts, rule: PrTextRule<'_>, guarded: bool) -> Option<Step> {
+    let checks: Vec<String> = facts
+        .failing
+        .iter()
+        .filter(|name| rule.names(name))
+        .cloned()
+        .collect();
+    if checks.is_empty() || sent_at_head(item, FixKind::PrText, &facts.head, guarded) {
         return None;
     }
-    let fix = Fix::Checks(facts.failing.clone());
+    Some(Step::Fix(Fix::PrText {
+        checks,
+        pattern: rule.pattern.map(str::to_owned),
+    }))
+}
+
+/// Rule 5: the red checks that are not on the PR's text, once per head.
+fn checks_step(item: &Item, facts: &PrFacts, rule: PrTextRule<'_>, rounds: Rounds) -> Option<Step> {
+    let failing: Vec<String> = facts
+        .failing
+        .iter()
+        .filter(|name| !rule.names(name))
+        .cloned()
+        .collect();
+    if failing.is_empty() || sent_at_head(item, FixKind::Checks, &facts.head, rounds.guarded) {
+        return None;
+    }
+    let fix = Fix::Checks(failing);
     if red_rounds(item) >= 2 {
         return Some(rounds.past_the_limit(fix, CHECKS_STILL_RED));
     }
@@ -1454,7 +1548,52 @@ mod tests {
             nothing_tested: false,
             guarded: false,
             fix_escalation_left: false,
+            pr_text_checks: &[],
+            title_pattern: None,
         }
+    }
+
+    /// Issue #32: a red check the Setup names as on the PR text asks the Worker for its PR
+    /// text once per head, and is no checks round; the other red checks still are one.
+    #[test]
+    fn a_red_check_on_the_pr_text_asks_for_the_text_not_a_code_round() {
+        let mut item = followed();
+        let mut red = facts("red and pending checks");
+        red.failing = vec!["pr-title-lint".to_owned(), "test".to_owned()];
+        let names = ["pr-title-lint".to_owned()];
+        let on_text = |item: &Item, facts: &PrFacts| {
+            step(&FollowContext {
+                pr_text_checks: &names,
+                title_pattern: Some("^feat: "),
+                ..context(item, facts)
+            })
+        };
+
+        let first = on_text(&item, &red);
+        assert_eq!(
+            first,
+            Some(Step::Fix(Fix::PrText {
+                checks: vec!["pr-title-lint".to_owned()],
+                pattern: Some("^feat: ".to_owned()),
+            }))
+        );
+        let Some(Step::Fix(fix)) = first else {
+            unreachable!()
+        };
+        assert_eq!(
+            fix_sent_line(&fix, &red.head, None),
+            format!("fix sent: pr text pr-title-lint @ {}", red.head)
+        );
+        item.add_line(
+            &Timestamp::new("2026-11-02T11:00:00Z").unwrap(),
+            fix_sent_line(&fix, &red.head, None),
+        );
+
+        assert_eq!(
+            on_text(&item, &red),
+            Some(Step::Fix(Fix::Checks(vec!["test".to_owned()])))
+        );
+        assert_eq!(red_rounds(&item), 0, "a PR text ask is no round");
     }
 
     /// The step on `item` and `facts`, its "fix sent" line written as `rules` writes it.

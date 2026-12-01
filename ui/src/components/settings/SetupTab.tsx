@@ -121,8 +121,10 @@ function Editor({ row, label, value, tone, stage }: EditorProps) {
   switch (row) {
     case "install":
     case "prTemplate":
+    case "prTitlePattern":
       return <OneLine label={label} value={value} stage={stage} row={row} />;
     case "checks":
+    case "prTextChecks":
       return <LineList label={label} one="check" value={value} stage={stage} row={row} />;
     case "filesToCopy":
       return <LineList label={label} one="file" value={value} stage={stage} row={row} />;

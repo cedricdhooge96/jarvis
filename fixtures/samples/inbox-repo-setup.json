@@ -26,6 +26,10 @@
       ".env.local"
     ],
     "prTemplate": ".github/pull_request_template.md",
+    "prTitlePattern": "^(feat|fix|chore)(\\(.+\\))?: .+$",
+    "prTextChecks": [
+      "pr-title-lint"
+    ],
     "reviewers": {
       "kind": "logins",
       "logins": [

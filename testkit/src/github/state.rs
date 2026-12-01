@@ -1046,7 +1046,9 @@ impl FakeState {
             | pulls::CREATE_PULL_REQUEST_OPERATION
             | pulls::REQUEST_REVIEWS_BY_LOGIN_OPERATION
             | pulls::ADD_THREAD_REPLY_OPERATION
-            | pulls::DELETE_REF_OPERATION => {
+            | pulls::DELETE_REF_OPERATION
+            | pulls::UPDATE_PULL_REQUEST_OPERATION
+            | pulls::ADD_PROJECT_ITEM_OPERATION => {
                 self.budget_mut(Resource::Graphql).spend(1);
                 let applied = self.apply_write(operation, &variables);
                 // Recorded once GitHub applied it: one naming an id that does not resolve
@@ -1125,6 +1127,8 @@ impl FakeState {
             pulls::REQUEST_REVIEWS_BY_LOGIN_OPERATION => self.request_reviews_by_login(variables),
             pulls::ADD_THREAD_REPLY_OPERATION => self.add_thread_reply(variables),
             pulls::DELETE_REF_OPERATION => self.delete_ref(variables),
+            pulls::UPDATE_PULL_REQUEST_OPERATION => self.update_pull_request(variables),
+            pulls::ADD_PROJECT_ITEM_OPERATION => self.add_project_item(variables),
             _ => self.close_issue(variables),
         }
     }
@@ -1623,9 +1627,6 @@ impl FakeState {
             .get("assignableId")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let Some((repo, number)) = self.issue_of_id(issue_id) else {
-            return Err(not_found_at("addAssigneesToAssignable", issue_id));
-        };
         let mut logins = Vec::new();
         let ids = variables.get("assigneeIds").and_then(Value::as_array);
         for id in ids.into_iter().flatten().filter_map(Value::as_str) {
@@ -1637,6 +1638,12 @@ impl FakeState {
             };
             logins.push(login);
         }
+        let Some((repo, number)) = self.issue_of_id(issue_id) else {
+            // A PR's id (issue #32): the PR's own assignees.
+            return self
+                .assign_pull(issue_id, &logins)
+                .ok_or_else(|| not_found_at("addAssigneesToAssignable", issue_id));
+        };
         let key = format!("{repo}#{number}");
         let issue = IssueRef::parse(&key)
             .map_err(|_| not_found_at("addAssigneesToAssignable", issue_id))?;

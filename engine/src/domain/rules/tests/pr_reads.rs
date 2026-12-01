@@ -8398,3 +8398,98 @@ fn an_umbrella_goes_to_review_when_its_last_open_child_is_in_review() {
         "once per Run: {again:?}"
     );
 }
+
+/// Issue #32: a red check the Setup names as on the PR text asks the Worker for its PR text, no
+/// round; its answer edits the PR (`UpdatePullRequest`), and the PR is read again.
+#[test]
+fn a_red_check_on_the_pr_text_edits_the_pr_not_the_code() {
+    let (state, inbox) = in_review();
+    let state = with_rows(
+        &state,
+        json!({"prTextChecks": ["ci/legacy"], "prTitlePattern": "^feat: "}),
+    );
+
+    let asked = apply_at(&state, &inbox, &open(open_case("red and pending checks"))).unwrap();
+
+    assert_eq!(
+        resumed_text(&asked.work),
+        Some(
+            crate::domain::follow::with_data(
+                crate::domain::publish::pr_text_message(
+                    "PR #31's checks on its title and body fail: ci/legacy. Jarvis edits the \
+                     PR with your new text",
+                    Some("^feat: "),
+                ),
+                &["ci/legacy: ERROR".to_owned()],
+            )
+            .as_str()
+        ),
+        "{:?}",
+        asked.work
+    );
+    let mut waits = asked.state.unwrap();
+    assert_eq!(
+        fix_lines(&waits),
+        vec!["fix sent: pr text ci/legacy @ a1b2c3d4e5f6".to_owned()]
+    );
+    let pr = item_of(&waits).pr.clone().unwrap();
+    assert!(pr.rounds.is_empty() && pr.open_round.is_none(), "no round");
+
+    let it = waits.items.get_mut(&item_id("acme-demo-15")).unwrap();
+    it.worker.as_mut().unwrap().pending = None;
+    let answer = polled(
+        ended_row(),
+        "Title: feat: sort the list\n\nIt sorts.\nREADY: a1b2c3d",
+        None,
+    );
+    let edit = apply_at(&waits, &inbox, &answer).unwrap();
+
+    let key = crate::domain::probe::PrKey {
+        repo: RepoName::new("acme/demo").unwrap(),
+        number: 31,
+        item: item_id("acme-demo-15"),
+    };
+    assert_eq!(
+        edit.work,
+        vec![Work::EditPr {
+            item: item_id("acme-demo-15"),
+            key: key.clone(),
+            head: "gh-12".to_owned(),
+            title: "feat: sort the list".to_owned(),
+            body: "It sorts.\n\nCloses #15".to_owned(),
+        }]
+    );
+    let editing = edit.state.unwrap();
+    assert_eq!(
+        item_of(&editing).worker.as_ref().unwrap().state,
+        WorkerState::Done
+    );
+
+    let edited = apply_at(
+        &editing,
+        &inbox,
+        &result(
+            START,
+            WorkOutcome::PrEdited {
+                item: item_id("acme-demo-15"),
+                key,
+                title: "feat: sort the list".to_owned(),
+                outcome: Ok(WriteOutcome::Sent),
+            },
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(
+        edited.work,
+        vec![Work::read_pr(
+            &item_id("acme-demo-15"),
+            RepoName::new("acme/demo").unwrap(),
+            31
+        )]
+    );
+    assert!(
+        lines_of(&edited.state.unwrap(), "acme-demo-15")
+            .contains(&"edited PR #31's text: feat: sort the list".to_owned())
+    );
+}

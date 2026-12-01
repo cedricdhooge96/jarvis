@@ -68,6 +68,8 @@ fn opened(
             reviewers,
             ai: None,
             moved,
+            assigned: None,
+            project: None,
         },
     )
 }
@@ -609,6 +611,8 @@ fn the_ai_reviewer_is_asked_and_a_refusal_is_a_line() {
                 Err("Could not resolve to a Bot".to_owned()),
             )),
             moved: None,
+            assigned: None,
+            project: None,
         },
     );
     let next = apply_at(&open.state.unwrap(), &inbox, &refused)
@@ -1442,5 +1446,175 @@ fn a_yes_for_a_branch_not_the_items_own_blocks() {
     assert_eq!(
         item_of(&read.state.unwrap()).next.as_deref(),
         Some("push did not run: main is not the Item's own branch")
+    );
+}
+
+/// Issue #32: a PR text with no `Title:` line opens with a conventional title of the Item's
+/// flow (Feature: `feat:`) and its title, and a line says so.
+#[test]
+fn no_title_line_opens_with_a_conventional_title_and_a_line() {
+    let (state, inbox) = running();
+    let untitled = polled(
+        ended_row(),
+        &format!("It sorts by name.\nREADY: {SHA}"),
+        None,
+    );
+    let at_push = apply_at(&state, &inbox, &untitled).unwrap().state.unwrap();
+
+    let open = apply_at(&at_push, &inbox, &pushed(landed())).unwrap();
+
+    let (_, _, _, title, body) = open_of(&open);
+    assert_eq!(
+        (title, body),
+        ("feat: Issue 15", "It sorts by name.\n\nCloses #15")
+    );
+    assert_eq!(
+        lines_of(
+            &open.state.unwrap(),
+            ITEM,
+            "no 'Title:' line in the PR text: the PR is titled feat: Issue 15"
+        ),
+        1
+    );
+}
+
+/// The title rule of issue #32's tests: a conventional `feat:` or `fix:` title.
+const TITLE_RULE: &str = "^(feat|fix): ";
+
+/// `state`'s Worker after a resume landed: working, nothing pending.
+fn resume_landed(mut state: HudState) -> HudState {
+    let worker = state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.pending = None;
+    worker.state = WorkerState::Working;
+    state
+}
+
+/// acme-demo-15 under [`TITLE_RULE`], pushed with the title "Sort the list": its session is
+/// asked for its PR text again.
+fn asked_for_a_title() -> (Patch, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = running();
+    let ruled = with_rows(&state, json!({ "prTitlePattern": TITLE_RULE }));
+    let at_push = apply_at(&ruled, &inbox, &ready(SHA))
+        .unwrap()
+        .state
+        .unwrap();
+    (
+        apply_at(&at_push, &inbox, &pushed(landed())).unwrap(),
+        inbox,
+    )
+}
+
+/// Issue #32: a title that fails the Setup's PR title pattern asks the same session for its PR
+/// text before the PR opens; its answer at the same commit publishes again with the new title
+/// over the old body.
+#[test]
+fn a_title_that_fails_the_rule_asks_the_worker_then_opens_with_its_new_title() {
+    let (asked, inbox) = asked_for_a_title();
+
+    let why = format!("the PR title 'Sort the list' does not match {TITLE_RULE}");
+    let text = match stop_of(&asked).1 {
+        Some(Work::Resume { text, .. }) => text.clone(),
+        other => panic!("a resume: {other:?}"),
+    };
+    assert_eq!(
+        text,
+        crate::domain::publish::pr_text_message(&why, Some(TITLE_RULE))
+    );
+    assert!(
+        !asked
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::OpenPr { .. })),
+        "no PR opens yet"
+    );
+    let waits = resume_landed(asked.state.unwrap());
+    assert_eq!(
+        lines_of(
+            &waits,
+            ITEM,
+            &format!("PR text asked at 3f9a2c1d4e5f: {why}")
+        ),
+        1
+    );
+
+    let answer = polled(
+        ended_row(),
+        &format!("Title: feat: sort the list\nREADY: {SHA}"),
+        None,
+    );
+    let again = apply_at(&waits, &inbox, &answer).unwrap();
+
+    assert_eq!(again.work, vec![push()], "no second checks run");
+    let open = apply_at(&again.state.unwrap(), &inbox, &pushed(landed())).unwrap();
+    let (_, _, _, title, body) = open_of(&open);
+    assert_eq!(
+        (title, body),
+        ("feat: sort the list", "It sorts by name.\n\nCloses #15")
+    );
+}
+
+/// Issue #32: asked once at a commit, a title that still fails the rule opens the PR with a
+/// line (its CI's title check, when the Setup names one, edits it later).
+#[test]
+fn a_title_that_still_fails_the_rule_opens_the_pr_with_a_line() {
+    let (asked, inbox) = asked_for_a_title();
+    let waits = resume_landed(asked.state.unwrap());
+    let answer = polled(ended_row(), &format!("Title: Sort it\nREADY: {SHA}"), None);
+    let again = apply_at(&waits, &inbox, &answer).unwrap();
+
+    let open = apply_at(&again.state.unwrap(), &inbox, &pushed(landed())).unwrap();
+
+    let (_, _, _, title, _) = open_of(&open);
+    assert_eq!(title, "Sort it");
+    assert_eq!(
+        lines_of(
+            &open.state.unwrap(),
+            ITEM,
+            &format!("the PR title 'Sort it' does not match {TITLE_RULE}: the PR opens with it")
+        ),
+        1
+    );
+}
+
+/// Issue #32: the opened PR gets the user as assignee and joins its issue's project; each
+/// outcome is a line, never a block.
+#[test]
+fn the_opened_pr_is_assigned_and_added_to_the_project() {
+    let (state, inbox) = opening();
+    let done = apply_at(
+        &state,
+        &inbox,
+        &super::result(
+            START,
+            WorkOutcome::PrOpened {
+                item: item_id(ITEM),
+                branch: BRANCH.to_owned(),
+                opened: Ok(created()),
+                reviewers: None,
+                ai: None,
+                moved: None,
+                assigned: Some(Ok(WriteOutcome::Sent)),
+                project: Some(Err("no project".to_owned())),
+            },
+        ),
+    )
+    .unwrap();
+
+    let next = done.state.unwrap();
+    assert_eq!(item_of(&next).class, Class::InReview);
+    assert_eq!(lines_of(&next, ITEM, "assigned you to PR #40"), 1);
+    assert_eq!(
+        lines_of(
+            &next,
+            ITEM,
+            "could not add PR #40 to the issue's project: no project"
+        ),
+        1
     );
 }

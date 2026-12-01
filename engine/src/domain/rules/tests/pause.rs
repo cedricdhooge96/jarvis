@@ -400,6 +400,7 @@ fn kind(work: &Work) -> &'static str {
         Work::RunReview { .. } => "runReview",
         Work::Push { .. } => "push",
         Work::OpenPr { .. } => "openPr",
+        Work::EditPr { .. } => "editPr",
         Work::ReadBranch { .. } => "readBranch",
         Work::DeleteBranch { .. } => "deleteBranch",
         Work::FetchBase { .. } => "fetchBase",

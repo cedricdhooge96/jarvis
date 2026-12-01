@@ -1160,6 +1160,8 @@ pub(super) fn opened_result(number: u32) -> WorkResult {
             reviewers: None,
             ai: None,
             moved: None,
+            assigned: None,
+            project: None,
         },
     )
 }

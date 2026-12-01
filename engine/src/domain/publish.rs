@@ -17,6 +17,15 @@
 //! message's branch start read the linked PR's branch only through [`resumed_branch`], which
 //! gives none for it, so it makes its own branch and a new PR.
 //!
+//! The PR's text (issue #32): its title is the first `Title:` line in the first
+//! [`TITLE_WITHIN`] lines of the agent's text, the lines above it left out ([`pr_text`]); with
+//! none, a conventional title of the flow ([`conventional_title`], [`no_title_line`]). A title
+//! that breaks the Setup's `prTitlePattern` ([`title_misfit`]) asks the same session for its PR
+//! text once per commit before the open (a `pr-text:` message, [`pr_text_message`],
+//! [`pr_text_asked`]); its answer ([`pr_text_waits`], [`retitled`]) publishes again, or, on an
+//! open PR whose check on its text is red, edits the PR ([`edited_line`]). The opened PR gets the
+//! user as assignee and joins its issue's project ([`assigned_line`], [`added_to_project`]).
+//!
 //! Restart safety (Review Focus 2): a push of the same commit again is harmless, and the open
 //! reads the head's open PR first ([`PrOpening::Found`]), so a restart never opens a second.
 //!
@@ -39,7 +48,7 @@ use regex::regex;
 
 use super::HudState;
 use super::flow::{LinkedPr, ResolvedFlow};
-use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
+use super::ids::{FlowId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::Item;
 use super::question::{Question, YesNo};
@@ -517,25 +526,217 @@ pub fn refusal(stdout: &str, stderr: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The PR's title and body from the agent's last message `text` (its first line
-/// `Title: <title>`, then the body): with no `Title:` line, `title` (the Item's) and the whole
-/// text.
+/// How many lines of the agent's PR text [`pr_text`] looks in for its `Title:` line (issue #32):
+/// a short report may come first.
+pub const TITLE_WITHIN: usize = 10;
+
+/// The PR's title and body from the agent's last message `text` (issue #32): the first line
+/// that starts with `Title:` within its first [`TITLE_WITHIN`] lines names the title, and the
+/// lines after it are the body (the lines above it, a report to Jarvis, are left out). With no
+/// such line, no title (the caller makes one, [`conventional_title`], and writes
+/// [`no_title_line`]) and the whole text as the body.
 #[must_use]
-pub fn pr_text(text: Option<&str>, title: &str) -> (String, String) {
+pub fn pr_text(text: Option<&str>) -> (Option<String>, String) {
     let text = text.map(str::trim).unwrap_or_default();
-    let mut lines = text.lines();
+    let lines: Vec<&str> = text.lines().collect();
     let named = lines
-        .next()
-        .and_then(|first| first.trim().strip_prefix("Title:"))
-        .map(str::trim)
-        .filter(|named| !named.is_empty());
+        .iter()
+        .take(TITLE_WITHIN)
+        .enumerate()
+        .find_map(|(at, line)| {
+            let named = line.trim().strip_prefix("Title:")?.trim();
+            (!named.is_empty()).then_some((at, named))
+        });
     match named {
-        Some(named) => (
-            named.to_owned(),
-            lines.collect::<Vec<_>>().join("\n").trim().to_owned(),
+        Some((at, named)) => (
+            Some(named.to_owned()),
+            lines
+                .get(at + 1..)
+                .unwrap_or_default()
+                .join("\n")
+                .trim()
+                .to_owned(),
         ),
-        None => (title.to_owned(), text.to_owned()),
+        None => (None, text.to_owned()),
     }
+}
+
+/// The conventional-commit type of a PR of flow `flow` (issue #32): `feat` for Feature, `fix`
+/// for Quick fix, `chore` for Quick task, `docs` for Research and Brainstorm (they open no PR,
+/// D7), and `feat` for a user flow.
+#[must_use]
+pub fn conventional_type(flow: &FlowId) -> &'static str {
+    match flow.as_str() {
+        "quick-fix" => "fix",
+        "quick-task" => "chore",
+        "research" | "brainstorm" => "docs",
+        _ => "feat",
+    }
+}
+
+/// The PR title Jarvis makes when the agent's text names none (issue #32): `<type>: <title>`
+/// ([`conventional_type`] of `flow`), or `title` itself when it is a conventional title already
+/// (`fix(api): …`).
+#[must_use]
+pub fn conventional_title(flow: &FlowId, title: &str) -> String {
+    let title = title.trim();
+    if regex!(r"^[a-z]+(\([^)]*\))?!?: \S").is_match(title) {
+        return title.to_owned();
+    }
+    format!("{}: {title}", conventional_type(flow))
+}
+
+/// The line of a PR text with no `Title:` line in its first lines (issue #32): "no 'Title:'
+/// line in the PR text: the PR is titled <title>".
+#[must_use]
+pub fn no_title_line(title: &str) -> String {
+    format!("no 'Title:' line in the PR text: the PR is titled {title}")
+}
+
+/// Why `title` breaks the repository's PR title rule `pattern` (the Setup's `prTitlePattern`,
+/// a regular expression the title must match somewhere: anchor it with `^` and `$`); none
+/// when it matches, or when there is no rule. A pattern that does not compile is no rule (the
+/// Setup refuses one, `repo_setup::SetupRefusal::TitlePattern`).
+#[must_use]
+pub fn title_misfit(pattern: Option<&str>, title: &str) -> Option<String> {
+    let rule = regex::Regex::new(pattern?).ok()?;
+    (!rule.is_match(title))
+        .then(|| format!("the PR title '{title}' does not match {}", rule.as_str()))
+}
+
+/// The lead of the line of a `pr-text:` message sent to an Item's Worker before its PR opens
+/// (issue #32): "PR text asked at <sha12>: <why>".
+pub const PR_TEXT_ASKED: &str = "PR text asked at ";
+
+/// The lead of the "fix sent" line of a red check on an open PR's text (`follow::Fix::PrText`).
+pub const PR_TEXT_FIX_SENT: &str = "fix sent: pr text ";
+
+/// The line of a `pr-text:` message sent before the PR opens, at the commit `sha` the checks
+/// passed on: "PR text asked at <sha12>: <why>".
+#[must_use]
+pub fn pr_text_asked(sha: &str, why: &str) -> String {
+    format!("{PR_TEXT_ASKED}{}: {why}", sha12(sha))
+}
+
+/// Whether `item`'s history holds a `pr-text:` message sent before its PR opens at `sha`: one
+/// per commit, so a title that still breaks the rule opens the PR ([`opens_with_misfit`]).
+#[must_use]
+pub fn pr_text_asked_at(item: &Item, sha: &str) -> bool {
+    let lead = format!("{PR_TEXT_ASKED}{}:", sha12(sha));
+    item.history.values().any(|line| line.starts_with(&lead))
+}
+
+/// The line of a `pr-text:` message the write guard held: "would ask the Worker for its PR
+/// text: <why>".
+#[must_use]
+pub fn would_ask_pr_text(why: &str) -> String {
+    format!("would ask the Worker for its PR text: {why}")
+}
+
+/// The line of a PR opened with a title that still breaks the rule after one `pr-text:`
+/// message: "<why>: the PR opens with it".
+#[must_use]
+pub fn opens_with_misfit(why: &str) -> String {
+    format!("{why}: the PR opens with it")
+}
+
+/// The `pr-text:` message (issue #32): the Worker writes its PR text again, told `why` and the
+/// title rule `pattern` when there is one, and changes no code.
+#[must_use]
+pub fn pr_text_message(why: &str, pattern: Option<&str>) -> String {
+    let rule = pattern
+        .map(|pattern| format!(" The title must match the regular expression {pattern}."))
+        .unwrap_or_default();
+    format!(
+        "pr-text: {why}.{rule} Write your PR text again: its first line 'Title: <the PR \
+         title>', then the PR body. Change no code and commit nothing. End with 'READY: <short \
+         commit SHA>', the same SHA."
+    )
+}
+
+/// What a `pr-text:` message to `item`'s Worker waits on (issue #32), when the newest of its
+/// `pr-text:`, fix and `READY:` lines is a `pr-text:` one: before the PR opens, the commit it
+/// was sent at ([`pr_text_asked`]); on an open PR (a red check on its text,
+/// [`PR_TEXT_FIX_SENT`]) none. `None` when no `pr-text:` message waits.
+#[must_use]
+pub fn pr_text_waits(item: &Item) -> Option<Option<&str>> {
+    let newest = item.history.values().rev().find(|line| {
+        line.starts_with(PR_TEXT_ASKED)
+            || line.starts_with("fix sent: ")
+            || line.starts_with("ready at ")
+            || line.starts_with("fixed at ")
+    })?;
+    if newest.starts_with(PR_TEXT_FIX_SENT) {
+        return Some(None);
+    }
+    newest
+        .strip_prefix(PR_TEXT_ASKED)
+        .and_then(|rest| rest.split_once(':'))
+        .map(|(sha, _)| Some(sha))
+}
+
+/// The PR text after the Worker's answer `reply` to a `pr-text:` message (issue #32): the
+/// reply when it names a title and a body; its title over the old text's (`old`) body when it
+/// names only a title; else the old text (the reply when there is none).
+#[must_use]
+pub fn retitled(old: Option<&str>, reply: &str) -> String {
+    match (pr_text(Some(reply)), old) {
+        ((Some(_), body), _) if !body.is_empty() => reply.trim().to_owned(),
+        ((Some(title), _), Some(old)) => {
+            let (_, body) = pr_text(Some(old));
+            format!("Title: {title}\n\n{body}").trim().to_owned()
+        }
+        ((None, _), Some(old)) => old.to_owned(),
+        _ => reply.trim().to_owned(),
+    }
+}
+
+/// The line of the user added to the assignees of PR #`number` (issue #32).
+#[must_use]
+pub fn assigned_line(number: u32) -> String {
+    format!("assigned you to PR #{number}")
+}
+
+/// The line of a PR assign the guard held.
+pub const WOULD_ASSIGN: &str = "would assign you to the PR";
+
+/// The line of a PR assign GitHub refused (never a block).
+#[must_use]
+pub fn could_not_assign(number: u32, reason: &str) -> String {
+    format!("could not assign you to PR #{number}: {reason}")
+}
+
+/// The line of PR #`number` added to its issue's project (issue #32).
+#[must_use]
+pub fn added_to_project(number: u32) -> String {
+    format!("added PR #{number} to the issue's project")
+}
+
+/// The line of a project add the guard held.
+pub const WOULD_ADD_TO_PROJECT: &str = "would add the PR to the issue's project";
+
+/// The line of a project add GitHub refused (never a block).
+#[must_use]
+pub fn could_not_add_to_project(number: u32, reason: &str) -> String {
+    format!("could not add PR #{number} to the issue's project: {reason}")
+}
+
+/// The line of PR #`number`'s title and body edited after a red check on its text (issue #32).
+#[must_use]
+pub fn edited_line(number: u32, title: &str) -> String {
+    format!("edited PR #{number}'s text: {title}")
+}
+
+/// The line of a PR edit the guard held.
+#[must_use]
+pub fn would_edit(number: u32) -> String {
+    format!("would edit PR #{number}'s text")
+}
+
+/// The line of a PR edit GitHub refused (never a block: the PR waits on the user).
+#[must_use]
+pub fn could_not_edit(number: u32, reason: &str) -> String {
+    format!("could not edit PR #{number}'s text: {reason}")
 }
 
 /// How a PR's body names its Item's issue (issue #42).
@@ -975,23 +1176,120 @@ mod tests {
     #[test]
     fn the_title_line_names_the_pr_and_the_rest_is_its_body() {
         assert_eq!(
-            pr_text(
-                Some("Title: Sort the list\n\nIt sorts by name.\n\nTested."),
-                "Issue 15"
-            ),
+            pr_text(Some("Title: Sort the list\n\nIt sorts by name.\n\nTested.")),
             (
-                "Sort the list".to_owned(),
+                Some("Sort the list".to_owned()),
                 "It sorts by name.\n\nTested.".to_owned()
             )
         );
+        assert_eq!(pr_text(None), (None, String::new()));
+    }
+
+    /// Issue #32: a report before the `Title:` line is no part of the PR.
+    #[test]
+    fn a_title_line_on_line_3_names_the_pr_and_drops_the_report_above_it() {
+        let text =
+            "QA passed all six rows.\n\nTitle: feat: show the signup name\n\n## Checklist\n- done";
+
+        let (title, body) = pr_text(Some(text));
+
         assert_eq!(
-            pr_text(Some("Made it."), "Issue 15"),
-            ("Issue 15".to_owned(), "Made it.".to_owned())
+            (title.as_deref(), body.as_str()),
+            (Some("feat: show the signup name"), "## Checklist\n- done")
+        );
+    }
+
+    /// Issue #32: past its first ten lines a `Title:` line is the body's, not the PR's title.
+    #[test]
+    fn a_title_line_past_line_10_is_body() {
+        let text = format!("{}Title: late", "report\n".repeat(TITLE_WITHIN));
+
+        assert_eq!(pr_text(Some(&text)), (None, text.trim().to_owned()));
+    }
+
+    /// Issue #32: with no `Title:` line the PR takes a conventional title of its flow and its
+    /// issue's title, and the whole text is its body.
+    #[test]
+    fn no_title_line_makes_a_conventional_title_of_the_flow() {
+        assert_eq!(pr_text(Some("Made it.")), (None, "Made it.".to_owned()));
+        assert_eq!(
+            conventional_title(&FlowId::feature(), "Show the signup name"),
+            "feat: Show the signup name"
         );
         assert_eq!(
-            pr_text(None, "Issue 15"),
-            ("Issue 15".to_owned(), String::new())
+            conventional_title(&FlowId::quick_fix(), "Login loops"),
+            "fix: Login loops"
         );
+        assert_eq!(
+            conventional_title(&FlowId::quick_task(), "Bump the lockfile"),
+            "chore: Bump the lockfile"
+        );
+        assert_eq!(
+            conventional_title(&FlowId::feature(), "fix(api): Login loops"),
+            "fix(api): Login loops"
+        );
+        assert_eq!(
+            no_title_line("feat: Show the signup name"),
+            "no 'Title:' line in the PR text: the PR is titled feat: Show the signup name"
+        );
+    }
+
+    /// Issue #32: the Setup's PR title pattern; a title that breaks it says why, no rule (or a
+    /// pattern that does not compile) passes every title.
+    #[test]
+    fn a_title_that_fails_the_rule_says_why() {
+        let rule = Some(r"^(feat|fix|chore)(\(.+\))?: .+$");
+
+        assert_eq!(title_misfit(rule, "feat: show the signup name"), None);
+        assert_eq!(
+            title_misfit(rule, "Show the signup name").as_deref(),
+            Some(
+                r"the PR title 'Show the signup name' does not match ^(feat|fix|chore)(\(.+\))?: .+$"
+            )
+        );
+        assert_eq!(title_misfit(None, "anything"), None);
+        assert_eq!(title_misfit(Some("(unclosed"), "anything"), None);
+    }
+
+    /// Issue #32: the Worker's answer to a `pr-text:` message keeps the old body when it names
+    /// only a title.
+    #[test]
+    fn a_title_only_answer_keeps_the_old_body() {
+        let old = "Report.\n\nTitle: Show it\n\nIt shows the name.";
+
+        assert_eq!(
+            retitled(Some(old), "Title: feat: show it"),
+            "Title: feat: show it\n\nIt shows the name."
+        );
+        assert_eq!(
+            retitled(Some(old), "Title: feat: show it\n\nA new body."),
+            "Title: feat: show it\n\nA new body."
+        );
+        assert_eq!(retitled(Some(old), "Nothing."), old);
+    }
+
+    /// Issue #32: a `pr-text:` message waits on its commit until a `READY:` end.
+    #[test]
+    fn a_pr_text_message_waits_until_the_next_ready() {
+        let mut item: Item =
+            serde_json::from_str(include_str!("../../../fixtures/samples/item.json")).unwrap();
+        item.history.clear();
+        let at = |k: u64| Timestamp::new(format!("2026-12-01T10:0{k}:00.000Z")).unwrap();
+        item.add_line(&at(1), "ready at 3f9a2c1d4e5f".to_owned());
+        assert_eq!(pr_text_waits(&item), None);
+
+        item.add_line(&at(2), pr_text_asked(HEAD, "the title"));
+        assert_eq!(pr_text_waits(&item), Some(Some("3f9a2c1d4e5f")));
+        assert!(pr_text_asked_at(&item, HEAD));
+
+        item.add_line(&at(3), "ready at 3f9a2c1d4e5f".to_owned());
+        assert_eq!(pr_text_waits(&item), None);
+
+        item.add_line(
+            &at(4),
+            format!("{PR_TEXT_FIX_SENT}pr-title-lint @ 3f9a2c1d4e5f"),
+        );
+        assert_eq!(pr_text_waits(&item), Some(None));
     }
 
     #[test]

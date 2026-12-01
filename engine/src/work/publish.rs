@@ -52,11 +52,12 @@ use crate::domain::publish::{
 };
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{CallKind, HostName, ItemId, PrNodeId, RepoName, WorkOutcome, WriteOutcome};
-use crate::github::GithubClient;
 use crate::github::pr::{
-    Created, OpenPull, RepositoryIds, branch_head, create_pull_request, delete_branch,
-    pull_request_of_head, repository_id, request_reviews_by_login,
+    Created, OpenPull, RepositoryIds, add_project_item, branch_head, create_pull_request,
+    delete_branch, pull_request_of_head, repository_id, request_reviews_by_login,
+    update_pull_request,
 };
+use crate::github::{GithubClient, add_assignees};
 use crate::host::HostTokens;
 use crate::host::protocol::Exec;
 
@@ -371,6 +372,62 @@ pub async fn open_pr(
             )
         }),
     }
+}
+
+/// Edits the title and body of `repo`'s open PR #`number`, whose head branch is `head` (issue
+/// #32): its node id read (`PullRequestOfHead`, a read: under the guard too), then
+/// `UpdatePullRequest` (nothing sent under the guard).
+///
+/// # Errors
+///
+/// GitHub's words when a read or the edit fails for good, or when the head's open PR is not
+/// #`number` any more.
+pub async fn edit(
+    github: &GithubClient,
+    repo: &RepoName,
+    (head, number): (&str, u32),
+    title: &str,
+    body: &str,
+) -> Result<WriteOutcome, String> {
+    let open = patiently(github, None, || {
+        pull_request_of_head(github, repo, head, CallKind::UserRead)
+    })
+    .await?;
+    let pull = open
+        .filter(|pull| pull.number == number)
+        .ok_or_else(|| format!("PR #{number} is not the open PR of {head}"))?;
+    patiently(github, None, || {
+        update_pull_request(github, &pull.id, title, body)
+    })
+    .await
+}
+
+/// The user (`user_id`, a node id) added to the PR `pr`'s assignees, and the PR added to the
+/// project `project` (its node id) when there is one (issue #32): what came of each. Under the
+/// guard nothing is sent.
+pub async fn place(
+    github: &GithubClient,
+    pr: &PrNodeId,
+    user_id: Option<&str>,
+    project: Option<&str>,
+) -> (
+    Option<Result<WriteOutcome, String>>,
+    Option<Result<WriteOutcome, String>>,
+) {
+    let assigned = match user_id {
+        Some(user) => {
+            let users = [user];
+            Some(patiently(github, None, || add_assignees(github, pr.as_str(), &users)).await)
+        }
+        None => None,
+    };
+    let added = match project {
+        Some(project) => {
+            Some(patiently(github, None, || add_project_item(github, project, pr)).await)
+        }
+        None => None,
+    };
+    (assigned, added)
 }
 
 /// The open PR of `order`'s head, if any.

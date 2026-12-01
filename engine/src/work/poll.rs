@@ -418,6 +418,19 @@ pub(super) enum PollWork {
     /// The PR of an Item's pushed branch opened ([`Work::OpenPr`]), its reviewers asked and its
     /// card moved to the review word.
     OpenPr(Box<OpenPrJob>),
+    /// An Item's open PR's title and body edited ([`Work::EditPr`], issue #32).
+    EditPr {
+        /// The Item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's head branch.
+        head: String,
+        /// The new title.
+        title: String,
+        /// The new body.
+        body: String,
+    },
     /// The branch of an Item's first push git refused read ([`Work::ReadBranch`], P2 Task 9).
     ReadBranch {
         /// The Item.
@@ -573,6 +586,19 @@ impl PollWork {
                 open @ Work::OpenPr { .. } => {
                     OpenPrJob::of(open).map(|job| Self::OpenPr(Box::new(job)))
                 }
+                Work::EditPr {
+                    item,
+                    key,
+                    head,
+                    title,
+                    body,
+                } => Some(Self::EditPr {
+                    item: item.clone(),
+                    key: key.clone(),
+                    head: head.clone(),
+                    title: title.clone(),
+                    body: body.clone(),
+                }),
                 branch @ (Work::ReadBranch { .. } | Work::DeleteBranch { .. }) => {
                     Self::branch_job(branch)
                 }
@@ -626,6 +652,7 @@ impl PollWork {
                 | WorkOutcome::IssueClosed { .. }
                 | WorkOutcome::UmbrellaRead { .. }
                 | WorkOutcome::PrOpened { .. }
+                | WorkOutcome::PrEdited { .. }
                 | WorkOutcome::BranchRead { .. }
                 | WorkOutcome::BranchDeleted { .. }
         )
@@ -1164,6 +1191,26 @@ impl Poll {
             }
             PollWork::ReadUmbrella { item, key } => self.read_umbrella(item, &key).await,
             PollWork::OpenPr(job) => self.open_pr(*job).await,
+            PollWork::EditPr {
+                item,
+                key,
+                head,
+                title,
+                body,
+            } => {
+                let outcome =
+                    publish::edit(&self.github, &key.repo, (&head, key.number), &title, &body)
+                        .await;
+                if let Err(reason) = &outcome {
+                    tracing::warn!(%item, reason, "the PR was not edited");
+                }
+                WorkOutcome::PrEdited {
+                    item,
+                    key,
+                    title,
+                    outcome,
+                }
+            }
             job @ (PollWork::ReadBranch { .. } | PollWork::DeleteBranch { .. }) => {
                 self.branch_work(job).await?
             }
@@ -1912,6 +1959,8 @@ impl Poll {
                     reviewers: None,
                     ai: None,
                     moved: None,
+                    assigned: None,
+                    project: None,
                 };
             }
         };
@@ -1931,6 +1980,7 @@ impl Poll {
         }
         let reviewers = users.map(|outcome| (logins, outcome));
         let ai = job.ai.zip(bot);
+        let (assigned, project) = self.place(&job, &setup, pr.as_ref()).await;
         let moved = match &job.key {
             Some(key) if setup.moves_cards() => {
                 let review = setup.status_words().in_review;
@@ -1949,6 +1999,41 @@ impl Poll {
             reviewers,
             ai,
             moved,
+            assigned,
+            project,
+        }
+    }
+
+    /// The PR `pr` of `job` (none under the guard) placed (issue #32): the user added to its
+    /// assignees (when the token's user read), and, with Board words, the PR added to the
+    /// project of its issue's card (when the issue has one). What came of each; under the guard
+    /// each is held.
+    async fn place(
+        &mut self,
+        job: &OpenPrJob,
+        setup: &ResolvedSetup,
+        pr: Option<&PrNodeId>,
+    ) -> (
+        Option<Result<WriteOutcome, String>>,
+        Option<Result<WriteOutcome, String>>,
+    ) {
+        let user = self.viewer.as_ref().map(|viewer| viewer.id.clone());
+        let project = match &job.key {
+            Some(key) if setup.moves_cards() => {
+                let review = setup.status_words().in_review;
+                match self.card_for(key, &review, true).await {
+                    Ok((_, board)) => board.map(|board| board.project_id),
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
+        match pr {
+            Some(pr) => publish::place(&self.github, pr, user.as_deref(), project.as_deref()).await,
+            None => (
+                user.map(|_| Ok(WriteOutcome::Guarded)),
+                project.map(|_| Ok(WriteOutcome::Guarded)),
+            ),
         }
     }
 

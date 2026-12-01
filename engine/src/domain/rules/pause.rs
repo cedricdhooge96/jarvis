@@ -88,6 +88,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::DraftIssue { .. }
         | Work::Push { .. }
         | Work::OpenPr { .. }
+        | Work::EditPr { .. }
         | Work::Merge { .. }
         | Work::Claim { .. }
         | Work::MoveDone { .. }

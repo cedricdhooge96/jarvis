@@ -64,6 +64,8 @@ const CLOSE_ISSUE: &str = include_str!("queries/close_issue.graphql");
 const REPOSITORY_ID: &str = include_str!("queries/repository_id.graphql");
 const PULL_REQUEST_OF_HEAD: &str = include_str!("queries/pull_request_of_head.graphql");
 const CREATE_PULL_REQUEST: &str = include_str!("queries/create_pull_request.graphql");
+const UPDATE_PULL_REQUEST: &str = include_str!("queries/update_pull_request.graphql");
+const ADD_PROJECT_ITEM: &str = include_str!("queries/add_project_item.graphql");
 const REQUEST_REVIEWS_BY_LOGIN: &str = include_str!("queries/request_reviews_by_login.graphql");
 const ADD_THREAD_REPLY: &str = include_str!("queries/add_thread_reply.graphql");
 const REF_OF: &str = include_str!("queries/ref_of.graphql");
@@ -723,6 +725,49 @@ pub async fn request_reviews_by_login(
         }),
         |data| data["requestReviewsByLogin"]["pullRequest"]["id"].is_string(),
         || format!("no review was asked on {pr}"),
+    )
+    .await
+}
+
+/// Sets the title and body of the PR `pr` (`UpdatePullRequest`, issue #32). Under the write
+/// guard nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn update_pull_request(
+    client: &GithubClient,
+    pr: &PrNodeId,
+    title: &str,
+    body: &str,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "UpdatePullRequest",
+        UPDATE_PULL_REQUEST,
+        json!({ "pullRequestId": pr.as_str(), "title": title, "body": body }),
+        |data| data["updatePullRequest"]["pullRequest"]["id"].is_string(),
+        || format!("{pr} was not edited"),
+    )
+    .await
+}
+
+/// Adds the PR `pr` to the project `project_id` (`AddProjectItem`, `addProjectV2ItemById`;
+/// issue #32); one already there is no error. Under the write guard nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn add_project_item(
+    client: &GithubClient,
+    project_id: &str,
+    pr: &PrNodeId,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "AddProjectItem",
+        ADD_PROJECT_ITEM,
+        json!({ "projectId": project_id, "contentId": pr.as_str() }),
+        |data| data["addProjectV2ItemById"]["item"]["id"].is_string(),
+        || format!("{pr} was not added to the project"),
     )
     .await
 }

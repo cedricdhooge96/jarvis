@@ -1,0 +1,7 @@
+# Sets a PR's title and body (issue #32: a red check on the PR's text is fixed by an edit, not by
+# a commit). A mutation has no `rateLimit` (it is a field of `Query`).
+mutation UpdatePullRequest($pullRequestId: ID!, $title: String!, $body: String!) {
+  updatePullRequest(input: { pullRequestId: $pullRequestId, title: $title, body: $body }) {
+    pullRequest { id }
+  }
+}
