@@ -5,6 +5,7 @@ import "../../index.css";
 import { atWindow, DESKTOP_WINDOW, PHONE_WINDOW, unmountAll } from "../test-support";
 import { Button } from "./Button";
 import { Pane } from "./Pane";
+import { StateChip } from "./StateChip";
 
 afterEach(unmountAll);
 
@@ -49,6 +50,32 @@ test("Pane.LogLine is board 6.2's history row: a rule above, the time as a mono 
   // The words line up with or without a mark, and the text keeps a space between its parts.
   expect(second!.querySelector<HTMLElement>("[data-part=words]")!.getBoundingClientRect().left).toBe(words.getBoundingClientRect().left);
   expect(second!.textContent).toBe("10:43  worker gh-98 started");
+});
+
+test("Pane.LogLine's after never wraps inside its word: a long message's state chip stays one line at its end (issue #38)", async () => {
+  const long = "please also check the import of the second list and the empty state, then push the fix ".repeat(3);
+  // An ancestor that lets words break anywhere (as Card's text does) is what let the chip break inside its word.
+  render(
+    <div style={{ overflowWrap: "anywhere" }}>
+      <Pane.Log aria-label="History">
+        <Pane.LogLine time="10:44" mark={null} after={<StateChip tone="working">sending</StateChip>}>
+          {long}
+        </Pane.LogLine>
+      </Pane.Log>
+    </div>,
+  );
+  const chip = screen.getByText("sending");
+  const words = screen.getByRole("listitem").querySelector<HTMLElement>("[data-part=words]")!;
+  for (const size of [DESKTOP_WINDOW, [375, 812] as const]) {
+    await atWindow(size, () => {
+      const lineHeight = parseFloat(getComputedStyle(chip).lineHeight);
+      // One line: the word is never broken into "se / nd / in / g".
+      expect(chip.getBoundingClientRect().height).toBeLessThan(lineHeight * 1.5);
+      // The words take the rest of the line and wrap there.
+      expect(words.getBoundingClientRect().height).toBeGreaterThan(lineHeight * 1.5);
+      expect(chip.getBoundingClientRect().left).toBeGreaterThanOrEqual(words.getBoundingClientRect().right);
+    });
+  }
 });
 
 test("Pane is a labelled section that can hold the focus home", () => {
