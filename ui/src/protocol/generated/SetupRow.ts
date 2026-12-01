@@ -3,4 +3,4 @@
 /**
  * The name of one row of a Setup.
  */
-export type SetupRow = "install" | "checks" | "parts" | "devServer" | "filesToCopy" | "prTemplate" | "reviewers" | "board" | "permissionMode" | "allowList" | "machines";
+export type SetupRow = "install" | "checks" | "parts" | "devServer" | "filesToCopy" | "prTemplate" | "prTitlePattern" | "prTextChecks" | "reviewers" | "board" | "permissionMode" | "allowList" | "machines";

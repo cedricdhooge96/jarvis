@@ -183,6 +183,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::Comment { .. }
         | Work::CreateIssues { .. }
         | Work::OpenPr { .. }
+        | Work::EditPr { .. }
         | Work::ReadDepends { .. }
         | Work::ReadBlocker { .. }
         | Work::HoldCard { .. } => true,

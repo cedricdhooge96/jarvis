@@ -81,7 +81,7 @@ test("the_setup_tab_has_no_moved_rows", async () => {
 
   // Board 3.12's Setup: install, checks, dev server, PR template, reviewers, board words (and parts, files to copy).
   const labels = [...pageOf("setup").querySelectorAll<HTMLElement>("[data-part=setup-rows] > [role=group] [data-part=label]")].map((label) => label.textContent);
-  expect(labels).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "Board words"]);
+  expect(labels).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Board words"]);
   for (const moved of ["Merge", "Plan", "Your instructions", "Cherry-pick", "Design check", "Hand-off", "Review · step 9", "Follow and merge"]) {
     expect(within(pageOf("setup")).queryByRole("group", { name: moved }), moved).toBeNull();
   }

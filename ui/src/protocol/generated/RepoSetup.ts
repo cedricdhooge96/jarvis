@@ -43,6 +43,17 @@ filesToCopy: Array<string> | null,
  */
 prTemplate: string | null, 
 /**
+ * The PR title rule (issue #32): a regular expression the PR's title must match before
+ * the PR opens (`publish::title_misfit`). Absent when the layer does not set it.
+ */
+prTitlePattern?: string | null, 
+/**
+ * The checks on the PR text (issue #32): the names of the CI checks about the PR's title
+ * or body, whose red asks the Worker for its PR text and edits the PR, never a code
+ * round (`follow::Fix::PrText`). Absent when the layer does not set it.
+ */
+prTextChecks?: Array<string> | null, 
+/**
  * Who reviews the PR.
  */
 reviewers: Reviewers | null, 

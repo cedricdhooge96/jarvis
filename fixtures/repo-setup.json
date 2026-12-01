@@ -7,6 +7,8 @@
     "devServer": null,
     "filesToCopy": [],
     "prTemplate": null,
+    "prTitlePattern": null,
+    "prTextChecks": [],
     "reviewers": {
       "kind": "codeowners"
     },

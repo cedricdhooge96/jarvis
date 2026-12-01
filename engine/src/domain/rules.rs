@@ -985,6 +985,22 @@ pub enum Work {
         /// cherry-pick's PR).
         ai: Option<AiReviewer>,
     },
+    /// Edit the title and body of Item `item`'s open PR (`key`, its head branch `head`) after
+    /// its Worker wrote its PR text again for a red check on it (issue #32): the poll's task
+    /// reads the PR's node id (`PullRequestOfHead`, a read) and sends `UpdatePullRequest`
+    /// (held under the write guard), then [`WorkOutcome::PrEdited`]. No code changes, no push.
+    EditPr {
+        /// The Item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's head branch.
+        head: String,
+        /// The new title.
+        title: String,
+        /// The new body.
+        body: String,
+    },
     /// Read Item `item`'s `branch` on GitHub after its first push git refused for the
     /// branch's other commits (P2 Task 9, `publish::other_commits`): the poll's task reads its
     /// head (`RefOf`) and its open PR in the repository itself (`PullRequestOfHead`), and sends
@@ -1106,6 +1122,7 @@ impl Work {
             | Self::RunOwnReview { item, .. }
             | Self::Push { item, .. }
             | Self::OpenPr { item, .. }
+            | Self::EditPr { item, .. }
             | Self::ReadBranch { item, .. }
             | Self::DeleteBranch { item, .. }
             | Self::FetchBase { item, .. }
@@ -1198,6 +1215,7 @@ impl Work {
             | Self::ReadWindows { .. }
             | Self::WakeAt { .. }
             | Self::OpenPr { .. }
+            | Self::EditPr { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             // A read-only `-p` call in the clone: no Worker's.
@@ -1251,6 +1269,7 @@ impl Work {
             | Self::Push { .. }
             | Self::FetchBase { .. }
             | Self::OpenPr { .. }
+            | Self::EditPr { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             | Self::Rate { .. }
@@ -1524,6 +1543,23 @@ pub enum WorkOutcome {
         ai: Option<(AiReviewer, Result<WriteOutcome, String>)>,
         /// The review word, and what came of the card's move.
         moved: Option<(String, HoldOutcome)>,
+        /// What came of the user added to the PR's assignees (issue #32); none when no PR
+        /// opened or the user's id did not read.
+        assigned: Option<Result<WriteOutcome, String>>,
+        /// What came of the PR added to its issue's project (issue #32): only with Board words
+        /// and a card of the issue.
+        project: Option<Result<WriteOutcome, String>>,
+    },
+    /// What a [`Work::EditPr`] came to (issue #32).
+    PrEdited {
+        /// The Item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The title sent.
+        title: String,
+        /// What came of it, or GitHub's words.
+        outcome: Result<WriteOutcome, String>,
     },
     /// What a [`Work::ReadBranch`] came to (P2 Task 9): the branch (none: gone), or why it did
     /// not read.
@@ -2777,19 +2813,29 @@ pub(crate) fn apply_in_view(
             reviewers,
             ai,
             moved,
+            assigned,
+            project,
         } => pr_opened(
             state,
             item,
             branch,
             opened,
-            (
-                reviewers.as_ref(),
-                ai.as_ref(),
-                moved.as_ref(),
-                card_stays(state, inbox, item).as_deref(),
-            ),
+            &OpenWrites {
+                reviewers: reviewers.as_ref(),
+                ai: ai.as_ref(),
+                moved: moved.as_ref(),
+                stays: card_stays(state, inbox, item).as_deref(),
+                assigned: assigned.as_ref(),
+                project: project.as_ref(),
+            },
             now,
         ),
+        WorkOutcome::PrEdited {
+            item,
+            key,
+            title,
+            outcome,
+        } => pr_edited(state, item, key, title, outcome, now),
         WorkOutcome::PlanReviewed {
             item,
             round,
@@ -4170,6 +4216,8 @@ fn followed(
         nothing_tested: checks::nothing_tested(&setup),
         guarded: ctx.write_guard,
         fix_escalation_left,
+        pr_text_checks: &setup.pr_text_checks.value,
+        title_pattern: setup.pr_title_pattern.value.as_deref(),
     };
     let step = follow::step(&context);
     // A fork's PR gets no fix (the engine cannot push it): one line says so (P1 Task 11).
@@ -5505,7 +5553,8 @@ fn fixed(
         ));
     }
     // A checks round carries its GitHub Actions logs: the PR is read again with them first.
-    if matches!(fix, Fix::Checks(_)) && !ctx.write_guard && facts.needs_logs() {
+    if matches!(fix, Fix::Checks(_) | Fix::PrText { .. }) && !ctx.write_guard && facts.needs_logs()
+    {
         return Some((
             next,
             vec![Work::ReadLogs {
@@ -5526,9 +5575,11 @@ fn fixed(
     let round = OpenRound::of(fix, facts, &text, way);
     let (mut next, mut work) = send_fix(next, inbox, id, facts, (text, line, limit), ctx)?;
     // A round sent (its "fix sent" line written, P1 Task 11): listed on the PR, its key map and
-    // lease kept until its end. A held or guarded fix is no round.
+    // lease kept until its end. A held or guarded fix is no round, nor is a PR text ask (issue
+    // #32): its answer edits the PR, and no code changes.
     let item = next.items.get_mut(id)?;
     if !ctx.write_guard
+        && !matches!(fix, Fix::PrText { .. })
         && item.history.len() != lines
         && let Some(pr) = item.pr.as_mut()
     {
@@ -6484,11 +6535,16 @@ fn pushed(
             ..Patch::default()
         });
     }
-    item.next = Some(publish::opening(branch));
-    let work = open_pr_work(state, inbox, id, item, branch);
+    // Issue #32: the PR's title against the repository's title rule before it opens.
+    let work = pr_title_asks(state, inbox, (id, item), outcome, now).unwrap_or_else(|| {
+        item.next = Some(publish::opening(branch));
+        open_pr_work(state, inbox, id, item, branch)
+            .into_iter()
+            .collect()
+    });
     Some(Patch {
         state: Some(next),
-        work: work.into_iter().collect(),
+        work,
         ..Patch::default()
     })
 }
@@ -6913,6 +6969,9 @@ fn replied(
     })
 }
 
+/// An Item's `next` while the engine edits its PR's title and body (issue #32).
+pub(crate) const EDITS_THE_PR: &str = "edits the PR's title and body";
+
 /// The [`Work::OpenPr`] of Item `id` (`item`) for its pushed `branch`: the title and body of
 /// its Worker's PR text (`publish::pr_text`, the Item's title without a `Title:` line), the
 /// body closing its issue and holding its QA results (`publish::body_of`,
@@ -6929,11 +6988,7 @@ fn open_pr_work(
 ) -> Option<Work> {
     let repo = item.repo_name()?;
     let cherry_pick = item.cherry_pick_of.is_some();
-    let text = item
-        .worker
-        .as_ref()
-        .and_then(|worker| worker.pr_text.as_deref());
-    let (title, body) = publish::pr_text(text, &item.title);
+    let (title, body) = pr_title_and_body(state, inbox, item);
     let (link, qa, key, base) = if cherry_pick {
         let base = pr_merge::cherry_pick_branch_of(item).map(str::to_owned);
         (None, None, None, base)
@@ -6979,6 +7034,76 @@ fn open_pr_work(
     })
 }
 
+/// The title and agent's body of Item `item`'s PR (issue #32): its Worker's PR text
+/// (`publish::pr_text`), with no `Title:` line a conventional title of its flow and its title
+/// (`publish::conventional_title`); the body before `publish::body_of` adds its links.
+fn pr_title_and_body(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &Item,
+) -> (String, String) {
+    let text = item
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.pr_text.as_deref());
+    let (named, body) = publish::pr_text(text);
+    let title = named.unwrap_or_else(|| {
+        publish::conventional_title(&flow::of_item(state, inbox, item).id, &item.title)
+    });
+    (title, body)
+}
+
+/// The PR title of Item `id` (`item`) before its PR opens, against its repository's title rule
+/// (issue #32; the Setup's `prTitlePattern`): with no `Title:` line in its PR text the line
+/// [`publish::no_title_line`] (once per Run); a title that breaks the rule asks the same
+/// session for its PR text again (`publish::pr_text_message`, the line
+/// [`publish::pr_text_asked`]) once per commit the checks passed on (`pushed`'s head), so its
+/// `READY:` publishes again; under the write guard (no head pushed) the line
+/// [`publish::would_ask_pr_text`] and the open goes on; asked once already (or with no session)
+/// the line
+/// [`publish::opens_with_misfit`] and the open goes on. A cherry-pick's PR has no rule. Some
+/// work when the session was asked.
+fn pr_title_asks(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, item): (&ItemId, &mut Item),
+    pushed: &PushOutcome,
+    now: &Timestamp,
+) -> Option<Vec<Work>> {
+    if item.cherry_pick_of.is_some() {
+        return None;
+    }
+    let head = match pushed {
+        PushOutcome::Pushed { head, .. } => Some(head.as_str()),
+        _ => None,
+    };
+    let began_at = state.workspace.began_at();
+    let (title, _) = pr_title_and_body(state, inbox, item);
+    let text = item
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.pr_text.as_deref());
+    if publish::pr_text(text).0.is_none() {
+        item.add_once(now, publish::no_title_line(&title), began_at);
+    }
+    let setup = setup_of(state, inbox, &item.repo);
+    let pattern = setup.pr_title_pattern.value.as_deref();
+    let why = publish::title_misfit(pattern, &title)?;
+    let Some(head) = head else {
+        item.add_once(now, publish::would_ask_pr_text(&why), began_at);
+        return None;
+    };
+    if !publish::pr_text_asked_at(item, head)
+        && let Some(work) =
+            resume_for_checks(id, item, publish::pr_text_message(&why, pattern), now)
+    {
+        item.add_line(now, publish::pr_text_asked(head, &why));
+        return Some(work);
+    }
+    item.add_once(now, publish::opens_with_misfit(&why), began_at);
+    None
+}
+
 /// The line of Item `id`'s card that stays at its in-progress word when its PR opens (issue
 /// #42, [`epic::stays_line`]): its issue's work is unfinished and its Setup moves cards; none
 /// for a cherry-pick's PR (it moves no card), and none with no Board words (no card moves).
@@ -7003,6 +7128,122 @@ type AskedAi = (AiReviewer, Result<WriteOutcome, String>);
 /// A card's move to a Status word, and what came of it.
 type CardMove = (String, HoldOutcome);
 
+/// What a PR's open wrote beside the open itself ([`pr_opened`]): the reviewers asked, the AI
+/// reviewer, the card's move or the line of a card that stays (issue #42), the user added to the
+/// PR's assignees and the PR added to its issue's project (issue #32).
+#[derive(Clone, Copy)]
+struct OpenWrites<'a> {
+    reviewers: Option<&'a AskedReviewers>,
+    ai: Option<&'a AskedAi>,
+    moved: Option<&'a CardMove>,
+    stays: Option<&'a str>,
+    assigned: Option<&'a Result<WriteOutcome, String>>,
+    project: Option<&'a Result<WriteOutcome, String>>,
+}
+
+impl OpenWrites<'_> {
+    /// The lines of PR #`number`'s writes, in order: the reviewers asked, the AI reviewer, the
+    /// card's move or the line of a card that stays, the assignee and the project.
+    fn lines(&self, number: u32) -> Vec<String> {
+        let said = |outcome: &Result<WriteOutcome, String>,
+                    sent: String,
+                    held: String,
+                    refused: &dyn Fn(&str) -> String| match outcome {
+            Ok(WriteOutcome::Sent) => sent,
+            Ok(WriteOutcome::Guarded) => held,
+            Err(reason) => refused(reason),
+        };
+        let mut lines = Vec::new();
+        if let Some((logins, outcome)) = self.reviewers {
+            lines.push(said(
+                outcome,
+                publish::requested_line(logins),
+                publish::would_request(logins),
+                &|reason| publish::could_not_request(logins, reason),
+            ));
+        }
+        if let Some((reviewer, outcome)) = self.ai {
+            lines.push(said(
+                outcome,
+                reviewer.asked(),
+                reviewer.would_ask(),
+                &|reason| reviewer.not_asked(reason),
+            ));
+        }
+        lines.extend(self.moved.map(|(word, outcome)| move_line(word, outcome)));
+        lines.extend(self.stays.map(str::to_owned));
+        if let Some(outcome) = self.assigned {
+            lines.push(said(
+                outcome,
+                publish::assigned_line(number),
+                publish::WOULD_ASSIGN.to_owned(),
+                &|reason| publish::could_not_assign(number, reason),
+            ));
+        }
+        if let Some(outcome) = self.project {
+            lines.push(said(
+                outcome,
+                publish::added_to_project(number),
+                publish::WOULD_ADD_TO_PROJECT.to_owned(),
+                &|reason| publish::could_not_add_to_project(number, reason),
+            ));
+        }
+        lines
+    }
+
+    /// The "would …" lines of the writes the guard held with the open, in the same order.
+    fn held_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        lines.extend(
+            self.reviewers
+                .map(|(logins, _)| publish::would_request(logins)),
+        );
+        lines.extend(self.ai.map(|(reviewer, _)| reviewer.would_ask()));
+        lines.extend(self.moved.map(|(word, outcome)| move_line(word, outcome)));
+        lines.extend(self.stays.map(str::to_owned));
+        lines.extend(self.assigned.map(|_| publish::WOULD_ASSIGN.to_owned()));
+        lines.extend(
+            self.project
+                .map(|_| publish::WOULD_ADD_TO_PROJECT.to_owned()),
+        );
+        lines
+    }
+}
+
+/// What a [`Work::EditPr`] of Item `id`'s PR (`key`) with `title` came to (issue #32): the line
+/// [`publish::edited_line`], [`publish::would_edit`] under the guard, or
+/// [`publish::could_not_edit`] (never a block: the PR waits on the user), `next` `""`, and the
+/// PR read again. None when the Item no longer follows that PR.
+fn pr_edited(
+    state: &HudState,
+    id: &ItemId,
+    key: &PrKey,
+    title: &str,
+    outcome: &Result<WriteOutcome, String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let was = state.items.get(id)?;
+    if was.pr.as_ref().map(|pr| pr.number) != Some(key.number) {
+        return None;
+    }
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    item.add_line(
+        now,
+        match outcome {
+            Ok(WriteOutcome::Sent) => publish::edited_line(key.number, title),
+            Ok(WriteOutcome::Guarded) => publish::would_edit(key.number),
+            Err(reason) => publish::could_not_edit(key.number, reason),
+        },
+    );
+    item.next = Some(String::new());
+    Some(Patch {
+        state: Some(next),
+        work: vec![Work::read_pr(id, key.repo.clone(), key.number)],
+        ..Patch::default()
+    })
+}
+
 /// What a [`Work::OpenPr`] of Item `id` for `branch` came to (P1 Task 10); none when the Item no
 /// longer opens that PR (`publish::opening_branch`), so a late open changes nothing.
 ///
@@ -7024,12 +7265,7 @@ fn pr_opened(
     id: &ItemId,
     branch: &str,
     opened: &Result<PrOpening, String>,
-    (reviewers, ai, moved, stays): (
-        Option<&AskedReviewers>,
-        Option<&AskedAi>,
-        Option<&CardMove>,
-        Option<&str>,
-    ),
+    writes: &OpenWrites<'_>,
     now: &Timestamp,
 ) -> Option<Patch> {
     let was = state.items.get(id)?;
@@ -7048,17 +7284,8 @@ fn pr_opened(
         }
         Ok(PrOpening::Guarded) => {
             item.add_once(now, publish::would_open(branch), began_at);
-            if let Some((logins, _)) = reviewers {
-                item.add_once(now, publish::would_request(logins), began_at);
-            }
-            if let Some((reviewer, _)) = ai {
-                item.add_once(now, reviewer.would_ask(), began_at);
-            }
-            if let Some((word, outcome)) = moved {
-                item.add_once(now, move_line(word, outcome), began_at);
-            }
-            if let Some(stays) = stays {
-                item.add_once(now, stays.to_owned(), began_at);
+            for line in writes.held_lines() {
+                item.add_once(now, line, began_at);
             }
             item.next = Some(publish::PUBLISH_HELD.to_owned());
             return Some(Patch {
@@ -7075,27 +7302,8 @@ fn pr_opened(
         }
     };
     item.add_line(now, line);
-    if let Some((logins, outcome)) = reviewers {
-        let line = match outcome {
-            Ok(WriteOutcome::Sent) => publish::requested_line(logins),
-            Ok(WriteOutcome::Guarded) => publish::would_request(logins),
-            Err(reason) => publish::could_not_request(logins, reason),
-        };
+    for line in writes.lines(number) {
         item.add_line(now, line);
-    }
-    if let Some((reviewer, outcome)) = ai {
-        let line = match outcome {
-            Ok(WriteOutcome::Sent) => reviewer.asked(),
-            Ok(WriteOutcome::Guarded) => reviewer.would_ask(),
-            Err(reason) => reviewer.not_asked(reason),
-        };
-        item.add_line(now, line);
-    }
-    if let Some((word, outcome)) = moved {
-        item.add_line(now, move_line(word, outcome));
-    }
-    if let Some(stays) = stays {
-        item.add_line(now, stays.to_owned());
     }
     set_worker_state(item, WorkerState::Done);
     if let Some(route) = item.route.as_mut() {
@@ -8457,6 +8665,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::RunOwnReview { .. }
         | Work::Push { .. }
         | Work::OpenPr { .. }
+        | Work::EditPr { .. }
         | Work::ReadBranch { .. }
         | Work::DeleteBranch { .. }
         | Work::ReadSetup { .. }
@@ -9490,6 +9699,26 @@ impl WorkerRead<'_> {
                 }
                 work.extend(self.to_checks(item, &sha));
             }
+            // Issue #32: the answer to a `pr-text:` message is the PR text again, no code:
+            // before the PR opens, at the commit asked about, the publish again (the checks
+            // passed on it); on an open PR, the PR's edit (no round); a new commit goes to the
+            // checks as any.
+            WorkerResult::Ready { sha, text } if publish::pr_text_waits(item).is_some() => {
+                let asked = publish::pr_text_waits(item).flatten().map(str::to_owned);
+                let old = item
+                    .worker
+                    .as_ref()
+                    .and_then(|worker| worker.pr_text.clone());
+                keep_pr_text(item, publish::retitled(old.as_deref(), &text));
+                item.add_line(now, worker::ready_line(&sha));
+                if item.pr.is_some() {
+                    work.extend(self.edit_pr(item));
+                } else if asked.is_some_and(|at| checks::same_commit(&at, &sha)) {
+                    work.extend(publish_begin(self.id, item, &sha, now));
+                } else {
+                    work.extend(self.to_checks(item, &sha));
+                }
+            }
             WorkerResult::Qa { sha, text, .. } | WorkerResult::Ready { sha, text } => {
                 keep_pr_text(item, text);
                 item.add_line(now, worker::ready_line(&sha));
@@ -10062,6 +10291,34 @@ impl WorkerRead<'_> {
     }
     /// The agent's commit `sha` (its `READY:`, `QA:` or `FIXED:` line, written already) goes
     /// to the Checks step ([`checks_begin`]).
+    /// The edit of `item`'s open PR with its Worker's new PR text (issue #32): the Worker
+    /// `done` (its turn ended; the follow goes on), `next` [`EDITS_THE_PR`], and one
+    /// [`Work::EditPr`] of the title and body the PR would open with (`open_pr_work`'s). None
+    /// without the PR's head branch.
+    fn edit_pr(&self, item: &mut Item) -> Option<Work> {
+        set_worker_state(item, WorkerState::Done);
+        let pr = item.pr.as_ref()?;
+        let (number, head) = (pr.number, pr.head_ref.clone()?);
+        let Work::OpenPr {
+            repo, title, body, ..
+        } = open_pr_work(self.state, self.inbox, self.id, item, &head)?
+        else {
+            return None;
+        };
+        item.next = Some(EDITS_THE_PR.to_owned());
+        Some(Work::EditPr {
+            item: self.id.clone(),
+            key: PrKey {
+                repo,
+                number,
+                item: self.id.clone(),
+            },
+            head,
+            title,
+            body,
+        })
+    }
+
     fn to_checks(&self, item: &mut Item, sha: &str) -> Vec<Work> {
         // The agent's commit is step 7's pass: it ends If it fails' spent Retry of the step
         // (Task 4 re-review).
@@ -11435,6 +11692,7 @@ fn changed(
             | Work::RunOwnReview { .. }
             | Work::Push { .. }
             | Work::OpenPr { .. }
+            | Work::EditPr { .. }
             | Work::ReadBranch { .. }
             | Work::DeleteBranch { .. }
             | Work::ReadSetup { .. }

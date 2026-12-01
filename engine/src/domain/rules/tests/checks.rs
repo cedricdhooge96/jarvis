@@ -522,6 +522,8 @@ fn the_queue_waits_for_the_checks() {
             reviewers: None,
             ai: None,
             moved: None,
+            assigned: None,
+            project: None,
         },
     );
     let published = apply_at(&opening, &inbox, &opened).unwrap().state.unwrap();

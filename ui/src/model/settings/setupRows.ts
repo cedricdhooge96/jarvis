@@ -40,7 +40,7 @@ import type { SettingsView } from "./view";
  * the allow list (the Permissions tab), shown since user-flow P2 Task 13, then the Tie (the Machines tab, user-flow P5
  * Task 9): every row an Apply writes back, so the Tie is never reset to All by the Apply of another row (P5-R5).
  */
-export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
+export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
 
 /** Each row's caption, in the board's words. */
 export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
@@ -51,6 +51,8 @@ export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
   parts: "Parts",
   filesToCopy: "Files to copy",
   prTemplate: "PR template",
+  prTitlePattern: "PR title pattern",
+  prTextChecks: "Checks on PR text",
   board: "Board words",
   permissionMode: "Mode",
   allowList: "Allowed commands",
@@ -74,6 +76,10 @@ export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
   filesToCopy:
     "Files your clone has that git ignores, which a new worktree lacks: the Worker copies them from your clone into its worktree first. Jarvis does not count them as changes. Example: .env.local.",
   prTemplate: "The file in the worktree whose shape the Worker's PR text follows. With none, the PR says what changed, why, and how it was tested. Example: .github/PULL_REQUEST_TEMPLATE.md.",
+  prTitlePattern:
+    "A regular expression the PR title must match before Jarvis opens the PR. A title that does not match goes back to the Worker once for a new one. Example: ^(feat|fix|chore)(\\(.+\\))?: .+$.",
+  prTextChecks:
+    "The CI checks about the PR's title or body, by name. When one fails, the Worker writes its PR text again and Jarvis edits the PR: no code change and no fix round. Example: pr-title-lint.",
   board:
     "The Status words Jarvis moves an Item's project card to (in progress at the claim, in review once its PR is open, on hold, done) and the project fields the rating reads, such as Size. With no board Jarvis moves no card. Example: In Progress, In Review, On Hold, Done.",
   permissionMode:
@@ -93,6 +99,8 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
   parts: ["setup", "parts", "monorepo", "workspace", "packages"],
   filesToCopy: ["setup", "files", "copy", "env", "worktree"],
   prTemplate: ["setup", "pr", "template"],
+  prTitlePattern: ["setup", "pr", "title", "pattern", "conventional", "regex"],
+  prTextChecks: ["setup", "pr", "title", "body", "checks", "lint"],
   board: ["setup", "board", "status", "words", "fields"],
   permissionMode: ["permissions", "mode", "safe auto", "ask"],
   allowList: ["permissions", "allow", "always", "commands"],
@@ -121,7 +129,7 @@ export const EMPTY_ORDER = linesJson.emptyOrder;
 export const TIE_AT_THE_DESKTOP = linesJson.tieAtTheDesktop;
 
 /** The rows whose value may be none (`SetupRow::may_be_cleared`): an emptied one is cleared. */
-export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "board"]);
+export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "board"]);
 
 /** None, staged: the row cleared at this layer (in the doc's `cleared`). */
 export const NONE = "null";
@@ -524,6 +532,10 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
       return wordsOf(value, "file");
     case "prTemplate":
       return textWire(value);
+    case "prTitlePattern":
+      return patternWire(value);
+    case "prTextChecks":
+      return wordsOf(value, "check");
     case "reviewers":
       return reviewersWire(value);
     case "board":
@@ -536,6 +548,20 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
     case "machines":
       return tieWire(value);
   }
+}
+
+/** The PR title pattern's wire value (issue #32): a regular expression, or none when blank. */
+function patternWire(value: unknown): Wire {
+  const text = textWire(value);
+  if (!text.ok || text.value === null) {
+    return text;
+  }
+  try {
+    new RegExp(String(text.value), "u");
+  } catch {
+    return { ok: false, why: "not a regular expression" };
+  }
+  return text;
 }
 
 /** The Tie's wire value: `{kind: "all"}`, or `{kind: "order", machines}` with each a name. */
@@ -674,6 +700,7 @@ const LIST_NOUNS: Partial<Readonly<Record<SetupRow, readonly [one: string, many:
   checks: ["check", "checks"],
   parts: ["part", "parts"],
   filesToCopy: ["file", "files"],
+  prTextChecks: ["check", "checks"],
   allowList: ["command", "commands"],
 };
 
@@ -744,6 +771,8 @@ export const EMPTY_SETUP: RepoSetup = {
   devServer: null,
   filesToCopy: null,
   prTemplate: null,
+  prTitlePattern: null,
+  prTextChecks: null,
   reviewers: null,
   board: null,
   permissionMode: null,

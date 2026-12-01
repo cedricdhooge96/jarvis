@@ -312,9 +312,10 @@ describe("flows in the app: a step off, an own step that stops the PR, RETRY, Qu
     await mergeCard(item);
 
     const { mutations } = await fakeRecorded();
-    // No issue: nothing was created for it, and no claim (no assignee, no card moved for the request).
+    // No issue: nothing was created for it, and no claim (no issue assignee, no card moved for the request). The PR's
+    // own assignee (issue #32: "assigned you to PR #n") is not a claim.
     expect(mutations.filter((mutation) => mutation.operationName === "CreateIssue")).toEqual([]);
-    expect(history(item).some((line) => line.startsWith("assigned"))).toBe(false);
+    expect(history(item).some((line) => line.startsWith("assigned") && !line.startsWith("assigned you to PR"))).toBe(false);
     // No plan: no planner session and no plan reviewer call.
     expect(bgStarts("gh-demo-req-1-plan")).toEqual([]);
     expect(claudeLog().some(({ stdin }) => (stdin ?? "").includes("Review the work plan for GitHub issue"))).toBe(false);

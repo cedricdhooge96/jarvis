@@ -73,6 +73,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::PurgeLog { .. }
         | Work::Push { .. }
         | Work::OpenPr { .. }
+        | Work::EditPr { .. }
         | Work::Merge { .. }
         | Work::Claim { .. }
         | Work::MoveDone { .. }

@@ -66,6 +66,10 @@ pub(super) const ADD_THREAD_REPLY_OPERATION: &str = "AddPullRequestReviewThreadR
 pub(super) const REF_OF_OPERATION: &str = "RefOf";
 /// A branch deleted (user-flow P2 Task 9).
 pub(super) const DELETE_REF_OPERATION: &str = "DeleteRef";
+/// A PR's title and body edited (issue #32).
+pub(super) const UPDATE_PULL_REQUEST_OPERATION: &str = "UpdatePullRequest";
+/// An issue or a PR added to a project (issue #32).
+pub(super) const ADD_PROJECT_ITEM_OPERATION: &str = "AddProjectItem";
 
 /// Fills a `ReadRatingFacts` answer `body` with the repository facts the rating read asks
 /// beside the issue (Ruling R44): `repository.defaultBranchRef` ([`DEFAULT_BRANCH`]) and each
@@ -451,6 +455,69 @@ impl FakeState {
             }
         }
         Ok(json!({ "data": { "requestReviewsByLogin": { "pullRequest": { "id": id } } } }))
+    }
+
+    /// `updatePullRequest` (issue #32): the PR's `title` and `body` as sent, its `updatedAt`
+    /// moved; a PR id that does not resolve changes nothing.
+    pub(super) fn update_pull_request(
+        &mut self,
+        variables: &Map<String, Value>,
+    ) -> Result<Value, Value> {
+        let id = text(variables, "pullRequestId");
+        let Some((repo, number)) = self.pull_of_id(id) else {
+            return Err(not_found_at("updatePullRequest", id));
+        };
+        let stamp = self.stamp();
+        let Some(node) = self.pull_mut(&repo, number) else {
+            return Err(not_found_at("updatePullRequest", id));
+        };
+        for field in ["title", "body"] {
+            if let Some(value) = variables.get(field) {
+                node.insert(field.to_owned(), value.clone());
+            }
+        }
+        node.insert("updatedAt".to_owned(), json!(stamp));
+        Ok(json!({ "data": { "updatePullRequest": { "pullRequest": { "id": id } } } }))
+    }
+
+    /// `addProjectV2ItemById` (issue #32): a PR or an issue the fake serves added to the
+    /// project `projectId` (none blank); the item's id is `PVTI_<content id>`, the same for the
+    /// same content, as GitHub answers an item already there. Nothing else changes.
+    pub(super) fn add_project_item(
+        &mut self,
+        variables: &Map<String, Value>,
+    ) -> Result<Value, Value> {
+        let project = text(variables, "projectId");
+        let content = text(variables, "contentId");
+        if project.is_empty() {
+            return Err(not_found_at("addProjectV2ItemById", project));
+        }
+        if self.pull_of_id(content).is_none() && self.issue_of_id(content).is_none() {
+            return Err(not_found_at("addProjectV2ItemById", content));
+        }
+        Ok(json!({ "data": { "addProjectV2ItemById": {
+            "item": { "id": format!("PVTI_{content}") },
+        } } }))
+    }
+
+    /// `addAssigneesToAssignable` on a PR (issue #32): each login in `logins` added once to the
+    /// PR node's `assignees`; none when `id` is no PR the fake serves.
+    pub(super) fn assign_pull(&mut self, id: &str, logins: &[&str]) -> Option<Value> {
+        let (repo, number) = self.pull_of_id(id)?;
+        let node = self.pull_mut(&repo, number)?;
+        let assignees = node
+            .entry("assignees")
+            .or_insert_with(|| json!({ "nodes": [] }));
+        if let Some(nodes) = assignees.get_mut("nodes").and_then(Value::as_array_mut) {
+            for login in logins {
+                if !nodes.iter().any(|node| node["login"] == *login) {
+                    nodes.push(json!({ "login": login }));
+                }
+            }
+        }
+        Some(json!({ "data": { "addAssigneesToAssignable": {
+            "assignable": { "id": id },
+        } } }))
     }
 
     /// `createPullRequest`: a new open PR of the repository `repositoryId` names, served by

@@ -1,0 +1,7 @@
+# Adds an issue or a PR (its node id) to a project (issue #32: the PR joins its issue's project);
+# one already there is no error. A mutation has no `rateLimit` (it is a field of `Query`).
+mutation AddProjectItem($projectId: ID!, $contentId: ID!) {
+  addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) {
+    item { id }
+  }
+}

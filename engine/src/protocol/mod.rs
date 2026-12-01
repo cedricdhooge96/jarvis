@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2547,6 +2547,12 @@ mod tests {
         (
             21,
             "1b2d002f8653246e23fd548be8650f2bc9fb9b995daad58dcd244418c0781eb1",
+        ),
+        // Issue #32: the Setup rows `prTitlePattern` (the PR title rule) and `prTextChecks`
+        // (the checks on the PR text).
+        (
+            22,
+            "20aa69f67555fbfafb3b91f0bfb5a91fbad74fb793adc0c56b872206151e18ea",
         ),
     ];
 

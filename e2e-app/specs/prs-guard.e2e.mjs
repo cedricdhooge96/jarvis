@@ -35,6 +35,11 @@ const HELD_BY_LINE = {
   // Issue #42: an umbrella's close moves its card to Done with it.
   "would move to ": ["MoveStatus"],
   "would merge ": ["MergePullRequest"],
+  // Issue #32: a red check on the PR's text is an edit of the PR, and an opened PR is assigned and joins its project.
+  "would edit PR ": ["UpdatePullRequest"],
+  "would assign you to the PR": ["AddAssignees"],
+  "would add the PR to the issue's project": ["AddProjectItem"],
+  "would ask the Worker for its PR text": [],
 };
 
 /** A fake change past the Yes is seen at the next probe (`MIN_POLL`, a minute; the e2e app polls every 3 s), and its read lands right after. */

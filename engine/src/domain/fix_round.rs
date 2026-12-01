@@ -324,7 +324,7 @@ pub(crate) fn cut(text: &str, max: usize) -> String {
 pub(crate) fn cause_of(fix: &Fix) -> RoundCause {
     match fix {
         Fix::Review { .. } => RoundCause::Review,
-        Fix::Checks(_) => RoundCause::Checks,
+        Fix::Checks(_) | Fix::PrText { .. } => RoundCause::Checks,
         Fix::Conflict => RoundCause::Conflict,
         Fix::Design(_) => RoundCause::Design,
     }
@@ -355,7 +355,7 @@ pub(crate) fn by_of(fix: &Fix, facts: &PrFacts) -> Option<String> {
                     .first()
                     .map(|thread| thread.opener().to_owned())
             }),
-        Fix::Checks(names) => names.first().cloned(),
+        Fix::Checks(names) | Fix::PrText { checks: names, .. } => names.first().cloned(),
         Fix::Conflict | Fix::Design(_) => None,
     }
 }
