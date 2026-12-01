@@ -47,6 +47,7 @@ mod host;
 mod ids;
 mod inbox;
 pub mod issue_draft;
+pub(crate) mod issue_facts;
 mod item;
 pub mod log_purge;
 pub mod machine_setup;

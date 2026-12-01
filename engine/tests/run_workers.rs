@@ -5892,6 +5892,18 @@ fn a_plan_needed_item_starts_its_planner_on_opus_high_and_its_plan_waits_for_the
     let stdin = calls[0]["stdin"].as_str().unwrap();
     assert!(stdin.contains(r#""answer":"UTC""#), "{stdin}");
     assert!(stdin.contains("# Plan an Item"), "{stdin}");
+    // Issue #33: the issue itself, as Jarvis read it for the start, is in the fence: the
+    // planner needs no `gh`.
+    assert!(stdin.contains(r#"{"issue":{"#), "{stdin}");
+    assert!(
+        stdin.contains(r#""body":"A table for audit entries with an index"#),
+        "{stdin}"
+    );
+    assert!(
+        stdin.contains(r#""title":"Store audit entries""#),
+        "{stdin}"
+    );
+    assert!(stdin.contains("You need no `gh`"), "{stdin}");
     assert!(
         stdin.trim_end().ends_with(
             "Write the work plan for #17 in acme/demo. End with the line PLAN: done, or \

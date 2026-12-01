@@ -120,8 +120,8 @@ async fn facts_of(rater: &Rater, order: &QaOrder) -> Result<String, String> {
         )
     })
     .await?;
-    // A struct of strings, numbers and string-keyed maps always serializes.
-    Ok(serde_json::to_string(&facts).unwrap_or_default())
+    // Bounded as every prompt that reads the issue holds it (issue #33).
+    Ok(crate::domain::issue_facts::prompt_facts(&facts))
 }
 
 /// The author's tries on the host of the Item's clone, waited for while it is down; beside

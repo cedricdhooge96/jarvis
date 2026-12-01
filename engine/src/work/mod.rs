@@ -1372,11 +1372,13 @@ struct StartRead {
 
 /// The issue's facts a Worker's start puts in its prompt (D3, spec §10 rule 5: the agent has
 /// no `gh`): the rater's facts read again at the fill under the GraphQL budget, as the QA
-/// author and the plan reviewer read them, and from the same read its branch's PR (no read
+/// author and the plan reviewer read them, bounded with a note per cut
+/// (`issue_facts::prompt_facts`, issue #33), and from the same read its branch's PR (no read
 /// of its own: the issue's linked PRs carry their number, title, body and files). A read that
 /// GitHub holds back tells the Run why it waits (`WorkOutcome::Waiting`, through `link`). The
-/// cause, design and Brainstorm Agents' starts read it too (their `gh` is signed out). None for a start
-/// whose prompt takes no issue: a request Item's, the planner's and the cherry-pick Worker's.
+/// cause, design and Brainstorm Agents' and the planner's starts read it too (their `gh` is
+/// signed out; issue #33: the plan and the work read the same facts). None for a start whose
+/// prompt takes no issue: a request Item's and the cherry-pick Worker's.
 ///
 /// # Errors
 ///
@@ -1388,15 +1390,15 @@ async fn issue_facts(
     order: &StartOrder,
 ) -> Result<Option<StartRead>, String> {
     // The cause, design and Brainstorm Agents take it too (P1 review Minor 1: their `gh` is
-    // signed out; a Brainstorm session's subject is the issue's text, Ruling R22); the
-    // planner's prompt is the TLDR's.
+    // signed out; a Brainstorm session's subject is the issue's text, Ruling R22), and the
+    // planner (issue #33: it plans from the issue whole, not the TLDR alone).
     let takes_issue = matches!(
         order.kind,
         StartKind::First
             | StartKind::Escalation { .. }
             | StartKind::Branch { .. }
             | StartKind::Agent {
-                role: Role::Cause | Role::Design | Role::Brainstorm
+                role: Role::Cause | Role::Design | Role::Brainstorm | Role::Plan
             }
     );
     let item = &order.facts.item;
@@ -1418,7 +1420,8 @@ async fn issue_facts(
     .map_err(|reason| format!("the issue did not read: {reason}"))?;
     // A struct of strings, numbers and string-keyed maps always serializes.
     Ok(Some(StartRead {
-        issue: serde_json::to_string(&facts).unwrap_or_default(),
+        // Bounded, with a note per cut (issue #33): the planner and the Worker read the same.
+        issue: crate::domain::issue_facts::prompt_facts(&facts),
         pr: branch_pr(item, &facts).map(|pr| serde_json::to_string(pr).unwrap_or_default()),
     }))
 }
