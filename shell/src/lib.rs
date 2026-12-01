@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod download;
 pub mod engine;
+pub mod identity;
 pub mod notify;
 pub mod prefs;
 pub mod sign_in;
@@ -177,7 +178,7 @@ pub fn run() {
         ])
         .on_window_event(window::on_window_event)
         .on_page_load(notify::on_page_load)
-        .build(tauri::generate_context!())
+        .build(context_for_this_build())
         .expect("the Tauri app failed to start")
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { api, code, .. } => {
@@ -188,6 +189,14 @@ pub fn run() {
             tauri::RunEvent::Reopen { .. } => window::show_main_window(app),
             _ => {}
         });
+}
+
+/// The app's context, under this build's identifier (`identity`, issue #15): a debug build's
+/// data folder, log folder and single instance are never the release app's.
+fn context_for_this_build() -> tauri::Context {
+    let mut context = tauri::generate_context!();
+    identity::for_this_build(context.config_mut());
+    context
 }
 
 #[cfg(test)]

@@ -177,6 +177,13 @@ impl QuestionId {
         Self(format!("setup-{}", repo.as_str().replace('/', "--")))
     }
 
+    /// `test-data`: the one test data card of a store a debug engine's `--seed` wrote (issue
+    /// #15, `seeded`). Never empty.
+    #[must_use]
+    pub(crate) fn of_test_data() -> Self {
+        Self(super::seeded::CARD.to_owned())
+    }
+
     /// `flowfile-<owner>--<name>`: the one flow file card of `repo` (P4 Task 11, board 3.8),
     /// asked again under the same id for a newer blob. Never empty.
     #[must_use]

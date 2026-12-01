@@ -14,6 +14,7 @@ use std::sync::Arc;
 use jarvis_engine::domain::flow::flow_of;
 use jarvis_engine::domain::repo_settings::OtherPrs;
 use jarvis_engine::domain::routing::{Clamped, RoutingEvent, RoutingLine};
+use jarvis_engine::domain::seeded::{self, FIXTURE_INBOX_IDS, SeededMark};
 use jarvis_engine::domain::{
     AssetId, Device, DeviceId, DeviceName, FlowId, Gateway, GatewaySettings, HostConfig, HostKind,
     HostList, HostName, HostSettings, HudState, InboxDoc, InboxId, ItemId, PairedBy, Patch,
@@ -1138,7 +1139,97 @@ fn seed_keeps_the_fixture_state() -> TestResult {
     let source = fixture("working")?;
     let store = Store::seed(dir.path(), source.clone())?;
     let snapshot = store.snapshot();
-    assert_eq!(snapshot.state, source.hud);
+    let mut marked = source.hud.clone();
+    marked.seeded = Some(SeededMark::of(
+        &source.hud,
+        source.inbox.iter().map(|entry| &entry.id),
+    ));
+    assert_eq!(snapshot.state, marked);
+    Ok(())
+}
+
+/// Issue #15: a seed marks each inbox doc, Item, Question and batch it wrote.
+#[test]
+fn a_seed_marks_what_it_wrote() -> TestResult {
+    let (_dir, store) = seeded()?;
+    let mark = store.state().seeded.clone().ok_or("no mark")?;
+    assert_eq!(
+        mark.inbox.iter().map(InboxId::as_str).collect::<Vec<_>>(),
+        FIXTURE_INBOX_IDS
+    );
+    assert_eq!(mark.items.len(), 12);
+    assert_eq!(mark.questions.len(), 5);
+    Ok(())
+}
+
+/// Issue #15: a release start sets the fixture docs aside, beside the store, and asks the
+/// test data card, in one commit; the next start finds nothing to do and commits nothing.
+#[test]
+fn a_release_start_sets_the_fixture_docs_aside_once() -> TestResult {
+    let (dir, mut store) = seeded()?;
+    let mine = id("1796112000000-settings-mine");
+    store.add_inbox(mine.clone(), settings(80, &Value::Null))?;
+    let rev = store.rev();
+    let set_aside = store.set_aside_seeded()?;
+    assert_eq!(
+        set_aside
+            .docs
+            .iter()
+            .map(InboxId::as_str)
+            .collect::<Vec<_>>(),
+        FIXTURE_INBOX_IDS
+    );
+    assert!(set_aside.asked);
+    assert_eq!(store.rev(), rev + 1);
+    let kept: Value = serde_json::from_slice(&fs::read(dir.path().join("seeded-inbox.json"))?)?;
+    let kept_ids: Vec<&str> = kept
+        .as_object()
+        .ok_or("not an object")?
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(kept_ids, FIXTURE_INBOX_IDS);
+    assert_eq!(
+        kept["1793353560000-request-seed"]["text"],
+        "Show the run duration in the export file"
+    );
+    let reopened = Store::open(dir.path(), clock())?;
+    let snapshot = reopened.snapshot();
+    let fixture_docs: Vec<&str> = snapshot
+        .inbox
+        .keys()
+        .map(InboxId::as_str)
+        .filter(|key| FIXTURE_INBOX_IDS.contains(key))
+        .collect();
+    assert_eq!(fixture_docs, Vec::<&str>::new());
+    assert!(snapshot.inbox.contains_key(&mine));
+    assert!(
+        reopened
+            .state()
+            .questions
+            .contains_key(&QuestionId::new(seeded::CARD)?)
+    );
+    let mut reopened = reopened;
+    let again = reopened.set_aside_seeded()?;
+    assert!(again.docs.is_empty() && !again.asked, "{again:?}");
+    assert_eq!(reopened.rev(), rev + 1);
+    Ok(())
+}
+
+/// A store no seed wrote: nothing set aside, no commit, no file.
+#[test]
+fn a_release_start_leaves_a_users_store_as_it_is() -> TestResult {
+    let dir = TempDir::new()?;
+    let mut store = Store::open(dir.path(), clock())?;
+    store.add_inbox(
+        id("1796112000000-settings-mine"),
+        settings(80, &Value::Null),
+    )?;
+    let rev = store.rev();
+    let set_aside = store.set_aside_seeded()?;
+    assert!(set_aside.docs.is_empty() && !set_aside.asked);
+    assert_eq!(store.rev(), rev);
+    assert!(!dir.path().join("seeded-inbox.json").exists());
     Ok(())
 }
 

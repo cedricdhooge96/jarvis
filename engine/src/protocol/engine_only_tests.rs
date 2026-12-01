@@ -23,7 +23,7 @@ const CLEARED: &[(&str, &[&str])] = &[
     ("batch", &["boarded", "elsewhere", "usageMarks"]),
     ("workspace", &["questionIds", "trusting", "usageHeld"]),
     ("paused", &["held", "before"]),
-    ("state", &["sessionLogs", "flowFiles"]),
+    ("state", &["sessionLogs", "flowFiles", "seeded"]),
     (
         "worker",
         &[
@@ -142,6 +142,7 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     state.session_logs = vec![of(json!({"item": "acme-demo-101",
         "repo": "acme/demo", "name": "gh-101", "sessions": ["s-1"]}))?];
     state.flow_files = BTreeMap::from([(RepoName::new("acme/demo")?, of(json!({}))?)]);
+    state.seeded = Some(of(json!({"items": ["acme-demo-101"]}))?);
     let item = state.items.get_mut(&id).ok_or("no acme-demo-101")?;
     let worker = item.worker.as_mut().ok_or("no Worker")?;
     worker.id = Some("fake-1".to_owned());

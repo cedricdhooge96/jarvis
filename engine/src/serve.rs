@@ -12,12 +12,13 @@ use fd_lock::RwLock;
 use thiserror::Error;
 use url::Host;
 
+use crate::domain::InboxId;
 use crate::gateway::{self, GatewayOptions};
 use crate::github::{GITHUB_API, GithubClient, GithubOptions, Url};
 use crate::host::{HelpersDir, Hosts, HostsOptions};
 use crate::protocol::PROTOCOL_VERSION;
 use crate::stdio::{self, Config, Sources};
-use crate::store::{Fixture, Store, StoreError, SystemClock};
+use crate::store::{Fixture, SEEDED_INBOX_FILE, Store, StoreError, SystemClock};
 use crate::tailnet::CliTailnet;
 use crate::work::BoardRunner;
 
@@ -159,6 +160,10 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
         if opts.tailscale_peer_pid.is_some() {
             return Err(usage("--tailscale-peer-pid needs --dev"));
         }
+        // Issue #15: only a debug engine writes a fixture into its folder.
+        if opts.seed.is_some() {
+            return Err(usage("--seed needs --dev"));
+        }
     }
     // Refused before the data folder is touched, like the seams above.
     let github_options = github_options(&opts)?;
@@ -179,10 +184,13 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
         _ => ServeError::Io(error),
     })?;
 
-    let store = match &opts.seed {
+    let mut store = match &opts.seed {
         Some(seed) => Store::seed(dir, read_fixture(seed)?)?,
         None => Store::open(dir, Arc::new(SystemClock))?,
     };
+    if !opts.dev {
+        set_aside_seeded(&mut store, dir)?;
+    }
     tracing::info!(data_dir = %dir.display(), rev = store.rev(), protocol, "serving");
     let config = Config {
         dev: opts.dev,
@@ -227,6 +235,28 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
         },
     )
     .await
+}
+
+/// A release engine's start (issue #15, `domain::seeded`): the inbox docs a debug engine's
+/// `--seed` wrote go out of the inbox before the actor reads it, into `seeded-inbox.json`,
+/// said once here (a doc set aside never comes back), and the test data card is asked while
+/// the seed's Items, Questions or batches are there.
+fn set_aside_seeded(store: &mut Store, dir: &Path) -> Result<(), ServeError> {
+    let set_aside = store.set_aside_seeded()?;
+    if !set_aside.docs.is_empty() {
+        let docs: Vec<&str> = set_aside.docs.iter().map(InboxId::as_str).collect();
+        tracing::warn!(
+            docs = %docs.join(", "),
+            file = %dir.join(SEEDED_INBOX_FILE).display(),
+            "set aside the inbox docs a debug build's --seed wrote; they are test data"
+        );
+    }
+    if set_aside.asked {
+        tracing::warn!(
+            "this data folder holds a debug build's test data: the HUD asks to remove it"
+        );
+    }
+    Ok(())
 }
 
 /// The one GitHub client, with its token from the hosts. It sends nothing until called, and
@@ -288,7 +318,8 @@ fn usage(message: &str) -> ServeError {
 
 /// The folder the engine keeps its store in when `--data-dir` is not given:
 /// `$XDG_STATE_HOME/jarvis-app`, else `~/.local/state/jarvis-app`, on Linux; the platform's
-/// data folder for `dev.jarvis.hud` elsewhere. `None` without a home folder.
+/// data folder for `dev.jarvis.hud` elsewhere (`dev.jarvis.hud.debug` for a debug build). `None`
+/// without a home folder.
 #[must_use]
 pub fn default_data_dir() -> Option<PathBuf> {
     platform_data_dir()
@@ -311,7 +342,22 @@ fn platform_data_dir() -> Option<PathBuf> {
 
 #[cfg(not(target_os = "linux"))]
 fn platform_data_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("dev", "jarvis", "hud").map(|dirs| dirs.data_dir().to_owned())
+    directories::ProjectDirs::from("dev", "jarvis", app_folder_name(cfg!(debug_assertions)))
+        .map(|dirs| dirs.data_dir().to_owned())
+}
+
+/// The application part of the default folder's name off Linux: `hud` (on macOS
+/// `dev.jarvis.hud`, the release app's folder), `hud.debug` for a debug build (issue #15), the
+/// debug shell's (`shell/src/identity.rs`), so a debug engine never opens the release store.
+#[cfg_attr(
+    all(target_os = "linux", not(test)),
+    expect(
+        dead_code,
+        reason = "Linux's default folder is the XDG state one; the test runs here"
+    )
+)]
+const fn app_folder_name(debug: bool) -> &'static str {
+    if debug { "hud.debug" } else { "hud" }
 }
 
 /// A seed fixture. A missing or malformed file is a usage error: it was named on the
@@ -455,6 +501,13 @@ mod tests {
         let line = error.to_string();
         assert!(line.contains("/d/store.json"), "{line}");
         assert!(line.contains("EOF while parsing"), "{line}");
+    }
+
+    /// Issue #15: a debug engine's default folder is the debug shell's, never the release app's.
+    #[test]
+    fn a_debug_engine_names_the_debug_apps_folder() {
+        assert_eq!(super::app_folder_name(false), "hud");
+        assert_eq!(super::app_folder_name(true), "hud.debug");
     }
 
     #[cfg(target_os = "linux")]

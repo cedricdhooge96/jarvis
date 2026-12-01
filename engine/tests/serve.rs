@@ -389,6 +389,7 @@ fn a_usage_error_exits_2() {
             Some("--github-url needs --dev"),
         ),
         (&["--write-guard"][..], Some("--write-guard needs --dev")),
+        (&["--seed", "working.json"][..], Some("--seed needs --dev")),
         (
             &["--github-poll-floor", "3"][..],
             Some("--github-poll-floor needs --dev"),
@@ -795,6 +796,56 @@ fn dev_apply_refused_without_dev_flag() {
     assert_eq!(reply["req"], "d");
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["error"]["code"], "protocol", "{reply}");
+}
+
+/// Issue #15: a release engine (no `--dev`) sets the fixture docs a debug engine's `--seed`
+/// wrote aside, before any rule reads them, says so once in its log, and asks the test data
+/// card; the next start says nothing and asks nothing new.
+#[test]
+fn a_release_engine_sets_a_seeds_inbox_docs_aside_and_asks_the_test_data_card() {
+    let fixture_ids = [
+        "1793352900000-command-seed",
+        "1793353560000-request-seed",
+        "1793353680000-request-other",
+    ];
+    let dir = TempDir::new().unwrap();
+    let seed = fixture_path("working");
+    let mut debug = Engine::serve(dir.path(), &["--dev", "--seed", seed.to_str().unwrap()]);
+    let (seeded, _) = debug.hello();
+    assert_eq!(inbox_ids(&seeded), fixture_ids, "a debug engine keeps them");
+    debug.close_stdin();
+    assert_eq!(debug.wait().code(), Some(0));
+    drop(debug);
+
+    let mut release = Engine::serve(dir.path(), &[]);
+    let (snapshot, _) = release.hello();
+    assert_eq!(inbox_ids(&snapshot), Vec::<&str>::new(), "{snapshot}");
+    let card = snapshot["state"]["questions"]["test-data"].clone();
+    assert_eq!(card["kind"], "choice", "{snapshot}");
+    assert_eq!(card["options"], json!(["Remove it", "Keep it"]));
+    assert!(snapshot["state"].get("seeded").is_none(), "engine-only");
+    release.close_stdin();
+    assert_eq!(release.wait().code(), Some(0));
+    let log = release.stderr();
+    assert_eq!(log.matches("set aside").count(), 1, "{log}");
+    drop(release);
+    let kept: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("seeded-inbox.json")).unwrap()).unwrap();
+    assert_eq!(
+        kept.as_object().unwrap().keys().collect::<Vec<_>>(),
+        fixture_ids
+    );
+
+    let mut again = Engine::serve(dir.path(), &[]);
+    let (snapshot, _) = again.hello();
+    assert_eq!(
+        snapshot["state"]["questions"]["test-data"]["askedAt"],
+        card["askedAt"]
+    );
+    again.close_stdin();
+    assert_eq!(again.wait().code(), Some(0));
+    let log = again.stderr();
+    assert!(!log.contains("set aside"), "{log}");
 }
 
 #[test]

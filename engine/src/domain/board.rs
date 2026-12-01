@@ -1033,6 +1033,7 @@ pub(crate) fn first_state(rows: &[Row], input: &FirstState<'_>) -> HudState {
         repos: BTreeMap::new(),
         session_logs: Vec::new(),
         flow_files: BTreeMap::new(),
+        seeded: None,
     }
 }
 

@@ -23,7 +23,10 @@
 //! rewritten through a temp file and a rename (see [`file`]), and the `rev` rises by one. The store is a plain
 //! value; the engine's actor owns it, so there is one writer and no lock. Beside it,
 //! `routing.jsonl` ([`routing_log`]) takes each commit's routing events, appended once the
-//! commit landed; the store never reads it.
+//! commit landed; the store never reads it. A seed ([`Store::seed`]) marks what it wrote
+//! (`domain::seeded`), and a release engine's start ([`Store::set_aside_seeded`]) keeps the
+//! fixture docs it takes out of the inbox in `seeded-inbox.json`, which the store never reads
+//! back (issue #15).
 
 mod clock;
 mod file;
@@ -54,7 +57,7 @@ use crate::domain::{
 };
 use crate::domain::{
     Batch, BatchId, BatchState, CopilotRule, Iteration, NewItems, OldScope, Source, plan_review,
-    repo_setup,
+    repo_setup, seeded,
 };
 use crate::helper::clones::default_roots;
 use p4::{flows_after_p4, migrate_p4};
@@ -99,6 +102,9 @@ const SCHEMA_WITHOUT_HOSTS: u32 = 1;
 pub const MAX_ASSET_BYTES: usize = 20 * 1024 * 1024;
 const STORE_FILE: &str = "store.json";
 const STORE_TMP: &str = "store.json.tmp";
+/// Where a release engine keeps the fixture docs it took out of the inbox (issue #15).
+pub const SEEDED_INBOX_FILE: &str = "seeded-inbox.json";
+const SEEDED_INBOX_TMP: &str = "seeded-inbox.json.tmp";
 const ASSETS_DIR: &str = "assets";
 
 /// Why a store operation failed. The protocol maps each variant to a wire error code.
@@ -213,6 +219,15 @@ impl BatchFacts {
     }
 }
 
+/// What a release engine's start did to a store ([`Store::set_aside_seeded`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SetAside {
+    /// The fixture docs it took out of the inbox, in id order.
+    pub docs: Vec<InboxId>,
+    /// Whether it asked the test data card.
+    pub asked: bool,
+}
+
 /// What `store.json` holds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoreFile {
@@ -314,10 +329,13 @@ impl Store {
                 )));
             }
         }
+        let mut hud = fixture.hud;
+        // Issue #15: what the seed wrote is marked, so a release engine knows it for test data.
+        hud.seeded = Some(seeded::SeededMark::of(&hud, inbox.keys()));
         let data = StoreFile {
             schema: SCHEMA,
             rev: 1,
-            hud: fixture.hud,
+            hud,
             inbox,
             assets: BTreeMap::new(),
             hosts: first_start_hosts(),
@@ -333,6 +351,48 @@ impl Store {
         store.persist(&store.data)?;
         file::remove_stale_asset_tmps(&dir.join(ASSETS_DIR))?;
         Ok(store)
+    }
+
+    /// A release engine's start on this store (issue #15, `domain::seeded`): each fixture doc
+    /// out of the inbox, kept in `seeded-inbox.json` beside the store, and the test data card
+    /// asked while the seed's data is there, in one commit; nothing, and no commit, on a store
+    /// no seed wrote. The file is written before the commit, so a commit that fails leaves the
+    /// docs in the inbox and the file holds them once more at the next start.
+    ///
+    /// # Errors
+    /// [`StoreError::Io`].
+    pub fn set_aside_seeded(&mut self) -> Result<SetAside, StoreError> {
+        let start = seeded::at_release_start(&self.data.hud, &self.data.inbox, &self.now());
+        if start.is_empty() {
+            return Ok(SetAside::default());
+        }
+        if !start.set_aside.is_empty() {
+            let path = self.dir.join(SEEDED_INBOX_FILE);
+            // Docs a start before set aside (a commit that failed after its file) stay in it.
+            let mut kept: BTreeMap<InboxId, Value> = fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            for (id, doc) in &start.set_aside {
+                kept.insert(
+                    id.clone(),
+                    serde_json::to_value(doc).map_err(io::Error::from)?,
+                );
+            }
+            let bytes = serde_json::to_vec_pretty(&kept).map_err(io::Error::from)?;
+            write_durably(&path, &self.dir.join(SEEDED_INBOX_TMP), &bytes)?;
+        }
+        let asked = start.asked;
+        let docs: Vec<InboxId> = start.set_aside.keys().cloned().collect();
+        self.commit(|data| {
+            for id in &docs {
+                data.inbox.remove(id);
+            }
+            if let Some(state) = start.state {
+                data.hud = state;
+            }
+        })?;
+        Ok(SetAside { docs, asked })
     }
 
     /// The `rev` of the last commit.

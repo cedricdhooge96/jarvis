@@ -129,6 +129,8 @@ pub(crate) fn carry(
     fresh.session_logs.clone_from(&live.session_logs);
     // And each repository's flow file (P4 Task 11).
     fresh.flow_files.clone_from(&live.flow_files);
+    // And the mark of what a seed wrote (`seeded`), until its card is answered.
+    fresh.seeded.clone_from(&live.seeded);
     let mut carried = BTreeSet::new();
     let mut uncarried = BTreeSet::new();
     let mut started_again = BTreeSet::new();
@@ -255,11 +257,12 @@ pub(crate) fn carry(
     }
     match mode {
         CarryMode::NewBatch => {
-            let questions = live.questions.iter().filter(|(_, question)| {
-                // A request's issue draft (D12) and a repository's flow file card (P4 Task 11)
-                // wait for the user, whatever the read.
+            let questions = live.questions.iter().filter(|(id, question)| {
+                // A request's issue draft (D12), a repository's flow file card (P4 Task 11) and
+                // the test data card (issue #15) wait for the user, whatever the read.
                 question.item().is_some_and(|item| carried.contains(item))
                     || matches!(question, Question::Draft { .. } | Question::FlowFile { .. })
+                    || super::seeded::is_card(id, question)
             });
             fresh
                 .questions
@@ -922,6 +925,7 @@ pub(crate) mod examples {
             repos: std::collections::BTreeMap::new(),
             session_logs: Vec::new(),
             flow_files: std::collections::BTreeMap::new(),
+            seeded: None,
         };
         crate::domain::setup_card::examples::confirm_all(&mut state);
         state
