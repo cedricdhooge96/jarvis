@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -454,10 +454,10 @@ fn host_view(host: &HostConfig, live: &Live, sign_ins: &[GithubSignIn]) -> HostV
         kind: host.kind.clone(),
         settings: host.settings.clone(),
         state: facts.state,
-        // The searched `PATH` and the config folder are the engine's, not the HUD's;
-        // the helper's clock never gets this far (`HostFacts::apply`).
+        // The config folder is the engine's, not the HUD's; the searched `PATH` is the HUD's
+        // too since protocol 15 (Settings › Machines, issue #24); the helper's clock never
+        // gets this far (`HostFacts::apply`).
         probe: facts.probe.map(|probe| Probe {
-            path: Vec::new(),
             config: None,
             ..probe
         }),
@@ -1633,14 +1633,18 @@ mod tests {
         Ok(())
     }
 
+    /// Issue #24: Settings › Machines shows the `PATH` the helper searched and where it came
+    /// from; the config folder and the clock stay the engine's.
     #[test]
-    fn the_snapshot_leaves_out_the_probes_path_config_and_clock() -> TestResult {
+    fn the_snapshot_shows_the_probes_path_and_leaves_out_its_config_and_clock() -> TestResult {
         let dir = TempDir::new()?;
         let store = Store::seed(dir.path(), fixture("stopped")?)?;
         let local = store.hosts().as_slice()[0].name.clone();
         let probe = Probe {
             home: Some(PathBuf::from("/home/reviewer-a")),
             path: vec![PathBuf::from("/usr/bin")],
+            path_from: Some(crate::host::protocol::PathFrom::Own),
+            started_without_shell_path: true,
             config: Some(PathBuf::from("/home/reviewer-a/.claude")),
             now: Some(crate::domain::Timestamp::new("2026-11-09T12:00:00.000Z")?),
             ..Probe::default()
@@ -1655,6 +1659,7 @@ mod tests {
         assert_eq!(
             wire["hosts"][0]["probe"],
             json!({"claude": null, "gh": null, "git": null, "home": "/home/reviewer-a",
+                "path": ["/usr/bin"], "pathFrom": "own", "startedWithoutShellPath": true,
                 "apiKey": false})
         );
         Ok(())
@@ -2495,6 +2500,12 @@ mod tests {
         (
             15,
             "7fbef41dce5c14eb789d2f83b19c3b9e7648b9e87a8c57cea8e491ad320b3a82",
+        ),
+        // Issue #24: a host's probe carries the `PATH` it searched (`path`), where it came
+        // from (`pathFrom`) and `startedWithoutShellPath` (a Dock start's launchd `PATH`).
+        (
+            16,
+            "bed4a5053afea057a1e6c95ded1202441238d5f46824f1d0a5a515adb0665135",
         ),
     ];
 

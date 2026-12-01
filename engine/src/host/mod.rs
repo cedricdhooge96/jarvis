@@ -723,6 +723,41 @@ pub(crate) fn no_clone_reason(preferred: Option<&HostName>) -> String {
     )
 }
 
+/// One ticked machine as [`gh_missing_line`] reads it: its name, whether it is the local
+/// machine, and whether its last probe found `gh` (none before its first probe).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GhSeen {
+    pub(crate) name: HostName,
+    pub(crate) local: bool,
+    pub(crate) found: Option<bool>,
+}
+
+/// What every [`gh_missing_line`] starts with.
+pub(crate) const GH_MISSING: &str = "gh was not found on";
+
+/// Why no `gh` gives a token, when the cause is that no ticked machine has one (issue #24):
+/// some ticked machine was probed, and no probed one found `gh`. "this machine's PATH" when
+/// that is the local machine alone, else the machines by name. None otherwise: a `gh` that was
+/// found and is not logged in is the login's cause, and a machine not probed yet says nothing.
+#[must_use]
+pub(crate) fn gh_missing_line(ticked: &[GhSeen]) -> Option<String> {
+    let probed: Vec<&GhSeen> = ticked.iter().filter(|seen| seen.found.is_some()).collect();
+    if probed.is_empty() || probed.iter().any(|seen| seen.found == Some(true)) {
+        return None;
+    }
+    let place = match probed.as_slice() {
+        [only] if only.local => "this machine's PATH".to_owned(),
+        _ => {
+            let names: Vec<&str> = probed.iter().map(|seen| seen.name.as_str()).collect();
+            format!("the PATH of {}", names.join(", "))
+        }
+    };
+    Some(format!(
+        "{GH_MISSING} {place}: install it in Settings, Machines, or set its gh path there, then \
+         Rescan"
+    ))
+}
+
 /// The hosts as a Run reads them, from outside the actor that owns [`Hosts`]: where the
 /// GitHub client gets its token (`gh auth token` on the first host in order whose `gh` is
 /// logged in and that is connected, `crate::github::TokenSource`), that host's login, and
@@ -755,6 +790,22 @@ impl HostTokens {
                 let client = slot.client.clone().filter(|_| slot.gh_logged_in())?;
                 Some((slot.config.name.clone(), client))
             })
+    }
+
+    /// Why no host's `gh` is logged in, when it is that no ticked host's last probe found `gh`
+    /// ([`gh_missing_line`], issue #24).
+    #[must_use]
+    pub(crate) fn gh_missing(&self) -> Option<String> {
+        let seen: Vec<GhSeen> = lock(&self.slots)
+            .iter()
+            .filter(|slot| slot.ticked())
+            .map(|slot| GhSeen {
+                name: slot.config.name.clone(),
+                local: matches!(slot.config.kind, HostKind::Local),
+                found: slot.probe.as_ref().map(|probe| probe.gh.is_some()),
+            })
+            .collect();
+        gh_missing_line(&seen)
     }
 
     /// The name of the token's host now ([`HostTokens::github_host`]): the first ticked host in
@@ -1578,6 +1629,54 @@ mod tests {
             super::tied_pick(&MachineTie::All, &held),
             Some((name("Desktop"), PathBuf::from("/d/demo")))
         );
+    }
+
+    /// Issue #24: a board read with no logged-in `gh` names the real cause when no ticked
+    /// machine's probe found `gh`: this machine's `PATH` for the local one alone, else the
+    /// machines by name; a machine whose `gh` was found, or no probe yet, is no such cause.
+    #[test]
+    fn no_gh_on_any_ticked_machine_names_the_path() {
+        let name = |text: &str| HostName::new(text).unwrap();
+        let local = |found: Option<bool>| super::GhSeen {
+            name: name("This Mac"),
+            local: true,
+            found,
+        };
+        let remote = |text: &str, found: Option<bool>| super::GhSeen {
+            name: name(text),
+            local: false,
+            found,
+        };
+        assert_eq!(
+            super::gh_missing_line(&[local(Some(false))]).as_deref(),
+            Some(
+                "gh was not found on this machine's PATH: install it in Settings, Machines, \
+                 or set its gh path there, then Rescan"
+            )
+        );
+        assert_eq!(
+            super::gh_missing_line(&[local(Some(false)), remote("build-box", Some(false))])
+                .as_deref(),
+            Some(
+                "gh was not found on the PATH of This Mac, build-box: install it in Settings, \
+                 Machines, or set its gh path there, then Rescan"
+            )
+        );
+        assert_eq!(
+            super::gh_missing_line(&[local(Some(false)), remote("build-box", None)]).as_deref(),
+            Some(
+                "gh was not found on this machine's PATH: install it in Settings, Machines, \
+                 or set its gh path there, then Rescan"
+            ),
+            "a machine not probed yet says nothing"
+        );
+        assert_eq!(
+            super::gh_missing_line(&[local(Some(false)), remote("build-box", Some(true))]),
+            None,
+            "a found gh that is not logged in is the login's cause"
+        );
+        assert_eq!(super::gh_missing_line(&[local(None)]), None);
+        assert_eq!(super::gh_missing_line(&[]), None);
     }
 
     /// D11: a clone goes into the machine's first clone folder, else `~/Repositories`.

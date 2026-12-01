@@ -103,14 +103,25 @@ fn home_args(distro: &str) -> Vec<String> {
 }
 
 /// The arguments of `wsl.exe` that start the host's helper:
-/// `-d <distro> --cd <home> --exec <home>/.local/share/jarvis-app/bin/jarvis-engine host`.
-/// Every path is absolute; `~` appears nowhere.
+/// `-d <distro> --cd <home> --exec <home>/.local/share/jarvis-app/bin/jarvis-engine host
+/// --login-env`. Every path is absolute; `~` appears nowhere. `--exec` starts no shell, so the
+/// helper takes the login shell's environment first, as an `ssh` host's does (R23, issue #24);
+/// its probe then looks on the interactive shell's `PATH`, as on every machine.
 #[must_use]
 pub(crate) fn helper_args(distro: &str, home: &str) -> Vec<String> {
     let helper = helper_in(home);
-    ["-d", distro, "--cd", home, "--exec", &helper, "host"]
-        .map(str::to_owned)
-        .to_vec()
+    [
+        "-d",
+        distro,
+        "--cd",
+        home,
+        "--exec",
+        &helper,
+        "host",
+        "--login-env",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// The install of a new helper, as the commands run in the distro: the folder, a copy next
@@ -487,6 +498,7 @@ mod tests {
                 "--exec",
                 "/home/me/.local/share/jarvis-app/bin/jarvis-engine",
                 "host",
+                "--login-env",
             ]
         );
         assert!(args.iter().all(|arg| !arg.contains('~')), "{args:?}");
@@ -558,7 +570,7 @@ mod tests {
     /// helper answers the same version keeps the old build.
     #[test]
     fn the_pinned_version_is_the_reminder_to_look_at_the_helper_protocol() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.1");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.2");
     }
 
     #[test]

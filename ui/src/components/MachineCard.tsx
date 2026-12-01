@@ -83,6 +83,12 @@ export function MachineCard({ card, onTick, onAgentsAtOnce, tools, readOnly = fa
           {API_KEY_LINE}
         </Banner>
       ) : null}
+      {/* Issue #24: a Dock start whose shell gave no PATH, gold as D16's line: the user acts. */}
+      {card.kind === "host" && card.pathLine !== null ? (
+        <Banner tone="attention" data-part="path-line">
+          {card.pathLine}
+        </Banner>
+      ) : null}
       {card.kind === "host" && card.ticked && onAgentsAtOnce ? <AgentsStepper name={card.name} value={card.agentsAtOnce} onChange={onAgentsAtOnce} /> : null}
       {card.lines.map((line) => (
         <TickCard.Note key={line} data-part="machine-line">

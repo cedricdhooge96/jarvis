@@ -127,7 +127,8 @@ mod tests {
                 "/home/me",
                 "--exec",
                 "/home/me/.local/share/jarvis-app/bin/jarvis-engine",
-                "host"
+                "host",
+                "--login-env"
             ]
             .map(OsString::from)
         );

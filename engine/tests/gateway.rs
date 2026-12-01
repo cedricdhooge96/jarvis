@@ -146,6 +146,8 @@ impl Engine {
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
             .env("PATH", path.path())
+            // No shell to ask (issue #24): the helper's own `PATH`, this one, is the one searched.
+            .env("SHELL", "/bin/false")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

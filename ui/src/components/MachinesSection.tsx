@@ -652,6 +652,22 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
                 {NOT_PROBED}
               </Pane.Note>
             )}
+            {row.path === null ? null : (
+              // Issue #24: the PATH the tools were looked for on, which the agents and checks run with, a folder a line.
+              <FactList look="rows" data-part="helper-path">
+                <FactList.Item term="PATH" kind="code">
+                  {row.path.folders.map((folder, index) => (
+                    <FactList.Path key={`${index}-${folder}`}>{folder}</FactList.Path>
+                  ))}
+                </FactList.Item>
+              </FactList>
+            )}
+            {row.path?.note ? (
+              // Board 0.1: muted while it only says where the PATH came from, gold when the user acts.
+              <Pane.Note tone={row.path.note.tone === "attention" ? "attention" : "muted"} data-part="path-note">
+                {row.path.note.text}
+              </Pane.Note>
+            ) : null}
             {readOnly ? (
               // Each term over its value: a term never wraps beside a long path.
               <FactList look="wrap">

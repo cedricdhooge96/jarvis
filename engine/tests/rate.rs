@@ -76,7 +76,7 @@ impl Site {
         )
         .unwrap();
         let wrapper = format!(
-            "#!/bin/sh\necho $$ > '{pid}'\nPATH='{gh}:/usr/bin:/bin' HOME='{home}' GH_TOKEN=gho_fake GITHUB_TOKEN=gho_fake CLAUDE_CODE_EFFORT_LEVEL=max FAKE_CLAUDE_FIXTURES='{fixtures}' FAKE_CLAUDE_LOG='{log}' exec '{engine}' \"$@\"\n",
+            "#!/bin/sh\necho $$ > '{pid}'\nPATH='{gh}:/usr/bin:/bin' SHELL=/bin/false HOME='{home}' GH_TOKEN=gho_fake GITHUB_TOKEN=gho_fake CLAUDE_CODE_EFFORT_LEVEL=max FAKE_CLAUDE_FIXTURES='{fixtures}' FAKE_CLAUDE_LOG='{log}' exec '{engine}' \"$@\"\n",
             pid = site.path("helper.pid").display(),
             gh = site.path("gh-bin").display(),
             home = site.path("home").display(),

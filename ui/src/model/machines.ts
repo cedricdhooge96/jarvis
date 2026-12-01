@@ -33,6 +33,52 @@ export type ToolPath = {
   path: string | null;
 };
 
+/**
+ * The `PATH` a machine's helper searched for its tools, which its agents and checks run with (issue #24): its
+ * folders in order, and a line on where it came from. The line is inactive while it only says so, and needs the user (attention) when the
+ * user has to act: Jarvis started from the Dock (launchd's `PATH`) and the shell gave no `PATH` of its own.
+ */
+export type HostPath = {
+  folders: string[];
+  note: { text: string; tone: Extract<Tone, "inactive" | "attention"> } | null;
+};
+
+/** What the helper's own `PATH` being launchd's means (issue #24): Jarvis started from the Dock, Finder or Spotlight. */
+export const STARTED_WITHOUT_SHELL_PATH = "Jarvis started without your shell's PATH";
+
+/** The `PATH` is the interactive shell's: what a check and an agent run with. */
+export const PATH_FROM_SHELL = "From your shell: agents and checks run with it.";
+
+/** The `PATH` is the helper's own: the shell gave none (it failed or took too long), or Windows, which has no shell to ask. */
+export const PATH_OWN = "Jarvis's own PATH, not your shell's.";
+
+/** A Dock start whose shell gave no `PATH`: the tools on the shell's `PATH` are not found (gold, the user acts). */
+export const NO_SHELL_PATH_LINE = `${STARTED_WITHOUT_SHELL_PATH}, and your shell gave none: set the claude and gh paths in Settings, Machines, or start Jarvis from a terminal.`;
+
+/** The probe's `PATH` and where it came from (issue #24); null before the first probe or from a helper that sends none. */
+function hostPath({ probe }: HostView): HostPath | null {
+  if (probe === null || probe.path === undefined || probe.path.length === 0) {
+    return null;
+  }
+  const started = probe.startedWithoutShellPath === true;
+  const note = ((): HostPath["note"] => {
+    switch (probe.pathFrom) {
+      case "shell":
+        return { text: started ? `${STARTED_WITHOUT_SHELL_PATH}: it uses the one your shell gives.` : PATH_FROM_SHELL, tone: "inactive" };
+      case "own":
+        return started ? { text: NO_SHELL_PATH_LINE, tone: "attention" } : { text: PATH_OWN, tone: "inactive" };
+      case undefined:
+        return null;
+    }
+  })();
+  return { folders: probe.path, note };
+}
+
+/** The card's gold line (issue #24): a Dock start whose shell gave no `PATH`. */
+function pathLine(view: HostView): string | null {
+  return hostPath(view)?.note?.tone === "attention" ? NO_SHELL_PATH_LINE : null;
+}
+
 export type RootRow = {
   path: string;
   /** The last scan looked for it and it is not there; a root the scan has not seen has no mark. */
@@ -57,6 +103,8 @@ export type HostRow = {
   toolsNeedYou: boolean;
   /** Each tool's path; empty before the first probe. */
   tools: ToolPath[];
+  /** The `PATH` the helper searched and where it came from (issue #24); null before the first probe, or from a helper that sends none. */
+  path: HostPath | null;
   /** The saved clone folders, in order. */
   roots: RootRow[];
   /** Where a clone goes: the engine's own answer (`HostView.cloneFolder`, P5-R24), null before its probe. */
@@ -164,6 +212,7 @@ export function hostRows(hosts: readonly HostView[]): HostRow[] {
       down: hostDown(view),
       toolsNeedYou: toolsNeedYou(view),
       tools: toolPaths(view),
+      path: hostPath(view),
       roots: view.settings.cloneRoots.map((path) => ({ path, notFound: scanned.get(path) === false })),
       // P5-R36: `~/…` inside the machine's home, as board 3.9 writes it.
       cloneFolder: view.cloneFolder === null ? null : homePath(view.cloneFolder, view.probe?.home ?? null),
@@ -536,6 +585,8 @@ export type MachineCard =
       tools: ToolRowView[] | null;
       /** D16: the probe found an API key in its shell (board 3.3's gold line). */
       apiKey: boolean;
+      /** Issue #24: Jarvis started from the Dock and the shell gave no `PATH`, as a gold line like D16's; null otherwise. */
+      pathLine: string | null;
       agentsAtOnce: number;
       lines: string[];
     }
@@ -609,6 +660,7 @@ export function hostCard(view: HostView, ticked: boolean, act: boolean, why: str
     // P5-R37: a down machine's rows are its last facts, not today's: dimmed as an unticked card's (no green ✓).
     tools: dimmedWhenDown(view, toolRows(view, ticked && act)),
     apiKey: apiKeySet(view),
+    pathLine: pathLine(view),
     agentsAtOnce: view.settings.agentsAtOnce,
     lines: ticked ? [] : why === null ? [unticked] : [why, unticked],
   };

@@ -52,10 +52,10 @@ const NO_GH: &str = "no host has a logged-in gh: log in with `gh auth login` on 
 const NO_LOGIN: &str = "the GitHub host's gh login names no account";
 
 /// Whether the read that failed with `reason` wants the logins read again before the next
-/// ([`HostTokens::reread_logins`]): it found none. Any other failure does not, as the ask also
-/// connects a retrying host at once, ahead of its back-off.
+/// ([`HostTokens::reread_logins`]): it found none, or no `gh` (issue #24). Any other failure
+/// does not, as the ask also connects a retrying host at once, ahead of its back-off.
 pub(super) fn wants_the_logins(reason: &str) -> bool {
-    matches!(reason, NO_GH | NO_LOGIN)
+    matches!(reason, NO_GH | NO_LOGIN) || reason.starts_with(crate::host::GH_MISSING)
 }
 
 /// The runner `serve` uses: the start step's board read through the GitHub client, with the
@@ -170,9 +170,10 @@ impl StartStep<'_> {
         let scope = &begin.scope;
         // The token's host first: a call before it backs off as `unreachable` for a minute.
         // "me" is that host's login, read once here, so a host that drops later changes
-        // nothing; a logged-in `gh` whose output names no account fails the read.
+        // nothing; a logged-in `gh` whose output names no account fails the read. No `gh` on
+        // any ticked machine says so, not "not logged in" (issue #24).
         if !self.logged_in().await {
-            return Err(NO_GH.to_owned());
+            return Err(self.hosts.gh_missing().unwrap_or_else(|| NO_GH.to_owned()));
         }
         let me = self
             .hosts

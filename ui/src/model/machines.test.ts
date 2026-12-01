@@ -40,7 +40,11 @@ import {
   noAgentToolAnywhere,
   NO_PICKS,
   NOTHING_INSTALLED,
+  NO_SHELL_PATH_LINE,
+  PATH_FROM_SHELL,
+  PATH_OWN,
   proposedDistros,
+  STARTED_WITHOUT_SHELL_PATH,
   untickDetail,
 } from "./machines";
 import { LOCAL_HOST } from "../transport/localHost";
@@ -149,6 +153,46 @@ describe("a host's row", () => {
 
   test("lists no tools before the first probe", () => {
     expect(hostRows([DISTRO])[0]?.tools).toEqual([]);
+  });
+
+  describe("the PATH the helper searched (issue #24)", () => {
+    const LAUNCHD = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/Users/reviewer-a/.local/bin"];
+    const SHELLS = ["/Users/reviewer-a/.nvm/versions/node/v26.13.0/bin", "/opt/homebrew/bin", ...LAUNCHD];
+    const probed = (probe: Partial<NonNullable<HostView["probe"]>>) => hostRows([host("This Mac", { probe: { ...LOCAL.probe!, ...probe } })])[0]?.path;
+
+    test("lists its folders in order, read from the shell, in an inactive line", () => {
+      expect(probed({ path: SHELLS, pathFrom: "shell" })).toEqual({ folders: SHELLS, note: { text: PATH_FROM_SHELL, tone: "inactive" } });
+    });
+
+    test("a start from the Dock says so, inactive while the shell gave its PATH", () => {
+      expect(probed({ path: SHELLS, pathFrom: "shell", startedWithoutShellPath: true })).toEqual({
+        folders: SHELLS,
+        note: { text: `${STARTED_WITHOUT_SHELL_PATH}: it uses the one your shell gives.`, tone: "inactive" },
+      });
+    });
+
+    test("a start from the Dock whose shell gave none needs the user (attention)", () => {
+      expect(probed({ path: LAUNCHD, pathFrom: "own", startedWithoutShellPath: true })).toEqual({
+        folders: LAUNCHD,
+        note: { text: NO_SHELL_PATH_LINE, tone: "attention" },
+      });
+    });
+
+    test("the helper's own PATH otherwise says whose it is", () => {
+      expect(probed({ path: LAUNCHD, pathFrom: "own" })).toEqual({ folders: LAUNCHD, note: { text: PATH_OWN, tone: "inactive" } });
+    });
+
+    test("none before the first probe, or from a helper that sends no PATH", () => {
+      expect(hostRows([DISTRO])[0]?.path).toBeNull();
+      expect(probed({})).toBeNull();
+    });
+
+    test("the card carries the attention line only when the shell gave none on a Dock start", () => {
+      const card = (probe: Partial<NonNullable<HostView["probe"]>>) => hostCard(host("This Mac", { probe: { ...LOCAL.probe!, ...probe } }), true, true);
+      expect(card({ path: LAUNCHD, pathFrom: "own", startedWithoutShellPath: true })).toMatchObject({ pathLine: NO_SHELL_PATH_LINE });
+      expect(card({ path: SHELLS, pathFrom: "shell", startedWithoutShellPath: true })).toMatchObject({ pathLine: null });
+      expect(card({ path: LAUNCHD, pathFrom: "own" })).toMatchObject({ pathLine: null });
+    });
   });
 
   test("a missing root is not found, a root the scan has not seen has no mark", () => {

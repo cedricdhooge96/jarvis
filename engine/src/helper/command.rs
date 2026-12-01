@@ -54,6 +54,9 @@ pub(crate) struct CommandEnv {
     /// The command `PATH`: the interactive shell's on a POSIX host (`$SHELL`, else
     /// `/bin/sh`), else the helper's own.
     pub path: OsString,
+    /// `path` is the interactive shell's; false when it is the helper's own (Windows, or a
+    /// shell that gave none: it failed, hung or printed no value). The probe says it (issue #24).
+    pub from_shell: bool,
     /// `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set in the interactive shell.
     pub api_key: bool,
 }
@@ -66,10 +69,12 @@ pub(crate) async fn command_env() -> CommandEnv {
     let found = super::shell_path::interactive(Path::new(&shell))
         .await
         .unwrap_or_default();
+    let from_shell = found.path.is_some();
     CommandEnv {
         path: found
             .path
             .unwrap_or_else(|| std::env::var_os("PATH").unwrap_or_default()),
+        from_shell,
         api_key: found.api_key,
     }
 }
@@ -80,6 +85,7 @@ pub(crate) async fn command_env() -> CommandEnv {
 pub(crate) async fn command_env() -> CommandEnv {
     CommandEnv {
         path: std::env::var_os("PATH").unwrap_or_default(),
+        from_shell: false,
         api_key: false,
     }
 }

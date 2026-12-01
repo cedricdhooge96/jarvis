@@ -265,6 +265,13 @@ To be confirmed on a real tailnet, not verified here:
   on the same folders it was looked up in (no empty entry, no `/mnt/`). Without its own
   session an interactive `bash` started from a terminal stops itself (SIGTTIN) until the 10 s
   run out.
+- **The probe's `PATH` is the same one (issue #24).** The helper looks for `claude`, `gh` and
+  `git` on that interactive `PATH` (then `~/.local/bin`), and a Worker's `PATH` is built from
+  it: an app started from the Dock has launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, which holds
+  neither Homebrew's `gh` nor nvm's `claude`. So every test harness that starts a helper pins
+  `SHELL`: a shell that reads no profile (`testkit::proc::PLAIN_SHELL`, e2e's `PLAIN_SHELL`)
+  or `/bin/false` (no `PATH` from a shell: the helper's own is searched). Unpinned, this
+  machine's profile puts its own folders first, and with them a real `claude` or `gh`.
 
 ## The stub `ssh`
 

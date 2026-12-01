@@ -38,8 +38,10 @@ use crate::helper::probe::ToolOverrides;
 /// flow P2, Task 4): a `command`'s `stdin` and `output` (`whole`: `exit`'s `stdout` and
 /// `truncated`), the probe reply's `reviewers`, and a `read` of a job's `state.json`. 7 (user
 /// flow P5, Task 1): the `install`, `login`, `input` and `clone` frames, the `prompt` reply,
-/// `exit`'s `path`, the probe reply's `apiKey` and the auth reply's `claude.account`.
-pub const HELPER_PROTOCOL: u32 = 7;
+/// `exit`'s `path`, the probe reply's `apiKey` and the auth reply's `claude.account`. 8 (issue
+/// #24): the probe looks on the interactive shell's `PATH`, and its reply's `pathFrom` and
+/// `startedWithoutShellPath`.
+pub const HELPER_PROTOCOL: u32 = 8;
 
 /// What leads the warning of a helper whose login shell failed. The log's own time, level and
 /// target come before it on the line. It is the helper's note on its stderr, no reason its link
@@ -732,12 +734,30 @@ pub struct Probe {
     /// The helper's home folder.
     #[ts(type = "string | null")]
     pub home: Option<PathBuf>,
-    /// The `PATH` folders the helper searched, in order: absolute ones, without those under
-    /// `/mnt/` in WSL, and in UTF-8. The rating's `PATH` is built from them (Ruling B10).
-    /// Not for the HUD: `to_wire` leaves it out, so it is not in the TypeScript type.
+    /// The `PATH` folders the helper searched, in order: the command `PATH`'s (the user's
+    /// interactive shell's, else the helper's own, issue #24) then `~/.local/bin`, absolute
+    /// ones, without those under `/mnt/` in WSL, and in UTF-8. A rating's and a Worker's `PATH`
+    /// are built from them (Ruling B10). Settings › Machines shows them (protocol 15, helper 8);
+    /// omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(skip)]
+    #[ts(optional, as = "Option<Vec<String>>")]
     pub path: Vec<PathBuf>,
+    /// Where [`Probe::path`] came from (issue #24): the user's interactive shell, or the
+    /// helper's own environment when the shell gave none (and on Windows). None from a helper
+    /// of protocol 7.
+    #[serde(default, rename = "pathFrom", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "pathFrom", optional)]
+    pub path_from: Option<PathFrom>,
+    /// The helper's own `PATH` is launchd's (`/usr/bin:/bin:/usr/sbin:/sbin`): Jarvis started
+    /// from the Dock, Finder or Spotlight, without the user's shell's `PATH` (issue #24).
+    /// Omitted when false, and false from a helper of protocol 7.
+    #[serde(
+        default,
+        rename = "startedWithoutShellPath",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[ts(rename = "startedWithoutShellPath", optional, as = "Option<bool>")]
+    pub started_without_shell_path: bool,
     /// The helper's `claude` config folder: `$CLAUDE_CONFIG_DIR` when set, else
     /// `<home>/.claude` (Ruling 2A-P5), from which the engine builds skill and transcript
     /// paths. Not for the HUD: `to_wire` leaves it out, as `path`.
@@ -762,6 +782,19 @@ pub struct Probe {
     #[serde(default, rename = "apiKey")]
     #[ts(rename = "apiKey")]
     pub api_key: bool,
+}
+
+/// Where a probe's `PATH` came from (issue #24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum PathFrom {
+    /// The user's interactive shell's (`$SHELL -ilc`, read once at `hello`): what a check runs
+    /// on.
+    Shell,
+    /// The helper's own environment: the shell gave none (it failed, ran past its 10 s or
+    /// printed no value), or Windows, which has no shell to ask.
+    Own,
 }
 
 /// A tool a probe found.

@@ -78,7 +78,8 @@ impl Site {
         script(&bin.join("claude"), CLAUDE);
         script(&bin.join("gh"), GH);
         // Reads `login-profile` when a test wrote one, and no profile of this machine's: an
-        // `/etc/profile` would reset the pinned `PATH`.
+        // `/etc/profile` would reset the pinned `PATH`. Every helper's `SHELL`, the local one's
+        // too: its probe looks on the interactive shell's `PATH` (issue #24).
         script(
             &site.path("login-shell"),
             &format!(
@@ -87,9 +88,10 @@ impl Site {
             ),
         );
         let wrapper = format!(
-            "#!/bin/sh\necho $$ > '{pid}'\nPATH='{bin}:/usr/bin:/bin' HOME='{home}' CLAUDE_CONFIG_DIR='{config}' XDG_STATE_HOME='{state}' exec '{engine}' \"$@\"\n",
+            "#!/bin/sh\necho $$ > '{pid}'\nPATH='{bin}:/usr/bin:/bin' SHELL='{shell}' HOME='{home}' CLAUDE_CONFIG_DIR='{config}' XDG_STATE_HOME='{state}' exec '{engine}' \"$@\"\n",
             pid = site.path("helper.pid").display(),
             bin = bin.display(),
+            shell = site.path("login-shell").display(),
             home = site.path("home").display(),
             config = site.path("config").display(),
             state = site.path("state").display(),
@@ -1887,7 +1889,7 @@ async fn continue_adds_the_proposed_candidates_and_probes_them() {
     assert!(
         calls
             .iter()
-            .any(|call| call.ends_with("jarvis-engine host")),
+            .any(|call| call.ends_with("jarvis-engine host --login-env")),
         "{calls:?}"
     );
 }
