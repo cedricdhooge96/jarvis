@@ -9,6 +9,7 @@ use super::host::HostName;
 use super::ids::{BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
 use super::plan_card::PlanCard;
 use super::pr_facts::MergeMethod;
+use super::review::Severity;
 use super::routing::{Risk, Size, Tier};
 use super::setup_card::SetupCard;
 
@@ -152,6 +153,26 @@ pub struct CleanUpFacts {
     pub more: u32,
     /// The commits past the PR's pushed head.
     pub commits: u32,
+}
+
+/// What a dispute card shows (issue #31, `dispute-<item id>-<k>`): the review finding the Worker
+/// disputes, as the review found it, and the Worker's reason with its evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DisputeFacts {
+    /// The finding's severity.
+    pub severity: Severity,
+    /// Its place: `<path>:<line>`, or the path alone.
+    pub place: String,
+    /// What the reviewer says is wrong.
+    pub finding: String,
+    /// The reviewers that found it.
+    pub reviewers: Vec<String>,
+    /// The Worker's reason, with its evidence.
+    pub reason: String,
+    /// The reviewed commit (12 characters).
+    pub sha: String,
 }
 
 /// One file of a worktree that is not pushed.
@@ -341,6 +362,11 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         round: Option<u32>,
+        /// A dispute card's facts (`dispute-<item id>-<k>`, issue #31): the review finding the
+        /// Worker disputes and its reason; absent on any other `choice`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        dispute: Option<DisputeFacts>,
         /// When it was asked; an answer quotes it.
         asked_at: Timestamp,
     },

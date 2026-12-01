@@ -79,6 +79,7 @@ fn reviewed_clean() -> WorkResult {
                     findings: Vec::new(),
                 }],
             },
+            waivers: None,
         },
     )
 }

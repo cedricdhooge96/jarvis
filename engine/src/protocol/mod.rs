@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2566,6 +2566,12 @@ mod tests {
         (
             24,
             "e144e5f41244f55b31485a9f766aa3b25905e1e93af4a40a7bbc511039db6857",
+        ),
+        // Issue #31: a `choice`'s `dispute` (`DisputeFacts`): the review finding the Worker
+        // disputes and its reason, on the dispute card.
+        (
+            25,
+            "cbbcf750e1c1749a3abb9f2de8adaaa2ed55fde29d40201a7f87c70c24ed136f",
         ),
     ];
 

@@ -21,7 +21,10 @@
 //! no `END FINDINGS`, a timeout, an answer that does not read) is tried once more; a second
 //! failure is its `NotRun`, which the rules turn into the card. A helper that goes during a call
 //! is no try: the same try runs again once the host is back, at most [`HOST_LOSSES`] times. A
-//! run with `known` findings runs nothing and sends them (an end at the same commit). The rules
+//! run with `known` findings runs nothing and sends them (an end at the same commit). After the
+//! diff, the run reads where each finding the user dropped stands at the commit (issue #31: one
+//! `git diff -U0` per waiver from its commit, `dispute::moved`), the reviewers read the waivers
+//! that hold and the user's own answers, and the outcome carries the waivers that hold. The rules
 //! are the domain's (`domain::review`, `rules`); this module sends one
 //! [`WorkOutcome::Reviewed`].
 //!
@@ -40,7 +43,9 @@ use super::checks::HOST_WAIT;
 use super::rate::{Git, PrintCall, PrintFailure, fence_id, git_in_env, run_print, said};
 use super::workers::session_lock;
 use crate::domain::HostTools;
+use crate::domain::checks::same_commit;
 use crate::domain::cli_agent::SessionLock;
+use crate::domain::dispute::{ReviewerNote, Waiver, moved, reviewer_data};
 use crate::domain::flow::StepSettings;
 use crate::domain::own_step::{
     FRESH_TIMEOUT, FreshInput, FreshVerdict, fresh_call, fresh_prompt, parse_fresh,
@@ -98,6 +103,10 @@ pub struct ReviewOrder {
     pub step: StepSettings,
     /// The result to send without running a reviewer (an end at the same commit).
     pub known: Option<ReviewResult>,
+    /// The findings the user dropped (issue #31): the run reads where each stands at `sha`.
+    pub waivers: Vec<Waiver>,
+    /// The user's own answers to disputed findings, which the reviewers read.
+    pub answers: Vec<ReviewerNote>,
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
@@ -112,10 +121,10 @@ pub async fn run_review(
     order: ReviewOrder,
 ) -> (WorkOutcome, Vec<WorkOutcome>) {
     if let Some(known) = order.known.clone() {
-        return (reviewed(&order, known), Vec::new());
+        return (reviewed(&order, known, None), Vec::new());
     }
     let mut before = Vec::new();
-    let result = run(hosts, reading.as_ref(), &order, &mut before).await;
+    let (result, waivers) = run(hosts, reading.as_ref(), &order, &mut before).await;
     for run in &result.reviewers {
         match run {
             ReviewerRun::Ran { name, findings } => {
@@ -126,15 +135,20 @@ pub async fn run_review(
             }
         }
     }
-    (reviewed(&order, result), before)
+    (reviewed(&order, result, waivers), before)
 }
 
-/// The outcome of `order` with `result`.
-fn reviewed(order: &ReviewOrder, result: ReviewResult) -> WorkOutcome {
+/// The outcome of `order` with `result` and the `waivers` that hold at its commit.
+fn reviewed(
+    order: &ReviewOrder,
+    result: ReviewResult,
+    waivers: Option<Vec<Waiver>>,
+) -> WorkOutcome {
     WorkOutcome::Reviewed {
         item: order.item.clone(),
         sha: order.sha.clone(),
         result,
+        waivers,
     }
 }
 
@@ -153,7 +167,12 @@ pub fn stopped(item: ItemId, sha: String, reviewers: &[ReviewerSpec]) -> WorkOut
             })
             .collect(),
     };
-    WorkOutcome::Reviewed { item, sha, result }
+    WorkOutcome::Reviewed {
+        item,
+        sha,
+        result,
+        waivers: None,
+    }
 }
 
 /// Every reviewer of `order` failed with `reason` (the host or the diff did not serve them).
@@ -186,34 +205,39 @@ struct Ready {
 struct Lost;
 
 /// The review, again from the host's wait after each loss of the diff's read; each reviewer
-/// waits for the host on its own.
+/// waits for the host on its own. With it, the waivers that hold at the reviewed commit, as
+/// [`waivers_at`] read them; none when the diff did not read.
 async fn run(
     mut hosts: HostTokens,
     reading: Option<&UsageReading>,
     order: &ReviewOrder,
     before: &mut Vec<WorkOutcome>,
-) -> ReviewResult {
+) -> (ReviewResult, Option<Vec<Waiver>>) {
     let mut losses = 0;
-    let (ready, change) = loop {
+    let (ready, mut change, waivers) = loop {
         let ready = match ready(&mut hosts, &order.repo, order.host.as_ref()).await {
             Ok(ready) => ready,
-            Err(reason) => return none_ran(order, &reason),
+            Err(reason) => return (none_ran(order, &reason), None),
         };
         let worktree = worktree_of(&ready.clone, &order.name);
-        match diff_of(&ready, &worktree, &order.sha).await {
-            Ok(Ok(change)) => break (ready, change),
-            Ok(Err(reason)) => return none_ran(order, &reason),
-            Err(Lost) => {
-                losses += 1;
-                if losses == HOST_LOSSES {
-                    return none_ran(
-                        order,
-                        &format!("the host was lost {HOST_LOSSES} times during the review"),
-                    );
-                }
-            }
+        let read = match diff_of(&ready, &worktree, &order.sha).await {
+            Ok(Ok(change)) => match waivers_at(&ready, &worktree, order).await {
+                Ok(waivers) => Ok((change, waivers)),
+                Err(Lost) => Err(Lost),
+            },
+            Ok(Err(reason)) => return (none_ran(order, &reason), None),
+            Err(Lost) => Err(Lost),
+        };
+        if let Ok((change, waivers)) = read {
+            break (ready, change, waivers);
+        }
+        losses += 1;
+        if losses == HOST_LOSSES {
+            let reason = format!("the host was lost {HOST_LOSSES} times during the review");
+            return (none_ran(order, &reason), None);
         }
     };
+    change.rulings = reviewer_data(&waivers, &order.answers);
     let mut reviewers = Vec::new();
     for reviewer in &order.reviewers {
         let name = reviewer.name();
@@ -232,7 +256,54 @@ async fn run(
         };
         reviewers.push(run);
     }
-    ReviewResult { reviewers }
+    (ReviewResult { reviewers }, Some(waivers))
+}
+
+/// The most of one waiver's `git diff -U0` read.
+const MAX_WAIVER_DIFF_BYTES: usize = 1024 * 1024;
+
+/// Where each of `order`'s waivers stands at its commit (issue #31): one at that commit holds
+/// as it is; another holds, at its line moved, while `git diff -U0 <its commit> <sha> -- <its
+/// file>` changes nothing at its place (`dispute::moved`). A diff that does not read lapses it
+/// (the finding blocks again). [`Lost`] when the host went.
+async fn waivers_at(
+    ready: &Ready,
+    worktree: &Path,
+    order: &ReviewOrder,
+) -> Result<Vec<Waiver>, Lost> {
+    let mut held = Vec::new();
+    for waiver in &order.waivers {
+        if same_commit(&waiver.sha, &order.sha) {
+            held.push(waiver.clone());
+            continue;
+        }
+        let words = [
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            &waiver.sha,
+            &order.sha,
+            "--",
+            &waiver.finding.path,
+        ];
+        match read(ready, worktree, &words, MAX_WAIVER_DIFF_BYTES).await? {
+            Ok(diff) => match moved(&diff, waiver.finding.line) {
+                Some(line) => held.push(waiver.moved_to(&order.sha, line)),
+                None => {
+                    tracing::info!(item = %order.item, place = %waiver.finding.place(), "the code at a dropped finding's place changed");
+                }
+            },
+            Err(reason) => {
+                tracing::warn!(item = %order.item, reason, "a dropped finding's place did not read: it counts again");
+            }
+        }
+    }
+    Ok(held)
 }
 
 /// The host of `repo`'s clone once it is up, waiting at most [`HOST_WAIT`] while it is down;
@@ -289,6 +360,8 @@ struct Change {
     base: String,
     diff: String,
     left_out: String,
+    /// The user's rulings the reviewers read (`dispute::reviewer_data`); empty with none.
+    rulings: String,
 }
 
 /// The merge base of `sha` with the first of [`BASES`] that reads, and the diff from it
@@ -416,6 +489,7 @@ async fn changed(
         base,
         diff,
         left_out,
+        rulings: String::new(),
     }))
 }
 
@@ -526,6 +600,7 @@ fn prompt_of(order: &ReviewOrder, change: &Change) -> Result<String, String> {
         sha: &order.sha,
         diff: &change.diff,
         left_out: &change.left_out,
+        rulings: &change.rulings,
         step: &order.step,
         fence: &fence,
     })
@@ -681,7 +756,9 @@ pub async fn run_own_review(
     let step = order.step;
     let (outcome, before) = run_review(hosts, reading, order.review).await;
     let outcome = match outcome {
-        WorkOutcome::Reviewed { item, sha, result } => WorkOutcome::OwnReviewed {
+        WorkOutcome::Reviewed {
+            item, sha, result, ..
+        } => WorkOutcome::OwnReviewed {
             item,
             step,
             sha,

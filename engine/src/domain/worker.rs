@@ -4,7 +4,8 @@
 //! around step 7's editable text, `prompt::compose`, D15: no claim, which the engine makes;
 //! spec §9.1; the issue's facts as data, no push, no PR, no `gh`), and the result line its last
 //! turn ends on
-//! (`READY:`, `QA:`, `FIXED:` with its replies, `QUESTION:`, `BLOCKED:`).
+//! (`READY:`, `QA:`, `FIXED:` with its replies and its disputes, issue #31, `QUESTION:`,
+//! `BLOCKED:`).
 //!
 //! Pure: the Run's I/O (`work/workers.rs`) runs the argv this module gives through the Item's
 //! host's helper, with every prompt and text on stdin, never in argv. An id or sessionId read
@@ -713,12 +714,15 @@ pub(crate) enum WorkerResult {
     },
     /// `FIXED: <sha>`: a fix round's fixes are committed at `sha`; `replies` are the
     /// `Reply <key>:` blocks above the line, in order, each its key and its text up to the
-    /// next block (Task 11 posts them).
+    /// next block (Task 11 posts them); `disputes` are its `Dispute R<k>:` blocks, each a
+    /// review finding the Worker left as it is and why (issue #31, `dispute`).
     Fixed {
         /// The short commit SHA.
         sha: String,
         /// Each answered thread's key and reply.
         replies: Vec<(ThreadKey, String)>,
+        /// Each disputed finding's key and the Worker's reason.
+        disputes: Vec<(ThreadKey, String)>,
     },
     /// `QUESTION: <text> | recommended: <x>`.
     Question {
@@ -754,6 +758,7 @@ impl WorkerResult {
             return is_sha(sha).then(|| Self::Fixed {
                 sha: sha.to_owned(),
                 replies: replies_of(&lines[..at]),
+                disputes: disputes_of(&lines[..at]),
             });
         }
         if let Some(rest) = line.strip_prefix("QA:") {
@@ -794,25 +799,47 @@ pub(crate) fn replies_in(text: &str) -> Vec<(ThreadKey, String)> {
 
 /// The `Reply <key>:` blocks of `lines` (a `FIXED:` message above its last line): each a line
 /// `Reply <key>:` (a [`ThreadKey`]; text after the colon starts the reply) and the lines up to
-/// the next such line, trimmed. Text before the first block, and a block with no text, are
-/// no reply.
+/// the next block's line (a `Reply` or a `Dispute` one), trimmed. Text before the first block,
+/// and a block with no text, are no reply.
 fn replies_of(lines: &[&str]) -> Vec<(ThreadKey, String)> {
-    let mut replies: Vec<(ThreadKey, Vec<&str>)> = Vec::new();
+    blocks_of(lines, REPLY)
+}
+
+/// The `Dispute R<k>:` blocks of `lines` (issue #31), as [`replies_of`] reads the replies:
+/// each a review finding's key and the Worker's reason, up to the next block's line.
+fn disputes_of(lines: &[&str]) -> Vec<(ThreadKey, String)> {
+    blocks_of(lines, DISPUTE)
+}
+
+/// The word that opens a reply block.
+const REPLY: &str = "Reply ";
+
+/// The word that opens a dispute block (issue #31).
+const DISPUTE: &str = "Dispute ";
+
+/// The blocks of `lines` that `word` opens: each block line `<word><key>:` (a [`ThreadKey`];
+/// text after the colon starts it) and the lines up to the next block line of either word,
+/// trimmed; a block with no text is none.
+fn blocks_of(lines: &[&str], word: &str) -> Vec<(ThreadKey, String)> {
+    let mut blocks: Vec<(Option<ThreadKey>, Vec<&str>)> = Vec::new();
     for line in lines {
-        let opened = line
-            .trim()
-            .strip_prefix("Reply ")
-            .and_then(|rest| rest.split_once(':'))
-            .and_then(|(key, first)| Some((ThreadKey::new(key.trim())?, first)));
-        match (opened, replies.last_mut()) {
-            (Some((key, first)), _) => replies.push((key, vec![first])),
+        let opened = [REPLY, DISPUTE].into_iter().find_map(|lead| {
+            line.trim()
+                .strip_prefix(lead)
+                .and_then(|rest| rest.split_once(':'))
+                .and_then(|(key, first)| Some((lead, ThreadKey::new(key.trim())?, first)))
+        });
+        match (opened, blocks.last_mut()) {
+            (Some((lead, key, first)), _) => {
+                blocks.push(((lead == word).then_some(key), vec![first]));
+            }
             (None, Some((_, text))) => text.push(line),
             (None, None) => {}
         }
     }
-    replies
+    blocks
         .into_iter()
-        .map(|(key, text)| (key, text.join("\n").trim().to_owned()))
+        .filter_map(|(key, text)| Some((key?, text.join("\n").trim().to_owned())))
         .filter(|(_, text)| !text.is_empty())
         .collect()
 }
@@ -2045,6 +2072,17 @@ mod tests {
                         )
                     })
                     .collect(),
+                disputes: result["disputes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|dispute| {
+                        (
+                            ThreadKey::new(dispute[0].as_str().unwrap()).unwrap(),
+                            dispute[1].as_str().unwrap().to_owned(),
+                        )
+                    })
+                    .collect(),
             }),
             "question" => Some(WorkerResult::Question {
                 text: text("text"),
@@ -2578,18 +2616,26 @@ mod tests {
         assert!(!text.contains("never rebase"), "{text}");
     }
 
-    /// P2 Task 7: the agent's own review is gone (the Review step runs the reviewers); the
-    /// question about its fixes stays.
+    /// P2 Task 7: the agent's own review is gone (the Review step runs the reviewers). Issue
+    /// #31: a review finding the agent disagrees with is a `Dispute <key>:` block, never a
+    /// QUESTION that sends the user to a terminal; a thread's disagreement is its reply.
     #[test]
-    fn the_fix_paragraph_asks_for_the_self_review_question() {
+    fn the_fix_paragraph_asks_for_disputes_not_the_self_review_question() {
         let text = conflict_prompt(ConflictWay::Merge);
         assert!(!text.contains("review them yourself"), "{text}");
         assert!(!text.contains("Agent on Opus"), "{text}");
         assert!(text.contains("Do not review your own change"));
-        // An unpushed commit has no URL: the line names the SHA and the worktree.
+        assert!(!text.contains("review my fixes"), "{text}");
+        assert!(!text.contains("git diff <the PR's head>"), "{text}");
         assert!(text.contains(
-            "end with 'QUESTION: review my fixes at <sha> in /home/me/src/demo (git diff \
-             <the PR's head>..<sha>) | recommended: <publish, or what you would change>'."
+            "A dispute is a block at the end of your last message, under the PR text, right \
+             above your last line: a line 'Dispute <key>:' with the finding's key ('R1', …), \
+             then why the finding is wrong, with the evidence you verified"
+        ));
+        assert!(text.contains("never ask about a finding in a QUESTION line."));
+        assert!(text.contains(
+            "Where you disagree with a review thread, leave the code as it is and say why in its \
+             reply, with your evidence."
         ));
         assert!(!text.contains("compare URL"), "{text}");
     }
@@ -3673,6 +3719,7 @@ mod tests {
                         "The test covers it.\nReply to me: not a key.".to_owned()
                     ),
                 ],
+                disputes: Vec::new(),
             })
         );
         assert_eq!(
@@ -3680,12 +3727,47 @@ mod tests {
             Some(WorkerResult::Fixed {
                 sha: "3f9a2c1".to_owned(),
                 replies: Vec::new(),
+                disputes: Vec::new(),
             })
         );
         assert_eq!(WorkerResult::parse("FIXED: later"), None);
         for bad in ["t1", "T", "TT1", "T1x", "T12345678", ""] {
             assert_eq!(ThreadKey::new(bad), None, "{bad:?}");
         }
+    }
+
+    /// Issue #31: a `Dispute R<k>:` block above `FIXED:` names a review finding the Worker left
+    /// as it is, and why; it ends a `Reply` block before it, and the `Reply` grammar is as
+    /// before.
+    #[test]
+    fn a_fixed_line_gives_the_disputes_by_key() {
+        let text = "Title: Sort the list\n\n\
+                    It sorts by name.\n\
+                    Reply T1: Sorted (src/list.ts:12).\n\
+                    Dispute R2: v1.4.0 is tagged:\n\
+                    `git tag --list v1.4.0` prints it, so the entry goes in 1.5.0.\n\
+                    Dispute T3: not a review finding's key, still read.\n\
+                    FIXED: 3f9a2c1";
+        let key = |key: &str| ThreadKey::new(key).unwrap();
+        assert_eq!(
+            WorkerResult::parse(text),
+            Some(WorkerResult::Fixed {
+                sha: "3f9a2c1".to_owned(),
+                replies: vec![(key("T1"), "Sorted (src/list.ts:12).".to_owned())],
+                disputes: vec![
+                    (
+                        key("R2"),
+                        "v1.4.0 is tagged:\n`git tag --list v1.4.0` prints it, so the entry \
+                         goes in 1.5.0."
+                            .to_owned()
+                    ),
+                    (
+                        key("T3"),
+                        "not a review finding's key, still read.".to_owned()
+                    ),
+                ],
+            })
+        );
     }
 
     /// Ruling R1, P1 Task 10: the engine opens the PR, so an agent's `PR:` line is no result

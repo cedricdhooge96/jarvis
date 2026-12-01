@@ -1275,6 +1275,7 @@ pub(crate) fn rating_entry(
                     clean_up: None,
                     setup: None,
                     round: None,
+                    dispute: None,
                     asked_at: now.clone(),
                 },
             )

@@ -6,6 +6,7 @@ import gateJson from "../../../fixtures/samples/question-confirm-gate.json";
 import askMeJson from "../../../fixtures/samples/question-confirm-ask-me.json";
 import failJson from "../../../fixtures/samples/question-choice-fail.json";
 import cleanUpJson from "../../../fixtures/samples/question-choice-clean-up.json";
+import disputeJson from "../../../fixtures/samples/question-choice-dispute.json";
 import mergeJson from "../../../fixtures/samples/question-choice-merge.json";
 import usageJson from "../../../fixtures/samples/question-confirm-usage.json";
 import pickJson from "../../../fixtures/samples/question-choice-pick.json";
@@ -279,6 +280,43 @@ describe("the Ask me and failure cards", () => {
     expect(within(card).queryByRole("button", { name: /clarify/i })).toBeNull();
     await act(async () => fireEvent.click(option("fail-acme-demo-15-1", 2)));
     expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "fail-acme-demo-15-1", answer: "Leave it blocked" });
+  });
+
+  test("the dispute card shows the finding and the worker's reason, each option over its example, and takes the user's own words (issue #31)", async () => {
+    const app = mountApp({ fixture: seeded({ items: { "acme-demo-15": ITEM }, questions: { "dispute-acme-demo-15-1": disputeJson as Question } }) });
+    const card = await screen.findByTestId("question-dispute-acme-demo-15-1");
+
+    // Gold: the user acts.
+    expect(getComputedStyle(card).borderTopColor).toBe(GOLD);
+    expect(within(card).getByRole("heading").textContent).toBe("The worker disputes a review finding. Who is right?");
+    const facts = card.querySelector<HTMLElement>("[data-part=dispute]")!;
+    expect([...facts.querySelectorAll("dt")].map((term) => term.textContent)).toEqual(["Finding", "Reviewer", "Found by", "Worker"]);
+    expect([...facts.querySelectorAll("dd")].map((value) => value.textContent)).toEqual([
+      "Important · CHANGELOG.md:12",
+      "The entry belongs under 1.4.0, the version this change ships in.",
+      "claude",
+      "v1.4.0 is tagged: `git tag --list v1.4.0` prints it, so the entry goes under 1.5.0 (CHANGELOG.md:3).",
+    ]);
+    const radios = within(card).getAllByRole("radio");
+    expect(radios.map((radio) => radio.querySelector("[data-part=approach-name]")?.textContent)).toEqual([
+      "Worker is right: drop this finding",
+      "Reviewer is right: apply it",
+    ]);
+    expect(radios.map((radio) => radio.querySelector("[data-part=approach-note]")?.textContent)).toEqual(disputeJson.notes);
+    expect(card.textContent).toContain("Or answer in your own words: the worker and the next review read your answer.");
+    // Its free answer is the user's own ruling; the engine refuses a clarify.
+    expect(within(card).queryByRole("button", { name: /clarify/i })).toBeNull();
+    await userEvent.type(within(card).getByRole("textbox", { name: "Free answer" }), "Put it under 1.5.0.");
+    await userEvent.click(within(card).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(adds(app)).toHaveLength(1));
+    expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "dispute-acme-demo-15-1", answer: "Put it under 1.5.0." });
+  });
+
+  test("a dispute card's option is the answer, sent as written", async () => {
+    const app = mountApp({ fixture: seeded({ items: { "acme-demo-15": ITEM }, questions: { "dispute-acme-demo-15-1": disputeJson as Question } }) });
+    await screen.findByTestId("question-dispute-acme-demo-15-1");
+    await act(async () => fireEvent.click(option("dispute-acme-demo-15-1", 0)));
+    expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "dispute-acme-demo-15-1", answer: "Worker is right: drop this finding" });
   });
 
   test("a failure card on a Required step draws no Skip this step", async () => {

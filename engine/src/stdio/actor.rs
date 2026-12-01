@@ -1032,6 +1032,9 @@ fn own_review_order(
     };
     let mut order = review_order(store, item, sha, None)?;
     order.reviewers = review.runs();
+    // A review own step has its own findings: no dispute of the Review step's reaches it.
+    order.waivers = Vec::new();
+    order.answers = Vec::new();
     Some(OwnReviewOrder {
         step,
         review: order,
@@ -1117,6 +1120,8 @@ fn review_order(
             .cloned()
             .unwrap_or_else(|| prompt::shipped(PromptStep::Review)),
         known,
+        waivers: it.disputes.waivers.clone(),
+        answers: it.disputes.answers.clone(),
         repo,
     })
 }

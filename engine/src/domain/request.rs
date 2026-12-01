@@ -472,6 +472,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         merged_head: None,
         checked_ignored: None,
         review: None,
+        disputes: crate::domain::dispute::Disputes::default(),
         start_taken_back_at: None,
         held_for_yes: false,
         kept_from_batch: false,
@@ -650,6 +651,7 @@ fn ask(
             clean_up: None,
             setup: None,
             round: None,
+            dispute: None,
             asked_at: now.clone(),
         },
     );

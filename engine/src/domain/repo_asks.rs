@@ -167,6 +167,7 @@ pub(crate) fn reviewer_question(
         clean_up: None,
         setup: None,
         round: None,
+        dispute: None,
         asked_at: now.clone(),
     }
 }

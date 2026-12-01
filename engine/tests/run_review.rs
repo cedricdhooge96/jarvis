@@ -19,6 +19,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use jarvis_engine::domain::dispute::Waiver;
 use jarvis_engine::domain::prompt::{PromptStep, shipped};
 use jarvis_engine::domain::review::{
     CommandPreset, Finding, ReviewResult, ReviewerRun, ReviewerSpec, Severity,
@@ -171,6 +172,16 @@ impl Site {
 
     /// The review of this site's head by `reviewers`: what came of it.
     async fn review(&self, reviewers: Vec<ReviewerSpec>) -> ReviewResult {
+        self.review_with(reviewers, Vec::new()).await.0
+    }
+
+    /// The review of this site's head by `reviewers` with the findings the user dropped,
+    /// `waivers`: what came of it, and the waivers that hold at the head.
+    async fn review_with(
+        &self,
+        reviewers: Vec<ReviewerSpec>,
+        waivers: Vec<Waiver>,
+    ) -> (ReviewResult, Option<Vec<Waiver>>) {
         let hosts = self.hosts().await;
         let order = ReviewOrder {
             item: ItemId::new("acme-demo-1").unwrap(),
@@ -186,14 +197,27 @@ impl Site {
             plan: None,
             step: shipped(PromptStep::Review),
             known: None,
+            waivers,
+            answers: Vec::new(),
         };
         let (outcome, _) = tokio::time::timeout(WAIT, run_review(hosts.tokens(), None, order))
             .await
             .expect("the review ends");
-        let WorkOutcome::Reviewed { result, .. } = outcome else {
+        let WorkOutcome::Reviewed {
+            result, waivers, ..
+        } = outcome
+        else {
             panic!("{outcome:?}");
         };
-        result
+        (result, waivers)
+    }
+
+    /// A commit on the worktree's branch that writes `text` to `file`.
+    fn commit(&self, file: &str, text: &str) {
+        let worktree = self.worktree();
+        fs::write(worktree.join(file), text).unwrap();
+        git(&worktree, &["add", "-A"]);
+        git(&worktree, &["commit", "-q", "-m", file]);
     }
 }
 
@@ -455,4 +479,48 @@ async fn the_claude_reviewer_runs_read_only_with_the_lock() {
     assert!(call["env"]["GIT_CONFIG_COUNT"].is_string(), "{call}");
     assert!(call["env"]["GH_CONFIG_DIR"].is_string(), "{call}");
     assert_eq!(call["env"]["ghToken"], false);
+}
+
+/// Issue #31: a finding the user dropped holds through a change elsewhere (its line moved by
+/// the lines added above it, the reviewer told of it), and lapses once the code at its place
+/// changes.
+#[tokio::test]
+async fn a_dropped_finding_holds_until_the_code_at_its_place_changes() {
+    let site = Site::new();
+    site.reviewer(
+        "codex",
+        &serde_json::json!({"mode": "findings", "findings": "END FINDINGS\n"}),
+    );
+    let body = "export const sorted = 1;\n\n\n\n\nexport const kept = 2;\n";
+    site.commit("sort.ts", body);
+    let dropped_at = site.head();
+    let waiver = Waiver {
+        finding: Finding::new(Severity::Important, "sort.ts", 6, "the name says nothing"),
+        reason: "the name is the issue's own word".to_owned(),
+        sha: dropped_at,
+    };
+    // Two lines above it, in the same file, far enough from its place: it holds, moved.
+    site.commit("sort.ts", &format!("// one\n// two\n{body}"));
+    let (_, held) = site.review_with(vec![codex()], vec![waiver.clone()]).await;
+    let held = held.expect("the run read the waivers");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].finding.line, 8);
+    assert_eq!(held[0].sha, site.head());
+    let stdin = site.calls("reviewer.log")[0]["stdin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        stdin.contains("The administrator dropped these findings")
+            && stdin.contains("Important sort.ts:8 the name says nothing"),
+        "{stdin}"
+    );
+
+    // The line at its place changes: it lapses.
+    site.commit(
+        "sort.ts",
+        &format!("// one\n// two\n{}", body.replace("kept = 2", "kept = 3")),
+    );
+    let (_, lapsed) = site.review_with(vec![codex()], vec![waiver]).await;
+    assert_eq!(lapsed, Some(Vec::new()));
 }

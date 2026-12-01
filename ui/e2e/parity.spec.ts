@@ -3567,6 +3567,14 @@ const FAIL = {
   askedAt: "2026-10-30T09:59:00.000Z",
 };
 
+/** The dispute card of issue #31 for #109 (`fixtures/samples/question-choice-dispute.json` on a parity Item). */
+const DISPUTE_ID = "dispute-acme-demo-109-1";
+const DISPUTE = {
+  ...(JSON.parse(readFileSync(new URL("../../fixtures/samples/question-choice-dispute.json", import.meta.url), "utf8")) as Record<string, unknown>),
+  item: "acme-demo-109",
+  askedAt: "2026-10-30T09:59:30.000Z",
+};
+
 /** Board 5.14's strip of a Research Item at R1 (D6): its seven steps, as the engine numbers them. */
 const RESEARCH_STRIP: StepStrip = {
   marks: [
@@ -3676,6 +3684,26 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(card.getByRole("button", { name: /clarify/i })).toHaveCount(0);
       await calm(page);
       await checkAndSave(page, "the failure card", `${shots}card-fail.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("the dispute card is today's gold choice: the finding and the worker's reason over its options (issue #31)", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { questions: { [DISPUTE_ID]: DISPUTE } });
+      const grew = await showCardOf(page, "acme-demo-109", DISPUTE_ID);
+      const card = page.getByTestId(`question-${DISPUTE_ID}`);
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("heading")).toHaveText("The worker disputes a review finding. Who is right?");
+      await expect(card.locator("[data-part=dispute] dt")).toHaveText(["Finding", "Reviewer", "Found by", "Worker"]);
+      await expect(card.locator("[data-part=approach-name]")).toHaveText(["Worker is right: drop this finding", "Reviewer is right: apply it"]);
+      // The free answer is the user's own ruling; no "I need to clarify".
+      await expect(card.getByRole("textbox")).toHaveCount(1);
+      await expect(card.getByRole("button", { name: /clarify/i })).toHaveCount(0);
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "the dispute card", `${shots}card-dispute.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }

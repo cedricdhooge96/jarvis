@@ -266,6 +266,7 @@ fn route_choice_offering(
         clean_up: None,
         setup: None,
         round: None,
+        dispute: None,
         asked_at: now.clone(),
     }
 }
@@ -299,6 +300,7 @@ pub(crate) fn pick_choice(
         clean_up: None,
         setup: None,
         round: Some(round),
+        dispute: None,
         asked_at: now.clone(),
     }
 }
