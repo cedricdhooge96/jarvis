@@ -26,9 +26,10 @@ import { plannedFirst } from "../model/startCard";
 import type { Repos } from "../model/setups";
 import { permissionsEditTarget, setupEditTarget, type SetupTarget } from "../model/setupCard";
 import { needsYouRows, openAsks, questionLists, questionsFor } from "../model/questionColumn";
+import { focusOf, focusQueue, queueItems, questionsUnderChip } from "../model/questionQueue";
 import { repoAndNumber } from "../model/items";
 import { requestCellId, shownRequests } from "../model/request";
-import { isWritable, toViewModel } from "../model/hud";
+import { groupsUnderChip, isWritable, toViewModel } from "../model/hud";
 import { spokenLine } from "../model/spoken";
 import { boardErrorText, pausedText, questionAlertText, shownBanner } from "../model/banner";
 import { liveNotice } from "../model/machines";
@@ -156,6 +157,8 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
   const [wantedBatch, setWantedBatch] = useState<ChipValue>(ALL);
   // The Items the next-day strip's Show filtered the hive to (the away chip, D8); null: no away chip.
   const [awayIds, setAwayIds] = useState<ItemId[] | null>(null);
+  // The focus queue's cards the user put at its end (issue #13), in the order skipped; this page's only.
+  const [skipped, setSkipped] = useState<QuestionId[]>([]);
   const chooseChip = useCallback((value: ChipValue) => {
     setWantedBatch(value);
     if (value !== AWAY) {
@@ -384,7 +387,8 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
     }
   }
   const selectedRequest = requests.find((request) => requestCellId(request.id) === selectedId) ?? null;
-  const selected = selectedRequest ? null : (model.hexes.find((hex) => hex.id === selectedId) ?? model.hexes[0] ?? null);
+  // Issue #13: the shown chip's cells only; with none, nothing from another batch is selected.
+  const selected = selectedRequest ? null : (hiveHexes.find((hex) => hex.id === selectedId) ?? hiveHexes[0] ?? null);
   const itemsById = new Map(inputs.items.map((item) => [item.id, item]));
   // A start card's batch, the model chip's words and bounds, the rows planned first (`startCardOf`).
   const batches = inputs.workspace?.batches ?? NO_BATCHES;
@@ -395,15 +399,33 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
     plansFirst: plannedFirst(inputs.questions, itemsById, inputs.commands, flows),
   };
   const selectedItem = selected ? itemsById.get(selected.id) : undefined;
-  const { shown, elsewhere } = questionsFor(inputs.questions, {
-    itemIds: new Set(model.hexes.map((hex) => hex.id)),
+  // Issue #13: the chip filters the Questions as it filters the hive; the rating Questions wait in one focus queue,
+  // dispatch order, and the column shows one of them (the selected Item's first, else the queue's head).
+  const board = new Set(model.hexes.map((hex) => hex.id));
+  const chipQuestions = questionsUnderChip(inputs.questions, { shown: shownBatch, cells: new Set(hiveHexes.map((hex) => hex.id)), board });
+  const queue = focusQueue(chipQuestions, inputs.items, skipped);
+  const focus = focusOf(queue, selected?.id ?? null);
+  const queued = new Set(queue.filter((question) => question !== focus).map((question) => question.id));
+  const columnQuestions = chipQuestions.filter((question) => !queued.has(question.id));
+  const { shown, elsewhere } = questionsFor(columnQuestions, {
+    itemIds: board,
     selectedItemId: selected?.id ?? null,
     batches,
+    focusId: focus?.id ?? null,
   });
   const { open, closed } = questionLists(shown);
-  // Board 7.6: a phone lists every open card first, whatever is selected; a row opens its card.
-  const needsYou = needsYouRows(inputs.questions, itemsById);
+  // Board 7.6: a phone lists every open card first, whatever is selected; a row opens its card. The queue is its one row.
+  const needsYou = needsYouRows(columnQuestions, itemsById);
   const asks = openAsks(open);
+  /** The focus queue's Skip for now: the card goes to the queue's end, and the next card's Item is selected. */
+  function skip(id: QuestionId) {
+    const after = [...skipped.filter((each) => each !== id), id];
+    setSkipped(after);
+    const next = focusQueue(chipQuestions, inputs.items, after)[0];
+    if (next?.item && next.id !== id) {
+      select(next.item);
+    }
+  }
   const hasOpenQuestion = model.questionCards.length > 0;
   const writable = isWritable(engine);
   // P5-R39: Try again of a failed clone an Item waits for (its panel, its start-card row), the desktop's action.
@@ -584,7 +606,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
               className="flex min-w-0 flex-col items-center gap-3 wide:min-h-0 wide:[container-type:size] max-wide:contents"
               aria-label="Reactor"
             >
-              <Reactor reactorState={model.reactorState} groups={model.groups} doneToday={model.doneToday} usage={model.usage} lastData={view.snapshotAt} />
+              <Reactor reactorState={model.reactorState} groups={groupsUnderChip(model.groups, hiveHexes, shownBatch)} doneToday={model.doneToday} usage={model.usage} lastData={view.snapshotAt} />
               {/* The slot stays when empty; a new Item's ring draws in afresh. */}
               {/*
                 A width container: the PR view lays out by the reactor column's width (Ruling 2-R32) and fits unscrolled.
@@ -692,7 +714,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                   */}
                   {needsYou.length > 0 ? (
                     <div className={NARROW_ONLY}>
-                      <NeedsYouList count={needsYou.length}>
+                      <NeedsYouList count={needsYou.length + queued.size}>
                         {needsYou.map((row) => (
                           <NeedsYouList.Row key={row.id} kind={row.kind} title={row.title} data-question={row.id} onClick={() => openFromNotification({ item: row.item, question: row.id })} />
                         ))}
@@ -713,8 +735,9 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
                       onCloneAgain={cloneAgain}
                       role={role}
                       gateway={snapshot?.gateway ?? null}
-                      position={asks.findIndex(({ id }) => id === question.id) + 1}
-                      total={asks.length}
+                      position={question.id === focus?.id ? queue.indexOf(focus) + 1 : asks.findIndex(({ id }) => id === question.id) + 1}
+                      total={question.id === focus?.id ? queue.length : asks.length}
+                      queue={question.id === focus?.id ? { items: queueItems(queue), onSkip: queue.length > 1 ? () => skip(question.id) : null } : null}
                       isEntering={moving.entering.has(question.id)}
                       showsTldr={selectedRequest !== null || question.item !== selected?.id}
                       drafts={drafts}

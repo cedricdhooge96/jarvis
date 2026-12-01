@@ -4,7 +4,8 @@
  * agent tool's plan (`workspace.usage`), the two usage rules (`settings.usageRules`, a `settings` doc: "Ask me before a
  * start when the week is above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
  * off), the rate card's threshold (`settings.rateAskAbove`, spec §5.4: "Rate these N Items?" above it, 10 by default),
- * and "What holds work now" (the snapshot's `holds`). Every value waits for Apply (spec S2). Pure: no React, no
+ * the rating Questions at once (`settings.questionsAtOnce`, issue #13: a batch holds at most this many open rating
+ * Questions, its ratings in flight counted with them, before it rates more; 4 by default), and "What holds work now" (the snapshot's `holds`). Every value waits for Apply (spec S2). Pure: no React, no
  * transport.
  */
 import type { HoldLine } from "../../protocol/generated/HoldLine";
@@ -52,7 +53,10 @@ export const LIMITS_HELP = {
   askAbove: "Above this share of the week's usage, every start asks you first with a usage card. Jarvis reads the usage from the agent tool's own calls. Example: 80 %.",
   holdAbove:
     "Above this share of either usage window, five hours or seven days, starts wait with no card, and so do the one-shot calls such as ratings and reviews. They go on once the usage drops. Example: 95 %.",
-  rateAskAbove: "When a batch would rate more Items than this, it asks you first: Rate these Items?, Rate or Not now. Each rating is a call of the agent tool. Example: 10.",
+  rateAskAbove:
+    "When a batch would rate more Items than this, it asks you first: Rate these Items?, with Rate 10 (the first ones, the next as they start), Rate all or Not now. Each rating is a call of the agent tool. Example: 10.",
+  questionsAtOnce:
+    "How many rating questions of a batch may wait for you at the same time. A batch rates its next Items only while fewer wait, and a rating on its way counts as one. Example: 4.",
 } as const;
 
 /** Why a threshold is refused: the meters count 0 to 100. */
@@ -65,6 +69,14 @@ export const MAX_RATE_ASK_ABOVE = 999;
 
 /** Why the rate card's threshold is refused: the engine's `settings` doc takes 1 to 999. */
 export const RATE_ASK_RANGE = `A whole number from ${MIN_RATE_ASK_ABOVE} to ${MAX_RATE_ASK_ABOVE}.`;
+
+/** The rating Questions at once (issue #13): a batch's open rating Questions, its ratings in flight with them. */
+export const DEFAULT_QUESTIONS_AT_ONCE = 4;
+export const MIN_QUESTIONS_AT_ONCE = 1;
+export const MAX_QUESTIONS_AT_ONCE = 20;
+
+/** Why the rating Questions at once are refused: the engine's `settings` doc takes 1 to 20. */
+export const QUESTIONS_RANGE = `A whole number from ${MIN_QUESTIONS_AT_ONCE} to ${MAX_QUESTIONS_AT_ONCE}.`;
 
 /** Why agents at once is refused: the engine's `hosts.set` takes 1 to 4. */
 export const AGENTS_RANGE = `From ${MIN_AGENTS} to ${MAX_AGENTS} agents at once.`;
@@ -90,6 +102,9 @@ export const ruleAtKey = (rule: UsageRule): SettingKey => `${RULE_PREFIX}${rule}
 /** The key of the rate card's threshold (`settings.rateAskAbove`). */
 export const RATE_ASK_KEY: SettingKey = `${RULE_PREFIX}rateAskAbove`;
 
+/** The key of the rating Questions at once (`settings.questionsAtOnce`, issue #13). */
+export const QUESTIONS_KEY: SettingKey = `${RULE_PREFIX}questionsAtOnce`;
+
 /** The rule and part a usage key names; null for another key. */
 function ruleKeyOf(key: SettingKey): { rule: UsageRule; part: "on" | "at" } | null {
   for (const rule of USAGE_RULES) {
@@ -104,7 +119,7 @@ function ruleKeyOf(key: SettingKey): { rule: UsageRule; part: "on" | "at" } | nu
 }
 
 /** Whether `key` is a threshold's: a field's text for it is staged as its number (`NUMBER_KEYS`). */
-export const THRESHOLD_KEYS: readonly SettingKey[] = [...USAGE_RULES.map(ruleAtKey), RATE_ASK_KEY];
+export const THRESHOLD_KEYS: readonly SettingKey[] = [...USAGE_RULES.map(ruleAtKey), RATE_ASK_KEY, QUESTIONS_KEY];
 
 const percent = (value: SettingValue) => `${String(value)} %`;
 
@@ -133,6 +148,17 @@ export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
       show: (value) => `${String(value)} Items`,
     };
   }
+  if (key === QUESTIONS_KEY) {
+    return {
+      section: "limits",
+      crumb: CRUMB,
+      label: "Rating questions at once",
+      keywords: ["rate", "rating", "questions", "wave", "batch", "at once", LIMITS_HELP.questionsAtOnce],
+      help: LIMITS_HELP.questionsAtOnce,
+      fallback: DEFAULT_QUESTIONS_AT_ONCE,
+      show: (value) => String(value),
+    };
+  }
   const named = ruleKeyOf(key);
   if (named === null) {
     return null;
@@ -159,6 +185,12 @@ export function rateAskAboveOf(inbox: readonly InboxEntry[]): number {
   return newest?.kind === "settings" && newest.rateAskAbove !== undefined ? newest.rateAskAbove : DEFAULT_RATE_ASK_ABOVE;
 }
 
+/** The rating Questions at once that hold now (issue #13): the newest `settings` doc's `questionsAtOnce`, else 4. */
+export function questionsAtOnceOf(inbox: readonly InboxEntry[]): number {
+  const newest = inbox.filter((entry) => entry.kind === "settings").toSorted(byTaking).at(-1);
+  return newest?.kind === "settings" && newest.questionsAtOnce !== undefined ? newest.questionsAtOnce : DEFAULT_QUESTIONS_AT_ONCE;
+}
+
 /** A setting whose source is its value: the default when it equals it (a host's number and a rule have no layer). */
 function valued(key: SettingKey, live: SettingValue): Setting[] {
   const descriptor = limitsDescriptorOf(key);
@@ -179,7 +211,9 @@ export function limitsSettingsOf(view: Pick<SettingsView, "hosts" | "inbox" | "r
   });
   // The rate card's threshold is a usage limit too (spec §5.4, §10 rule 7): set at the desktop.
   const rateSetting = view.role !== "desktop" ? [] : valued(RATE_ASK_KEY, rateAskAboveOf(view.inbox));
-  return [...machines, ...ruleSettings, ...rateSetting];
+  // So are the rating Questions at once (issue #13): the same doc's.
+  const questionsSetting = view.role !== "desktop" ? [] : valued(QUESTIONS_KEY, questionsAtOnceOf(view.inbox));
+  return [...machines, ...ruleSettings, ...rateSetting, ...questionsSetting];
 }
 
 /** Why `value` cannot be staged for a limits setting, or null (null too for any other key). */
@@ -193,13 +227,16 @@ export function limitsRefusal(key: SettingKey, value: SettingValue): string | nu
   if (key === RATE_ASK_KEY) {
     return typeof value === "number" && Number.isInteger(value) && value >= MIN_RATE_ASK_ABOVE && value <= MAX_RATE_ASK_ABOVE ? null : RATE_ASK_RANGE;
   }
+  if (key === QUESTIONS_KEY) {
+    return typeof value === "number" && Number.isInteger(value) && value >= MIN_QUESTIONS_AT_ONCE && value <= MAX_QUESTIONS_AT_ONCE ? null : QUESTIONS_RANGE;
+  }
   return null;
 }
 
 /**
  * Apply's limits steps: one `hosts.set` with the whole list, each staged machine's agents at once over the snapshot's
- * (`configsOf`), then one `settings` doc with both rules and the rate card's threshold, the staged parts over what holds
- * (`usageRulesOf`, `rateAskAboveOf`). A key whose
+ * (`configsOf`), then one `settings` doc with both rules, the rate card's threshold and the rating Questions at once,
+ * the staged parts over what holds (`usageRulesOf`, `rateAskAboveOf`, `questionsAtOnceOf`). A key whose
  * machine went away is never sent; a remote tab sends no `hosts.set` (it has no such key).
  */
 export function limitsApplySteps(view: SettingsView, staged: readonly { setting: Setting; value: SettingValue }[], now: number): ApplyStep[] {
@@ -230,7 +267,8 @@ export function limitsApplySteps(view: SettingsView, staged: readonly { setting:
     return named === null ? [] : [{ key: setting.key, ...named, value }];
   });
   const rate = staged.find(({ setting }) => setting.key === RATE_ASK_KEY);
-  if (rules.length === 0 && rate === undefined) {
+  const questions = staged.find(({ setting }) => setting.key === QUESTIONS_KEY);
+  if (rules.length === 0 && rate === undefined && questions === undefined) {
     return hostsStep;
   }
   const live = usageRulesOf(view.inbox);
@@ -244,11 +282,17 @@ export function limitsApplySteps(view: SettingsView, staged: readonly { setting:
   // The doc is a whole layer (the engine's `protocol::gate`): it carries the rate card's threshold that holds too, left
   // out only at its default, so a rules change never resets it, nor a threshold change the rules.
   const rateAskAbove = typeof rate?.value === "number" ? rate.value : rateAskAboveOf(view.inbox);
+  const questionsAtOnce = typeof questions?.value === "number" ? questions.value : questionsAtOnceOf(view.inbox);
   const doc = inboxDoc<Extract<InboxDoc, { kind: "settings" }>>(
-    rateAskAbove === DEFAULT_RATE_ASK_ABOVE ? { kind: "settings", usageRules } : { kind: "settings", usageRules, rateAskAbove },
+    {
+      kind: "settings",
+      usageRules,
+      ...(rateAskAbove === DEFAULT_RATE_ASK_ABOVE ? {} : { rateAskAbove }),
+      ...(questionsAtOnce === DEFAULT_QUESTIONS_AT_ONCE ? {} : { questionsAtOnce }),
+    },
     now,
   );
-  const keys = [...rules.map(({ key }) => key), ...(rate === undefined ? [] : [RATE_ASK_KEY])];
+  const keys = [...rules.map(({ key }) => key), ...(rate === undefined ? [] : [RATE_ASK_KEY]), ...(questions === undefined ? [] : [QUESTIONS_KEY])];
   return [...hostsStep, { keys, send: { kind: "doc", doc } }];
 }
 

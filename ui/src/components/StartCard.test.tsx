@@ -400,15 +400,15 @@ describe("a loose Item's start card (P3-B A, D5)", () => {
 });
 
 describe("the rate card (board 4.5)", () => {
-  test("the_rate_card_asks_rate_these_n: its options are buttons, Rate first in gold", async () => {
+  test("the_rate_card_asks_rate_these_n: its options are buttons, Rate 10 first in gold (issue #13)", async () => {
     const rate: Question = {
       kind: "confirm",
       item: null,
       repo: "",
       question: "Rate these 24 Items?",
       recommended: null,
-      evidence: "A source with more than 10 Items asks first.",
-      options: ["Rate", "Not now"],
+      evidence: "This can ask up to 96 Questions. Rate 10 rates the first 10 and the next ones as these start.",
+      options: ["Rate 10", "Rate all", "Not now"],
       draft: null,
       askedAt: ASKED,
     };
@@ -416,12 +416,13 @@ describe("the rate card (board 4.5)", () => {
 
     expect(card.textContent).toMatch(/^START\? · BATCH My iteration/);
     expect(within(card).getByRole("heading").textContent).toBe("Rate these 24 Items?");
-    expect(within(card).getByText("A source with more than 10 Items asks first.")).toBeTruthy();
+    expect(within(card).getByText(/^This can ask up to 96 Questions\./)).toBeTruthy();
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Rate 10", "Rate all", "Not now"]);
     // Issue #12: whose issues the batch takes, before any rating.
     expect(card.querySelector("[data-part=assignees]")?.textContent).toBe("Filter: assigned to me");
     expect(within(card).queryByLabelText("Free answer")).toBeNull();
-    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Rate" })));
-    expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "run-rate-1", answer: "Rate" });
+    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Rate 10" })));
+    expect(adds(app)[0]?.doc).toMatchObject({ kind: "answer", question: "run-rate-1", answer: "Rate 10" });
   });
 });
 

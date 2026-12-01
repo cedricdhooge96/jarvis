@@ -89,6 +89,8 @@ mod own_steps;
 mod pause;
 mod permission_relay;
 mod poll_and_caps;
+/// Issue #13: a large batch rates in waves.
+mod rate_pace;
 mod reconcile;
 mod results_and_commands;
 mod resume;

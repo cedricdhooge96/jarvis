@@ -143,6 +143,7 @@ fn with_rules(
                 hold_above,
             }),
             rate_ask_above: None,
+            questions_at_once: None,
             at: at(NOW),
             done_at: Some(at(NOW)),
             note: None,

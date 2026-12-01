@@ -71,6 +71,9 @@ pub(crate) enum InboxDocError {
     /// A `settings` doc's `rateAskAbove` is outside [`RATE_ASK_RANGE`].
     #[error("rateAskAbove must be 1 to 999, not {0}")]
     RateAskAbove(u16),
+    /// A `settings` doc's `questionsAtOnce` is outside [`QUESTIONS_AT_ONCE_RANGE`] (issue #13).
+    #[error("questionsAtOnce must be 1 to 20, not {0}")]
+    QuestionsAtOnce(u16),
     /// A command of a type that names an Item without one, or one with an Item that names none.
     #[error("{0}")]
     CommandItem(&'static str),
@@ -209,6 +212,26 @@ pub(crate) const RATE_ASK_ABOVE: u16 = 10;
 /// without a question); the HUD's range too.
 pub(crate) const RATE_ASK_RANGE: RangeInclusive<u16> = 1..=999;
 
+/// Why a `settings` doc's values are refused: a usage rule's percent outside
+/// [`USAGE_PERCENT`], a `rateAskAbove` outside [`RATE_ASK_RANGE`], a `questionsAtOnce`
+/// outside [`QUESTIONS_AT_ONCE_RANGE`], in that order.
+fn settings_refusal(
+    usage_rules: Option<UsageRules>,
+    rate_ask_above: Option<u16>,
+    questions_at_once: Option<u16>,
+) -> Result<(), InboxDocError> {
+    if let Some(percent) = usage_rules.and_then(UsageRules::percent_out_of_range) {
+        return Err(InboxDocError::UsagePercent(percent));
+    }
+    if let Some(above) = rate_ask_above.filter(|above| !RATE_ASK_RANGE.contains(above)) {
+        return Err(InboxDocError::RateAskAbove(above));
+    }
+    match questions_at_once.filter(|limit| !QUESTIONS_AT_ONCE_RANGE.contains(limit)) {
+        Some(limit) => Err(InboxDocError::QuestionsAtOnce(limit)),
+        None => Ok(()),
+    }
+}
+
 /// The rate card's threshold the user set: the newest taken `settings` doc's `rateAskAbove`
 /// ([`InboxDoc::taking_order`], the doc a whole layer as for [`UsageRules::of_inbox`]), else
 /// [`RATE_ASK_ABOVE`].
@@ -226,6 +249,33 @@ pub(crate) fn rate_ask_above(inbox: &BTreeMap<InboxId, InboxDoc>) -> u16 {
         .max_by(|(left, _), (right, _)| left.cmp(right))
         .and_then(|(_, above)| above)
         .unwrap_or(RATE_ASK_ABOVE)
+}
+
+/// How many open rating Questions a batch holds, its ratings in flight counted with them, before
+/// it rates more, when no taken `settings` doc names its own (issue #13, `rating_pace`).
+pub(crate) const QUESTIONS_AT_ONCE: u16 = 4;
+
+/// The limit a `settings` doc may name (`questionsAtOnce`): at least one (0 would never rate),
+/// at most 20; the HUD's range too.
+pub(crate) const QUESTIONS_AT_ONCE_RANGE: RangeInclusive<u16> = 1..=20;
+
+/// The open rating Questions a batch holds before it rates more (issue #13): the newest taken
+/// `settings` doc's `questionsAtOnce` (the doc a whole layer, as for [`rate_ask_above`]), else
+/// [`QUESTIONS_AT_ONCE`].
+#[must_use]
+pub(crate) fn questions_at_once(inbox: &BTreeMap<InboxId, InboxDoc>) -> u16 {
+    inbox
+        .iter()
+        .filter(|(_, doc)| doc.done_at().is_some())
+        .filter_map(|(id, doc)| match doc {
+            InboxDoc::Settings {
+                questions_at_once, ..
+            } => Some((doc.taking_order(id), *questions_at_once)),
+            _ => None,
+        })
+        .max_by(|(left, _), (right, _)| left.cmp(right))
+        .and_then(|(_, limit)| limit)
+        .unwrap_or(QUESTIONS_AT_ONCE)
 }
 
 impl UsageRules {
@@ -459,6 +509,13 @@ pub enum InboxDoc {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         rate_ask_above: Option<u16>,
+        /// How many open rating Questions a batch holds, its ratings in flight counted with
+        /// them, before it rates more (issue #13, `rating_pace`), 1 to 20
+        /// ([`QUESTIONS_AT_ONCE_RANGE`]); absent: [`QUESTIONS_AT_ONCE`]. Part of the same whole
+        /// layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        questions_at_once: Option<u16>,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.
@@ -959,7 +1016,8 @@ impl InboxDoc {
     ///
     /// # Errors
     /// [`InboxDocError::AgentsAtOnce`] outside 1 to 4, [`InboxDocError::UsagePercent`] outside
-    /// 1 to 100, [`InboxDocError::RateAskAbove`] outside 1 to 999, and the other rules' errors.
+    /// 1 to 100, [`InboxDocError::RateAskAbove`] outside 1 to 999,
+    /// [`InboxDocError::QuestionsAtOnce`] outside 1 to 20, and the other rules' errors.
     pub(crate) fn validate(&self) -> Result<(), InboxDocError> {
         match self {
             Self::NewBatch { agents_at_once, .. }
@@ -970,15 +1028,11 @@ impl InboxDoc {
                 Err(InboxDocError::AgentsAtOnce(*agents_at_once))
             }
             Self::Settings {
-                usage_rules: Some(rules),
+                usage_rules,
+                rate_ask_above,
+                questions_at_once,
                 ..
-            } if rules.percent_out_of_range().is_some() => Err(InboxDocError::UsagePercent(
-                rules.percent_out_of_range().unwrap_or_default(),
-            )),
-            Self::Settings {
-                rate_ask_above: Some(above),
-                ..
-            } if !RATE_ASK_RANGE.contains(above) => Err(InboxDocError::RateAskAbove(*above)),
+            } => settings_refusal(*usage_rules, *rate_ask_above, *questions_at_once),
             Self::Command {
                 command: CommandType::Pause | CommandType::Resume,
                 item: Some(_),
@@ -1180,7 +1234,8 @@ mod rules {
     use std::collections::BTreeMap;
 
     use super::{
-        CommandType, InboxDoc, InboxDocError, RATE_ASK_ABOVE, inbox_names_asset, rate_ask_above,
+        CommandType, InboxDoc, InboxDocError, QUESTIONS_AT_ONCE, RATE_ASK_ABOVE, inbox_names_asset,
+        questions_at_once, rate_ask_above,
     };
     use crate::domain::{AssetId, InboxId, QuestionId, Timestamp};
     use serde_json::{Value, json};
@@ -1444,6 +1499,43 @@ mod rules {
             taken(Value::Null, "2026-11-20T11:00:00.000Z"),
         );
         assert_eq!(rate_ask_above(&inbox), RATE_ASK_ABOVE);
+    }
+
+    /// Issue #13: the open rating Questions a batch holds before it rates more, 1 to 20, and
+    /// the newest taken `settings` doc's value holds (absent: 4).
+    #[test]
+    fn questions_at_once_is_1_to_20_and_the_newest_doc_holds() {
+        let settings = |limit: u16| doc(&json!({"kind": "settings", "questionsAtOnce": limit}));
+        assert_eq!(settings(1).validate(), Ok(()));
+        assert_eq!(settings(20).validate(), Ok(()));
+        assert_eq!(
+            settings(0).validate(),
+            Err(InboxDocError::QuestionsAtOnce(0))
+        );
+        assert_eq!(
+            settings(21).validate(),
+            Err(InboxDocError::QuestionsAtOnce(21))
+        );
+        let taken = |limit: Value, at: &str| {
+            let mut entry = json!({"kind": "settings", "at": at, "doneAt": at, "note": null});
+            if !limit.is_null() {
+                entry["questionsAtOnce"] = limit;
+            }
+            serde_json::from_value::<InboxDoc>(entry).unwrap()
+        };
+        let mut inbox = BTreeMap::new();
+        assert_eq!(questions_at_once(&inbox), QUESTIONS_AT_ONCE);
+        inbox.insert(
+            InboxId::new("1793353500000-settings-a").unwrap(),
+            taken(json!(2), "2026-11-20T10:00:00.000Z"),
+        );
+        assert_eq!(questions_at_once(&inbox), 2);
+        // A newer doc that names none is the default again: the doc is a whole layer.
+        inbox.insert(
+            InboxId::new("1793353600000-settings-b").unwrap(),
+            taken(Value::Null, "2026-11-20T11:00:00.000Z"),
+        );
+        assert_eq!(questions_at_once(&inbox), QUESTIONS_AT_ONCE);
     }
 
     fn command(extra: &Value) -> InboxDoc {

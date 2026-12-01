@@ -47,7 +47,8 @@ async function mountGates(pr: Partial<Pr> & { gates?: unknown }, overrides: Part
   mountApp({
     fixture: seeded({
       items: { "acme-demo-101": reviewItem(pr, overrides), "acme-demo-102": asking },
-      questions: { "acme-demo-102-1": { ...SAMPLES.choice, item: "acme-demo-102" } },
+      // A confirm, not a rating's choice: the focus queue (issue #13) shows a rating card whatever is selected.
+      questions: { "acme-demo-102-1": { ...SAMPLES.confirm, item: "acme-demo-102" } },
     }),
   });
   const cell = await screen.findByTestId("hex-acme-demo-101");

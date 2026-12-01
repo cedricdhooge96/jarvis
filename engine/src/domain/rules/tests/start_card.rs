@@ -364,12 +364,13 @@ fn boarded_over(n: u32) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
 }
 
 /// Spec §5.4: a source with more than ten Items to rate asks "Rate these N Items?" first
-/// (`b1-rate-<k>`, Rate or Not now) and rates nothing; no start card is asked while it waits;
-/// Rate rates them all. Ten Items rate at once.
+/// (`b1-rate-<k>`, Rate 10, Rate all or Not now, issue #13) and rates nothing; no start card is
+/// asked while it waits; Rate (an old card's answer) rates them all, in waves of 4 (issue #13).
+/// Ten Items ask no card: their first wave rates at once.
 #[test]
 fn a_source_over_ten_items_asks_rate_first() {
     let (ten, _) = boarded_over(10);
-    assert_eq!(rates(&ten).len(), 10);
+    assert_eq!(rates(&ten).len(), 4);
     assert_eq!(ten.asked, Vec::<QuestionId>::new());
 
     let (patch, inbox) = boarded_over(11);
@@ -385,7 +386,7 @@ fn a_source_over_ten_items_asks_rate_first() {
     let state = patch.state.unwrap();
     let card = &state.questions[&qid("b1-rate-1")];
     assert_eq!(card.text(), "Rate these 11 Items?");
-    assert_eq!(card.options(), ["Rate", "Not now"]);
+    assert_eq!(card.options(), ["Rate 10", "Rate all", "Not now"]);
     assert_eq!(
         crate::domain::batch_view::focus_of_question(&state, &qid("b1-rate-1")),
         Some(crate::domain::batch_view::Focus::Batch(first_batch())),
@@ -398,11 +399,12 @@ fn a_source_over_ten_items_asks_rate_first() {
     );
 
     let (rate, _) = answered(&state, &inbox, &qid("b1-rate-1"), "Rate", &[], &json!([]));
-    assert_eq!(rates(&rate).len(), 11);
+    assert_eq!(rates(&rate).len(), 4);
 }
 
 /// Issue #12: before any paid call, the rate card says how many of its Items are other people's
 /// issues (the board's assignees, the user not among them); with none, it says nothing of them.
+/// Issue #13: first, how many Questions they can ask, and what Rate 10 does.
 #[test]
 fn the_rate_card_counts_other_peoples_items() {
     let (state, inbox) = begin(&HudState::default(), START);
@@ -422,8 +424,9 @@ fn the_rate_card_counts_other_peoples_items() {
     };
     assert_eq!(
         evidence,
-        "3 of them are assigned to other people. Each rating is one paid call. Not now closes \
-         the batch."
+        "This can ask up to 44 Questions. Rate 10 rates the first 10 and the next ones as \
+         these start. 3 of them are assigned to other people. Each rating is one paid call. Not \
+         now closes the batch."
     );
 
     let (mine, _) = boarded_over(11);
@@ -433,7 +436,8 @@ fn the_rate_card_counts_other_peoples_items() {
     };
     assert_eq!(
         evidence,
-        "Each rating is one paid call. Not now closes the batch."
+        "This can ask up to 44 Questions. Rate 10 rates the first 10 and the next ones as \
+         these start. Each rating is one paid call. Not now closes the batch."
     );
 }
 
@@ -446,6 +450,7 @@ fn boarded_over_with(n: u32, rate_ask_above: u16) -> Patch {
         InboxDoc::Settings {
             usage_rules: None,
             rate_ask_above: Some(rate_ask_above),
+            questions_at_once: None,
             at: at(NOW),
             done_at: Some(at(NOW)),
             note: None,
@@ -456,11 +461,12 @@ fn boarded_over_with(n: u32, rate_ask_above: u16) -> Patch {
 }
 
 /// Spec §5.4, "the number is a setting" (final review I2): the user's `rateAskAbove` moves the
-/// rate card's threshold. At 20, eleven Items rate at once; at 3, four ask first.
+/// rate card's threshold. At 20, eleven Items ask no card (their first wave of 4 rates at once,
+/// issue #13); at 3, four ask first.
 #[test]
 fn the_rate_cards_threshold_is_the_users_setting() {
     let eleven = boarded_over_with(11, 20);
-    assert_eq!(rates(&eleven).len(), 11);
+    assert_eq!(rates(&eleven).len(), 4);
     assert_eq!(eleven.asked, Vec::<QuestionId>::new());
 
     let four = boarded_over_with(4, 3);

@@ -786,7 +786,8 @@ fn wants_a_rating(item: &Item) -> bool {
 /// [`to_rate`] rates, a rating can be made of it, and nothing holds its rating: not `parked`
 /// (an answer it awaits), not under its batch's unanswered or Not now rate card (`rate_held`,
 /// the groups whose ratings wait for their card, `start_card::rate_cards_waiting`), not held by the
-/// pause or the usage hold. A failed rating leaves it `blocked`, so not in flight.
+/// pause or the usage hold, nor for a later wave of its batch (issue #13, `rating_pace`). A
+/// failed rating leaves it `blocked`, so not in flight.
 #[must_use]
 pub(crate) fn rating_in_flight(
     state: &HudState,
@@ -807,11 +808,21 @@ pub(crate) fn rating_in_flight(
             .paused
             .as_ref()
             .is_some_and(|paused| paused.held.iter().any(its_rating));
+    // Issue #13: a batch's rating held for a later wave waits (`rating_pace`).
+    let paced = match &focus {
+        super::batch_view::Focus::Batch(batch) => state
+            .workspace
+            .batches
+            .get(batch)
+            .is_some_and(|batch| batch.pace.held.contains(id)),
+        super::batch_view::Focus::Loose => false,
+    };
     wants_a_rating(item)
         && subject_of(item).is_some()
         && !parked.contains(id)
         && !held
         && !rate_held.contains(&focus)
+        && !paced
 }
 
 /// What an Item is rated on: its issue, or a request's text; none for an Item that is

@@ -257,6 +257,13 @@ usageRules?: UsageRules,
  */
 rateAskAbove?: number, 
 /**
+ * How many open rating Questions a batch holds, its ratings in flight counted with
+ * them, before it rates more (issue #13, `rating_pace`), 1 to 20
+ * ([`QUESTIONS_AT_ONCE_RANGE`]); absent: [`QUESTIONS_AT_ONCE`]. Part of the same whole
+ * layer.
+ */
+questionsAtOnce?: number, 
+/**
  * When the HUD wrote it.
  */
 at: Timestamp, 

@@ -20,7 +20,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// The engine-only keys the snapshot leaves out, by the object that holds them.
 const CLEARED: &[(&str, &[&str])] = &[
-    ("batch", &["boarded", "elsewhere", "usageMarks"]),
+    ("batch", &["boarded", "elsewhere", "usageMarks", "pace"]),
     ("workspace", &["questionIds", "trusting", "usageHeld"]),
     ("paused", &["held", "before"]),
     ("state", &["sessionLogs", "flowFiles", "seeded"]),
@@ -130,6 +130,9 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     batch.board_awaited = true;
     batch.elsewhere = BTreeMap::from([(id.clone(), "b9".to_owned())]);
     batch.usage_marks = Some(of(json!({"fiveHourPeak": 40}))?);
+    batch.pace = of(
+        json!({"wave": ["acme-demo-101"], "held": ["acme-demo-102"], "rang": true, "ahead": 10}),
+    )?;
     workspace.paused = Some(crate::domain::Paused {
         at: at.clone(),
         held: held(),

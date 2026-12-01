@@ -68,6 +68,7 @@ mod question;
 #[doc(hidden)]
 pub mod rater_bench;
 mod rating;
+pub mod rating_pace;
 pub(crate) mod relay;
 pub mod remote_edit;
 pub(crate) mod remote_path;

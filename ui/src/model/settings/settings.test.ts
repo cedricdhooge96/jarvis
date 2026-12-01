@@ -61,6 +61,7 @@ describe("settingsOf", () => {
       ["usage.holdAbove.on", "Hold all starts", true, "default"],
       ["usage.holdAbove", "Hold all starts above", 95, "default"],
       ["usage.rateAskAbove", "Ask before rating more than", 10, "default"],
+      ["usage.questionsAtOnce", "Rating questions at once", 4, "default"],
     ]);
     expect(limits.every((setting) => setting.crumb === "LIMITS AND USAGE")).toBe(true);
   });

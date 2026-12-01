@@ -2243,6 +2243,7 @@ fn take_doc(
                     .usage
                     .as_ref()
                     .map(|usage| super::batch_report::UsageMarks::default().read(usage)),
+                pace: super::rating_pace::RatePace::default(),
             };
             let mut next = state.clone();
             next.workspace.batch_ids = k;
@@ -2461,7 +2462,16 @@ fn dispatched(
     // Spec §5.4: while the batch's rate card waits for Rate, no rating runs.
     if start_card::rating_held(base, docs) {
         patch.work.retain(|work| !matches!(work, Work::Rate { .. }));
+    } else if !base.workspace.board_awaited() {
+        // Issue #13: a batch rates in waves, and a wave rings once (`rating_pace`).
+        let parked_now = parked(base, docs);
+        if let Some(paced) =
+            super::rating_pace::pace(base, docs, &parked_now, &mut patch.work, &mut patch.asked)
+        {
+            patch.state = Some(paced);
+        }
     }
+    let base = patch.state.as_ref().unwrap_or(state);
     // While a resumed Run awaits its Board commit (3B-U6) its results and docs still commit, but
     // nothing new starts: that commit dispatches, on the state it lands on.
     if base

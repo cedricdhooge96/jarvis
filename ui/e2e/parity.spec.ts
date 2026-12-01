@@ -2030,6 +2030,19 @@ const PARITY_CHIPS = ["All", "fixes list · 2/2 · done", "iteration 12 · 1/26"
 /** The same chips' words on a phone (board 5.1's phone: no counts, an iteration as "iter <n>"). */
 const PARITY_SHORT_CHIPS = ["All", "fixes list · done", "iter 12", "epic #40", "loose"];
 
+/** A rating Question about Item `item` (issue #13), asked at `askedAt`. */
+function ratingQuestion(item: string, question: string, askedAt: string): Record<string, unknown> {
+  return { kind: "choice", item, question, recommended: "Yes", evidence: "", why: "The issue says so.", options: ["Yes", "No"], draft: null, askedAt };
+}
+
+/** Issue #13: four rating Questions of three Items not started, #110 and #122 of the iteration, #102 of the epic. */
+const FOCUS_QUESTIONS = {
+  "acme-demo-110-1": ratingQuestion("acme-demo-110", "Archive orders older than a year?", "2026-10-28T09:30:00Z"),
+  "acme-demo-110-2": ratingQuestion("acme-demo-110", "Keep the archived orders searchable?", "2026-10-28T09:31:00Z"),
+  "acme-demo-122-1": ratingQuestion("acme-demo-122", "Show the status as a word?", "2026-10-28T09:32:00Z"),
+  "acme-demo-102-1": ratingQuestion("acme-demo-102", "Export the visible rows only?", "2026-10-28T09:33:00Z"),
+};
+
 /** The epic's Items (`fixtures/build.mjs`): the chip `epic #40` shows only these. */
 const EPIC_ITEMS = ["acme-demo-12", "acme-demo-21", "acme-demo-102", "acme-demo-105", "acme-demo-114", "acme-demo-115", "acme-demo-116", "acme-demo-118", "acme-demo-206"];
 
@@ -2101,6 +2114,47 @@ for (const viewport of PARITY_VIEWPORTS) {
       }
       await chips.getByRole("radio", { name: "All" }).click();
       await expect(shown).toHaveCount(ITEMS.length);
+    });
+
+    // Issue #13: the rating Questions wait in one focus queue, one card at a time, and the chip filters them as the hive.
+    test("the focus queue: one rating card, its count and Skip for now; a chip filters the questions and the reactor", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { questions: FOCUS_QUESTIONS });
+      // The plain loose Item selected: the queue's head shows, about another Item.
+      await page.getByTestId(`hex-${PLAIN_ITEM}`).click();
+      const head = page.getByTestId("question-acme-demo-110-1");
+      await expect(head).toBeVisible();
+      await expect(head.locator("> div").first()).toContainText("QUESTION 1 of 4 · 3 Items");
+      // Board 0.1: a question is the user's to act on, gold.
+      await expect(head).toHaveCSS("border-top-color", GOLD);
+      for (const queued of ["acme-demo-110-2", "acme-demo-122-1", "acme-demo-102-1"]) {
+        await expect(page.getByTestId(`question-${queued}`), queued).toHaveCount(0);
+      }
+      const skip = head.getByRole("button", { name: "Skip for now" });
+      await expect(skip).toBeVisible();
+      await showCard(page, "acme-demo-110-1");
+      await calm(page);
+      await checkAndSave(page, "the focus queue's card", `${shots}focus-queue.png`, { part: head });
+      await checkAndSave(page, "the focus queue in the HUD", `${shots}focus-queue-main.png`, { view: true });
+      await skip.click();
+      await expect(page.getByTestId("question-acme-demo-110-2").locator("> div").first()).toContainText("QUESTION 1 of 4 · 3 Items");
+
+      // The epic's chip: its one rating card alone; no card, row or count of the iteration's Items.
+      await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "epic #40 · 0/9" }).click();
+      await expect(page.getByTestId("question-acme-demo-102-1")).toBeVisible();
+      await expect(page.getByTestId("question-acme-demo-110-2")).toHaveCount(0);
+      await expect(page.getByTestId("question-acme-demo-110-1")).toHaveCount(0);
+      if (narrow) {
+        const rows = page.locator("[data-part=needs-you] [data-action=open-ask]");
+        await expect(rows.filter({ hasText: "#110" })).toHaveCount(0);
+      } else {
+        // "Open questions on" names the epic's Items only.
+        const named = await page.locator("[data-part=question] [data-action=select]").evaluateAll((all) => all.map((each) => each.getAttribute("data-item")));
+        expect(named.length).toBeGreaterThan(0);
+        expect(named.filter((item) => !EPIC_ITEMS.includes(item ?? ""))).toEqual([]);
+      }
+      await calm(page);
+      await checkAndSave(page, "the epic's questions", `${shots}focus-queue-epic.png`, { view: true });
     });
 
     test("MACHINE DOWN · STARTING: a start sent to a machine that went down (D7)", async ({ page, hud }) => {
@@ -2572,8 +2626,9 @@ const START_PATCH = {
       repo: "",
       question: "Rate these 24 Items?",
       recommended: null,
-      evidence: "18 of them are assigned to other people. Each rating is one paid call. Not now closes the batch.",
-      options: ["Rate", "Not now"],
+      evidence:
+        "This can ask up to 96 Questions. Rate 10 rates the first 10 and the next ones as these start. 18 of them are assigned to other people. Each rating is one paid call. Not now closes the batch.",
+      options: ["Rate 10", "Rate all", "Not now"],
       draft: null,
       askedAt: START_ASKED,
     },
@@ -2708,7 +2763,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       }
     });
 
-    test("the rate card: Rate these 24 Items?, Rate in gold and Not now", async ({ page, hud }) => {
+    test("the rate card: Rate these 24 Items?, Rate 10 in gold, Rate all and Not now (issue #13)", async ({ page, hud }) => {
       await openStart(page, hud);
       const card = page.getByTestId("question-b5-rate-1");
       const grew = await showCard(page, "b5-rate-1");
@@ -2716,9 +2771,12 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(card.getByRole("heading")).toHaveText("Rate these 24 Items?");
       // Issue #12: whose issues the view takes, and how many are other people's, before any paid call.
       await expect(card.locator("[data-part=assignees]")).toHaveText("Filter: all assignees");
-      await expect(card).toContainText("18 of them are assigned to other people. Each rating is one paid call. Not now closes the batch.");
-      await expect(card.getByRole("button")).toHaveText(["Rate", "Not now"]);
-      await expect(card.getByRole("button", { name: "Rate" })).toHaveCSS("background-color", GOLD);
+      // Issue #13: how many Questions the batch can ask, and what Rate 10 does.
+      await expect(card).toContainText(
+        "This can ask up to 96 Questions. Rate 10 rates the first 10 and the next ones as these start. 18 of them are assigned to other people. Each rating is one paid call. Not now closes the batch.",
+      );
+      await expect(card.getByRole("button")).toHaveText(["Rate 10", "Rate all", "Not now"]);
+      await expect(card.getByRole("button", { name: "Rate 10" })).toHaveCSS("background-color", GOLD);
       await calm(page);
       await checkAndSave(page, "the rate card", `${shots}start-card-rate.png`, { part: card });
       if (grew > 0) {

@@ -2,6 +2,7 @@
   "kind": "settings",
   "usageRules": { "askAbove": 80, "holdAbove": 95 },
   "rateAskAbove": 25,
+  "questionsAtOnce": 3,
   "at": "2026-10-28T09:50:00Z",
   "doneAt": null,
   "note": null

@@ -1309,6 +1309,7 @@ fn migrated_batch(
             .map(str::to_owned),
         elsewhere: std::collections::BTreeMap::new(),
         usage_marks: None,
+        pace: crate::domain::rating_pace::RatePace::default(),
         source,
     };
     serde_json::to_value(batch).ok()

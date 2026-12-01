@@ -2054,8 +2054,10 @@ fn take_loose_card(
     }
 }
 
-/// What the rate card's answer does to the live batch (spec §5.4): Rate rates its Items now
-/// (`carry::to_rate`); Not now closes the batch (`Taking::Stops`, its Items loose as a close's,
+/// What the rate card's answer does to the live batch (spec §5.4): "Rate all" (an old card's
+/// Rate) rates its Items, "Rate <n>" rates them just in time, at most `n` rated ahead of their
+/// start (issue #13: the batch's `pace.ahead`; the dispatch paces both in waves,
+/// `rating_pace`); Not now closes the batch (`Taking::Stops`, its Items loose as a close's,
 /// Ruling R16) with [`RATE_NOT_NOW`]; a clarify changes nothing; other text is taken with
 /// [`ANSWER_RATE_OR_NOT_NOW`] and the card asked again under a new id.
 fn take_rate(
@@ -2081,10 +2083,15 @@ fn take_rate(
         return only(None);
     }
     let words = answer.trim();
-    if words.eq_ignore_ascii_case(start_card::RATE) {
+    if let Some(rate) = start_card::RateAnswer::of(words) {
+        let mut next = state.clone();
+        if let Some(batch) = next.workspace.live_mut() {
+            batch.pace.ahead = rate.ahead();
+        }
         return Taking::Taken(Patch {
             inbox: taken(id, doc, now, None),
             work: to_rate(state, &crate::domain::park::parked(state, inbox)),
+            state: (next != *state).then_some(next),
             ..Patch::default()
         });
     }
