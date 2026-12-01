@@ -7,7 +7,8 @@
 //! the hardening it, the base fetch and the clone share ([`hardened_git`], user-flow P5-R15), how git's refusal
 //! reads ([`refusal`]), the PR's title and body ([`pr_text`], [`body_of`], [`manual_qa`], and the
 //! Review step's notes, P2 Task 7), the
-//! reviewers ([`reviewers`]), the Item's `next` while it publishes ([`PUSHES`], [`opening`]) and
+//! reviewers ([`reviewers`]: under CODEOWNERS none, as GitHub requests the code owners itself,
+//! issue #8), the Item's `next` while it publishes ([`PUSHES`], [`opening`]) and
 //! every history line. What a result commits is `rules`' (`Work::Push`, `Work::OpenPr`,
 //! `WorkOutcome::Pushed`, `WorkOutcome::PrOpened`); `work::publish` and the poll do the I/O.
 //!
@@ -613,15 +614,16 @@ pub fn manual_qa(
 }
 
 /// The reviewers the engine requests on the PR it opens, from the Setup's reviewers row
-/// (`from`): the CODEOWNERS entries (`codeowners`) or the row's logins, never the user (`me`,
-/// any case) and never a team (an `org/team` entry: `requestReviews` takes a team by its own
-/// id), each once; nobody for `none`.
+/// (`from`): the row's logins, never the user (`me`, any case) and never a team (an `org/team`
+/// entry: `requestReviews` takes a team by its own id), each once; nobody for `none`, and
+/// nobody for CODEOWNERS: GitHub itself requests the code owners of the files a PR changes
+/// when a PR that is no draft opens (the engine opens each ready for review), by the file's
+/// own rules, teams included (issue #8).
 #[must_use]
-pub fn reviewers(from: &Reviewers, codeowners: &[String], me: &str) -> Vec<String> {
+pub fn reviewers(from: &Reviewers, me: &str) -> Vec<String> {
     let named: &[String] = match from {
-        Reviewers::Codeowners => codeowners,
         Reviewers::Logins { logins } => logins,
-        Reviewers::None => &[],
+        Reviewers::Codeowners | Reviewers::None => &[],
     };
     let mut kept: Vec<String> = Vec::new();
     for login in named {
@@ -1024,18 +1026,22 @@ mod tests {
                 "reviewer-a".to_owned(),
             ],
         };
-        let codeowners = ["acme/web-team".to_owned(), "reviewer-c".to_owned()];
+        let with_a_team = Reviewers::Logins {
+            logins: vec!["acme/web-team".to_owned(), "reviewer-c".to_owned()],
+        };
 
         assert_eq!(
-            reviewers(&logins, &codeowners, "acme-demo"),
+            reviewers(&logins, "acme-demo"),
             ["reviewer-a", "reviewer-b"]
         );
+        assert_eq!(reviewers(&with_a_team, "acme-demo"), ["reviewer-c"]);
         assert_eq!(
-            reviewers(&Reviewers::Codeowners, &codeowners, "acme-demo"),
-            ["reviewer-c"]
+            reviewers(&Reviewers::Codeowners, "acme-demo"),
+            Vec::<String>::new(),
+            "GitHub requests the code owners of the changed files itself (issue #8)"
         );
         assert_eq!(
-            reviewers(&Reviewers::None, &codeowners, "acme-demo"),
+            reviewers(&Reviewers::None, "acme-demo"),
             Vec::<String>::new()
         );
     }

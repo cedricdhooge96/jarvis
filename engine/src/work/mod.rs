@@ -1580,7 +1580,7 @@ fn requested_repos(command: &WorkCommand) -> Vec<RepoName> {
 /// The repositories whose trust and reviewers this reader read ([`WorkOutcome::RepoRead`]):
 /// the board step's, then each one a poll's change or a request brings in, read once (Task 6's
 /// review; Ruling 2A-P18 named the board step's alone), with what was read kept in the
-/// machine's [`Machine::repos`]: the executor's fill of a Worker takes its CODEOWNERS and "me".
+/// machine's [`Machine::repos`]: the executor's fill of a Worker takes its "me".
 struct ReposRead {
     read: BTreeSet<RepoName>,
     facts: Arc<Mutex<BTreeMap<RepoName, RepoFacts>>>,

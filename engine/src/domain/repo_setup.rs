@@ -183,7 +183,8 @@ pub struct Part {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub enum Reviewers {
-    /// The repository's `CODEOWNERS`, without the user; nobody when it has no such file.
+    /// The repository's code owners: GitHub requests the owners of the files a PR changes when
+    /// it opens ready for review, and the engine requests none of them itself (issue #8).
     Codeowners,
     /// These logins.
     Logins {
@@ -903,7 +904,7 @@ fn default_row<T>(value: T) -> Shown<T> {
 impl ResolvedSetup {
     /// The built-in defaults, as `fixtures/repo-setup.json` holds them (a test reads that
     /// file): no install, checks, parts, dev server or files to copy, the reviewers of
-    /// `CODEOWNERS` (none without the file, as today's default profile), no board
+    /// `CODEOWNERS` (GitHub's to request; none without the file), no board
     /// (no card moves, as the default profile's `board: null`), Safe auto with an empty allow
     /// list.
     #[must_use]

@@ -11,8 +11,8 @@
 //! A write that fails, or a `--bg` that still meets "Workspace not trusted" after it, asks the
 //! trust `confirm` as before ([`trust_question`]), so neither re-ask path loops. Under the
 //! write guard no entry is written: one "would trust" line, as for a Yes. Reviewers come from
-//! the repository's Setup (`repo_setup::Reviewers`, its default CODEOWNERS minus the user,
-//! else none).
+//! the repository's Setup (`repo_setup::Reviewers`: its default CODEOWNERS leaves the code
+//! owners to GitHub, which requests them when the PR opens, issue #8).
 //!
 //! A repository Question is no single batch's: its answer is decided on the workspace whole
 //! (Ruling R17, `rules::views`, [`repo_answer`] for an [`Asker`]): superseded only when asked
@@ -69,7 +69,8 @@ const TRUST_LEAD: &str = "Claude Code refuses a `--bg` session in a folder you h
 const REVIEWER_LEAD: &str = "Who reviews ";
 
 /// What the board step read of one repository with a Todo Item, once per Run: whether its
-/// clone is trusted on its host, and its CODEOWNERS entries (the fill's `{reviewers}`).
+/// clone is trusted on its host, and the user's login (never a reviewer of the fill's
+/// `{reviewers}`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoFacts {
     /// The repository.
@@ -80,9 +81,6 @@ pub struct RepoFacts {
     pub clone: PathBuf,
     /// Whether the host's `.claude.json` trusts the clone.
     pub trust: CloneTrust,
-    /// The logins and teams of `.github/CODEOWNERS` at `origin/HEAD` ([`codeowners_of`]);
-    /// none when the file could not be read.
-    pub codeowners: Vec<String>,
     /// The user's GitHub login ("me"), never a reviewer.
     pub me: String,
 }
@@ -100,36 +98,9 @@ pub enum CloneTrust {
     HostUnfit,
 }
 
-/// The logins and teams a CODEOWNERS file names, each once, in the order it names them: per
-/// line, the `@`-entries after the pattern, without their `@`. A blank line, a comment line
-/// and a comment after an entry (`#` at the start of a word) are skipped, and so is an email
-/// and any entry that is no reviewer ([`is_reviewer_name`]), so the options obey the rule a
-/// free-text answer does.
-#[must_use]
-pub(crate) fn codeowners_of(text: &str) -> Vec<String> {
-    let mut owners: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let words = line
-            .split_whitespace()
-            .take_while(|word| !word.starts_with('#'));
-        for word in words.skip(1) {
-            let Some(owner) = word
-                .strip_prefix('@')
-                .filter(|owner| is_reviewer_name(owner))
-            else {
-                continue;
-            };
-            if !owners.iter().any(|known| known == owner) {
-                owners.push(owner.to_owned());
-            }
-        }
-    }
-    owners
-}
-
 /// Whether `text` names a reviewer: a GitHub login, or a team as `org/team`, each part
-/// `[A-Za-z0-9-]+` (`^[A-Za-z0-9-]+(/[A-Za-z0-9-]+)?$`). The one rule for the CODEOWNERS
-/// entries and a free-text reviewer answer.
+/// `[A-Za-z0-9-]+` (`^[A-Za-z0-9-]+(/[A-Za-z0-9-]+)?$`). The rule a free-text reviewer answer
+/// obeys.
 #[must_use]
 fn is_reviewer_name(text: &str) -> bool {
     let mut parts = text.splitn(2, '/');
@@ -769,8 +740,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        CloneTrust, RepoFacts, codeowners_of, is_reviewer, is_trust, reviewer_question,
-        trust_question, waits_on_repo,
+        CloneTrust, RepoFacts, is_reviewer, is_trust, reviewer_question, trust_question,
+        waits_on_repo,
     };
     use crate::domain::carry::examples::{item, state};
     use crate::domain::examples::at;
@@ -812,7 +783,6 @@ mod tests {
             host: host(),
             clone: PathBuf::from(CLONE),
             trust,
-            codeowners: logins(&["reviewer-a"]),
             me: "acme-demo".to_owned(),
         }
     }
@@ -987,17 +957,6 @@ mod tests {
             .values()
             .cloned()
             .collect()
-    }
-
-    #[test]
-    fn codeowners_lists_the_entries_once_in_order_without_comments() {
-        let text = "# Who owns what\n\n* @reviewer-a @acme/core\n/docs/ @reviewer-b reviewer@example.com @reviewer-a # the docs team\n\n  # @nobody\n/api/ @acme/core @reviewer-c#x @a/b/c @under_score @reviewer-d\n/src/ # @commented-out\n";
-
-        assert_eq!(
-            codeowners_of(text),
-            ["reviewer-a", "acme/core", "reviewer-b", "reviewer-d"],
-            "a login or an org/team only, as a free-text answer must read"
-        );
     }
 
     #[test]
@@ -1246,21 +1205,15 @@ mod tests {
         assert_eq!(read(&known, &inbox, facts(true), LATER), None, "known once");
     }
 
-    /// No reviewer card, whatever CODEOWNERS names: the user alone, or no one, asks nothing.
+    /// No reviewer card: the repository's facts ask nothing.
     #[test]
     fn no_reviewer_card_is_asked() {
         let (state, inbox) = waiting();
-        for owners in [&["acme-demo"][..], &[], &["reviewer-a"]] {
-            let only = RepoFacts {
-                codeowners: logins(owners),
-                ..facts(true)
-            };
 
-            let patch = read(&state, &inbox, only, NOW).unwrap();
+        let patch = read(&state, &inbox, facts(true), NOW).unwrap();
 
-            assert_eq!(patch.asked, Vec::<QuestionId>::new(), "{owners:?}");
-            assert!(patch.state.unwrap().questions.is_empty(), "{owners:?}");
-        }
+        assert_eq!(patch.asked, Vec::<QuestionId>::new());
+        assert!(patch.state.unwrap().questions.is_empty());
     }
 
     /// Review Focus 5: an old store's open trust `confirm` and reviewer `choice` hold the

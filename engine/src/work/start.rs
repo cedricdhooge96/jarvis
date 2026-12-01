@@ -25,7 +25,6 @@ use tokio::sync::{mpsc, watch};
 use std::sync::Arc;
 
 use super::queue::Rater;
-use super::rate::codeowners;
 use super::{
     BatchResults, BatchStart, BatchTask, BoardRead, Link, Runner, SetupBook, WorkCommand, patiently,
 };
@@ -493,13 +492,13 @@ pub(super) fn todo_repos(rows: &[Row]) -> Vec<RepoName> {
 }
 
 /// What the Run reads of each of `repos` (the board step's, once per Run, then one a poll's
-/// change or a request brings in), in their order (spec §9.1, D4, `{reviewers}`): whether its
-/// clone's host trusts the clone, and the clone's CODEOWNERS at `origin/HEAD`, with "me". A
-/// trust read that fails (a host down, a refused call) reads as untrusted, so the engine
-/// writes the key; a host that cannot work the Items (`RatingHost::Unfit`: no `claude` or no
-/// home) reads as [`CloneTrust::HostUnfit`], and no trust is written. A CODEOWNERS read that
-/// fails reads as none. A repository no host holds a clone of has no Todo Item (its Items are
-/// `blocked`), so it is not read.
+/// change or a request brings in), in their order (spec §9.1, D4): whether its clone's host
+/// trusts the clone, with "me". A trust read that fails (a host down, a refused call) reads as
+/// untrusted, so the engine writes the key; a host that cannot work the Items
+/// (`RatingHost::Unfit`: no `claude` or no home) reads as [`CloneTrust::HostUnfit`], and no
+/// trust is written. No CODEOWNERS file is read: GitHub requests the code owners itself (issue
+/// #8). A repository no host holds a clone of has no Todo Item (its Items are `blocked`), so it
+/// is not read.
 pub(super) async fn facts_of(
     hosts: &HostTokens,
     repos: &[(RepoName, MachineTie)],
@@ -512,25 +511,22 @@ pub(super) async fn facts_of(
         let Some((host, clone)) = hosts.tied_clone(repo, tie) else {
             continue;
         };
-        let (trust, codeowners) = match hosts.rating_host_tied(repo, tie) {
-            RatingHost::Ready { client, .. } => {
-                let trust = match client.trust(&clone, false).await {
-                    Ok(true) => CloneTrust::Trusted,
-                    Ok(false) => CloneTrust::Untrusted,
-                    Err(error) => {
-                        tracing::warn!(%repo, %error, "the clone's trust did not read: read as untrusted");
-                        CloneTrust::Untrusted
-                    }
-                };
-                (trust, codeowners(&client, &clone).await)
-            }
+        let trust = match hosts.rating_host_tied(repo, tie) {
+            RatingHost::Ready { client, .. } => match client.trust(&clone, false).await {
+                Ok(true) => CloneTrust::Trusted,
+                Ok(false) => CloneTrust::Untrusted,
+                Err(error) => {
+                    tracing::warn!(%repo, %error, "the clone's trust did not read: read as untrusted");
+                    CloneTrust::Untrusted
+                }
+            },
             RatingHost::Unfit { reason, .. } => {
                 tracing::info!(%repo, %host, reason, "the clone's host cannot work its Items: no trust written");
-                (CloneTrust::HostUnfit, Vec::new())
+                CloneTrust::HostUnfit
             }
             RatingHost::Down { .. } | RatingHost::NoClone => {
                 tracing::warn!(%repo, %host, "the clone's host cannot read its trust: read as untrusted");
-                (CloneTrust::Untrusted, Vec::new())
+                CloneTrust::Untrusted
             }
         };
         facts.push(RepoFacts {
@@ -538,7 +534,6 @@ pub(super) async fn facts_of(
             host,
             clone,
             trust,
-            codeowners,
             me: me.to_owned(),
         });
     }

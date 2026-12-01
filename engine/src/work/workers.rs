@@ -170,7 +170,7 @@ pub(crate) struct StartCall {
 }
 
 /// What the batch read that a fill takes: the repository's Setup and its [`RepoFacts`]
-/// (CODEOWNERS and "me"), and the issue's facts read for this start (one JSON line, the
+/// ("me"), and the issue's facts read for this start (one JSON line, the
 /// rater's; none for a request Item, the planner and the cherry-pick Worker) with its branch's PR
 /// from the same read.
 #[derive(Debug, Clone, Copy)]
@@ -237,9 +237,6 @@ pub(super) async fn fill_start(
         Some(text) => Some(stage_plan(&client, &facts.id, text).await?),
         None => None,
     };
-    let codeowners = read
-        .repo
-        .map_or(&[][..], |facts| facts.codeowners.as_slice());
     let me = read.repo.map_or(read.me, |facts| facts.me.as_str());
     // The issue's facts go in a fence of their own, new per start (D3: the agent has no `gh`).
     let fence = fence_id()?;
@@ -247,7 +244,6 @@ pub(super) async fn fill_start(
         clone: &clone,
         setup: read.setup,
         flow: &order.flow,
-        codeowners,
         me,
         staged: &staged,
         plan: plan.as_deref(),

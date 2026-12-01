@@ -58,7 +58,6 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::rate::codeowners;
 use super::start::{Seen, entries_of, hold_step, key_of, move_card};
 use super::{LIMIT_WAIT_FLOOR, SetupBook, WorkOutcome, patiently, publish, writes};
 use crate::domain::ai_reviewer::AiReviewer;
@@ -71,7 +70,7 @@ use crate::domain::hold::{
 };
 use crate::domain::pr_facts::{PrFacts, PrRead, facts_of};
 use crate::domain::pr_merge::{self, MergeOrder, MergeOutcome, Recheck};
-use crate::domain::repo_setup::{ResolvedSetup, Reviewers};
+use crate::domain::repo_setup::ResolvedSetup;
 use crate::domain::research;
 use crate::domain::{
     Begin, BoardChange, BoardContext, BoardEntry, BoardIds, BoardProbe, BoardRead, CallKind,
@@ -88,7 +87,7 @@ use crate::github::{
     issues_made_since, probe_pulls_only, probe_with_pulls, read_issues_of, read_rating_facts,
     read_scope_as, repo_check, viewer_id,
 };
-use crate::host::{HostTokens, RatingHost};
+use crate::host::HostTokens;
 
 /// The Items the Run holds a rating for, as the loop learns of them: the carried ones at the
 /// start, then each rating that came back done.
@@ -1855,7 +1854,8 @@ impl Poll {
     /// The open of `job`'s PR (P1 Task 10, `work::publish`): the PR opened or found, then, when
     /// there is one (or the guard held it), the Setup's reviewers minus the user and the AI
     /// reviewer asked by login (`publish::request`)
-    /// (`publish::reviewers`; the CODEOWNERS read on the clone's host for its default row) and,
+    /// (`publish::reviewers`; none for the default CODEOWNERS row: GitHub requests the code
+    /// owners of the changed files itself when the ready PR opens, issue #8) and,
     /// with a board, the issue's card moved to the review word, as the claim moves one.
     async fn open_pr(&mut self, job: OpenPrJob) -> WorkOutcome {
         let order = publish::OpenOrder {
@@ -1881,7 +1881,8 @@ impl Poll {
             }
         };
         let setup = self.setup(&job.repo);
-        let logins = self.reviewers_of(&job.repo, &setup).await;
+        let me = self.login().await;
+        let logins = crate::domain::publish::reviewers(&setup.reviewers.value, &me);
         let (users, bot) = match &pr {
             Some(pr) => publish::request(&self.github, pr, &logins, job.ai).await,
             // Held by the guard: no PR to ask on.
@@ -1914,24 +1915,6 @@ impl Poll {
             ai,
             moved,
         }
-    }
-
-    /// The logins asked to review a PR the engine opens in `repo` (`publish::reviewers`): the
-    /// row's logins, or the CODEOWNERS entries of the clone's `origin/HEAD` (read on its host;
-    /// none while it is down), never the user.
-    async fn reviewers_of(&mut self, repo: &RepoName, setup: &ResolvedSetup) -> Vec<String> {
-        let from = &setup.reviewers.value;
-        let codeowners = if matches!(from, Reviewers::Codeowners) {
-            // P5-C14: read on the repository's Tie.
-            match self.hosts.rating_host_tied(repo, &setup.machines.value) {
-                RatingHost::Ready { client, clone, .. } => codeowners(&client, &clone).await,
-                _ => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
-        let me = self.login().await;
-        crate::domain::publish::reviewers(from, &codeowners, &me)
     }
 
     /// The user's GitHub login: the token's user as read once per Run, else the start step's.

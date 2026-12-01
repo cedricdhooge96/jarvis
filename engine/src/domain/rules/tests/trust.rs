@@ -19,7 +19,6 @@ fn facts(trust: CloneTrust) -> WorkResult {
             host: HostName::new("local").unwrap(),
             clone: PathBuf::from("/c/demo"),
             trust,
-            codeowners: Vec::new(),
             me: "acme-demo".to_owned(),
         }),
     )
@@ -230,7 +229,6 @@ fn untrusted(repo: &str) -> WorkResult {
             host: HostName::new("local").unwrap(),
             clone: PathBuf::from(format!("/c/{name}")),
             trust: CloneTrust::Untrusted,
-            codeowners: Vec::new(),
             me: "acme-demo".to_owned(),
         }),
     )

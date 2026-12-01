@@ -36,7 +36,7 @@ use jarvis_engine::domain::ItemNumber;
 use jarvis_engine::domain::prompt::{PromptStep, shipped};
 use jarvis_engine::domain::repo_settings::ConflictWay;
 use jarvis_engine::domain::routing::FenceId;
-use jarvis_engine::domain::worker::{WorkerInput, prompt_hash, worker_prompt};
+use jarvis_engine::domain::worker::{PrReviewers, WorkerInput, prompt_hash, worker_prompt};
 use serde_json::{Value, json};
 use testkit::proc::{git, gone};
 
@@ -87,7 +87,7 @@ fn expected(
         extras: String::new(),
         issue,
         pr_template: DEFAULT_PR_TEXT.to_owned(),
-        reviewers: "`@reviewer-a`".to_owned(),
+        reviewers: PrReviewers::Logins("`@reviewer-a`".to_owned()),
         copilot: String::new(),
         request,
         conflict: ConflictWay::Merge,
@@ -996,73 +996,35 @@ fn started_prompt(site: &Site, rows: &Value) -> String {
     started[0]["stdin"].as_str().unwrap().to_owned()
 }
 
-/// Spec §9.1: no reviewer card. `reviewers.from: ask` reads as CODEOWNERS, read with
-/// `git show origin/HEAD:.github/CODEOWNERS` in the clone (spec §2), minus the user: the
-/// Worker requests those reviewers. The clone is a real git repository here, its `origin` a
-/// bare one (reached through `insteadOf`, so the clone scan still reads the GitHub url), with
-/// `origin/HEAD` set by `git remote set-head origin -a`.
+/// Issue #8: a Setup whose reviewers are CODEOWNERS (the default) leaves the code owners to
+/// GitHub, which requests the owners of the files a ready PR changes when it opens: the Worker
+/// is told so, and no owner the file names (here one of `/docs/` only) is in its prompt.
 #[test]
-fn codeowners_at_origin_head_are_the_workers_reviewers() {
+fn a_codeowners_setup_leaves_the_owners_to_github() {
     let site = Site::new();
-    let clone = site.path("code/demo");
-    let bare = site.path("origin-demo.git");
-    fs::remove_dir_all(&clone).unwrap();
+    let clone = site.clone_path("demo");
     fs::create_dir_all(clone.join(".github")).unwrap();
-    git(
-        &site.path(""),
-        &["init", "--bare", "-b", "main", bare.to_str().unwrap()],
-    );
-    git(&clone, &["init", "-b", "main"]);
-    git(
-        &clone,
-        &["remote", "add", "origin", "git@github.com:acme/demo.git"],
-    );
-    let rewrite = format!("url.{}.insteadOf", bare.display());
-    git(
-        &clone,
-        &["config", &rewrite, "git@github.com:acme/demo.git"],
-    );
     fs::write(
         clone.join(".github/CODEOWNERS"),
-        "# owners\n* @reviewer-c @acme/core\n/docs/ @acme-demo\n",
+        "* @reviewer-c @acme/core\n/docs/ @reviewer-d\n",
     )
     .unwrap();
-    git(&clone, &["add", "."]);
-    git(&clone, &["commit", "-m", "owners"]);
-    git(&clone, &["push", "origin", "main"]);
-    git(&clone, &["remote", "set-head", "origin", "-a"]);
-    // The file in the work tree differs from the one at origin/HEAD: the read is origin's.
-    fs::write(clone.join(".github/CODEOWNERS"), "* @not-pushed\n").unwrap();
-    // The helper runs `git` from its PATH, which holds only what the site puts there.
-    let real_git = String::from_utf8(
-        std::process::Command::new("sh")
-            .args(["-c", "command -v git"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap();
-    std::os::unix::fs::symlink(real_git.trim(), site.path("path/git")).unwrap();
     let rows = json!({"reviewers": {"kind": "codeowners"}});
 
     let prompt = started_prompt(&site, &rows);
 
     assert!(
-        prompt.contains("Jarvis requests the reviewers `@reviewer-c`, `@acme/core`"),
+        prompt.contains(
+            "GitHub requests the code owners of the files you change when Jarvis opens the PR."
+        ),
         "{prompt}"
     );
-}
-
-/// Spec §9.1: with no CODEOWNERS (nor a reviewer list) the Worker requests no reviewer, and
-/// no card asked who reviews.
-#[test]
-fn no_codeowners_requests_no_reviewer() {
-    let site = Site::new();
-    let rows = json!({"reviewers": {"kind": "codeowners"}});
-
-    let prompt = started_prompt(&site, &rows);
-
-    assert!(prompt.contains("Jarvis requests no reviewer."), "{prompt}");
+    assert!(
+        !prompt.contains("@reviewer-c")
+            && !prompt.contains("@reviewer-d")
+            && !prompt.contains("Jarvis requests the reviewers"),
+        "{prompt}"
+    );
 }
 
 #[test]

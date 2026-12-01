@@ -10,8 +10,7 @@
 //! call is no try: the call runs again, the same try, once the host is back.
 //!
 //! Also the engine's check that `origin` has a branch (the cherry-pick and resume branches,
-//! Ruling B-T2f), a fixed `git ls-remote` through the same helper, its read of the clone's
-//! CODEOWNERS at `origin/HEAD` (`{reviewers}`), a fixed `git show`, and its count of the
+//! Ruling B-T2f), a fixed `git ls-remote` through the same helper, and its count of the
 //! clone's tracked files ([`big_repo`], spec §8.3), a fixed `git ls-files -z` ([`git`], which the
 //! setup read lists the clone's paths with too). Each try's
 //! prompt is fenced by a new id from the system's random source ([`fence_id`]).
@@ -26,7 +25,6 @@ use serde_json::Value;
 
 use crate::domain::cli_agent::SessionLock;
 use crate::domain::cli_agent::agent_seen;
-use crate::domain::repo_asks::codeowners_of;
 use crate::domain::routing::{self, BIG_REPO_ARGV, BIG_REPO_FILES, FenceId};
 use crate::domain::text::quote;
 use crate::domain::{
@@ -56,15 +54,11 @@ const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 /// The CLI every `-p` call runs.
 const AGENT: CliAgent = CliAgent::Claude;
 
-/// How long one of the engine's fixed `git` calls (the branch check, the CODEOWNERS read)
-/// may take.
+/// How long one of the engine's fixed `git` calls (the branch check, the size read) may take.
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most output the branch check reads.
 const MAX_LIST_BYTES: usize = 1024 * 1024;
-
-/// The most of a CODEOWNERS file the engine reads (GitHub reads at most 3 MiB of one).
-const MAX_CODEOWNERS_BYTES: usize = 3 * 1024 * 1024;
 
 /// One rating call, as the Run built it for one try.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -438,29 +432,6 @@ pub async fn branch_on_origin(client: &HostClient, cwd: &Path, branch: &str) -> 
         tracing::warn!(branch, reason, "the branch check did not run");
     }
     check
-}
-
-/// The engine's fixed read of the clone's CODEOWNERS at its default branch, as `origin` last
-/// told it (spec §2, `{reviewers}`): `git show origin/HEAD:.github/CODEOWNERS`.
-#[must_use]
-fn codeowners_argv() -> Vec<String> {
-    ["git", "show", "origin/HEAD:.github/CODEOWNERS"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The logins and teams of the clone's CODEOWNERS at `origin/HEAD` ([`codeowners_argv`],
-/// parsed by `repo_asks::codeowners_of`); none when the read fails (no such file or ref, no
-/// git repository, a lost host), which is logged.
-pub(crate) async fn codeowners(client: &HostClient, cwd: &Path) -> Vec<String> {
-    match git(client, cwd, codeowners_argv(), MAX_CODEOWNERS_BYTES).await {
-        Git::Out(stdout) => codeowners_of(&String::from_utf8_lossy(&stdout)),
-        other => {
-            tracing::info!(cwd = %cwd.display(), read = ?other, "no CODEOWNERS read: none");
-            Vec::new()
-        }
-    }
 }
 
 /// A size read whose host went during it: no answer, so the next rating reads it again.
