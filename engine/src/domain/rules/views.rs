@@ -30,9 +30,14 @@
 //!   flight is taken back; its open start and rate cards go, `start_card::drop_open_cards`), and every Item of it that has not ended becomes loose, with the line
 //!   `left <name>: closed` (Ruling R16): one not started waits for the user's Yes (R12), a
 //!   running one goes on as loose work, its PR followed by the loose group's reader, its work in
-//!   flight going on in the executor. An Item that ended stays in the closed batch. An Item
+//!   flight going on in the executor. An Item that ended stays in the closed batch, unless its
+//!   Worker is live (issue #14: none stays in a closed batch). An Item
 //!   another open batch lists (its source names it) joins the oldest such batch instead, with
-//!   the line `joined <name>` (I5), and each open batch's list is read again.
+//!   the line `joined <name>` (I5), and each open batch's list is read again. With
+//!   `dropQuestions` (issue #14) an Item that did not start stays in the closed batch instead,
+//!   and its open Questions go. A closed batch takes only `remove` (`batch_remove`): it, its
+//!   Items, their Questions, its cards and its docs leave the store, or the Remove is refused
+//!   while one of those Items keeps a worktree.
 //! - The facts the batches share are read on the whole state (Ruling R11): each view's
 //!   `WorkContext` holds the whole state (`workspace`) and counts a Worker port an Item outside
 //!   the view holds as busy; a child merged in one focus (or a board change of a child row)
@@ -57,10 +62,11 @@
 //! commit's work, once the views' results merged, passes the pause's one router last
 //! (`pause::held_out`): [`take_with`], [`apply_with`] and [`resuming_all`] end with it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::HudState;
 use super::super::answers::answers;
+use super::super::batch_remove;
 use super::super::batch_report::end_pass;
 use super::super::batch_view::focus_of_item;
 use super::super::batch_view::{
@@ -74,7 +80,7 @@ use super::super::hold::HoldOutcome;
 use super::super::ids::RepoName;
 use super::super::ids::{BatchId, InboxId, ItemId, QuestionId, Timestamp};
 use super::super::inbox::{CommandType, InboxDoc};
-use super::super::item::Class;
+use super::super::item::{Class, has_live_worker};
 use super::super::probe::BoardChange;
 use super::super::repo_asks::{is_reviewer, is_trust};
 use super::super::request::read_of_a_known_item;
@@ -416,7 +422,11 @@ fn take_on(
                 state,
                 merged(patch),
                 ctx.wake.now,
-                rate_card,
+                if rate_card {
+                    Stays::Unrated
+                } else {
+                    Stays::Nothing
+                },
             ))
         }
         Taking::Begins { patch, begin } => Taking::Begins {
@@ -530,6 +540,7 @@ fn dispatch_foci(
             asked,
             work,
             events,
+            dropped,
         } = own;
         if let Some(after) = after {
             next = merge(&next, &focus, &before, &after);
@@ -544,6 +555,7 @@ fn dispatch_foci(
         patch.asked.extend(asked);
         patch.work.extend(work);
         patch.events.extend(events);
+        patch.dropped.extend(dropped);
     }
     if next != *patch.state.as_ref().unwrap_or(state) {
         patch.state = Some(next);
@@ -791,6 +803,7 @@ fn on_each(
             asked,
             work,
             events,
+            dropped,
         } = patch;
         if let Some(after) = after {
             next = after;
@@ -799,6 +812,7 @@ fn on_each(
         whole.asked.extend(asked);
         whole.work.extend(work);
         whole.events.extend(events);
+        whole.dropped.extend(dropped);
     }
     if next != *state {
         whole.state = Some(next);
@@ -1100,14 +1114,39 @@ pub(super) fn take_batch_settings(
         new_items,
         close,
         start_again,
+        drop_questions,
+        remove,
         ..
     } = doc
     else {
         return None;
     };
     let now = ctx.wake.now;
+    let noted = |note: &str| {
+        Some(Taking::Taken(Patch {
+            inbox: taken(id, doc, taken_at, Some(note.to_owned())),
+            ..Patch::default()
+        }))
+    };
+    // A closed batch takes only its Remove (issue #14); only a closed batch is removed.
+    let known = state.workspace.batches.get(batch).map(|batch| batch.state);
+    if known == Some(BatchState::Closed) {
+        let more = *close
+            || *start_again
+            || *drop_questions
+            || agents_at_once.is_some()
+            || new_items.is_some();
+        if !*remove || more {
+            return noted(batch_remove::ONLY_REMOVE);
+        }
+        return Some(Taking::Taken(removal(state, inbox, id, doc, taken_at)));
+    }
+    if *remove {
+        return noted(known.map_or(NO_OPEN_BATCH, |_| batch_remove::NOT_CLOSED));
+    }
     // A done batch takes only its close (P3 Task 6, the report's "Close the batch"): it becomes
-    // closed and its Items, every one ended, stay in it, out of the hive.
+    // closed and its Items, every one ended, stay in it, out of the hive; one whose Worker is
+    // live leaves it as loose work (issue #14: none stays in a closed batch).
     if let Some(done) = state
         .workspace
         .batches
@@ -1115,36 +1154,10 @@ pub(super) fn take_batch_settings(
         .filter(|batch| batch.state == BatchState::Done)
     {
         if !*close || *start_again || agents_at_once.is_some() || new_items.is_some() {
-            return Some(Taking::Taken(Patch {
-                inbox: taken(id, doc, taken_at, Some(BATCH_IS_DONE.to_owned())),
-                ..Patch::default()
-            }));
-        }
-        let mut next = state.clone();
-        if let Some(closed) = next.workspace.batches.get_mut(&done.id) {
-            closed.state = BatchState::Closed;
-        }
-        // An Item a start card left out, never started, leaves it as a close's do (R16): loose,
-        // held for the user's Yes (R12); it was never skipped.
-        let name = done.name.clone();
-        for item in next.items.values_mut() {
-            if item.batch.as_ref() == Some(&done.id)
-                && item.class == Class::Todo
-                && !was_started(item)
-                && item.pr.is_none()
-            {
-                item.batch = None;
-                item.held_for_yes = true;
-                item.add_line(now, left_closed_line(&name));
-            }
-        }
-        if next.workspace.loose_began_at.is_none()
-            && next.items.values().any(|item| item.batch.is_none())
-        {
-            next.workspace.loose_began_at = Some(millis_of(now));
+            return noted(BATCH_IS_DONE);
         }
         return Some(Taking::Taken(Patch {
-            state: Some(next),
+            state: Some(done_closed(state, done, now, *drop_questions)),
             inbox: taken(id, doc, taken_at, None),
             ..Patch::default()
         }));
@@ -1181,7 +1194,7 @@ pub(super) fn take_batch_settings(
     let mut asked = Vec::new();
     let mut note = None;
     if *close {
-        (next, work) = closed(&next, inbox, batch, &name, now);
+        (next, work) = closed(&next, inbox, batch, &name, now, *drop_questions);
     } else if *start_again {
         match asked_again_after_not_now(&next, inbox, batch, ctx) {
             Ok((again, id)) => {
@@ -1198,6 +1211,75 @@ pub(super) fn take_batch_settings(
         asked,
         ..Patch::default()
     }))
+}
+
+/// `state` with the done batch `done` closed at `now` (P3 Task 6). An Item a start card left out,
+/// never started, leaves it as a close's do (R16): loose, held for the user's Yes (R12); it was
+/// never skipped. With `drop_questions` it stays, and its open Questions go (issue #14). An Item
+/// whose Worker is live leaves it, as loose work (issue #14); every other Item stays, ended.
+fn done_closed(
+    state: &HudState,
+    done: &crate::domain::Batch,
+    now: &Timestamp,
+    drop_questions: bool,
+) -> HudState {
+    let mut next = state.clone();
+    if let Some(closed) = next.workspace.batches.get_mut(&done.id) {
+        closed.state = BatchState::Closed;
+    }
+    let mut kept = BTreeSet::new();
+    for (item_id, item) in &mut next.items {
+        if item.batch.as_ref() != Some(&done.id) {
+            continue;
+        }
+        let unstarted = item.class == Class::Todo && !was_started(item) && item.pr.is_none();
+        if unstarted && drop_questions {
+            kept.insert(item_id.clone());
+        } else if unstarted || has_live_worker(item) {
+            item.batch = None;
+            item.held_for_yes = unstarted;
+            item.kept_from_batch = !unstarted;
+            item.add_line(now, left_closed_line(&done.name));
+        }
+    }
+    next.questions
+        .retain(|_, question| question.item().is_none_or(|item| !kept.contains(item)));
+    if next.workspace.loose_began_at.is_none()
+        && next.items.values().any(|item| item.batch.is_none())
+    {
+        next.workspace.loose_began_at = Some(millis_of(now));
+    }
+    next
+}
+
+/// What a closed batch's Remove (the `batchSettings` doc `id`, taken at `taken_at`) commits
+/// (`batch_remove`): refused with its note while an Item it would delete keeps a worktree, else
+/// the state without the batch and all that goes with it, and its docs dropped, this one too.
+/// No work: a Remove never writes to GitHub.
+fn removal(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &InboxId,
+    doc: &InboxDoc,
+    taken_at: &Timestamp,
+) -> Patch {
+    let InboxDoc::BatchSettings { batch, .. } = doc else {
+        return Patch::default();
+    };
+    if let Some(why) = batch_remove::refusal(state, batch) {
+        return Patch {
+            inbox: taken(id, doc, taken_at, Some(why)),
+            ..Patch::default()
+        };
+    }
+    let (next, mut dropped) = batch_remove::removed(state, inbox, batch);
+    dropped.insert(id.clone());
+    Patch {
+        state: Some(next),
+        inbox: taken(id, doc, taken_at, None),
+        dropped,
+        ..Patch::default()
+    }
 }
 
 /// The note of a `batchSettings` doc that asks both `close` and `startAgain`: it is refused
@@ -1254,12 +1336,18 @@ fn asked_again_after_not_now(
 /// open batch's list is read again ([`listed_again`]). With the state, a read again
 /// ([`Work::ClassifyAgain`]) of each Item that joined: its new batch's reader takes its row
 /// into a change, and settles again, so that batch's start card counts it.
+///
+/// With `drop_questions` (issue #14) an Item that did not start and joins no other batch stays
+/// in the closed batch instead ([`Stays::Unstarted`]: nothing rates, asks or starts it, and its
+/// queued rating goes with the batch's pace), and its open Questions go, so the close clears
+/// the Question panel; a Remove of the batch then deletes it.
 fn closed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     batch: &BatchId,
     name: &str,
     now: &Timestamp,
+    drop_questions: bool,
 ) -> (HudState, Vec<Work>) {
     let focus = Focus::Batch(batch.clone());
     let before = view(state, &focus);
@@ -1269,22 +1357,53 @@ fn closed(
     );
     // Its open start or rate card goes with it: a closed batch starts nothing.
     drop_open_cards(&mut next, inbox, batch);
-    leave(next, batch, name, now, false)
+    if !drop_questions {
+        return leave(next, batch, name, now, Stays::Nothing);
+    }
+    let (mut next, reads) = leave(next, batch, name, now, Stays::Unstarted);
+    let kept: BTreeSet<ItemId> = next
+        .items
+        .iter()
+        .filter(|(_, item)| item.batch.as_ref() == Some(batch) && Stays::Unstarted.keeps(item))
+        .map(|(id, _)| id.clone())
+        .collect();
+    next.questions
+        .retain(|_, question| question.item().is_none_or(|item| !kept.contains(item)));
+    (next, reads)
+}
+
+/// Which Items of a closed batch that join no other open batch stay in it instead of going on
+/// as loose work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stays {
+    /// None stays (Ruling R16): each goes on as loose work.
+    Nothing,
+    /// Each with no rating: a rate card's Not now, whose Items the loose group would rate, the
+    /// cost the user declined.
+    Unrated,
+    /// Each that did not start ([`was_started`]): a close with `dropQuestions` (issue #14).
+    Unstarted,
+}
+
+impl Stays {
+    /// Whether `item`, of the closed batch and not ended, stays in it.
+    fn keeps(self, item: &crate::domain::Item) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Unrated => item.rating.is_none() && item.tier.is_none(),
+            Self::Unstarted => !was_started(item),
+        }
+    }
 }
 
 /// Each batch `state` held live that `next` (its commit, merged) closed: its Items leave it as a
 /// close's do ([`leave`], Ruling R16), so an old gate's No (`answers::take_gate`, m4) frees them
 /// too: an epic in another batch over them is not stuck at "0/n children closed".
 ///
-/// A rate card's Not now (`unrated_stay`) leaves the Items it never rated in the closed batch,
-/// unless another open batch lists them: the loose group would rate them, the cost the user
-/// declined.
-fn left_by_a_stop(
-    state: &HudState,
-    mut patch: Patch,
-    now: &Timestamp,
-    unrated_stay: bool,
-) -> Patch {
+/// A rate card's Not now ([`Stays::Unrated`]) leaves the Items it never rated in the closed
+/// batch, unless another open batch lists them: the loose group would rate them, the cost the
+/// user declined.
+fn left_by_a_stop(state: &HudState, mut patch: Patch, now: &Timestamp, stays: Stays) -> Patch {
     let Some(mut next) = patch.state.take() else {
         return patch;
     };
@@ -1302,7 +1421,7 @@ fn left_by_a_stop(
         .map(|batch| (batch.id.clone(), batch.name.clone()))
         .collect();
     for (batch, name) in ended {
-        let (left, reads) = leave(next, &batch, &name, now, unrated_stay);
+        let (left, reads) = leave(next, &batch, &name, now, stays);
         next = left;
         patch.work.extend(reads);
     }
@@ -1314,13 +1433,13 @@ fn left_by_a_stop(
 /// ([`leaves_on_close`], Ruling R16) out of it: one another open batch lists joins the oldest such
 /// batch (I5), any other becomes loose (see [`closed`]) and keeps the Class its batch read
 /// (`Item.keptFromBatch`, Ruling R36); with a read again of each that joined.
-/// With `unrated_stay`, an Item with no rating that joins no batch stays in the closed batch.
+/// An Item `stays` keeps that joins no batch stays in the closed batch ([`Stays`]).
 fn leave(
     mut next: HudState,
     batch: &BatchId,
     name: &str,
     now: &Timestamp,
-    unrated_stay: bool,
+    stays: Stays,
 ) -> (HudState, Vec<Work>) {
     // I5: an Item another open batch lists joins the oldest of them, as its source named it.
     let mut joins: BTreeMap<ItemId, (BatchId, String)> = BTreeMap::new();
@@ -1350,7 +1469,7 @@ fn leave(
                 item: id.clone(),
                 key,
             }));
-        } else if !(unrated_stay && item.rating.is_none() && item.tier.is_none()) {
+        } else if !stays.keeps(item) {
             item.batch = None;
             // R12, R33: one not started waits for the user's Yes (its loose start card).
             item.held_for_yes = !was_started(item);

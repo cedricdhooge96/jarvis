@@ -6,6 +6,7 @@ import "../../index.css";
 import { unmountAll } from "../test-support";
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Switch } from "./Switch";
 
 afterEach(unmountAll);
 
@@ -105,4 +106,24 @@ test("its detail says what a yes does, under the question, which alone names the
   );
   const dialog = screen.getByRole("dialog", { name: "Close epic #40?" });
   expect(within(dialog).getByText("2 Items go on as loose work. 3 Items wait for your Yes.").dataset["part"]).toBe("confirm-detail");
+});
+
+test("a choice that goes with the yes sits between the detail and the buttons (issue #14)", async () => {
+  function WithChoice() {
+    const [on, setOn] = useState(false);
+    return (
+      <ConfirmDialog open title="Close epic #40?" detail="Jarvis stops the start of 3 Items." confirmLabel="Close the batch" onConfirm={() => undefined} onCancel={() => undefined} returnFocus={{ current: null }}>
+        <Switch checked={on} label="Drop their Questions" onCheckedChange={setOn} />
+      </ConfirmDialog>
+    );
+  }
+  render(<WithChoice />);
+  const dialog = screen.getByRole("dialog", { name: "Close epic #40?" });
+  const choice = within(dialog).getByRole("switch", { name: /Drop their Questions/ });
+  const detail = within(dialog).getByText("Jarvis stops the start of 3 Items.");
+  const confirm = within(dialog).getByRole("button", { name: "Close the batch" });
+  expect(detail.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(choice.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await userEvent.click(choice);
+  expect(choice).toHaveAttribute("aria-checked", "true");
 });

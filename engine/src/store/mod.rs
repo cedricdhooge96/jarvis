@@ -433,7 +433,8 @@ impl Store {
     }
 
     /// Commits what a Run's rule decided, in one commit: the new HUD state, if any, and each
-    /// inbox doc Jarvis took or noted. A doc the patch does not name stays as it is.
+    /// inbox doc Jarvis took or noted, then each doc it drops (a closed batch's Remove, issue
+    /// #14) deleted. A doc the patch does not name stays as it is.
     ///
     /// Once the commit landed, the patch's routing lines go to the routing log
     /// ([`routing_log`]), each at its rule's instant; an append that fails is logged and
@@ -444,7 +445,8 @@ impl Store {
     /// # Errors
     /// [`StoreError::Io`].
     pub fn commit_patch(&mut self, patch: Patch) -> Result<Commit, StoreError> {
-        let commit = if patch.state.is_none() && patch.inbox.is_empty() {
+        let commit = if patch.state.is_none() && patch.inbox.is_empty() && patch.dropped.is_empty()
+        {
             self.current()
         } else {
             self.commit(|data| {
@@ -452,6 +454,8 @@ impl Store {
                     data.hud = state;
                 }
                 data.inbox.extend(patch.inbox);
+                // A closed batch's Remove (issue #14): its docs leave the inbox.
+                data.inbox.retain(|id, _| !patch.dropped.contains(id));
             })?
         };
         if let Err(error) = routing_log::append(&self.dir, &patch.events) {

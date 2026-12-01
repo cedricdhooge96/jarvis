@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { Batch } from "../protocol/generated/Batch";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
-import { batchEntries, closeWords, refusedBatch, reportToOpen } from "./batchMenu";
+import { batchEntries, closeWords, refusedBatch, removeWords, reportToOpen } from "./batchMenu";
+import { inboxBatchSettings } from "./inboxDocs";
 
 const batch = (fields: Partial<Batch> & Pick<Batch, "id" | "name">): Batch => ({
   mark: "E40",
@@ -42,8 +43,10 @@ describe("the Batches list and each batch's menu (Ruling R19)", () => {
       { id: "b3", label: "fixes list · 1/1 · done", tone: "done", word: "done", report: "shown" },
       { id: "b2", label: "epic #40 · 1/3", tone: "live", word: null, report: null },
       { id: "run", label: "iteration 12 · 1/1", tone: "live", word: "all done for now", report: "on-close" },
+      // Issue #14: a closed batch has no chip over the hive, but stays in the list, last, for its Remove.
+      { id: "b1", label: "old · closed", tone: "live", word: "closed", report: null },
     ]);
-    expect(entries[1]).toMatchObject({ boardError: "the epic is gone", agentsAtOnce: 2, newItems: "ask", leaving: { running: 0, waiting: 2, blocked: 0 }, closing: false, note: null });
+    expect(entries[1]).toMatchObject({ boardError: "the epic is gone", agentsAtOnce: 2, newItems: "ask", leaving: { workers: 0, started: 0, waiting: 2, blocked: 0, questions: 0 }, closing: false, note: null });
   });
 
   test("an untaken change shows at once; a taken change's note says why it was refused", () => {
@@ -68,22 +71,56 @@ describe("the Batches list and each batch's menu (Ruling R19)", () => {
     expect(refusedBatch([{ ...refused, doneAt: null, note: null } as InboxEntry])).toBeNull();
   });
 
-  test("close asks first while Items are not done, each group in its own words (Rulings R16, R12)", () => {
-    expect(closeWords({ running: 0, waiting: 0, blocked: 0 })).toBeNull();
-    expect(closeWords({ running: 1, waiting: 0, blocked: 0 })).toBe("1 Item goes on as loose work.");
-    expect(closeWords({ running: 2, waiting: 3, blocked: 0 })).toBe("2 Items go on as loose work. 3 Items wait for your Yes.");
-    expect(closeWords({ running: 0, waiting: 1, blocked: 2 })).toBe("1 Item waits for your Yes. 2 blocked Items stay blocked, as loose work.");
+  test("close asks first while Items are not done: what stops, then what goes on (issue #14, Rulings R16, R12)", () => {
+    const none = { workers: 0, started: 0, waiting: 0, blocked: 0, questions: 0 };
+    expect(closeWords(none, false)).toBeNull();
+    expect(closeWords({ ...none, workers: 1 }, false)).toBe("1 Worker runs on as loose work.");
+    expect(closeWords({ ...none, started: 2 }, false)).toBe("2 Items with a PR go on as loose work.");
+    // The issue's example: what stops first, then each group, then the Questions that stay.
+    expect(closeWords({ workers: 2, started: 0, waiting: 74, blocked: 0, questions: 87 }, false)).toBe(
+      "Jarvis stops the start of 74 Items. 2 Workers run on as loose work. 74 Items wait for your Yes. 87 open Questions stay.",
+    );
+    expect(closeWords({ ...none, waiting: 1, blocked: 2 }, false)).toBe(
+      "Jarvis stops the start of 3 Items. 1 Item waits for your Yes. 2 blocked Items stay blocked, as loose work.",
+    );
+    expect(closeWords({ ...none, waiting: 1, questions: 1 }, false)).toBe("Jarvis stops the start of 1 Item. 1 Item waits for your Yes. 1 open Question stays.");
   });
 
-  test("an entry counts its Items that leave on a close: running, not started, blocked", () => {
+  test("a close that drops the Questions stops the rating and the start: the Items stay in the closed batch, their Questions go", () => {
+    const none = { workers: 0, started: 0, waiting: 0, blocked: 0, questions: 0 };
+    expect(closeWords({ workers: 2, started: 0, waiting: 72, blocked: 2, questions: 87 }, true)).toBe(
+      "Jarvis stops the rating and the start of 74 Items: they stay in the closed batch. 2 Workers run on as loose work. 87 open Questions go.",
+    );
+    expect(closeWords({ ...none, waiting: 1 }, true)).toBe("Jarvis stops the rating and the start of 1 Item: it stays in the closed batch.");
+  });
+
+  test("an entry counts its Items that leave on a close: Workers, PRs, not started, blocked, and the open Questions of those not started", () => {
     const items = [
-      { batch: "b2", class: "todo" as const, worker: { name: "gh-1", host: "This machine", state: "working" as const }, pr: null },
-      { batch: "b2", class: "in-review" as const, worker: { name: "gh-2", host: "This machine", state: "done" as const }, pr: { number: 9, review: null, gates: ["ok", "ok", "ok", "na"] as never } },
-      { batch: "b2", class: "todo" as const, worker: null, pr: null },
-      { batch: "b2", class: "blocked" as const, worker: null, pr: null },
-      { batch: "b2", class: "done" as const, worker: null, pr: null },
+      { id: "i1", batch: "b2", class: "todo" as const, worker: { name: "gh-1", host: "This machine", state: "working" as const }, pr: null },
+      { id: "i2", batch: "b2", class: "in-review" as const, worker: { name: "gh-2", host: "This machine", state: "done" as const }, pr: { number: 9, review: null, gates: ["ok", "ok", "ok", "na"] as never } },
+      { id: "i3", batch: "b2", class: "todo" as const, worker: null, pr: null },
+      { id: "i4", batch: "b2", class: "blocked" as const, worker: null, pr: null },
+      { id: "i5", batch: "b2", class: "done" as const, worker: null, pr: null },
+      // Issue #14: an ended Item whose Worker is live leaves too, so none stays in a closed batch.
+      { id: "i6", batch: "b2", class: "done" as const, worker: { name: "gh-6", host: "This machine", state: "working" as const }, pr: null },
     ];
-    const [epic] = batchEntries({ workspace: { batches: { b2: WORKSPACE.batches.b2 } }, items: items as never, batchViews: {}, reports: {}, inbox: [] });
-    expect(epic?.leaving).toEqual({ running: 2, waiting: 1, blocked: 1 });
+    const questions = [{ item: "i3" }, { item: "i3" }, { item: "i4" }, { item: "i1" }, { item: null }];
+    const [epic] = batchEntries({ workspace: { batches: { b2: WORKSPACE.batches.b2 } }, items: items as never, questions, batchViews: {}, reports: {}, inbox: [] });
+    expect(epic?.leaving).toEqual({ workers: 2, started: 1, waiting: 1, blocked: 1, questions: 3 });
+  });
+
+  test("a close that drops the Questions and a Remove are batchSettings docs; a plain change writes neither field", () => {
+    expect(inboxBatchSettings("b2", { close: true, dropQuestions: true }, 0)).toMatchObject({ kind: "batchSettings", batch: "b2", close: true, dropQuestions: true });
+    expect(inboxBatchSettings("b1", { remove: true }, 0)).toMatchObject({ kind: "batchSettings", batch: "b1", close: false, remove: true });
+    const plain = inboxBatchSettings("b2", { agentsAtOnce: 3 }, 0);
+    expect("dropQuestions" in plain || "remove" in plain).toBe(false);
+  });
+
+  test("a closed batch is listed last with its word and its Items, so it can be removed; a Remove on its way says so", () => {
+    const items = [{ batch: "b1", class: "done" as const }, { batch: "b1", class: "todo" as const }, ...ITEMS];
+    const inbox = [doc("3-batchSettings-r", { kind: "batchSettings", batch: "b1", agentsAtOnce: null, newItems: null, close: false, remove: true })];
+    const entries = batchEntries({ workspace: WORKSPACE, items, batchViews: {}, reports: {}, inbox });
+    expect(entries.at(-1)).toMatchObject({ id: "b1", label: "old · closed", word: "closed", count: 2, removing: true, report: null });
+    expect(removeWords(entries.at(-1) as never)).toBe("Jarvis deletes old, its 2 Items, their Questions and its report. GitHub keeps every issue and PR as they are.");
   });
 });

@@ -4,7 +4,8 @@
  * the batch's own menu"): agents at once, the rule for new Items and Close, each a `batchSettings` doc that acts at once.
  * A change not taken yet shows at once; a change the engine took with a note says why (no refusal is silent), and so
  * does a refused `newBatch` doc. A done batch's report opens once (`reportToOpen`); a growing batch all done for now
- * opens its report on Close. Pure: no DOM, no I/O.
+ * opens its report on Close. A closed batch has no chip over the hive but stays in the list, last, with its one action,
+ * Remove (issue #14: `removeWords`), until the user removes it. Pure: no DOM, no I/O.
  */
 import type { Batch } from "../protocol/generated/Batch";
 import type { BatchId } from "../protocol/generated/BatchId";
@@ -36,18 +37,19 @@ export const NEW_ITEMS_OPTIONS: readonly { value: NewItems; label: string }[] = 
  * close is on its way.
  */
 /**
- * A batch's Items that have not ended, which a close makes loose (Rulings R16, R12): `running` (started: a live agent,
- * or a PR its Worker made) go on as loose work; `waiting` (not started) wait for the user's Yes on a loose start card;
- * `blocked` stay blocked.
+ * A batch's Items that leave it on a close (Rulings R16, R12, issue #14): `workers` (a live Worker, an ended Item's too)
+ * run on as loose work; `started` (no live Worker, a PR its Worker made) go on as loose work; `waiting` (not started)
+ * wait for the user's Yes on a loose start card; `blocked` (not started) stay blocked. `questions`: the open Questions of
+ * the Items not started, which stay, or go with a close that drops them (they then stay in the closed batch).
  */
-export type Leaving = { running: number; waiting: number; blocked: number };
+export type Leaving = { workers: number; started: number; waiting: number; blocked: number; questions: number };
 
 export type BatchEntry = {
   id: BatchId;
   name: string;
   label: string;
   tone: "live" | "done";
-  word: "done" | "all done for now" | null;
+  word: "done" | "all done for now" | "closed" | null;
   boardError: string | null;
   agentsAtOnce: number;
   newItems: NewItems;
@@ -57,6 +59,10 @@ export type BatchEntry = {
   leaving: Leaving;
   report: "shown" | "on-close" | null;
   closing: boolean;
+  /** The Items it holds (`item.batch` is its id): what a closed batch's Remove deletes. */
+  count: number;
+  /** Whether its Remove is on its way (a `remove` doc not taken yet). */
+  removing: boolean;
 };
 
 type SettingsDoc = Extract<InboxEntry, { kind: "batchSettings" }>;
@@ -66,46 +72,101 @@ function settingsDocs(inbox: readonly InboxEntry[], id: BatchId): SettingsDoc[] 
   return inbox.filter((entry): entry is SettingsDoc => entry.kind === "batchSettings" && entry.batch === id).toSorted((left, right) => left.id.localeCompare(right.id));
 }
 
-/** Whether an Item ended for its batch: merged or skipped. The others leave it on a close (Ruling R16). */
-function hasEnded(item: Pick<Item, "class">): boolean {
-  return item.class === "done" || item.class === "skipped";
+/** What the list reads of an Item: its batch and class, and its id, Worker and PR when it has them. */
+type ListItem = Pick<Item, "batch" | "class"> & Partial<Pick<Item, "worker" | "pr">> & { id?: string };
+
+/** What the list reads of a Question: the Item it is about. */
+type ListQuestion = { item?: string | null };
+
+/** Whether an Item's Worker is live: on it or waiting (the engine's `has_live_worker`). */
+function workerLive(item: ListItem): boolean {
+  return item.worker?.state === "working" || item.worker?.state === "blocked";
 }
 
-/** What the list reads of an Item: its batch and class, and its Worker and PR when it has them. */
-type ListItem = Pick<Item, "batch" | "class"> & Partial<Pick<Item, "worker" | "pr">>;
+/**
+ * Whether an Item leaves its batch on a close (the engine's `leaves_on_close`): it has not ended (merged or skipped), or
+ * its Worker is live (issue #14: none stays in a closed batch).
+ */
+function leavesOnClose(item: ListItem): boolean {
+  return workerLive(item) || !(item.class === "done" || item.class === "skipped");
+}
 
-/** Where an Item that has not ended goes on a close (the engine's `leaves_on_close` and `was_started`). */
-function leavesAs(item: ListItem): keyof Leaving {
+/** Where an Item that leaves goes on a close (the engine's `was_started`): its live Worker runs on, a PR goes on, else it was not started. */
+function leavesAs(item: ListItem): Exclude<keyof Leaving, "questions"> {
   const worker = item.worker ?? null;
-  if (item.class === "blocked" || worker?.state === "blocked" || worker?.state === "failed") {
-    return "blocked";
+  if (workerLive(item)) {
+    return "workers";
   }
-  return worker?.state === "working" || (item.pr != null && worker !== null) ? "running" : "waiting";
+  if (item.pr != null && worker !== null) {
+    return "started";
+  }
+  return item.class === "blocked" || worker?.state === "failed" ? "blocked" : "waiting";
 }
 
-/** The Items of batch `id` that leave it on a close, by where they go; the `leftBlocked` ones (the engine's view) stay in it, ended. */
-function leavingOf(items: readonly ListItem[], id: BatchId, leftBlocked: number): Leaving {
-  const leaving: Leaving = { running: 0, waiting: 0, blocked: 0 };
+/**
+ * The Items of batch `id` that leave it on a close, by where they go, and the open Questions of those not started; the
+ * `leftBlocked` ones (the engine's view) stay in it, ended.
+ */
+function leavingOf(items: readonly ListItem[], questions: readonly ListQuestion[], id: BatchId, leftBlocked: number): Leaving {
+  const leaving: Leaving = { workers: 0, started: 0, waiting: 0, blocked: 0, questions: 0 };
+  const unstarted = new Set<string>();
   for (const item of items) {
-    if (item.batch === id && !hasEnded(item)) {
-      leaving[leavesAs(item)] += 1;
+    if (item.batch === id && leavesOnClose(item)) {
+      const group = leavesAs(item);
+      leaving[group] += 1;
+      if ((group === "waiting" || group === "blocked") && item.id !== undefined) {
+        unstarted.add(item.id);
+      }
     }
   }
+  leaving.questions = questions.filter((question) => question.item != null && unstarted.has(question.item)).length;
   return { ...leaving, blocked: Math.max(0, leaving.blocked - leftBlocked) };
 }
 
 export type BatchFacts = {
   workspace: Pick<Workspace, "batches"> | null | undefined;
   items: readonly ListItem[];
+  /** The open Questions; none: no Question counted. */
+  questions?: readonly ListQuestion[];
   batchViews: Partial<Record<BatchId, BatchView>>;
   reports: Partial<Record<BatchId, BatchReport>>;
   inbox: readonly InboxEntry[];
 };
 
-/** The Batches list: each batch with a chip (`batchChips`: booting, open or done, in the order they began). */
-export function batchEntries({ workspace, items, batchViews, reports, inbox }: BatchFacts): BatchEntry[] {
+const NO_QUESTIONS: readonly ListQuestion[] = [];
+
+/** A closed batch's entry: its name and `closed`, its Items, its newest change's note and whether its Remove is on its way (issue #14). */
+function closedEntry(batch: Batch, items: readonly ListItem[], inbox: readonly InboxEntry[]): BatchEntry {
+  const docs = settingsDocs(inbox, batch.id);
+  return {
+    id: batch.id,
+    name: batch.name,
+    label: `${batch.name} · closed`,
+    tone: "live",
+    word: "closed",
+    boardError: null,
+    agentsAtOnce: batch.agentsAtOnce,
+    newItems: batch.newItems,
+    note: refusalOf(docs.filter((doc) => doc.doneAt !== null).at(-1)),
+    leaving: { workers: 0, started: 0, waiting: 0, blocked: 0, questions: 0 },
+    report: null,
+    closing: false,
+    count: items.filter((item) => item.batch === batch.id).length,
+    removing: docs.some((doc) => doc.doneAt === null && doc.remove === true),
+  };
+}
+
+/**
+ * The Batches list: each batch with a chip (`batchChips`: booting, open or done, in the order they began), then each
+ * closed batch, in the order they began (issue #14: its Remove).
+ */
+export function batchEntries({ workspace, items, questions = NO_QUESTIONS, batchViews, reports, inbox }: BatchFacts): BatchEntry[] {
   const batches = workspace?.batches ?? {};
-  return batchChips(workspace, items, batchViews).flatMap((chip): BatchEntry[] => {
+  const closed = Object.values(batches)
+    .filter((batch): batch is Batch => batch !== undefined && batch.state === "closed")
+    .toSorted((left, right) => left.beganAt - right.beganAt)
+    .map((batch) => closedEntry(batch, items, inbox));
+  const chipped = batchChips(workspace, items, batchViews).flatMap((chip): BatchEntry[] => {
     const batch: Batch | undefined = batches[chip.value];
     if (batch === undefined) {
       return [];
@@ -126,12 +187,15 @@ export function batchEntries({ workspace, items, batchViews, reports, inbox }: B
         agentsAtOnce: newest("agentsAtOnce") ?? batch.agentsAtOnce,
         newItems: newest("newItems") ?? batch.newItems,
         note: refusalOf(docs.filter((doc) => doc.doneAt !== null).at(-1)),
-        leaving: leavingOf(items, batch.id, batchViews[batch.id]?.leftBlocked ?? 0),
+        leaving: leavingOf(items, questions, batch.id, batchViews[batch.id]?.leftBlocked ?? 0),
         report: hasReport ? (batch.state === "done" ? "shown" : allDone ? "on-close" : null) : null,
         closing: waiting.some((doc) => doc.close),
+        count: items.filter((item) => item.batch === batch.id).length,
+        removing: false,
       },
     ];
   });
+  return [...chipped, ...closed];
 }
 
 /** The done batch whose report opens now: the first whose report has not opened yet in this viewer (`shown`); null: none. */
@@ -154,17 +218,45 @@ export function refusedBatch(inbox: readonly InboxEntry[]): { id: string; text: 
   return { id: newest.id, text: `New batch ${newest.name ?? sourceName(newest.source)} not made: ${newest.note}` };
 }
 
+/** `n` of `one` (`many` for any other count), or null for none: "1 Item", "74 Items". */
+function counted(n: number, one: string, many: string): string | null {
+  return n === 0 ? null : n === 1 ? `1 ${one}` : `${n} ${many}`;
+}
+
 /**
- * What a close does to the Items that have not ended, one sentence per group (Rulings R16, R12): "2 Items go on as
- * loose work. 3 Items wait for your Yes. 1 blocked Item stays blocked, as loose work."; null: nothing to ask.
+ * What a close does (issue #14, Rulings R16, R12): first what Jarvis stops, then what goes on, one sentence per group;
+ * null: nothing to ask. Kept (`drop` false): "Jarvis stops the start of 74 Items. 2 Workers run on as loose work. 74
+ * Items wait for your Yes. 87 open Questions stay." With `drop` (a close that drops the Questions): "Jarvis stops the
+ * rating and the start of 74 Items: they stay in the closed batch. 2 Workers run on as loose work. 87 open Questions go."
  */
-export function closeWords({ running, waiting, blocked }: Leaving): string | null {
+export function closeWords({ workers, started, waiting, blocked, questions }: Leaving, drop: boolean): string | null {
+  const unstarted = counted(waiting + blocked, "Item", "Items");
+  const asked = counted(questions, "open Question", "open Questions");
+  const stops =
+    unstarted === null
+      ? null
+      : drop
+        ? `Jarvis stops the rating and the start of ${unstarted}: ${waiting + blocked === 1 ? "it stays" : "they stay"} in the closed batch.`
+        : `Jarvis stops the start of ${unstarted}.`;
   const parts = [
-    running === 0 ? null : running === 1 ? "1 Item goes on as loose work." : `${running} Items go on as loose work.`,
-    waiting === 0 ? null : waiting === 1 ? "1 Item waits for your Yes." : `${waiting} Items wait for your Yes.`,
-    blocked === 0 ? null : blocked === 1 ? "1 blocked Item stays blocked, as loose work." : `${blocked} blocked Items stay blocked, as loose work.`,
+    stops,
+    counted(workers, "Worker runs on as loose work.", "Workers run on as loose work."),
+    counted(started, "Item with a PR goes on as loose work.", "Items with a PR go on as loose work."),
+    drop ? null : counted(waiting, "Item waits for your Yes.", "Items wait for your Yes."),
+    drop ? null : counted(blocked, "blocked Item stays blocked, as loose work.", "blocked Items stay blocked, as loose work."),
+    asked === null ? null : `${asked} ${questions === 1 ? (drop ? "goes" : "stays") : drop ? "go" : "stay"}.`,
   ].filter((part): part is string => part !== null);
   return parts.length === 0 ? null : parts.join(" ");
+}
+
+/**
+ * What a closed batch's Remove deletes (issue #14), and what it never touches: "Jarvis deletes iteration 12, its 48
+ * Items, their Questions and its report. GitHub keeps every issue and PR as they are."
+ */
+export function removeWords({ name, count }: Pick<BatchEntry, "name" | "count">): string {
+  const held = counted(count, "Item", "Items");
+  const what = held === null ? "its report" : `its ${held}, their Questions and its report`;
+  return `Jarvis deletes ${name}, ${what}. GitHub keeps every issue and PR as they are.`;
 }
 
 /** A taken change's refusal: its id and note; null when it was taken with no note. */

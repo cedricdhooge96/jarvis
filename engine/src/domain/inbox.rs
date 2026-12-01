@@ -680,7 +680,8 @@ pub enum InboxDoc {
         /// Jarvis's note.
         note: Option<String>,
     },
-    /// A change to one batch: its agents at once, its rule for new Items, or its close.
+    /// A change to one batch: its agents at once, its rule for new Items, its close, or a
+    /// closed batch's Remove.
     #[serde(rename = "batchSettings")]
     #[ts(rename = "batchSettings")]
     BatchSettings {
@@ -696,6 +697,15 @@ pub enum InboxDoc {
         /// rows. Absent: false.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         start_again: bool,
+        /// With `close` (issue #14): each Item that did not start stays in the closed batch,
+        /// so nothing rates, asks or starts it, and its open Questions go. Absent: false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        drop_questions: bool,
+        /// Remove the closed batch (issue #14, `batch_remove`): the batch, the Items that stay
+        /// in it, their Questions, its cards, its docs and its report leave the store. Never a
+        /// GitHub write. Absent: false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.

@@ -179,9 +179,9 @@ describe("the batch report (board 6.3, D9 P3-F A)", () => {
     const card = await report();
     await userEvent.click(within(card).getByRole("button", { name: "Close the batch" }));
     await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b2", close: true, agentsAtOnce: null, newItems: null })]));
-    // Closed, the batch has no chip and no report.
+    // Closed, the batch has no report; it stays in the list, closed, for its Remove (issue #14).
     await waitFor(() => expect(screen.queryByRole("region", { name: "BATCH epic #40 · DONE" })).toBeNull());
-    expect(within(batches()).queryByRole("button", { name: /^epic #40/ })).toBeNull();
+    expect(within(batches()).getByRole("button", { name: /^epic #40 · closed/ })).toBeVisible();
   });
 
   test("all_done_for_now_opens_the_report_on_close", async () => {
@@ -297,11 +297,48 @@ describe("each batch's own menu (Ruling R19)", () => {
     const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b4]")!;
     await userEvent.click(within(menu).getByRole("button", { name: "Close the batch" }));
     const dialog = await screen.findByRole("dialog", { name: "Close label ui?" });
-    expect(within(dialog).getByText("1 Item goes on as loose work.")).toBeVisible();
+    // Issue #14: what stops, then what goes on: #120's Worker runs on as loose work.
+    expect(within(dialog).getByText("1 Worker runs on as loose work.")).toBeVisible();
     expect(written(app)).toEqual([]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Close the batch" }));
     await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b4", close: true })]));
-    await waitFor(() => expect(within(batches()).queryByRole("button", { name: /^label ui/ })).toBeNull());
+    await waitFor(() => expect(within(batches()).getByRole("button", { name: /^label ui · closed/ })).toBeVisible());
+  });
+
+  test("close offers to drop the open Questions of the Items that did not start, and says what stops (issue #14)", async () => {
+    window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
+    const fixture = boardBatches();
+    fixture.hud.items["acme-demo-121"] = { ...fixture.hud.items["acme-demo-120"]!, n: 121, title: "Fix the footer", class: "todo", batch: "b4", worker: null, pr: null };
+    fixture.hud.questions["acme-demo-121-1"] = { kind: "choice", item: "acme-demo-121", question: "Which footer?", evidence: "", options: ["Top", "Bottom"], draft: null, askedAt: fixture.now } as never;
+    const app = mountApp({ fixture });
+    await userEvent.click(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^label ui/ }));
+    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b4]")!;
+    await userEvent.click(within(menu).getByRole("button", { name: "Close the batch" }));
+    const dialog = await screen.findByRole("dialog", { name: "Close label ui?" });
+    const detail = dialog.querySelector<HTMLElement>("[data-part=confirm-detail]")!;
+    expect(detail).toHaveTextContent("Jarvis stops the start of 1 Item. 1 Worker runs on as loose work. 1 Item waits for your Yes. 1 open Question stays.");
+    await userEvent.click(within(dialog).getByRole("switch", { name: /Drop their open Questions/ }));
+    expect(detail).toHaveTextContent("Jarvis stops the rating and the start of 1 Item: it stays in the closed batch. 1 Worker runs on as loose work. 1 open Question goes.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close the batch" }));
+    await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b4", close: true, dropQuestions: true })]));
+  });
+
+  test("a closed batch's chip opens its Remove, which asks first and writes one remove doc (issue #14)", async () => {
+    window.localStorage.setItem(REPORTS_SHOWN_KEY, JSON.stringify(["b2"]));
+    const fixture = boardBatches();
+    fixture.hud.workspace.batches["b2"] = { ...fixture.hud.workspace.batches["b2"]!, state: "closed" };
+    const app = mountApp({ fixture });
+    await userEvent.click(await within(await screen.findByRole("region", { name: "Batches" })).findByRole("button", { name: /^epic #40 · closed/ }));
+    const menu = document.querySelector<HTMLElement>("[data-part=batch-menu][data-batch=b2]")!;
+    expect(within(menu).queryByRole("button", { name: "Close the batch" })).toBeNull();
+    await userEvent.click(within(menu).getByRole("button", { name: "Remove the batch" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove epic #40?" });
+    expect(dialog.querySelector("[data-part=confirm-detail]")).toHaveTextContent(
+      "Jarvis deletes epic #40, its 3 Items, their Questions and its report. GitHub keeps every issue and PR as they are.",
+    );
+    expect(written(app)).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(written(app)).toEqual([expect.objectContaining({ kind: "batchSettings", batch: "b2", close: false, remove: true })]));
   });
 
   test("a batch's board error, a refused change and a refused new batch each say why", async () => {

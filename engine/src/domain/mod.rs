@@ -15,6 +15,7 @@ pub(crate) mod ai_reviewer;
 pub mod allow_list;
 pub(crate) mod answers;
 pub(crate) mod asked;
+pub(crate) mod batch_remove;
 pub mod batch_report;
 pub(crate) mod batch_view;
 mod board;

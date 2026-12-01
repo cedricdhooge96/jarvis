@@ -52,7 +52,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 22;
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2553,6 +2553,13 @@ mod tests {
         (
             22,
             "20aa69f67555fbfafb3b91f0bfb5a91fbad74fb793adc0c56b872206151e18ea",
+        ),
+        // Issue #14: a `batchSettings` doc's `dropQuestions` (a close keeps the Items that did
+        // not start in the closed batch and drops their open Questions) and `remove` (a closed
+        // batch's Remove).
+        (
+            23,
+            "6355f15265d9ebca89c39b61c12b6747af0f79e006e0ccc68ea2fa47d5d04ec9",
         ),
     ];
 
