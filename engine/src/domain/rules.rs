@@ -151,7 +151,7 @@ use super::pr_merge::{self, BranchDeletion, MergeAsk, MergeOrder, MergeOutcome};
 use super::probe::{
     BoardChange, GONE_CLOSED, GONE_LEFT_THE_SCOPE, GoneAs, PrKey, followed_prs, reads_its_pr,
 };
-use super::publish::{self, PrOpening, PushOutcome, RemoteBranch};
+use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
 use super::question::{Question, YesNo};
 use super::rating::{Decided, Design, Rating, TextHash, derived_tier, rating_entry};
@@ -175,7 +175,7 @@ use super::worker::{
     asked_by_worker, is_input_wait, last_line, worker_line,
 };
 use super::workspace::{Batch, BatchState, Source, Usage};
-use super::{brainstorm, design, guard, log_purge, research, umbrella, worker};
+use super::{brainstorm, design, epic, guard, log_purge, research, umbrella, worker};
 
 /// The history line of an Item whose start in flight the batch's close took back, before the
 /// Worker's name (Ruling I-8, [`stopped`]).
@@ -704,6 +704,15 @@ pub enum Work {
         /// Its issue.
         key: IssueKey,
     },
+    /// Move the card of an umbrella whose every open sub-issue is in review to its Setup's
+    /// review Status (issue #42, `umbrella::goes_to_review`): the poll's task moves it (held
+    /// under the write guard) and sends [`WorkOutcome::Moved`].
+    MoveReview {
+        /// The umbrella Item.
+        item: ItemId,
+        /// Its issue.
+        key: IssueKey,
+    },
     /// Close an Item's issue (Task 13: the "Part of" `choice`'s "Close it"), with a comment
     /// first when one is given (Task 14's umbrella): the poll's task closes it (held under the
     /// write guard) and sends [`WorkOutcome::IssueClosed`].
@@ -1083,6 +1092,7 @@ impl Work {
             | Self::Merge { item, .. }
             | Self::Claim { item, .. }
             | Self::MoveDone { item, .. }
+            | Self::MoveReview { item, .. }
             | Self::CloseIssue { item, .. }
             | Self::ReadUmbrella { item, .. }
             | Self::ClassifyAgain { item, .. }
@@ -1180,6 +1190,7 @@ impl Work {
             | Self::Merge { .. }
             | Self::Claim { .. }
             | Self::MoveDone { .. }
+            | Self::MoveReview { .. }
             | Self::CloseIssue { .. }
             | Self::ReadUmbrella { .. }
             | Self::ClassifyAgain { .. }
@@ -1261,6 +1272,7 @@ impl Work {
             | Self::Merge { .. }
             | Self::Claim { .. }
             | Self::MoveDone { .. }
+            | Self::MoveReview { .. }
             | Self::CloseIssue { .. }
             | Self::ReadUmbrella { .. }
             | Self::ClassifyAgain { .. }
@@ -2760,7 +2772,12 @@ pub(crate) fn apply_in_view(
             item,
             branch,
             opened,
-            (reviewers.as_ref(), ai.as_ref(), moved.as_ref()),
+            (
+                reviewers.as_ref(),
+                ai.as_ref(),
+                moved.as_ref(),
+                card_stays(state, inbox, item).as_deref(),
+            ),
             now,
         ),
         WorkOutcome::PlanReviewed {
@@ -2886,7 +2903,7 @@ pub(crate) fn apply_in_view(
             item,
             number,
             outcome,
-        } => issue_closed(state, item, *number, outcome, now, ctx.write_guard),
+        } => issue_closed(state, inbox, item, *number, outcome, now, ctx.write_guard),
         WorkOutcome::UmbrellaRead { item, children } => {
             umbrella_read(state, inbox, item, children, ctx)
         }
@@ -3476,7 +3493,8 @@ fn merged_line_only(
 
 /// The follow-up of Item `id`'s merged PR #`number` in `next` (Task 13, spec "The merge"):
 /// the line [`follow::MERGED`] once this Run; the card's move to the done Status when the
-/// Setup names a board and no move landed ([`move_done`]); the "Part of" `choice` when the
+/// Setup names a board, the PR closes the Item's issue (issue #42) and no move landed
+/// ([`move_done`]); the "Part of" `choice` when the
 /// PR does not close the Item's issue (`closes`) and none was asked for that PR; then, with a
 /// `cherryPick` in the rating and no cherry-pick yet, the cherry-pick Worker's start
 /// (`item.cherryPickOf` = `number`, Class `cherry-pick`, `pr` none until its `PR:`), under
@@ -3526,8 +3544,10 @@ fn merge_follow_up(
     }
     let item = next.items.get_mut(id)?;
     // The card's move needs the board's cards (3B-U6), under the guard too: the Board commit's
-    // `follow_ups` sends it.
-    if !state.workspace.board_awaited() {
+    // `follow_ups` sends it. A PR that leaves the issue open ("Part of") moves no card: the
+    // close that "Close it" sends moves it (issue #42, [`issue_closed`]).
+    let closes_its_issue = item.issue_key().is_none_or(|key| closes.contains(&key));
+    if !state.workspace.board_awaited() && closes_its_issue {
         work.extend(move_done(id, item, &setup, began_at, ctx.write_guard));
     }
     // The head branch of a PR the engine opened goes (P2 Task 9), before a cherry-pick's start
@@ -4496,13 +4516,29 @@ fn follow_ups(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, guarded: bo
             continue;
         }
         let setup = setup_of(state, inbox, &item.repo);
-        work.extend(move_done(id, item, &setup, began_at, guarded));
+        if !left_open_by_part_of(state, id, item, guarded) {
+            work.extend(move_done(id, item, &setup, began_at, guarded));
+        }
         work.extend(delete_head(id, item, guarded));
         if let Some(close) = close_asked(state, inbox, id, item, guarded) {
             work.push(close);
         }
     }
     work
+}
+
+/// Whether Item `id`'s merged PR left its issue open ("Part of": its `choice` was asked) and no
+/// close of it landed (issue #42): its card moves to done only with the close.
+fn left_open_by_part_of(state: &HudState, id: &ItemId, item: &Item, guarded: bool) -> bool {
+    let asked = state
+        .questions
+        .iter()
+        .any(|(qid, question)| pr_merge::is_part_of(qid, question) && question.item() == Some(id));
+    asked
+        && item
+            .n
+            .int()
+            .is_none_or(|number| !pr_merge::close_landed(item, number, guarded))
 }
 
 /// The close of Item `id`'s issue a taken "Part of" "Close it" asked whose line never
@@ -4737,9 +4773,12 @@ fn moved_done(
 
 /// What a [`Work::CloseIssue`] commits on Item `id` (Task 13): the line
 /// [`pr_merge::closed_issue`], [`pr_merge::would_close`] under the write guard, or
-/// [`pr_merge::could_not_close`] (`retry` sends it again).
+/// [`pr_merge::could_not_close`] (`retry` sends it again). A close that landed (or the guard
+/// held) moves the card to the done word with it (issue #42, [`move_done`]: a "Part of" merge
+/// moved none).
 fn issue_closed(
     state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     number: u32,
     outcome: &Result<WriteOutcome, String>,
@@ -4750,7 +4789,7 @@ fn issue_closed(
     // mode: the Item's kind, not a once-guard) still says it was an umbrella.
     let item = state.items.get(id)?;
     if item.class == Class::Umbrella || umbrella::names_a_close(item, number) {
-        return umbrella_closed(state, id, number, outcome, now, guarded);
+        return umbrella_closed(state, inbox, id, number, outcome, now, guarded);
     }
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
@@ -4766,19 +4805,42 @@ fn issue_closed(
         return None;
     }
     item.add_line(now, line);
+    let work = closed_moves_done(state, inbox, id, item, outcome, guarded);
     Some(Patch {
         state: Some(next),
+        work,
         ..Patch::default()
     })
+}
+
+/// The card move to the done word of Item `id` (`item`) whose close came to `outcome` (issue
+/// #42): [`move_done`] once the close landed or the guard held it; none for a failed close.
+fn closed_moves_done(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    item: &Item,
+    outcome: &Result<WriteOutcome, String>,
+    guarded: bool,
+) -> Vec<Work> {
+    if outcome.is_err() {
+        return Vec::new();
+    }
+    let setup = setup_of(state, inbox, &item.repo);
+    move_done(id, item, &setup, state.workspace.began_at(), guarded)
+        .into_iter()
+        .collect()
 }
 
 /// What a [`Work::CloseIssue`] of the umbrella Item `id` (#`number`) commits (Task 14): the
 /// line [`umbrella::closed_umbrella`] and `done`, [`umbrella::would_close_umbrella`] under
 /// the write guard (each the once-guard), or [`umbrella::could_not_close_umbrella`] once
 /// per reason, which `next` carries as a stop ([`umbrella::stopped`]: only a `retry` reads
-/// again). Nothing once it closed.
+/// again). Nothing once it closed. A close that landed (or the guard held) moves its card to
+/// the done word with it (issue #42, [`closed_moves_done`]).
 fn umbrella_closed(
     state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     number: u32,
     outcome: &Result<WriteOutcome, String>,
@@ -4808,8 +4870,10 @@ fn umbrella_closed(
         return None;
     }
     item.add_line(now, line);
+    let work = closed_moves_done(state, inbox, id, item, outcome, guarded);
     Some(Patch {
         state: Some(next),
+        work,
         ..Patch::default()
     })
 }
@@ -4882,7 +4946,9 @@ fn umbrellas_changed<'a>(
 /// reason; read, [`umbrella::close_rule`]: [`umbrella::Close::Now`] closes it with its
 /// comment ([`Work::CloseIssue`]), an open close `confirm` dropped; [`umbrella::Close::Ask`]
 /// asks the `confirm` "Close umbrella #<n>?" once per Run, and a Yes to it (a restart after
-/// the Yes) closes it.
+/// the Yes) closes it. No close: its card's move to the review word
+/// ([`Work::MoveReview`]) once [`umbrella::goes_to_review`] says so and its Setup moves cards
+/// (issue #42).
 fn umbrella_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -4927,8 +4993,28 @@ fn umbrella_read(
     let began_at = state.workspace.began_at();
     // A child another batch merged counts too (R11).
     let merged = umbrella::merged_since(ctx.workspace.unwrap_or(state), began_at);
-    let close = umbrella::close_rule(item, children, &merged, began_at, ctx.write_guard)?;
     let key = item.issue_key()?;
+    let Some(close) = umbrella::close_rule(item, children, &merged, began_at, ctx.write_guard)
+    else {
+        // Not every child closed: the card goes to the review word with its last open child
+        // in review (issue #42), when the Setup moves cards.
+        let setup = setup_of(state, inbox, &item.repo);
+        let review = setup.moves_cards()
+            && umbrella::goes_to_review(
+                item,
+                children,
+                &setup.status_words(),
+                began_at,
+                ctx.write_guard,
+            );
+        return review.then(|| Patch {
+            work: vec![Work::MoveReview {
+                item: id.clone(),
+                key,
+            }],
+            ..Patch::default()
+        });
+    };
     let close_with = |body: String| Work::CloseIssue {
         item: id.clone(),
         key: key.clone(),
@@ -6820,8 +6906,10 @@ fn replied(
 /// The [`Work::OpenPr`] of Item `id` (`item`) for its pushed `branch`: the title and body of
 /// its Worker's PR text (`publish::pr_text`, the Item's title without a `Title:` line), the
 /// body closing its issue and holding its QA results (`publish::body_of`,
-/// `publish::manual_qa`); a cherry-pick's onto its branch (`pr_merge::cherry_pick_branch_of`),
-/// closing nothing, with no QA and no card to move. None for a repository name that is none.
+/// `publish::manual_qa`); an issue with unfinished work (`Item.unfinished`, issue #42) only
+/// `Part of` it, with no card to move (the PR's open writes [`epic::stays_line`]); a
+/// cherry-pick's onto its branch (`pr_merge::cherry_pick_branch_of`), closing nothing, with no
+/// QA and no card to move. None for a repository name that is none.
 fn open_pr_work(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -6836,12 +6924,21 @@ fn open_pr_work(
         .as_ref()
         .and_then(|worker| worker.pr_text.as_deref());
     let (title, body) = publish::pr_text(text, &item.title);
-    let (closes, qa, key, base) = if cherry_pick {
+    let (link, qa, key, base) = if cherry_pick {
         let base = pr_merge::cherry_pick_branch_of(item).map(str::to_owned);
         (None, None, None, base)
     } else {
         let qa = publish::manual_qa(state, inbox, id);
-        (item.n.int(), qa, item.issue_key(), None)
+        // Issue #42: an issue with unfinished work is only part of the PR, and its card stays.
+        match item.unfinished {
+            Some(_) => (item.n.int().map(IssueLink::PartOf), qa, None, None),
+            None => (
+                item.n.int().map(IssueLink::Closes),
+                qa,
+                item.issue_key(),
+                None,
+            ),
+        }
     };
     // The Review step's findings that do not block (P2 Task 7): the PR's review notes.
     let review_setup = flow::of_item(state, inbox, item).review();
@@ -6867,9 +6964,24 @@ fn open_pr_work(
         branch: branch.to_owned(),
         base,
         title,
-        body: publish::body_of(&body, closes, qa.as_deref(), notes.as_deref()),
+        body: publish::body_of(&body, link, qa.as_deref(), notes.as_deref()),
         ai,
     })
+}
+
+/// The line of Item `id`'s card that stays at its in-progress word when its PR opens (issue
+/// #42, [`epic::stays_line`]): its issue's work is unfinished and its Setup moves cards; none
+/// for a cherry-pick's PR (it moves no card), and none with no Board words (no card moves).
+fn card_stays(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+) -> Option<String> {
+    let item = state.items.get(id)?;
+    let unfinished = item.unfinished.as_ref()?;
+    let setup = setup_of(state, inbox, &item.repo);
+    (item.cherry_pick_of.is_none() && setup.moves_cards())
+        .then(|| epic::stays_line(&setup.status_words().in_progress, unfinished))
 }
 
 /// The logins a PR's open asked to review, and what came of it.
@@ -6894,12 +7006,20 @@ type CardMove = (String, HoldOutcome);
 ///   <logins>" and "would move to <word>", once per Run, and `next` [`publish::PUBLISH_HELD`].
 /// - Not opened (GitHub refused it for good; a limit is waited out first): blocked with "PR not
 ///   opened: <reason>" ([`publish_block`]).
+///
+/// A card that stays (`stays`, [`card_stays`]: its issue's work is unfinished, issue #42) gets
+/// its line where a move's would be.
 fn pr_opened(
     state: &HudState,
     id: &ItemId,
     branch: &str,
     opened: &Result<PrOpening, String>,
-    (reviewers, ai, moved): (Option<&AskedReviewers>, Option<&AskedAi>, Option<&CardMove>),
+    (reviewers, ai, moved, stays): (
+        Option<&AskedReviewers>,
+        Option<&AskedAi>,
+        Option<&CardMove>,
+        Option<&str>,
+    ),
     now: &Timestamp,
 ) -> Option<Patch> {
     let was = state.items.get(id)?;
@@ -6926,6 +7046,9 @@ fn pr_opened(
             }
             if let Some((word, outcome)) = moved {
                 item.add_once(now, move_line(word, outcome), began_at);
+            }
+            if let Some(stays) = stays {
+                item.add_once(now, stays.to_owned(), began_at);
             }
             item.next = Some(publish::PUBLISH_HELD.to_owned());
             return Some(Patch {
@@ -6960,6 +7083,9 @@ fn pr_opened(
     }
     if let Some((word, outcome)) = moved {
         item.add_line(now, move_line(word, outcome));
+    }
+    if let Some(stays) = stays {
+        item.add_line(now, stays.to_owned());
     }
     set_worker_state(item, WorkerState::Done);
     if let Some(route) = item.route.as_mut() {
@@ -8306,6 +8432,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Merge { .. }
         | Work::Claim { .. }
         | Work::MoveDone { .. }
+        | Work::MoveReview { .. }
         | Work::CloseIssue { .. }
         | Work::ReadUmbrella { .. }
         | Work::ClassifyAgain { .. }
@@ -11282,6 +11409,7 @@ fn changed(
             | Work::Merge { .. }
             | Work::Claim { .. }
             | Work::MoveDone { .. }
+            | Work::MoveReview { .. }
             | Work::CloseIssue { .. }
             | Work::ReadUmbrella { .. }
             | Work::ClassifyAgain { .. }

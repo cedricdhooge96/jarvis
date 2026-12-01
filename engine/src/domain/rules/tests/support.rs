@@ -121,6 +121,7 @@ pub(super) fn row(repo: &str, n: u32) -> Row {
         parent: None,
         blockers: Vec::new(),
         labels: Vec::new(),
+        unfinished: None,
     }
 }
 

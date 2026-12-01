@@ -391,6 +391,14 @@ pub(super) enum PollWork {
         /// Its issue.
         key: IssueKey,
     },
+    /// The card of an umbrella whose open sub-issues are all in review moved to its review
+    /// Status ([`Work::MoveReview`], issue #42).
+    MoveReview {
+        /// The umbrella Item.
+        item: ItemId,
+        /// Its issue.
+        key: IssueKey,
+    },
     /// An Item's issue closed ([`Work::CloseIssue`]), a comment first when one is given.
     CloseIssue {
         /// The Item.
@@ -540,6 +548,10 @@ impl PollWork {
                     beside: *beside,
                 }),
                 Work::MoveDone { item, key } => Some(Self::MoveDone {
+                    item: item.clone(),
+                    key: key.clone(),
+                }),
+                Work::MoveReview { item, key } => Some(Self::MoveReview {
                     item: item.clone(),
                     key: key.clone(),
                 }),
@@ -1137,6 +1149,7 @@ impl Poll {
             PollWork::Merge { item, key, order } => self.merge(item, &key, order).await,
             PollWork::Claim { item, key, beside } => self.claim(item, &key, beside).await,
             PollWork::MoveDone { item, key } => self.move_to_done(item, &key).await,
+            PollWork::MoveReview { item, key } => self.move_to_review(item, &key).await,
             PollWork::HoldCard { item, key, why } => {
                 let hold = self.move_to_hold(&item, &key, &why).await;
                 // Its own move never wakes the poll, as the On Hold step's does not.
@@ -1850,6 +1863,25 @@ impl Poll {
         WorkOutcome::Moved {
             item,
             status: done,
+            outcome,
+        }
+    }
+
+    /// The move of the umbrella `item`'s card (its issue `key`) to its Setup's review Status once
+    /// every open sub-issue of it is in review (issue #42), as [`Self::move_to_done`] moves one.
+    async fn move_to_review(&mut self, item: ItemId, key: &IssueKey) -> WorkOutcome {
+        let setup = self.setup(&key.repo);
+        let review = setup.status_words().in_review;
+        let outcome = self.move_to(key, &review, setup.moves_cards()).await;
+        if outcome == HoldOutcome::Moved {
+            self.own_status(key, &review);
+        }
+        if let HoldOutcome::Refused(reason) = &outcome {
+            tracing::warn!(%item, number = key.number, reason, "the card did not move to review");
+        }
+        WorkOutcome::Moved {
+            item,
+            status: review,
             outcome,
         }
     }

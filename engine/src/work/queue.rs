@@ -232,6 +232,7 @@ impl RatingQueue {
                 | Work::Merge { .. }
                 | Work::Claim { .. }
                 | Work::MoveDone { .. }
+                | Work::MoveReview { .. }
                 | Work::CloseIssue { .. }
                 | Work::ReadUmbrella { .. }
                 | Work::ClassifyAgain { .. }

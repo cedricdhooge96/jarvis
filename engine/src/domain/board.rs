@@ -4,7 +4,9 @@
 //! none when two or more boards have the word and none is the reader's own).
 //!
 //! The issue facts keep the shape GitHub's GraphQL gives them (`blockedBy.nodes`, …), so the
-//! board read decodes into them and the shared cases are that JSON.
+//! board read decodes into them and the shared cases are that JSON. Each row carries what its
+//! issue's sub-issues and task list leave open (`epic::Unfinished`, issue #42) to its Item, and
+//! an umbrella's line names its open tasks.
 //!
 //! The Status words Done, In Progress, In Review and On Hold come from the repository's
 //! Setup, its Board row ([`StatusWords`], spec §3, "Board Status names"). `fixtures/port-cases/` holds the cases; a
@@ -27,6 +29,7 @@ use ts_rs::TS;
 use super::HudState;
 use super::carry::FROM_THE_HUD;
 use super::dispatch::WAITS_FOR_A_CLONE;
+use super::epic::{Unfinished, open_tasks};
 use super::host::HostName;
 use super::ids::{ItemId, RepoName, Timestamp};
 use super::item::{Class, Gates, History, Item, ItemNumber, Link, Pr};
@@ -95,10 +98,16 @@ impl fmt::Display for IssueKey {
     }
 }
 
-/// An umbrella row's line: "<completed>/<total> children closed".
+/// An umbrella row's line: "<completed>/<total> children closed", then ", <k> task(s) open"
+/// while its body holds unchecked tasks (issue #42: its close waits for them).
 #[must_use]
-fn children_closed(completed: u32, total: u32) -> String {
-    format!("{completed}/{total} children closed")
+fn children_closed(completed: u32, total: u32, body: &str) -> String {
+    let line = format!("{completed}/{total} children closed");
+    match open_tasks(body) {
+        0 => line,
+        1 => format!("{line}, 1 task open"),
+        tasks => format!("{line}, {tasks} tasks open"),
+    }
 }
 
 /// Whether an umbrella row's line ([`children_closed`]) reads every child closed (Task 14:
@@ -113,7 +122,8 @@ pub(crate) fn reads_all_children_closed(line: &str) -> bool {
         .is_some_and(|(completed, total)| total > 0 && completed == total)
 }
 
-/// One sub-issue of an umbrella, as the umbrella read sees it: what its close rule reads.
+/// One sub-issue of an umbrella, as the umbrella read sees it: what its close rule and its
+/// review move read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UmbrellaChild {
     /// The sub-issue.
@@ -122,6 +132,24 @@ pub struct UmbrellaChild {
     pub open: bool,
     /// The first merged PR that closed it: its URL and `mergedAt`; none when no merged PR did.
     pub pr: Option<(String, Timestamp)>,
+    /// An open PR that is no draft closes it (issue #42).
+    pub ready_pr: bool,
+    /// An open issue blocks it.
+    pub blocked: bool,
+    /// The Status of each of its cards.
+    pub statuses: Vec<String>,
+}
+
+impl UmbrellaChild {
+    /// Whether it is in review (issue #42): open, a ready PR closes it, nothing blocks it and
+    /// no card of it is at the hold word `hold`. A closed child is done, not in review.
+    #[must_use]
+    pub(crate) fn in_review(&self, hold: &str) -> bool {
+        self.open
+            && self.ready_pr
+            && !self.blocked
+            && !self.statuses.iter().any(|status| status == hold)
+    }
 }
 
 /// A GraphQL connection's page of nodes.
@@ -514,7 +542,11 @@ pub(crate) fn classify(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> (Class,
     if summary.total > 0 && has_child_in_scope {
         return (
             Class::Umbrella,
-            Some(children_closed(summary.completed, summary.total)),
+            Some(children_closed(
+                summary.completed,
+                summary.total,
+                &issue.body,
+            )),
         );
     }
     let prs = open_prs(issue);
@@ -704,6 +736,8 @@ pub struct Row {
     pub blockers: Vec<Blocker>,
     /// Its issue's labels.
     pub labels: Vec<String>,
+    /// What its issue's sub-issues and task list leave open (issue #42); none when nothing is.
+    pub unfinished: Option<Unfinished>,
 }
 
 /// The classified rows of the scope in dispatch order: in-review, resume, todo, then the
@@ -810,6 +844,7 @@ fn row_of(entry: &BoardEntry, ctx: &ClassifyContext<'_>) -> Row {
                 .map(|label| label.name.clone())
                 .collect()
         }),
+        unfinished: issue.and_then(|issue| Unfinished::of(issue.sub_issues_summary, &issue.body)),
     }
 }
 
@@ -1085,8 +1120,9 @@ pub(super) fn item_of(row: &Row) -> Item {
         held_for_yes: false,
         kept_from_batch: false,
         request_text: None,
-        labels: Vec::new(),
+        labels: row.labels.clone(),
         assigned_to_others: Vec::new(),
+        unfinished: row.unfinished,
         changed_paths: None,
         left_blocked: false,
         route: None,
@@ -1116,7 +1152,6 @@ pub(super) fn item_of(row: &Row) -> Item {
         row.class,
         why,
     );
-    item.labels.clone_from(&row.labels);
     item.assigned_to_others.clone_from(&row.others);
     item.pr = row
         .pr
@@ -1346,8 +1381,9 @@ mod tests {
     use super::{
         BoardContext, BoardEntry, BoardFields, BoardIds, BoardItem, ClassifyContext,
         CloneCandidate, FieldValue, FirstState, IssueCard, IssueKey, NO_CLONE_HINT, NoCardToMove,
-        StatusWords, blocked_for_no_clone, brief_of, card_to_move, classify, facts_with_why,
-        first_state, item_of, on_many_boards_line, project_entry, rows_of, view_query,
+        StatusWords, Unfinished, blocked_for_no_clone, brief_of, card_to_move, classify,
+        facts_with_why, first_state, item_of, on_many_boards_line, project_entry, rows_of,
+        view_query,
     };
     use crate::domain::item::Class;
     use crate::domain::{
@@ -1944,6 +1980,57 @@ mod tests {
             classed(&BTreeSet::from([key("acme/demo#16")])),
             Class::Umbrella
         );
+    }
+
+    /// Issue #42: an issue's open sub-issues and unchecked tasks travel to its Item, and an
+    /// umbrella's line names its open tasks beside its children.
+    #[test]
+    fn an_epics_unfinished_work_reaches_its_item_and_its_umbrella_line() {
+        let file = cases("classify");
+        let clones = clones(&file);
+        let status = |_: &RepoName| StatusWords::default();
+        let elsewhere = BTreeSet::from([key("acme/demo#16")]);
+        let ctx = BoardContext {
+            me: file["me"].as_str().unwrap(),
+            clones: &clones,
+            elsewhere: &elsewhere,
+            status: &status,
+        };
+        let row = |issue: Value| {
+            let entry = entry_of(
+                &file,
+                &json!({"item": {"n": 100, "title": "Audit trail"}, "issue": issue}),
+            );
+            rows_of(std::slice::from_ref(&entry), &ctx).remove(0)
+        };
+        let umbrella = row(json!({
+            "body": "- [ ] docs\n- [x] api",
+            "subIssuesSummary": {"total": 3, "completed": 1},
+            "subIssues": {"nodes": [{"number": 16, "repository": {"nameWithOwner": "acme/demo"}}]}}));
+        let checklist = row(json!({"body": "- [ ] docs\n- [ ] api"}));
+        let finished = row(json!({"body": "- [x] docs"}));
+
+        assert_eq!(umbrella.class, Class::Umbrella);
+        assert_eq!(
+            umbrella.why.as_deref(),
+            Some("1/3 children closed, 1 task open")
+        );
+        assert_eq!(
+            item_of(&umbrella).unfinished,
+            Some(Unfinished {
+                open_sub_issues: 2,
+                sub_issues: 3,
+                open_tasks: 1,
+            })
+        );
+        assert_eq!(checklist.class, Class::Todo);
+        assert_eq!(
+            item_of(&checklist)
+                .unfinished
+                .map(|unfinished| unfinished.open_tasks),
+            Some(2)
+        );
+        assert_eq!(item_of(&finished).unfinished, None);
     }
 
     /// An Item blocked for no local clone is told by its line, the hint or a near miss's.

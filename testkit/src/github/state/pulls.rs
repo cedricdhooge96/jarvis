@@ -9,8 +9,9 @@
 //! - `ProbePulls` answers `p<n>` per PR from the same nodes (an unserved one `null` with a
 //!   `NOT_FOUND` entry).
 //! - `UmbrellaChildren` answers an umbrella's `subIssues` from its `ReadIssues` fixture, each
-//!   child's `state` from its own, and its `closedByPullRequestsReferences` from the PR nodes
-//!   whose `closingIssuesReferences` name it.
+//!   child's `state`, `blockedBy` and `projectItems` (`{nodes: [{status: {name}}]}`, none
+//!   unless the fixture sets them) from its own, and its `closedByPullRequestsReferences` from
+//!   the PR nodes whose `closingIssuesReferences` name it.
 //! - The writes, each recorded once applied: `MergePullRequest` (refused with GitHub's words,
 //!   claim A, on another head), `ResolveReviewThread`, `RequestReviews` and `CloseIssue`.
 //! - The engine's publish (user-flow P1 Task 10, facts F4, F12): `RepositoryId` (a served
@@ -621,15 +622,20 @@ impl FakeState {
             .filter_map(|child| {
                 let child_repo = child.pointer("/repository/nameWithOwner")?.as_str()?;
                 let child_number = child.get("number")?.as_u64()?;
-                let state = self
-                    .served_issue(child_repo, child_number)
-                    .and_then(|issue| issue.get("state").cloned())
-                    .unwrap_or(json!("OPEN"));
+                let served = self.served_issue(child_repo, child_number);
+                let field = |name: &str, empty: Value| {
+                    served
+                        .as_ref()
+                        .and_then(|issue| issue.get(name).cloned())
+                        .unwrap_or(empty)
+                };
                 Some(json!({
                     "number": child_number,
-                    "state": state,
+                    "state": field("state", json!("OPEN")),
                     "repository": { "nameWithOwner": child_repo },
                     "closedByPullRequestsReferences": { "nodes": self.closing_pulls(child_repo, child_number) },
+                    "blockedBy": field("blockedBy", json!({ "nodes": [] })),
+                    "projectItems": field("projectItems", json!({ "nodes": [] })),
                 }))
             })
             .collect();
@@ -644,7 +650,8 @@ impl FakeState {
         } } } } })
     }
 
-    /// The PRs whose `closingIssuesReferences` name `repo#number`: `{number url mergedAt}`.
+    /// The PRs whose `closingIssuesReferences` name `repo#number`: `{number url mergedAt state
+    /// isDraft}`.
     fn closing_pulls(&self, repo: &str, number: u64) -> Vec<Value> {
         self.pull_pages()
             .filter_map(node_of)
@@ -653,7 +660,15 @@ impl FakeState {
                     .iter()
                     .any(|(issue_repo, issue)| issue_repo == repo && *issue == number)
             })
-            .map(|node| json!({ "number": node["number"], "url": node["url"], "mergedAt": node["mergedAt"] }))
+            .map(|node| {
+                json!({
+                    "number": node["number"],
+                    "url": node["url"],
+                    "mergedAt": node["mergedAt"],
+                    "state": node["state"],
+                    "isDraft": node.get("isDraft").cloned().unwrap_or(json!(false)),
+                })
+            })
             .collect()
     }
 

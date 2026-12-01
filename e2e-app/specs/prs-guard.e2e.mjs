@@ -32,6 +32,8 @@ const HELD_BY_LINE = {
   "would ask Copilot": ["RequestReviews"],
   "would send fix: ": [],
   "would close umbrella ": ["AddComment", "CloseIssue"],
+  // Issue #42: an umbrella's close moves its card to Done with it.
+  "would move to ": ["MoveStatus"],
   "would merge ": ["MergePullRequest"],
 };
 
@@ -155,7 +157,7 @@ describe("following PRs under the write guard: each step is one would line, noth
     const lines = wouldLines();
     expect(lines.filter((line) => line.includes(": would merge"))).toEqual([`acme-demo-27: ${WOULD_MERGE_37}`]);
     const wanted = lines.flatMap(mutationsOf).toSorted();
-    expect(wanted).toEqual(["AddComment", "CloseIssue", "MergePullRequest", "RequestReviews", "ResolveReviewThread"]);
+    expect(wanted).toEqual(["AddComment", "CloseIssue", "MergePullRequest", "MoveStatus", "RequestReviews", "ResolveReviewThread"]);
     // The shell relays the engine's stderr to its log a moment after the commit.
     await waitUntil(() => heldOperations().length >= wanted.length, { message: `the ${wanted.length} held mutations in the engine's log` });
     expect(heldOperations().toSorted()).toEqual(wanted);

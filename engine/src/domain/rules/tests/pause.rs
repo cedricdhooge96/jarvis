@@ -234,6 +234,10 @@ fn samples() -> Vec<Work> {
             item: item.clone(),
             key: key(),
         },
+        Work::MoveReview {
+            item: item.clone(),
+            key: key(),
+        },
         Work::CloseIssue {
             item: item.clone(),
             key: key(),
@@ -381,6 +385,7 @@ fn kind(work: &Work) -> &'static str {
         Work::Merge { .. } => "merge",
         Work::Claim { .. } => "claim",
         Work::MoveDone { .. } => "moveDone",
+        Work::MoveReview { .. } => "moveReview",
         Work::CloseIssue { .. } => "closeIssue",
         Work::ReadUmbrella { .. } => "readUmbrella",
         Work::ClassifyAgain { .. } => "classifyAgain",
@@ -537,6 +542,7 @@ fn a_write_to_the_code_host_waits_while_paused() {
             "merge",
             "claim",
             "moveDone",
+            "moveReview",
             "closeIssue",
             "comment",
             "hold",
@@ -621,7 +627,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 53, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 54, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1371,8 +1377,8 @@ const DRAFT_KINDS: [&str; 2] = ["draftIssue", "createIssue"];
 fn pinned_samples(draft: bool) -> Vec<Work> {
     // The own steps' work (P4 Task 5), Make issues' (Task 7) and the flow file's read (Task 11)
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
-    // connect (which the pause never holds).
-    const OWN_STEP_KINDS: [&str; 9] = [
+    // connect (which the pause never holds), and issue #42's umbrella move to review.
+    const OWN_STEP_KINDS: [&str; 10] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1382,6 +1388,7 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "cloneRepo",
         "trustAtConnect",
         "readAccess",
+        "moveReview",
     ];
     filled_samples()
         .into_iter()

@@ -3,19 +3,24 @@
 //! the app with one comment line per child (its PR and merge date) when this Run merged at
 //! least one of them; one whose children others closed asks the `confirm` "Close umbrella
 //! #<n>?" instead, once per Run. The "closed umbrella" line (or the guard's "would close
-//! umbrella") is the once-guard. The children's read, the comment and the close are I/O
-//! (`work/poll`, `work/writes`); this module only decides.
+//! umbrella") is the once-guard. Issue #42: the close also waits for every task of the
+//! umbrella's body to be checked and for no open PR that closes it, and moves its card to the
+//! done word with it (`rules`); before that, once every open child is in review, its card goes
+//! to the review word ([`goes_to_review`]), never with a Setup that moves no card. The
+//! children's read, the comment, the close and the moves are I/O (`work/poll`, `work/writes`);
+//! this module only decides.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::HudState;
 use super::answers::asked_before_the_batch;
-use super::board::{IssueKey, UmbrellaChild};
+use super::board::{IssueKey, StatusWords, UmbrellaChild};
 use super::github::IssueComment;
 use super::guard;
 use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::Item;
+use super::pr_merge::{move_failed, move_landed};
 use super::question::{Question, YesNo};
 use super::repo_asks::taken_answer;
 
@@ -40,7 +45,8 @@ pub(crate) enum Close {
 
 /// The close rule of the umbrella `item` over its `children` (the read's): none once a close
 /// landed or the guard held one this Run ([`closed_once`] since `since`, the Run's
-/// `beganAt`, while `guarded`), with no child or any child open; else
+/// `beganAt`, while `guarded`), with no child or any child open, or while its body holds an
+/// unchecked task or an open PR closes it (issue #42: every item of it closed first); else
 /// [`Close::Now`] when a child is in `merged_by_batch` ([`merged_by_batch`]), [`Close::Ask`] when
 /// none is. Each carries [`body`].
 #[must_use]
@@ -55,6 +61,7 @@ pub(crate) fn close_rule(
     if closed_once(item, n, since, guarded)
         || children.is_empty()
         || children.iter().any(|child| child.open)
+        || holds_open_work(item)
     {
         return None;
     }
@@ -67,6 +74,40 @@ pub(crate) fn close_rule(
     } else {
         Some(Close::Ask(text))
     }
+}
+
+/// Whether the umbrella `item`'s body holds an unchecked task, or an open PR closes it (issue
+/// #42): something of it is left that no child holds, so it is not closed.
+fn holds_open_work(item: &Item) -> bool {
+    item.unfinished
+        .is_some_and(|unfinished| unfinished.open_tasks > 0)
+        || item.pr.is_some()
+}
+
+/// Whether the umbrella `item`'s card goes to the review word of `words` now (issue #42): it
+/// has an open child, every open child is in review ([`UmbrellaChild::in_review`]: a ready PR
+/// closes it, nothing blocks it, no card of it is on hold), its body holds no unchecked task,
+/// and no move to that word landed or failed since `since` (the Run's `beganAt`; a held one
+/// only while `guarded`): once per Run, and a failed one is `retry`'s. Every child closed is
+/// the close's ([`close_rule`]), which moves it to done.
+#[must_use]
+pub(crate) fn goes_to_review(
+    item: &Item,
+    children: &[UmbrellaChild],
+    words: &StatusWords,
+    since: Option<u64>,
+    guarded: bool,
+) -> bool {
+    let review = &words.in_review;
+    children.iter().any(|child| child.open)
+        && children
+            .iter()
+            .all(|child| !child.open || child.in_review(&words.hold))
+        && item
+            .unfinished
+            .is_none_or(|unfinished| unfinished.open_tasks == 0)
+        && !move_landed(item, review, since, guarded)
+        && !move_failed(item, review, since, guarded)
 }
 
 /// The umbrella's comment: one line per child, "<owner/name>#<m>: <PR url>, merged
@@ -259,6 +300,7 @@ mod tests {
     use super::*;
     use crate::domain::RepoName;
     use crate::domain::carry::examples::item;
+    use crate::domain::epic::Unfinished;
 
     /// Task 9 fix round 1: the close `confirm` names the batch; one a store of schema 7 asked,
     /// with the old words, is still found.
@@ -286,12 +328,11 @@ mod tests {
 
     fn merged(n: u32, pr: u32, at: &str) -> UmbrellaChild {
         UmbrellaChild {
-            key: key(n),
-            open: false,
             pr: Some((
                 format!("https://github.com/acme/demo/pull/{pr}"),
                 Timestamp::new(at).unwrap(),
             )),
+            ..closed_without_a_pr(n)
         }
     }
 
@@ -300,7 +341,154 @@ mod tests {
             key: key(n),
             open: false,
             pr: None,
+            ready_pr: false,
+            blocked: false,
+            statuses: Vec::new(),
         }
+    }
+
+    /// An open child a ready PR closes, its card at `status`.
+    fn in_review(n: u32, status: &str) -> UmbrellaChild {
+        UmbrellaChild {
+            open: true,
+            ready_pr: true,
+            statuses: vec![status.to_owned()],
+            ..closed_without_a_pr(n)
+        }
+    }
+
+    fn with_tasks(mut umbrella: Item, open_tasks: u32) -> Item {
+        umbrella.unfinished = Some(Unfinished {
+            open_sub_issues: 0,
+            sub_issues: 2,
+            open_tasks,
+        });
+        umbrella
+    }
+
+    // Issue #42: the umbrella's close and its review move.
+
+    #[test]
+    fn an_unchecked_task_keeps_the_umbrella_open() {
+        let umbrella = with_tasks(item("acme/demo", 23, "umbrella"), 1);
+        let children = [merged(24, 34, "2026-11-01T15:00:00Z")];
+
+        assert_eq!(
+            close_rule(
+                &umbrella,
+                &children,
+                &BTreeSet::from([key(24)]),
+                None,
+                false
+            ),
+            None
+        );
+        assert!(
+            close_rule(
+                &with_tasks(item("acme/demo", 23, "umbrella"), 0),
+                &children,
+                &BTreeSet::from([key(24)]),
+                None,
+                false
+            )
+            .is_some(),
+            "a task list with every task checked closes"
+        );
+    }
+
+    #[test]
+    fn an_open_pr_that_closes_the_umbrella_keeps_it_open() {
+        let mut umbrella = item("acme/demo", 23, "umbrella");
+        umbrella.pr = Some(crate::domain::item::Pr::opened(40));
+        let children = [merged(24, 34, "2026-11-01T15:00:00Z")];
+
+        assert_eq!(
+            close_rule(
+                &umbrella,
+                &children,
+                &BTreeSet::from([key(24)]),
+                None,
+                false
+            ),
+            None
+        );
+    }
+
+    fn words() -> StatusWords {
+        StatusWords::default()
+    }
+
+    #[test]
+    fn an_umbrella_goes_to_review_with_its_last_open_child() {
+        let umbrella = item("acme/demo", 23, "umbrella");
+        let children = [
+            merged(24, 34, "2026-11-01T15:00:00Z"),
+            in_review(25, "In Review"),
+            in_review(26, "In Progress"),
+        ];
+
+        assert!(goes_to_review(&umbrella, &children, &words(), None, false));
+    }
+
+    #[test]
+    fn an_open_child_not_in_review_keeps_the_umbrella_where_it_is() {
+        let umbrella = item("acme/demo", 23, "umbrella");
+        let review = in_review(25, "In Review");
+        let not_yet = |child: UmbrellaChild| {
+            !goes_to_review(&umbrella, &[review.clone(), child], &words(), None, false)
+        };
+
+        assert!(not_yet(UmbrellaChild {
+            ready_pr: false,
+            ..in_review(26, "In Progress")
+        }));
+        assert!(not_yet(in_review(26, "On Hold")), "a child on hold");
+        assert!(not_yet(UmbrellaChild {
+            blocked: true,
+            ..in_review(26, "In Review")
+        }));
+    }
+
+    #[test]
+    fn an_umbrella_with_every_child_closed_or_a_task_open_does_not_go_to_review() {
+        let umbrella = item("acme/demo", 23, "umbrella");
+        let closed = [merged(24, 34, "2026-11-01T15:00:00Z")];
+        let review = [in_review(25, "In Review")];
+
+        assert!(
+            !goes_to_review(&umbrella, &closed, &words(), None, false),
+            "its close moves it"
+        );
+        assert!(!goes_to_review(&umbrella, &[], &words(), None, false));
+        assert!(!goes_to_review(
+            &with_tasks(umbrella, 1),
+            &review,
+            &words(),
+            None,
+            false
+        ));
+    }
+
+    #[test]
+    fn an_umbrella_goes_to_review_once_per_run() {
+        let mut umbrella = item("acme/demo", 23, "umbrella");
+        let review = [in_review(25, "In Review")];
+        umbrella.add_line(
+            &Timestamp::from_epoch_millis(5_000),
+            crate::domain::pr_merge::moved_to("In Review"),
+        );
+
+        assert!(!goes_to_review(
+            &umbrella,
+            &review,
+            &words(),
+            Some(1_000),
+            false
+        ));
+        assert!(
+            goes_to_review(&umbrella, &review, &words(), Some(9_000), false),
+            "a new Run moves it again"
+        );
     }
 
     #[test]

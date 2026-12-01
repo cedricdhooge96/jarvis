@@ -1086,6 +1086,9 @@ fn an_umbrella_child_in_another_batch_counts() {
                 Timestamp::new("2026-11-01T15:00:00Z").unwrap(),
             )
         }),
+        ready_pr: false,
+        blocked: false,
+        statuses: Vec::new(),
     };
     let read = apply_at(
         &state,

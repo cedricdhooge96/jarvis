@@ -340,6 +340,7 @@ fn board(repo: &str, n: u32) -> WorkOutcome {
             parent: None,
             blockers: Vec::new(),
             labels: Vec::new(),
+            unfinished: None,
         }],
         iteration: None,
         repos: BTreeSet::new(),

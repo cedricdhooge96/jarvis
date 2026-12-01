@@ -10,6 +10,7 @@ use ts_rs::TS;
 
 use super::board::IssueKey;
 use super::clean_up::IgnoredAtChecks;
+use super::epic::Unfinished;
 use super::fix_round::OpenRound;
 use super::flow_step::FlowStep;
 use super::host::HostName;
@@ -1009,6 +1010,13 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(skip)]
     pub assigned_to_others: Vec<String>,
+    /// Engine-only (issue #42): what the issue's sub-issues and task list leave open, as the
+    /// newest read of it gave them; none when nothing is (or the Item has no issue). Its PR
+    /// says `Part of #<n>` and its card stays at the review's open while it is some, and an
+    /// umbrella waits for its tasks before its close (`epic`). Not written while none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub unfinished: Option<Unfinished>,
     /// Engine-only (user-flow P4 Task 3): the paths the Worker's change touches against the
     /// default branch, as the newest run of the Checks read them, with the commit they were read
     /// at (a rule reads them for that commit only); none while not read (the Checks not run, or

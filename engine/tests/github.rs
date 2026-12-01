@@ -2200,6 +2200,9 @@ async fn umbrella_children_reads_each_childs_merged_pr() {
         },
         open: false,
         pr: Some((url.to_owned(), Timestamp::new(merged_at).unwrap())),
+        ready_pr: false,
+        blocked: false,
+        statuses: Vec::new(),
     };
     assert_eq!(
         children,
@@ -2215,6 +2218,58 @@ async fn umbrella_children_reads_each_childs_merged_pr() {
                 "2026-11-01T16:00:00Z"
             ),
         ]
+    );
+}
+
+/// Issue #42: the review move reads whether a ready PR closes each open child, whether an open
+/// issue blocks it and its cards' Status.
+#[tokio::test]
+async fn umbrella_children_read_each_open_childs_review_facts() {
+    let dir = tempfile::TempDir::new().unwrap();
+    for entry in std::fs::read_dir(prs_fixtures_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, dir.path().join(path.file_name().unwrap())).unwrap();
+    }
+    let file = dir.path().join("issues-acme-demo.graphql.json");
+    let mut issues: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let repository = &mut issues["responses"][0]["body"]["data"]["repository"];
+    let sub =
+        |number: u32| json!({ "number": number, "repository": { "nameWithOwner": "acme/demo" } });
+    repository["i23"]["subIssues"]["nodes"] = json!([sub(21), sub(26), sub(27)]);
+    repository["i21"]["blockedBy"]["nodes"] = json!([{
+        "number": 3, "state": "OPEN", "url": "https://github.com/acme/demo/issues/3",
+        "repository": { "nameWithOwner": "acme/demo" }, "assignees": { "nodes": [] }
+    }]);
+    repository["i27"]["projectItems"] = json!({ "nodes": [{ "status": { "name": "On Hold" } }] });
+    std::fs::write(&file, serde_json::to_string_pretty(&issues).unwrap()).unwrap();
+    let fake = FakeGithub::start().unwrap();
+    fake.serve_dir(dir.path()).unwrap();
+    let client = client(&fake);
+
+    let children = umbrella_children(&client, &demo(), 23, CallKind::UserRead)
+        .await
+        .unwrap();
+
+    let facts: Vec<(u32, bool, bool, bool, Vec<String>)> = children
+        .into_iter()
+        .map(|child| {
+            (
+                child.key.number,
+                child.open,
+                child.ready_pr,
+                child.blocked,
+                child.statuses,
+            )
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            (21, true, true, true, Vec::new()),
+            (26, true, false, false, Vec::new()),
+            (27, true, true, false, vec!["On Hold".to_owned()]),
+        ],
+        "#21's PR #31 is ready, #26's PR #36 a draft, #37 closes #27"
     );
 }
 
