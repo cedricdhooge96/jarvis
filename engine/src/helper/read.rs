@@ -192,7 +192,6 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    #[cfg(unix)]
     use super::Found;
     use super::{is_job_state, read, resolve};
     use crate::host::protocol::HelperErrorCode;
