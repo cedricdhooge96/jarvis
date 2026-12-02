@@ -166,6 +166,9 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         Work::Resume { text, .. } if text.starts_with(super::super::own_step::STEP_LEAD) => {
             "sends the step"
         }
+        Work::Resume { text, .. } if text == super::usage_hold::LIMIT_RESET_TEXT => {
+            "continues the work"
+        }
         Work::Resume { .. } => "sends the plan's revision",
         Work::RunChecks { .. } => "runs the checks",
         Work::RunReview { .. } => "runs the review",

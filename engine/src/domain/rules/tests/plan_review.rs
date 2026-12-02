@@ -1335,3 +1335,32 @@ fn an_approve_frees_an_item_whose_planner_start_the_window_holds() {
     assert_eq!(worker_of(&next, ITEM).role, None);
     assert!(!worker_of(&next, ITEM).window_held);
 }
+
+/// Issue #78: a plan reviewer's call that failed while the reading shows the usage limit asks
+/// no Plan card with "no review": the review waits for the reset and runs again.
+#[test]
+fn a_plan_review_that_fails_on_the_usage_limit_waits_for_the_reset() {
+    let (state, inbox) = planned();
+    let state = with_reading(state, Some(100), None, NOW);
+
+    let patch = apply_at(
+        &state,
+        &inbox,
+        &reviewed(0, PLAN, Err("claude reported an error".to_owned())),
+    )
+    .unwrap();
+
+    assert!(patch.asked.is_empty(), "{:?}", patch.asked);
+    assert_eq!(patch.work, vec![Work::WakeAt { at: at(RESETS) }]);
+    let waiting = patch.state.unwrap();
+    assert!(!waiting.questions.values().any(is_plan_card));
+    let review = Work::ReviewPlan {
+        item: item_id(ITEM),
+        round: 0,
+    };
+    assert_eq!(waiting.workspace.usage_held.held, vec![review.clone()]);
+    assert_eq!(plan_of(&waiting).reviewing, Some(0));
+
+    let freed = crate::domain::rules::held_out(&waiting, &inbox, &at(RESETS), Patch::default());
+    assert_eq!(freed.work, vec![review]);
+}

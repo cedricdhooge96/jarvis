@@ -16,6 +16,13 @@
 //!   Once the rule holds no more (the reset passed, a lower reading, the rule raised or off), the
 //!   next commit puts each kept `next` back and hands the held calls out in order, once, without
 //!   the call of an Item that ended meanwhile.
+//! - The usage limit (issue #78): a window at 100 % ([`limit_resets`]; `cli_agent` reads the
+//!   window of a `rejected` `rate_limit_event` there, and a call's `WorkOutcome::Agent` commits
+//!   before its result) holds the calls whatever the rule says ([`call_hold`]). The reviewer,
+//!   the plan reviewer and the QA author's call that failed while it shows ask no card: the
+//!   rules send the same call again, which this router keeps until the reset. A Worker that
+//!   reports the limit (`BLOCKED: usage limit`, [`reports_the_limit`]) is resumed after the
+//!   reset ([`held_until_reset`]), with no On Hold proposal and no escalation.
 //! - The write guard does not change the rule: the calls it lets run (the ratings, the design
 //!   check) cost usage all the same.
 //!
@@ -124,32 +131,118 @@ fn words(threshold: u8) -> HoldWords {
     }
 }
 
-/// Whether the hold rule of `rules` holds a one-shot call in `state` at `now`: its threshold and
-/// the earliest reset of a window above it, while a window of `workspace.usage` is strictly
-/// above `holdAbove` (Ruling R44) and resets after `now`. None while the rule is off or no such
-/// window is known.
+/// The used percentage of a window at its limit: `cli_agent` reads the window a `rejected`
+/// `rate_limit_event` names at 100 %, so a call that failed on the usage limit leaves its
+/// window there in `workspace.usage` (its `WorkOutcome::Agent` commits before its result).
+const AT_THE_LIMIT: f64 = 100.0;
+
+/// The threshold the hold's words name when only the limit holds (issue #78: the rule is off
+/// or set to 100): the usage is at 100 %, above 99.
+const LIMIT_WORDS_THRESHOLD: u8 = 99;
+
+/// The earliest reset after `now` of a window of `state`'s `workspace.usage` whose used
+/// percentage `holds`; none when no such window is known.
+fn earliest_reset(
+    state: &HudState,
+    now: &Timestamp,
+    holds: impl Fn(f64) -> bool,
+) -> Option<Timestamp> {
+    let usage = state.workspace.usage.as_ref()?;
+    [usage.five_hour.as_ref(), usage.seven_day.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|window| window.resets_at.epoch_millis() > now.epoch_millis())
+        .filter(|window| window.used_percentage.as_f64().is_some_and(&holds))
+        .map(|window| window.resets_at.clone())
+        .min_by_key(Timestamp::epoch_millis)
+}
+
+/// When the account's usage limit resets (issue #78): the earliest reset after `now` of a
+/// window of `state`'s reading at its limit ([`AT_THE_LIMIT`]); none while no window is at it.
+/// A one-shot call or a Worker that failed while this is some failed on the limit: it waits
+/// for the reset and runs again, and asks no card.
+#[must_use]
+pub(crate) fn limit_resets(state: &HudState, now: &Timestamp) -> Option<Timestamp> {
+    earliest_reset(state, now, |percent| percent >= AT_THE_LIMIT)
+}
+
+/// Whether the usage hold holds a one-shot call in `state` at `now`: the threshold its words
+/// name and the earliest reset of a window that holds it. A window holds it while it resets
+/// after `now` and is strictly above `rules`' `holdAbove` (Ruling R44), or is at its limit
+/// whatever the rule says (issue #78: a call at the limit only fails; the words then name the
+/// rule's threshold, at most [`LIMIT_WORDS_THRESHOLD`]). None while no window holds it.
 #[must_use]
 pub(crate) fn call_hold(
     state: &HudState,
     rules: UsageRules,
     now: &Timestamp,
 ) -> Option<(u8, Timestamp)> {
-    let threshold = rules.hold_above?;
-    let usage = state.workspace.usage.as_ref()?;
-    [usage.five_hour.as_ref(), usage.seven_day.as_ref()]
-        .into_iter()
-        .flatten()
-        .filter(|window| window.resets_at.epoch_millis() > now.epoch_millis())
-        .filter(|window| {
-            window
-                .used_percentage
-                .as_f64()
-                .is_some_and(|percent| percent > f64::from(threshold))
-        })
-        .map(|window| window.resets_at.clone())
-        .min_by_key(Timestamp::epoch_millis)
-        .map(|reset| (threshold, reset))
+    let by_rule = rules.hold_above.and_then(|threshold| {
+        earliest_reset(state, now, |percent| percent > f64::from(threshold))
+            .map(|reset| (threshold, reset))
+    });
+    by_rule.or_else(|| {
+        let threshold = rules.hold_above.map_or(LIMIT_WORDS_THRESHOLD, |threshold| {
+            threshold.min(LIMIT_WORDS_THRESHOLD)
+        });
+        limit_resets(state, now).map(|reset| (threshold, reset))
+    })
 }
+
+/// `work` of an Item whose Worker reported the usage limit (issue #78: its resume after the
+/// reset), held in `next`'s usage hold as a held one-shot call is, its Item's `next` in the
+/// hold's words, with a wake at the reset; the work to send now. None when no window of
+/// `next`'s reading holds ([`call_hold`]): the caller decides.
+pub(super) fn held_until_reset(
+    next: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    now: &Timestamp,
+    work: Vec<Work>,
+) -> Option<Vec<Work>> {
+    let (threshold, reset) = call_hold(next, UsageRules::of_inbox(inbox), now)?;
+    let words = words(threshold);
+    let HudState {
+        workspace, items, ..
+    } = next;
+    let UsageHeld { held, before } = &mut workspace.usage_held;
+    for work in work {
+        hold_in((held, before), items, work, &words);
+    }
+    Some(vec![Work::WakeAt { at: reset }])
+}
+
+/// What a Worker's `BLOCKED:` reason starts with when it reports the usage limit (issue #78,
+/// the rule of `engine/prompts/worker.frame.md`: "BLOCKED: usage limit").
+pub(crate) const LIMIT_REPORT: &str = "usage limit";
+
+/// Whether a Worker's `BLOCKED:` `reason` reports the usage limit ([`LIMIT_REPORT`], any case):
+/// no blocker of the Item, so no On Hold proposal and no escalation.
+#[must_use]
+pub(crate) fn reports_the_limit(reason: &str) -> bool {
+    reason
+        .trim()
+        .get(..LIMIT_REPORT.len())
+        .is_some_and(|lead| lead.eq_ignore_ascii_case(LIMIT_REPORT))
+}
+
+/// The text a Worker that reported the usage limit is resumed with after the reset.
+pub(crate) const LIMIT_RESET_TEXT: &str = "usage limit reset: the account's usage limit is \
+     reset. Continue your work where you stopped, and end with your last line as before.";
+
+/// The `next` of an Item whose Worker reported the usage limit while the reading did not show
+/// it: the usage probe reads the windows, and its result holds the resume until the reset or
+/// sends it ([`super::worker_limit`]).
+pub(crate) const READS_THE_USAGE: &str = "usage limit reported: reads the usage";
+
+/// The history line of a one-shot call that failed on the usage limit (issue #78), which runs
+/// again after the reset: "<what> hit the usage limit: it runs again after the reset".
+#[must_use]
+pub(crate) fn hit_the_limit(what: &str) -> String {
+    format!("{what}{HIT_THE_LIMIT}")
+}
+
+/// The end of [`hit_the_limit`]'s line.
+pub(crate) const HIT_THE_LIMIT: &str = " hit the usage limit: it runs again after the reset";
 
 /// `patch`, a commit on `state` whose inbox is `inbox` (the patch's own docs over it, so a
 /// `settings` doc taken in it counts), with the usage hold applied at `now` (see the module
@@ -412,6 +505,59 @@ mod tests {
         let after = freed.state.unwrap();
         assert!(after.workspace.usage_held.is_empty());
         assert_eq!(after.workspace.paused.unwrap().held, vec![rate()]);
+    }
+
+    /// Issue #78: a window at its limit holds the calls whatever the rule says (off, or 100),
+    /// and only a window at 100 % is at the limit.
+    #[test]
+    fn the_limit_holds_the_calls_with_the_rule_off_or_at_100() {
+        use super::{call_hold, limit_resets, reports_the_limit};
+        use crate::domain::inbox::UsageRules;
+
+        let at_limit = at_usage(100, NOW);
+        assert_eq!(
+            limit_resets(&at_limit, &at(NOW)),
+            Some(Timestamp::new(RESET).unwrap())
+        );
+        assert_eq!(limit_resets(&at_usage(99, NOW), &at(NOW)), None);
+        assert_eq!(
+            limit_resets(&at_limit, &at(RESET)),
+            None,
+            "the reset passed"
+        );
+        for hold in [None, Some(100)] {
+            let rules = UsageRules {
+                hold_above: hold,
+                ..UsageRules::default()
+            };
+            assert_eq!(
+                call_hold(&at_limit, rules, &at(NOW)),
+                Some((99, Timestamp::new(RESET).unwrap()))
+            );
+            let held = held_for_usage(&at_limit, &rules_doc(hold), &at(NOW), with(vec![rate()]));
+            assert_eq!(
+                held.work,
+                vec![Work::WakeAt {
+                    at: Timestamp::new(RESET).unwrap()
+                }]
+            );
+            assert_eq!(
+                next_of(&held.state.unwrap()),
+                Some("usage above 99 %: rates when usage drops")
+            );
+        }
+        assert!(reports_the_limit("usage limit"));
+        assert!(reports_the_limit(" Usage limit reached, resets 3pm"));
+        assert!(!reports_the_limit("the usage of the API is limited"));
+    }
+
+    /// A `settings` doc taken at `NOW` with the hold rule at `hold`, its ask rule off.
+    fn rules_doc(hold: Option<u8>) -> BTreeMap<InboxId, InboxDoc> {
+        let doc: InboxDoc = serde_json::from_value(json!({"kind": "settings",
+            "usageRules": {"askAbove": null, "holdAbove": hold},
+            "at": NOW, "doneAt": NOW, "note": null}))
+        .unwrap();
+        BTreeMap::from([(InboxId::new("1793353500000-settings-a").unwrap(), doc)])
     }
 
     /// The table: the one-shot calls, not a start, a probe nor a write.

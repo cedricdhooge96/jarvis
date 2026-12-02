@@ -485,6 +485,15 @@ fn a_reviewer_that_fails_twice_asks_go_on_without_it() {
          without it?"
     );
     assert_eq!(item_of(&asking).step, Some(FlowStep::Review));
+    // Issue #78: the card recommends No (blocked, then Retry), never to go on without it.
+    assert!(
+        matches!(
+            &asking.questions[&qid("review-acme-demo-15-1")],
+            Question::Confirm { recommended: Some(no), .. } if no == "No"
+        ),
+        "{:?}",
+        asking.questions[&qid("review-acme-demo-15-1")]
+    );
 
     // Yes: the other reviewer's findings count, the Item goes on.
     let (doc_id, yes) = answer_to(&asking, &qid("review-acme-demo-15-1"), "Yes");
@@ -514,6 +523,55 @@ fn a_reviewer_that_fails_twice_asks_go_on_without_it() {
     assert_eq!(
         taken_patch(&stopped, &inbox, &doc_id, &retry).work,
         vec![run_review(SHA, 0)]
+    );
+}
+
+/// Issue #78: a reviewer that did not run while the reading shows the usage limit (its call
+/// failed on it: the call's `rate_limit_event` read the window at 100 %) asks no card. The
+/// review waits in the usage hold until the reset, and then runs again.
+#[test]
+fn a_reviewer_that_fails_on_the_usage_limit_waits_for_the_reset_and_runs_again() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let state = with_reading(state, Some(100), Some(40), NOW);
+    let result = ReviewResult {
+        reviewers: vec![ReviewerRun::NotRun(NotRun {
+            name: "claude".to_owned(),
+            reason: "claude reported an error: the usage limit is reached".to_owned(),
+        })],
+    };
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, result)).unwrap();
+
+    assert!(patch.asked.is_empty(), "{:?}", patch.asked);
+    assert_eq!(patch.work, vec![Work::WakeAt { at: at(RESETS) }]);
+    let waiting = patch.state.unwrap();
+    assert!(
+        !waiting
+            .questions
+            .iter()
+            .any(|(id, asked)| review::is_review_card(id, asked)),
+        "no reviewer card"
+    );
+    assert_eq!(waiting.workspace.usage_held.held, vec![run_review(SHA, 0)]);
+    assert_eq!(
+        item_of(&waiting).next.as_deref(),
+        Some("usage above 95 %: runs the review when usage drops")
+    );
+    assert_eq!(
+        lines_of(
+            &waiting,
+            ITEM,
+            "review hit the usage limit: it runs again after the reset"
+        ),
+        1
+    );
+
+    // At the reset the review runs again, at the same commit.
+    let freed = crate::domain::rules::held_out(&waiting, &inbox, &at(RESETS), Patch::default());
+    assert_eq!(freed.work, vec![run_review(SHA, 0)]);
+    assert_eq!(
+        item_of(&freed.state.unwrap()).next.as_deref(),
+        Some(review::running(SHA).as_str())
     );
 }
 
