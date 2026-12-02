@@ -32,11 +32,10 @@ defaults:
 
 jobs:
   # The Linux pair: x86_64 with musl-tools, aarch64 with cargo-zigbuild and zig (`ring` and `cc`
-  # need a C cross compiler). The private repository's runner image bakes all three in; GitHub's
-  # own runner has none, so ci/install-linux-tools.sh installs what is missing, at the image's
-  # pins and with a SHA-256 check, and does nothing where the tools are there.
+  # need a C cross compiler). GitHub's hosted runner has none, so ci/install-linux-tools.sh
+  # installs them, at its pins and with a SHA-256 check, and does nothing where the tools are there.
   helpers-linux:
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +48,7 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
-      # As in app.yml's `rust`: target/ links to one folder per runner beside the checkout.
+      # As in app.yml's `bundle-macos`: target/ links to one folder beside the checkout.
       - name: Keep target/ on the runner
         run: |
           dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
@@ -108,7 +107,7 @@ jobs:
   # that way here: a copy `cat` wrote carries no quarantine flag, and an arm64 build must carry the
   # linker's ad-hoc signature or macOS kills it. The x86_64 one runs only where Rosetta 2 is.
   helpers-mac:
-    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

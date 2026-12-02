@@ -239,7 +239,7 @@ To be confirmed on a real tailnet, not verified here:
   x86_64-unknown-linux-musl` (`musl-tools`), enough for dev and a `wsl` host.
 - `aarch64-unknown-linux-musl` needs zig and `cargo-zigbuild` (`ring` and `cc` need a C cross
   compiler). Neither is on the reference dev machine, and their download was refused there: it builds in CI only
-  (`helpers-linux`, on the runner image's pinned pair).
+  (`helpers-linux`, at `ci/install-linux-tools.sh`'s pins).
 - Neither darwin target builds here; `helpers-mac` builds both on the Mac.
 - The `helpers-*` jobs (`.github/workflows/helpers.yml`) run on a push to `main` and upload to
   `helpers-v<version>`; a release (`release.yml`) runs them too, into its
@@ -555,8 +555,9 @@ Each older schema is one migration, as the `SCHEMA_*` docs in `store/mod.rs` say
 
 `windows` (in `app.yml`) runs on a push to main and on dispatch only, after `rust`, `ui` and `e2e-app`
 and even when they fail (`!cancelled()`). It never runs beside them: it was slow beside the other
-jobs on shared runners, and the gateway tests then missed their first frame. Alone it takes 11-20
-min.
+jobs on the shared machine CI used before GitHub's hosted runners, and the gateway tests then missed
+their first frame. The rule is kept as is on the hosted runners (the maintainer's decision,
+2026-12-02). Alone it took 11-20 min.
 
 This rule dates from 2026-11-29; before it, `windows` ran on every push. The cost: a break that only Windows shows is found at the merge to main, not on the branch. Do not
 put it back on every push without asking the maintainer.

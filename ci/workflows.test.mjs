@@ -1,7 +1,7 @@
-// The workflow set (plan P5, D20, D21; rulings P5-R4, P5-R9, P5-R10): one set for the private and
-// the public repository. Each job's runner comes from a repository variable, with GitHub's own
-// runner as the default, so a repository that sets nothing never reaches a self-hosted runner;
-// no file names one, and no workflow runs a fork's code with this repository's secrets.
+// The workflow set (plan P5, D20, D21; rulings P5-R4, P5-R9, P5-R10). Every job runs on GitHub's
+// hosted runners, named literally (the maintainer's decision, 2026-12-02): no repository variable
+// picks a runner, no file names a self-hosted one, and no workflow runs a fork's code with this
+// repository's secrets.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -15,8 +15,8 @@ const WORKFLOWS = readdirSync(DIR)
   .filter((name) => /\.ya?ml$/.test(name))
   .map((name) => ({ name, text: readFileSync(join(DIR, name), "utf8") }));
 
-/** The hosted runner each variable falls back to: the Mac one is Apple silicon (the bundle is `aarch64`). */
-const HOSTED = { RUNS_ON_LINUX: "ubuntu-24.04", RUNS_ON_MAC: "macos-15", RUNS_ON_WINDOWS: "windows-2025" };
+/** The hosted runners a job may name: the Mac one is Apple silicon (the bundle is `aarch64`). */
+const HOSTED = ["ubuntu-24.04", "macos-15", "windows-2025"];
 
 /** A top-level block's child keys (two-space indent), e.g. the events under `on:`. */
 function childKeys(text, key) {
@@ -37,24 +37,36 @@ test("the_scan_reads_every_workflow", () => {
   for (const name of ["app.yml", "cleanup.yml", "helpers.yml", "pages.yml", "release.yml"]) assert.ok(names.includes(name), name);
 });
 
-test("every_runs_on_reads_a_variable_with_a_hosted_default", () => {
+test("every_runs_on_is_a_hosted_label", () => {
   let count = 0;
   for (const { name, text } of WORKFLOWS) {
     for (const [k, line] of text.split("\n").entries()) {
       if (!/\bruns-on\b/.test(line)) continue;
       count += 1;
-      const match = /^ {4}runs-on: \$\{\{ fromJSON\(vars\.(RUNS_ON_[A-Z]+) \|\| '"([a-z0-9.-]+)"'\) \}\}$/.exec(line);
-      assert.ok(match, `${name}:${k + 1}: ${line.trim()}`);
-      assert.ok(match[1] in HOSTED, `${name}:${k + 1}: ${match[1]} is one of ${Object.keys(HOSTED).join(", ")}`);
-      assert.equal(match[2], HOSTED[match[1]], `${name}:${k + 1}: ${match[1]} falls back to ${HOSTED[match[1]]}`);
+      const match = /^ {4}runs-on: ([a-z0-9.-]+)$/.exec(line);
+      assert.ok(match, `${name}:${k + 1}: ${line.trim()} is one literal label`);
+      assert.ok(HOSTED.includes(match[1]), `${name}:${k + 1}: ${match[1]} is one of ${HOSTED.join(", ")}`);
     }
   }
   assert.ok(count >= 15, `every job's runs-on is read (${count})`);
 });
 
-test("no_workflow_names_self_hosted", () => {
+test("the_mac_and_windows_jobs_run_on_their_hosted_runner", () => {
   for (const { name, text } of WORKFLOWS) {
-    assert.ok(!/self[-_ ]?hosted/i.test(text), `${name} names a self-hosted runner: the label is a repository variable`);
+    for (const [job, block] of jobs(text)) {
+      if (!/^ {4}runs-on:/m.test(block)) continue; // a reusable workflow's call runs its own jobs
+      const label = /^ {4}runs-on: (\S+)$/m.exec(block)?.[1];
+      if (/mac/.test(job)) assert.equal(label, "macos-15", `${name}: ${job}`);
+      else if (/windows/.test(job)) assert.equal(label, "windows-2025", `${name}: ${job}`);
+      else assert.equal(label, "ubuntu-24.04", `${name}: ${job}`);
+    }
+  }
+});
+
+test("no_workflow_reads_a_runner_variable_or_names_self_hosted", () => {
+  for (const { name, text } of WORKFLOWS) {
+    assert.ok(!/RUNS_ON_/.test(text), `${name} reads a runner variable: every job runs on GitHub's hosted runners`);
+    assert.ok(!/self[-_ ]?hosted/i.test(text), `${name} names a self-hosted runner`);
   }
 });
 
@@ -455,19 +467,19 @@ test("every_action_is_pinned_by_full_commit_sha", () => {
   }
 });
 
-// CI speed, Task 4 (the user's choices of 2026-11-29): the public runners' Rust cache and four
-// Playwright workers. The private runners' target/ is warm on disk, so they never touch the cache.
-const RUST_CACHE = /^ {6}- uses: Swatinem\/rust-cache@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}if: vars\.RUNS_ON_LINUX == ''\n {8}with:\n {10}cache-bin: "false"\n {10}save-if: \$\{\{ github\.ref == 'refs\/heads\/main' \}\}$/m;
+// CI speed, Task 4 (the user's choices of 2026-11-29): the hosted runners' Rust cache and four
+// Playwright workers. Every job runs on a hosted runner (2026-12-02), so the cache always runs.
+const RUST_CACHE = /^ {6}- uses: Swatinem\/rust-cache@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}cache-bin: "false"\n {10}save-if: \$\{\{ github\.ref == 'refs\/heads\/main' \}\}$/m;
 
 /** A job's steps, each as its own block (a step starts with `- ` at six spaces). */
 function steps(job) {
   return APP_JOBS.get(job).split(/\n(?= {6}- )/);
 }
 
-test("the_linux_jobs_cache_rust_only_on_a_hosted_runner", () => {
+test("the_linux_jobs_cache_rust", () => {
   for (const job of ["rust", "e2e-app"]) {
     const block = APP_JOBS.get(job);
-    assert.match(block, RUST_CACHE, `${job}: rust-cache by full SHA, read and written only where RUNS_ON_LINUX is unset, bin cache off, saved from main only`);
+    assert.match(block, RUST_CACHE, `${job}: rust-cache by full SHA, on every run, bin cache off, saved from main only`);
     const all = steps(job);
     const cache = all.findIndex((step) => /Swatinem\/rust-cache/.test(step));
     const toolchain = all.findIndex((step) => /rustup toolchain install/.test(step));
@@ -478,16 +490,14 @@ test("the_linux_jobs_cache_rust_only_on_a_hosted_runner", () => {
   }
 });
 
-test("the_private_runners_keep_their_warm_target_and_never_read_the_cache", () => {
+test("the_linux_jobs_keep_target_a_folder_the_cache_saves", () => {
   for (const job of ["rust", "e2e-app"]) {
-    const keep = steps(job).find((step) => /name: Keep target\/ on the runner/.test(step));
-    assert.ok(keep, `${job}: the step that links target/ to the runner's own folder`);
-    assert.match(keep, /^ {8}if: vars\.RUNS_ON_LINUX != ''$/m, `${job}: only where a runner is named; on a hosted runner target/ stays a folder, which rust-cache can save (a link would store no build)`);
+    assert.ok(!steps(job).some((step) => /Keep target\/ on the runner|ln -s[^\n]*target/.test(step)), `${job}: target/ stays a folder, which rust-cache can save (a link would store no build)`);
   }
 });
 
-test("playwright_runs_four_workers_on_a_hosted_runner_and_two_on_the_others", () => {
-  const env = /^ {6}JARVIS_PW_WORKERS: \$\{\{ vars\.RUNS_ON_LINUX == '' && '4' \|\| '2' \}\}$/m;
+test("playwright_runs_four_workers_on_the_hosted_runner", () => {
+  const env = /^ {6}JARVIS_PW_WORKERS: "4"$/m;
   assert.match(APP_JOBS.get("ui"), env, "the ui job's env, where `npm --prefix ui run e2e` runs");
   assert.ok(!/JARVIS_PW_WORKERS/.test(APP_JOBS.get("rust")), "the rust job runs the gateway config, which keeps one worker");
   const config = readFileSync(join(ROOT, "ui", "playwright.config.ts"), "utf8");
