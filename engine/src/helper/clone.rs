@@ -20,8 +20,12 @@
 //! It runs in a session of its own with stdin `/dev/null`, no terminal and
 //! `GIT_TERMINAL_PROMPT=0` (no prompt can wait), at most [`CLONE_TIMEOUT`]; `cancel` and the
 //! helper's exit stop its group. Its one `exit` carries the tail of git's output and, once it
-//! ended `0`, the new folder's real `path` (the trust key a later `trust` names). A clone git
-//! failed leaves no folder (git removes the one it made).
+//! ended `0`, the new folder's real `path` (the trust key a later `trust` names). A clone that
+//! did not end `0` leaves no clone behind (issue #74): git removes the folder it made when it
+//! fails, and what is left when it could not (stopped past its grace, or a git that left it) is
+//! removed before the `exit` goes out, but only a half-made clone of this same repository, its
+//! `.git/config` naming it as `origin` the way the scan reads it ([`super::clones::repo_at`]):
+//! a scan while git ran may have listed that folder, and the next one must not find it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -32,6 +36,7 @@ use super::command;
 #[cfg(unix)]
 use super::exec;
 use super::exec::{Limits, Refusal, Started};
+use crate::domain::RepoName;
 use crate::domain::publish::{NO_HOOKS, hardened_git};
 use crate::host::protocol::{HelperErrorCode, HelperReply, OutputKeep};
 
@@ -44,9 +49,12 @@ const OWNER_MAX: usize = 39;
 /// The longest GitHub repository name.
 const NAME_MAX: usize = 100;
 
-/// A checked clone: the folder it makes, the clone folder it goes into and the argv.
+/// A checked clone: the repository, the folder it makes, the clone folder it goes into and the
+/// argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Planned {
+    /// `owner/name`, as the frame named it.
+    pub repo: RepoName,
     /// `<root>/<name>`.
     pub dest: PathBuf,
     /// The clone folder, made when missing.
@@ -128,6 +136,8 @@ pub(crate) fn plan(
     (git, gh): (Option<&Path>, Option<&Path>),
 ) -> Result<Planned, Refusal> {
     let url = address(owner, name)?;
+    let repo = RepoName::new(format!("{owner}/{name}"))
+        .map_err(|_| refused(format!("{owner}/{name} is not a repository name")))?;
     let Some(home) = home else {
         return Err(refused("this machine reported no home folder".to_owned()));
     };
@@ -145,6 +155,7 @@ pub(crate) fn plan(
     };
     let argv = argv(git, gh, &home.join(NO_HOOKS), &url, &dest);
     Ok(Planned {
+        repo,
         dest,
         root: root.to_path_buf(),
         argv,
@@ -193,11 +204,12 @@ pub(crate) fn start(_planned: &Planned) -> std::io::Result<Started> {
 }
 
 /// Runs a started clone to its end (or [`CLONE_TIMEOUT`], or `stop`): its `exit` with the tail
-/// of git's output, and `path` the new folder's real path once it ended `0`.
+/// of git's output, and `path` the new folder's real path once it ended `0`. Any other end
+/// first removes the half-made clone `planned` left ([`discard_unfinished`]).
 pub(crate) async fn run(
     id: String,
     started: Started,
-    dest: PathBuf,
+    planned: Planned,
     grace: Duration,
     stop: oneshot::Receiver<()>,
 ) -> HelperReply {
@@ -206,6 +218,7 @@ pub(crate) async fn run(
         grace,
     };
     let mut reply = command::run(id, started, limits, stop, OutputKeep::Tail).await;
+    let Planned { repo, dest, .. } = planned;
     if let HelperReply::Exit {
         code: Some(0),
         path,
@@ -213,15 +226,32 @@ pub(crate) async fn run(
     } = &mut reply
     {
         *path = Some(dest.canonicalize().unwrap_or(dest));
+    } else {
+        // Before the `exit`: the controller scans the machine again once it reads it.
+        let _ = tokio::task::spawn_blocking(move || discard_unfinished(&dest, &repo)).await;
     }
     reply
+}
+
+/// Removes `dest` once it is a clone of `repo` (its `.git/config` names it as `origin`, as the
+/// scan reads it): what a clone that did not end `0` left there is no clone. Anything else at
+/// `dest` (nothing, a folder git never wrote a config in, another repository's clone) is left
+/// as it is.
+fn discard_unfinished(dest: &Path, repo: &RepoName) {
+    if super::clones::repo_at(dest).as_ref() != Some(repo) {
+        return;
+    }
+    if let Err(error) = std::fs::remove_dir_all(dest) {
+        tracing::warn!(%error, path = %dest.display(), "a failed clone's folder was not removed");
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{address, argv, plan};
+    use super::{address, argv, discard_unfinished, plan};
+    use crate::domain::RepoName;
     use crate::domain::publish::{fetch_argv, hardened_git};
     use crate::host::protocol::HelperErrorCode;
 
@@ -442,5 +472,42 @@ mod tests {
             "no git"
         );
         assert!(plan(("acme", "api"), &root, Some(home.path()), tools).is_ok());
+    }
+
+    /// A folder at `<root>/<name>` with a `.git/config` whose `origin` is `url`.
+    fn half_made(root: &Path, name: &str, url: &str) -> PathBuf {
+        let dest = root.join(name);
+        std::fs::create_dir_all(dest.join(".git")).unwrap();
+        std::fs::write(
+            dest.join(".git").join("config"),
+            format!("[remote \"origin\"]\n\turl = {url}\n"),
+        )
+        .unwrap();
+        dest
+    }
+
+    /// Issue #74: what a clone that did not end `0` left is removed once it is a clone of the
+    /// repository asked for, so no scan lists it after the failure.
+    #[test]
+    fn a_failed_clones_half_made_folder_is_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = half_made(root.path(), "demo", "https://github.com/acme/demo.git");
+        discard_unfinished(&dest, &RepoName::new("acme/demo").unwrap());
+        assert!(!dest.exists());
+    }
+
+    /// Issue #74: a folder that is no clone of the repository asked for is never removed: another
+    /// repository's clone of the same name, or a folder git wrote no config in.
+    #[test]
+    fn a_failed_clone_leaves_a_folder_that_is_not_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = RepoName::new("acme/demo").unwrap();
+        let other = half_made(root.path(), "demo", "https://github.com/globex/demo.git");
+        discard_unfinished(&other, &repo);
+        assert!(other.join(".git").join("config").is_file());
+        let plain = root.path().join("plain");
+        std::fs::create_dir_all(plain.join("src")).unwrap();
+        discard_unfinished(&plain, &repo);
+        assert!(plain.join("src").is_dir());
     }
 }

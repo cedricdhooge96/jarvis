@@ -387,10 +387,12 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
 /// `exit`'s `tail` filled), not a frame's shape: the `exit` frame's `tail` was there, and an
 /// engine reads a `serve`'s exit with no `tail` as before, so the protocol stays 7. Helper 8
 /// (issue #24: the probe looks on the interactive shell's `PATH`, its reply's `pathFrom` and
-/// `startedWithoutShellPath`) goes with engine 0.7.2.
+/// `startedWithoutShellPath`) goes with engine 0.7.2. Issue #74 changed what a `clone` does
+/// (a failed clone's half-made folder is removed before its `exit`), not a frame: engine 0.7.3,
+/// still helper 8.
 #[test]
-fn the_version_is_0_7_2_and_helper_8() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.2", 8));
+fn the_version_is_0_7_3_and_helper_8() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.3", 8));
 }
 
 #[test]
