@@ -27,9 +27,9 @@ function at(width: number, look?: "blocks" | "rows"): HTMLElement {
   return screen.getByTestId("columns");
 }
 
-// Issue #60: a Settings section adds columns as the width grows, up to ultra-wide: one on a phone, two at 1440, three
-// or more at 2560 and 3440; a block never gets wider than its box.
-test("Columns adds a column as the width grows: one on a phone, two at 1440, three or more at 2560 and 3440", () => {
+// Issue #60: a Settings section adds a column as the width grows, at most two (the maintainer, 2026-12-02: "Preferably
+// 1 card horizontally, max 2"): one on a phone and at 1440, two at 2560 and 3440; a block never gets wider than its box.
+test("Columns: one on a phone and at 1440, two at 2560 and 3440, never three", () => {
   const counts = [358, 1100, 2220, 3100].map((width) => {
     const grid = at(width);
     const count = columnsOf(grid);
@@ -38,10 +38,7 @@ test("Columns adds a column as the width grows: one on a phone, two at 1440, thr
     return count;
   });
 
-  expect(counts[0]).toBe(1);
-  expect(counts[1]).toBe(2);
-  expect(counts[2]).toBeGreaterThanOrEqual(3);
-  expect(counts[3]).toBeGreaterThan(counts[2]!);
+  expect(counts).toEqual([1, 1, 2, 2]);
 });
 
 test("each block keeps its own height: a long list does not stretch the blocks beside it", () => {
@@ -59,7 +56,7 @@ test("each block keeps its own height: a long list does not stretch the blocks b
 });
 
 test("the rows look lays out rows (Changed's links) with no gap between the lines, columns side by side", () => {
-  const grid = at(1100, "rows");
+  const grid = at(2220, "rows");
   expect(columnsOf(grid)).toBe(2);
   expect(getComputedStyle(grid).rowGap).toBe("0px");
 });

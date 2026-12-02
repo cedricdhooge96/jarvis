@@ -252,8 +252,9 @@ test("Pane.List in two columns puts its rows side by side on a desktop, one unde
   await atWindow(PHONE_WINDOW, () => expect(second.getBoundingClientRect().top).toBeGreaterThan(first.getBoundingClientRect().top));
 });
 
-// Issue #60: Settings' machine cards sit side by side as the window widens, one under another on a phone.
-test("Pane.List fit lays its items side by side as the width grows: three in 2200px, one on the phone", async () => {
+// Issue #60: Settings' machine cards sit two side by side on a wide window, never three (the maintainer, 2026-12-02),
+// one under another at 1440 and on a phone.
+test("Pane.List fit lays its items two side by side in 2200px, never three, one in 1100px and on the phone", async () => {
   render(
     <div style={{ width: 2200 }} data-testid="box">
       <Pane.List columns="fit">
@@ -264,9 +265,13 @@ test("Pane.List fit lays its items side by side as the width grows: three in 220
     </div>,
   );
   const items = ["This machine", "Ubuntu", "build-box"].map((name) => screen.getByText(name));
-  expect(new Set(items.map((item) => Math.round(item.getBoundingClientRect().top))).size).toBe(1);
+  const tops = items.map((item) => Math.round(item.getBoundingClientRect().top));
+  expect(tops[1]).toBe(tops[0]);
+  expect(tops[2]).toBeGreaterThan(tops[0]!);
   // Each item keeps its own height.
   expect(items[0]!.getBoundingClientRect().height).toBeLessThan(100);
+  screen.getByTestId("box").style.width = "1100px";
+  expect(items[1]!.getBoundingClientRect().top).toBeGreaterThan(items[0]!.getBoundingClientRect().bottom);
   screen.getByTestId("box").style.width = "";
   await atWindow(PHONE_WINDOW, () => expect(items[1]!.getBoundingClientRect().top).toBeGreaterThan(items[0]!.getBoundingClientRect().bottom));
 });

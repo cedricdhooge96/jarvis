@@ -134,7 +134,7 @@ const list = recipe({
 
 /**
  * The list of a Settings section's rows (Ruling C25: Hosts among them), 8px apart; `columns="two"` pairs them on a
- * desktop, `columns="fit"` lays them side by side as the width grows (one on a phone, two at 1440, more on a wider one).
+ * desktop, `columns="fit"` lays them two side by side on a wide window (one on a phone and at 1440, never more than two).
  */
 function PaneList({ ref, columns = "one", ...rest }: Omit<ComponentProps<"ul">, "className" | "style" | "ref"> & { ref?: Ref<HTMLUListElement>; columns?: "one" | "two" | "fit" }) {
   return <ul ref={ref} {...rest} className={list({ columns })} />;
