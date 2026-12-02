@@ -194,8 +194,9 @@
   --color-cell-selection: var(--color-focus);
   --color-cell-selection-keyline: var(--color-surface-field);
   /*
-   * Component: an umbrella's territory in the hive (issue #45, design U1): the ground its children and its tab share,
-   * and the one edge round it. The edge keeps 3:1 to the ground and the hive (tokens.test.ts).
+   * Component: an umbrella's territory in the hive (issue #45; the "Flower", issue #63): the ground its epic and its
+   * children share, and the edge the epic cell's rings are drawn in. The edge keeps 3:1 to the ground and the hive
+   * (tokens.test.ts).
    */
   --color-territory-ground: var(--color-slate-deep);
   --color-territory-edge: var(--color-fg-muted);
@@ -464,9 +465,9 @@
   }
 
   /*
-   * An umbrella's territory (issue #45, design U1): its ground under the cells, the field's own px (no viewBox), its
-   * tiles in the ground's colour (a hairline of it hides their seams) and one edge, clipped to the tiles so 2px of its
-   * 4 show inside wherever a neighbour lies. It takes no pointer and never moves.
+   * An umbrella's territory (issue #45; the "Flower", issue #63, board P5-Flower): its ground under the epic and its
+   * children, the field's own px (no viewBox), a hex per tile drawn 1.04 times its tile so neighbours merge into one
+   * ground. It takes no pointer and never moves.
    */
   .hive-ground {
     position: absolute;
@@ -479,14 +480,6 @@
 
   .hive-ground-tile {
     fill: var(--color-territory-ground);
-    stroke: var(--color-territory-ground);
-    stroke-width: 1px;
-  }
-
-  .hive-ground-edge {
-    fill: none;
-    stroke: var(--color-territory-edge);
-    stroke-width: 4px;
   }
 
   .cell {
@@ -502,7 +495,7 @@
     transition: filter 160ms ease-out;
   }
 
-  /* A cell on a territory's ground (issue #45, design U1: 138 in a 150 tile), so the ground shows round it. */
+  /* A cell on a territory's ground, its epic's too (issue #45; board P5-Flower: 138 in a 150 tile), so the ground shows round it. */
   .cell.on-ground {
     scale: 0.92;
   }
@@ -663,6 +656,22 @@
     --cell-ring-width: 1.4px;
   }
 
+  /*
+   * An epic in the hive (issue #63, board P5-Flower): no state of its own, the territory's ground for its fill, its edge
+   * for its ring and its inner ring (`.cell-epic-ring`, 80% of the tile), its words in the body's ink. It never moves.
+   */
+  .cell-epic {
+    --cell-fill: var(--color-territory-ground);
+    --cell-ink: var(--color-fg);
+    --cell-ring: var(--color-territory-edge);
+    --cell-ring-width: 2px;
+  }
+
+  .cell-epic-ring {
+    stroke: var(--color-territory-edge);
+    stroke-width: 1.2px;
+  }
+
   /* The frame over the hex (`HexCell`): its parts read the state's properties; it takes no pointer. */
   .cell-frame {
     position: absolute;
@@ -793,12 +802,6 @@
 
     .cell.in-fold-merged .cell-outline {
       stroke: color-mix(in srgb, var(--color-state-merged) 70%, transparent);
-      stroke-width: 2px;
-    }
-
-    /* An open territory's epic cell (issue #45): its outline the territory's edge. */
-    .cell.in-fold-epic .cell-outline {
-      stroke: var(--color-territory-edge);
       stroke-width: 2px;
     }
   }
