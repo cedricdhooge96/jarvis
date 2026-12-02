@@ -36,10 +36,10 @@ const state = recipe({
 /** A fact beside the state (its clone count): muted whatever the state, never broken inside itself. */
 const count = recipe({ base: "font-mono text-xs tracking-wider whitespace-nowrap text-fg-muted uppercase max-wide:text-sm/[inherit]", variants: {}, defaults: {} });
 
-/** The open body: its columns side by side while they fit, each at least 15rem, wrapping under one another. */
+/** The open body: its columns side by side while they fit, each at least 18rem (a card two a line at 1440 stacks them), wrapping under one another. */
 const body = recipe({ base: "flex flex-wrap gap-x-6 gap-y-4 border-t border-edge pt-3", variants: {}, defaults: {} });
 // A grid, not a flex column: a field that grows along its row (a bare `TextField`) keeps its own height here.
-const column = recipe({ base: "grid min-w-0 flex-1 basis-60 content-start gap-2", variants: {}, defaults: {} });
+const column = recipe({ base: "grid min-w-0 flex-1 basis-72 content-start gap-2", variants: {}, defaults: {} });
 
 /** The reason: a red sentence that breaks anywhere (an ssh error names long hosts and paths). */
 const reason = recipe({ base: "text-danger [overflow-wrap:anywhere]", variants: {}, defaults: {} });
@@ -88,8 +88,8 @@ export type HostCardHeadProps = {
   toggle: { label: string; word?: string } & { [data: `data-${string}`]: string };
   /** The kind's chip and the state, after the name. */
   children: ReactNode;
-  /** The card's buttons, at the line's end. */
-  actions?: ReactNode;
+  /** The card's buttons, at the line's end, one group named "Actions of <machine>" (issue #60). */
+  actions?: { machine: string; buttons: ReactNode };
 };
 
 /** The card's one line: the +/− toggle, the place, the name, what follows it, and the buttons. */
@@ -101,7 +101,11 @@ function HostCardHead({ place: at, name: shown, toggle, children, actions }: Hos
       {at === undefined ? null : <CardHead.Mono>{at}</CardHead.Mono>}
       {shown === undefined ? null : <CardHead.Name>{shown}</CardHead.Name>}
       {children}
-      {actions ? <CardHead.Actions>{actions}</CardHead.Actions> : null}
+      {actions ? (
+        <CardHead.Actions label={`Actions of ${actions.machine}`} look="row" data-part="host-actions">
+          {actions.buttons}
+        </CardHead.Actions>
+      ) : null}
     </CardHead>
   );
 }

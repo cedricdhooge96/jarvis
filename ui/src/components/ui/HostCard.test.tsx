@@ -15,7 +15,7 @@ function Card({ tone = "plain", startOpen = false }: { tone?: "plain" | "danger"
   return (
     <ul>
       <HostCard tone={tone} expanded={expanded} onToggle={() => setExpanded(!expanded)} data-host="acme-box">
-        <HostCard.Head place={2} name="acme-box" toggle={{ label: "Details of acme-box", "data-action": "toggle-host" }} actions={<Button>Rescan</Button>}>
+        <HostCard.Head place={2} name="acme-box" toggle={{ label: "Details of acme-box", "data-action": "toggle-host" }} actions={{ machine: "acme-box", buttons: <Button>Rescan</Button> }}>
           <HostCard.Kind>ssh</HostCard.Kind>
           <HostCard.State tone={tone === "danger" ? "danger" : "success"} data-part="host-state">
             {tone === "danger" ? "unreachable since 09:58" : "connected"}
@@ -48,6 +48,8 @@ test("a list item whose head names the host, its place and kind, with its own bu
   expect(card().textContent).toContain("acme-box");
   expect(card().querySelector("[data-part=host-state]")?.textContent).toBe("connected");
   expect(screen.getByRole("button", { name: "Rescan" })).toBeTruthy();
+  // Its buttons are one group, named for the machine (issue #60).
+  expect(screen.getByRole("group", { name: "Actions of acme-box" }).contains(screen.getByRole("button", { name: "Rescan" }))).toBe(true);
   expect(toggle().dataset["action"]).toBe("toggle-host");
 });
 
@@ -139,4 +141,36 @@ test("inset in a machine card (board 3.9): no list item, no box, no name or plac
   expect([style.borderTopWidth, style.borderLeftWidth]).toEqual(["1px", "0px"]);
   expect(getComputedStyle(inset).backgroundColor).toBe("rgba(0, 0, 0, 0)");
   expect(getComputedStyle(document.querySelector<HTMLElement>("[data-host=down-box]")!).borderTopColor).toBe("rgb(255, 90, 102)");
+});
+
+// Issue #60: a machine's actions sit together at the footer line's end; on a phone they take a line of their own, each
+// button sharing it, so a short word ("Up") is still a 44px target.
+test("on a phone the card's actions take a line of their own, each a 44px target at least", async () => {
+  render(
+    <ul>
+      <HostCard tone="plain" frame="inset" expanded={false} onToggle={() => undefined} data-host="acme-box">
+        <HostCard.Head
+          toggle={{ label: "Details of acme-box", word: "Details", "data-action": "toggle-host" }}
+          actions={{
+            machine: "acme-box",
+            buttons: (
+              <>
+                <Button>Rescan</Button>
+                <Button>Up</Button>
+                <Button>Down</Button>
+                <Button>Test</Button>
+              </>
+            ),
+          }}
+        >
+          <HostCard.State tone="success">connected</HostCard.State>
+        </HostCard.Head>
+      </HostCard>
+    </ul>,
+  );
+  await atWindow(PHONE_WINDOW, () => {
+    const buttons = screen.getAllByRole("button").filter((button) => button.closest("[role=group]") !== null);
+    expect(buttons.map((button) => button.getBoundingClientRect().width >= 44)).toEqual([true, true, true, true]);
+    expect(screen.getByRole("group", { name: "Actions of acme-box" }).getBoundingClientRect().top).toBeGreaterThan(screen.getByText("connected").getBoundingClientRect().top);
+  });
 });

@@ -44,7 +44,8 @@ import { Button } from "./ui/Button";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Dialog } from "./ui/Dialog";
 import { FactList } from "./ui/FactList";
-import { AgentsStepper, MachineCard } from "./MachineCard";
+import { FoldToggle } from "./ui/FoldToggle";
+import { MachineCard } from "./MachineCard";
 import { TestSteps } from "./TestSteps";
 import { HostCard } from "./ui/HostCard";
 import { MonoChip } from "./ui/MonoChip";
@@ -69,13 +70,13 @@ const NOT_PROBED = "Not probed yet.";
 const NOT_SAVED = "Not saved.";
 
 /**
- * A clone folder's row: its field (or, read-only, its path, which breaks anywhere), then what it
- * says and does; under them, the field's whole path (`WHOLE_PATH`).
+ * A clone folder's row: its field (or, read-only, its path, which breaks anywhere), then what it says and does. The
+ * field shows the folder once (issue #60): no copy of it as text under the field.
  */
 const ROOT_ROW = "flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]";
 
-/** A folder's whole path on its own line under its field, at every width: a field cuts a long one, and a path is never read cut. */
-const WHOLE_PATH = "basis-full";
+/** The PATH folders a machine's details show before "Show all" (issue #60): a long PATH never sets the card's height. */
+const PATH_SHOWN = 3;
 
 export type MachinesSectionProps = {
   /** The snapshot's hosts, in the user's order, with their saved settings and live facts. */
@@ -109,7 +110,8 @@ export type MachinesSectionProps = {
  * the user, why; open, its clone folders (and the clones another host holds), its tools and logins
  * with the path overrides, and its QA address. A card is shut but for the only host at the start and
  * a host as it comes to need the user, which open by themselves and stay open (by name) until the
- * user shuts them. The fold ("Details") holds Rescan, Up and Down (P5-R27). Every edit sends one `hosts.set` with the
+ * user shuts them. The cards sit side by side as the width grows; each card's actions (Rescan, Up, Down, Test) sit
+ * together on its footer line, and the fold ("Details") holds its settings (issue #60). Every edit sends one `hosts.set` with the
  * whole list, built from the snapshot's saved settings (Ruling T13a); a refusal lists the engine's
  * reasons, one per line.
  *
@@ -402,7 +404,8 @@ export function MachinesSection({ hosts, candidates, send, shell, role, onNotice
             </Banner>
           )}
           {hostReasons}
-          <Pane.List ref={listRef}>
+          {/* The cards side by side as the width grows (issue #60): one on a phone, two at 1440, more on a wider window. */}
+          <Pane.List ref={listRef} columns="fit">
             {rows.map((row, index) => (
               <HostCardView
                 key={row.name}
@@ -477,9 +480,11 @@ type HostCardViewProps = {
 };
 
 /**
- * One machine's card (board 3.9, P5-R27): the machine card, then its footer line under one full rule: agents at once
- * (beside its caption, P5-R28), the clone folder, the QA address, the state and Test; the fold, named "Details", holds
- * Rescan, Up and Down and the settings to edit. No Remove: an untick removes a WSL or SSH machine (D4, P5-R3).
+ * One machine's card (board 3.9, P5-R27): the machine card with agents at once, its own labelled control (P5-R28),
+ * then its footer line under one full rule, the glance (issue #60): "Details", the state and its clones, and while
+ * shut the clone folder and the QA address; and at its end the machine's actions together, Rescan, Up, Down and Test.
+ * Open, the fold holds the settings to edit, each value once in its own field, and the PATH folded to its first
+ * folders. No Remove: an untick removes a WSL or SSH machine (D4, P5-R3).
  */
 function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, answer, onTest, place, isFirst, isLast, readOnly, expanded, onToggle, isRescanning, onSettings, onMove, onRescan }: HostCardViewProps) {
   const { name, roots } = row;
@@ -494,9 +499,9 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
     }
   }
 
-  // In the fold: Rescan, and Up and Down (P5-R27, board 3.9's footer holds Test only).
-  const foldActions = (
-    <Pane.Actions>
+  // The machine's actions, together at the footer line's end (issue #60): Rescan, Up, Down and Test.
+  const actions = (
+    <>
       {/* `aria-disabled`, not `disabled`, while on its way: it keeps the focus. */}
       <Button aria-label={`Rescan ${name}`} data-action="rescan-host" aria-disabled={isRescanning || undefined} onClick={onRescan}>
         {isRescanning ? "Rescanning…" : "Rescan"}
@@ -509,33 +514,18 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
           <Button aria-label={`Move ${name} down`} data-action="move-host" data-move="down" disabled={isLast} onClick={() => onMove(1)}>
             Down
           </Button>
+          <Button aria-label={`Test ${name}`} data-action="test-host" aria-disabled={isTesting || undefined} aria-pressed={isTesting ? true : undefined} onClick={() => !isTesting && onTest()}>
+            {isTesting ? "Testing…" : "Test"}
+          </Button>
         </>
       )}
-    </Pane.Actions>
+    </>
   );
 
   return (
-    <MachineCard card={card} tools={tools} readOnly={readOnly} onTick={onTick}>
+    <MachineCard card={card} tools={tools} readOnly={readOnly} onTick={onTick} {...(onAgentsAtOnce === undefined ? {} : { onAgentsAtOnce })}>
       <HostCard frame="inset" tone={row.needsYou ? "danger" : "plain"} expanded={expanded} onToggle={onToggle} data-host={name} data-place={place}>
-        <HostCard.Head
-          toggle={{ label: `Details of ${name}`, word: "Details", "data-action": "toggle-host" }}
-          actions={
-            readOnly ? undefined : (
-              <Button aria-label={`Test ${name}`} data-action="test-host" aria-disabled={isTesting || undefined} aria-pressed={isTesting ? true : undefined} onClick={() => !isTesting && onTest()}>
-                {isTesting ? "Testing…" : "Test"}
-              </Button>
-            )
-          }
-        >
-          {/* Board 3.9's footer line: agents at once, the first clone folder, the QA address; the kind is the head's. */}
-          {card.kind === "host" && card.ticked && onAgentsAtOnce ? <AgentsStepper name={name} value={card.agentsAtOnce} onChange={onAgentsAtOnce} /> : null}
-          {/* Where a clone goes: the engine's answer (P5-R24), not the first folder as set (final review Minor 2). */}
-          <HostCard.Fact label="Clone folder" data-part="clone-folder-fact">
-            {row.cloneFolder ?? "its first clone folder"}
-          </HostCard.Fact>
-          <HostCard.Fact label="QA address" data-part="qa-address-fact">
-            {row.qaAddress || "none"}
-          </HostCard.Fact>
+        <HostCard.Head toggle={{ label: `Details of ${name}`, word: "Details", "data-action": "toggle-host" }} actions={{ machine: name, buttons: actions }}>
           <span>
             <HostCard.State tone={row.state.tone} data-part="host-state">
               {row.state.text}
@@ -551,9 +541,20 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
               </>
             )}
           </span>
+          {/* Shut, the glance: the clone folder and the QA address (board 3.9). Open, their fields say them, once. */}
+          {expanded ? null : (
+            <>
+              {/* Where a clone goes: the engine's answer (P5-R24), not the first folder as set (final review Minor 2). */}
+              <HostCard.Fact label="Clone folder" data-part="clone-folder-fact">
+                {row.cloneFolder ?? "its first clone folder"}
+              </HostCard.Fact>
+              <HostCard.Fact label="QA address" data-part="qa-address-fact">
+                {row.qaAddress || "none"}
+              </HostCard.Fact>
+            </>
+          )}
         </HostCard.Head>
         {row.state.reason === null ? null : <HostCard.Reason data-part="host-reason">{row.state.reason}</HostCard.Reason>}
-        {expanded ? foldActions : null}
         <HostCard.Body>
           <HostCard.Column label="Clone folders">
             {roots.length === 0 ? (
@@ -596,14 +597,6 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
                     >
                       Remove
                     </Button>
-                  )}
-                  {readOnly ? null : (
-                    // Its whole path under the field and Remove, which keep their line.
-                    <div className={WHOLE_PATH}>
-                      <Pane.Note tone="muted" data-part="clone-root-path">
-                        {root.path}
-                      </Pane.Note>
-                    </div>
                   )}
                 </li>
               ))}
@@ -652,16 +645,7 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
                 {NOT_PROBED}
               </Pane.Note>
             )}
-            {row.path === null ? null : (
-              // Issue #24: the PATH the tools were looked for on, which the agents and checks run with, a folder a line.
-              <FactList look="rows" data-part="helper-path">
-                <FactList.Item term="PATH" kind="code">
-                  {row.path.folders.map((folder, index) => (
-                    <FactList.Path key={`${index}-${folder}`}>{folder}</FactList.Path>
-                  ))}
-                </FactList.Item>
-              </FactList>
-            )}
+            {row.path === null ? null : <PathFolders folders={row.path.folders} />}
             {row.path?.note ? (
               // Board 0.1: muted while it only says where the PATH came from, gold when the user acts.
               <Pane.Note tone={row.path.note.tone === "attention" ? "attention" : "muted"} data-part="path-note">
@@ -732,6 +716,38 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
         )}
       </HostCard>
     </MachineCard>
+  );
+}
+
+/**
+ * Issue #24: the PATH the tools were looked for on, which the agents and checks run with, a folder a line. Folded to
+ * its first `PATH_SHOWN` folders (issue #60): a PATH of twenty folders never makes the card hundreds of px tall; "Show
+ * all <n> PATH folders" opens the rest, and folds them again.
+ */
+function PathFolders({ folders }: { folders: readonly string[] }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const folds = folders.length > PATH_SHOWN;
+  const shown = folds && !open ? folders.slice(0, PATH_SHOWN) : folders;
+  return (
+    <>
+      <FactList look="rows" data-part="helper-path" id={id}>
+        <FactList.Item term="PATH" kind="code">
+          {shown.map((folder, index) => (
+            <FactList.Path key={`${index}-${folder}`}>{folder}</FactList.Path>
+          ))}
+        </FactList.Item>
+      </FactList>
+      {folds ? (
+        <FoldToggle.Link
+          expanded={open}
+          onToggle={() => setOpen((was) => !was)}
+          label={open ? `Show the first ${PATH_SHOWN} PATH folders` : `Show all ${folders.length} PATH folders`}
+          controls={id}
+          data-action="toggle-path"
+        />
+      ) : null}
+    </>
   );
 }
 
