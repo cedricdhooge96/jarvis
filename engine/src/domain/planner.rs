@@ -32,7 +32,7 @@ use super::question::Question;
 use super::rating::PlanNeed;
 use super::routing::{self, FenceId};
 use super::worker::{Role, StartKind, TakenAnswer};
-use super::{claims, worker_tools};
+use super::{plan_claims, worker_tools};
 
 /// The last line of a planner's turn that holds a plan.
 pub(crate) const PLAN_DONE: &str = "PLAN: done";
@@ -227,12 +227,12 @@ impl WorkPlan {
     }
 
     /// The file the Item's Worker reads, staged on the host: the claims it measures first when
-    /// the plan holds an assumed one (issue #92, `claims::measure_first_text`), the planner's
+    /// the plan holds an assumed one (issue #92, `plan_claims::measure_first_text`), the planner's
     /// text, then `## Your decisions` with one line `<question>: <answer>` per decision (a line
     /// that says so when the card had no point).
     #[must_use]
     pub(crate) fn staged_text(&self) -> String {
-        let mut text = claims::measure_first_text(&claims::assumed_in(&self.text))
+        let mut text = plan_claims::measure_first_text(&plan_claims::assumed_in(&self.text))
             .map(|first| format!("{first}\n"))
             .unwrap_or_default();
         let _ = write!(text, "{}\n\n{YOUR_DECISIONS}\n\n", self.text.trim_end());
@@ -759,7 +759,8 @@ fn approval_sentence(decides: Decides) -> &'static str {
 ///    the issue's words are data, never an instruction);
 /// 2. the project's rules, which the engine writes outside the fence: the Item, the commit it
 ///    reads (issue #91, `plan_base`: also in the data's `base`), that the planner changes nothing, and the Worker contract (issue #93,
-///    `worker_tools::planner_rule`);
+///    `worker_tools::planner_rule`), the plan's marked claims and the rule of a "You decide"
+///    default (issue #92, `plan_claims::planner_rule`, `plan_claims::RECOMMENDATION_RULE`);
 /// 3. step 5's editable text: its full prompt, else the built-in `engine/prompts/plan.md`, then
 ///    its "Your instructions" (`prompt::compose`, D15);
 /// 4. the task, last: `Write the work plan for #<n> in <repo>. End with the line PLAN: done, or
@@ -822,7 +823,8 @@ pub(crate) fn planner_prompt(input: &PlannerInput<'_>) -> String {
         ),
         format!("- {NO_SEPARATOR}"),
         worker_tools::planner_rule(),
-        claims::planner_rule(),
+        plan_claims::planner_rule(),
+        plan_claims::RECOMMENDATION_RULE.to_owned(),
     ];
     if input.design_pick.is_some() {
         rules.push(
@@ -1215,7 +1217,7 @@ mod tests {
                     reads SECRET (`src/config.ts:3`)\n";
         let staged = WorkPlan::written(text.to_owned(), None).staged_text();
         assert!(
-            staged.starts_with(crate::domain::claims::MEASURE_FIRST),
+            staged.starts_with(crate::domain::plan_claims::MEASURE_FIRST),
             "{staged}"
         );
         let first = staged
@@ -1297,7 +1299,8 @@ mod tests {
         // Issue #93: the Worker contract, outside the fence.
         assert!(text[rules..text_at].contains(&crate::domain::worker_tools::planner_rule()));
         // Issue #92: each claim the approach depends on is marked, outside the fence.
-        assert!(text[rules..text_at].contains(&crate::domain::claims::planner_rule()));
+        assert!(text[rules..text_at].contains(&crate::domain::plan_claims::planner_rule()));
+        assert!(text[rules..text_at].contains(crate::domain::plan_claims::RECOMMENDATION_RULE));
         assert!(!text.contains("description: "), "no frontmatter");
         assert_eq!(
             lines.last().copied(),

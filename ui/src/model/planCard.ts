@@ -123,7 +123,7 @@ function footer(card: WireCard, limit: number): PlanCardView["footer"] {
   return { words: `Reviewer: ${verdict} · ${plural(words, "word")}`, over: words > limit ? `over the limit of about ${limit}` : null };
 }
 
-/** The sections of board 5.3, in its order. */
+/** The sections of board 5.3, in its order, and the plan's claims after Risks (issue #92: not on the board). */
 const DETAIL_SECTIONS: readonly (readonly [string, keyof PlanDetail])[] = [
   ["Code map", "codeMap"],
   ["Steps", "steps"],
