@@ -410,26 +410,26 @@ describe("the recommended option says why", () => {
     expect(radios.map((radio) => radio.textContent?.endsWith("RECOMMENDED"))).toEqual([false, false, true]);
     expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, -1, 0]);
 
-    const toggle = within(card).getByRole("button", { name: "About the recommendation" });
+    const toggle = within(card).getByRole("button", { name: "Help: the recommendation" });
     const help = helpOf(card)!;
-    expect(toggle.getAttribute("aria-controls")).toBe(help.id);
-    expect(help.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-describedby")).toBe(help.id);
+    expect(help.matches(":popover-open")).toBe(false);
     // The evidence is the recommendation's: it is in its help, and no loose line repeats it under the options.
     expect(within(card).getAllByText(SAMPLES.choice.evidence).map((line) => help.contains(line))).toEqual([true]);
 
     await userEvent.click(toggle);
-    expect(help.hidden).toBe(false);
+    expect(help.matches(":popover-open")).toBe(true);
     expect(help.textContent).toBe(`${SAMPLES.choice.why}${SAMPLES.choice.evidence}`);
     // The ? and its words sit with the recommended option.
     const holder = toggle.closest("[data-part=recommendation]")!;
     expect([holder.contains(radios[2]!), holder.contains(help), holder.contains(radios[0]!)]).toEqual([true, true, false]);
 
-    // The keyboard folds and opens it too.
+    // The keyboard closes and opens it too.
     toggle.focus();
     await userEvent.keyboard("{Enter}");
-    expect(help.hidden).toBe(true);
+    expect(help.matches(":popover-open")).toBe(false);
     await userEvent.keyboard(" ");
-    expect(help.hidden).toBe(false);
+    expect(help.matches(":popover-open")).toBe(true);
   });
 
   test("a yes/no confirm marks its recommended Yes, with why", async () => {
@@ -438,7 +438,7 @@ describe("the recommended option says why", () => {
     const options = [...card.querySelectorAll<HTMLButtonElement>('button[data-action="answer"]')];
     expect(options.map((option) => option.textContent)).toEqual(["AYesRECOMMENDED", "BNo"]);
 
-    await userEvent.click(within(card).getByRole("button", { name: "About the recommendation" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Help: the recommendation" }));
     expect(helpOf(card)?.textContent).toBe(`${SAMPLES.confirm.why}${SAMPLES.confirm.evidence}`);
   });
 
@@ -449,7 +449,7 @@ describe("the recommended option says why", () => {
 
     expect(within(card).getAllByRole("radio").map((radio) => radio.tabIndex)).toEqual([-1, -1, 0]);
     expect(within(card).getAllByRole("radio")[2]!.textContent).toBe("CAbove the table, right-alignedRECOMMENDED");
-    expect(within(card).queryByRole("button", { name: "About the recommendation" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Help: the recommendation" })).toBeNull();
     expect(within(card).getByText(SAMPLES.choice.evidence).tagName).toBe("P");
   });
 });
