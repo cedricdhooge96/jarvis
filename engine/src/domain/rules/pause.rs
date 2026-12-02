@@ -39,6 +39,7 @@ use super::super::item::{Class, Item, has_live_worker};
 use super::super::plan_review::REVISE_LEAD;
 use super::super::planner::PLAN_SHORTEN;
 use super::super::question::{QaRun, Question};
+use super::super::worker_tools::TOOLS_LEAD;
 use super::super::workspace::Paused;
 use super::{Patch, Taking, Work, noted, taken};
 
@@ -65,7 +66,7 @@ pub(crate) const NO_AGENT_RUNS: &str = "its agent does not run";
 /// out after it is held (an escalation's or a retry's start, a clean up): then the stop waits
 /// with it, so the stop still comes first. A resume that answers inside the current step (an
 /// answer, an Allow or a Deny, a message, a QA result) passes; one that begins a step (a fix
-/// round, `qa-serve:`, the planner's revise or shorten round) is held.
+/// round, `qa-serve:`, the planner's revise, shorten or tools round) is held.
 #[must_use]
 pub(crate) fn held_while_paused(work: &Work) -> bool {
     match work {
@@ -136,7 +137,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
 
 /// Whether a resume's `text` begins a step: a fix round's (`fix:`: the checks', the review's, a
 /// PR's), the `qa-serve:` message, an own step's `step:` message (P4 Task 5), the plan
-/// reviewer's revise and the shorten round.
+/// reviewer's revise, the shorten round and the round for a tool a Worker lacks (issue #93).
 fn begins_a_step(text: &str) -> bool {
     let shorten = PLAN_SHORTEN.split("<n>").next().unwrap_or(PLAN_SHORTEN);
     text.starts_with("fix:")
@@ -144,6 +145,7 @@ fn begins_a_step(text: &str) -> bool {
         || text.starts_with(super::super::own_step::STEP_LEAD)
         || text.starts_with(REVISE_LEAD)
         || text.starts_with(shorten)
+        || text.starts_with(TOOLS_LEAD)
 }
 
 /// The step that waits while `work` is held ("rates", "runs the checks"): the pause writes it

@@ -183,6 +183,7 @@ use super::worker::{
 use super::workspace::{Batch, BatchState, Source, Usage};
 use super::{
     brainstorm, design, dispute, epic, guard, log_purge, research, split, umbrella, worker,
+    worker_tools,
 };
 
 /// The history line of an Item whose start in flight the batch's close took back, before the
@@ -10290,7 +10291,10 @@ impl WorkerRead<'_> {
     /// plan had no shorten round yet gets it instead of the review (user-flow P2): the planner
     /// is resumed with
     /// [`planner::shorten_text`] (`to_the_planner`), nothing under review; its next plan is
-    /// reviewed whatever its count. Any open Plan card of the text this replaces goes. Under
+    /// reviewed whatever its count. A plan that names a tool a Worker lacks
+    /// (`worker_tools::named_in`, issue #93) gets one round of its own the same way, with
+    /// [`worker_tools::tools_round_text`], once no shorten round is due; its next plan is reviewed
+    /// whatever it names. Any open Plan card of the text this replaces goes. Under
     /// the write guard no shorten round and no review runs (the line
     /// [`plan_review::WOULD_REVIEW`]): the plan waits under review, and the first Board commit
     /// without the guard reviews it (`plan_review::reviews_again`).
@@ -10320,6 +10324,12 @@ impl WorkerRead<'_> {
         )
         .words;
         let shorten = !plan.shortened && shape.over(words);
+        // Issue #93: one round for a tool a Worker lacks, after the shorten round.
+        let lacks = if plan.tools_sent_back {
+            Vec::new()
+        } else {
+            worker_tools::named_in(&plan.text)
+        };
         item.add_line(self.now, planner::plan_written(&plan.text));
         item.plan = Some(plan);
         item.next = None;
@@ -10342,6 +10352,18 @@ impl WorkerRead<'_> {
                 self.id,
                 item,
                 planner::shorten_text(words, shape.word_limit),
+                self.now,
+            )
+        } else if !lacks.is_empty() {
+            let item = next.items.get_mut(self.id)?;
+            let plan = item.plan.as_mut()?;
+            plan.tools_sent_back = true;
+            plan.reviewing = None;
+            item.add_line(self.now, worker_tools::tools_sent_back(&lacks));
+            to_the_planner(
+                self.id,
+                item,
+                worker_tools::tools_round_text(&lacks),
                 self.now,
             )
         } else {

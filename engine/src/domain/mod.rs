@@ -102,6 +102,7 @@ pub(crate) mod trust;
 pub mod umbrella;
 pub mod worker;
 pub(crate) mod worker_question;
+pub(crate) mod worker_tools;
 mod workspace;
 
 pub(crate) use board::{

@@ -1026,6 +1026,7 @@ fn approved_plan() -> crate::domain::planner::WorkPlan {
         reviewing: None,
         approved: Some(crate::domain::planner::PlanApprover::User),
         shortened: false,
+        tools_sent_back: false,
         decisions: Vec::new(),
         resume_working: false,
         resume_landed_at: None,
