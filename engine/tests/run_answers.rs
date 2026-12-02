@@ -866,10 +866,17 @@ fn a_machine_limit_holds_a_start_until_hosts_set_raises_it() {
 /// Review I2 of Task 7a: after a restart, an Item whose Worker runs on `box` has its later steps
 /// wait for `box`'s scan; none moves to the first machine with the clone meanwhile. The skip's
 /// stop waits while `box` is down and runs on `box` once it is back.
+///
+/// The Worker's turn outlasts the test: a turn that ended before the kill would have the first
+/// engine (with `box` up) stop and resume it, a stop the second engine never sent (issue #71).
 #[test]
 fn after_a_restart_an_items_step_waits_for_its_machine_and_never_moves() {
     let site = Site::new();
     let fake = fake();
+    site.worker_as(
+        "gh-17",
+        Some(&json!({"turns": [{"delayMs": 600_000, "text": "READY: abc1234"}]})),
+    );
     let (mut engine, box_clone) = common::with_box(&site, &fake);
     common::trust(&site, &box_clone);
     engine.start_with(START_ID, 2);
