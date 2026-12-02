@@ -34,8 +34,10 @@
 //! (none set: skipped; under the write guard a "would review" line), and
 //! [`WorkOutcome::Reviewed`] goes on (the QA, the publish, a PR's push), sends the blocking
 //! findings to the same session as a fix round, escalates, blocks, or asks whether to go on
-//! without a reviewer that did not run. An end at the reviewed commit gets the same findings
-//! back (no reviewer runs again), and a fix round's end whose text repeats the last one acted
+//! without a reviewer that did not run. With no blocking finding, the findings below the
+//! step's blocks-on go back to the same session once per Item before the PR (the notes round,
+//! issue #88: no review round), whose `Reply N<k>:` blocks are each kept note's reason. An
+//! end at the reviewed commit gets the same findings back (no reviewer runs again), and a fix round's end whose text repeats the last one acted
 //! on is acted on once its new turn is known to have run (`FixTurn`). A `FIXED:` whose
 //! `Dispute R<k>:` blocks dispute the round's findings asks the dispute cards instead, no round
 //! counted, and the findings the user dropped do not block while their code stays ([`disputes`],
@@ -155,6 +157,7 @@ use super::plan_review;
 use super::planner::{self, StartPlan, WorkPlan};
 use super::pr_facts::{MergeMethod, PrFacts, PrRead, hud_of_with};
 use super::pr_merge::{self, BranchDeletion, MergeAsk, MergeOrder, MergeOutcome};
+use super::pr_template;
 use super::probe::{
     BoardChange, GONE_CLOSED, GONE_LEFT_THE_SCOPE, GoneAs, PrKey, followed_prs, reads_its_pr,
 };
@@ -6735,8 +6738,14 @@ fn pushed(
             branch,
             head,
             committed_on,
+            template,
         } => {
             item.add_line(now, publish::pushed_line(branch, head));
+            // Issue #88: the PR's open, and a later edit of its text, fit its body to the
+            // template the pushed commit holds.
+            if item.pr.is_none() {
+                item.pr_template = template.as_deref().map(pr_template::outline);
+            }
             if let Some(own) = committed_on {
                 item.add_line(now, publish::committed_on_line(own, branch));
             }
@@ -7374,7 +7383,7 @@ fn open_pr_work(
         .review
         .as_ref()
         .filter(|record| record.status == ReviewStatus::Passed && !cherry_pick)
-        .and_then(|record| review::review_notes(&record.notes(&review_setup)));
+        .and_then(|record| review::review_notes(&record.notes(&review_setup), &item.notes_round));
     // The worker prompt promised the AI reviewer when the rating asks it (`worker::copilot_text`);
     // not while step 9 is skipped (its PR bot is a reviewer of the step: P4 Task 3, m1).
     let review_runs = flow::step_verdict(state, inbox, (Some(id), item), BuiltInStep::Review, None)
@@ -7392,7 +7401,12 @@ fn open_pr_work(
         branch: branch.to_owned(),
         base,
         title,
-        body: publish::body_of(&body, link, qa.as_deref(), notes.as_deref()),
+        body: publish::body_of(
+            &body,
+            link,
+            (qa.as_deref(), notes.as_deref()),
+            item.pr_template.as_ref(),
+        ),
         ai,
     })
 }
@@ -7441,7 +7455,7 @@ fn pr_title_asks(
         _ => None,
     };
     let began_at = state.workspace.began_at();
-    let (title, _) = pr_title_and_body(state, inbox, item);
+    let (title, body) = pr_title_and_body(state, inbox, item);
     let text = item
         .worker
         .as_ref()
@@ -7451,7 +7465,22 @@ fn pr_title_asks(
     }
     let setup = setup_of(state, inbox, &item.repo);
     let pattern = setup.pr_title_pattern.value.as_deref();
-    let why = publish::title_misfit(pattern, &title)?;
+    // Issue #88: the body's headings against the template's, checked with the title (one
+    // `pr-text:` message per commit); the open fits the body to the template whatever the
+    // Worker answers.
+    let misfits = item
+        .pr_template
+        .as_ref()
+        .map(|template| publish::body_misfits(template, &body))
+        .unwrap_or_default();
+    let why = publish::title_misfit(pattern, &title)
+        .into_iter()
+        .chain(misfits)
+        .collect::<Vec<_>>()
+        .join("; ");
+    if why.is_empty() {
+        return None;
+    }
     let Some(head) = head else {
         item.add_once(now, publish::would_ask_pr_text(&why), began_at);
         return None;
@@ -8202,7 +8231,15 @@ fn review_landed(
                 .retain(|step| *step != BuiltInStep::Review);
         }
         record.status = ReviewStatus::Passed;
+        let notes = record.notes(&setup);
         item.review = Some(record);
+        if let Some(work) = notes_round(id, item, (&sha, &notes), (ctx.write_guard, now)) {
+            return Some(Patch {
+                state: Some(next),
+                work,
+                ..Patch::default()
+            });
+        }
         let work = checks_go_on(state, inbox, id, item, &sha, (ctx.write_guard, now));
         return Some(Patch {
             state: Some(next),
@@ -8213,6 +8250,42 @@ fn review_landed(
     record.status = ReviewStatus::Blocking;
     item.review = Some(record);
     review_failed(state, inbox, id, next, (&sha, &blocking), (&setup, ctx))
+}
+
+/// The Item's one round on its review `notes` at `sha` (issue #88): the findings below the
+/// step's blocks-on go back to the same session once, before the PR (`review::notes_text`: fix
+/// each one, or give one sentence why it stays in a `Reply N<k>:` block), the line "review
+/// notes sent at <sha12>", the Item at [`FlowStep::FixRound`]. The review passed at `sha`
+/// already, so a `FIXED:` there goes on to the QA and the publish, and a new commit is checked
+/// and reviewed again. It is no review round: it spends none of the step's fix rounds and
+/// leads to no escalation. None, and the Item goes on, with no note, with a PR, once sent, under
+/// the write guard (the line "would send fix: review notes …") or with no session to resume.
+fn notes_round(
+    id: &ItemId,
+    item: &mut Item,
+    (sha, notes): (&str, &[review::Finding]),
+    (guarded, now): (bool, &Timestamp),
+) -> Option<Vec<Work>> {
+    if notes.is_empty()
+        || item.pr.is_some()
+        || item.cherry_pick_of.is_some()
+        || item.notes_round.sent_at.is_some()
+    {
+        return None;
+    }
+    let line = review::notes_sent_line(sha);
+    if guarded {
+        item.add_line(
+            now,
+            guard::would_send(&format!("{}{line}", follow::FIX_SENT)),
+        );
+        return None;
+    }
+    let work = resume_for_checks(id, item, review::notes_text(sha, notes), now)?;
+    item.notes_round = review::NotesRound::sent(sha, notes);
+    item.add_line(now, line);
+    enter_step(item, Some(FlowStep::FixRound), now);
+    Some(work)
 }
 
 /// The `blocking` findings at `sha` on Item `id` in `next` (§10 rule 6), its fix round's text
@@ -10123,6 +10196,16 @@ impl WorkerRead<'_> {
                     work.extend(self.to_checks(item, &sha));
                 }
             }
+            // Issue #88: a `READY:` end of the notes round answers it as `FIXED:` would; its
+            // text is the PR text only when it names a title.
+            WorkerResult::Ready { sha, text } if item.notes_round.waits() => {
+                item.notes_round.answer(&worker::replies_in(&text));
+                if publish::pr_text(Some(&text)).0.is_some() {
+                    keep_pr_text(item, text);
+                }
+                item.add_line(now, worker::ready_line(&sha));
+                work.extend(self.to_checks(item, &sha));
+            }
             WorkerResult::Qa { sha, text, .. } | WorkerResult::Ready { sha, text } => {
                 keep_pr_text(item, text);
                 item.add_line(now, worker::ready_line(&sha));
@@ -10164,6 +10247,14 @@ impl WorkerRead<'_> {
         blocks: &[(worker::ThreadKey, String)],
     ) -> Result<Vec<Work>, disputes::Found> {
         item.add_line(self.now, worker::fixed_line(sha));
+        // Issue #88: the end of the notes round keeps each `Reply N<k>:` as a note's reason.
+        let others;
+        let replies = if item.notes_round.waits() {
+            others = item.notes_round.answer(replies);
+            others.as_slice()
+        } else {
+            replies
+        };
         let dropped = match item.pr.as_mut().and_then(|pr| pr.open_round.as_mut()) {
             Some(round) => round.take_replies(replies),
             None => replies

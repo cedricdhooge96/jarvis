@@ -879,6 +879,7 @@ fn a_review_run_when_that_does_not_hold_asks_no_copilot() {
                 branch: "worktree-gh-15".to_owned(),
                 head: "3f9a2c1d0e5f".to_owned(),
                 committed_on: None,
+                template: None,
             },
         },
     );

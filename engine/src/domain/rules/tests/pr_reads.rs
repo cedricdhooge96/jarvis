@@ -6709,6 +6709,7 @@ fn pushed_fixed() -> WorkResult {
         branch: "gh-12".to_owned(),
         head: FIXED_HEAD.to_owned(),
         committed_on: None,
+        template: None,
     })
 }
 
@@ -7192,6 +7193,7 @@ fn each_round_is_listed_on_the_pr() {
                 branch: "gh-12".to_owned(),
                 head: "4b5c6d7".repeat(5) + "45678",
                 committed_on: None,
+                template: None,
             }),
         ],
     );

@@ -41,6 +41,15 @@
           "text": "The check reads the status code now.\nFIXED: {head}"
         }
       ]
+    },
+    {
+      "startsWith": "fix: review notes at",
+      "turns": [
+        {
+          "delayMs": 500,
+          "text": "Reply N1: The CI job that runs the smoke test has its own timeout.\nFIXED: {head}"
+        }
+      ]
     }
   ]
 }
