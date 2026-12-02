@@ -28,6 +28,7 @@ use super::flow::{PlanField, ResolvedFlow};
 use super::hold::answered;
 use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
+use super::plan_claims;
 use super::question::Question;
 
 /// The most "You decide" points a card has (spec §5.5).
@@ -91,6 +92,10 @@ pub struct PlanDetail {
     pub risks: Vec<(String, String)>,
     /// The alternatives the planner rejected, and why.
     pub rejected: Vec<(String, String)>,
+    /// The claims the approach depends on (issue #92, `claims`): each line's label its mark,
+    /// `measured` or `assumed`. Empty in a card stored before it.
+    #[serde(default)]
+    pub claims: Vec<(String, String)>,
     /// The plan reviewer's findings.
     pub findings: Vec<(String, String)>,
 }
@@ -206,7 +211,8 @@ pub fn heading(field: PlanField) -> &'static str {
 /// The plan's shape (the planner's prompt, `engine/prompts/plan.md`): the card's fields under their
 /// `##` headings ([`heading`]) in `shape`'s order, then `## Size` (`small|medium|large, <n>
 /// files, risk low|medium|high`) and `## Detail` with its `###` sections (Risks and Steps are
-/// the detail's sections, under `##` when the card shows them). Total: a field the text does
+/// the detail's sections, under `##` when the card shows them; `### Claims` read by
+/// `plan_claims::detail_lines`, issue #92). Total: a field the text does
 /// not give says [`NOT_GIVEN`] (Risks and Steps as one line), a text in no shape gives a card
 /// of [`NOT_GIVEN`], and `words` counts only the words the planner gave in `shape`'s fields. A
 /// "You decide" bullet is `<question> — <answer> (default) / <answer>`: with no `(default)` its
@@ -310,6 +316,7 @@ pub fn card_of(text: &str, title: &str, review: PlanReview, shape: PlanShape<'_>
             always_never: labelled("always and never"),
             risks: on_card("risks", PlanField::Risks),
             rejected: labelled("rejected"),
+            claims: plan_claims::detail_lines(text),
             findings: Vec::new(),
         },
     }
@@ -659,6 +666,30 @@ mod tests {
             [("low".to_owned(), "none known".to_owned())]
         );
         assert_eq!(card.detail.steps, [("1".to_owned(), NOT_GIVEN.to_owned())]);
+    }
+
+    /// Issue #92: the detail shows each claim the approach depends on with its mark.
+    #[test]
+    fn the_detail_shows_each_claim_with_its_mark() {
+        let text = format!(
+            "{EVERY_FIELD}\n\n## Detail\n\n### Claims\n- **assumed**: The app exits without its \
+             secret (measure: `SECRET= npm start`)\n- measured: The config reads SECRET \
+             (`src/config.ts:3`)\n- None\n"
+        );
+        let card = card_of(&text, "t", approve(), PlanShape::FEATURE);
+        assert_eq!(
+            card.detail.claims,
+            [
+                (
+                    "assumed".to_owned(),
+                    "The app exits without its secret (measure: `SECRET= npm start`)".to_owned()
+                ),
+                (
+                    "measured".to_owned(),
+                    "The config reads SECRET (`src/config.ts:3`)".to_owned()
+                ),
+            ]
+        );
     }
 
     /// Board 5.4, D8: Quick fix's card leads with Done when, then Changes and Not doing, at

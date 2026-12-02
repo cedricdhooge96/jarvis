@@ -29,6 +29,7 @@
       "alwaysNever": [["always", "Quote a field that holds a comma."]],
       "risks": [["low", "A large table takes time to write."]],
       "rejected": [["A server export", "the table already holds the rows"]],
+      "claims": [["measured", "The table holds every shown run (src/runs/Table.tsx:40)"], ["assumed", "The browser saves a Blob link as a file (measure: the e2e download test)"]],
       "findings": [["doubt", "Commas in run names."]]
     }
   },
