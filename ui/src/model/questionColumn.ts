@@ -7,6 +7,7 @@ import type { BatchId } from "../protocol/generated/BatchId";
 import type { Timestamp } from "../protocol/generated/Timestamp";
 import { isDisputeCard } from "./disputeCard";
 import { isSessionChoice } from "./brainstorm";
+import { isWorkersChoice } from "./workerChoice";
 import { repoAndNumber } from "./items";
 import { isQaCard, questionCard } from "./questionCard";
 import { type QuestionStatus, type StoredQuestion, awaitsAnswer } from "./types";
@@ -122,11 +123,11 @@ export function openAsks<Q extends Pick<StoredQuestion, "kind">>(open: readonly 
   return open.filter((question) => question.kind !== "permission");
 }
 
-/** Whether a Question offers "I need to clarify": only a choice about an Item parks it (issue #14), a request's "Which repository?" has none, nor a Brainstorm session's card. */
+/** Whether a Question offers "I need to clarify": only a choice about an Item parks it (issue #14), a request's "Which repository?" has none, nor a Brainstorm session's card, nor a Worker's choice (issue #62: its Other is the user's own words). */
 export function canClarify(question: Pick<StoredQuestion, "status" | "kind" | "item"> & { evidence?: unknown; dispute?: unknown }): boolean {
   // A Brainstorm session's question and approaches cards take none: the engine refuses it (R17); nor does a dispute
   // card (issue #31): its free answer is the user's own ruling.
-  return awaitsAnswer(question) && question.kind === "choice" && question.item !== null && !isSessionChoice(question) && !isDisputeCard(question);
+  return awaitsAnswer(question) && question.kind === "choice" && question.item !== null && !isSessionChoice(question) && !isDisputeCard(question) && !isWorkersChoice(question);
 }
 
 /** The word a closed question's row starts with: the user's decision on a permission prompt, else how it closed. */

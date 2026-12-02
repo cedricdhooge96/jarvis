@@ -306,8 +306,9 @@ describe("an ssh host on the stub ssh: added through its test, a Worker there, a
   });
 
   it("a QA address on acme-box: the next qa card's link names it, and no tunnel opens", async () => {
-    // The QA pass brings gh-17's second `QUESTION:`: round 2 waits on its answer, so the address lands first.
-    const [asked] = await waitForQuestion("text", "acme-demo-17", { timeout: 90_000 });
+    // The QA pass brings gh-17's second `QUESTION:`, a yes or no (issue #62: a `choice` of Yes and No): round 2 waits
+    // on its answer, so the address lands first.
+    const [asked] = await waitForQuestion("choice", "acme-demo-17", { timeout: 90_000 });
     await openSettings("hosts");
     await openHost(SSH_ALIAS);
     await typeOver(`[data-host='${SSH_ALIAS}'] [data-part='qa-address']`, QA_ADDRESS);
@@ -317,7 +318,7 @@ describe("an ssh host on the stub ssh: added through its test, a Worker there, a
     });
     await closeSettings();
     await select("acme-demo-17");
-    expect((await answerText(asked, "Yes")).note).toBe("sent to gh-17");
+    expect((await answer(asked, "Yes")).note).toBe("sent to gh-17");
 
     const [id, question] = await waitUntil(
       () => {

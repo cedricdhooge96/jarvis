@@ -3613,6 +3613,15 @@ const SPLIT = {
   askedAt: "2026-10-30T09:59:40.000Z",
 };
 
+/** A Worker's yes or no of issue #62 for #109 (`fixtures/samples/question-choice-worker.json` on a parity Item). */
+const WORKER_YES_NO_ID = "acme-demo-109-3";
+const WORKER_YES_NO = {
+  // The sample asked on #15 by gh-15, its words on #109.
+  ...(JSON.parse(readFileSync(new URL("../../fixtures/samples/question-choice-worker.json", import.meta.url), "utf8").replaceAll("#15", "#109").replaceAll("gh-15", "gh-109")) as Record<string, unknown>),
+  item: "acme-demo-109",
+  askedAt: "2026-10-30T09:59:40.000Z",
+};
+
 /** Board 5.14's strip of a Research Item at R1 (D6): its seven steps, as the engine numbers them. */
 const RESEARCH_STRIP: StepStrip = {
   marks: [
@@ -3785,6 +3794,39 @@ for (const viewport of PARITY_VIEWPORTS) {
       await card.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "the split card", `${shots}card-split.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("a Worker's yes or no is today's gold choice: Yes, No and Other, which opens the free answer (issue #62)", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { questions: { [WORKER_YES_NO_ID]: WORKER_YES_NO } });
+      const grew = await showCardOf(page, "acme-demo-109", WORKER_YES_NO_ID);
+      const card = page.getByTestId(`question-${WORKER_YES_NO_ID}`);
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("heading")).toHaveText(/^File the backend issue from backend-issue-draft\.md in acme\/api .*#109 as blocked by it\?$/);
+      // Yes and No answer on one press, as on every choice; Other is the third radio, and the free answer waits for it.
+      await expect(card.getByRole("radio")).toHaveText(["AYesRECOMMENDED", "BNo", "COther"]);
+      await expect(card.getByRole("radio").first()).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("textbox")).toHaveCount(0);
+      await expect(card.getByRole("button", { name: /clarify/i })).toHaveCount(0);
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a Worker's yes or no", `${shots}card-worker-yes-no.png`, { part: card });
+
+      await card.getByRole("radio", { name: "Other" }).click();
+      const other = card.getByRole("radio", { name: "Other" });
+      await expect(other).toHaveAttribute("aria-checked", "true");
+      const field = card.getByRole("textbox", { name: "Free answer" });
+      await expect(field).toBeFocused();
+      await expect(card.locator(`#attach-${WORKER_YES_NO_ID}`)).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Send" })).toBeVisible();
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      // Checked, it wears the chosen option's cyan.
+      await expect(other).toHaveCSS("border-top-color", CYAN);
+      await checkAndSave(page, "a Worker's yes or no with Other open", `${shots}card-worker-yes-no-other.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }

@@ -101,6 +101,58 @@ fn an_answer_to_a_blocked_workers_question_asks_a_fresh_row_read() {
     );
 }
 
+/// Issue #62: a Worker's yes or no (`| options: Yes / No`, or a proposal's verb with no marker)
+/// asks a `choice` of Yes and No with its recommendation; the user's Yes, or own text, waits for
+/// the Worker as a text answer does, and the Item waits for the answer.
+#[test]
+fn a_workers_yes_or_no_asks_yes_and_no_and_its_answer_goes_to_the_worker() {
+    for (text, why) in [
+        (
+            "QUESTION: Add the index? | options: Yes / No | recommended: Yes",
+            None,
+        ),
+        (
+            "QUESTION: File the issue and mark #15 as blocked by it? | recommended: yes, it is drafted",
+            Some("It is drafted"),
+        ),
+    ] {
+        let (state, inbox) = running();
+        let patch = apply_at(&state, &inbox, &polled(ended_row(), text, None)).unwrap();
+        let qid = patch.asked[0].clone();
+        let next = patch.state.unwrap();
+        let Question::Choice {
+            options,
+            recommended,
+            why: said,
+            evidence,
+            ..
+        } = &next.questions[&qid]
+        else {
+            panic!("{text}: a choice, not {:?}", next.questions[&qid]);
+        };
+        assert_eq!(options, &["Yes", "No"], "{text}");
+        assert_eq!(recommended.as_deref(), Some("Yes"), "{text}");
+        assert_eq!(said.as_deref(), why, "{text}");
+        assert_eq!(evidence, "asked by worker gh-15", "{text}");
+        let item = &next.items[&item_id(ITEM)];
+        assert_eq!(item.next.as_deref(), Some(WAITS_FOR_ANSWER), "{text}");
+        assert_eq!(worker_of(&next, ITEM).state, WorkerState::Blocked, "{text}");
+
+        for said in ["Yes", "Only after the review"] {
+            let (doc_id, answer) = answer_to(&next, &qid, said);
+            let taken = taken_patch(&next, &inbox, &doc_id, &answer);
+            assert!(taken.inbox.is_empty(), "{said}: the answer stays untaken");
+            assert_eq!(
+                taken.work,
+                vec![Work::Tail {
+                    item: item_id(ITEM)
+                }],
+                "{said}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_answer_while_the_worker_works_waits_for_its_turn_with_the_next_line() {
     let (mut state, inbox, qid) = asked();
