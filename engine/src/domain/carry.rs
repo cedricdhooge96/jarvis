@@ -547,7 +547,8 @@ fn waits_on_its_branch(was: &Item) -> bool {
 }
 
 /// Whether `was` stands over the fresh `item` by a rule of its own, in this order, the rest of
-/// the carry not applying: the user's skip, the hold's Worker, a cherry-pick, a merge.
+/// the carry not applying: the user's skip, a Research or Brainstorm end, the hold's Worker, a
+/// cherry-pick, a merge, an end without a PR (issue #90).
 fn keep_whole(item: &mut Item, was: &Item, live: &HudState, mode: CarryMode) -> bool {
     keep_owner_skip(item, was, live, mode)
         || keep_research(item, was, live, mode)

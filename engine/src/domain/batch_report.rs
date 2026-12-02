@@ -32,7 +32,8 @@
 //!   cards) and their median wait, the agents' sessions (the session logs' record) and
 //!   escalations (each route's count), the usage (the five-hour window's peak and the week's
 //!   rise while it ran, [`UsageMarks`]), one row per Item that ended (its PR, a blocked one's
-//!   reason), and each worktree left behind (a clean-up card's Keep, or a clean up that could
+//!   reason, an Item done without a PR's why and writes, issue #90), and each worktree left
+//!   behind (a clean-up card's Keep, or a clean up that could
 //!   not run).
 //! - **The counts** ([`counts`]) each batch's chip reads (Ruling R15): its Items, those that
 //!   ended, those left blocked, and whether all ended.

@@ -66,7 +66,9 @@
 //! [`Work::AskFreshAgent`] and [`Work::RunOwnReview`]; their results land in `own_steps`.
 //!
 //! The publish (user-flow P1 Task 10, `publish`): the checks' pass (or a QA'd commit's) sends
-//! [`Work::Push`]; [`WorkOutcome::Pushed`] sends [`Work::OpenPr`] or blocks; [`WorkOutcome::PrOpened`]
+//! [`Work::Push`]; [`WorkOutcome::Pushed`] sends [`Work::OpenPr`], blocks, or, with no commit
+//! and the Worker's report of a result that is not code, ends the Item done without a PR
+//! (issue #90); [`WorkOutcome::PrOpened`]
 //! makes the Item in review on its PR, or blocks. A reconcile sends a publish the engine died in
 //! again; the Worker's queue waits while it runs. A first push refused for the branch's other
 //! commits reads that branch ([`Work::ReadBranch`], [`WorkOutcome::BranchRead`], P2 Task 9): an
@@ -2970,7 +2972,7 @@ pub(crate) fn apply_in_view(
             sha,
             result,
         } => own_steps::review_ran(state, inbox, (item, step, sha), result, ctx),
-        WorkOutcome::Pushed { item, outcome } => pushed(state, inbox, item, outcome, now),
+        WorkOutcome::Pushed { item, outcome } => pushed(state, inbox, item, outcome, ctx),
         WorkOutcome::BranchRead { item, branch, read } => {
             branch_read(state, inbox, item, branch, read, now)
         }
@@ -6717,8 +6719,9 @@ fn pushed(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     outcome: &PushOutcome,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
 ) -> Option<Patch> {
+    let now = ctx.wake.now;
     let was = state.items.get(id)?;
     if was.next.as_deref() != Some(publish::PUSHES) {
         return None;
@@ -6738,7 +6741,7 @@ fn pushed(
             item.add_once(now, publish::would_push(branch), began_at);
             branch
         }
-        _ => return Some(not_pushed(next, id, outcome, now)),
+        _ => return Some(not_pushed((state, next), id, outcome, ctx)),
     };
     // A fix round's push (P1 Task 11): its replies, then its end; no second PR. Under the write
     // guard each reply is a "would reply" line and the round waits, its replies kept, so a
@@ -6788,8 +6791,14 @@ fn pushed(
 }
 
 /// The push of Item `id` that pushed nothing ([`pushed`]'s `Refused`, `NotRun`, `Moved` and
-/// `NoCommits`), on `next`, the state the result is applied to.
-fn not_pushed(mut next: HudState, id: &ItemId, outcome: &PushOutcome, now: &Timestamp) -> Patch {
+/// `NoCommits`), on `next`, the state the result is applied to (`state` before it).
+fn not_pushed(
+    (state, mut next): (&HudState, HudState),
+    id: &ItemId,
+    outcome: &PushOutcome,
+    ctx: &WorkContext<'_>,
+) -> Patch {
+    let now = ctx.wake.now;
     let Some(item) = next.items.get_mut(id) else {
         return Patch {
             state: Some(next),
@@ -6825,7 +6834,7 @@ fn not_pushed(mut next: HudState, id: &ItemId, outcome: &PushOutcome, now: &Time
             publish_block(item, &publish::head_moved(head, sha), now);
             Vec::new()
         }
-        PushOutcome::NoCommits { branch } => no_commits(&mut next, id, branch, now),
+        PushOutcome::NoCommits { branch } => no_commits((state, &mut next), id, branch, ctx),
         PushOutcome::Pushed { .. } | PushOutcome::Guarded { .. } => Vec::new(),
     };
     Patch {
@@ -6843,12 +6852,19 @@ fn not_pushed(mut next: HudState, id: &ItemId, outcome: &PushOutcome, now: &Time
 /// - a first publish whose Worker reported a result that is not code ends the Item `done`
 ///   without a PR: the line and `next` "done without a PR: <why>", a line "wrote <what>" per
 ///   write and "ticked <task>" per task box, the report kept (`Item.noCode`, its batch's report
-///   row lists the writes), the rating marked `noCode`, and its Agents' worktrees cleaned up;
+///   row lists the writes), the rating marked `noCode`, and its worktrees cleaned up as after a
+///   merge (its Worker's and its Agents', [`merge_clean_up`]);
 /// - else it expected code and has none: blocked, "no commits on <branch>: …", which a `retry`
 ///   publishes again ([`publish::is_publish_block`]).
 ///
 /// The write guard never gets here: a guarded push reads no commit (`PushOutcome::Guarded`).
-fn no_commits(next: &mut HudState, id: &ItemId, branch: &str, now: &Timestamp) -> Vec<Work> {
+fn no_commits(
+    (state, next): (&HudState, &mut HudState),
+    id: &ItemId,
+    branch: &str,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    let now = ctx.wake.now;
     let began_at = next.workspace.began_at();
     let Some(item) = next.items.get_mut(id) else {
         return Vec::new();
@@ -6883,7 +6899,9 @@ fn no_commits(next: &mut HudState, id: &ItemId, branch: &str, now: &Timestamp) -
     item.class = Class::Done;
     item.next = Some(done);
     item.no_code = Some(report);
-    clean_up::no_pr_clean_ups(next, id, false, began_at, now)
+    // Its own Worker's worktree too, judged against the clone's `HEAD` as an Item with no PR
+    // is (`clean_up_work`), and its Agents': as after a merge.
+    merge_clean_up(state, id, item, began_at, ctx)
 }
 
 /// What a [`Work::ReadBranch`] of Item `id`'s `branch` came to (P2 Task 9); none when the

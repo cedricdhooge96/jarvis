@@ -1649,14 +1649,24 @@ fn no_commits() -> WorkResult {
 
 /// Issue #90: a branch with no commit and a Worker that reported a result that is not code
 /// ends the Item done without a PR: no open, one line per GitHub write and per ticked task box,
-/// and the rating marked "no code expected".
+/// the rating marked "no code expected", and its Worker's worktree cleaned up against the
+/// clone's `HEAD`, as an Item with no PR is.
 #[test]
 fn no_commits_with_a_no_code_report_ends_done_without_a_pr() {
     let (state, inbox) = pushing_no_code();
 
     let done = apply_at(&state, &inbox, &no_commits()).unwrap();
 
-    assert_eq!(done.work, Vec::new());
+    assert_eq!(
+        done.work,
+        vec![Work::CleanUp {
+            item: item_id(ITEM),
+            name: WorkerName::new("gh-15").unwrap(),
+            id: Some("fake-acme-demo-15".to_owned()),
+            base: crate::domain::clean_up::Base::CloneHead,
+            force: false,
+        }]
+    );
     let next = done.state.unwrap();
     let item = item_of(&next);
     assert_eq!(item.class, Class::Done);
@@ -1702,5 +1712,9 @@ fn no_commits_without_a_no_code_report_still_blocks() {
     assert_eq!(item.next.as_deref(), Some(reason));
     assert_eq!(item.no_code, None);
     assert!(!item.rating.as_ref().unwrap().no_code);
-    assert!(crate::domain::publish::is_publish_block(reason));
+
+    let (doc_id, retry) = command("retry", Some(ITEM));
+    let again = taken_patch(&next, &inbox, &doc_id, &retry);
+
+    assert_eq!(again.work, vec![push()]);
 }

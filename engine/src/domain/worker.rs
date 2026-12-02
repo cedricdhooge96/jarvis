@@ -5,7 +5,8 @@
 //! spec §9.1; the issue's facts as data, no push, no PR, no `gh`), and the result line its last
 //! turn ends on
 //! (`READY:`, `QA:`, `FIXED:` with its replies and its disputes, issue #31, `QUESTION:`,
-//! `BLOCKED:`).
+//! `BLOCKED:`), and the report of a result that is not code above a `READY:`
+//! ([`NoCodeReport`], issue #90).
 //!
 //! Pure: the Run's I/O (`work/workers.rs`) runs the argv this module gives through the Item's
 //! host's helper, with every prompt and text on stdin, never in argv. An id or sessionId read
