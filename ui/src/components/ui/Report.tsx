@@ -1,5 +1,6 @@
 import { createContext, use, useId, type ComponentProps, type ReactNode } from "react";
 import { recipe } from "./recipe";
+import { TextLink } from "./TextLink";
 
 /*
  * Board 6.3's report: a pane on the panel colour (`.pane`), edged in the success colour, 16px by 18px in (14px on a
@@ -130,6 +131,27 @@ function ReportReason({ children, action }: { children: ReactNode; action: React
   );
 }
 
+/**
+ * Under the line of an Item done without a PR (issue #90): why it needed no code, muted, then each write its Worker
+ * reported, a URL as a link (an issue it filed), any other words as they are.
+ */
+function ReportWrites({ why, writes }: { why: string | null; writes: readonly string[] }) {
+  return (
+    <div className="flex flex-col gap-1 text-fg-muted" data-part="writes">
+      {why === null ? null : <p className="m-0 [overflow-wrap:anywhere]">{why}</p>}
+      {writes.length === 0 ? null : (
+        <ul aria-label="What it wrote" className="m-0 flex list-none flex-col gap-0.5 p-0 font-mono">
+          {writes.map((write) => (
+            <li key={write} className="min-w-0 [overflow-wrap:anywhere]">
+              {/^https?:\/\//.test(write) ? <TextLink href={write}>{write}</TextLink> : write}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** A line of the report in its tone: what was left behind, or that there was nothing to do. */
 function ReportNote({ tone, children, ...p }: Omit<ComponentProps<"p">, "className" | "style"> & { tone: "success" | "attention" | "danger" | "idle" }) {
   return (
@@ -146,7 +168,7 @@ function ReportActions(props: Omit<ComponentProps<"div">, "className" | "style">
 
 /**
  * Board 6.3's batch report (D9): `Report.Head`, `.Tallies` and `.Tally`, the facts (a `FactList`), `.Rows` and `.Row`
- * (a blocked Item's `.Reason` under it), `.Note`, `.Actions`.
+ * (a blocked Item's `.Reason` under it, an Item done without a PR's `.Writes`), `.Note`, `.Actions`.
  */
 export const Report = Object.assign(ReportRoot, {
   Head: ReportHead,
@@ -155,6 +177,7 @@ export const Report = Object.assign(ReportRoot, {
   Rows: ReportRows,
   Row: ReportRow,
   Reason: ReportReason,
+  Writes: ReportWrites,
   Note: ReportNote,
   Actions: ReportActions,
 });

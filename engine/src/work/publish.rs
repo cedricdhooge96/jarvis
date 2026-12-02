@@ -16,7 +16,9 @@
 //! goes onto [`PushOrder::onto`], the engine's own record of the branch, never the branch the
 //! worktree's `HEAD` names (Ruling R41): the Item's own `worktree-<Worker name>` for a first
 //! publish, the PR's head branch for a fix round (P1 Task 11: a Worker started on the PR's branch
-//! works in a worktree of its own name), a conflict round's with a lease.
+//! works in a worktree of its own name), a conflict round's with a lease. A `HEAD` with no
+//! commit beyond the clone's `origin/<default>` is not pushed (`PushOutcome::NoCommits`, issue
+//! #90): the rules end the Item done without a PR or block it, by its Worker's report.
 //!
 //! One GitHub account (user-flow P5, P5-C7): directly before the `git push` runs, past the
 //! default branch's read and the host's wait in `checks::ready`, the pushing host's logins are
@@ -163,6 +165,17 @@ async fn once(hosts: &HostTokens, ready: &Ready, order: &PushOrder, default: &st
             head,
             sha: order.sha.clone(),
         };
+    }
+    // Issue #90: a `HEAD` the default branch already holds has no commit a PR could carry, so
+    // nothing is pushed; the rules read the Worker's report. A count that does not read (no
+    // `origin/<default>` in the clone) pushes as before.
+    let ahead = format!("refs/remotes/origin/{default}..HEAD");
+    if order.expect.is_none()
+        && read(ready, &worktree, &["rev-list", "--count", &ahead])
+            .await
+            .is_ok_and(|count| count == "0")
+    {
+        return PushOutcome::NoCommits { branch };
     }
     let url = match read(ready, &worktree, &["remote", "get-url", "--push", "origin"]).await {
         Ok(url) => url,

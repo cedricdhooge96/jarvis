@@ -908,6 +908,12 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub brainstorm: Option<super::brainstorm::Brainstorm>,
+    /// Engine-only (issue #90): the Worker's report of a result that is not code, kept when
+    /// its branch had no commit and the Item ended done without a PR. Its batch's report lists
+    /// its writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub no_code: Option<super::worker::NoCodeReport>,
     /// When the rating was made; a later run reuses it while the issue is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

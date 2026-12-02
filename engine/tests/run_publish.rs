@@ -672,6 +672,24 @@ async fn a_head_moved_since_the_checks_pushes_nothing() {
     assert_eq!(site.pushed(), None);
 }
 
+/// Issue #90: a worktree whose `HEAD` has no commit beyond `origin/main` (a Worker whose result
+/// is not code) pushes nothing: no PR could open on it.
+#[tokio::test]
+async fn a_worktree_with_no_commit_pushes_nothing() {
+    let site = Site::new();
+    git(&site.worktree(), &["reset", "-q", "--hard", "main"]);
+
+    let outcome = site.push(false).await;
+
+    assert_eq!(
+        outcome,
+        PushOutcome::NoCommits {
+            branch: OWN.to_owned()
+        }
+    );
+    assert_eq!(site.pushed(), None);
+}
+
 /// Ruling R34: no hook from the worktree runs during the engine's push, whatever
 /// `core.hooksPath` the clone sets (husky's `.husky/_`): git 2.53 runs a
 /// `reference-transaction` hook there twice otherwise.

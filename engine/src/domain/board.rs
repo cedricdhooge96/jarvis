@@ -1288,6 +1288,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         own_runs: Vec::new(),
         research: None,
         brainstorm: None,
+        no_code: None,
         step_ask: None,
         granted_steps: Vec::new(),
         retried_steps: Vec::new(),

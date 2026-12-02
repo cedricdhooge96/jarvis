@@ -80,4 +80,10 @@ dependsOn: Array<number>,
 /**
  * The branch the Item resumes, or empty: the engine's.
  */
-resumeBranch: string, };
+resumeBranch: string, 
+/**
+ * Whether the Item expected no code (issue #90): the engine's, set when its Worker
+ * reported a result that is not code and its branch had no commit, so the Item ended done
+ * without a PR. Not written while false.
+ */
+noCode?: boolean, };

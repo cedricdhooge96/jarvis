@@ -33,6 +33,10 @@ blocked: number,
  */
 closed: number, 
 /**
+ * Its Items done without a PR (issue #90).
+ */
+noPr: number, 
+/**
  * The user's decisions.
  */
 decisions: Decisions, 

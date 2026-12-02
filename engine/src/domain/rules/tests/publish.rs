@@ -1619,3 +1619,88 @@ fn the_opened_pr_is_assigned_and_added_to_the_project() {
         1
     );
 }
+
+// --- Issue #90: an Item whose result is not code ends done without a PR ---
+
+/// The Worker's report of a result that is not code (issue #90): why, each write and each task
+/// box it ticked, above its `READY:` at the commit it started on.
+const NO_CODE_REPORT: &str = "No code: the epic asked only for its sub-issues.\n\
+     Wrote: https://github.com/acme/demo/issues/41\n\
+     Wrote: https://github.com/acme/demo/issues/42\n\
+     Ticked: File the sub-issues";
+
+/// acme-demo-15 after a `READY:` with [`NO_CODE_REPORT`]: it pushes.
+fn pushing_no_code() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = running();
+    let ready = polled(
+        ended_row(),
+        &format!("{NO_CODE_REPORT}\nREADY: {SHA}"),
+        None,
+    );
+    let patch = apply_at(&state, &inbox, &ready).unwrap();
+    (patch.state.unwrap(), inbox)
+}
+
+fn no_commits() -> WorkResult {
+    pushed(PushOutcome::NoCommits {
+        branch: OWN.to_owned(),
+    })
+}
+
+/// Issue #90: a branch with no commit and a Worker that reported a result that is not code
+/// ends the Item done without a PR: no open, one line per GitHub write and per ticked task box,
+/// and the rating marked "no code expected".
+#[test]
+fn no_commits_with_a_no_code_report_ends_done_without_a_pr() {
+    let (state, inbox) = pushing_no_code();
+
+    let done = apply_at(&state, &inbox, &no_commits()).unwrap();
+
+    assert_eq!(done.work, Vec::new());
+    let next = done.state.unwrap();
+    let item = item_of(&next);
+    assert_eq!(item.class, Class::Done);
+    assert_eq!(item.pr, None);
+    assert_eq!(
+        item.next.as_deref(),
+        Some("done without a PR: the epic asked only for its sub-issues.")
+    );
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Done);
+    for line in [
+        "done without a PR: the epic asked only for its sub-issues.",
+        "wrote https://github.com/acme/demo/issues/41",
+        "wrote https://github.com/acme/demo/issues/42",
+        "ticked File the sub-issues",
+    ] {
+        assert_eq!(lines_of(&next, ITEM, line), 1, "{line}");
+    }
+    let report = item.no_code.as_ref().unwrap();
+    assert_eq!(
+        report.writes,
+        [
+            "https://github.com/acme/demo/issues/41",
+            "https://github.com/acme/demo/issues/42"
+        ]
+    );
+    assert_eq!(report.ticked, ["File the sub-issues"]);
+    assert!(item.rating.as_ref().unwrap().no_code, "no code expected");
+}
+
+/// Issue #90: a branch with no commit and a Worker that reported no such result expected code:
+/// the Item still blocks at the publish, and `retry` publishes again.
+#[test]
+fn no_commits_without_a_no_code_report_still_blocks() {
+    let (state, inbox) = pushing();
+
+    let blocked = apply_at(&state, &inbox, &no_commits()).unwrap();
+
+    assert_eq!(blocked.work, Vec::new());
+    let next = blocked.state.unwrap();
+    let item = item_of(&next);
+    assert_eq!(item.class, Class::Blocked);
+    let reason = "no commits on worktree-gh-15: the Worker reported no result without code";
+    assert_eq!(item.next.as_deref(), Some(reason));
+    assert_eq!(item.no_code, None);
+    assert!(!item.rating.as_ref().unwrap().no_code);
+    assert!(crate::domain::publish::is_publish_block(reason));
+}

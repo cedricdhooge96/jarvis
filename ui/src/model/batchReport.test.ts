@@ -10,13 +10,14 @@ const EPIC: BatchReport = {
   skipped: 1,
   blocked: 0,
   closed: 0,
+  noPr: 0,
   decisions: { starts: 9, plans: 5, qa: 4, merges: 3, medianWaitSecs: 360 },
   sessions: 11,
   escalations: 2,
   usage: { fiveHour: 71, weekRise: 18 },
   items: [
-    { item: "acme-demo-102", title: "Add CSV export", pr: { number: 118, url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null },
-    { item: "acme-demo-110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null },
+    { item: "acme-demo-102", title: "Add CSV export", pr: { number: 118, url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [] },
+    { item: "acme-demo-110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [] },
   ],
   leftBehind: [],
 };
@@ -41,8 +42,8 @@ describe("the batch report (board 6.3, D9)", () => {
     expect(view.agents).toBe("11 sessions, 2 escalations.");
     expect(view.usage).toBe("5h window peak 71 %, week +18 %.");
     expect(view.rows).toEqual([
-      { item: "acme-demo-102", name: "#102", title: "Add CSV export", pr: { label: "PR #118", url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null },
-      { item: "acme-demo-110", name: "#110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null },
+      { item: "acme-demo-102", name: "#102", title: "Add CSV export", pr: { label: "PR #118", url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [] },
+      { item: "acme-demo-110", name: "#110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [] },
     ]);
     expect(view.leftBehind).toEqual({ tone: "success", text: "Left behind: nothing. All worktrees and branches removed." });
   });
@@ -55,7 +56,7 @@ describe("the batch report (board 6.3, D9)", () => {
       decisions: { starts: 1, plans: 0, qa: 0, merges: 0, medianWaitSecs: null },
       sessions: 1,
       escalations: 0,
-      items: [{ item: "acme-demo-33", title: "Log slow queries", pr: null, outcome: "blocked", reason: "the migration conflicts with #29" }],
+      items: [{ item: "acme-demo-33", title: "Log slow queries", pr: null, outcome: "blocked", reason: "the migration conflicts with #29", writes: [] }],
       leftBehind: ["~/worktrees/gh-33"],
     };
     const view = reportView(blocked, { name: "fixes list", state: "done" }, ITEMS);
@@ -68,10 +69,20 @@ describe("the batch report (board 6.3, D9)", () => {
 
   // Ruling R41: an Item someone else closed, with no PR, is "closed"; its count shows only when there is one.
   test("a closed Item has its own tally and no PR link", () => {
-    const view = reportView({ ...EPIC, closed: 1, items: [{ item: "acme-demo-7", title: "Closed elsewhere", pr: null, outcome: "closed", reason: null }] }, { name: "epic #40", state: "done" }, ITEMS);
+    const view = reportView({ ...EPIC, closed: 1, items: [{ item: "acme-demo-7", title: "Closed elsewhere", pr: null, outcome: "closed", reason: null, writes: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.tallies.at(-1)).toEqual({ count: 1, word: "closed", tone: "idle" });
     expect(view.rows[0]).toMatchObject({ outcome: "closed", pr: null });
     expect(reportView(EPIC, { name: "epic #40", state: "done" }, ITEMS).tallies.map((tally) => tally.word)).toEqual(["merged", "skipped", "blocked"]);
+  });
+
+  // Issue #90: an Item done without a PR (a result that is not code) has its own tally, its why and each write.
+  test("an Item done without a PR has its own tally, its why and each write, in the view and in its text", () => {
+    const writes = ["https://github.com/acme/demo/issues/41", "https://github.com/acme/demo/issues/42"];
+    const row = { item: "acme-demo-7", title: "File the sub-issues", pr: null, outcome: "noPr" as const, reason: "only issues.", writes };
+    const view = reportView({ ...EPIC, noPr: 1, items: [row] }, { name: "epic #40", state: "done" }, ITEMS);
+    expect(view.tallies.at(-1)).toEqual({ count: 1, word: "no PR", tone: "success" });
+    expect(view.rows[0]).toMatchObject({ outcome: "noPr", pr: null, reason: "only issues.", writes });
+    expect(reportText(view).split("\n")).toContain(`#7 File the sub-issues · no PR · only issues. · ${writes.join(" · ")}`);
   });
 
   // Final review M5: a list or an epic with no Item of its own ends at once, its report empty: it says so.
@@ -104,7 +115,7 @@ describe("the batch report (board 6.3, D9)", () => {
   });
 
   test("a row whose Item the HUD does not hold keeps its PR's link (the engine's) and names it by its id", () => {
-    const view = reportView({ ...EPIC, items: [{ item: "acme-demo-7", title: "Gone", pr: { number: 70, url: "https://github.com/acme/demo/pull/70" }, outcome: "merged", reason: null }] }, { name: "epic #40", state: "done" }, ITEMS);
+    const view = reportView({ ...EPIC, items: [{ item: "acme-demo-7", title: "Gone", pr: { number: 70, url: "https://github.com/acme/demo/pull/70" }, outcome: "merged", reason: null, writes: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.rows[0]).toMatchObject({ name: "#7", pr: { label: "PR #70", url: "https://github.com/acme/demo/pull/70" } });
   });
 

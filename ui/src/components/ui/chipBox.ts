@@ -16,7 +16,7 @@ import { recipe } from "./recipe";
  * row's value comes from (board 3.5's `.chip.ok`, `.chip.g`, `.chip.n`; user-flow P1): found in a file in the success
  * colour, a guess, a gap to fill and a value the user set in gold (board 3.11), the default and an optional empty row
  * muted; the `outcome-` looks are what an Item of a batch came to in its report (board 6.3, P3 Task 16): merged
- * green, skipped muted, blocked red;
+ * green, skipped muted, blocked red, done without a PR green (issue #90);
  * capitals, as the board's chips. `size`:
  * `touch` is at least 44px tall; `inline` takes its line's height, for a chip among words that is no touch target, in a
  * box of its own; `text` is an inline box that sits in a line of running words, the run line's `SETUP?` (a `flex` box
@@ -46,6 +46,8 @@ export const chipBox = recipe({
       "outcome-blocked": "border-danger text-danger uppercase tracking-wider",
       // Someone else closed its issue: nobody's move, muted as a skip (Ruling R41).
       "outcome-closed": "border-edge text-fg-muted uppercase tracking-wider",
+      // Done without a PR (issue #90): a result that is not code, done as a merge is, so green.
+      "outcome-noPr": "border-success text-success uppercase tracking-wider",
       // Board 3.6's decides chip (user-flow P4, board 0.1: colour says who acts): `Auto` neutral, `You` gold; staged, gold
       // on the attention tint (it waits for Apply).
       "decides-auto": "border-edge text-fg-muted uppercase tracking-wider",

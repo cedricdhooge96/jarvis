@@ -3,4 +3,4 @@
 /**
  * What one Item of a batch came to.
  */
-export type ReportOutcome = "merged" | "skipped" | "blocked" | "closed";
+export type ReportOutcome = "merged" | "skipped" | "blocked" | "closed" | "noPr";
