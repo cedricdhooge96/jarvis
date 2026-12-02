@@ -96,6 +96,10 @@ small|medium|large, <n> files, risk low|medium|high
 - <low|medium|high>: <a risk, such as a migration or a public interface> and how the steps
   keep it safe
 
+### Claims
+- measured: <a claim about how a system behaves> (<the command you ran and what it printed>)
+- assumed: <a claim nobody measured yet> (measure: <the command that measures it>)
+
 ### Rejected
 - <the alternative>: why you did not take it
 ```
@@ -106,6 +110,12 @@ small|medium|large, <n> files, risk low|medium|high
   answer never holds ` / ` or ` — `: the card splits a point at them, so write such an answer
   in other words.
 - **Size** counts the files the steps touch; the risk is the highest of the risks.
+- **Claims** lists each claim about how a system behaves (a framework, a library, a tool, a
+  service, a schema or a specification) that the approach depends on. A claim that reads right
+  is no evidence: when one command can show it, run the command and mark the claim `measured`.
+  Mark it `assumed` only when you cannot measure it here; the Worker then measures it before
+  its first edit and stops with a question when it is false. Write `- None` when the approach
+  depends on no such claim.
 - Keep a step small enough to check against the code: one behaviour, its files and its test.
   A criterion with no test is one nobody can show is met.
 

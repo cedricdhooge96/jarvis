@@ -28,6 +28,7 @@ use super::cli_agent::{AgentCall, AgentResult, CliAgent, ToolPolicy, UsdCap};
 use super::flow::{RaterSettings, ResolvedFlow, StepSettings};
 use super::ids::{ItemId, QuestionId, RepoName, Timestamp};
 use super::item::{Item, ItemNumber, Link};
+use super::plan_claims;
 use super::prompt::{self, Frame, PromptStep};
 use super::question::Question;
 use super::repo_settings::RaterAccess;
@@ -1113,8 +1114,9 @@ const PR_RULE: &str =
 ///    the linked PR, each one JSON line in a fence of `input.fence` (so no text of theirs is a
 ///    line of the prompt's own, and none can close its fence);
 /// 2. the project's rules, which the engine writes outside the fence: the Item, the clone and
-///    the tools, the fixed sentence ([`NO_WORKER_RULES`]), the board's fields and the linked
-///    PR's rule;
+///    the tools, the fixed sentence ([`NO_WORKER_RULES`]), the board's fields, the rule of a
+///    recommended option (issue #92, `plan_claims::RECOMMENDATION_RULE`) and the linked PR's
+///    rule;
 /// 3. step 2's editable text: its full prompt, else the built-in `engine/prompts/rate.md`, then
 ///    its "Your instructions" (`prompt::compose`, D15);
 /// 4. the task, last: on a retry the refusal on one line, then the task line ([`TASK_LEAD`]).
@@ -1196,6 +1198,7 @@ fn project_rules(input: &RaterInput<'_>) -> String {
              {NO_WORKER_RULES}"
         ),
         format!("- The project item fields the engine read: {board}."),
+        plan_claims::RECOMMENDATION_RULE.to_owned(),
     ];
     if input.pr.is_some() {
         lines.push(format!("- The linked PR: {PR_RULE}"));
@@ -2297,6 +2300,8 @@ mod tests {
             "- The Item: #101 in acme/demo. Return n as 101.",
             "- Your cwd is the repository clone /home/reviewer-a/src/demo, at the default branch",
             "- The project item fields the engine read: Release, Size.",
+            // Issue #92: a recommended option names the rule it was checked against.
+            crate::domain::plan_claims::RECOMMENDATION_RULE,
         ] {
             assert!(prompt.contains(line), "{line}\n{prompt}");
         }

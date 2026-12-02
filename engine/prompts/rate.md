@@ -305,7 +305,8 @@ need none or one.
   `recommended`, the index in `options` of the one you recommend (0 for the first: always one of
   the options, never a sentence of its own, which the engine refuses); `why`, one plain sentence
   saying why that option; and its evidence (a `file:line`, a comment's author and date, or the
-  parent's decision).
+  parent's decision). When a schema or a specification decides which option is valid, check
+  the recommended option against it and name it in `why`.
 - When a linked pull request exists, ask only what it leaves open: a question the branch already
   settles is not a question.
 - A fact you can read is not a Question: whether a change is merged or on the default branch,

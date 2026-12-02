@@ -16,7 +16,8 @@
 //!   Questions and its messages ([`queued`]), quoted as the user's words after the lead
 //!   ([`queue_text`], Ruling 2B-P13).
 //! - **The `qa:` lines** of a `qa` answer ([`qa_lines`], [`qa_answer_text`]) and of the QA
-//!   author's `none` ([`qa_none_text`]).
+//!   author's `none` ([`qa_none_text`]), and the lead of a message to a Worker that waits at
+//!   its open QA card ([`qa_wait_text`], issue #86).
 //!
 //! Every note and sentence is here, as a `const` or a small `fn` (Ruling 2B-P12).
 
@@ -55,6 +56,18 @@ pub(crate) const WAITS_FOR_QA_PLAN: &str = "waits for the QA plan";
 
 /// The `next` of an Item whose `qa` Question waits for the user's tests.
 pub(crate) const WAITS_FOR_YOUR_QA: &str = "waits for your QA";
+
+/// The lead of a delivery to a Worker that waits at its open QA card on `QA: <url> @ <sha>`
+/// (issue #86): the user's words follow it, and the QA verdict comes later.
+#[must_use]
+pub(crate) fn qa_wait_text(url: &str, sha: &str) -> String {
+    format!(
+        "You still wait for the user's QA verdict on {url} @ {sha}: the QA card stays open. \
+         Act on the user's words below if they ask for it (for example, restart the dev \
+         server), but commit nothing. Then end your turn with a short reply and no result \
+         line; the QA verdict comes in a later message."
+    )
+}
 
 /// The Item's `next` while the row read of an `approval` gave up and waits for the next poll.
 #[must_use]
@@ -584,8 +597,8 @@ pub(crate) fn words_of(doc: &InboxDoc, state: &HudState) -> Option<Words> {
 /// Whether `question` is a Worker's own Question: a `text` Question, or a `choice` (a yes or
 /// no, or the Worker's own options, issue #62), whose `evidence` is
 /// [`asked_by_worker`](super::worker::asked_by_worker)'s form: `asked by worker ` and a
-/// Worker name (and what it checked, issue #79, `worker::asker`), or its input wait's (`worker::is_input_wait`, user-flow P2 Task 6), or a
-/// Brainstorm session's card (`brainstorm::is_card`, P4 Task 8): its answer is queued for the
+/// Worker name (and what it checked, issue #79, `worker::asker`), or its input wait's
+/// (`worker::is_input_wait`, user-flow P2 Task 6), or a Brainstorm session's card (`brainstorm::is_card`, P4 Task 8): its answer is queued for the
 /// Worker, and the wait's resume delivers it.
 #[must_use]
 pub(crate) fn is_workers_question(question: &Question) -> bool {
@@ -1432,6 +1445,24 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(text, expected);
         }
+    }
+
+    /// Issue #86: the HUD reads where a queued message waits by these lines, from the shared
+    /// `fixtures/hud-lines.json`.
+    #[test]
+    fn the_message_wait_lines_are_the_hud_s() {
+        let lines: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/hud-lines.json")).unwrap();
+        let name = WorkerName::new("gh-15").unwrap();
+        let turn = format!(
+            "{}gh-15{}",
+            lines["waitsForTurnLead"].as_str().unwrap(),
+            lines["turnToEnd"].as_str().unwrap()
+        );
+        assert_eq!(super::waits_for_turn(&name), turn);
+        assert_eq!(lines["messageWaitsForTheGate"], super::WAITS_FOR_THE_GATE);
+        assert_eq!(lines["messageWaitsForABranch"], super::BRANCH_WAIT);
+        assert_eq!(lines["waitsForTheQaPlan"], super::WAITS_FOR_QA_PLAN);
     }
 
     #[test]

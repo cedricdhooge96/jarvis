@@ -164,9 +164,23 @@ describe("the plan card (board 5.2)", () => {
     ]);
     expect(card.detail[0]?.lines[0]).toEqual(["orders/routes.ts", "The orders API. The new endpoint goes here."]);
     // A plan with no finding has no findings section; one with no detail at all has no "+ Detail".
-    const none = { codeMap: [], steps: [], tests: [], alwaysNever: [], risks: [], rejected: [], findings: [] };
+    const none = { codeMap: [], steps: [], tests: [], alwaysNever: [], risks: [], rejected: [], claims: [], findings: [] };
     expect(planCard(NO_REVIEW, undefined).detail.map((section) => section.label)).not.toContain("Reviewer findings");
     expect(planCard(withCard({ detail: none }), ITEM).detail).toEqual([]);
+  });
+});
+
+describe("the claims of a plan (issue #92)", () => {
+  test("each claim the approach depends on shows with its mark, after the risks", () => {
+    const claims: [string, string][] = [
+      ["assumed", "The app exits without its secret (measure: `SECRET= npm start`)"],
+      ["measured", "The config reads SECRET (`src/config.ts:3`)"],
+    ];
+    const card = planCard(withCard({ detail: { ...DOUBT.card.detail, claims } }), ITEM);
+    const labels = card.detail.map((section) => section.label);
+
+    expect(card.detail.find((section) => section.label === "Claims")?.lines).toEqual(claims);
+    expect(labels.indexOf("Claims")).toBe(labels.indexOf("Risks") + 1);
   });
 });
 

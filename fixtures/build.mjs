@@ -703,6 +703,7 @@ function parity() {
                 ],
                 risks: [["Large lists", "A slow export. Mitigation: the 50,000-row limit and streaming."]],
                 rejected: [["Client-side", "A client-side export: breaks on large lists."]],
+                claims: [],
                 findings: [["Minor", "Name the endpoint in the PR body."]],
             },
         },
