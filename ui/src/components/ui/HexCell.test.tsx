@@ -38,6 +38,8 @@ const MUTED = "rgb(143, 166, 186)";
 const SLATE = "rgb(58, 82, 102)";
 const RED = "rgb(255, 90, 102)";
 const RED_TINT = "rgb(26, 13, 18)";
+const SLATE_DEEP = "rgb(36, 56, 74)";
+const FG = "rgb(220, 234, 245)";
 const NONE = "rgba(0, 0, 0, 0)";
 const FOCUS = "rgb(155, 232, 255)";
 const FIELD = "rgb(5, 9, 15)";
@@ -449,24 +451,60 @@ describe("the other kinds", () => {
     expect([...screen.getByTestId("cell").classList]).toEqual(["cell", "cell-todo", "is-selected", "max-wide:hidden", "flip", "in-fold-merged"]);
   });
 
-  // Issue #45, design U1: a cell on a territory's ground is drawn smaller in its tile, so the ground shows round it;
-  // a phone's epic cell, open, is outlined in the territory's edge.
-  test("a cell on a territory's ground sits smaller in its tile, and an open epic fold wears the territory's edge", async () => {
+  // Issue #45: a cell on a territory's ground is drawn smaller in its tile, so the ground shows round it.
+  test("a cell on a territory's ground sits smaller in its tile", async () => {
     await atWindow(PHONE_WINDOW, () => {
       render(
-        <>
-          <HexCell state={state("QUESTION")} ground="territory" data-testid="child" style={{ "--px": "0px", "--py": "0px" }}>
-            <Pressable variant="hex">ASK</Pressable>
-          </HexCell>
-          <HexCell state={state("UMBRELLA")} ground="territory" fold="epic-fold" shown="narrow" data-testid="epic" style={{ "--px": "84px", "--py": "48px" }}>
-            <Pressable variant="hex">EPIC</Pressable>
-          </HexCell>
-        </>,
+        <HexCell state={state("QUESTION")} ground="territory" data-testid="child" style={{ "--px": "0px", "--py": "0px" }}>
+          <Pressable variant="hex">ASK</Pressable>
+        </HexCell>,
       );
       expect(getComputedStyle(screen.getByTestId("child")).scale).toBe("0.92");
-      expect([...screen.getByTestId("epic").classList]).toEqual(["cell", "cell-todo", "wide:hidden", "in-fold-epic", "on-ground"]);
-      const outline = getComputedStyle(screen.getByTestId("epic").querySelector(".cell-outline")!);
-      expect([outline.stroke, outline.strokeWidth]).toEqual([MUTED, "2px"]);
+    });
+  });
+
+  // Issue #63, board P5-Flower: the epic is a cell at the heart of its children, on their ground.
+  test("an epic cell: the territory's ground for its fill, its edge as its ring and an inner ring, on the ground; selectable; it never moves", async () => {
+    await atWindow(DESKTOP_WINDOW, () => {
+      render(
+        <HexCell kind="epic" selected data-testid="epic" style={{ "--x": "113px", "--y": "195px" }}>
+          <Pressable variant="hex" selected>
+            <HexCell.Word>EPIC · #40</HexCell.Word>
+            <HexCell.Title>Sandbox the visualization of the whole hive at once</HexCell.Title>
+            <HexCell.Sub tone="muted">0/2 CLOSED</HexCell.Sub>
+          </Pressable>
+        </HexCell>,
+      );
+      const epic = screen.getByTestId("epic");
+      expect([...epic.classList]).toEqual(["cell", "cell-epic", "is-selected", "on-ground"]);
+      expect(epic.dataset.word).toBeUndefined();
+      expect(getComputedStyle(epic).scale).toBe("0.92");
+      const ring = getComputedStyle(epic.querySelector(".cell-frame .cell-ring")!);
+      expect([ring.stroke, ring.strokeWidth]).toEqual([MUTED, "2px"]);
+      const inner = epic.querySelector(".cell-frame .cell-epic-ring")!;
+      expect(inner.getAttribute("points")).toBe("45,13 105,13 135,65 105,117 45,117 15,65");
+      expect([getComputedStyle(inner).stroke, getComputedStyle(inner).strokeWidth]).toEqual([MUTED, "1.2px"]);
+      expect(epic.querySelector(".cell-frame .cell-selection")).not.toBeNull();
+      // The word in the body's ink, the title cut to two lines, the count muted.
+      expect(getComputedStyle(screen.getByText("EPIC · #40")).color).toBe(FG);
+      const title = screen.getByText(/^Sandbox/);
+      expect(getComputedStyle(title).webkitLineClamp).toBe("2");
+      expect(title.getBoundingClientRect().height).toBeLessThanOrEqual(2 * 16 + 1);
+      expect(getComputedStyle(screen.getByText("0/2 CLOSED")).color).toBe(MUTED);
+      expect(epic.querySelectorAll(".cell-glow, .cell-orbit, .cell-flash")).toHaveLength(0);
+      expect(epic.getAnimations({ subtree: true })).toHaveLength(0);
+    });
+  });
+
+  test("an epic cell's fill is the territory's ground", async () => {
+    await atWindow(DESKTOP_WINDOW, () => {
+      render(
+        <HexCell kind="epic" data-testid="epic" style={{ "--x": "0px", "--y": "0px" }}>
+          <Pressable variant="hex">EPIC</Pressable>
+        </HexCell>,
+      );
+      expect(getComputedStyle(screen.getByTestId("epic").querySelector(".hx")!).backgroundColor).toBe(SLATE_DEEP);
+      expect(screen.getByTestId("epic").classList.contains("is-selected")).toBe(false);
     });
   });
 

@@ -8,7 +8,8 @@ import { closeAndNewBatch, closeBatch, closeSettings, fakeScenario, iterationOf,
  * rating (`fixtures/claude/acme-demo-17.json`) asks two Questions, and the Items the open start card lists, which show
  * START? (board 0.1): acme-demo-19 and acme-api-5, and the In Progress cards acme-demo-22 and acme-demo-20 (`resume`,
  * a row of their own since Ruling R37; the card says they resume on the user's message). The count of rated Items
- * stays five: a `resume` Item is rated as before. The umbrella acme-demo-18 has no hex: it leads a territory (below).
+ * stays five: a `resume` Item is rated as before. The umbrella acme-demo-18 leads a territory (below): its hex is the
+ * flower's epic cell, named `Epic #18, …`.
  */
 const BOARD = {
   "acme-demo-19": "START?",
@@ -21,6 +22,7 @@ const BOARD = {
   "acme-demo-11": "MERGED",
   "acme-demo-16": "CHAINED",
   "acme-demo-13": "QUESTION",
+  "acme-demo-18": "Epic #18",
   "acme-demo-21": "BLOCKED",
   "acme-demo-24": "BLOCKED",
   "acme-demo-12": "SKIPPED",
@@ -32,14 +34,12 @@ const BOARD = {
 
 /**
  * The umbrella acme-demo-18 is the parent of acme-demo-16 and acme-demo-17 (`fixtures/github/issues-acme-demo.graphql.json`),
- * both hexes of the hive: since issue #45 (design U1) it leads their territory, a tab over their ground that names the
- * epic (`#18 · <its title>`, then its counts), and has no cell of its own. Each territory's tab, by its umbrella, with
- * its name and title.
+ * both hexes of the hive: it leads their territory (issue #45), since issue #63 a flower (board P5-Flower): its own hex
+ * (`hex-acme-demo-18`) is the epic cell at the heart of theirs, its name `Epic #18, 0 of 2 closed, acme-demo-18, <title>`.
  */
-const TERRITORIES = { "acme-demo-18": "#18 · Audit trail" };
 
-/** The store's Items in its order: the board's hexes, with the umbrella that leads a territory between #13 and #21. */
-const ITEMS = Object.keys(BOARD).flatMap((id) => (id === "acme-demo-21" ? ["acme-demo-18", id] : [id]));
+/** The store's Items in its order: the board's hexes, the umbrella's epic cell between #13 and #21. */
+const ITEMS = Object.keys(BOARD);
 
 /** The local host's clone roots, by repository (`wdio.conf.mjs`). */
 const CLONE_ROOTS = JSON.parse(process.env.JARVIS_E2E_CLONE_ROOTS ?? "{}");
@@ -56,28 +56,16 @@ function hexWords() {
   );
 }
 
-/** Each territory's tab (`Territory.Tab`, `tab-<umbrella>`) by its umbrella: its name and title, the first two parts of its accessible name. */
-function tabWords() {
-  return browser.execute(() =>
-    Object.fromEntries(
-      [...document.querySelectorAll("[data-testid^='tab-'][data-action='select'][data-item]")].map((tab) => [
-        tab.dataset.item,
-        tab.getAttribute("aria-label").split(" · ").slice(0, 2).join(" · "),
-      ]),
-    ),
-  );
-}
-
 /** `words` as a string that does not depend on key order. */
 function sorted(words) {
   return JSON.stringify(Object.entries(words).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-/** Waits until the hive shows the hexes `words` and the territories' tabs `tabs` (issue #45), no other. */
-async function expectHexWords(words, tabs = TERRITORIES) {
-  const shows = async () => sorted(await hexWords()) === sorted(words) && sorted(await tabWords()) === sorted(tabs);
-  await waitUntil(shows, { message: `the hexes ${JSON.stringify(words)} and the tabs ${JSON.stringify(tabs)}` }).catch(async (error) => {
-    throw new Error(`${error.message}; the hexes are ${JSON.stringify(await hexWords())}, the tabs ${JSON.stringify(await tabWords())}`);
+/** Waits until the hive shows the hexes `words` (an epic's cell among them, issue #63), no other. */
+async function expectHexWords(words) {
+  const shows = async () => sorted(await hexWords()) === sorted(words);
+  await waitUntil(shows, { message: `the hexes ${JSON.stringify(words)}` }).catch(async (error) => {
+    throw new Error(`${error.message}; the hexes are ${JSON.stringify(await hexWords())}`);
   });
 }
 

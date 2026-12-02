@@ -33,10 +33,7 @@ const FOLD_GROUPS = { TODO: "todo-fold", MERGED: "merged-fold" } as const satisf
 /** No phone fold open: the hive's first state. */
 const ALL_SHUT: ReadonlySet<FoldedWord> = new Set();
 
-/** No territory fold opened or shut by the viewer: each follows its children (open while one needs the user). */
-const NO_TOGGLES: ReadonlyMap<EpicKey, boolean> = new Map();
-
-/** Whether a hive entry is a territory's (`epic:<id>`), not a fold's word. */
+/** Whether a hive entry is a territory's epic (`epic:<id>`), not a fold's word. */
 function isEpicKey(entry: FoldedWord | EpicKey): entry is EpicKey {
   return entry.startsWith("epic:");
 }
@@ -81,9 +78,9 @@ export type HiveProps = {
 /**
  * The hive column: the add tile, the pending and rejected requests, one hex per Item in the
  * view model's order, and on a phone the TODO and MERGED folds, each a toggle that shows its cells
- * after it. An umbrella with children in view is a territory (issue #45, design U1, `territory.ts`): its children
- * together on one ground under a tab that opens the epic (on a phone, a fold of its own, its epic cell first), its
- * counts under the hive, and no cell of its own. Cells are keyed by id, so a cell keeps its DOM node across snapshots and its
+ * after it. An umbrella with children in view is a territory (issue #45, `territory.ts`), since issue #63 a flower
+ * (board P5-Flower, `flower.ts`): its epic cell at the heart of its children's cells, on a desktop and a phone alike, all
+ * on one ground, which a press selects as any cell; its counts under the hive. Cells are keyed by id, so a cell keeps its DOM node across snapshots and its
  * flip runs only when its word changes. On a phone the hive is folded under its head (board 7.6:
  * "Hive · <n> items · 5h <p>% · 7d <p>%", Open ▾) until the viewer opens it; the page keeps the choice
  * (`HIVE_OPEN_KEY`). A desktop always shows the field.
@@ -99,18 +96,14 @@ export const Hive = memo(function Hive({ hexes, usage, requests, selectedId, fli
   };
   const columns = useHiveColumns(columnRef);
   const [openFolds, setOpenFolds] = useState(ALL_SHUT);
-  // Issue #45: the umbrellas' territories; a phone's territory fold is open by default while a child needs the user,
-  // until the viewer opens or shuts it.
+  // Issue #45, #63: the umbrellas' territories, each a flower: its epic cell at the heart of its children.
   const { cells, territories } = groupHive(hexes);
   const words = new Map(territories.map((territory) => [territory.key, territoryWords(territory)]));
-  const [epicToggles, setEpicToggles] = useState<ReadonlyMap<EpicKey, boolean>>(NO_TOGGLES);
-  const isEpicOpen = (key: EpicKey) => epicToggles.get(key) ?? words.get(key)?.needsYou ?? false;
-  const toggleEpic = (key: EpicKey) => setEpicToggles((toggles) => new Map(toggles).set(key, !isEpicOpen(key)));
   const layout = hiveLayout(
     cells.map((hex) => hex.label),
     requests.length,
     columns ?? undefined,
-    new Set([...openFolds, ...territories.flatMap(({ key }) => (isEpicOpen(key) ? [key] : []))]),
+    openFolds,
     territories.map(({ key, first, children }) => ({ key, first, count: children.length })),
   );
   const toggleFold = (word: FoldedWord) =>
@@ -133,7 +126,7 @@ export const Hive = memo(function Hive({ hexes, usage, requests, selectedId, fli
   const hiveStyle = customProperties({ kind: "hive", columns });
   // A phone's page follows its screen (`phoneOrder`: an open fold's cells right after it), so the
   // tab order is what it shows; the cells a shut fold keeps come last, hidden. A desktop's follows
-  // the view model's order, each territory's tab before its children, and has no folds.
+  // the view model's order, each territory's epic cell before its children, and has no folds.
   const isNarrow = columns === null;
   const foldOf = new Map(layout.folds.map((fold) => [fold.word, fold]));
   const territoryOf = new Map(territories.map((territory, at) => [territory.key, { territory, place: layout.territories[at] }]));
@@ -239,56 +232,37 @@ export const Hive = memo(function Hive({ hexes, usage, requests, selectedId, fli
   }
 
   /**
-   * A territory's head (issue #45, design U1): on a desktop its tab, which opens the epic's panel; on a phone its epic
-   * cell, a fold like `TODO ×n` (`<name> ×<n>`, show or hide), on the ground with its children.
+   * A territory's epic cell (issue #63, board P5-Flower): at the heart of its children, `EPIC · #<n>`, its title and how
+   * many of its children closed; a press selects the epic, as any cell does.
    */
-  function territoryHead(key: EpicKey) {
+  function epicCell(key: EpicKey) {
     const entry = territoryOf.get(key);
     const said = words.get(key);
     if (!entry?.place || !said) {
       return null;
     }
     const { territory, place } = entry;
-    const isOpen = isEpicOpen(key);
-    const children = territory.children.length;
-    const epicPlacement = cellPlacement({ phoneSlot: place.phoneSlot });
+    const { id } = territory.umbrella;
+    const isSelected = id === selectedId;
     return (
-      <Fragment key={key}>
-        <Territory.Tab
-          box={place.tab}
-          name={said.name}
-          title={said.title}
-          progress={said.progress}
-          aria-label={said.label}
-          data-testid={`tab-${territory.umbrella.id}`}
-          data-action="select"
-          data-item={territory.umbrella.id}
-          selected={territory.umbrella.id === selectedId}
-          onOpen={() => onSelect(territory.umbrella.id)}
-        />
-        <HexCell
-          state={{ word: "UMBRELLA", sub: null, badge: null }}
-          shown="narrow"
-          fold={isOpen ? "epic-fold" : "none"}
-          ground="territory"
-          style={epicPlacement}
-        >
-          <Pressable
-            variant="hex"
-            data-testid={`hex-epic-${territory.umbrella.id}`}
-            data-action="toggle-epic"
-            aria-label={`${said.label}, ${children} item${children === 1 ? "" : "s"}`}
-            aria-expanded={isOpen}
-            onClick={() => toggleEpic(key)}
-          >
-            <span className="word font-mono">EPIC</span>
-            <span>{`${said.name} ×${children}`}</span>
-            <span className="word font-mono" aria-hidden="true">
-              {isOpen ? "hide" : "show"}
-            </span>
-          </Pressable>
-        </HexCell>
-      </Fragment>
+      <HexCell key={key} kind="epic" selected={isSelected} style={cellPlacement(place.epic)}>
+        <Pressable variant="hex" selected={isSelected} data-testid={`hex-${id}`} data-action="select" data-item={id} aria-label={said.cellName} onClick={() => onSelect(id)}>
+          <HexCell.Word>
+            <span className={WIDE_ONLY}>{said.head}</span>
+            <span className={NARROW_ONLY}>EPIC</span>
+          </HexCell.Word>
+          <span className={WIDE_ONLY}>
+            <HexCell.Title>{said.title}</HexCell.Title>
+          </span>
+          <span className={NARROW_ONLY}>{territory.umbrella.n}</span>
+          <span className={WIDE_ONLY}>
+            <HexCell.Sub tone="muted">{said.closed}</HexCell.Sub>
+          </span>
+          <span className={NARROW_ONLY}>
+            <HexCell.Sub tone="muted">{said.progress}</HexCell.Sub>
+          </span>
+        </Pressable>
+      </HexCell>
     );
   }
 
@@ -355,7 +329,7 @@ export const Hive = memo(function Hive({ hexes, usage, requests, selectedId, fli
       <div className={phoneOpen ? "contents" : "contents max-wide:hidden"} data-part="hive-fold" data-open={phoneOpen ? "" : undefined}>
       <ScrollArea place="hive" id={fieldId} data-testid="hive" style={hiveStyle}>
         <div className="hive-field" style={fieldStyle}>
-          {/* Each territory's ground first, under every cell (issue #45). */}
+          {/* Each territory's ground first, under every cell (issue #45, #63). */}
           {layout.territories.map((place) => (
             <Territory.Ground key={place.key} ground={place.ground} phoneGround={place.phoneGround} />
           ))}
@@ -423,7 +397,7 @@ export const Hive = memo(function Hive({ hexes, usage, requests, selectedId, fli
             );
           })}
           {(isNarrow ? narrowOrder : wideOrder).map((entry) =>
-            typeof entry === "number" ? itemCell(entry) : isEpicKey(entry) ? territoryHead(entry) : foldCell(entry),
+            typeof entry === "number" ? itemCell(entry) : isEpicKey(entry) ? epicCell(entry) : foldCell(entry),
           )}
         </div>
       </ScrollArea>

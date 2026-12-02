@@ -7,11 +7,11 @@ import { devHook, expect, readFixture, test, VIEWPORTS } from "./support";
 import { checkAndSave } from "./sweep";
 
 /*
- * Issue #45, design U1 "Territory" (the canvas "Umbrella rendering", artboard Main): an umbrella's children share one
- * ground with one edge under a tab that names the epic, and on a phone the territory is a fold, `E40 ×6`. The state is
- * the artboard's, put on the empty fixture through `dev.apply`: the epic batch E40 (its epic #40 and six sub-issues:
- * an ask, two at work, one blocked, two merged), iteration 12's three Items and a loose one. Each viewport saves its
- * pictures under `test-results/parity/<viewport>/territory-*.png`.
+ * Issue #45's territory, since issue #63 the "Flower" (the canvas "Umbrella rendering", board P5-Flower): an umbrella's
+ * epic is a cell at the heart of its children, all on one ground, on a desktop and a phone alike; no tab, no extra row.
+ * The state is issue #45's artboard, put on the empty fixture through `dev.apply`: the epic batch E40 (its epic #40 and
+ * six sub-issues: an ask, two at work, one blocked, two merged), iteration 12's three Items and a loose one; a seventh
+ * child takes the next ring out. Each viewport saves its pictures under `test-results/parity/<viewport>/territory-*.png`.
  */
 
 const SAMPLE = readFixture("working").hud.items["acme-demo-101"] as Item;
@@ -65,13 +65,13 @@ const ARTBOARD = {
   },
 };
 
-/** The territory's words, as its tab is named. */
-const LABEL = "E40 · Checkout redesign · 2 of 6 merged · 1 asks you · 1 blocked";
+/** The epic cell's accessible name. */
+const NAME = "Epic #40, 2 of 6 closed, acme-demo-40, Checkout redesign";
 
-/** Opens the empty fixture and puts the artboard's state on it. */
-async function openArtboard(page: Page, hud: { open(name: "empty"): Promise<unknown> }): Promise<void> {
+/** Opens the empty fixture and puts the artboard's state on it, with `more` on top. */
+async function openArtboard(page: Page, hud: { open(name: "empty"): Promise<unknown> }, more: Record<string, unknown> = {}): Promise<void> {
   await hud.open("empty");
-  await devHook(page, "apply", ARTBOARD);
+  await devHook(page, "apply", { ...ARTBOARD, items: { ...ARTBOARD.items, ...more } });
   await expect(page.getByTestId("hex-acme-demo-44")).toBeAttached();
 }
 
@@ -80,74 +80,105 @@ async function calm(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
+/** Each shown cell's lattice place by its Item, read from its placement: a desktop's `--x`, `--y`, a phone's `--px`, `--py`. */
+function placesOf(page: Page, narrow: boolean): Promise<Record<string, { x: number; y: number }>> {
+  return page.locator(".hive-field [data-action=select][data-item]").evaluateAll(
+    (all, phone) =>
+      Object.fromEntries(
+        all
+          .filter((each) => (each as HTMLElement).offsetParent !== null)
+          .map((each) => {
+            const style = (each.parentElement as HTMLElement).style;
+            return [each.getAttribute("data-item"), { x: parseFloat(style.getPropertyValue(phone ? "--px" : "--x")), y: parseFloat(style.getPropertyValue(phone ? "--py" : "--y")) }];
+          }),
+      ),
+    narrow,
+  );
+}
+
+/** Whether two cells touch on the lattice: one row apart in a column, or one column apart and half a row up or down. */
+function touch(a: { x: number; y: number }, b: { x: number; y: number }, narrow: boolean): boolean {
+  const [step, row] = narrow ? [84, 97] : [113, 130];
+  const [dx, dy] = [Math.abs(a.x - b.x), Math.abs(a.y - b.y)];
+  return (dx === 0 && dy === row) || (dx === step && Math.abs(dy - row / 2) <= 1);
+}
+
+const CHILDREN = ["acme-demo-44", "acme-demo-43", "acme-demo-46", "acme-demo-45", "acme-demo-41", "acme-demo-42"];
+
 for (const viewport of VIEWPORTS) {
   const narrow = viewport.name === "narrow";
   const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
 
-  test.describe(`an umbrella's territory, design U1, at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+  test.describe(`an epic in the hive is a flower, board P5-Flower, at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
 
     test.beforeAll(() => {
       mkdirSync(shots, { recursive: true });
     });
 
-    test("the epic's children share one ground, the umbrella's cell goes, and its counts are words", async ({ page, hud }) => {
+    test("the epic is a cell at the heart of its six children, all on one ground; no tab; its counts are words", async ({ page, hud }) => {
       await openArtboard(page, hud);
-      await expect(page.getByTestId("hex-acme-demo-40")).toHaveCount(0);
-      // The asking child ranks first: the territory takes its place, its children in their own order.
+      const epic = page.getByRole("button", { name: NAME, exact: true });
+      await expect(epic).toHaveAttribute("data-testid", "hex-acme-demo-40");
+      await expect(page.locator("[data-testid^=tab-]")).toHaveCount(0);
+      // The asking child ranks first: the cluster takes its place, the epic first, its children in their own order.
       const order = await page.locator(".hive-field [data-action=select][data-item]").evaluateAll((all) => all.filter((each) => (each as HTMLElement).offsetParent !== null).map((each) => each.getAttribute("data-item")));
-      const children = ["acme-demo-44", "acme-demo-43", "acme-demo-46", "acme-demo-45", "acme-demo-41", "acme-demo-42"];
-      expect(order.filter((id) => children.includes(id ?? ""))).toEqual(narrow ? children : children);
-      for (const id of children) {
+      expect(order.slice(0, 7)).toEqual(["acme-demo-40", ...CHILDREN]);
+      for (const id of ["acme-demo-40", ...CHILDREN]) {
         await expect(page.locator(".cell", { has: page.getByTestId(`hex-${id}`) }), id).toHaveClass(/on-ground/);
+      }
+      // All six of its neighbours are its children.
+      const places = await placesOf(page, narrow);
+      for (const id of CHILDREN) {
+        expect(touch(places[id]!, places["acme-demo-40"]!, narrow), `${id} round the epic`).toBe(true);
       }
       await expect(page.locator("[data-part=hive-label] p")).toContainText("Hive · 10 items · 1 epic");
       const counts = page.getByTestId("territory-counts-E40");
       await expect(counts).toHaveText("E40 · 2 of 6 merged · 1 asks you · 1 blocked");
       // Board 0.1: colour says who acts, and the word says what; a coloured count has its dot.
       await expect(counts.locator("[data-part=dot]")).toHaveCount(3);
-      // The ground and the tab never move (reduced motion or not, the epic acts on nothing); the asking child breathes.
-      for (const still of [page.locator("svg[data-part^=ground]").first(), page.getByTestId("tab-acme-demo-40")]) {
+      // The ground and the epic never move (reduced motion or not, the epic acts on nothing); the asking child breathes.
+      for (const still of [page.locator("svg[data-part^=ground]").first(), page.locator(".cell-epic")]) {
         expect(await still.evaluate((element) => [element, ...element.querySelectorAll("*")].some((each) => getComputedStyle(each).animationName !== "none"))).toBe(false);
       }
       await calm(page);
-      if (narrow) {
-        // Open by default while a child needs the user: the epic cell, then its children on the same ground.
-        const epic = page.getByRole("button", { name: `${LABEL}, 6 items` });
-        await expect(epic).toHaveAttribute("aria-expanded", "true");
-        await expect(epic).toContainText("EPIC");
-        await expect(epic).toContainText("E40 ×6");
-        await expect(epic).toContainText("hide");
-        await checkAndSave(page, "the territory, open", `${shots}territory-open.png`, { part: page.getByTestId("hive") });
-        await checkAndSave(page, "the territory, open, the page", `${shots}territory-page.png`);
-        await epic.click();
-        await expect(epic).toHaveAttribute("aria-expanded", "false");
-        await expect(page.getByTestId("hex-acme-demo-44")).toBeHidden();
-        await calm(page);
-        await checkAndSave(page, "the territory, shut", `${shots}territory-shut.png`, { part: page.getByTestId("hive") });
-      } else {
-        const tab = page.getByRole("button", { name: LABEL, exact: true });
-        await expect(tab).toHaveText("E40·Checkout redesign·2/6");
-        await checkAndSave(page, "the territory", `${shots}territory.png`, { part: page.getByTestId("hive") });
-        await checkAndSave(page, "the territory, the page", `${shots}territory-page.png`, { view: true });
-      }
+      await checkAndSave(page, "the flower", `${shots}territory.png`, { part: page.getByTestId("hive") });
+      await checkAndSave(page, "the flower, the page", `${shots}territory-page.png`, narrow ? {} : { view: true });
     });
 
-    test("a press on the tab, or on a phone the counts line, opens the epic's panel; the batch filter keeps the territory", async ({ page, hud }) => {
+    test("a seventh child takes the next ring out: six round the epic, the cluster one piece, no row added", async ({ page, hud }) => {
+      await openArtboard(page, hud, Object.fromEntries([itemOf(47, "Gift cards", { ...E40, class: "todo" })]));
+      await expect(page.getByRole("button", { name: "Epic #40, 2 of 7 closed, acme-demo-40, Checkout redesign", exact: true })).toBeVisible();
+      const places = await placesOf(page, narrow);
+      // The todo #47 ranks before the blocked and the merged ones: the children in their order, the seventh the last merged one.
+      const children = ["acme-demo-44", "acme-demo-43", "acme-demo-46", "acme-demo-47", "acme-demo-45", "acme-demo-41", "acme-demo-42"];
+      const order = await page.locator(".hive-field [data-action=select][data-item]").evaluateAll((all) => all.filter((each) => (each as HTMLElement).offsetParent !== null).map((each) => each.getAttribute("data-item")));
+      expect(order.slice(0, 8)).toEqual(["acme-demo-40", ...children]);
+      const round = children.filter((id) => touch(places[id]!, places["acme-demo-40"]!, narrow));
+      expect(round).toEqual(children.slice(0, 6));
+      const seventh = places["acme-demo-42"]!;
+      expect(children.slice(0, 6).some((id) => touch(places[id]!, seventh, narrow)), "the seventh next to a child").toBe(true);
+      // No row added: the add tile, the epic, its seven children and four others in the fewest rows of three.
+      const cells = Object.keys(places).length + 1;
+      const rows = new Set(Object.values(places).map(({ x, y }) => Math.round((y - (Math.round(x / (narrow ? 84 : 113)) % 2) * (narrow ? 48 : 65)) / (narrow ? 97 : 130))));
+      expect(rows.size).toBeLessThanOrEqual(Math.ceil(cells / 3));
+      await calm(page);
+      await checkAndSave(page, "the flower of seven", `${shots}territory-seven.png`, { part: page.getByTestId("hive") });
+    });
+
+    test("a press on the epic cell opens the epic's panel; the batch filter keeps the flower", async ({ page, hud }) => {
       await openArtboard(page, hud);
-      const opener = page.getByRole("button", { name: narrow ? `Open ${LABEL}` : LABEL, exact: true });
-      await opener.click();
+      const epic = page.getByRole("button", { name: NAME, exact: true });
+      await epic.click();
       await expect(page.locator("[data-part=tldr]")).toContainText("Checkout redesign");
-      if (!narrow) {
-        await expect(opener).toHaveAttribute("aria-pressed", "true");
-        await calm(page);
-        await checkAndSave(page, "the tab selected", `${shots}territory-selected.png`, { part: page.getByTestId("hive") });
-        await checkAndSave(page, "the tab selected, the page", `${shots}territory-selected-page.png`, { view: true });
-      }
-      // The E40 chip shows the epic's Items alone: the territory stays whole; the I12 chip shows none of it.
+      await expect(epic).toHaveAttribute("aria-pressed", "true");
+      await calm(page);
+      await checkAndSave(page, "the epic selected", `${shots}territory-selected.png`, { part: page.getByTestId("hive") });
+      // The E40 chip shows the epic's Items alone: the flower stays whole; the I12 chip shows none of it.
       const chips = page.getByRole("radiogroup", { name: "Show" });
       await chips.getByRole("radio", { name: "epic #40 · 2/6" }).click();
       await expect(page.getByTestId("territory-counts-E40")).toBeVisible();
+      await expect(epic).toBeVisible();
       await chips.getByRole("radio", { name: "iteration 12 · 1/3" }).click();
       await expect(page.getByTestId("territory-counts-E40")).toHaveCount(0);
     });
