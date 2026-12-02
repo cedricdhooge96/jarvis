@@ -1,7 +1,6 @@
 import { MOTION_STEP_MS } from "../scenarios.mjs";
 import { hud, playSequence, readStore, recordCellLooks, takeCellLooks, waitUntil } from "../support.mjs";
 
-
 /**
  * acme-demo-102's cell through `fixtures/sequences/motion.json`: `<data-word>` or `<data-word>/<data-sub>`, each
  * change once (board 0.1): its wait with its Tier (RATED, board 4.5), its start before it lands (no job id yet), its
