@@ -1445,6 +1445,8 @@ const SETUP_TAB_CHIPS = [
   // Issue #32: the PR title rule and the checks on the PR's text.
   ["PR title pattern", "Default"],
   ["Checks on PR text", "Default"],
+  // Issue #89: the branch name pattern, after the PR text rows (not on board 3.11, as those are not).
+  ["Branch name pattern", "Default"],
   ["Board words", "Default"],
 ];
 
