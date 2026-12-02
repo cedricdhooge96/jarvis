@@ -10,6 +10,7 @@ import { permissionTitle } from "./permissionCard";
 import { recommendedIndex } from "./recommended";
 import type { QuestionKind } from "./question";
 import type { QuestionDoc } from "./types";
+import { isWorkersChoice } from "./workerChoice";
 
 const MAX_OPTIONS = 5;
 
@@ -50,6 +51,11 @@ export type PlainCard = {
    * #25); absent on a card with none (an older engine's, or one whose evidence says it all).
    */
   why?: string;
+  /**
+   * How the free answer shows when it is not a field under the options: `other`, the last option "Other", which opens
+   * the field (a Worker's choice, issue #62, `workerChoice`); absent on every other card.
+   */
+  freeAnswer?: "other";
 };
 
 /**
@@ -273,6 +279,7 @@ export function questionCard(doc: QuestionDoc): QuestionCard {
     // Every plain card keeps its free answer, the window card too (P2's gap, folded into P3 Tasks 7 and 17); the Ask me
     // and failure cards take only their options (Ruling R10).
     allowsText: !onlyItsOptions(doc),
+    ...(isWorkersChoice(doc) ? { freeAnswer: "other" as const } : {}),
     draft: (doc.kind === "text" ? doc.recommended : doc.draft) ?? null,
   };
 }

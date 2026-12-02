@@ -177,7 +177,7 @@ use super::step_strip::enter_step;
 use super::transcript::TranscriptTail;
 use super::worker::{
     CONTINUE, INPUT_WAIT_LEAD, Role, StartKind, WAITS_FOR_PERMISSION, WorkerName, WorkerResult,
-    asked_by_worker, is_input_wait, last_line, worker_line,
+    is_input_wait, last_line, worker_line,
 };
 use super::workspace::{Batch, BatchState, Source, Usage};
 use super::{
@@ -8977,7 +8977,8 @@ struct RowRead<'a> {
 ///   by `WorkerResult::parse`, the hash stored in the same commit: `PR:` makes the Worker
 ///   `done` and the Item `in-review` with its PR (D16: no review, every gate `na`), `next`
 ///   `""`, the line "PR #<n> opened: <url>"; `QUESTION:` asks a `text` Question with the
-///   Worker's own `recommended` (D29), the Worker `blocked`, `next` "waits for your answer",
+///   Worker's own `recommended` (D29), or a `choice` of its options or of Yes and No
+///   (`worker_question`, issue #62), the Worker `blocked`, `next` "waits for your answer",
 ///   with `notify`; `READY:`, `FIXED:` and `QA:` write their line ("ready at <sha12>", "fixed
 ///   at <sha12>", "QA: <url> @ <sha>"; a `QA:` with no `qa-serve:` before it reads as `READY:`,
 ///   Ruling R28), make the Worker `blocked` and go to the Checks step (P1 Task 9,
@@ -9940,17 +9941,9 @@ impl WorkerRead<'_> {
             && relay::denied_last(self.state, self.inbox, self.id);
         let mut disputed = None;
         match result {
-            WorkerResult::Question { text, recommended } => {
-                let question = Question::Text {
-                    item: Some(self.id.clone()),
-                    repo: None,
-                    question: text,
-                    recommended,
-                    evidence: asked_by_worker(&self.name),
-                    options: Vec::new(),
-                    draft: None,
-                    asked_at: now.clone(),
-                };
+            // Issue #62: a `choice` of the Worker's options, or of Yes and No, else free text.
+            WorkerResult::Question(line) => {
+                let question = line.asked(self.id, &self.name, now);
                 set_worker_state(item, WorkerState::Blocked);
                 item.next = Some(WAITS_FOR_ANSWER.to_owned());
                 item.add_line(now, asked_line(&question));
