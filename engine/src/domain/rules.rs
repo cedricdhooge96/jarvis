@@ -3078,7 +3078,9 @@ pub(crate) fn apply_in_view(
             held(state, inbox, item, writes, now, ctx.write_guard)
         }
         seen @ WorkOutcome::Agent { .. } => agent_seen(state, seen, now),
-        WorkOutcome::WindowsRead { agent, .. } => Some(windows_read(state, agent.as_deref(), now)),
+        WorkOutcome::WindowsRead { agent, .. } => {
+            Some(windows_read(state, inbox, agent.as_deref(), now))
+        }
         WorkOutcome::WindowWake => Some(Patch::default()),
         WorkOutcome::WindowLowered { item, from, to } => Some(Patch {
             events: vec![
@@ -8136,7 +8138,11 @@ fn review_work(id: &ItemId, item: &Item, sha: &str) -> Work {
 ///   (board 3.6's default, Ask me): the `confirm` `review-<item>-<k>` "The reviewer <name> did
 ///   not run: <reason>. Go on without it?", the Item waiting on it, the result kept
 ///   ([`ReviewStatus::Asks`]) so the answer after a restart still has the other reviewers'
-///   findings ([`review_card_answered`]).
+///   findings ([`review_card_answered`]). The card recommends No (issue #78).
+/// - A reviewer that did not run while the reading shows the usage limit (issue #78,
+///   `usage_hold::limit_resets`: its call failed on the limit) asks no card: the line
+///   "review hit the usage limit: …" and the same [`Work::RunReview`] again, which the usage
+///   hold keeps until the reset.
 /// - Else the findings land ([`review_landed`]).
 fn review_ran(
     state: &HudState,
@@ -8154,6 +8160,17 @@ fn review_ran(
         .is_some_and(|worker| worker.state.is_live());
     if !live || review::running_at(item) != Some(worker::sha12(sha)) {
         return None;
+    }
+    if !result.not_run().is_empty() && usage_hold::limit_resets(state, now).is_some() {
+        let mut next = state.clone();
+        let item = next.items.get_mut(id)?;
+        item.add_line(now, usage_hold::hit_the_limit("review"));
+        let work = vec![review_work(id, item, worker::sha12(sha))];
+        return Some(Patch {
+            state: Some(next),
+            work,
+            ..Patch::default()
+        });
     }
     let mut next = state.clone();
     // Issue #31: a finding at a place the user dropped one does not block (nor go to the PR's
@@ -8186,7 +8203,7 @@ fn review_ran(
         review::card_question(&not_run),
         "the Review step's reviewer did not run twice".to_owned(),
         None,
-        YesNo::Yes.because(review::CARD_WHY),
+        YesNo::No.because(review::CARD_WHY),
         now,
     );
     let item = next.items.get_mut(id)?;
@@ -8565,6 +8582,18 @@ fn qa_landed(
                         .extend(taken(&doc, queued, now, Some(note.clone())));
                 }
             }
+        }
+        // Issue #78: a call that failed while the reading shows the usage limit failed on it:
+        // the same call again, which the usage hold keeps until the reset.
+        QaOutcome::Failed(_) if usage_hold::limit_resets(state, now).is_some() => {
+            next.items
+                .get_mut(id)?
+                .add_line(now, usage_hold::hit_the_limit("the QA author"));
+            patch.work.push(Work::Qa {
+                item: id.clone(),
+                url: url.to_owned(),
+                sha: sha.to_owned(),
+            });
         }
         QaOutcome::Failed(reason) => {
             let item = next.items.get_mut(id)?;
@@ -10410,6 +10439,19 @@ impl WorkerRead<'_> {
             worker.blocked_after_deny = after_deny;
         }
         item.add_line(now, format!("{}{shown}", hold::BLOCKED_LINE));
+        // Issue #78: the usage limit blocks no Item: no On Hold proposal, no escalation. The
+        // Worker is resumed after the reset; the probe reads the windows first when the
+        // reading does not show the limit.
+        if usage_hold::reports_the_limit(&shown) {
+            let reads = repo.filter(|_| usage_hold::limit_resets(self.state, now).is_none());
+            let work = if let Some(repo) = reads {
+                item.next = Some(usage_hold::READS_THE_USAGE.to_owned());
+                vec![Work::ReadWindows { repo }]
+            } else {
+                resume_after_the_limit(&mut next, self.inbox, self.id, now)?
+            };
+            return Some(self.ended_patch(next, hash, asked, work));
+        }
         let read = item
             .issue_key()
             .zip(line)
@@ -11835,10 +11877,37 @@ fn agent_seen(state: &HudState, seen: &WorkOutcome, now: &Timestamp) -> Option<P
 /// `workspace.usage` its stream carried, as any call's ([`agent_seen`]); with none, nothing but the
 /// dispatch after it (the actor keeps the probe's time, so the held starts go unread). The
 /// routing log's window line either way.
-fn windows_read(state: &HudState, agent: Option<&WorkOutcome>, now: &Timestamp) -> Patch {
+///
+/// Issue #78: each Item whose Worker reported the usage limit the reading did not show
+/// ([`usage_hold::READS_THE_USAGE`]) is resumed after the reset when the new reading shows
+/// the limit, else now (also when the probe read nothing: a Worker still at the limit
+/// reports it again) ([`resume_after_the_limit`]).
+fn windows_read(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    agent: Option<&WorkOutcome>,
+    now: &Timestamp,
+) -> Patch {
     let mut patch = agent
         .and_then(|seen| agent_seen(state, seen, now))
         .unwrap_or_default();
+    let reading: Vec<ItemId> = state
+        .items
+        .iter()
+        .filter(|(_, item)| {
+            item.next.as_deref() == Some(usage_hold::READS_THE_USAGE) && has_live_worker(item)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !reading.is_empty() {
+        let mut next = patch.state.take().unwrap_or_else(|| state.clone());
+        for id in &reading {
+            if let Some(work) = resume_after_the_limit(&mut next, inbox, id, now) {
+                patch.work.extend(work);
+            }
+        }
+        patch.state = Some(next);
+    }
     if patch.events.is_empty() {
         patch.events.push(
             RoutingEvent::Window {
@@ -11849,6 +11918,34 @@ fn windows_read(state: &HudState, agent: Option<&WorkOutcome>, now: &Timestamp) 
         );
     }
     patch
+}
+
+/// Item `id`'s Worker, which reported the usage limit (issue #78), resumed with
+/// [`usage_hold::LIMIT_RESET_TEXT`] in `next`: its resume pending (after a stop of its row),
+/// the Worker `working` with `delivered`, `next` `""`; the resume held in the usage hold until
+/// the reset while a window of `next`'s reading holds ([`usage_hold::held_until_reset`]), else
+/// sent now. The work to send; none when the Item has no Worker's session.
+fn resume_after_the_limit(
+    next: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    now: &Timestamp,
+) -> Option<Vec<Work>> {
+    let item = next.items.get_mut(id)?;
+    let worker = item.worker.as_mut()?;
+    worker.pending = Some(PendingWork::Resume {
+        stop: worker.id.clone(),
+        session_id: worker.session_id.clone()?,
+        text: usage_hold::LIMIT_RESET_TEXT.to_owned(),
+        since: u64::try_from(now.epoch_millis()).ok(),
+        rule: None,
+        docs: Vec::new(),
+    });
+    worker.state = WorkerState::Working;
+    worker.delivered = true;
+    let work: Vec<Work> = pending_work(id, worker, false).into_iter().collect();
+    item.next = Some(String::new());
+    Some(usage_hold::held_until_reset(next, inbox, now, work.clone()).unwrap_or(work))
 }
 
 /// The window rule's clock, memory and the user's usage rules (D16, read from `inbox`) for
@@ -13036,6 +13133,41 @@ pub(crate) fn to_the_planner(
     pending_work(id, worker, false).into_iter().collect()
 }
 
+/// Item `id` and its plan, while a verdict on its plan of `round` whose text hashed `hash`
+/// still lands: the plan is under that round's review, not approved, of that text, and the
+/// Item is neither done nor skipped.
+fn plan_under_review<'a>(
+    state: &'a HudState,
+    id: &ItemId,
+    (round, hash): (u8, &TextHash),
+) -> Option<(&'a Item, &'a WorkPlan)> {
+    let item = state.items.get(id)?;
+    let plan = item.plan.as_ref()?;
+    let lands = plan.reviewing == Some(round)
+        && !plan.is_approved()
+        && TextHash::of_text(&plan.text) == *hash
+        && !matches!(item.class, Class::Done | Class::Skipped);
+    lands.then_some((item, plan))
+}
+
+/// The plan review of Item `id`'s plan of `round` that failed on the usage limit (issue #78):
+/// no card with "no review", the line "the plan review hit the usage limit: …" and the same
+/// [`Work::ReviewPlan`] again, which the usage hold keeps until the reset.
+fn plan_review_again(state: &HudState, id: &ItemId, round: u8, now: &Timestamp) -> Option<Patch> {
+    let mut next = state.clone();
+    next.items
+        .get_mut(id)?
+        .add_line(now, usage_hold::hit_the_limit("the plan review"));
+    Some(Patch {
+        state: Some(next),
+        work: vec![Work::ReviewPlan {
+            item: id.clone(),
+            round,
+        }],
+        ..Patch::default()
+    })
+}
+
 /// What the plan reviewer's verdict on Item `id`'s plan of `round`, its text hashed `hash`,
 /// commits (spec §4); none when the plan is not that round's nor that text (a later round, a
 /// plan a message rewrote under the same round, a plan dropped or approved), so a verdict
@@ -13056,6 +13188,8 @@ pub(crate) fn to_the_planner(
 ///   default, the lines [`plan_review::REVIEWER_APPROVES`] and
 ///   [`plan_review::APPROVED_AUTOMATIC`]); its commit's dispatch starts the Worker. A doubt, a
 ///   failed review or the Item's "Plan first" still asks the card.
+/// - A failed review while the reading shows the usage limit asks no card
+///   ([`plan_review_again`], issue #78).
 fn plan_reviewed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -13064,14 +13198,9 @@ fn plan_reviewed(
     outcome: &Result<plan_review::PlanVerdict, String>,
     now: &Timestamp,
 ) -> Option<Patch> {
-    let item = state.items.get(id)?;
-    let plan = item.plan.as_ref()?;
-    if plan.reviewing != Some(round)
-        || plan.is_approved()
-        || TextHash::of_text(&plan.text) != *hash
-        || matches!(item.class, Class::Done | Class::Skipped)
-    {
-        return None;
+    let (item, plan) = plan_under_review(state, id, (round, hash))?;
+    if outcome.is_err() && usage_hold::limit_resets(state, now).is_some() {
+        return plan_review_again(state, id, round, now);
     }
     let busy = planner_busy(item);
     let mut next = state.clone();
