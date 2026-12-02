@@ -1,7 +1,9 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import type { HistoryLine, latestMessage } from "../model/messages";
 import { useHistoryScroll } from "../hooks/useHistoryScroll";
+import type { InboxId } from "../protocol/generated/InboxId";
 import { readStored, writeStored } from "../store/stored";
+import { Button } from "./ui/Button";
 import { FoldToggle } from "./ui/FoldToggle";
 import { Label } from "./ui/Label";
 import { MonoChip } from "./ui/MonoChip";
@@ -22,6 +24,8 @@ export type HistoryProps = {
   latest?: ReturnType<typeof latestMessage>;
   /** The Item is merged: the head ends with the green "Merged" chip (board 6.2). */
   merged?: boolean;
+  /** Sends a message that was not delivered again (issue #86); without it, no Retry shows. */
+  onRetry?: (message: InboxId) => void;
 };
 
 /**
@@ -37,7 +41,7 @@ export type ComposerSlot = { toggle: ReactNode; box: ReactNode };
  * lines the head alone stays. The folded state
  * is the viewer's, across panels and reloads.
  */
-export function History({ lines, latest = null, merged = false }: HistoryProps) {
+export function History({ lines, latest = null, merged = false, onRetry }: HistoryProps) {
   const [isCollapsed, setCollapsed] = useState(readCollapsed);
   const listId = useId();
   const listRef = useRef<HTMLOListElement>(null);
@@ -69,7 +73,7 @@ export function History({ lines, latest = null, merged = false }: HistoryProps) 
         <Pane.Log ref={listRef} id={listId} aria-label="History" hidden={isCollapsed}>
           {lines.map((entry, index) => (
             // Two lines can say the same at the same minute: the place keys them.
-            <HistoryItem key={index} entry={entry} />
+            <HistoryItem key={index} entry={entry} onRetry={onRetry} />
           ))}
         </Pane.Log>
       ) : null}
@@ -98,9 +102,10 @@ const MARK_WORDS = { ok: "done", bad: "failed" } as const;
 
 /**
  * One line (`Pane.LogLine`, board 6.2): the time, the mark (✓ or ✗, an empty place of the same width with none), the
- * words. A message to the agent says who it went to, with a chip for where it stands.
+ * words. A message to the agent says who it went to, with a chip for where it stands, and Retry once it was not
+ * delivered (issue #86).
  */
-function HistoryItem({ entry }: { entry: HistoryLine }) {
+function HistoryItem({ entry, onRetry }: { entry: HistoryLine; onRetry: HistoryProps["onRetry"] }) {
   const marked = entry.mark ? { mark: entry.mark, word: MARK_WORDS[entry.mark] } : { mark: null };
   if (!entry.message) {
     return (
@@ -109,9 +114,21 @@ function HistoryItem({ entry }: { entry: HistoryLine }) {
       </Pane.LogLine>
     );
   }
-  const { agent, state } = entry.message;
+  const { agent, state, id } = entry.message;
+  const chip = <StateChip tone={state.tone}>{state.chip}</StateChip>;
+  const after =
+    state.retry && onRetry ? (
+      <span className="inline-flex items-center gap-2">
+        {chip}
+        <Button variant="danger" size="compact" data-action="retry-message" data-message={id} onClick={() => onRetry(id)}>
+          Retry
+        </Button>
+      </span>
+    ) : (
+      chip
+    );
   return (
-    <Pane.LogLine time={entry.time} {...marked} data-kind="message" after={<StateChip tone={state.tone}>{state.chip}</StateChip>}>
+    <Pane.LogLine time={entry.time} {...marked} data-kind="message" after={after}>
       <span className="text-accent">You → {agent}:</span> {entry.line}
     </Pane.LogLine>
   );

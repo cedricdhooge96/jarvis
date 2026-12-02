@@ -261,6 +261,7 @@ export function fromStore(stateDoc: HudState | null | undefined, inbox: readonly
           id: doc.id,
           item: doc.item,
           text: String(doc.text ?? ""),
+          attachments: doc.attachments ?? [],
           at: doc.at,
           doneAt: doc.doneAt ?? null,
           note: doc.note ?? null,

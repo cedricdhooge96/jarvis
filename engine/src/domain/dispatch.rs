@@ -1954,6 +1954,7 @@ mod tests {
             pr_text: None,
             fix_turn: None,
             resume_turn: None,
+            answers_at_qa: false,
         });
         item
     }
@@ -2286,6 +2287,7 @@ mod tests {
             pr_text: None,
             fix_turn: None,
             resume_turn: None,
+            answers_at_qa: false,
         });
         let state = batch_of(vec![
             ("acme-demo-1", starting),
