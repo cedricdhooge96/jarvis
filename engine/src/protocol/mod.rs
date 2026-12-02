@@ -50,12 +50,12 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (30: issue #89, the Setup row `branchPattern`, the name of each Item's own branch; 29 was
-/// issue #90, an Item done without a PR: `ReportOutcome::NoPr`, `ReportRow.writes`,
+/// (31: issue #92, the Plan card's detail `claims`, each claim with its mark; 30 was issue #89,
+/// the Setup row `branchPattern`, the name of each Item's own branch; 29 was issue #90, an Item done without a PR: `ReportOutcome::NoPr`, `ReportRow.writes`,
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 30;
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2607,6 +2607,11 @@ mod tests {
         (
             30,
             "b348c3724e1d40816d1c6e0dd6638e98ed5921cb50ef26c35c1bc82d3f3fb309",
+        ),
+        // Issue #92: the Plan card's detail `claims`, each claim with its mark.
+        (
+            31,
+            "8a8b1e01820bf2bc423863289f961b6b93f55460cff5c85522d88ba1c5425bae",
         ),
     ];
 

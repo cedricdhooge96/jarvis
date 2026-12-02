@@ -34,7 +34,11 @@ You read the clone and change nothing: no edit, no branch, no commit, no comment
    guess there.
 4. Check that each criterion has a test in the plan, by file and name. A criterion with no test
    is one nobody can show is met.
-5. Check what the plan leaves out. Leaving out a part of the issue on purpose is fine when the
+5. Check the plan's `### Claims`: each claim about how a system behaves that the approach
+   depends on has its mark, `measured` with its evidence or `assumed` with the command that
+   measures it. An unmarked claim, or an assumed claim that one command can measure, is a
+   finding: the planner runs the command. A claim that reads right is not measured.
+6. Check what the plan leaves out. Leaving out a part of the issue on purpose is fine when the
    plan says why; leaving it out silently is a finding.
 
 Judge the plan, not its style. A plan that is right and plain is approved; do not send it back

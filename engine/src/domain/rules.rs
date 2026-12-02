@@ -8480,7 +8480,9 @@ fn waits_for_the_plan(item: &Item) -> bool {
 /// line since, a skip, an answer in the terminal), so a late call changes nothing.
 ///
 /// - `Plan`: the `qa` Question ([`qa::qa_question`], asked now, with `notify`), the Item's
-///   `next` [`relay::WAITS_FOR_YOUR_QA`] and the line "QA plan: <N> tests, round <round>".
+///   `next` [`relay::WAITS_FOR_YOUR_QA`] and the line "QA plan: <N> tests, round <round>";
+///   a queued message reads the Worker's tail ([`Work::Tail`]), which delivers it at the open
+///   card (issue #86).
 /// - `None(sentence)`: relayed at once as a delivery (the Worker waits at its prompt, its
 ///   turn ended: no fresh read): its row stopped, then its session resumed with
 ///   [`relay::qa_none_text`] and the Item's held queue (Ruling 2B-U1), kept in
@@ -8520,6 +8522,11 @@ fn qa_landed(
             let item = next.items.get_mut(id)?;
             item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
             item.add_line(now, format!("QA plan: {tests} tests, round {round}"));
+            // Issue #86: a message that waited for the card goes now, at its open card: the
+            // tail read delivers it (`WorkerRead::delivered`).
+            if !relay::queued(state, inbox, id).is_empty() {
+                patch.work.push(Work::Tail { item: id.clone() });
+            }
         }
         QaOutcome::None(sentence) => {
             let item = next.items.get_mut(id)?;
@@ -9723,9 +9730,12 @@ impl WorkerRead<'_> {
     /// that plan's `qa` answer waits (`relay::qa_relay`, Task 8): then the resume's text is
     /// `relay::qa_answer_text` of its lines, the queue after it, the answer taken
     /// `relay::sent_to` and any other answer to the plan that waited `SUPERSEDED`; the `qa`
-    /// Question stays in the state (answered, as `qa::round_of` counts it). Nothing is
+    /// Question stays in the state (answered, as `qa::round_of` counts it). Once that `qa`
+    /// Question is asked and no answer waits (issue #86), the queue goes at once behind
+    /// `relay::qa_wait_text`, the Worker marked `answers_at_qa`: its reply ends at that card
+    /// again ([`WorkerRead::replied_at_qa`]). Nothing is
     /// delivered when the queue is empty and no `qa` answer waits, the turn ended
-    /// on `QA:` with none, the Worker has work in flight, or
+    /// on `QA:` with none while its plan is written, the Worker has work in flight, or
     /// the patch replaced, stopped or restarts it (an escalation: the new Worker gets the
     /// queue at its first ended turn). The resume once this patch makes takes the docs along
     /// (one resume: `CONTINUE` then the words). Else the Worker's row is stopped while it
@@ -9748,8 +9758,12 @@ impl WorkerRead<'_> {
             relay::qa_relay(self.state, self.inbox, self.id, url, sha)
                 .filter(|relay| !patch.inbox.contains_key(&relay.doc))
         });
+        // Issue #86: at its open QA card the queue goes before the verdict, behind
+        // `relay::qa_wait_text`; while the plan is written it still waits (the plan lands on a
+        // `blocked` Worker only).
+        let at_card = at_qa.is_some() && qa.is_none() && self.waits_at_its_qa_card(&patch);
         let held = match result {
-            _ if at_qa.is_some() => qa.is_none(),
+            _ if at_qa.is_some() => qa.is_none() && !at_card,
             Some(WorkerResult::Blocked(_)) => self.checks_the_blocker(&patch),
             _ => false,
         };
@@ -9791,7 +9805,7 @@ impl WorkerRead<'_> {
                 rule: None,
                 docs: along,
                 ..
-            }) if along.is_empty() && qa.is_none() => {
+            }) if along.is_empty() && qa.is_none() && !at_card => {
                 along.clone_from(&docs);
                 true
             }
@@ -9812,15 +9826,17 @@ impl WorkerRead<'_> {
                     .clone()
                     .filter(|_| row.is_some_and(AgentRow::is_live)),
                 session_id,
-                text: qa
-                    .as_ref()
-                    .map(|relay| relay::qa_answer_text(&relay.lines))
-                    .unwrap_or_default(),
+                text: match (&qa, &at_qa) {
+                    (Some(relay), _) => relay::qa_answer_text(&relay.lines),
+                    (None, Some((url, sha))) if at_card => relay::qa_wait_text(url, sha),
+                    _ => String::new(),
+                },
                 since: u64::try_from(self.now.epoch_millis()).ok(),
                 rule: None,
                 docs: docs.clone(),
             });
         }
+        worker.answers_at_qa |= at_card;
         worker.state = WorkerState::Working;
         worker.delivered = true;
         let work = pending_work(self.id, worker, false);
@@ -9869,7 +9885,9 @@ impl WorkerRead<'_> {
     }
 
     /// The URL and commit of the turn's `QA:` end (`result`) when it is a QA end, after a
-    /// `qa-serve:` message (Ruling R28); none for one read as `READY:`, and any other end.
+    /// `qa-serve:` message (Ruling R28); none for one read as `READY:`, and any other end. A
+    /// Worker that waits at its open QA card after its reply to a message (issue #86) ended on
+    /// that reply: its wait is the Item's last `QA:` line (`qa::qa_line_of`).
     fn qa_end(&self, patch: &Patch, result: Option<&WorkerResult>) -> Option<(String, String)> {
         match result {
             Some(WorkerResult::Qa { url, sha, .. })
@@ -9877,8 +9895,57 @@ impl WorkerRead<'_> {
             {
                 Some((url.clone(), sha.clone()))
             }
+            _ if self.waits_at_its_qa_card(patch) => {
+                self.item_after(patch).and_then(qa::qa_line_of)
+            }
             _ => None,
         }
+    }
+
+    /// Whether the Item (in `patch`, else in the state) waits at its open QA card: `next`
+    /// [`relay::WAITS_FOR_YOUR_QA`] after a `qa-serve:` message.
+    fn waits_at_its_qa_card(&self, patch: &Patch) -> bool {
+        self.item_after(patch).is_some_and(|item| {
+            item.next.as_deref() == Some(relay::WAITS_FOR_YOUR_QA) && checks::qa_serving(item)
+        })
+    }
+
+    /// Issue #86: the Worker's turn after a message that reached it at its open QA card
+    /// (`answers_at_qa`, which this turn clears), ended on `text` with `result`. No result line,
+    /// or its same `QA:` line, is its reply: the line "<name>: <reply>", the Worker `blocked`
+    /// at that card again, `next` [`relay::WAITS_FOR_YOUR_QA`]; no Checks, no QA author. Any
+    /// other result line goes the result rules (false).
+    fn replied_at_qa(&self, item: &mut Item, text: &str, result: Option<&WorkerResult>) -> bool {
+        if !item
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.answers_at_qa)
+        {
+            return false;
+        }
+        let waits_again = match result {
+            None => true,
+            Some(WorkerResult::Qa { url, sha, .. }) => {
+                qa::qa_line_of(item).is_some_and(|(at, of)| at == *url && of == *sha)
+            }
+            Some(_) => false,
+        };
+        let Some(worker) = item.worker.as_mut() else {
+            return false;
+        };
+        worker.answers_at_qa = false;
+        if !waits_again {
+            return false;
+        }
+        worker.delivered = false;
+        worker.resumed = false;
+        worker.state = WorkerState::Blocked;
+        item.add_line(
+            self.now,
+            format!("{}: {}", self.name, relay::reply_line(text)),
+        );
+        item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
+        true
     }
 
     /// Whether the Item (in `patch`, else in the state) runs its checks
@@ -10153,7 +10220,9 @@ impl WorkerRead<'_> {
         let mut asked = Vec::new();
         let mut work = Vec::new();
         let item = next.items.get_mut(self.id)?;
-        if self.after_delivery(item, text, result.is_some()) {
+        if self.replied_at_qa(item, text, result.as_ref())
+            || self.after_delivery(item, text, result.is_some())
+        {
             return Some(self.ended_patch(next, hash, asked, work));
         }
         let Some(result) = result else {
