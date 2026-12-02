@@ -800,7 +800,7 @@ impl Server {
         );
         let grace = self.grace;
         self.spawn(async move {
-            let reply = clone::run(id.clone(), started, planned.dest, grace, stopped).await;
+            let reply = clone::run(id.clone(), started, planned, grace, stopped).await;
             Finished::Ended { id, reply }
         });
     }

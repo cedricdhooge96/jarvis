@@ -2151,3 +2151,151 @@ fn a_failed_clone_waits_for_try_again() {
         assert!(Instant::now() < deadline, "Try again did not clone");
     }
 }
+
+/// Issue #74: git writes a clone's `.git/config`, its `origin` with it, long before the clone
+/// ends. A scan of the machine in that while finds the half-made folder as a clone of the
+/// repository; once the clone failed, nothing of it stays: the folder is gone, the machine is
+/// scanned again so its clones no longer list it, and Try again (`repo.clone`) is taken, not
+/// refused as "holds a clone already".
+#[cfg(unix)]
+#[test]
+fn a_clone_that_fails_after_a_scan_found_its_folder_leaves_no_clone_behind() {
+    let site = CloneSite::new();
+    let marks = site.0.path().join("marks");
+    fs::create_dir_all(&marks).unwrap();
+    let bin = held_git(site.0.path(), &marks);
+    let dir = TempDir::new().unwrap();
+    let mut engine = Engine::spawn_with(
+        dir.path(),
+        &[],
+        &[
+            ("PATH", &format!("{}:/usr/bin:/bin", bin.display())),
+            (
+                "GIT_CONFIG_GLOBAL",
+                site.0.path().join("gitconfig").to_str().unwrap(),
+            ),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("CLAUDE_CONFIG_DIR", site.claude().to_str().unwrap()),
+        ],
+    );
+    let (hello, _) = engine.hello();
+    let code = engine.home.path().join("code");
+    let mut local = local_host(&hello);
+    local["settings"]["cloneRoots"] = json!([code]);
+    committed(&mut engine, &hosts_set("s", &[local]));
+    let doc = json!({"kind": "repoSetup", "repo": "acme/other",
+        "rows": {"machines": {"kind": "order", "machines": [this_machine()]}},
+        "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null});
+    committed(
+        &mut engine,
+        &json!({"type": "inbox.add", "req": "d", "id": "1795860000000-repoSetup-o", "doc": doc}),
+    );
+
+    // The clone wrote its config and waits: a scan now finds the half-made folder.
+    let deadline = Instant::now() + READ_TIMEOUT;
+    while !marks.join("started").exists() {
+        assert!(Instant::now() < deadline, "the clone did not start");
+        thread::sleep(Duration::from_millis(20));
+    }
+    engine.send(&json!({"type": "host.rescan", "req": "r", "name": this_machine()}));
+    let (_, reply) = engine.until_reply();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let lists_other = |snapshot: &Value| {
+        snapshot["hosts"][0]["clones"]
+            .as_array()
+            .is_some_and(|clones| clones.iter().any(|clone| clone["repo"] == "acme/other"))
+    };
+    let state = |snapshot: &Value| snapshot["repos"][0]["clones"][0]["state"]["kind"].clone();
+    let found = newest_until(
+        &mut engine,
+        lists_other,
+        "no scan found the half-made folder",
+    );
+    assert_eq!(state(&found), "cloning", "{found}");
+
+    // The clone fails; the machine's clones then no longer list its folder.
+    fs::write(marks.join("go"), "").unwrap();
+    newest_until(
+        &mut engine,
+        |snapshot| state(snapshot) == "failed" && !lists_other(snapshot),
+        "the failed clone's folder is still listed",
+    );
+    assert!(!code.join("other").exists(), "the half-made folder is gone");
+
+    // Try again is taken, and clones once the repository is there.
+    let bare = site.0.path().join("bare/acme");
+    testkit::proc::git(&bare, &["clone", "-q", "--bare", "demo.git", "other.git"]);
+    committed(
+        &mut engine,
+        &json!({"type": "repo.clone", "req": "t", "repo": "acme/other", "host": this_machine()}),
+    );
+    newest_until(
+        &mut engine,
+        |snapshot| state(snapshot) == "found",
+        "Try again did not clone",
+    );
+    assert!(code.join("other").join("README.md").is_file());
+}
+
+/// The newest snapshot, read again (a `hello`) until `holds` is true of it, within
+/// [`READ_TIMEOUT`]: a fact can land in a snapshot the writer sends before a reply, so no one
+/// snapshot is waited for.
+#[cfg(unix)]
+fn newest_until(engine: &mut Engine, holds: impl Fn(&Value) -> bool, what: &str) -> Value {
+    let deadline = Instant::now() + READ_TIMEOUT;
+    loop {
+        engine.send(&json!({"type": "hello", "req": "h", "protocol": jarvis_engine::protocol::PROTOCOL_VERSION}));
+        // hello publishes the current snapshot before its reply: the last one read is the newest.
+        let (snapshots, _) = engine.until_reply();
+        let newest = snapshots
+            .last()
+            .expect("hello publishes a snapshot")
+            .clone();
+        if holds(&newest) {
+            return newest;
+        }
+        assert!(Instant::now() < deadline, "{what}: {newest}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A folder in `site` with a `git` that runs the real one, but for the first clone of
+/// acme/other: that one writes the clone's `.git/config` with its `origin`, as git does before
+/// it fetches, touches `<marks>/started`, waits for `<marks>/go` (at most 30 s) and fails,
+/// leaving its folder behind. A clone after `go` is the real git's.
+#[cfg(unix)]
+fn held_git(site: &Path, marks: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let bin = site.join("held-git");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+marks='{marks}'
+for arg; do last=$arg; done
+case " $* " in
+*" clone "*)
+    case "$last" in
+    */other)
+        if [ ! -e "$marks/go" ]; then
+            mkdir -p "$last/.git"
+            printf '[remote "origin"]\n\turl = https://github.com/acme/other.git\n' > "$last/.git/config"
+            : > "$marks/started"
+            i=0
+            while [ ! -e "$marks/go" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+            echo "fatal: the held clone failed" >&2
+            exit 128
+        fi
+        ;;
+    esac
+    ;;
+esac
+exec /usr/bin/git "$@"
+"#,
+        marks = marks.display()
+    );
+    let git = bin.join("git");
+    fs::write(&git, script).unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}

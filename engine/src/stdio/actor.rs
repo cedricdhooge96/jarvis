@@ -4109,8 +4109,9 @@ impl Actor {
         debug_assert!(rest.is_empty(), "only push right reads");
     }
 
-    /// A clone Jarvis made ended (D11): `failed` with its reason, or gone from the live states
-    /// and the machine scanned again, so the new clone shows. `false` (nothing to publish) when
+    /// A clone Jarvis made ended (D11): `failed` with its reason, or gone from the live states;
+    /// either way the machine is scanned again, so the new clone shows, or a half-made one a scan
+    /// listed while git ran no longer does (issue #74). `false` (nothing to publish) when
     /// no clone ran there: a machine taken off the list since.
     fn cloned(
         &mut self,
@@ -4130,6 +4131,10 @@ impl Actor {
             }
             Err(reason) => {
                 tracing::warn!(repo = %key.0, %host, reason, "the clone failed");
+                // Issue #74: a scan while git ran may have listed its half-made folder, which
+                // the helper removed before it answered; scanned again, the machine lists no
+                // clone of the repository, and Try again is not refused as "holds a clone".
+                let _ = self.hosts.rescan(host);
                 self.live
                     .clone_states
                     .insert(key, CloneState::Failed { reason });

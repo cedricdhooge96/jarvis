@@ -109,6 +109,14 @@ pub(crate) fn scan_roots(roots: &[PathBuf], home: Option<&Path>) -> CloneScan {
     }
 }
 
+/// The repository the clone at `dir` belongs to: the GitHub repository its `.git/config`'s
+/// `origin` names, read as [`scan`] reads it. `None` when `dir` holds no such config.
+#[must_use]
+pub(crate) fn repo_at(dir: &Path) -> Option<RepoName> {
+    let bytes = fs::read(dir.join(".git").join("config")).ok()?;
+    origin_of(&String::from_utf8_lossy(&bytes)).and_then(repo_of_url)
+}
+
 /// Every clone under `roots`, in root order, each folder's entries in byte order of their
 /// names (the order Node's `readdirSync` gives), a depth-1 folder before its depth-2 ones.
 ///
