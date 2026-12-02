@@ -20,6 +20,7 @@ pub mod batch_report;
 pub(crate) mod batch_view;
 mod board;
 pub(crate) mod brainstorm;
+pub mod branch_name;
 pub(crate) mod card_catch_up;
 pub(crate) mod carry;
 pub mod checks;

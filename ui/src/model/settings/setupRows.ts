@@ -40,7 +40,7 @@ import type { SettingsView } from "./view";
  * the allow list (the Permissions tab), shown since user-flow P2 Task 13, then the Tie (the Machines tab, user-flow P5
  * Task 9): every row an Apply writes back, so the Tie is never reset to All by the Apply of another row (P5-R5).
  */
-export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
+export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "branchPattern", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
 
 /** Each row's caption, in the board's words. */
 export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
@@ -53,6 +53,7 @@ export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
   prTemplate: "PR template",
   prTitlePattern: "PR title pattern",
   prTextChecks: "Checks on PR text",
+  branchPattern: "Branch name pattern",
   board: "Board words",
   permissionMode: "Mode",
   allowList: "Allowed commands",
@@ -80,6 +81,8 @@ export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
     "A regular expression the PR title must match before Jarvis opens the PR. A title that does not match goes back to the Worker once for a new one. Example: ^(feat|fix|chore)(\\(.+\\))?: .+$.",
   prTextChecks:
     "The CI checks about the PR's title or body, by name. When one fails, the Worker writes its PR text again and Jarvis edits the PR: no code change and no fix round. Example: pr-title-lint.",
+  branchPattern:
+    "The name of each Item's branch, which the Worker commits on and the PR opens from: {type} is feat, fix or chore by the flow, {issue} the issue's number, {slug} a short form of its title. With none the branch is worktree-gh-<issue>. Example: {type}/{issue}-{slug}.",
   board:
     "The Status words Jarvis moves an Item's project card to (in progress at the claim, in review once its PR is open, on hold, done) and the project fields the rating reads, such as Size. With no board Jarvis moves no card. Example: In Progress, In Review, On Hold, Done.",
   permissionMode:
@@ -101,6 +104,7 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
   prTemplate: ["setup", "pr", "template"],
   prTitlePattern: ["setup", "pr", "title", "pattern", "conventional", "regex"],
   prTextChecks: ["setup", "pr", "title", "body", "checks", "lint"],
+  branchPattern: ["setup", "branch", "name", "pattern", "head"],
   board: ["setup", "board", "status", "words", "fields"],
   permissionMode: ["permissions", "mode", "safe auto", "ask"],
   allowList: ["permissions", "allow", "always", "commands"],
@@ -129,7 +133,7 @@ export const EMPTY_ORDER = linesJson.emptyOrder;
 export const TIE_AT_THE_DESKTOP = linesJson.tieAtTheDesktop;
 
 /** The rows whose value may be none (`SetupRow::may_be_cleared`): an emptied one is cleared. */
-export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "board"]);
+export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "branchPattern", "board"]);
 
 /** None, staged: the row cleared at this layer (in the doc's `cleared`). */
 export const NONE = "null";
@@ -536,6 +540,8 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
       return patternWire(value);
     case "prTextChecks":
       return wordsOf(value, "check");
+    case "branchPattern":
+      return branchPatternWire(value);
     case "reviewers":
       return reviewersWire(value);
     case "board":
@@ -562,6 +568,45 @@ function patternWire(value: unknown): Wire {
     return { ok: false, why: "not a regular expression" };
   }
   return text;
+}
+
+/** The placeholders a branch name pattern may hold (the engine's `branch_name`). */
+const BRANCH_PLACEHOLDERS = ["{type}", "{issue}", "{slug}"] as const;
+
+/**
+ * A branch name pattern (issue #89), or none when blank: it names `{issue}`, holds no other placeholder than
+ * `{type}`, `{issue}` and `{slug}`, and fills to a branch name (the engine's `branch_name::pattern_refusal`).
+ */
+function branchPatternWire(value: unknown): Wire {
+  const text = textWire(value);
+  if (!text.ok || text.value === null) {
+    return text;
+  }
+  const pattern = String(text.value).trim();
+  const unknown = (pattern.match(/\{[^}]*\}?/gu) ?? []).some((found) => !(BRANCH_PLACEHOLDERS as readonly string[]).includes(found));
+  if (unknown) {
+    return { ok: false, why: "use {type}, {issue} or {slug}" };
+  }
+  if (!pattern.includes("{issue}")) {
+    return { ok: false, why: "name {issue} in it" };
+  }
+  const sample = pattern.replaceAll("{type}", "feat").replaceAll("{issue}", "1").replaceAll("{slug}", "a-title");
+  return isBranchName(sample) ? ok(pattern) : { ok: false, why: "not a branch name" };
+}
+
+/** Whether `name` keeps git's branch name rules (the engine's `rating::is_branch_name`). */
+function isBranchName(name: string): boolean {
+  return (
+    name !== "" &&
+    !name.startsWith("-") &&
+    name !== "HEAD" &&
+    name !== "@" &&
+    !name.endsWith(".") &&
+    !name.includes("..") &&
+    !name.includes("@{") &&
+    !/[\s~^:?*[\\]|\p{Cc}/u.test(name) &&
+    name.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"))
+  );
 }
 
 /** The Tie's wire value: `{kind: "all"}`, or `{kind: "order", machines}` with each a name. */
@@ -773,6 +818,7 @@ export const EMPTY_SETUP: RepoSetup = {
   prTemplate: null,
   prTitlePattern: null,
   prTextChecks: null,
+  branchPattern: null,
   reviewers: null,
   board: null,
   permissionMode: null,

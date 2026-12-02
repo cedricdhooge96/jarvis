@@ -14,7 +14,8 @@
 //! does not run, nor one whose read failed for good, nor one onto the clone's `origin/HEAD`
 //! (Rulings R45, R47b). The worktree's `HEAD` commit
 //! goes onto [`PushOrder::onto`], the engine's own record of the branch, never the branch the
-//! worktree's `HEAD` names (Ruling R41): the Item's own `worktree-<Worker name>` for a first
+//! worktree's `HEAD` names (Ruling R41; a branch the Worker made is only named in the history,
+//! issue #89): the Item's own branch (`publish::own_branch`) for a first
 //! publish, the PR's head branch for a fix round (P1 Task 11: a Worker started on the PR's branch
 //! works in a worktree of its own name), a conflict round's with a lease. A `HEAD` with no
 //! commit beyond the clone's `origin/<default>` is not pushed (`PushOutcome::NoCommits`, issue
@@ -49,8 +50,8 @@ use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::clean_up::{DEFAULT_BRANCH_ARGV, default_branch_of};
 use crate::domain::pr_merge::BranchDeletion;
 use crate::domain::publish::{
-    NO_HOOKS, PUSH_TIMEOUT, PrOpening, PushOutcome, RemoteBranch, default_branch_did_not_read,
-    fetch_argv, is_https, onto_the_default, push_argv, refusal,
+    NO_HOOKS, PUSH_TIMEOUT, PrOpening, PushOutcome, RemoteBranch, committed_on,
+    default_branch_did_not_read, fetch_argv, is_https, onto_the_default, push_argv, refusal,
 };
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{CallKind, HostName, ItemId, PrNodeId, RepoName, WorkOutcome, WriteOutcome};
@@ -177,6 +178,12 @@ async fn once(hosts: &HostTokens, ready: &Ready, order: &PushOrder, default: &st
     {
         return PushOutcome::NoCommits { branch };
     }
+    // Issue #89: a Worker that made a branch of its own is named in the history; its commit
+    // still goes onto `branch` (Ruling R41).
+    let other = read(ready, &worktree, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .await
+        .ok()
+        .and_then(|read| committed_on(&read, &branch));
     let url = match read(ready, &worktree, &["remote", "get-url", "--push", "origin"]).await {
         Ok(url) => url,
         Err(reason) => return PushOutcome::NotRun(format!("origin did not read: {reason}")),
@@ -213,7 +220,11 @@ async fn once(hosts: &HostTokens, ready: &Ready, order: &PushOrder, default: &st
         ));
     }
     if out.code == Some(0) {
-        return PushOutcome::Pushed { branch, head };
+        return PushOutcome::Pushed {
+            branch,
+            head,
+            committed_on: other,
+        };
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);

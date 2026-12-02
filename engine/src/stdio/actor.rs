@@ -866,11 +866,13 @@ fn clean_up_order(store: &Store, work: Work) -> Option<WorkCommand> {
     let setup = setup_of(store.state(), store.inbox(), repo.as_str());
     let host = it.and_then(|it| it.machine().cloned());
     let ask = crate::domain::clean_up::asks_every_time(store.state(), store.inbox(), &item);
+    let branch = crate::domain::clean_up::branch_of(it, &name);
     Some(WorkCommand::CleanUp(Box::new(CleanUpOrder {
         host,
         item,
         repo,
         name,
+        branch,
         ids,
         base,
         force,

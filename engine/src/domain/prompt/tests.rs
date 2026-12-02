@@ -76,7 +76,7 @@ fn the_frame_keeps_every_placeholder() {
         ),
         (
             PromptStep::Implement,
-            "answers clone conflict copilot design editable extras issue n port pr_template \
+            "answers branch clone conflict copilot design editable extras issue n port pr_template \
              repo resume reviewers",
         ),
         (PromptStep::Review, "repo data editable n"),

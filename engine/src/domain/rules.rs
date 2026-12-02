@@ -6731,8 +6731,15 @@ fn pushed(
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
     let branch = match outcome {
-        PushOutcome::Pushed { branch, head } => {
+        PushOutcome::Pushed {
+            branch,
+            head,
+            committed_on,
+        } => {
             item.add_line(now, publish::pushed_line(branch, head));
+            if let Some(own) = committed_on {
+                item.add_line(now, publish::committed_on_line(own, branch));
+            }
             if let Some(pr) = item.pr.as_mut() {
                 fix_round::pushed(pr, head);
             }

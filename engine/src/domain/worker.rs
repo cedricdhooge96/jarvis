@@ -921,6 +921,8 @@ pub struct WorkerInput<'a> {
     pub design: String,
     /// `{resume}`: [`resume_text`].
     pub resume: String,
+    /// `{branch}`: [`branch_text`], the branch the Worker commits on (issue #89).
+    pub branch: String,
     /// `{port}`: the Worker's port, or `n/a`.
     pub port: String,
     /// `{extras}`: [`extras_text`], the Setup's files to copy and "Your instructions".
@@ -989,6 +991,7 @@ pub fn worker_prompt(input: &WorkerInput<'_>) -> Result<String, TemplateError> {
         .with("answers", input.answers.clone())
         .with("design", input.design.clone())
         .with("resume", input.resume.clone())
+        .with("branch", input.branch.clone())
         .with("port", input.port.clone())
         .with("extras", input.extras.clone())
         .with("issue", input.issue.clone())
@@ -1044,6 +1047,25 @@ fn answers_text(rating: &Rating, answers: &[(String, String, Vec<PathBuf>)]) -> 
         "none".to_owned()
     } else {
         lines.join("\n")
+    }
+}
+
+/// What `{branch}` says when `{resume}` names the branch to work on.
+const RESUMED_BRANCH: &str =
+    "Work on the branch that the resume below names, and make no other branch.";
+
+/// `{branch}` (issue #89): the Item's own branch `own`, which its worktree holds, or, for a
+/// start that resumes a branch (`resumed`), [`RESUMED_BRANCH`]. Either way the Worker makes no
+/// branch of its own: the publish pushes the commit the checks passed on onto the Item's
+/// branch.
+#[must_use]
+fn branch_text(own: Option<&str>, resumed: bool) -> String {
+    match own {
+        Some(own) if !resumed => format!(
+            "Your branch is `{own}`, checked out in this worktree: commit on it, and make no \
+             other branch."
+        ),
+        _ => RESUMED_BRANCH.to_owned(),
     }
 }
 
@@ -1682,6 +1704,10 @@ fn filled_start(
         }
         StartKind::Agent { .. } | StartKind::CherryPick { .. } => resume_text(None),
     };
+    let branch = branch_text(
+        super::publish::own_branch(item).as_deref(),
+        !resume.is_empty(),
+    );
     // A start that resumes a branch gets its PR too: the agent cannot read it.
     let issue = issue_text(place.issue.as_ref(), !resume.is_empty());
     let step = implement_step(place.flow, kind, &port);
@@ -1692,6 +1718,7 @@ fn filled_start(
         answers: answers_text(rating, &answers),
         design,
         resume,
+        branch,
         extras: match kind {
             StartKind::Agent { .. } | StartKind::CherryPick { .. } => String::new(),
             StartKind::First | StartKind::Escalation { .. } | StartKind::Branch { .. } => {
@@ -2579,6 +2606,7 @@ mod tests {
             answers: "Which page? The list".to_owned(),
             design: "none".to_owned(),
             resume: String::new(),
+            branch: "Your branch is `worktree-gh-101`.".to_owned(),
             port: "5174".to_owned(),
             extras: "Run {port} on the dev server.".to_owned(),
             issue: "none: this work has no GitHub issue.".to_owned(),
@@ -3053,6 +3081,28 @@ mod tests {
             issue: None,
         };
         start_prompt(facts, &place, &StartKind::First, cell("c2/high")).unwrap()
+    }
+
+    /// Issue #89: the start names the branch the worktree holds, the pattern's name or else
+    /// `worktree-<name>`, and asks for no other branch; it never asks the Worker to make one.
+    #[test]
+    fn the_start_prompt_names_the_items_own_branch() {
+        let mut item = rated(ItemNumber::Int(7), "");
+        let default = filled(&facts(item.clone(), Vec::new()), &BTreeMap::new());
+        item.branch = Some("feat/7-sort-the-list".to_owned());
+        let named = filled(&facts(item, Vec::new()), &BTreeMap::new());
+
+        for (prompt, branch) in [(default, "worktree-gh-7"), (named, "feat/7-sort-the-list")] {
+            assert!(
+                prompt.contains(&format!(
+                    "Never call EnterWorktree or make another worktree. Your branch is \
+                     `{branch}`, checked out in this worktree: commit on it, and make no other \
+                     branch. Your dev server port"
+                )),
+                "{prompt}"
+            );
+            assert!(!prompt.contains("create your branch"), "{prompt}");
+        }
     }
 
     #[test]

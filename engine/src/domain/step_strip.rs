@@ -119,6 +119,7 @@ pub(crate) fn keep_step(item: &mut Item, was: &Item) {
     item.step = was.step;
     item.step_at.clone_from(&was.step_at);
     item.flow_run.clone_from(&was.flow_run);
+    item.branch.clone_from(&was.branch);
     item.step_ask.clone_from(&was.step_ask);
     item.granted_steps.clone_from(&was.granted_steps);
     item.retried_steps.clone_from(&was.retried_steps);

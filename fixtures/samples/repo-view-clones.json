@@ -50,6 +50,12 @@
         "kind": "default"
       }
     },
+    "branchPattern": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
     "reviewers": {
       "value": {
         "kind": "codeowners"

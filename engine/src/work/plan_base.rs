@@ -7,6 +7,11 @@
 //! one first only when none is there (a plan stored before this rule). The user's checkout is
 //! only the clone these `git` calls run in: its branch, its `HEAD` and its files never move.
 //!
+//! The Worker's worktree on the Item's own branch (issue #89, `domain::plan_base`): before a
+//! Worker's start whose branch the Setup's pattern named, [`make_worktree`] makes the worktree
+//! on it (the clone's branch when there, else a new one at the fetched default branch), so
+//! `claude --worktree` takes it and the Worker makes no branch.
+//!
 //! Every `git` call runs hardened (`clean_up::hardened`: no hook, no file monitor): a
 //! `post-checkout` hook of the repository must not run with the user's rights.
 
@@ -17,7 +22,9 @@ use super::patiently;
 use super::publish::fetch_once;
 use super::rate::{Git, git, said};
 use crate::domain::clean_up::{PRUNE_ARGV, hardened};
-use crate::domain::plan_base::{HEAD_ARGV, PlanBase, add_argv, commit_argv, move_argv};
+use crate::domain::plan_base::{
+    HEAD_ARGV, PlanBase, add_argv, branch_list_argv, commit_argv, move_argv, worktree_on_argv,
+};
 use crate::domain::publish::NO_HOOKS;
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{CallKind, HostName, RepoName};
@@ -87,6 +94,47 @@ pub(super) async fn pinned(
     })
 }
 
+/// Makes the worktree of the Worker `name` on `branch`, the Item's own branch (see the module's
+/// doc), on `host`; nothing when the worktree is there (an escalation's, a retry's).
+///
+/// # Errors
+///
+/// Why it is not made: the host is not ready, the default branch did not read or fetch, or a
+/// `git` call failed.
+pub(super) async fn make_worktree(
+    hosts: &HostTokens,
+    github: &GithubClient,
+    (repo, host): (&RepoName, Option<&HostName>),
+    name: &WorkerName,
+    branch: &str,
+) -> Result<(), String> {
+    let mut hosts = hosts.clone();
+    let ready = ready(&mut hosts, repo, host).await?;
+    let worktree = worktree_of(&ready.clone, name);
+    if is_there(&ready.client, &worktree).await? {
+        return Ok(());
+    }
+    // A worktree removed by hand stays registered: prune it before the add.
+    run(&ready, &ready.clone, PRUNE_ARGV.map(str::to_owned).to_vec()).await?;
+    let listed = run(&ready, &ready.clone, branch_list_argv(branch)).await?;
+    let argv = if listed.is_empty() {
+        let default = default_branch(github, repo).await?;
+        fetch_once(&ready, &default)
+            .await
+            .map_err(|reason| format!("the default branch {default} did not fetch: {reason}"))?;
+        let argv = commit_argv(&default).ok_or_else(|| format!("{default} is no branch name"))?;
+        let read = run(&ready, &ready.clone, argv).await?;
+        let base = PlanBase::of(&default, &read)
+            .ok_or_else(|| format!("origin/{default} names no commit: {read}"))?;
+        worktree_on_argv(&worktree, branch, Some(&base.commit))
+    } else {
+        worktree_on_argv(&worktree, branch, None)
+    };
+    run(&ready, &ready.clone, argv).await?;
+    tracing::info!(%name, branch, "the Worker's worktree is made on the Item's own branch");
+    Ok(())
+}
+
 /// The default branch of `repo` as GitHub names it (the clone's `origin/HEAD` is what it was at
 /// the clone; `work::publish` reads it the same way).
 async fn default_branch(github: &GithubClient, repo: &RepoName) -> Result<String, String> {
@@ -130,7 +178,7 @@ async fn is_there(client: &HostClient, worktree: &Path) -> Result<bool, String> 
         .read(&crate::domain::path_on(worktree, ".git"), 4096)
         .await
         .map(|found| found.is_some())
-        .map_err(|error| format!("the planner's worktree did not read: {error}"))
+        .map_err(|error| format!("the worktree did not read: {error}"))
 }
 
 /// One hardened `git` call `argv` in `cwd` on `ready`'s host: its trimmed stdout, or why not.

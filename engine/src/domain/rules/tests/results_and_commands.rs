@@ -1120,6 +1120,7 @@ fn a_fixed_end_in_a_pr_pushes_then_ends_the_fix_round_and_reads_the_pr() {
             outcome: crate::domain::publish::PushOutcome::Pushed {
                 branch: "gh-15".to_owned(),
                 head: "3f9a2c1d4e5f60718293a4b5c6d7e8f901234567".to_owned(),
+                committed_on: None,
             },
         },
     );

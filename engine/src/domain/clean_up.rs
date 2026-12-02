@@ -289,24 +289,36 @@ pub fn ahead_argv(head: &str) -> Option<Vec<String>> {
 /// helper refuses a `cwd` that is not), and reads nothing of any repository.
 pub const EXISTS_ARGV: [&str; 2] = ["git", "--version"];
 
-/// `git rev-parse --verify --quiet refs/heads/worktree-<name>`, run in the clone: exit 0 while
-/// the branch is there, exit 1 once it is gone.
+/// The branch of the worktree of `name`, Item `item`'s: the Item's own branch when `name` is
+/// its Worker's and the Setup's pattern named it (`Item.branch`, issue #89), else
+/// `worktree-<name>`, the branch `claude --worktree <name>` makes (a planner's, a cherry-pick's,
+/// an Item with no pattern).
 #[must_use]
-pub fn has_branch_argv(name: &WorkerName) -> Vec<String> {
+pub fn branch_of(item: Option<&Item>, name: &WorkerName) -> String {
+    item.filter(|item| WorkerName::of_item_as(item, None).as_ref() == Some(name))
+        .filter(|item| item.cherry_pick_of.is_none())
+        .and_then(|item| item.branch.clone())
+        .unwrap_or_else(|| format!("worktree-{name}"))
+}
+
+/// `git rev-parse --verify --quiet refs/heads/<branch>`, run in the clone: exit 0 while the
+/// worktree's branch ([`branch_of`]) is there, exit 1 once it is gone.
+#[must_use]
+pub fn has_branch_argv(branch: &str) -> Vec<String> {
     owned(&["git", "rev-parse", "--verify", "--quiet"])
         .into_iter()
-        .chain([format!("refs/heads/worktree-{name}")])
+        .chain([format!("refs/heads/{branch}")])
         .collect()
 }
 
-/// `git rev-list --count <head>..worktree-<name>`, run in the clone: the branch's commits past
+/// `git rev-list --count <head>..<branch>`, run in the clone: the worktree branch's commits past
 /// the pushed `head` once its worktree folder is gone; none unless `head` is 40 hex.
 #[must_use]
-pub fn branch_ahead_argv(head: &str, name: &WorkerName) -> Option<Vec<String>> {
+pub fn branch_ahead_argv(head: &str, branch: &str) -> Option<Vec<String>> {
     let mut argv = ahead_argv(head)?;
     let range = argv.pop()?;
     let head = range.strip_suffix("..HEAD")?;
-    argv.push(format!("{head}..worktree-{name}"));
+    argv.push(format!("{head}..{branch}"));
     Some(argv)
 }
 
@@ -535,6 +547,24 @@ pub fn own_branch_argv(branch: &str) -> Vec<String> {
     owned(&["git", "branch", "-D"])
         .into_iter()
         .chain([branch.to_owned()])
+        .collect()
+}
+
+/// The `git branch -D` calls of a clean up of the worktree of `name`, each branch once:
+/// `claude --worktree`'s own `worktree-<name>` ([`branch_argv`]), the worktree's `branch` when
+/// the Setup's pattern named it (issue #89, [`branch_of`]), and the branch the Worker made
+/// (`own`, [`own_branch`]).
+#[must_use]
+pub fn delete_argvs(name: &WorkerName, branch: &str, own: Option<&str>) -> Vec<Vec<String>> {
+    let made = format!("worktree-{name}");
+    let mut names: Vec<&str> = Vec::new();
+    for other in std::iter::once(branch).chain(own) {
+        if other != made && !names.contains(&other) {
+            names.push(other);
+        }
+    }
+    std::iter::once(branch_argv(name))
+        .chain(names.into_iter().map(own_branch_argv))
         .collect()
 }
 
@@ -1544,7 +1574,7 @@ mod tests {
     #[test]
     fn the_branch_reads_are_fixed() {
         assert_eq!(
-            branch_ahead_argv(HEAD, &name()),
+            branch_ahead_argv(HEAD, "worktree-gh-21"),
             Some(vec![
                 "git".to_owned(),
                 "rev-list".to_owned(),
@@ -1552,9 +1582,9 @@ mod tests {
                 format!("{HEAD}..worktree-gh-21"),
             ])
         );
-        assert_eq!(branch_ahead_argv("515151515151", &name()), None);
+        assert_eq!(branch_ahead_argv("515151515151", "worktree-gh-21"), None);
         assert_eq!(
-            has_branch_argv(&name()),
+            has_branch_argv("worktree-gh-21"),
             [
                 "git",
                 "rev-parse",
@@ -1564,6 +1594,50 @@ mod tests {
             ]
         );
         assert_eq!(EXISTS_ARGV, ["git", "--version"]);
+    }
+
+    /// Issue #89: the clean up deletes `claude`'s branch, the pattern's and the Worker's own,
+    /// each once.
+    #[test]
+    fn the_clean_up_deletes_each_branch_once() {
+        let deletes = |branch: &str, own: Option<&str>| -> Vec<String> {
+            delete_argvs(&name(), branch, own)
+                .into_iter()
+                .map(|argv| argv.join(" "))
+                .collect()
+        };
+        assert_eq!(
+            deletes("worktree-gh-21", None),
+            ["git branch -D worktree-gh-21"]
+        );
+        assert_eq!(
+            deletes("fix/21-settings", Some("fix/21-settings")),
+            [
+                "git branch -D worktree-gh-21",
+                "git branch -D fix/21-settings"
+            ]
+        );
+        assert_eq!(
+            deletes("fix/21-settings", Some("mine")),
+            [
+                "git branch -D worktree-gh-21",
+                "git branch -D fix/21-settings",
+                "git branch -D mine"
+            ]
+        );
+    }
+
+    /// Issue #89: the Worker's worktree is on the Item's own branch when the pattern named it;
+    /// a planner's worktree, and an Item with no name, keep `worktree-<name>`.
+    #[test]
+    fn the_worktree_branch_is_the_items_own_name_for_its_worker_only() {
+        let mut item = crate::domain::carry::examples::item("acme/demo", 21, "todo");
+        assert_eq!(branch_of(Some(&item), &name()), "worktree-gh-21");
+        item.branch = Some("fix/21-settings".to_owned());
+        assert_eq!(branch_of(Some(&item), &name()), "fix/21-settings");
+        let planner = WorkerName::new("gh-21-plan").unwrap();
+        assert_eq!(branch_of(Some(&item), &planner), "worktree-gh-21-plan");
+        assert_eq!(branch_of(None, &name()), "worktree-gh-21");
     }
 
     /// Final review 4 (a), Ruling F4: the Worker's own branch is read in its worktree, and only

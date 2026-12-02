@@ -10,6 +10,12 @@
 //! no fetch of its own: only a planner start moves the pin, so the plan and its review name the
 //! same commit ([`PlanBase::sentence`]). A reviewer that finds no pinned worktree (a plan stored
 //! before this rule) pins one first.
+//!
+//! The Worker's worktree on the Item's own branch (issue #89): when the Setup's branch name
+//! pattern named the branch, Jarvis makes the worktree before the Worker's start, the same way:
+//! on that branch when the clone has it already (an earlier try, [`branch_list_argv`]), else on a new
+//! branch at the fetched default branch's commit ([`worktree_on_argv`]). `claude --worktree`
+//! then takes the worktree as it is, so the Worker commits on the branch the PR is opened from.
 
 use std::path::Path;
 
@@ -90,6 +96,31 @@ pub(crate) fn move_argv(name: &WorkerName, commit: &str) -> Vec<String> {
         .collect()
 }
 
+/// `git branch --list <branch>`, run in the clone: the branch's line when the clone has it,
+/// nothing when not. `branch` is a branch name (`branch_name::fill`), so no glob and no flag.
+#[must_use]
+pub(crate) fn branch_list_argv(branch: &str) -> Vec<String> {
+    owned(&["git", "branch", "--list"])
+        .into_iter()
+        .chain([branch.to_owned()])
+        .collect()
+}
+
+/// `git worktree add --quiet --force --force <worktree> <branch>`, the clone's branch as it is,
+/// or, with `commit`, `git worktree add --quiet --force --force -b <branch> <worktree> <commit>`,
+/// a new branch there: run in the clone, the Worker's worktree on the Item's own branch (issue
+/// #89). Never `-B`: an earlier try's commits on the branch stay.
+#[must_use]
+pub(crate) fn worktree_on_argv(worktree: &Path, branch: &str, commit: Option<&str>) -> Vec<String> {
+    let mut argv = owned(&["git", "worktree", "add", "--quiet", "--force", "--force"]);
+    let path = worktree.to_string_lossy().into_owned();
+    match commit {
+        Some(commit) => argv.extend(["-b".to_owned(), branch.to_owned(), path, commit.to_owned()]),
+        None => argv.extend([path, branch.to_owned()]),
+    }
+    argv
+}
+
 /// The rule both prompts give for a claim the commit does not show (issue #91).
 pub(crate) const CANNOT_VERIFY: &str = "When you cannot verify a claim of the plan at this \
      commit (a file, a symbol or a fix it names is not there, or the claim is about work that is \
@@ -108,7 +139,7 @@ fn owned(words: &[&str]) -> Vec<String> {
 mod tests {
     use std::path::Path;
 
-    use super::{PlanBase, add_argv, commit_argv, move_argv};
+    use super::{PlanBase, add_argv, branch_list_argv, commit_argv, move_argv, worktree_on_argv};
     use crate::domain::worker::WorkerName;
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -134,6 +165,45 @@ mod tests {
             ]
         );
         assert_eq!(commit_argv("--upload-pack=x"), None);
+    }
+
+    /// Issue #89: the Worker's worktree takes the Item's own branch as the clone has it, or a
+    /// new one at the fetched commit; never `-B`, which would drop an earlier try's commits.
+    #[test]
+    fn the_workers_worktree_is_made_on_the_items_own_branch() {
+        let worktree = Path::new("/code/demo/.claude/worktrees/gh-17");
+        assert_eq!(
+            branch_list_argv("feat/17-sort"),
+            ["git", "branch", "--list", "feat/17-sort"]
+        );
+        assert_eq!(
+            worktree_on_argv(worktree, "feat/17-sort", Some(COMMIT)),
+            [
+                "git",
+                "worktree",
+                "add",
+                "--quiet",
+                "--force",
+                "--force",
+                "-b",
+                "feat/17-sort",
+                "/code/demo/.claude/worktrees/gh-17",
+                COMMIT
+            ]
+        );
+        assert_eq!(
+            worktree_on_argv(worktree, "feat/17-sort", None),
+            [
+                "git",
+                "worktree",
+                "add",
+                "--quiet",
+                "--force",
+                "--force",
+                "/code/demo/.claude/worktrees/gh-17",
+                "feat/17-sort"
+            ]
+        );
     }
 
     #[test]
