@@ -117,7 +117,7 @@ export type Hex = {
    * epic, then its issue's parent. None: it sits on no territory.
    */
   umbrellas: readonly ItemId[];
-  /** What a territory's tab names it by, should it lead one (issue #45): its batch's mark when it is its batch's epic (`E40`), else `#<n>`. */
+  /** What a territory's counts line names it by, should it lead one (issue #45): its batch's mark when it is its batch's epic (`E40`), else `#<n>`. */
   epicName: string;
 };
 

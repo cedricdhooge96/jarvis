@@ -40,11 +40,13 @@ const STATE_CLASSES = {
  * The frame's parts (`.cell-frame`): which a state draws. The outline (focus, a fold, a press) is every cell's; the
  * selection's line on its keyline (`.cell-selection`, outside the ring) only a selected cell's.
  */
-type Part = "glow" | "ring" | "orbit" | "hatch" | "flash";
+type Part = "glow" | "ring" | "orbit" | "hatch" | "flash" | "inner";
 
 const ASK: readonly Part[] = ["glow", "ring"];
 const RING: readonly Part[] = ["ring"];
 const NONE: readonly Part[] = [];
+/** An epic's (issue #63): the territory's edge as its ring, and its inner ring. */
+const EPIC: readonly Part[] = ["ring", "inner"];
 
 const PARTS: Record<(typeof STATE_CLASSES)[CellWord], readonly Part[]> = {
   "cell-start": ASK,
@@ -71,7 +73,7 @@ const PARTS: Record<(typeof STATE_CLASSES)[CellWord], readonly Part[]> = {
 const hexCell = recipe({
   base: "cell",
   variants: {
-    kind: { item: "", add: "add-tile", request: "is-request" },
+    kind: { item: "", add: "add-tile", request: "is-request", epic: "cell-epic" },
     // The closed set of the twenty state words, each its one class.
     state: { none: "", ...STATE_CLASSES },
     selected: { no: "", yes: "is-selected" },
@@ -79,8 +81,8 @@ const hexCell = recipe({
     shown: { always: "", wide: WIDE_ONLY, narrow: NARROW_ONLY },
     motion: { still: "", flip: "flip" },
     // An open phone fold, outlined in its word's tone (`.in-fold-*`): on the fold's own cell only.
-    fold: { none: "", "todo-fold": "in-fold-todo", "merged-fold": "in-fold-merged", "epic-fold": "in-fold-epic" },
-    // On an umbrella's territory (issue #45): smaller in its tile, so the ground and its edge show round it (`.on-ground`).
+    fold: { none: "", "todo-fold": "in-fold-todo", "merged-fold": "in-fold-merged" },
+    // On an umbrella's territory (issue #45), an epic's own cell too: smaller in its tile, so the ground shows round it (`.on-ground`).
     ground: { none: "", territory: "on-ground" },
     // `peek`: a small cell in a row, not at a slot (`.is-peek`, board 7.6's folded hive): its number only.
     size: { full: "", peek: "is-peek" },
@@ -90,6 +92,9 @@ const hexCell = recipe({
 
 /** The add tile's points, which every frame polygon takes (`viewBox="0 0 150 130"`). */
 const HEX_POINTS = "38.1,1 111.9,1 148.8,65 111.9,129 38.1,129 1.2,65";
+
+/** An epic's inner ring (board P5-Flower): the tile at 80% round its middle. */
+const INNER_POINTS = "45,13 105,13 135,65 105,117 45,117 15,65";
 
 type Shared = Omit<ComponentProps<"div">, "className" | "style" | "data-word" | "data-sub" | "data-group"> & {
   shown?: "always" | "wide" | "narrow";
@@ -110,8 +115,8 @@ export type HexCellProps = Shared &
         arriving?: boolean;
         /** Its word just changed: it plays `flip` once. */
         flipping?: boolean;
-        /** On an open phone fold's own cell: its outline in the fold's tone (an epic's, the territory's edge). */
-        fold?: "none" | "todo-fold" | "merged-fold" | "epic-fold";
+        /** On an open phone fold's own cell: its outline in the fold's tone. */
+        fold?: "none" | "todo-fold" | "merged-fold";
         /** `territory`: on an umbrella's ground (issue #45), drawn smaller in its tile. */
         ground?: "none" | "territory";
         /** `full` (default): a hive cell at its slot; `peek`: a 52 by 46 cell in a row, its number only (board 7.6). */
@@ -121,6 +126,11 @@ export type HexCellProps = Shared &
         kind: "request";
         /** A rejected request wears BLOCKED's look, a pending one TODO's. */
         rejected: boolean;
+        selected?: boolean;
+      }
+    | {
+        /** An epic at the heart of its children (issue #63, board P5-Flower): on their ground, in its edge, with an inner ring. */
+        kind: "epic";
         selected?: boolean;
       }
     | { kind: "add" }
@@ -145,6 +155,7 @@ function Frame({ parts, paused, selected }: { parts: readonly Part[]; paused: bo
       {has("glow") ? <polygon className="cell-glow" points={HEX_POINTS} vectorEffect="non-scaling-stroke" /> : null}
       {has("ring") ? <polygon className="cell-ring" points={HEX_POINTS} vectorEffect="non-scaling-stroke" /> : null}
       {has("flash") ? <polygon className="cell-flash" points={HEX_POINTS} /> : null}
+      {has("inner") ? <polygon className="cell-epic-ring" points={INNER_POINTS} vectorEffect="non-scaling-stroke" /> : null}
       {has("orbit") ? <polygon className="cell-orbit" points={HEX_POINTS} pathLength="300" vectorEffect="non-scaling-stroke" /> : null}
       {selected ? (
         <>
@@ -177,6 +188,15 @@ export function HexCell(props: HexCellProps) {
       <div {...cell} className={hexCell({ kind, state: rejected ? "BLOCKED" : "TODO", selected: selected ? "yes" : "no", shown })} style={style as CSSProperties | undefined}>
         {children}
         <Frame parts={rejected ? RING : NONE} paused={false} selected={selected === true} />
+      </div>
+    );
+  }
+  if (props.kind === "epic") {
+    const { kind, selected, shown, style, children, ...cell } = props;
+    return (
+      <div {...cell} className={hexCell({ kind, selected: selected ? "yes" : "no", shown, ground: "territory" })} style={style as CSSProperties | undefined}>
+        {children}
+        <Frame parts={EPIC} paused={false} selected={selected === true} />
       </div>
     );
   }
@@ -217,6 +237,15 @@ const word = recipe({
 
 function Word({ struck, children }: { struck?: boolean; children: ReactNode }) {
   return <span className={word({ struck: struck ? "yes" : "no" })}>{children}</span>;
+}
+
+/** An epic's title (board P5-Flower): the cell's text, cut with an ellipsis after two lines. */
+function Title({ children }: { children: string }) {
+  return (
+    <span data-part="title" className="line-clamp-2">
+      {children}
+    </span>
+  );
 }
 
 /**
@@ -294,6 +323,7 @@ function Face({ "aria-label": name, children }: { "aria-label": string; children
 }
 
 HexCell.Word = Word;
+HexCell.Title = Title;
 HexCell.Face = Face;
 HexCell.Sub = Sub;
 HexCell.Badge = Badge;

@@ -1,6 +1,6 @@
 /**
- * An umbrella's territory in the hive (issue #45, design U1 "Territory"): an umbrella Item's children sit together on
- * one ground under a tab that names the epic, and the umbrella's own cell goes (the tab is the epic). Which children:
+ * An umbrella's territory in the hive (issue #45; since issue #63 the "Flower", board P5-Flower): an umbrella Item's
+ * children sit round its epic cell on one ground (`flower.ts` places them). Which children:
  * the hive's cells whose umbrellas (`umbrellaPlaceFor`: the epic of their `epic` batch, then their issue's parent,
  * the engine's `Item.parent`) name an umbrella cell of the same view; a child of two sits under the first. The
  * territory ranks at its most urgent child, its children keep their own order inside it, and every other cell keeps
@@ -15,7 +15,7 @@ import type { Hex } from "./hex";
 import { groupCounts, itemId } from "./items";
 import type { Tone } from "./types";
 
-/** One umbrella's territory: its umbrella's cell (the tab), its children in their order, and where they begin in `cells`. */
+/** One umbrella's territory: its umbrella (the epic cell), its children in their order, and where they begin in `cells`. */
 export type Territory = {
   key: EpicKey;
   umbrella: Hex;
@@ -24,10 +24,10 @@ export type Territory = {
   first: number;
 };
 
-/** The hive's cells in their shown order (each territory's children together, no umbrella that leads one), and its territories. */
+/** The hive's cells in their shown order (each territory's children together; an umbrella that leads one is its territory's epic, not a cell), and its territories. */
 export type HiveGroups = { cells: readonly Hex[]; territories: readonly Territory[] };
 
-/** A territory's key: its umbrella's id, as a phone fold's (`EpicKey`). */
+/** A territory's key: its umbrella's id (`EpicKey`). */
 export function territoryKey(umbrella: ItemId): EpicKey {
   return `epic:${umbrella}`;
 }
@@ -43,7 +43,7 @@ function epicOf(batch: Pick<Batch, "source"> | undefined): ItemId | null {
 
 /**
  * Where each Item may sit (`Hex.umbrellas`, `Hex.epicName`): its epic batch's epic, then its issue's parent, never
- * itself; a tab names the epic of its own batch by the batch's mark (`E40`), any other umbrella `#<n>`.
+ * itself; a counts line names the epic of its own batch by the batch's mark (`E40`), any other umbrella `#<n>`.
  */
 export function umbrellaPlaceFor(
   workspace: { batches: Partial<Record<string, Pick<Batch, "source" | "mark">>> } | Pick<Workspace, "batches"> | null | undefined,
@@ -105,21 +105,24 @@ export function groupHive(hexes: readonly Hex[]): HiveGroups {
 /** One count of a territory: a word, and the tone of its dot (none: a muted word with no dot). */
 export type TerritoryCount = { key: "merged" | "asks" | "blocked" | "open"; text: string; tone: Extract<Tone, "merged" | "question" | "blocked"> | null };
 
-/** What a territory says: its tab's words, its counts, the tab's accessible name, and whether a child needs the user. */
+/** What a territory says: its epic cell's words and accessible name (the flower), and its counts line's. */
 export type TerritoryWords = {
-  /** The epic's short name: `E40`, or `#40`. */
+  /** The epic's short name, first on its counts line: `E40`, or `#40`. */
   name: string;
+  /** The epic cell's first line (board P5-Flower): `EPIC · #40`. */
+  head: string;
   title: string;
-  /** Merged of all: `2/6`. */
+  /** Closed (merged) of all, the epic cell's last line: `2/6 CLOSED`; on a phone's smaller cell, `2/6`. */
+  closed: string;
   progress: string;
+  /** The epic cell's accessible name: `Epic #40, 2 of 6 closed, acme-demo-40, Checkout redesign`. */
+  cellName: string;
   counts: TerritoryCount[];
   /** `E40 · Checkout redesign · 2 of 6 merged · 1 asks you · 1 blocked · 1 task open`. */
   label: string;
-  /** A child needs the user (board 0.2's group): a phone opens the territory's fold by default. */
-  needsYou: boolean;
 };
 
-/** A territory's words (design U1): every count a word, a coloured one with its dot; none of a count is left out, but merged. */
+/** A territory's words (the flower, issue #63; its counts, design U1): every count a word, a coloured one with its dot; none of a count is left out, but merged. */
 export function territoryWords(territory: Pick<Territory, "umbrella" | "children">): TerritoryWords {
   const { umbrella, children } = territory;
   const groups = groupCounts(children.map((child) => child.label));
@@ -136,10 +139,12 @@ export function territoryWords(territory: Pick<Territory, "umbrella" | "children
   }
   return {
     name: umbrella.epicName,
+    head: `EPIC · #${umbrella.n}`,
     title: umbrella.title,
+    closed: `${groups.done}/${total} CLOSED`,
     progress: `${groups.done}/${total}`,
+    cellName: `Epic #${umbrella.n}, ${groups.done} of ${total} closed, ${umbrella.id}, ${umbrella.title}`,
     counts,
     label: [umbrella.epicName, umbrella.title, ...counts.map((count) => count.text)].join(" · "),
-    needsYou: groups["needs-you"] > 0,
   };
 }
