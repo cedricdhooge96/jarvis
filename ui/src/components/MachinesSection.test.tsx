@@ -1321,12 +1321,12 @@ describe("a machine card with less clutter (issue #60)", () => {
     expect(within(rowOf("This PC")).queryByRole("button", { name: /PATH folders/ })).toBeNull();
   });
 
-  test("the cards sit side by side as the width grows: two at 1440, one on a phone", async () => {
+  // The maintainer, 2026-12-02: "Preferably 1 card horizontally, max 2": one a line at 1440, two only on a wider window.
+  test("the cards sit one a line at 1440 and on a phone", async () => {
     await atWindow(DESKTOP_WINDOW, () => {
       mountShut([LOCAL, DISTRO]);
       const [first, second] = ["This PC", "globex"].map((name) => machine(name).getBoundingClientRect());
-      expect(Math.round(first!.top)).toBe(Math.round(second!.top));
-      expect(second!.left).toBeGreaterThan(first!.right);
+      expect(second!.top).toBeGreaterThan(first!.bottom);
     });
     await atWindow(PHONE_WINDOW, () => {
       const [first, second] = ["This PC", "globex"].map((name) => machine(name).getBoundingClientRect());

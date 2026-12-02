@@ -174,16 +174,17 @@ describe("Limits and usage (board 5.16)", () => {
 
   // D17 U6 A: on a phone a rule row is two lines: its name with the DEFAULT or SET HERE chip at its right, then the
   // switch and the number on one line.
-  // Issue #60: the section uses the width: its parts side by side at 1440 and on an ultra-wide window, one under another on a phone.
-  test("its parts sit side by side as the window widens: two a line at 1440, four at 3440, one on a phone", async () => {
+  // Issue #60: the section uses the width: its parts two a line on an ultra-wide window, never more, one under another
+  // at 1440 and on a phone (the maintainer, 2026-12-02: "Preferably 1 card horizontally, max 2").
+  test("its parts sit two a line at 3440, one under another at 1440 and on a phone", async () => {
     mountApp({ fixture: seed() });
     const parts = () => ["agents-at-once", "usage", "usage-rules", "holds-now"].map((part) => section().querySelector<HTMLElement>(`[data-part=${part}]`)!.getBoundingClientRect());
     const lines = () => new Set(parts().map((part) => Math.round(part.top))).size;
     await page.viewport(1440, 900);
     await openSettings("limits");
-    expect(lines()).toBe(2);
+    expect(lines()).toBe(4);
     await page.viewport(3440, 1440);
-    expect(lines()).toBe(1);
+    expect(lines()).toBe(2);
     await page.viewport(390, 844);
     expect(lines()).toBe(4);
   });

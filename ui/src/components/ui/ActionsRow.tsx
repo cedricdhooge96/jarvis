@@ -1,5 +1,5 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
-import { FIT_COLUMNS } from "./columns";
+import { PAIR_COLUMNS } from "./columns";
 import { Label } from "./Label";
 import { recipe } from "./recipe";
 import { textLine } from "./textLine";
@@ -15,8 +15,8 @@ const group = recipe({
 });
 const buttons = recipe({ base: "ml-auto flex min-w-0 flex-wrap items-center gap-2", variants: {}, defaults: {} });
 
-/** The list: its actions side by side as the width grows (issue #60, `FIT_COLUMNS`), one under another on a phone. */
-const list = recipe({ base: `m-0 grid list-none items-stretch gap-2 p-0 ${FIT_COLUMNS}`, variants: {}, defaults: {} });
+/** The list: its actions two side by side from 1440 (issue #60, `PAIR_COLUMNS`), one under another on a phone. */
+const list = recipe({ base: `m-0 grid list-none items-stretch gap-2 p-0 ${PAIR_COLUMNS}`, variants: {}, defaults: {} });
 /** One action, a bordered box: its words, and its button at the line's end, under the words on a short line. */
 const item = recipe({ base: "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border border-edge bg-surface-page p-3", variants: {}, defaults: {} });
 const words = recipe({ base: "flex min-w-0 flex-1 basis-60 flex-col gap-0.5", variants: {}, defaults: {} });
