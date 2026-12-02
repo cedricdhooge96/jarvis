@@ -171,14 +171,17 @@ pub(crate) struct StartCall {
 /// What the batch read that a fill takes: the repository's Setup and its [`RepoFacts`]
 /// ("me"), and the issue's facts read for this start (one JSON line, the rater's, bounded by
 /// `issue_facts::prompt_facts`; none for a request Item and the cherry-pick Worker) with its
-/// branch's PR from the same read.
-#[derive(Debug, Clone, Copy)]
+/// branch's PR from the same read, and the GitHub client a planner's start reads the default
+/// branch with.
+#[derive(Clone, Copy)]
 pub(super) struct FillFacts<'a> {
     pub(super) setup: &'a ResolvedSetup,
     pub(super) repo: Option<&'a RepoFacts>,
     pub(super) me: &'a str,
     pub(super) issue: Option<&'a str>,
     pub(super) pr: Option<&'a str>,
+    /// GitHub: a planner's start reads the repository's default branch there (issue #91).
+    pub(super) github: &'a crate::github::GithubClient,
 }
 
 /// The [`StartCall`] of `order` (its [`StartKind`] shapes the prompt): the clone's host looked up as a
@@ -217,7 +220,7 @@ pub(super) async fn fill_start(
     // The design Agent saves a local copy of each proposal (3A-U6) in the Item's copies
     // folder on the host, which a stage of its note makes and names.
     if let StartKind::Agent { role } = order.kind {
-        let prompt = agent_start_prompt(&client, order, role, &clone, read).await?;
+        let prompt = agent_start_prompt(hosts, (&client, &host), order, role, &clone, read).await?;
         return Ok(StartCall {
             item: facts.id.clone(),
             name,
@@ -344,8 +347,9 @@ async fn stage_plan(client: &HostClient, item: &ItemId, text: &str) -> Result<Pa
 }
 
 /// The prompt of `order`'s Agent of `role` in `clone` on `client`'s host: the planner's
-/// (`planner_prompt`), which fences its data by an id new per start (spec §4, as the
-/// rater's): the issue's facts the start read (issue #33: the planner has no `gh`), the TLDR,
+/// (`planner_prompt`), once its worktree is pinned at the fetched default branch on `host`
+/// (issue #91, `work::plan_base::pin`), which fences its data by an id new per start (spec §4,
+/// as the rater's): the commit it reads, the issue's facts the start read (issue #33: the planner has no `gh`), the TLDR,
 /// the taken answers, the design pick, a request's text; else
 /// `agent_prompt`, with the issue's text the start read in a fence new per start (the Agent has
 /// no `gh`), the design Agent's with its copies folder (3A-U6).
@@ -354,7 +358,8 @@ async fn stage_plan(client: &HostClient, item: &ItemId, text: &str) -> Result<Pa
 ///
 /// Why the prompt cannot be filled: no rating, no fence id, no copies folder, a refused fill.
 async fn agent_start_prompt(
-    client: &HostClient,
+    hosts: &HostTokens,
+    (client, host): (&HostClient, &HostName),
     order: &StartOrder,
     role: Role,
     clone: &Path,
@@ -368,13 +373,20 @@ async fn agent_start_prompt(
                 .rating
                 .as_ref()
                 .ok_or_else(|| "the Item is not rated".to_owned())?;
+            // Issue #91: the default branch fetched and the planner's worktree pinned at its
+            // commit, on the machine it starts on, before `claude --worktree` takes it.
+            let repo = RepoName::new(item.repo.as_str()).map_err(|error| error.to_string())?;
+            let name = WorkerName::of_item_as(item, Some(Role::Plan))
+                .ok_or_else(|| format!("no planner name fits {}", facts.id))?;
+            let pinned =
+                super::plan_base::pin(hosts, read.github, (&repo, Some(host)), &name).await?;
             let fence = fence_id()?;
             let words = item.request_words();
             let request = words.as_deref();
             Ok(planner_prompt(&PlannerInput {
                 n: &item.n,
                 repo: &item.repo,
-                clone,
+                base: &pinned.base,
                 tldr: &rating.tldr,
                 answers: &facts.answers,
                 design_pick: facts.design.as_deref(),

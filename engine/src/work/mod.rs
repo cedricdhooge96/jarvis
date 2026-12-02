@@ -45,6 +45,7 @@ mod design_check;
 mod draft;
 mod executor;
 pub mod flow_file;
+mod plan_base;
 mod plan_review;
 mod poll;
 pub mod publish;
@@ -1364,6 +1365,7 @@ async fn fill(
         me,
         issue: issue.as_ref().map(|read| read.issue.as_str()),
         pr: issue.as_ref().and_then(|read| read.pr.as_deref()),
+        github: &rater.github,
     };
     let filled = workers::fill_start(&rater.hosts, order, facts).await;
     workers::log_fill(&order.facts.id, &filled);

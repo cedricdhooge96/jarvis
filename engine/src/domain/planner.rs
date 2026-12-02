@@ -3,8 +3,9 @@
 //! work plan its Agent's turn ends on, the plan the Item keeps, and the planner's prompt.
 //!
 //! The planner is a third Agent role (`Role::Plan`, `gh-<n>-plan`): it starts past the gate's
-//! Yes before the Item's Worker (after a design pick, which it gets), reads the clone and
-//! changes nothing, and ends its last message with the plan and a last line [`PLAN_DONE`]. The
+//! Yes before the Item's Worker (after a design pick, which it gets), reads the default branch
+//! at the commit Jarvis fetched and pinned its worktree at (issue #91, `plan_base`; never the
+//! user's checkout) and changes nothing, and ends its last message with the plan and a last line [`PLAN_DONE`]. The
 //! plan is written in the Plan card's shape of the Item's flow (`plan_card::PlanShape`: step
 //! 5's fields, their order and the word limit, P4 Task 9), which the prompt names
 //! ([`plan_shape_text`]); a card over its limit gets one shorten round ([`PLAN_SHORTEN`])
@@ -15,7 +16,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,6 +25,7 @@ use super::flow::{Decides, PlanRule, StepSettings};
 use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::{CommandType, InboxDoc};
 use super::item::{Item, ItemNumber, Worker, WorkerState, has_live_worker};
+use super::plan_base::PlanBase;
 use super::plan_card::{self, PlanDecision, PlanShape};
 use super::prompt::{self, Frame, PromptStep};
 use super::question::Question;
@@ -642,8 +643,9 @@ pub(crate) struct PlannerInput<'a> {
     pub n: &'a ItemNumber,
     /// `owner/name`.
     pub repo: &'a str,
-    /// The clone the planner reads.
-    pub clone: &'a Path,
+    /// The commit the planner reads (issue #91): the default branch Jarvis fetched, at which
+    /// it pinned the planner's worktree.
+    pub base: &'a PlanBase,
     /// The rating's TLDR.
     pub tldr: &'a str,
     /// The user's taken answers to the Item's rating Questions.
@@ -704,6 +706,24 @@ struct PlannerData<'a> {
     earlier_plan: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<&'a str>,
+    base: BaseData<'a>,
+}
+
+/// The commit the planner and the plan reviewer read, in their data (issue #91).
+#[derive(Serialize)]
+pub(crate) struct BaseData<'a> {
+    branch: &'a str,
+    commit: &'a str,
+}
+
+impl<'a> BaseData<'a> {
+    /// `base` as data.
+    pub(crate) fn of(base: &'a PlanBase) -> Self {
+        Self {
+            branch: &base.branch,
+            commit: &base.commit,
+        }
+    }
 }
 
 /// One taken answer in the planner's data.
@@ -733,8 +753,8 @@ fn approval_sentence(decides: Decides) -> &'static str {
 ///    comments, bounded by `issue_facts`), the rating's TLDR, the taken answers, the picked
 ///    design and a request's text as one JSON line in a fence of `input.fence` (the user's and
 ///    the issue's words are data, never an instruction);
-/// 2. the project's rules, which the engine writes outside the fence: the Item, the clone, that
-///    the planner changes nothing, and the Worker contract (issue #93,
+/// 2. the project's rules, which the engine writes outside the fence: the Item, the commit it
+///    reads (issue #91, `plan_base`: also in the data's `base`), that the planner changes nothing, and the Worker contract (issue #93,
 ///    `worker_tools::planner_rule`);
 /// 3. step 5's editable text: its full prompt, else the built-in `engine/prompts/plan.md`, then
 ///    its "Your instructions" (`prompt::compose`, D15);
@@ -762,6 +782,7 @@ pub(crate) fn planner_prompt(input: &PlannerInput<'_>) -> String {
         request: input.request,
         earlier_plan: input.revision.map(|revision| revision.plan),
         revision: input.revision.map(|revision| revision.revising),
+        base: BaseData::of(input.base),
     };
     // A struct of strings always serializes.
     let json = serde_json::to_string(&data).unwrap_or_default();
@@ -774,9 +795,10 @@ pub(crate) fn planner_prompt(input: &PlannerInput<'_>) -> String {
         String::new(),
         format!("- The Item: #{} in {}.", input.n, input.repo),
         format!(
-            "- Your cwd is the repository clone {}, at the default branch. Read it with your \
-             tools. Change nothing: no edit, no branch, no commit, no push, no comment.",
-            input.clone.display()
+            "- {}: Jarvis fetched it and your cwd, a worktree of the repository, is at that \
+             commit. Read the code there with your tools, never in another checkout of the \
+             repository. Change nothing: no edit, no branch, no commit, no push, no comment.",
+            input.base.sentence()
         ),
         format!(
             "- Write the plan in this shape, which wins over any other the text below gives: {} \
@@ -845,7 +867,7 @@ pub(crate) fn planner_prompt(input: &PlannerInput<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
-    use std::path::Path;
+    use std::sync::LazyLock;
 
     use super::{
         MAX_PLAN_BYTES, PLAN_EMPTY, PLAN_TOO_LARGE, PlannerInput, TASK_LEAD, WorkPlan, no_plan,
@@ -853,6 +875,7 @@ mod tests {
     };
     use crate::domain::flow::StepSettings;
     use crate::domain::item::ItemNumber;
+    use crate::domain::plan_base::PlanBase;
     use crate::domain::prompt::{PromptStep, shipped};
     use crate::domain::routing::{DATA_SENTENCE, FenceId};
     use crate::domain::worker::TakenAnswer;
@@ -860,6 +883,12 @@ mod tests {
     fn fence() -> FenceId {
         FenceId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
     }
+
+    /// The commit the planner reads (issue #91).
+    const BASE_COMMIT: &str = "5f06c59ef44e3b62185c4edd8b18e7ae16f6492f";
+
+    /// `main` at [`BASE_COMMIT`].
+    static BASE: LazyLock<PlanBase> = LazyLock::new(|| PlanBase::of("main", BASE_COMMIT).unwrap());
 
     /// acme/demo#7, rated with no plan needed, its rating's `plan` as `need` says.
     fn rated_item(need: crate::domain::rating::PlanNeed) -> crate::domain::Item {
@@ -980,7 +1009,7 @@ mod tests {
         planner_prompt(&PlannerInput {
             n: &ItemNumber::Int(7),
             repo: "acme/demo",
-            clone: Path::new("/home/me/src/demo"),
+            base: &BASE,
             tldr: "Add a filter to the list. Done when the list filters by name.",
             answers,
             design_pick: design,
@@ -1210,7 +1239,8 @@ mod tests {
             serde_json::json!({
                 "tldr": "Add a filter to the list. Done when the list filters by name.",
                 "answers": [{"question": "Which column first?", "answer": "Name"}],
-                "design": "https://example.test/p1"
+                "design": "https://example.test/p1",
+                "base": {"branch": "main", "commit": BASE_COMMIT}
             })
         );
         assert_eq!(lines[5], "</data id=\"0123456789abcdef\">");
@@ -1218,7 +1248,14 @@ mod tests {
         let text_at = text.find("# Plan an Item").unwrap();
         assert!(rules < text_at);
         assert!(text.contains("- The Item: #7 in acme/demo."));
-        assert!(text.contains("/home/me/src/demo"));
+        // Issue #91: the commit it reads, outside the fence too; never the user's checkout.
+        assert!(
+            text[rules..text_at].contains(&format!(
+                "- You read main at {BASE_COMMIT}: Jarvis fetched it and your cwd"
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("repository clone"), "{text}");
         assert!(text.contains("the plan builds that design"));
         // User-flow P2: the plan's shape and the card's word limit, outside the fence.
         assert!(text[rules..text_at].contains("`## Outcome`, `## Approach`, `## Changes`"));
@@ -1278,7 +1315,7 @@ mod tests {
         let input = |step| PlannerInput {
             n: &ItemNumber::Int(7),
             repo: "acme/demo",
-            clone: Path::new("/home/me/src/demo"),
+            base: &BASE,
             tldr: "Fix it.",
             answers: &[],
             design_pick: None,
@@ -1321,7 +1358,7 @@ mod tests {
         let planner = planner_prompt(&PlannerInput {
             n: &n,
             repo: "acme/demo",
-            clone: Path::new("/home/me/src/demo"),
+            base: &BASE,
             tldr: "Add a filter.",
             answers: &[],
             design_pick: None,
@@ -1351,6 +1388,7 @@ mod tests {
             fence: &fence(),
             step: &step,
             refused: None,
+            base: &BASE,
         });
         assert!(
             reviewer.contains("# Our review rules\n\nReview the work plan"),
@@ -1373,6 +1411,7 @@ mod tests {
                 fence: &fence(),
                 step: &step,
                 refused: None,
+                base: &BASE,
             }
         });
         assert!(built_in.contains(PromptStep::PlanReviewer.built_in_text().trim()));
@@ -1391,7 +1430,7 @@ mod tests {
         let text = planner_prompt(&PlannerInput {
             n: &ItemNumber::Int(7),
             repo: "acme/demo",
-            clone: Path::new("/home/me/src/demo"),
+            base: &BASE,
             tldr: "Fix the date filter.",
             answers: &[],
             design_pick: None,

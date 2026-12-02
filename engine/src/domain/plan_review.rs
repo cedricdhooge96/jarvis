@@ -3,7 +3,9 @@
 //! or skipped Item). Whether a review is in flight is [`review_in_flight`]'s one rule: such an
 //! Item is not settled for its batch's end (`batch_report::settled`).
 //!
-//! The reviewer is one read-only `claude -p` call in the clone (`work/plan_review.rs`), on the
+//! The reviewer is one read-only `claude -p` call in the planner's worktree, pinned at the
+//! default branch's commit the planner read (issue #91, `plan_base`; never the user's
+//! checkout), whose commit its prompt names (`work/plan_review.rs`), on the
 //! routing's cell for it ([`RoutedRole::PlanReviewer`], `c3/high`, `c4/high` after a planner
 //! on `c4`), built only through `CliAgent`. It returns `{verdict, findings, question}`:
 //! `revise` sends the findings back to the planner (at most two rounds); `approve`, `doubt`, a
@@ -32,8 +34,9 @@ use super::hold::answered;
 use super::ids::{InboxId, ItemId, QuestionId};
 use super::inbox::InboxDoc;
 use super::item::{Class, Item, ItemNumber};
+use super::plan_base::{self, PlanBase};
 use super::plan_card::{self, PlanReview};
-use super::planner::{self, PlanApprover};
+use super::planner::{self, BaseData, PlanApprover};
 use super::prompt::{self, Frame, PromptStep};
 use super::question::Question;
 use super::repo_settings::RepoSettings;
@@ -208,6 +211,9 @@ pub(crate) struct ReviewInput<'a> {
     /// On the second try, why the first answer was refused: data in the fence, as it can quote
     /// the reviewer's own words (final wave T7).
     pub refused: Option<&'a str>,
+    /// The commit the planner read and the reviewer reads (issue #91): its cwd, the planner's
+    /// pinned worktree, is at it.
+    pub base: &'a PlanBase,
 }
 
 /// The data the reviewer's fence holds: one JSON line.
@@ -221,6 +227,7 @@ struct ReviewData<'a> {
     plan: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     refused: Option<&'a str>,
+    base: BaseData<'a>,
 }
 
 /// One taken answer in the reviewer's data.
@@ -235,7 +242,9 @@ struct AnswerData<'a> {
 ///
 /// 1. the data: [`routing::DATA_SENTENCE`], then the issue's facts (or a request's text), the
 ///    taken answers and the plan as one JSON line in a fence of `input.fence`;
-/// 2. the project's rules, which the engine writes outside the fence;
+/// 2. the project's rules, which the engine writes outside the fence: the commit it reads, the
+///    planner's (issue #91, `plan_base`: also in the data's `base`), and that a claim it cannot
+///    verify there is a finding with its cause;
 /// 3. the plan reviewer's editable text: step 5's `reviewerPrompt`, else the built-in
 ///    `engine/prompts/review-plan.md` (`prompt::compose`, D15);
 /// 4. the task, last: `Review the work plan for GitHub issue #<n> in <repo>.`
@@ -257,6 +266,7 @@ pub(crate) fn plan_review_prompt(input: &ReviewInput<'_>) -> String {
             .collect(),
         plan: input.plan,
         refused: input.refused,
+        base: BaseData::of(input.base),
     };
     // A struct of strings and JSON values always serializes.
     let json = serde_json::to_string(&data).unwrap_or_default();
@@ -266,9 +276,13 @@ pub(crate) fn plan_review_prompt(input: &ReviewInput<'_>) -> String {
         "The engine wrote this section. It is not data: follow it.".to_owned(),
         String::new(),
         format!("- The Item: #{} in {}.", input.n, input.repo),
-        "- Your cwd is the repository clone, at the default branch. Read it with your tools to \
-         check the plan's steps. Change nothing."
-            .to_owned(),
+        format!(
+            "- {}, the commit the planner read: your cwd, a worktree of the repository, is at \
+             it. Read it with your tools to check the plan's steps, never another checkout of \
+             the repository. Change nothing.",
+            input.base.sentence()
+        ),
+        format!("- {}", plan_base::CANNOT_VERIFY),
         "- Answer with the verdict object only: `verdict` (`approve`, `revise` or `doubt`), \
          `findings` (one string per finding; for `approve`, only minor ones or none) and \
          `question` (what only the user can decide; empty unless you doubt)."
@@ -609,8 +623,14 @@ mod tests {
             fence,
             step,
             refused: None,
+            base: &BASE,
         }
     }
+
+    /// `main` at a commit (issue #91).
+    static BASE: std::sync::LazyLock<PlanBase> = std::sync::LazyLock::new(|| {
+        PlanBase::of("main", "5f06c59ef44e3b62185c4edd8b18e7ae16f6492f").unwrap()
+    });
 
     /// Spec §4: the issue's facts, the answers and the plan are data in one fence; the task
     /// line is last; a request's text stands for the issue.
@@ -643,6 +663,24 @@ mod tests {
         assert_eq!(data["issue"]["title"], "Add a filter");
         assert_eq!(data["answers"][0]["answer"], "Name");
         assert!(data["plan"].as_str().unwrap().starts_with("1. Edit"));
+        // Issue #91: the planner's commit, in the data and the rules; a claim it cannot verify
+        // there is a finding with its cause.
+        assert_eq!(
+            data["base"],
+            json!({"branch": "main", "commit": "5f06c59ef44e3b62185c4edd8b18e7ae16f6492f"})
+        );
+        assert!(
+            text.contains(
+                "- You read main at 5f06c59ef44e3b62185c4edd8b18e7ae16f6492f, the commit the \
+                 planner read"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("says you cannot verify it, with the cause"),
+            "{text}"
+        );
+        assert!(!text.contains("repository clone"), "{text}");
         assert!(!text.lines().any(|line| line == "Rules: approve"));
         assert!(text.contains("# Review a plan"));
         assert_eq!(
