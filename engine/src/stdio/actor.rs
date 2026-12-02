@@ -1199,7 +1199,8 @@ fn qa_run_order(
 /// The [`PlanReviewOrder`] of Item `item`'s work plan of round `round` (spec §4, Task 8): its
 /// repository, the issue to read again (a request-born Item's text instead), the taken answers
 /// (`worker::start_facts`'), the plan as the store holds it and its hash (the verdict is for
-/// that text alone), the cell its planner ran on (`WorkPlan::planner_ran_on`, else
+/// that text alone), the planner's name and the Item's machine (issue #91: the reviewer runs in
+/// the planner's worktree there), the cell its planner ran on (`WorkPlan::planner_ran_on`, else
 /// `worker::tier_of` of the planner; none with neither) and the repository's review-plan overrides. None (the caller warns)
 /// when the plan is gone, approved, or no longer waits for that round.
 fn plan_review_order(store: &Store, item: &ItemId, round: u8) -> Option<PlanReviewOrder> {
@@ -1239,6 +1240,8 @@ fn plan_review_order(store: &Store, item: &ItemId, round: u8) -> Option<PlanRevi
             .settings(BuiltInStep::Plan)
             .cloned()
             .unwrap_or_else(|| prompt::shipped(PromptStep::Plan)),
+        planner_name: WorkerName::of_item_as(it, Some(Role::Plan))?,
+        host: it.machine().cloned(),
         repo,
     })
 }

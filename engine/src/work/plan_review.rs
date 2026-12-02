@@ -1,7 +1,9 @@
 //! The plan reviewer's call (spec §4, Task 8), as `work/qa.rs` runs the QA author: for a work
-//! plan the planner wrote ([`Work::ReviewPlan`]), one read-only `claude -p` in the clone on its
-//! host, with the issue read again from GitHub (a request Item's text instead), the user's
-//! taken answers and the plan, all on stdin. The call, the prompt, the schema and the parse are
+//! plan the planner wrote ([`Work::ReviewPlan`]), one read-only `claude -p` in the planner's
+//! worktree, pinned at the default branch's commit the planner read (issue #91,
+//! `work::plan_base::pinned`: never the user's checkout), on the Item's machine, with that
+//! commit, the issue read again from GitHub (a request Item's text instead), the user's taken
+//! answers and the plan, all on stdin. The call, the prompt, the schema and the parse are
 //! `domain::plan_review`'s; this module makes the calls and sends what they came to, as one
 //! [`WorkOutcome::PlanReviewed`].
 //!
@@ -18,6 +20,7 @@ use std::sync::{Arc, PoisonError};
 
 use serde_json::Value;
 
+use super::plan_base::{Pinned, pinned};
 use super::queue::Rater;
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, run_print};
 
@@ -28,9 +31,9 @@ use crate::domain::plan_review::{
 };
 
 use crate::domain::routing::{self, Tier};
-use crate::domain::worker::TakenAnswer;
+use crate::domain::worker::{TakenAnswer, WorkerName};
 use crate::domain::{
-    AgentResult, CallKind, IssueKey, ItemId, ItemNumber, RepoName, TextHash, WorkOutcome,
+    AgentResult, CallKind, HostName, IssueKey, ItemId, ItemNumber, RepoName, TextHash, WorkOutcome,
     rating_fields,
 };
 use crate::github::read_rating_facts;
@@ -72,6 +75,11 @@ pub struct PlanReviewOrder {
     pub planner: Option<Tier>,
     /// Step 5's settings: its plan reviewer's full prompt (D15).
     pub step: StepSettings,
+    /// The planner's name: the reviewer runs in its worktree (issue #91).
+    pub planner_name: WorkerName,
+    /// The Item's machine (`Item::machine`, the planner's): none, the first that holds the
+    /// clone.
+    pub host: Option<HostName>,
 }
 
 /// A reviewer call in flight: one per Item, round and text at a time; a second order of the
@@ -126,8 +134,19 @@ pub(super) async fn review(
         })
         .into_iter()
         .collect();
-    let (outcome, agent) = match facts_of(&rater, &order).await {
-        Ok(facts) => ask(&rater, &order, facts.as_deref(), call).await,
+    let read = match facts_of(&rater, &order).await {
+        Ok(facts) => pinned(
+            &rater.hosts,
+            &rater.github,
+            (&order.repo, order.host.as_ref()),
+            &order.planner_name,
+        )
+        .await
+        .map(|pinned| (facts, pinned)),
+        Err(reason) => Err(reason),
+    };
+    let (outcome, agent) = match read {
+        Ok((facts, pinned)) => ask(&rater, &order, (facts.as_deref(), &pinned), call).await,
         Err(reason) => (Err(reason), None),
     };
     if let Err(reason) = &outcome {
@@ -179,29 +198,24 @@ async fn facts_of(rater: &Rater, order: &PlanReviewOrder) -> Result<Option<Strin
     Err(failed)
 }
 
-/// The reviewer's tries on the host of the Item's clone, waited for while it is down; beside
-/// what they came to, the `workspace.usage` of the last call whose stream carried the windows.
+/// The reviewer's tries in the planner's worktree `pinned`, on its machine, waited for while it
+/// is down; beside what they came to, the `workspace.usage` of the last call whose stream
+/// carried the windows.
 async fn ask(
     rater: &Rater,
     order: &PlanReviewOrder,
-    facts: Option<&str>,
+    (facts, pinned): (Option<&str>, &Pinned),
     call: crate::domain::AgentCall,
 ) -> (Result<PlanVerdict, String>, Option<WorkOutcome>) {
     let mut refused: Option<String> = None;
     let mut seen = None;
     let mut hosts = rater.hosts.clone();
-    // P5-C14: on the repository's Tie, as its starts.
-    let tie = rater.setups.borrow().setup(&order.repo).machines.value;
     for _ in 0..TRIES {
         let mut losses = 0;
         let reason = loop {
-            let (clone, client, tools) = match hosts.rating_host_tied(&order.repo, &tie) {
-                RatingHost::Ready {
-                    clone,
-                    client,
-                    tools,
-                    ..
-                } => (clone, client, tools),
+            // The machine of the pinned worktree (issue #91), the planner's.
+            let (client, tools) = match hosts.rating_host_on(&order.repo, Some(&pinned.host)) {
+                RatingHost::Ready { client, tools, .. } => (client, tools),
                 RatingHost::Down { .. } => {
                     if hosts.changed().await {
                         continue;
@@ -225,9 +239,10 @@ async fn ask(
                 fence: &fence,
                 step: &order.step,
                 refused: refused.as_deref(),
+                base: &pinned.base,
             });
             let print = PrintCall {
-                cwd: clone,
+                cwd: pinned.worktree.clone(),
                 call: call.clone(),
                 tools: *tools,
                 prompt,

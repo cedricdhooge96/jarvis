@@ -6180,6 +6180,9 @@ fn planned_run_with(
     (review, planner): (Option<&Value>, &Value),
     until: impl Fn(&Value) -> bool,
 ) -> (Engine, Value) {
+    // Issue #91: the planner's worktree is pinned at the fetched default branch, so the clone
+    // is a git repository with an origin.
+    site.publishable();
     let mut rating = rating_with_a_question();
     rating["rating"]["plan"] = json!("needed");
     rating["rating"]["planReason"] = json!("A new table and its writer.");
@@ -6290,7 +6293,11 @@ fn no_worker_starts_before_the_users_approve() {
     assert_eq!(flag(&argv, "--max-budget-usd"), Some("2.00"));
     assert_eq!(flag(&argv, "--tools"), Some("Read,Grep,Glob"));
     assert!(argv.iter().any(|arg| arg == "--json-schema"));
-    assert_eq!(calls[0]["cwd"], json!(site.clone_path("demo")));
+    // Issue #91: in the planner's worktree, pinned at the default branch; never the checkout.
+    assert_eq!(
+        calls[0]["cwd"],
+        json!(site.clone_path("demo").join(".claude/worktrees/gh-17-plan"))
+    );
     let stdin = calls[0]["stdin"].as_str().unwrap();
     // The issue read again (its facts' title), the user's answer and the plan, all data.
     assert!(stdin.contains(r#""issue":{"#), "{stdin}");
@@ -6320,6 +6327,59 @@ fn no_worker_starts_before_the_users_approve() {
         fs::read_to_string(staged_plan(&site)).unwrap(),
         format!("{PLAN}\n\n## Your decisions\n\nNone: the plan had no open point.\n"),
         "the plan, then the decisions"
+    );
+}
+
+/// Issue #91: the user's checkout is on a branch of other work, and its `main` is behind
+/// origin's. Jarvis fetches the default branch before the plan and pins the planner's worktree
+/// at origin's `main`; the plan reviewer runs in that worktree, never in the user's checkout,
+/// and the planner and the reviewer both name the same commit. The checkout does not move.
+#[test]
+fn the_plan_and_its_review_read_the_fetched_default_branch_not_the_users_checkout() {
+    let site = Site::new();
+    site.publishable();
+    let fake = fake();
+    let clone = site.clone_path("demo");
+    // Origin's `main` gets a commit the clone does not hold: the clone is behind.
+    git(&clone, &["checkout", "-q", "-b", "ahead"]);
+    fs::write(clone.join("ahead.txt"), "on origin's main\n").unwrap();
+    git(&clone, &["add", "ahead.txt"]);
+    git(&clone, &["commit", "-q", "-m", "ahead"]);
+    let origin = site.origin_of("demo").to_string_lossy().into_owned();
+    git(&clone, &["push", "-q", &origin, "ahead:main"]);
+    let ahead = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+    // The user's checkout: a branch of other work, from the old `main`.
+    git(&clone, &["checkout", "-q", "main"]);
+    git(&clone, &["branch", "-q", "-D", "ahead"]);
+    git(&clone, &["checkout", "-q", "-b", "other-work"]);
+    fs::write(clone.join("other.txt"), "the user's other work\n").unwrap();
+    git(&clone, &["add", "other.txt"]);
+    git(&clone, &["commit", "-q", "-m", "other work"]);
+    let users_head = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    let (_engine, _) = planned_run(&site, &fake, None, |frame| {
+        history(frame, "acme-demo-17").contains(&"the reviewer approves the plan".to_owned())
+    });
+
+    let read = format!("You read main at {ahead}");
+    let planner = bg_of(&site, "gh-17-plan");
+    let stdin = planner[0]["stdin"].as_str().unwrap();
+    assert!(stdin.contains(&read), "{stdin}");
+    let pinned = clone.join(".claude/worktrees/gh-17-plan");
+    let calls = site.review_calls();
+    assert_eq!(calls.len(), 1, "{calls:#?}");
+    assert_eq!(calls[0]["cwd"], json!(pinned));
+    let stdin = calls[0]["stdin"].as_str().unwrap();
+    assert!(stdin.contains(&read), "{stdin}");
+    assert!(stdin.contains("cannot verify"), "{stdin}");
+    assert_eq!(git(&pinned, &["rev-parse", "HEAD"]).trim(), ahead);
+    assert!(pinned.join("ahead.txt").is_file());
+    assert!(!pinned.join("other.txt").exists());
+    // The user's checkout stays where the user left it.
+    assert_eq!(git(&clone, &["rev-parse", "HEAD"]).trim(), users_head);
+    assert_eq!(
+        git(&clone, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
+        "other-work"
     );
 }
 
