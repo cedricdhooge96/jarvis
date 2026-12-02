@@ -1,12 +1,6 @@
-import { readFileSync } from "node:fs";
 import { MOTION_STEP_MS } from "../scenarios.mjs";
 import { hud, playSequence, readStore, recordCellLooks, takeCellLooks, waitUntil } from "../support.mjs";
 
-/** How long a cell holds `is-arriving`: `ARRIVE_MS` as ui/src/store/motion.ts declares it, read so the two never drift. */
-const ARRIVE_MS = Number(/export const ARRIVE_MS = (\d+);/.exec(readFileSync(new URL("../../ui/src/store/motion.ts", import.meta.url), "utf8"))?.[1]);
-if (!(ARRIVE_MS > 0)) {
-  throw new Error("ARRIVE_MS not found in ui/src/store/motion.ts");
-}
 
 /**
  * acme-demo-102's cell through `fixtures/sequences/motion.json`: `<data-word>` or `<data-word>/<data-sub>`, each
@@ -89,14 +83,14 @@ describe("the debug shell's sequence, played with no Run (item 6)", () => {
     const card = await browser.execute(() => window.__e2eMerge.card);
     expect(card?.border).toBe(MERGE_GREEN);
     expect(card?.head.startsWith("MERGE?")).toBe(true);
-    // The cell that turned MERGED plays its check's sweep once: `is-arriving` comes, stays its hold (ARRIVE_MS, 800 ms,
-    // pinned by ui/src/store/motion.test.ts with a fake timer) and goes. The spec proves it plays once in the real app,
-    // not the exact time: a timer never fires early, so the hold is a floor, and a loaded runner's render may land
-    // seconds late (a 2 s cap failed twice on busy runners, 2026-12-01 and -02), so the ceiling is a stuck class's.
+    // The cell that turned MERGED plays its check's sweep once: `is-arriving` comes and goes. How long it holds
+    // (ARRIVE_MS, 800 ms) is ui/src/store/motion.test.ts's, with a fake timer: the page sees the class only once it is
+    // rendered, after the timer started, so neither a floor (792 ms seen) nor a 2 s cap (failed twice on busy runners)
+    // holds here. The 10 s bound is a stuck class's.
     await waitUntil(() => browser.execute(() => window.__e2eMerge.settledAt !== null), { timeout: 10_000, message: "is-arriving gone from the MERGED cell" });
     const { arrivedAt, settledAt } = await browser.execute(() => window.__e2eMerge);
     expect(arrivedAt).not.toBeNull();
-    expect(settledAt - arrivedAt).toBeGreaterThanOrEqual(ARRIVE_MS);
+    expect(settledAt).toBeGreaterThan(arrivedAt);
     // The merge step answers the MERGE? card; the last step the Question that arrived on acme-demo-107 meanwhile.
     await expect($(`[data-testid='${MERGE_CARD}']`)).not.toBeExisting();
     await waitUntil(() => readStore().hud.questions?.["acme-demo-107-1"] === undefined, { timeout: 10 * MOTION_STEP_MS, message: "the Question on acme-demo-107 answered" });
