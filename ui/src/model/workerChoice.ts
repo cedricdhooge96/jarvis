@@ -7,8 +7,11 @@
  */
 import { isSessionChoice } from "./brainstorm";
 
-/** The engine's evidence of a Question a Worker asked: `asked by worker <name>`. */
-const ASKED_BY_WORKER = /^asked by worker \S+$/;
+/**
+ * The engine's evidence of a Question a Worker asked: `asked by worker <name>`, then, when the Worker said what it read
+ * before it asked (issue #79), `. Checked: <what it read>`.
+ */
+const ASKED_BY_WORKER = /^asked by worker \S+?(\. Checked: [\s\S]+)?$/;
 
 /** Whether `question` is a Worker's choice (not a Brainstorm session's). */
 export function isWorkersChoice(question: { kind: string; evidence?: unknown }): boolean {
