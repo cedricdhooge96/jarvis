@@ -188,7 +188,7 @@ use super::worker::{
 use super::workspace::{Batch, BatchState, Source, Usage};
 use super::{
     brainstorm, design, dispute, epic, guard, log_purge, research, split, umbrella, worker,
-    worker_tools,
+    worker_question, worker_tools,
 };
 
 /// The history line of an Item whose start in flight the batch's close took back, before the
@@ -8004,6 +8004,24 @@ fn resume_for_checks(
     Some(work.into_iter().collect())
 }
 
+/// A Worker's `question` about a fact it can read (issue #79, [`worker_question::asks_a_fact`])
+/// sent back to `item`'s (`id`'s) Worker with a `read:` message, the line
+/// [`worker_question::sent_back_line`] written: no card. None (the card asks) for any other
+/// question, for one asked right after a send-back, and for a Worker with no session.
+fn send_back_fact(
+    id: &ItemId,
+    item: &mut Item,
+    question: &str,
+    now: &Timestamp,
+) -> Option<Vec<Work>> {
+    if !worker_question::asks_a_fact(question) || worker_question::sent_back_last(item) {
+        return None;
+    }
+    let work = resume_for_checks(id, item, worker_question::read_it_message(question), now)?;
+    item.add_line(now, worker_question::sent_back_line(question));
+    Some(work)
+}
+
 /// `item` blocked by its checks with `reason` ([`step_block`]): one with a PR too is `blocked`,
 /// its PR still read as a Run's block (a merge by hand still ends it, Ruling 3B-P11), as the
 /// checks' escalation step blocks it ([`blocked_end`]; P1 Task 11 made the two one rule).
@@ -10145,6 +10163,12 @@ impl WorkerRead<'_> {
         let mut disputed = None;
         match result {
             // Issue #62: a `choice` of the Worker's options, or of Yes and No, else free text.
+            // Issue #79: a question about a fact the Worker can read goes back to it once.
+            WorkerResult::Question(line)
+                if let Some(resume) = send_back_fact(self.id, item, &line.text, now) =>
+            {
+                work.extend(resume);
+            }
             WorkerResult::Question(line) => {
                 let question = line.asked(self.id, &self.name, now);
                 set_worker_state(item, WorkerState::Blocked);

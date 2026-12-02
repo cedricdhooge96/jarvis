@@ -584,7 +584,7 @@ pub(crate) fn words_of(doc: &InboxDoc, state: &HudState) -> Option<Words> {
 /// Whether `question` is a Worker's own Question: a `text` Question, or a `choice` (a yes or
 /// no, or the Worker's own options, issue #62), whose `evidence` is
 /// [`asked_by_worker`](super::worker::asked_by_worker)'s form: `asked by worker ` and a
-/// Worker name, or its input wait's (`worker::is_input_wait`, user-flow P2 Task 6), or a
+/// Worker name (and what it checked, issue #79, `worker::asker`), or its input wait's (`worker::is_input_wait`, user-flow P2 Task 6), or a
 /// Brainstorm session's card (`brainstorm::is_card`, P4 Task 8): its answer is queued for the
 /// Worker, and the wait's resume delivers it.
 #[must_use]
@@ -597,10 +597,7 @@ pub(crate) fn is_workers_question(question: &Question) -> bool {
     let (Question::Text { evidence, .. } | Question::Choice { evidence, .. }) = question else {
         return false;
     };
-    evidence
-        .strip_prefix("asked by worker ")
-        .and_then(WorkerName::new)
-        .is_some()
+    super::worker::asker(evidence).is_some()
 }
 
 /// The docs queued for Item `item`'s Worker, in `at` order (the id on a tie): the untaken,
