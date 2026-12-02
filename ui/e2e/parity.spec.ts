@@ -3613,6 +3613,15 @@ const SPLIT = {
   askedAt: "2026-10-30T09:59:40.000Z",
 };
 
+/** A Worker's yes or no of issue #62 for #109 (`fixtures/samples/question-choice-worker.json` on a parity Item). */
+const WORKER_YES_NO_ID = "acme-demo-109-3";
+const WORKER_YES_NO = {
+  // The sample asked on #15 by gh-15, its words on #109.
+  ...(JSON.parse(readFileSync(new URL("../../fixtures/samples/question-choice-worker.json", import.meta.url), "utf8").replaceAll("#15", "#109").replaceAll("gh-15", "gh-109")) as Record<string, unknown>),
+  item: "acme-demo-109",
+  askedAt: "2026-10-30T09:59:40.000Z",
+};
+
 /** Board 5.14's strip of a Research Item at R1 (D6): its seven steps, as the engine numbers them. */
 const RESEARCH_STRIP: StepStrip = {
   marks: [
@@ -3785,6 +3794,39 @@ for (const viewport of PARITY_VIEWPORTS) {
       await card.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "the split card", `${shots}card-split.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("a Worker's yes or no is today's gold choice: Yes, No and Other, which opens the free answer (issue #62)", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { questions: { [WORKER_YES_NO_ID]: WORKER_YES_NO } });
+      const grew = await showCardOf(page, "acme-demo-109", WORKER_YES_NO_ID);
+      const card = page.getByTestId(`question-${WORKER_YES_NO_ID}`);
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("heading")).toHaveText(/^File the backend issue from backend-issue-draft\.md in acme\/api .*#109 as blocked by it\?$/);
+      // Yes and No answer on one press, as on every choice; Other is the third radio, and the free answer waits for it.
+      await expect(card.getByRole("radio")).toHaveText(["AYesRECOMMENDED", "BNo", "COther"]);
+      await expect(card.getByRole("radio").first()).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("textbox")).toHaveCount(0);
+      await expect(card.getByRole("button", { name: /clarify/i })).toHaveCount(0);
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a Worker's yes or no", `${shots}card-worker-yes-no.png`, { part: card });
+
+      await card.getByRole("radio", { name: "Other" }).click();
+      const other = card.getByRole("radio", { name: "Other" });
+      await expect(other).toHaveAttribute("aria-checked", "true");
+      const field = card.getByRole("textbox", { name: "Free answer" });
+      await expect(field).toBeFocused();
+      await expect(card.locator(`#attach-${WORKER_YES_NO_ID}`)).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Send" })).toBeVisible();
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      // Checked, it wears the chosen option's cyan.
+      await expect(other).toHaveCSS("border-top-color", CYAN);
+      await checkAndSave(page, "a Worker's yes or no with Other open", `${shots}card-worker-yes-no-other.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }
@@ -4447,7 +4489,8 @@ for (const viewport of PARITY_VIEWPORTS) {
 
 /*
  * User-flow P5 Task 8, board 3.9: Settings, Machines uses the same machine cards as the first launch, each with its
- * tick, its tool rows and agents at once, then Rescan, Test, and its details (clone folders, tool paths, QA address).
+ * tick, its tool rows and agents at once, then its actions together (Rescan, Up, Down, Test; issue #60), and its details
+ * (clone folders, tool paths with the PATH folded, QA address), side by side as the width grows.
  * Three machines: this one (all found), a WSL distro (all found), and an ssh machine whose GitHub is not signed in,
  * with its Test's eight steps open. Each viewport saves `settings-machines.png`.
  */
@@ -4484,9 +4527,17 @@ for (const viewport of PARITY_VIEWPORTS) {
         // The phone shows the section alone; its list, with the same mark, is one Back away.
         await expect(page.locator("[data-action=open-section][data-section=hosts]")).toContainText(/needs you/i);
       }
-      // One card per machine: the footer line holds the first clone folder and the QA address; the kind shows once.
+      // One card per machine: a shut card's footer line holds the first clone folder and the QA address; the kind shows
+      // once. Issue #60: open, a card shows each value once, in its field, and the machine's actions sit together:
+      // Rescan, Up, Down and Test.
+      const shut = page.locator('[data-machine="This machine"]');
+      await expect(shut.locator("[data-part=clone-folder-fact]")).toBeVisible();
+      await expect(shut.locator("[data-part=qa-address-fact]")).toBeVisible();
       await expect(card.locator("[data-part=clone-folder-fact]")).toBeVisible();
-      await expect(card.locator("[data-part=qa-address-fact]")).toBeVisible();
+      await card.locator("[data-action=toggle-host]").click();
+      await expect(card.locator("[data-part=clone-folder-fact]")).toHaveCount(0);
+      await expect(card.locator("[data-part=clone-root-path]")).toHaveCount(0);
+      await expect(card.getByRole("group", { name: "Actions of build-box" }).getByRole("button")).toHaveText(["Rescan", "Up", "Down", "Test"]);
       await expect(card.locator("[data-part=host-kind]")).toHaveCount(0);
       await card.getByRole("button", { name: "Test build-box" }).click();
       await expect(card.locator("[data-part=test-step]")).toHaveCount(8);

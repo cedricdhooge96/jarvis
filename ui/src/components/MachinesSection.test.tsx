@@ -151,7 +151,7 @@ describe("Settings, Machines: the same cards as the first launch (board 3.9)", (
     expect(sent.filter((request) => request.type === "host.test")).toEqual([expect.objectContaining({ kind: { type: "ssh", alias: "build-box" }, settings: box.settings })]);
   });
 
-  test("one card per machine: the footer line holds agents at once, the first clone folder, the QA address and Test; the kind shows once (P1)", () => {
+  test("one card per machine: agents at once on the card; the footer line holds the first clone folder, the QA address and Test; the kind shows once (P1, issue #60)", () => {
     mountShut([LOCAL, DISTRO]);
     const local = machine("This PC");
     const foot = local.querySelector<HTMLElement>("[data-host]")!;
@@ -159,19 +159,22 @@ describe("Settings, Machines: the same cards as the first launch (board 3.9)", (
     expect(getComputedStyle(foot).borderLeftWidth).toBe("0px");
     // P5-R36: a folder in the machine's home reads ~/….
     expect(foot.querySelector("[data-part=clone-folder-fact]")?.textContent).toBe("Clone folder~/Repositories");
-    // Final review Minor 2: the folder is the engine's (`cloneFolder`, P5-R24), not the first clone folder as set.
-    unmountAll();
-    mountShut([{ ...LOCAL, settings: { ...LOCAL.settings, cloneRoots: ["/home/reviewer-a", "/srv/code"] }, cloneFolder: "/home/reviewer-a/Repositories" }]);
-    expect(machine("This PC").querySelector("[data-part=clone-folder-fact]")?.textContent).toBe("Clone folder~/Repositories");
     expect(foot.querySelector("[data-part=qa-address-fact]")?.textContent).toBe("QA addressnone");
-    expect(within(foot).getByRole("button", { name: "More agents on This PC" })).toBeTruthy();
+    // Agents at once is the card's own labelled control (issue #60), not a part of the footer line.
+    expect(within(local).getByRole("button", { name: "More agents on This PC" })).toBeTruthy();
+    expect(within(foot).queryByRole("button", { name: "More agents on This PC" })).toBeNull();
     expect(within(foot).getByRole("button", { name: "Test This PC" })).toBeTruthy();
     expect(local.querySelector("[data-part=host-kind]")).toBeNull();
     // The kind shows once: the system the engine names (P5-R25).
     expect(local.textContent?.match(/Windows/g)).toHaveLength(1);
     // The fold is for editing only: shut, no field.
     expect(within(local).queryByRole("textbox")).toBeNull();
+    // Final review Minor 2: the folder is the engine's (`cloneFolder`, P5-R24), not the first clone folder as set.
+    unmountAll();
+    mountShut([{ ...LOCAL, settings: { ...LOCAL.settings, cloneRoots: ["/home/reviewer-a", "/srv/code"] }, cloneFolder: "/home/reviewer-a/Repositories" }, DISTRO]);
+    expect(machine("This PC").querySelector("[data-part=clone-folder-fact]")?.textContent).toBe("Clone folder~/Repositories");
   });
+
 
   test("a tool row that asks the user heads the list with the machines that need you, in gold (P2)", () => {
     const box: HostView = { ...LOCAL, name: "build-box", kind: { type: "ssh", alias: "build-box" }, auth: { ...LOCAL.auth!, gh: { loggedIn: false, login: null } } };
@@ -238,6 +241,10 @@ describe("the Hosts section", () => {
     const dock: HostView = { ...LOCAL, name: "This Mac", system: "macOS", probe: { ...LOCAL.probe!, path: launchd, pathFrom: "own", startedWithoutShellPath: true } };
     const shell: HostView = { ...LOCAL, probe: { ...LOCAL.probe!, path: ["/opt/homebrew/bin", ...launchd], pathFrom: "shell", startedWithoutShellPath: true } };
     mount([dock, shell]);
+    // Issue #60: a PATH longer than three folders folds; open, every folder shows.
+    for (const name of ["This Mac", "This PC"]) {
+      fireEvent.click(within(rowOf(name)).getByRole("button", { name: /^Show all \d+ PATH folders$/ }));
+    }
     const folders = (name: string) => [...rowOf(name).querySelectorAll("[data-part=helper-path] dd > span")].map((line) => line.textContent);
     expect(folders("This Mac")).toEqual(launchd);
     expect(folders("This PC")).toEqual(["/opt/homebrew/bin", ...launchd]);
@@ -964,20 +971,20 @@ describe("on a remote client", () => {
 
 });
 
-test("a clone folder's whole path shows under its field at every width, which a field may cut (M5)", async () => {
-  mount([{ ...LOCAL, settings: { ...LOCAL.settings, cloneRoots: ["/home/reviewer-a/Repositories/a-folder-with-a-long-name/and-more"] } }]);
+// Issue #60 (it replaced M5's copy of the path under its field): a clone folder shows once, in its field, which keeps
+// inside its row on a phone; the field scrolls a long path, as any field does.
+test("a long clone folder shows once, in its field, which keeps inside its row at every width", async () => {
+  const folder = "/home/reviewer-a/Repositories/a-folder-with-a-long-name/and-more";
+  mount([{ ...LOCAL, settings: { ...LOCAL.settings, cloneRoots: [folder] } }]);
   const row = document.querySelector<HTMLElement>("[data-part=clone-root]")!;
-  const path = row.querySelector<HTMLElement>("[data-part=clone-root-path]")!;
-  expect(path.textContent).toBe("/home/reviewer-a/Repositories/a-folder-with-a-long-name/and-more");
-  expect(within(row).getByRole("textbox")).toBeTruthy();
-  await atWindow(PHONE_WINDOW, () => {
-    expect(path.checkVisibility()).toBe(true);
-    expect(path.getBoundingClientRect().right).toBeLessThanOrEqual(row.getBoundingClientRect().right);
-  });
-  await atWindow(DESKTOP_WINDOW, () => {
-    expect(path.checkVisibility()).toBe(true);
-    expect(path.getBoundingClientRect().top).toBeGreaterThanOrEqual(within(row).getByRole("textbox").getBoundingClientRect().bottom);
-  });
+  const field = within(row).getByRole<HTMLInputElement>("textbox");
+  expect(field.value).toBe(folder);
+  expect(row.querySelector("[data-part=clone-root-path]")).toBeNull();
+  for (const window of [PHONE_WINDOW, DESKTOP_WINDOW]) {
+    await atWindow(window, () => {
+      expect(field.getBoundingClientRect().right).toBeLessThanOrEqual(row.getBoundingClientRect().right);
+    });
+  }
 });
 
 const DOWN: HostView = {
@@ -1005,7 +1012,7 @@ const isOpen = (name: string) => toggleOf(name).getAttribute("aria-expanded") ==
 const partOf = (name: string, part: string) => rowOf(name).querySelector(`[data-part=${part}]`)?.textContent ?? null;
 
 describe("a host's card", () => {
-  test("its footer says its place (in order), state and clones; shut, it holds nothing more", () => {
+  test("its footer says its place (in order), state and clones; shut, it holds no field", () => {
     mountShut([LOCAL, DISTRO]);
     // The machine card names it (board 3.9); its details' head says its place.
     expect([...document.querySelectorAll<HTMLElement>("[data-machine]")].map((card) => card.dataset["machine"])).toEqual(["This PC", "globex"]);
@@ -1014,9 +1021,9 @@ describe("a host's card", () => {
     expect([partOf("globex", "host-state"), partOf("globex", "clones-found")]).toEqual(["connecting", null]);
     expect([isOpen("This PC"), isOpen("globex")]).toEqual([false, false]);
     expect(within(rowOf("This PC")).queryByRole("textbox")).toBeNull();
-    // Board 3.9's footer line holds Test; Rescan is in the fold (P5-R27).
+    // The footer line holds the machine's actions together, shut too (issue #60: Rescan, Up, Down and Test in one place).
     expect(within(rowOf("This PC")).getByRole("button", { name: "Test This PC" })).toBeTruthy();
-    expect(within(rowOf("This PC")).queryByRole("button", { name: "Rescan This PC" })).toBeNull();
+    expect(within(rowOf("This PC")).getByRole("button", { name: "Rescan This PC" })).toBeTruthy();
   });
 
   test("its toggle opens its clone folders, tool paths and QA address, and shuts them again", async () => {
@@ -1080,22 +1087,24 @@ describe("a host's card", () => {
     expect(isOpen("acme-box")).toBe(false);
   });
 
-  test("the fold, named Details, holds Rescan, Up and Down at every width; no Remove (P5-R27, parity M6)", async () => {
+  test("the fold, named Details, holds the settings to edit; Rescan, Up and Down stay with Test on the footer line at every width; no Remove (issue #60, P5-R27)", async () => {
     mountShut([LOCAL, DISTRO]);
     const up = () => within(rowOf("globex")).queryByRole("button", { name: "Move globex up" });
     for (const window of [DESKTOP_WINDOW, PHONE_WINDOW]) {
       await atWindow(window, async () => {
         expect(isOpen("globex")).toBe(false);
-        expect(up()).toBeNull();
+        expect(up()).not.toBeNull();
+        expect(within(rowOf("globex")).queryByRole("textbox")).toBeNull();
         expect(toggleOf("globex").textContent).toContain("Details");
         await userEvent.click(toggleOf("globex"));
-        expect(up()).not.toBeNull();
-        expect(within(rowOf("globex")).getByRole("button", { name: "Rescan globex" })).toBeTruthy();
+        expect(within(rowOf("globex")).getAllByRole("textbox").length).toBeGreaterThan(0);
+        expect(within(rowOf("globex")).getAllByRole("button", { name: "Rescan globex" })).toHaveLength(1);
         expect(rowOf("globex").querySelector("[data-action=remove-host]")).toBeNull();
         await userEvent.click(toggleOf("globex"));
       });
     }
   });
+
 });
 
 describe("Re-check all", () => {
@@ -1255,4 +1264,73 @@ test("a host's clone count is muted whatever its state, and never breaks inside 
   expect(getComputedStyle(count).color).toBe("rgb(143, 166, 186)");
   expect(getComputedStyle(count).color).not.toBe(getComputedStyle(state).color);
   expect(getComputedStyle(count).whiteSpace).toBe("nowrap");
+});
+
+// Issue #60: Settings › Machines was the most cluttered screen. Each value shows once, the machine's actions sit
+// together, the summary line says what a glance needs, the PATH folds, and the cards use the width.
+describe("a machine card with less clutter (issue #60)", () => {
+  const machine = (name: string) => document.querySelector<HTMLElement>(`[data-machine="${name}"]`)!;
+  const PATH = ["/home/reviewer-a/.local/bin", "/home/reviewer-a/.cargo/bin", "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+
+  test("shut, the summary line holds the state, the clone folder and the QA address; open, each value shows once, in its own field", async () => {
+    // Two machines: the only one would open by itself.
+    mountShut([LOCAL, DISTRO]);
+    expect(partOf("This PC", "clone-folder-fact")).toBe("Clone folder~/Repositories");
+    expect(partOf("This PC", "qa-address-fact")).toBe("QA addressnone");
+    await userEvent.click(toggleOf("This PC"));
+    // The fields say them now: no fact on the summary line, no folder echoed as text under its field.
+    expect(rowOf("This PC").querySelector("[data-part=clone-folder-fact]")).toBeNull();
+    expect(rowOf("This PC").querySelector("[data-part=qa-address-fact]")).toBeNull();
+    expect(rowOf("This PC").querySelector("[data-part=clone-root-path]")).toBeNull();
+    expect(within(rowOf("This PC")).getAllByRole<HTMLInputElement>("textbox").filter((field) => field.value === "/home/reviewer-a/Repositories")).toHaveLength(1);
+    expect(within(rowOf("This PC")).getByText("connected")).toBeTruthy();
+  });
+
+  test("the machine's actions sit together in one group, shut or open: Rescan, Up, Down and Test", async () => {
+    mountShut([LOCAL, DISTRO]);
+    const actions = (name: string) => within(rowOf(name)).getByRole("group", { name: `Actions of ${name}` });
+    const words = (name: string) => [...actions(name).querySelectorAll<HTMLElement>("button")].map((button) => button.getAttribute("aria-label"));
+    expect(words("This PC")).toEqual(["Rescan This PC", "Move This PC up", "Move This PC down", "Test This PC"]);
+    await userEvent.click(toggleOf("globex"));
+    expect(words("globex")).toEqual(["Rescan globex", "Move globex up", "Move globex down", "Test globex"]);
+    // No second row of buttons in the fold.
+    expect(rowOf("globex").querySelectorAll("[data-action=rescan-host]")).toHaveLength(1);
+  });
+
+  test("agents at once is the card's own labelled control, not a part of the summary line", () => {
+    mountShut([LOCAL, DISTRO]);
+    const more = within(machine("This PC")).getByRole("button", { name: "More agents on This PC" });
+    expect(rowOf("This PC").contains(more)).toBe(false);
+    expect(within(machine("This PC")).getByText(/agents at once/i)).toBeTruthy();
+  });
+
+  test("the PATH folds: its count and the first three folders, a press shows them all and folds them again", async () => {
+    mount([{ ...LOCAL, probe: { ...LOCAL.probe!, path: PATH, pathFrom: "shell" } }]);
+    const folders = () => [...rowOf("This PC").querySelectorAll("[data-part=helper-path] dd > span")].map((line) => line.textContent);
+    expect(folders()).toEqual(PATH.slice(0, 3));
+    const fold = within(rowOf("This PC")).getByRole("button", { name: "Show all 8 PATH folders" });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(fold);
+    expect(folders()).toEqual(PATH);
+    await userEvent.click(within(rowOf("This PC")).getByRole("button", { name: "Show the first 3 PATH folders" }));
+    expect(folders()).toEqual(PATH.slice(0, 3));
+  });
+
+  test("a short PATH shows whole, with no fold", () => {
+    mount([{ ...LOCAL, probe: { ...LOCAL.probe!, path: PATH.slice(0, 3), pathFrom: "shell" } }]);
+    expect(within(rowOf("This PC")).queryByRole("button", { name: /PATH folders/ })).toBeNull();
+  });
+
+  // The maintainer, 2026-12-02: "Preferably 1 card horizontally, max 2": one a line at 1440, two only on a wider window.
+  test("the cards sit one a line at 1440 and on a phone", async () => {
+    await atWindow(DESKTOP_WINDOW, () => {
+      mountShut([LOCAL, DISTRO]);
+      const [first, second] = ["This PC", "globex"].map((name) => machine(name).getBoundingClientRect());
+      expect(second!.top).toBeGreaterThan(first!.bottom);
+    });
+    await atWindow(PHONE_WINDOW, () => {
+      const [first, second] = ["This PC", "globex"].map((name) => machine(name).getBoundingClientRect());
+      expect(second!.top).toBeGreaterThan(first!.bottom);
+    });
+  });
 });

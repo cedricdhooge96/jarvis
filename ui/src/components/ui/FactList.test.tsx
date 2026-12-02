@@ -67,22 +67,24 @@ test("FactList wrap is a profile card's facts: side by side, each term over its 
   });
 });
 
-test("FactList panel is About's facts: a bordered panel, three a row on a wide screen, one a row on the phone, a long path breaking anywhere", async () => {
+test("FactList panel is About's facts: a bordered panel, three a row in 1440's main, more on an ultra-wide one, one a row on the phone, a long path breaking anywhere (issue #60)", async () => {
   const path = "/home/reviewer-a/.local/share/dev.jarvis.hud/logs/a-very-long-folder-name-that-has-no-break-in-it/Jarvis.log";
   await atWindow(DESKTOP_WINDOW, () => {
     render(
-      <FactList look="panel" data-part="about-facts">
-        <FactList.Item term="Engine" kind="code">
-          v0.4.0
-        </FactList.Item>
-        <FactList.Item term="Protocol" kind="code">
-          4
-        </FactList.Item>
-        <FactList.Item term="GitHub">ok</FactList.Item>
-        <FactList.Item term="Log" kind="code">
-          {path}
-        </FactList.Item>
-      </FactList>,
+      <div data-testid="main" style={{ width: 1100 }}>
+        <FactList look="panel" data-part="about-facts">
+          <FactList.Item term="Engine" kind="code">
+            v0.4.0
+          </FactList.Item>
+          <FactList.Item term="Protocol" kind="code">
+            4
+          </FactList.Item>
+          <FactList.Item term="GitHub">ok</FactList.Item>
+          <FactList.Item term="Log" kind="code">
+            {path}
+          </FactList.Item>
+        </FactList>
+      </div>,
     );
     const term = screen.getByText("Engine");
     const fact = term.parentElement as HTMLElement;
@@ -95,8 +97,12 @@ test("FactList panel is About's facts: a bordered panel, three a row on a wide s
     expect(new Set(tops.slice(0, 3)).size).toBe(1);
     expect(tops[3]).toBeGreaterThan(tops[0]!);
     expect(getComputedStyle(list).gridTemplateColumns.split(" ")).toHaveLength(3);
+    // An ultra-wide main (3440's, beside the rail): more facts a row, no panel of three stretched 3000px wide.
+    screen.getByTestId("main").style.width = "3100px";
+    expect(getComputedStyle(list).gridTemplateColumns.split(" ").length).toBeGreaterThanOrEqual(6);
   });
   await atWindow(PHONE_WINDOW, () => {
+    screen.getByTestId("main").style.width = "";
     const list = screen.getByText("Engine").parentElement!.parentElement as HTMLElement;
     expect(getComputedStyle(list).gridTemplateColumns.split(" ")).toHaveLength(1);
     expect(screen.getByText(path).getBoundingClientRect().right).toBeLessThanOrEqual(list.getBoundingClientRect().right);

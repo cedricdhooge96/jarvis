@@ -6,6 +6,7 @@ import { repoAndNumber } from "../model/items";
 import { loadFixture } from "../transport/fixture";
 import { QuestionCard } from "./QuestionCard";
 import inboxAnswerClarifyJson from "../../../fixtures/samples/inbox-answer-clarify.json";
+import questionChoiceWorkerJson from "../../../fixtures/samples/question-choice-worker.json";
 import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Question } from "../protocol/generated/Question";
@@ -392,6 +393,65 @@ describe("a choice's options are a radio group", () => {
   });
 });
 
+// Issue #62: a Worker's yes or no is a choice of Yes and No, one press the answer, then Other, a radio that opens the free
+// answer with its paperclip; nothing is sent until the user's own words.
+describe("a Worker's yes or no offers Yes, No and Other", () => {
+  const worker: Question = { ...(questionChoiceWorkerJson as Question), item: "acme-demo-101" } as Question;
+  const mountWorker = () => mountApp({ fixture: seedWith({ questions: { "acme-demo-101-2": worker } }) });
+  const radiosOf = (card: HTMLElement) => within(card).getAllByRole<HTMLButtonElement>("radio");
+
+  test("Yes and No are the radios before Other, Yes recommended, no field and no clarify until Other", async () => {
+    mountWorker();
+    const card = await screen.findByTestId("question-acme-demo-101-2");
+
+    expect(radiosOf(card).map((radio) => radio.textContent)).toEqual(["AYesRECOMMENDED", "BNo", "COther"]);
+    expect(radiosOf(card).map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
+    expect(radiosOf(card).map((radio) => radio.tabIndex)).toEqual([0, -1, -1]);
+    expect(within(card).queryByRole("textbox")).toBeNull();
+    expect(within(card).queryByRole("button", { name: "I need to clarify" })).toBeNull();
+  });
+
+  test("one press on Yes sends Yes", async () => {
+    const app = mountWorker();
+    const card = await screen.findByTestId("question-acme-demo-101-2");
+
+    await act(async () => fireEvent.click(radiosOf(card)[0]!));
+
+    expect(docsWritten(app)).toMatchObject([{ kind: "answer", question: "acme-demo-101-2", answer: "Yes", attachments: [] }]);
+  });
+
+  test("Other is checked and opens the free answer with its paperclip, focused; Send sends the user's words", async () => {
+    const app = mountWorker();
+    const card = await screen.findByTestId("question-acme-demo-101-2");
+
+    await act(async () => fireEvent.click(radiosOf(card)[2]!));
+
+    expect(docsWritten(app)).toEqual([]);
+    expect(radiosOf(card).map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
+    const field = within(card).getByRole<HTMLInputElement>("textbox", { name: "Free answer" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(card.querySelector("#attach-acme-demo-101-2")).not.toBeNull();
+    fireEvent.change(field, { target: { value: "File it, but leave #101 unblocked" } });
+    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Send" })));
+
+    expect(docsWritten(app)).toMatchObject([{ kind: "answer", question: "acme-demo-101-2", answer: "File it, but leave #101 unblocked" }]);
+  });
+
+  test("a press on No after Other unchecks Other and sends No", async () => {
+    const app = mountWorker();
+    const card = await screen.findByTestId("question-acme-demo-101-2");
+    await act(async () => fireEvent.click(radiosOf(card)[2]!));
+    const release = app.transport.hold();
+
+    fireEvent.click(radiosOf(card)[1]!);
+
+    await waitFor(() => expect(radiosOf(card).map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]));
+    release();
+    await screen.findByTestId("row-acme-demo-101-2");
+    expect(docsWritten(app)).toMatchObject([{ answer: "No" }]);
+  });
+});
+
 // Issue #25: the card marks the option Jarvis recommends (its RECOMMENDED tag, and the radio group's first stop on the
 // phone and the desktop alike), and a ? beside it opens why and its evidence in the card, on a click, a tap or the
 // keyboard: a phone has no hover. The evidence then sits under its option, not loose under the options.
@@ -410,26 +470,26 @@ describe("the recommended option says why", () => {
     expect(radios.map((radio) => radio.textContent?.endsWith("RECOMMENDED"))).toEqual([false, false, true]);
     expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, -1, 0]);
 
-    const toggle = within(card).getByRole("button", { name: "About the recommendation" });
+    const toggle = within(card).getByRole("button", { name: "Help: the recommendation" });
     const help = helpOf(card)!;
-    expect(toggle.getAttribute("aria-controls")).toBe(help.id);
-    expect(help.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-describedby")).toBe(help.id);
+    expect(help.matches(":popover-open")).toBe(false);
     // The evidence is the recommendation's: it is in its help, and no loose line repeats it under the options.
     expect(within(card).getAllByText(SAMPLES.choice.evidence).map((line) => help.contains(line))).toEqual([true]);
 
     await userEvent.click(toggle);
-    expect(help.hidden).toBe(false);
+    expect(help.matches(":popover-open")).toBe(true);
     expect(help.textContent).toBe(`${SAMPLES.choice.why}${SAMPLES.choice.evidence}`);
     // The ? and its words sit with the recommended option.
     const holder = toggle.closest("[data-part=recommendation]")!;
     expect([holder.contains(radios[2]!), holder.contains(help), holder.contains(radios[0]!)]).toEqual([true, true, false]);
 
-    // The keyboard folds and opens it too.
+    // The keyboard closes and opens it too.
     toggle.focus();
     await userEvent.keyboard("{Enter}");
-    expect(help.hidden).toBe(true);
+    expect(help.matches(":popover-open")).toBe(false);
     await userEvent.keyboard(" ");
-    expect(help.hidden).toBe(false);
+    expect(help.matches(":popover-open")).toBe(true);
   });
 
   test("a yes/no confirm marks its recommended Yes, with why", async () => {
@@ -438,7 +498,7 @@ describe("the recommended option says why", () => {
     const options = [...card.querySelectorAll<HTMLButtonElement>('button[data-action="answer"]')];
     expect(options.map((option) => option.textContent)).toEqual(["AYesRECOMMENDED", "BNo"]);
 
-    await userEvent.click(within(card).getByRole("button", { name: "About the recommendation" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Help: the recommendation" }));
     expect(helpOf(card)?.textContent).toBe(`${SAMPLES.confirm.why}${SAMPLES.confirm.evidence}`);
   });
 
@@ -449,7 +509,7 @@ describe("the recommended option says why", () => {
 
     expect(within(card).getAllByRole("radio").map((radio) => radio.tabIndex)).toEqual([-1, -1, 0]);
     expect(within(card).getAllByRole("radio")[2]!.textContent).toBe("CAbove the table, right-alignedRECOMMENDED");
-    expect(within(card).queryByRole("button", { name: "About the recommendation" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Help: the recommendation" })).toBeNull();
     expect(within(card).getByText(SAMPLES.choice.evidence).tagName).toBe("P");
   });
 });

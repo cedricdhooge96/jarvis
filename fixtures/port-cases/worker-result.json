@@ -1,6 +1,6 @@
 {
     "rustOnly": true,
-    "about": "WorkerResult::parse (engine/src/domain/worker.rs): a Worker's last assistant text and the result line it ends on, or null. READY and QA carry the message above the line (the PR text), FIXED its Reply <key>: blocks. Since P1 Task 10 the engine opens the PR and pushes: a `PR:` line is no result, and a push refused is a plain BLOCKED.",
+    "about": "WorkerResult::parse (engine/src/domain/worker.rs): a Worker's last assistant text and the result line it ends on, or null. READY and QA carry the message above the line (the PR text), FIXED its Reply <key>: blocks, QUESTION its options (issue #62; none without an options part of two to five). Since P1 Task 10 the engine opens the PR and pushes: a `PR:` line is no result, and a push refused is a plain BLOCKED.",
     "cases": [
         { "text": "Opened it.\nPR: https://github.com/acme/demo/pull/12", "result": null },
         { "text": "PR: https://github.com/acme/demo/pull/12?notification=1#top", "result": null },
@@ -21,6 +21,9 @@
         { "text": "QUESTION: Which column sorts first? | recommended: Name", "result": { "kind": "question", "text": "Which column sorts first?", "recommended": "Name" } },
         { "text": "QUESTION: Keep a | b or | recommended: c? | recommended: c", "result": { "kind": "question", "text": "Keep a | b or | recommended: c?", "recommended": "c" } },
         { "text": "QUESTION: approve the spec at docs/spec.md", "result": { "kind": "question", "text": "approve the spec at docs/spec.md", "recommended": null } },
+        { "text": "The draft is ready.\nQUESTION: File the backend issue from the draft and mark #5475 as blocked by it? | options: Yes / No | recommended: Yes", "result": { "kind": "question", "text": "File the backend issue from the draft and mark #5475 as blocked by it?", "options": ["Yes", "No"], "recommended": "Yes" } },
+        { "text": "QUESTION: Which page size? | recommended: 50 | options: 10 / 50 / 100", "result": { "kind": "question", "text": "Which page size?", "options": ["10", "50", "100"], "recommended": "50" } },
+        { "text": "QUESTION: Ship it? | options: Yes", "result": { "kind": "question", "text": "Ship it? | options: Yes", "recommended": null } },
         { "text": "BLOCKED: no skill fix-issue", "result": { "kind": "blocked", "reason": "no skill fix-issue" } },
         { "text": "BLOCKED: G2 red after two fixes: the lint step and the type step", "result": { "kind": "blocked", "reason": "G2 red after two fixes: the lint step and the type step" } },
         { "text": "PR: https://github.com/acme/demo/pull/12\nThat is all, have a nice day.", "result": null },

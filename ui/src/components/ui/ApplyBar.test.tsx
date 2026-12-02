@@ -186,9 +186,9 @@ test("applied with onDismiss: an icon button named Dismiss, its tip the same wor
     expect(dismiss.nextElementSibling?.getAttribute("role")).toBe("tooltip");
     expect(dismiss.nextElementSibling?.textContent).toBe("Dismiss");
     expect(dismiss.getBoundingClientRect().left).toBeGreaterThan(undo.getBoundingClientRect().right);
-    // The content's end: the bar's padding, or the container's 6xl on a window wider than that.
+    // The content's end: the bar's padding, as the section's content above it takes the main's whole width (issue #60).
     const box = barOf().getBoundingClientRect();
-    expect(dismiss.getBoundingClientRect().right).toBe(box.left + 20 + Math.min(1152, box.width - 40));
+    expect(dismiss.getBoundingClientRect().right).toBe(box.right - 20);
     await userEvent.click(dismiss);
     expect(pressed).toEqual(["dismiss"]);
   });
@@ -201,14 +201,14 @@ test("the keys reach Undo, then Dismiss, as they show; the heading takes a focus
   expect(barOf().querySelector<HTMLElement>("[data-part=heading]")!.tabIndex).toBe(-1);
 });
 
-test("on a very wide window the bar's content stops where the section's does: 1152px from its 20px padding", async () => {
-  await at(2560, 1440, () => {
+test("on an ultra-wide window the bar's content ends where the section's does: the bar's width less its 20px padding (issue #60)", async () => {
+  await at(3440, 1440, () => {
     render(bar({ mode: "applied", heading: "1 change applied", onDismiss: () => undefined }));
     const box = barOf().getBoundingClientRect();
     const dismiss = actionOf("dismiss-settings-bar")!.getBoundingClientRect();
 
-    expect(box.width).toBe(2560);
-    expect(dismiss.right).toBe(box.left + 20 + 1152);
+    expect(box.width).toBe(3440);
+    expect(dismiss.right).toBe(box.right - 20);
   });
 });
 

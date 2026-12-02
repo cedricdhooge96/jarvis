@@ -42,6 +42,7 @@ use super::routing::{
     self, Bounds, PendingEscalation, Route, RouteTry, RoutedRole, RoutingLine, Tier, TryResult,
 };
 use super::template::TemplateError;
+use super::worker_question::QuestionLine;
 
 /// `claude agents --json --all`: the stopped rows too.
 pub(crate) const AGENTS_ARGV: [&str; 4] = ["claude", "agents", "--json", "--all"];
@@ -724,13 +725,9 @@ pub(crate) enum WorkerResult {
         /// Each disputed finding's key and the Worker's reason.
         disputes: Vec<(ThreadKey, String)>,
     },
-    /// `QUESTION: <text> | recommended: <x>`.
-    Question {
-        /// The question.
-        text: String,
-        /// The Worker's own answer; none without the ` | recommended: ` part.
-        recommended: Option<String>,
-    },
+    /// `QUESTION: <text> | options: <a> / <b> | recommended: <x>`, its parts optional
+    /// (`worker_question`, issue #62).
+    Question(QuestionLine),
     /// `BLOCKED: <reason>`.
     Blocked(String),
 }
@@ -772,18 +769,7 @@ impl WorkerResult {
             });
         }
         if let Some(rest) = line.strip_prefix("QUESTION:") {
-            let rest = rest.trim();
-            let (text, recommended) = match rest.rsplit_once(" | recommended: ") {
-                Some((text, recommended)) => (
-                    text.trim(),
-                    Some(recommended.trim()).filter(|r| !r.is_empty()),
-                ),
-                None => (rest, None),
-            };
-            return (!text.is_empty()).then(|| Self::Question {
-                text: text.to_owned(),
-                recommended: recommended.map(str::to_owned),
-            });
+            return QuestionLine::read(rest).map(Self::Question);
         }
         let reason = line.strip_prefix("BLOCKED:")?.trim();
         Some(Self::Blocked(reason.to_owned()))
@@ -2016,6 +2002,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use crate::domain::repo_settings::{ConflictWay, RepoSettings};
+    use crate::domain::worker_question::QuestionLine;
     use serde_json::{Value, json};
 
     use std::collections::BTreeMap;
@@ -2086,10 +2073,16 @@ mod tests {
                     })
                     .collect(),
             }),
-            "question" => Some(WorkerResult::Question {
+            "question" => Some(WorkerResult::Question(QuestionLine {
                 text: text("text"),
+                options: result["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|option| option.as_str().unwrap().to_owned())
+                    .collect(),
                 recommended: result["recommended"].as_str().map(str::to_owned),
-            }),
+            })),
             "blocked" => Some(WorkerResult::Blocked(text("reason"))),
             other => panic!("unknown kind {other}"),
         }

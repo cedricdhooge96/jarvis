@@ -101,6 +101,7 @@ pub(crate) mod transcript;
 pub(crate) mod trust;
 pub mod umbrella;
 pub mod worker;
+pub(crate) mod worker_question;
 mod workspace;
 
 pub(crate) use board::{

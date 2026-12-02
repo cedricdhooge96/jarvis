@@ -1,0 +1,14 @@
+{
+  "kind": "choice",
+  "item": "acme-demo-15",
+  "question": "File the backend issue from backend-issue-draft.md in acme/api (assign ann, project \"Backend\"), and mark #15 as blocked by it?",
+  "recommended": "Yes",
+  "evidence": "asked by worker gh-15",
+  "why": "The draft is complete and #15 cannot ship before the endpoint exists.",
+  "options": [
+    "Yes",
+    "No"
+  ],
+  "draft": null,
+  "askedAt": "2026-11-01T12:00:00.000Z"
+}

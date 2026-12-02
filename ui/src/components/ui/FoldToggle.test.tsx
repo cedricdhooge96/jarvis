@@ -145,33 +145,3 @@ test("FoldToggle with a word shows it after its box, and keeps its label as its 
   expect(toggle.textContent).toBe("+Details");
   expect(getComputedStyle(toggle.lastElementChild!).textTransform).toBe("uppercase");
 });
-
-function Helping() {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <>
-      <FoldToggle.Help expanded={expanded} onToggle={() => setExpanded((open) => !open)} label="About Parts" controls="parts-help" />
-      <p id="parts-help" hidden={!expanded}>
-        A folder of a monorepo.
-      </p>
-    </>
-  );
-}
-
-// Issue #6: help's toggle is the fold's box with a ? in it, named About <what>; cyan and tinted while its help is open.
-test("FoldToggle.Help is a named ? box, in the accent and tinted while its help is open", async () => {
-  render(<Helping />);
-  const toggle = screen.getByRole("button", { name: "About Parts" });
-  const box = toggle.firstElementChild as HTMLElement;
-
-  expect([box.textContent, box.getAttribute("aria-hidden"), toggle.getAttribute("aria-expanded"), toggle.getAttribute("aria-controls")]).toEqual(["?", "true", "false", "parts-help"]);
-  expect([toggle.getBoundingClientRect().width, box.getBoundingClientRect().width]).toEqual([44, 24]);
-  const shut = getComputedStyle(box).backgroundColor;
-
-  await userEvent.click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(getComputedStyle(box).borderColor).toBe("rgb(79, 216, 255)");
-  expect(getComputedStyle(box).backgroundColor).not.toBe(shut);
-  // Icon-only, so its name is its tooltip too (spec item 11).
-  expect((toggle.nextElementSibling as HTMLElement | null)?.textContent).toBe("About Parts");
-});

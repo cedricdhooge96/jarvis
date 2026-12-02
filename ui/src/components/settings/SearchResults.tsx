@@ -2,6 +2,7 @@ import type { ShownSetting } from "../../model/settings/rows";
 import type { SectionId, SectionRow } from "../../model/settings/sections";
 import type { SettingKey } from "../../model/settings/settings";
 import { searchHeading } from "../../model/settings/find";
+import { Columns } from "../ui/Columns";
 import { Dialog } from "../ui/Dialog";
 import { Label } from "../ui/Label";
 import { SectionLink } from "../ui/SectionNav";
@@ -42,11 +43,12 @@ export function SearchResults({ query, settings, sections, onOpen, onOpenSection
       {settings.length === 0 ? null : (
         <div className="flex min-w-0 flex-col gap-1.5">
           <Label as="p">SETTINGS</Label>
-          <div className="min-w-0">
+          {/* The links side by side as the width grows (issue #60). */}
+          <Columns look="rows">
             {settings.map((shown) => (
               <ShownSettingLink key={shown.setting.key} shown={shown} onOpen={() => onOpen(shown.setting.key)} />
             ))}
-          </div>
+          </Columns>
         </div>
       )}
     </Dialog.Section>

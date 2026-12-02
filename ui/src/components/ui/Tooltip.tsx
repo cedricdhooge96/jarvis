@@ -49,8 +49,16 @@ export type TooltipTriggerProps<E extends HTMLElement> = {
   onBlur?: ((event: FocusEvent<E>) => void) | undefined;
 };
 
-/** Puts `shown` under `anchor` (or over it with no room below), centred on it and kept inside the window. */
-function place(shown: HTMLElement, anchor: HTMLElement): void {
+/** Whether the page's last input was a key: a focus that follows it shows a tip (or a help's words, `Help`). */
+export function lastInputWasKeyboard(): boolean {
+  return lastInputWasKey;
+}
+
+/**
+ * Puts `shown` under `anchor` (or over it with no room below), centred on it and kept inside the window: a tip, and a
+ * help's words (`Help`, issue #61), each through the two custom properties `--tip-x` and `--tip-y`.
+ */
+export function placeBeside(shown: HTMLElement, anchor: HTMLElement): void {
   const at = anchor.getBoundingClientRect();
   const size = shown.getBoundingClientRect();
   const width = document.documentElement.clientWidth;
@@ -103,7 +111,7 @@ export function useTooltip<E extends HTMLElement>(
     if (popover && !shown.matches(":popover-open")) {
       shown.showPopover();
     }
-    place(shown, anchor);
+    placeBeside(shown, anchor);
     // Escape hides it, wherever the focus is, and is left to the page (a Dialog's own Escape). A
     // held Escape's repeats are no new press: the tip a returned focus just showed stays.
     const escaped = (event: KeyboardEvent) => {
@@ -176,6 +184,6 @@ export function useTooltip<E extends HTMLElement>(
 }
 
 /** Whether the browser has the popover API (the top layer); else the tip is a plain fixed element. Read each time: a test takes it away. */
-function supportsPopover(): boolean {
+export function supportsPopover(): boolean {
   return typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
 }
