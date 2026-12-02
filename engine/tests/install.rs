@@ -556,20 +556,67 @@ fn hanging_install(
     (engine, github, host, download)
 }
 
+/// The engine `engine`'s local helper (its child `<engine> host`), stopped (`SIGSTOP`) until
+/// the guard drops: a call it runs can neither end nor report its `exit` meanwhile.
+struct FrozenHelper(u32);
+
+impl FrozenHelper {
+    fn of(engine: &common::Engine) -> Self {
+        let parent = engine.child.as_ref().expect("a spawned engine").id();
+        let out = Command::new("ps")
+            .args(["-A", "-o", "pid=,ppid=,args="])
+            .output()
+            .unwrap();
+        let helpers: Vec<u32> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let child = words.next()?.parse().ok()?;
+                let parent_of: u32 = words.next()?.parse().ok()?;
+                let args: Vec<&str> = words.collect();
+                (parent_of == parent && args.len() == 2 && args[1] == "host").then_some(child)
+            })
+            .collect();
+        let [helper] = helpers[..] else {
+            panic!("one local helper of engine {parent}: {helpers:?}");
+        };
+        signal(helper, "-STOP");
+        Self(helper)
+    }
+}
+
+impl Drop for FrozenHelper {
+    fn drop(&mut self) {
+        signal(self.0, "-CONT");
+    }
+}
+
+fn signal(pid: u32, signal: &str) {
+    let status = Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success(), "kill {signal} {pid}");
+}
+
 /// Review M4, M5: `tool.cancel` stops a running install: the action reads `failed`,
 /// `cancelled`, once its installer's group is gone, and an install of the same tool pressed
 /// while the cancelled one still ends is refused (two never write `~/.local/bin` at once).
+/// The helper is held stopped across both requests, so the cancelled install cannot end
+/// before the second press reaches the engine, however slow the machine (issue #71).
 #[test]
 fn tool_cancel_stops_the_install_and_a_new_one_waits_for_its_end() {
     let site = common::Site::new();
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let (mut engine, _github, host, base) = hanging_install(&site, &silent);
 
+    let frozen = FrozenHelper::of(&engine);
     engine.send(&json!({"type": "tool.cancel", "req": "c", "host": host, "tool": "claude"}));
     engine.send(&json!({"type": "tool.install", "req": "again", "host": host, "tool": "claude"}));
 
     assert_eq!(engine.reply_to("c")["ok"], true);
     let again = engine.reply_to("again");
+    drop(frozen);
     assert_eq!(again["ok"], false, "{again}");
     assert_eq!(again["error"]["code"], "invalid", "{again}");
     // The state, not the next frame: a fast end's snapshot may go out before the replies.

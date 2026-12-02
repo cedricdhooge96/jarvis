@@ -6,9 +6,10 @@
 //! never diff against themselves; then one probe per `poll_interval` of the scope's budget.
 //! A probe that sees no change is one [`WorkOutcome::Probed`]. One that sees a change reads
 //! only what changed: the issues of the changed, gone and added keys, the scope once when
-//! keys were added (for their board fields), and the rating facts of each changed Item the
-//! Run holds a rating for or whose row is of a rated Class (its rating may be running; not a
-//! parked one), whose hash decides whether its text changed;
+//! keys were added (for their board fields; an Item that read finds with no issue read yet,
+//! one that came after the probe, has its issue read too, issue #71), and the rating facts of
+//! each changed Item the Run holds a rating for or whose row is of a rated Class (its rating
+//! may be running; not a parked one), whose hash decides whether its text changed;
 //! then it classifies every entry again, runs the On Hold step for the Items it now holds
 //! (not a parked one), and sends one [`WorkOutcome::Changed`]. Its baseline is that probe,
 //! with the moves the Run made and the blockers of each Item it now holds, so its own writes
@@ -2389,7 +2390,7 @@ impl Poll {
         probe: &BoardProbe,
     ) -> Result<BoardChange, ReadError> {
         let (mut items, board) = self.scope_items(diff, probe).await?;
-        let (issues, gone) = self.issues_after(diff).await?;
+        let (issues, gone) = self.issues_after(diff, &items).await?;
         let rows = self.rows(&entries_of(&items, &issues));
         let hashes = self.hashes(&diff.changed, &rows, board.as_ref()).await?;
         // A guarded card the board shows with another Status now is forgotten.
@@ -2492,19 +2493,17 @@ impl Poll {
         Ok((items, self.board.clone()))
     }
 
-    /// The issues after `diff`: the added and changed ones read again, the gone ones dropped,
-    /// and how each gone Item ends, from its issue read again.
+    /// The issues after `diff`: the added and changed ones read again (and each of `items`,
+    /// the scope as this change read it, that no earlier read holds:
+    /// [`ProbeDiff::issues_to_read`]), the gone ones dropped, and how each gone Item ends,
+    /// from its issue read again.
     async fn issues_after(
         &self,
         diff: &ProbeDiff,
+        items: &[ScopeItem],
     ) -> Result<(BTreeMap<IssueKey, Option<Issue>>, BTreeMap<ItemId, GoneAs>), ReadError> {
-        let keys: Vec<IssueKey> = diff
-            .added
-            .iter()
-            .chain(&diff.changed)
-            .chain(&diff.gone)
-            .cloned()
-            .collect();
+        let scope: Vec<IssueKey> = items.iter().filter_map(key_of).collect();
+        let keys = diff.issues_to_read(&scope, |key| self.issues.contains_key(key));
         let mut read = read_issues_of(&self.github, &keys, CallKind::Probe).await?;
         let gone = gone_as(&diff.gone, &read);
         let mut issues = self.issues.clone();

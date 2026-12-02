@@ -203,6 +203,29 @@ pub struct ProbeDiff {
 }
 
 impl ProbeDiff {
+    /// The issues a change reads: the added, changed and gone ones, and each Item of `scope`
+    /// (the scope as the change read it afresh) whose issue no earlier read holds (`known`):
+    /// an Item that came on the board between the probe and that read is read too, never
+    /// left with no issue (which reads as "issue not readable with this token", issue #71).
+    /// Each once, in that order.
+    #[must_use]
+    pub(crate) fn issues_to_read(
+        &self,
+        scope: &[IssueKey],
+        known: impl Fn(&IssueKey) -> bool,
+    ) -> Vec<IssueKey> {
+        let mut seen = BTreeSet::new();
+        let unread = scope.iter().filter(|key| !known(key));
+        self.added
+            .iter()
+            .chain(&self.changed)
+            .chain(&self.gone)
+            .chain(unread)
+            .filter(|key| seen.insert((*key).clone()))
+            .cloned()
+            .collect()
+    }
+
     /// Whether nothing on the board changed: the [`ProbeDiff::pulls`] are no board change
     /// (a pushed head reads that PR, it does not read the board again).
     #[must_use]
@@ -362,6 +385,38 @@ mod tests {
 
     fn keys(texts: &[&str]) -> Vec<IssueKey> {
         texts.iter().map(|text| key(text)).collect()
+    }
+
+    /// Issue #71: the probe saw #20 come; the scope, read again for it, holds #17 too, which
+    /// came on the board after the probe. #17's issue is read with #20's, the changed and the
+    /// gone ones; #10, read before, is not.
+    #[test]
+    fn an_item_that_came_after_the_probe_has_its_issue_read_with_the_change() {
+        let diff = ProbeDiff {
+            added: keys(&["acme/demo#20"]),
+            changed: keys(&["acme/demo#22"]),
+            gone: keys(&["acme/demo#9"]),
+            pulls: Vec::new(),
+        };
+        let scope = keys(&[
+            "acme/demo#10",
+            "acme/demo#17",
+            "acme/demo#20",
+            "acme/demo#22",
+        ]);
+        let known = keys(&["acme/demo#9", "acme/demo#10", "acme/demo#22"]);
+
+        let read = diff.issues_to_read(&scope, |key| known.contains(key));
+
+        assert_eq!(
+            read,
+            keys(&[
+                "acme/demo#20",
+                "acme/demo#22",
+                "acme/demo#9",
+                "acme/demo#17"
+            ])
+        );
     }
 
     /// A case's probe as its lines say it: a project's items with their Status and

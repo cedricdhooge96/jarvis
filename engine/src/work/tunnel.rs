@@ -397,6 +397,17 @@ mod tests {
         }
     }
 
+    /// Waits until a connect to `port` is refused: nothing listens there. Read until refused,
+    /// not once: Linux ends a killed process's listening socket a moment after the process is
+    /// reaped (a listener no process holds answered a connect under load, issue #71).
+    async fn unheard(port: u16) {
+        let deadline = Instant::now() + WAIT;
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(Instant::now() < deadline, "port {port} still listens");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     /// Waits until `port` can be bound: whatever held it is gone.
     async fn freed(port: u16) {
         let deadline = Instant::now() + WAIT;
@@ -571,10 +582,7 @@ mod tests {
         // take the freed port as its local port (both draw from the kernel's ephemeral range),
         // and a bind then fails beside it with or without SO_REUSEADDR (CI run 46312888624, under
         // 16 nextest threads). Such a socket never listens, so a connect is still refused.
-        assert!(
-            TcpStream::connect(("127.0.0.1", port)).is_err(),
-            "port {port} is free"
-        );
+        unheard(port).await;
         assert!(failed.try_recv().is_err(), "an ended tunnel is no failure");
     }
 
