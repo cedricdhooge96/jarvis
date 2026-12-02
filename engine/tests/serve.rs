@@ -1063,7 +1063,8 @@ fn committed(engine: &mut Engine, frame: &Value) -> (Value, Value) {
 /// Reads snapshots from `snapshot` (the newest the test holds) on until the first
 /// repository's first clone is in the state `kind`; returns that snapshot. The state, not the
 /// next frame: under load the clone can land before the commit's reply, in the snapshot
-/// `committed` returned (issue #71).
+/// `committed` returned (issue #71). Only the Unix clone tests use it.
+#[cfg(unix)]
 fn until_first_clone(engine: &Engine, mut snapshot: Value, kind: &str) -> Value {
     let deadline = Instant::now() + READ_TIMEOUT;
     while snapshot["repos"][0]["clones"][0]["state"]["kind"] != kind {
