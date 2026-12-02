@@ -43,7 +43,7 @@ use super::repo_settings::RepoSettings;
 use super::routing::{self, FenceId, RoutedRole, Tier};
 use super::rules::Work;
 use super::worker::TakenAnswer;
-use super::worker_tools;
+use super::{claims, worker_tools};
 
 /// The reviewer's word on a plan.
 // The variants carry no doc comments: `schemars` writes a documented unit variant as a `oneOf`
@@ -288,6 +288,7 @@ pub(crate) fn plan_review_prompt(input: &ReviewInput<'_>) -> String {
          `question` (what only the user can decide; empty unless you doubt)."
             .to_owned(),
         worker_tools::reviewer_rule(),
+        claims::reviewer_rule(),
     ];
     if input.request.is_some() {
         rules.push(
@@ -681,6 +682,11 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("repository clone"), "{text}");
+        // Issue #92: an unmarked claim, or an assumed one a command can measure, is a finding.
+        assert!(
+            text.contains(&crate::domain::claims::reviewer_rule()),
+            "{text}"
+        );
         assert!(!text.lines().any(|line| line == "Rules: approve"));
         assert!(text.contains("# Review a plan"));
         assert_eq!(

@@ -91,6 +91,10 @@ pub struct PlanDetail {
     pub risks: Vec<(String, String)>,
     /// The alternatives the planner rejected, and why.
     pub rejected: Vec<(String, String)>,
+    /// The claims the approach depends on (issue #92, `claims`): each line's label its mark,
+    /// `measured` or `assumed`. Empty in a card stored before it.
+    #[serde(default)]
+    pub claims: Vec<(String, String)>,
     /// The plan reviewer's findings.
     pub findings: Vec<(String, String)>,
 }
@@ -310,6 +314,7 @@ pub fn card_of(text: &str, title: &str, review: PlanReview, shape: PlanShape<'_>
             always_never: labelled("always and never"),
             risks: on_card("risks", PlanField::Risks),
             rejected: labelled("rejected"),
+            claims: labelled("claims"),
             findings: Vec::new(),
         },
     }
@@ -659,6 +664,30 @@ mod tests {
             [("low".to_owned(), "none known".to_owned())]
         );
         assert_eq!(card.detail.steps, [("1".to_owned(), NOT_GIVEN.to_owned())]);
+    }
+
+    /// Issue #92: the detail shows each claim the approach depends on with its mark.
+    #[test]
+    fn the_detail_shows_each_claim_with_its_mark() {
+        let text = format!(
+            "{EVERY_FIELD}\n\n## Detail\n\n### Claims\n- assumed: The app exits without its \
+             secret (measure: `SECRET= npm start`)\n- measured: The config reads SECRET \
+             (`src/config.ts:3`)\n"
+        );
+        let card = card_of(&text, "t", approve(), PlanShape::FEATURE);
+        assert_eq!(
+            card.detail.claims,
+            [
+                (
+                    "assumed".to_owned(),
+                    "The app exits without its secret (measure: `SECRET= npm start`)".to_owned()
+                ),
+                (
+                    "measured".to_owned(),
+                    "The config reads SECRET (`src/config.ts:3`)".to_owned()
+                ),
+            ]
+        );
     }
 
     /// Board 5.4, D8: Quick fix's card leads with Done when, then Changes and Not doing, at

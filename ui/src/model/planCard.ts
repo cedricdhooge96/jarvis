@@ -130,6 +130,8 @@ const DETAIL_SECTIONS: readonly (readonly [string, keyof PlanDetail])[] = [
   ["Tests", "tests"],
   ["Always / never", "alwaysNever"],
   ["Risks", "risks"],
+  // Issue #92: each claim the approach depends on, `measured` or `assumed`.
+  ["Claims", "claims"],
   ["Rejected", "rejected"],
   ["Reviewer findings", "findings"],
 ];

@@ -24,6 +24,7 @@ use ts_rs::TS;
 
 use super::ai_reviewer::AiReviewer;
 use super::board::{Blocker, IssueState, LinkedPr, PullRequestState};
+use super::claims;
 use super::cli_agent::{AgentCall, AgentResult, CliAgent, ToolPolicy, UsdCap};
 use super::flow::{RaterSettings, ResolvedFlow, StepSettings};
 use super::ids::{ItemId, QuestionId, RepoName, Timestamp};
@@ -1196,6 +1197,7 @@ fn project_rules(input: &RaterInput<'_>) -> String {
              {NO_WORKER_RULES}"
         ),
         format!("- The project item fields the engine read: {board}."),
+        claims::RECOMMENDATION_RULE.to_owned(),
     ];
     if input.pr.is_some() {
         lines.push(format!("- The linked PR: {PR_RULE}"));
@@ -2297,6 +2299,8 @@ mod tests {
             "- The Item: #101 in acme/demo. Return n as 101.",
             "- Your cwd is the repository clone /home/reviewer-a/src/demo, at the default branch",
             "- The project item fields the engine read: Release, Size.",
+            // Issue #92: a recommended option names the rule it was checked against.
+            crate::domain::claims::RECOMMENDATION_RULE,
         ] {
             assert!(prompt.contains(line), "{line}\n{prompt}");
         }

@@ -30,6 +30,11 @@ risks: Array<[string, string]>,
  */
 rejected: Array<[string, string]>, 
 /**
+ * The claims the approach depends on (issue #92, `claims`): each line's label its mark,
+ * `measured` or `assumed`. Empty in a card stored before it.
+ */
+claims: Array<[string, string]>, 
+/**
  * The plan reviewer's findings.
  */
 findings: Array<[string, string]>, };

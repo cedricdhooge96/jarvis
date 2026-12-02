@@ -32,7 +32,7 @@ use super::question::Question;
 use super::rating::PlanNeed;
 use super::routing::{self, FenceId};
 use super::worker::{Role, StartKind, TakenAnswer};
-use super::worker_tools;
+use super::{claims, worker_tools};
 
 /// The last line of a planner's turn that holds a plan.
 pub(crate) const PLAN_DONE: &str = "PLAN: done";
@@ -226,12 +226,16 @@ impl WorkPlan {
         )
     }
 
-    /// The file the Item's Worker reads, staged on the host: the planner's text, then
-    /// `## Your decisions` with one line `<question>: <answer>` per decision (a line that says
-    /// so when the card had no point).
+    /// The file the Item's Worker reads, staged on the host: the claims it measures first when
+    /// the plan holds an assumed one (issue #92, `claims::measure_first_text`), the planner's
+    /// text, then `## Your decisions` with one line `<question>: <answer>` per decision (a line
+    /// that says so when the card had no point).
     #[must_use]
     pub(crate) fn staged_text(&self) -> String {
-        let mut text = format!("{}\n\n{YOUR_DECISIONS}\n\n", self.text.trim_end());
+        let mut text = claims::measure_first_text(&claims::assumed_in(&self.text))
+            .map(|first| format!("{first}\n"))
+            .unwrap_or_default();
+        let _ = write!(text, "{}\n\n{YOUR_DECISIONS}\n\n", self.text.trim_end());
         if self.decisions.is_empty() {
             text.push_str(NO_DECISIONS);
             text.push('\n');
@@ -818,6 +822,7 @@ pub(crate) fn planner_prompt(input: &PlannerInput<'_>) -> String {
         ),
         format!("- {NO_SEPARATOR}"),
         worker_tools::planner_rule(),
+        claims::planner_rule(),
     ];
     if input.design_pick.is_some() {
         rules.push(
@@ -1201,6 +1206,35 @@ mod tests {
         );
     }
 
+    /// Issue #92: a plan with an assumed claim is staged with the claim to measure first, above
+    /// the plan; a plan with only measured claims is staged as it is.
+    #[test]
+    fn the_staged_text_starts_with_the_assumed_claims_to_measure() {
+        let text = "## Outcome\nThe pod exits.\n\n### Claims\n- assumed: The framework exits \
+                    without its secret (measure: `SECRET= npm start`)\n- measured: The config \
+                    reads SECRET (`src/config.ts:3`)\n";
+        let staged = WorkPlan::written(text.to_owned(), None).staged_text();
+        assert!(
+            staged.starts_with(crate::domain::claims::MEASURE_FIRST),
+            "{staged}"
+        );
+        let first = staged
+            .find("- The framework exits without its secret")
+            .unwrap();
+        assert!(first < staged.find("## Outcome").unwrap(), "{staged}");
+        assert!(
+            !staged[..first].contains("The config reads SECRET"),
+            "{staged}"
+        );
+        assert!(staged.ends_with("## Your decisions\n\nNone: the plan had no open point.\n"));
+        let measured = "## Outcome\nA.\n\n### Claims\n- measured: A is B (`a.rs:1`)\n";
+        assert!(
+            WorkPlan::written(measured.to_owned(), None)
+                .staged_text()
+                .starts_with("## Outcome"),
+        );
+    }
+
     /// Only the user approves a plan: a plan a store of schema 6 holds as the reviewer's is
     /// no approved plan.
     #[test]
@@ -1262,6 +1296,8 @@ mod tests {
         assert!(text[rules..text_at].contains("at most 120 words together"));
         // Issue #93: the Worker contract, outside the fence.
         assert!(text[rules..text_at].contains(&crate::domain::worker_tools::planner_rule()));
+        // Issue #92: each claim the approach depends on is marked, outside the fence.
+        assert!(text[rules..text_at].contains(&crate::domain::claims::planner_rule()));
         assert!(!text.contains("description: "), "no frontmatter");
         assert_eq!(
             lines.last().copied(),
