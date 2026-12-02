@@ -3136,6 +3136,10 @@ fn under_the_guard_an_approval_runs_no_claude_call() {
 /// A Worker's result line once its work is committed: the engine publishes it (P1 Task 10).
 const PR_171: &str = "READY: 5f06c59";
 
+/// The line [`PR_171`] reaches the log as: the fake Worker names its own commit on top of
+/// `origin/main` (issue #90).
+const READY_171: &str = "READY: b6621c6";
+
 /// A Worker that ends its first turn on `text` after `delay_ms`, and answers a resume whose
 /// stdin starts with `The user` with [`PR_171`].
 fn replying(delay_ms: u64, text: &str) -> Value {
@@ -3240,7 +3244,7 @@ fn an_answer_to_a_workers_question_is_sent_when_its_turn_ended() {
         resumes[0]["stdin"],
         "The user answered your question \"Which schema?\" on the HUD: \"the new one\""
     );
-    let line = format!("gh-17: {PR_171}");
+    let line = format!("gh-17: {READY_171}");
     let done = engine.until(|frame| {
         has_line(frame, "acme-demo-17", &line)
             && item(frame, "acme-demo-17")["class"] == "in-review"
@@ -3389,7 +3393,7 @@ fn a_message_after_the_pr_line_resumes_the_done_worker() {
         resumes[0]["stdin"],
         "The user wrote on the HUD: \"Add a changelog line.\""
     );
-    let line = format!("gh-17: {PR_171}");
+    let line = format!("gh-17: {READY_171}");
     let after = engine.until(|frame| has_line(frame, "acme-demo-17", &line));
     assert_eq!(item(&after, "acme-demo-17")["class"], "in-review");
     // The fake opened a new PR (P1 Task 10): its number is the fake's next one.
@@ -5192,7 +5196,7 @@ fn a_thread_on_pr_31_resumes_gh_21_with_the_fix_text() {
         "{stdin}"
     );
     assert!(
-        history(&ended, "acme-demo-21").contains(&"pushed gh-21 at 5f06c59ef44e".to_owned()),
+        history(&ended, "acme-demo-21").contains(&"pushed gh-21 at b6621c6b2e86".to_owned()),
         "{:?}",
         history(&ended, "acme-demo-21")
     );

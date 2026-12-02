@@ -180,7 +180,7 @@ describe("following PRs to their merge on the fakes (Plan 3A)", () => {
     // The round is listed on the PR (board 6.4): a review round by reviewer-a at the pushed head.
     const rounds = store().hud.items["acme-demo-21"].pr.rounds;
     expect(rounds.map((round) => [round.n, round.cause, round.by])).toEqual([[1, "review", "reviewer-a"]]);
-    expect(rounds[0].head).toMatch(/^5f06c59/);
+    expect(rounds[0].head).toMatch(/^b6621c6/);
   });
 
   it("#32, not the app's, waits only for reviewer-b: its card asks to merge without them, and Wait merges nothing", async () => {
