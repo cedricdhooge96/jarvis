@@ -215,7 +215,7 @@ export function ItemPanel({
     }
   }
   // The engine's after-merge lines in the board's words, each with its mark (board 6.2, Ruling 2-R6).
-  const lines = inHistoryWords(historyLines(item, messages, at), item);
+  const lines = inHistoryWords(historyLines(item, messages, at, paused), item);
   const cherryPick = cherryPickLine(item);
   // The engine's cells in the provider's words: `item.tier`, the cell the Item's kept session ran on, else the
   // next start's; and the rated one when they differ.
@@ -324,7 +324,7 @@ export function ItemPanel({
       {planFirst ? <PlanFirstToggle itemId={hex.id} planFirst={planFirst} clock={clock} sending={sending} writable={writable} send={send} onNotice={onNotice} /> : null}
       {lines.length > 0 ? (
         // Keyed by Item: another Item's history opens on its newest line.
-        <History key={hex.id} lines={lines} latest={latestMessage(item, messages, at)} merged={hex.label === "MERGED"} onRetry={writable ? (id) => void retryMessage(id) : undefined} />
+        <History key={hex.id} lines={lines} latest={latestMessage(item, messages, at, paused)} merged={hex.label === "MERGED"} onRetry={writable ? (id) => void retryMessage(id) : undefined} />
       ) : null}
       {isBlockedCell(hex) && commandNote ? (
         // What came of the last Retry or Skip ("nothing to retry", "still no local clone of …").

@@ -47,13 +47,13 @@ export type MessageState = { word: string; chip: string; tone: Tone; retry?: tru
 /** How long a message may show "sending" before it reads "not delivered" with Retry (issue #86). */
 export const MESSAGE_LIMIT_MS = 60_000;
 
-/** What a message Jarvis has not taken waits on: the Item's `next`, and the time now. */
-export type MessageWait = { next?: string | null; now: number };
+/** What a message Jarvis has not taken waits on: the Item's `next`, whether the workspace is paused, and the time now. */
+export type MessageWait = { next?: string | null; paused?: boolean; now: number };
 
 /**
  * When the agent reads a message the engine holds, from the Item's `next` (the engine's lines, shared through
- * `fixtures/hud-lines.json`): after its turn, once the QA plan is ready, after the start card's Yes, or once Jarvis
- * reads the PR's branch; null when `next` names no such wait.
+ * `fixtures/hud-lines.json`): when its turn ends, once the QA plan is ready, after the start card's Yes, once Jarvis
+ * reads the PR's branch, after the checks, once the PR step ends, or after Resume; null when `next` names no such wait.
  */
 function readsItWhen(next: string, agent: string): string | null {
   if (next === `${linesJson.waitsForTurnLead}${agent}${linesJson.turnToEnd}`) {
@@ -68,6 +68,16 @@ function readsItWhen(next: string, agent: string): string | null {
   if (next.startsWith(linesJson.messageWaitsForABranch)) {
     return "once Jarvis reads the PR's branch";
   }
+  // The engine holds the queue while the checks run or the PR step pushes and opens (`WorkerRead::delivered`).
+  if (next.startsWith(linesJson.runsTheChecks)) {
+    return "after the checks";
+  }
+  if (next.startsWith(linesJson.pushesTheBranch) || next.startsWith(linesJson.opensAPrFor)) {
+    return "once the PR step ends";
+  }
+  if (next.startsWith(linesJson.paused)) {
+    return "after Resume";
+  }
   return null;
 }
 
@@ -78,7 +88,7 @@ function readsItWhen(next: string, agent: string): string | null {
  */
 export function messageState(message: Pick<StoredMessage, "doneAt" | "note" | "at">, agent: string, wait?: MessageWait): MessageState {
   if (!message.doneAt) {
-    const when = wait?.next ? readsItWhen(wait.next, agent) : null;
+    const when = (wait?.next ? readsItWhen(wait.next, agent) : null) ?? (wait?.paused ? "after Resume" : null);
     if (when) {
       return { word: "queued", chip: `queued: ${agent} reads it ${when}`, tone: "idle" };
     }
@@ -117,9 +127,10 @@ export function historyLines(
   item: { id?: ItemId; n?: ItemNumber; repo?: string; history?: unknown; next?: string | null },
   messages: readonly StoredMessage[] = [],
   now: number = Date.now(),
+  paused = false,
 ): HistoryLine[] {
   const agent = agentNameOf(item);
-  const wait = { next: item.next ?? null, now };
+  const wait = { next: item.next ?? null, paused, now };
   const sent = messages
     .filter((message) => message.item === item.id)
     .map((message) => ({
@@ -144,10 +155,11 @@ export function latestMessage(
   item: { id?: ItemId; n?: ItemNumber; repo?: string; next?: string | null },
   messages: readonly StoredMessage[],
   now?: number,
+  paused = false,
 ): { agent: string; state: MessageState } | null {
   const latest = messages.findLast((message) => message.item === item.id);
   const agent = agentNameOf(item);
-  const wait = now === undefined ? undefined : { next: item.next ?? null, now };
+  const wait = now === undefined ? undefined : { next: item.next ?? null, paused, now };
   return latest ? { agent, state: messageState(latest, agent, wait) } : null;
 }
 

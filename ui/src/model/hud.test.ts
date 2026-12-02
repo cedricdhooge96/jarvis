@@ -1967,6 +1967,24 @@ describe("messages to an item's agent", () => {
     expect(state("a message waits for a read of PR #120's branch")).toEqual({ word: "queued", chip: "queued: gh-101 reads it once Jarvis reads the PR's branch", tone: "idle" });
   });
 
+  test("a message while the workspace is paused is queued until Resume, never not delivered", () => {
+    const late = AT_MS + 5 * 60_000;
+    const resume = { word: "queued", chip: "queued: gh-101 reads it after Resume", tone: "idle" };
+
+    expect(messageState(message(), "gh-101", { next: "", paused: true, now: late })).toEqual(resume);
+    expect(messageState(message(), "gh-101", { next: `${linesJson.paused}checks`, now: late })).toEqual(resume);
+  });
+
+  test("a message while Jarvis runs the checks or publishes is queued until they end, never not delivered", () => {
+    const state = (next: string) => messageState(message(), "gh-101", { next, now: AT_MS + 5 * 60_000 });
+    const checks = { word: "queued", chip: "queued: gh-101 reads it after the checks", tone: "idle" };
+    const publish = { word: "queued", chip: "queued: gh-101 reads it once the PR step ends", tone: "idle" };
+
+    expect(state(`${linesJson.runsTheChecks}4f2c1ab`)).toEqual(checks);
+    expect(state(linesJson.pushesTheBranch)).toEqual(publish);
+    expect(state(`${linesJson.opensAPrFor}fix/101`)).toEqual(publish);
+  });
+
   test("a message not taken within the time limit is not delivered and offers Retry; before it, sending", () => {
     const at = (now: number) => messageState(message(), "gh-101", { next: "", now });
 
