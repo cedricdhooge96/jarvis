@@ -1302,6 +1302,8 @@ pub(super) fn item_of(row: &Row) -> Item {
         checked_ignored: None,
         review: None,
         disputes: crate::domain::dispute::Disputes::default(),
+        notes_round: crate::domain::review::NotesRound::default(),
+        pr_template: None,
         start_taken_back_at: None,
         held_for_yes: false,
         kept_from_batch: false,

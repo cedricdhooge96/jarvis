@@ -257,13 +257,18 @@ describe("User-flow P2 on the fakes: the plan card, two held calls, Always allow
     expect(history(ITEM).some((line) => line.startsWith(`${WORKER}: FIXED: `))).toBe(false);
   });
 
-  it("FIXED: the checks and the review pass; the engine pushes and opens the PR, the Minor finding under Review notes", async () => {
+  it("FIXED: the checks and the review pass; the Minor finding goes back once for a reason; the engine pushes and opens the PR, the Minor finding and its reason under Review notes", async () => {
     const item = await waitForItem(ITEM, (candidate) => candidate.class === "in-review", { timeout: TURN_WAIT, message: `${ITEM} in review` });
 
     const fixed = history(ITEM).find((line) => line.startsWith(`${WORKER}: FIXED: `))?.slice(`${WORKER}: FIXED: `.length);
     expect(fixed).toMatch(/^[0-9a-f]{7}$/);
     expect(history(ITEM)).toContain(`checks passed at ${fixed}`);
     expect(history(ITEM).some((line) => line.startsWith(`review passed at ${fixed}`))).toBe(true);
+    // Issue #88: the Minor finding went back to the Worker once, which kept it with a reason.
+    expect(history(ITEM).some((line) => line.startsWith(`review notes sent at ${fixed}`))).toBe(true);
+    const notes = resumes(WORKER)[3];
+    expect(notes.stdin.startsWith(`fix: review notes at ${fixed}`)).toBe(true);
+    expect(notes.stdin).toContain(MINOR);
     expect(history(ITEM).some((line) => line.startsWith(`pushed worktree-${WORKER} at ${fixed}`))).toBe(true);
     expect(claudeReviews()).toHaveLength(2);
     expect(commandReviews()).toHaveLength(2);
@@ -278,6 +283,7 @@ describe("User-flow P2 on the fakes: the plan card, two held calls, Always allow
     expect(body).toContain("Closes #41");
     expect(body).toContain("## Review notes");
     expect(body).toContain(MINOR);
+    expect(body).toContain("Why it stays: The CI job that runs the smoke test has its own timeout.");
     expect(bgStarts(WORKER)).toHaveLength(1);
   });
 

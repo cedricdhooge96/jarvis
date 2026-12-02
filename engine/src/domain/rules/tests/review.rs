@@ -259,48 +259,123 @@ fn a_critical_finding_is_a_fix_round_then_checks_then_review() {
     assert_eq!(review_again.work, vec![run_review(FIXED_SHA, 1)]);
 }
 
-#[test]
-fn a_minor_finding_goes_to_the_pr_body_only() {
-    let (state, inbox) = reviewing(&[claude()]);
-
-    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![minor()]))).unwrap();
-
-    assert!(
-        matches!(patch.work.as_slice(), [Work::Push { sha, .. }] if sha == SHA),
-        "{:?}",
-        patch.work
-    );
-    let next = patch.state.unwrap();
-    assert_eq!(
-        lines_of(&next, ITEM, "review found 1 (0 blocking) at 3f9a2c1"),
-        1
-    );
-    assert_eq!(
-        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
-        1
-    );
+/// The body of the PR `state`'s Item opens after its push of `sha` landed.
+fn opened_body(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, sha: &str) -> String {
     let pushed = super::result(
         START,
         WorkOutcome::Pushed {
             item: item_id(ITEM),
             outcome: PushOutcome::Pushed {
                 branch: "worktree-gh-15".to_owned(),
-                head: format!("{SHA}000000000000000000000000000000000"),
+                head: format!("{sha}000000000000000000000000000000000"),
                 committed_on: None,
+                template: None,
             },
         },
     );
-    let opened = apply_at(&next, &inbox, &pushed).unwrap();
-    let body = opened
+    let opened = apply_at(state, inbox, &pushed).unwrap();
+    opened
         .work
         .iter()
         .find_map(|work| match work {
-            Work::OpenPr { body, .. } => Some(body.as_str()),
+            Work::OpenPr { body, .. } => Some(body.clone()),
             _ => None,
         })
-        .expect("the PR opens");
+        .expect("the PR opens")
+}
+
+/// Issue #88: a Minor finding (below the step's blocks-on) goes back to the Worker once, before
+/// the PR: fix it, or give one sentence why it stays. Its reason goes to the PR body's note.
+#[test]
+fn a_minor_finding_goes_back_once_for_a_fix_or_a_reason() {
+    let (state, inbox) = reviewing(&[claude()]);
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![minor()]))).unwrap();
+
+    let text = resumed_with(&patch);
+    assert!(text.starts_with("fix: review notes at 3f9a2c1. "), "{text}");
     assert!(
-        body.ends_with("## Review notes\n\n- Minor `src/b.rs:3` (claude): a long name"),
+        text.contains("[N1] Minor src/b.rs:3 (claude) a long name"),
+        "{text}"
+    );
+    let next = patch.state.unwrap();
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+    assert_eq!(lines_of(&next, ITEM, "review notes sent at 3f9a2c1"), 1);
+    // No review round: the step's fix rounds and its escalation stay as they were.
+    assert_eq!(review::rounds_in_a_row(item_of(&next)), 0);
+    assert_eq!(item_of(&next).step, Some(FlowStep::FixRound));
+    // The step strip reads the round at step 9, as a review round.
+    assert!(review::in_its_round(item_of(&next)));
+
+    // The Worker keeps it with a reason, at the same commit: the Item goes on to the publish.
+    let kept = ended(&format!(
+        "Reply N1: The name is the public API's.\nFIXED: {SHA}"
+    ));
+    let went_on = apply_at(&resumed_fix(next), &inbox, &kept).unwrap();
+    assert!(
+        matches!(went_on.work.as_slice(), [.., Work::Push { sha, .. }] if sha == SHA),
+        "{:?}",
+        went_on.work
+    );
+    let next = went_on.state.unwrap();
+    assert_eq!(
+        lines_of(&next, ITEM, "unknown key N1"),
+        0,
+        "the reply is the note's reason, no unknown key"
+    );
+
+    let body = opened_body(&next, &inbox, SHA);
+    assert!(
+        body.ends_with(
+            "## Review notes\n\n- Minor `src/b.rs:3` (claude): a long name. Why it stays: The \
+             name is the public API's."
+        ),
+        "{body}"
+    );
+}
+
+/// Issue #88: the round is one per Item. A note the Worker neither fixed nor explained, after
+/// a new commit, goes to the PR body with the engine's reason, and no second round is sent.
+#[test]
+fn the_notes_round_is_sent_once_and_each_note_still_has_a_reason() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![minor()]))).unwrap();
+    let fixed = ended(&format!("Renamed it.\nFIXED: {FIXED_SHA}"));
+    let checks = apply_at(&resumed_fix(patch.state.unwrap()), &inbox, &fixed).unwrap();
+    assert_eq!(checks.work, vec![run_review(FIXED_SHA, 0)]);
+
+    let found_again = Finding::new(Severity::Minor, "src/b.rs", 4, "still a long name");
+    let later = Finding::new(Severity::Minor, "src/c.rs", 9, "a magic number");
+    let reviewed_again = apply_at(
+        &checks.state.unwrap(),
+        &inbox,
+        &reviewed(FIXED_SHA, by_claude(vec![found_again, later])),
+    )
+    .unwrap();
+
+    assert!(
+        matches!(reviewed_again.work.as_slice(), [Work::Push { sha, .. }] if sha == FIXED_SHA),
+        "no second round: {:?}",
+        reviewed_again.work
+    );
+    let next = reviewed_again.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review notes sent at 4b5c6d7"), 0);
+    let body = opened_body(&next, &inbox, FIXED_SHA);
+    assert!(
+        body.contains(&format!(
+            "still a long name. Why it stays: {}",
+            review::NO_REASON
+        )),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!(
+            "a magic number. Why it stays: {}",
+            review::FOUND_AFTER
+        )),
         "{body}"
     );
 }
@@ -391,7 +466,7 @@ fn a_reviewer_that_fails_twice_asks_go_on_without_it() {
     let (state, inbox) = reviewing(&[claude(), codex()]);
     let result = ReviewResult {
         reviewers: vec![
-            found("claude", vec![minor()]),
+            found("claude", Vec::new()),
             ReviewerRun::NotRun(NotRun {
                 name: "codex".to_owned(),
                 reason: "codex not found on this machine's PATH".to_owned(),

@@ -6,7 +6,8 @@
 //! This module owns the words: the `git push` argv ([`push_argv`], fact F3) and the one builder of
 //! the hardening it, the base fetch and the clone share ([`hardened_git`], user-flow P5-R15), how git's refusal
 //! reads ([`refusal`]), the PR's title and body ([`pr_text`], [`body_of`], [`manual_qa`], and the
-//! Review step's notes, P2 Task 7), the
+//! Review step's notes, P2 Task 7; the repository's PR template, issue #88, through
+//! [`pr_template`]: [`body_misfits`] before the open, [`body_of`] at it), the
 //! reviewers ([`reviewers`]: under CODEOWNERS none, as GitHub requests the code owners itself,
 //! issue #8), the Item's `next` while it publishes ([`PUSHES`], [`opening`]) and
 //! every history line. What a result commits is `rules`' (`Work::Push`, `Work::OpenPr`,
@@ -58,9 +59,11 @@ use super::flow::{LinkedPr, ResolvedFlow};
 use super::ids::{FlowId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::Item;
+use super::pr_template::{self, Addition, Outline};
 use super::question::{Question, YesNo};
 use super::relay::{QaLine, qa_lines, relayed_nothing};
 use super::repo_setup::Reviewers;
+use super::review::REVIEW_NOTES;
 use super::worker::{WorkerName, sha12};
 
 /// How long one `git push` may run before its process group is killed.
@@ -100,8 +103,9 @@ pub fn held_by_the_guard(next: &str) -> bool {
 /// The line a `retry` of a publish block writes.
 pub const PUBLISH_AGAIN: &str = "retried from the HUD: publish again";
 
-/// The heading of the QA results in the PR body.
-pub const MANUAL_QA: &str = "## Manual QA";
+/// The title of the QA results in the PR body: a `##` heading with no PR template, a bold lead
+/// line inside the template's test section with one (issue #88).
+pub const MANUAL_QA: &str = "Manual QA";
 
 /// The words before `#<n>` that make a PR close issue `n` on its merge (GitHub's, any case).
 const CLOSING_KEYWORDS: [&str; 9] = [
@@ -121,6 +125,9 @@ pub enum PushOutcome {
         /// Worker made one of its own (issue #89). Its commit still went onto `branch`
         /// (Ruling R41), and the history says so ([`committed_on_line`]).
         committed_on: Option<String>,
+        /// The text of the Setup's PR template at `head` (issue #88,
+        /// `pr_template::outline` reads it); none with no template or a file that did not read.
+        template: Option<String>,
     },
     /// The write guard held it: the branch was read, nothing was sent.
     Guarded {
@@ -787,44 +794,63 @@ pub enum IssueLink {
     PartOf(u32),
 }
 
-/// The PR body: the agent's `body`, then the line of its issue's `link`:
+/// The PR body: the agent's `body`, the line of its issue's `link`:
 /// [`IssueLink::Closes`] `Closes #<n>` when the body does not close it already,
 /// [`IssueLink::PartOf`] `Part of #<n>` when the body does not name it so, the body's own
 /// closing keyword for that issue made `Part of` (issue #42); none for a request's Item and a
-/// cherry-pick's, which close nothing. Then the QA
-/// results `qa` ([`manual_qa`]) when the QA ran, then the Review step's `notes` (its findings
-/// that do not block, `review::review_notes`) when it had some.
+/// cherry-pick's, which close nothing. Then the QA results `qa` ([`manual_qa`]) when the QA
+/// ran, and the Review step's `notes` (its findings that do not block, each with why it stays,
+/// `review::review_notes`) when it had some.
+///
+/// With the repository's PR template's outline `template` (issue #88) the body follows it
+/// ([`pr_template::fit`]): only the template's headings, in its order, the QA results and the
+/// notes at the end of its test section under a bold lead line, the link line, then the
+/// template's footer last. With none, the link line, then each part under its own `##`
+/// heading ([`MANUAL_QA`], `review::REVIEW_NOTES`), as before.
 #[must_use]
 pub fn body_of(
     body: &str,
     link: Option<IssueLink>,
-    qa: Option<&str>,
-    notes: Option<&str>,
+    (qa, notes): (Option<&str>, Option<&str>),
+    template: Option<&Outline>,
 ) -> String {
     let body = match link {
         Some(IssueLink::PartOf(number)) => only_part_of(body, number),
         _ => body.to_owned(),
     };
+    let link_line = match link {
+        Some(IssueLink::Closes(number)) if !closes_already(&body, number) => {
+            Some(format!("Closes #{number}"))
+        }
+        Some(IssueLink::PartOf(number)) if !names_part_of(&body, number) => {
+            Some(format!("Part of #{number}"))
+        }
+        _ => None,
+    };
+    let additions: Vec<Addition<'_>> = [(MANUAL_QA, qa), (REVIEW_NOTES, notes)]
+        .into_iter()
+        .filter_map(|(title, text)| Some(Addition { title, text: text? }))
+        .collect();
+    if let Some(template) = template {
+        return pr_template::fit(template, &body, link_line.as_deref(), &additions).body;
+    }
     let mut parts: Vec<String> = Vec::new();
     if !body.trim().is_empty() {
         parts.push(body.trim().to_owned());
     }
-    match link {
-        Some(IssueLink::Closes(number)) if !closes_already(&body, number) => {
-            parts.push(format!("Closes #{number}"));
-        }
-        Some(IssueLink::PartOf(number)) if !names_part_of(&body, number) => {
-            parts.push(format!("Part of #{number}"));
-        }
-        _ => {}
-    }
-    if let Some(qa) = qa {
-        parts.push(qa.to_owned());
-    }
-    if let Some(notes) = notes {
-        parts.push(notes.to_owned());
+    parts.extend(link_line);
+    for addition in additions {
+        parts.push(format!("## {}\n\n{}", addition.title, addition.text.trim()));
     }
     parts.join("\n\n")
+}
+
+/// What the agent's PR `body` breaks of the template's outline `template` (issue #88): a
+/// heading the template does not have, the headings out of its order, a heading twice, text
+/// after the footer line; one phrase each, empty when it fits.
+#[must_use]
+pub fn body_misfits(template: &Outline, body: &str) -> Vec<String> {
+    pr_template::fit(template, body, None, &[]).misfits
 }
 
 /// `body` with each closing keyword before `#<number>` (`Closes #15`, `fixes: #15`) made
@@ -862,8 +888,8 @@ fn closes_already(body: &str, number: u32) -> bool {
     })
 }
 
-/// The QA results of Item `id` for its PR body: [`MANUAL_QA`], then one line per test of its
-/// newest `qa` Question whose answer reached the Worker (`- QA1 <title>: PASS`, `- QA2 <title>:
+/// The QA results of Item `id` for its PR body ([`body_of`] puts them under [`MANUAL_QA`]): one
+/// line per test of its newest `qa` Question whose answer reached the Worker (`- QA1 <title>: PASS`, `- QA2 <title>:
 /// FAIL: <note>`); none when no answer to it was relayed (no QA ran, or the QA author found
 /// nothing to test).
 #[must_use]
@@ -904,12 +930,7 @@ pub fn manual_qa(
         QaLine::Pass(test) => format!("- {test}{}: PASS", title(test)),
         QaLine::Fail(test, note) => format!("- {test}{}: FAIL: {note}", title(test)),
     });
-    Some(
-        std::iter::once(format!("{MANUAL_QA}\n"))
-            .chain(rows)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    Some(rows.collect::<Vec<_>>().join("\n"))
 }
 
 /// The reviewers the engine requests on the PR it opens, from the Setup's reviewers row
@@ -1368,16 +1389,21 @@ mod tests {
     #[test]
     fn the_body_closes_its_issue_once() {
         assert_eq!(
-            body_of("It sorts.", Some(IssueLink::Closes(15)), None, None),
+            body_of("It sorts.", Some(IssueLink::Closes(15)), (None, None), None),
             "It sorts.\n\nCloses #15"
         );
         assert_eq!(
-            body_of("Fixes #15.", Some(IssueLink::Closes(15)), None, None),
+            body_of(
+                "Fixes #15.",
+                Some(IssueLink::Closes(15)),
+                (None, None),
+                None
+            ),
             "Fixes #15."
         );
-        assert_eq!(body_of("It sorts.", None, None, None), "It sorts.");
+        assert_eq!(body_of("It sorts.", None, (None, None), None), "It sorts.");
         assert_eq!(
-            body_of("", Some(IssueLink::Closes(15)), None, None),
+            body_of("", Some(IssueLink::Closes(15)), (None, None), None),
             "Closes #15"
         );
     }
@@ -1388,21 +1414,29 @@ mod tests {
     fn the_body_of_an_unfinished_issue_names_it_part_of() {
         let part_of = Some(IssueLink::PartOf(15));
         assert_eq!(
-            body_of("It sorts.", part_of, None, None),
+            body_of("It sorts.", part_of, (None, None), None),
             "It sorts.\n\nPart of #15"
         );
         assert_eq!(
-            body_of("It sorts. Closes #15, fixes #3.", part_of, None, None),
+            body_of(
+                "It sorts. Closes #15, fixes #3.",
+                part_of,
+                (None, None),
+                None
+            ),
             "It sorts. Part of #15, fixes #3."
         );
-        assert_eq!(body_of("Resolved: #15", part_of, None, None), "Part of #15");
         assert_eq!(
-            body_of("Fixes #150.", part_of, None, None),
+            body_of("Resolved: #15", part_of, (None, None), None),
+            "Part of #15"
+        );
+        assert_eq!(
+            body_of("Fixes #150.", part_of, (None, None), None),
             "Fixes #150.\n\nPart of #15"
         );
-        assert_eq!(body_of("", part_of, None, None), "Part of #15");
+        assert_eq!(body_of("", part_of, (None, None), None), "Part of #15");
         assert_eq!(
-            body_of("It sorts (part of #15).", part_of, None, None),
+            body_of("It sorts (part of #15).", part_of, (None, None), None),
             "It sorts (part of #15)."
         );
     }
@@ -1453,11 +1487,16 @@ mod tests {
 
         assert_eq!(
             qa,
-            "## Manual QA\n\n- QA1 Sorts by name: PASS\n- QA2 Empty list: FAIL: shows a dash"
+            "- QA1 Sorts by name: PASS\n- QA2 Empty list: FAIL: shows a dash"
         );
         assert_eq!(
-            body_of("It sorts.", Some(IssueLink::Closes(15)), Some(&qa), None),
-            format!("It sorts.\n\nCloses #15\n\n{qa}")
+            body_of(
+                "It sorts.",
+                Some(IssueLink::Closes(15)),
+                (Some(&qa), None),
+                None
+            ),
+            format!("It sorts.\n\nCloses #15\n\n## Manual QA\n\n{qa}")
         );
         let (unsent, inbox) = qa_state("QA1 PASS", Some(crate::domain::guard::NOTHING_SENT));
         assert_eq!(manual_qa(&unsent, &inbox, &item_id("acme-demo-15")), None);
@@ -1467,19 +1506,53 @@ mod tests {
         );
     }
 
-    /// The Review step's findings that do not block go under `## Review notes`, after the QA.
+    /// With no PR template the Review step's findings that do not block go under
+    /// `## Review notes`, after the QA.
     #[test]
     fn a_minor_finding_goes_to_the_pr_body() {
-        let notes = "## Review notes\n\n- Minor `src/a.rs:3` (claude): a long name";
+        let notes = "- Minor `src/a.rs:3` (claude): a long name. Why it stays: it is the API.";
         assert_eq!(
             body_of(
                 "It sorts.",
                 Some(IssueLink::Closes(15)),
-                Some("## Manual QA"),
-                Some(notes)
+                (Some("- QA1 Sorts: PASS"), Some(notes)),
+                None
             ),
-            format!("It sorts.\n\nCloses #15\n\n## Manual QA\n\n{notes}")
+            format!(
+                "It sorts.\n\nCloses #15\n\n## Manual QA\n\n- QA1 Sorts: PASS\n\n## Review \
+                 notes\n\n{notes}"
+            )
         );
+    }
+
+    /// Issue #88: with the repository's PR template the body has only its headings, in its
+    /// order, the QA and the notes in its test section, and its footer last.
+    #[test]
+    fn with_a_template_the_body_keeps_its_headings_and_its_footer_last() {
+        let template = crate::domain::pr_template::outline(
+            "## Summary\n\n## How to test\n\n---\nMade with care.",
+        );
+        let body =
+            "## Summary\n\nIt sorts.\n\n## How to test\n\nUnit tests.\n\n---\nMade with care.";
+
+        let fitted = body_of(
+            body,
+            Some(IssueLink::Closes(15)),
+            (
+                Some("- QA1 Sorts: PASS"),
+                Some("- Minor `a.rs:3` (claude): x. Why it stays: y."),
+            ),
+            Some(&template),
+        );
+
+        assert_eq!(
+            fitted,
+            "## Summary\n\nIt sorts.\n\n## How to test\n\nUnit tests.\n\n**Manual QA**\n\n\
+             - QA1 Sorts: PASS\n\n**Review notes**\n\n- Minor `a.rs:3` (claude): x. Why it \
+             stays: y.\n\nCloses #15\n\n---\nMade with care."
+        );
+        assert!(!fitted.contains("## Manual QA") && !fitted.contains("## Review notes"));
+        assert!(fitted.ends_with("Made with care."));
     }
 
     #[test]

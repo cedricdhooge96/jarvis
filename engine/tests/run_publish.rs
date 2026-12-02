@@ -60,6 +60,8 @@ const OWN: &str = "worktree-gh-17";
 struct Site {
     dir: TempDir,
     fake: FakeGithub,
+    /// The Setup's PR template path each push reads (issue #88); none by default.
+    template: Option<String>,
 }
 
 impl Site {
@@ -68,6 +70,7 @@ impl Site {
         let site = Self {
             dir,
             fake: prs_fake(),
+            template: None,
         };
         fs::create_dir_all(site.path("home")).unwrap();
         let bare = site.bare();
@@ -223,6 +226,7 @@ impl Site {
             expect: expect.map(str::to_owned),
             onto: onto.to_owned(),
             write_guard,
+            template: self.template.clone(),
         };
         let github = github_client::client(fake);
         let outcome = tokio::time::timeout(WAIT, push(hosts.tokens(), github, order))
@@ -310,6 +314,7 @@ fn push_task(site: &Site, hosts: &Hosts) -> tokio::task::JoinHandle<WorkOutcome>
         expect: None,
         onto: OWN.to_owned(),
         write_guard: false,
+        template: None,
     };
     tokio::spawn(push(
         hosts.tokens(),
@@ -449,6 +454,31 @@ fn applied(fake: &FakeGithub, operation: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Issue #88: the push reads the Setup's PR template at the pushed commit, so the PR body can
+/// follow it; a path the commit does not hold reads none.
+#[tokio::test]
+async fn the_push_reads_the_pr_template_at_its_commit() {
+    let mut site = Site::new();
+    let worktree = site.worktree();
+    fs::create_dir_all(worktree.join(".github")).unwrap();
+    let template = "## Summary\n\n## Test plan\n\n---\nMade with care.";
+    fs::write(worktree.join(".github/pull_request_template.md"), template).unwrap();
+    git(&worktree, &["add", "-A"]);
+    git(&worktree, &["commit", "-q", "-m", "a template"]);
+
+    site.template = Some(".github/pull_request_template.md".to_owned());
+    let PushOutcome::Pushed { template: read, .. } = site.push(false).await else {
+        panic!("pushed");
+    };
+    assert_eq!(read.as_deref(), Some(template));
+
+    site.template = Some("docs/none.md".to_owned());
+    let PushOutcome::Pushed { template: read, .. } = site.push(false).await else {
+        panic!("pushed");
+    };
+    assert_eq!(read, None);
+}
+
 #[tokio::test]
 async fn the_branch_is_pushed_and_the_pr_is_made() {
     let site = Site::new();
@@ -462,6 +492,7 @@ async fn the_branch_is_pushed_and_the_pr_is_made() {
             head: site.head(),
             // Issue #89: the worktree is on the branch the Worker made: the history names it.
             committed_on: Some("gh-17-sort".to_owned()),
+            template: None,
         }
     );
     assert_eq!(site.pushed(), Some(site.head()));
@@ -825,6 +856,7 @@ async fn yes_pushes_with_a_lease_on_the_old_sha() {
             branch: OWN.to_owned(),
             head: site.head(),
             committed_on: Some("gh-17-sort".to_owned()),
+            template: None,
         }
     );
     assert_eq!(site.pushed(), Some(site.head()));
@@ -992,6 +1024,7 @@ async fn a_worktree_on_main_pushes_onto_the_items_own_branch() {
             branch: OWN.to_owned(),
             head: site.head(),
             committed_on: Some("main".to_owned()),
+            template: None,
         }
     );
     assert_eq!(site.pushed(), Some(site.head()));
@@ -1047,6 +1080,7 @@ async fn a_push_reads_the_default_branch_from_github_first() {
             branch: OWN.to_owned(),
             head: site.head(),
             committed_on: Some("gh-17-sort".to_owned()),
+            template: None,
         }
     );
     let reads: Vec<Value> = site

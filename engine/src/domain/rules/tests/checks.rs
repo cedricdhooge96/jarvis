@@ -507,6 +507,7 @@ fn the_queue_waits_for_the_checks() {
                 branch: "gh-15".to_owned(),
                 head: "3f9a2c1d4e5f".to_owned(),
                 committed_on: None,
+                template: None,
             },
         },
     );

@@ -49,6 +49,7 @@ use super::rate::{Early, Git, collect, git, said};
 use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::clean_up::{DEFAULT_BRANCH_ARGV, default_branch_of};
 use crate::domain::pr_merge::BranchDeletion;
+use crate::domain::pr_template::MAX_TEMPLATE_BYTES;
 use crate::domain::publish::{
     NO_HOOKS, PUSH_TIMEOUT, PrOpening, PushOutcome, RemoteBranch, committed_on,
     default_branch_did_not_read, fetch_argv, is_https, onto_the_default, push_argv, refusal,
@@ -88,6 +89,9 @@ pub struct PushOrder {
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
+    /// The Setup's PR template, its path in the repository (issue #88): read at the pushed
+    /// commit and sent back with the push ([`PushOutcome::Pushed`]'s `template`).
+    pub template: Option<String>,
 }
 
 /// Pushes the branch of `order` (see the module's doc): one [`WorkOutcome::Pushed`]. The
@@ -220,10 +224,15 @@ async fn once(hosts: &HostTokens, ready: &Ready, order: &PushOrder, default: &st
         ));
     }
     if out.code == Some(0) {
+        let template = match order.template.as_deref() {
+            Some(path) => template_at(ready, &worktree, &head, path).await,
+            None => None,
+        };
         return PushOutcome::Pushed {
             branch,
             head,
             committed_on: other,
+            template,
         };
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -308,6 +317,32 @@ pub(super) async fn fetch_once(ready: &Ready, base: &str) -> Result<(), String> 
             |code| format!("git fetch exited {code}"),
         )
     }))
+}
+
+/// The PR template at `path` in the commit `head` (issue #88): `git show <head>:<path>` in the
+/// worktree, at most `pr_template::MAX_TEMPLATE_BYTES`; none when it does not read (no such
+/// file, a path that is no file), and the PR body falls back to no template.
+async fn template_at(ready: &Ready, worktree: &Path, head: &str, path: &str) -> Option<String> {
+    let path = path.trim().trim_start_matches("./");
+    if path.is_empty() {
+        return None;
+    }
+    let object = format!("{head}:{path}");
+    match read(ready, worktree, &["show", &object]).await {
+        Ok(text) if text.len() <= MAX_TEMPLATE_BYTES => Some(text),
+        Ok(_) => {
+            tracing::info!(path, "the PR template is too long: the body follows none");
+            None
+        }
+        Err(reason) => {
+            tracing::info!(
+                path,
+                reason,
+                "the PR template did not read: the body follows none"
+            );
+            None
+        }
+    }
 }
 
 /// One fixed `git` read in `worktree` (`-c core.fsmonitor=false`: an agent-written monitor must

@@ -1127,6 +1127,7 @@ pub(super) fn pushed_result() -> WorkResult {
                 branch: "gh-15".to_owned(),
                 head: "4f2c1ab0000000000000000000000000000000ab".to_owned(),
                 committed_on: None,
+                template: None,
             },
         },
     )

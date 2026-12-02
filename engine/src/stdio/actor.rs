@@ -830,7 +830,13 @@ fn push_order(
     write_guard: bool,
 ) -> Option<PushOrder> {
     let it = store.state().items.get(&item)?;
+    // Issue #88: the PR body follows the Setup's template, read at the pushed commit.
+    let template = setup_of(store.state(), store.inbox(), it.repo.as_str())
+        .pr_template
+        .value
+        .filter(|path| !path.trim().is_empty());
     Some(PushOrder {
+        template,
         repo: it.repo_name()?,
         host: it.machine().cloned(),
         name: WorkerName::of_item(it)?,

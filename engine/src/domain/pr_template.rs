@@ -1,0 +1,606 @@
+//! The repository's PR template and the PR body Jarvis opens with it (issue #88).
+//!
+//! Where the template comes from: the Setup's `prTemplate` row, the one path the Worker's prompt
+//! names too (`worker::pr_template_text`). `setup_detect` finds it at the standard places
+//! (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
+//! `docs/pull_request_template.md`, `pull_request_template.md`), and the user may set any path.
+//! `work::publish` reads the file at the pushed commit (`git show <head>:<path>`), and the rules
+//! keep its [`Outline`] on the Item (`Item.pr_template`, engine-only) for the PR's open and a
+//! later edit of its text.
+//!
+//! This module owns:
+//!
+//! - the template's [`Outline`] ([`outline`]): its headings in order (ATX headings only, never
+//!   one inside a fenced code block or an HTML comment), its test section and its footer;
+//! - the test section ([`is_test_heading`]): the first heading whose words name a test, a QA or
+//!   a verification ("Test plan", "How has this been tested?", "QA", "Verification");
+//! - the footer: the template's last line, when it is no heading (with the thematic break
+//!   `---` directly above it, when the template has one there);
+//! - the fit of a body to the outline ([`fit`]): the agent's sections in the template's order,
+//!   a heading the template does not have made a bold line inside the section above it, Jarvis's
+//!   additions (the QA results, the review notes) at the end of the test section with no heading
+//!   of their own, the issue's link line at the end, and the footer last;
+//! - the misfits the fit repaired, as words ([`Fitted::misfits`]): the rules ask the Worker for
+//!   its PR text once with them (`rules::pr_title_asks`).
+//!
+//! The fallback: with no template (no `prTemplate` row, or its file did not read)
+//! `publish::body_of` appends its sections as before, each under its own `##` heading. A
+//! template with no test section puts the additions at the end of the body, above the footer,
+//! with no heading.
+//!
+//! Pure.
+
+use serde::{Deserialize, Serialize};
+
+/// The most of a template's text the engine reads, in bytes.
+pub const MAX_TEMPLATE_BYTES: usize = 64 * 1024;
+
+/// What the engine keeps of a PR template (engine-only): its headings, its test section and its
+/// footer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outline {
+    /// Each heading's line, trimmed (`## Test plan`), in the template's order.
+    pub headings: Vec<String>,
+    /// The index in `headings` of the test section ([`is_test_heading`]); none without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<usize>,
+    /// The footer's lines, its last the footer line; empty without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footer: Vec<String>,
+}
+
+/// One of Jarvis's additions to the body: its title (`Manual QA`) and its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Addition<'a> {
+    /// What it is, as a bold lead line.
+    pub title: &'a str,
+    /// Its lines.
+    pub text: &'a str,
+}
+
+/// A body fitted to an outline ([`fit`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fitted {
+    /// The body.
+    pub body: String,
+    /// What the agent's body broke and the fit repaired, one phrase each.
+    pub misfits: Vec<String>,
+}
+
+/// The outline of `template`'s text: its headings, its test section, its footer.
+#[must_use]
+pub fn outline(template: &str) -> Outline {
+    let lines = read_lines(template);
+    let headings: Vec<String> = lines
+        .iter()
+        .filter(|line| line.heading.is_some())
+        .map(|line| line.raw.trim().to_owned())
+        .collect();
+    let test = headings
+        .iter()
+        .position(|line| heading_of(line).is_some_and(|title| is_test_heading(&title)));
+    let shown: Vec<&Line> = lines
+        .iter()
+        .filter(|line| line.visible && !line.text.trim().is_empty())
+        .collect();
+    let footer = match shown.as_slice() {
+        [.., above, last] if last.heading.is_none() && is_break(&above.text) => {
+            vec![above.text.trim().to_owned(), last.text.trim().to_owned()]
+        }
+        [.., last] if last.heading.is_none() && !is_break(&last.text) => {
+            vec![last.text.trim().to_owned()]
+        }
+        _ => Vec::new(),
+    };
+    Outline {
+        headings,
+        test,
+        footer,
+    }
+}
+
+/// Whether a heading's `title` names a test section: a word `test`, `tests`, `testing`,
+/// `tested`, `qa` or one that starts with `verif`, in any case.
+#[must_use]
+pub fn is_test_heading(title: &str) -> bool {
+    words(title).iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "test" | "tests" | "testing" | "tested" | "qa"
+        ) || word.starts_with("verif")
+    })
+}
+
+/// `body` fitted to `outline`, with the issue's `link` line and Jarvis's `additions` (see the
+/// module's doc).
+#[must_use]
+pub fn fit(
+    outline: &Outline,
+    body: &str,
+    link: Option<&str>,
+    additions: &[Addition<'_>],
+) -> Fitted {
+    let mut misfits = Vec::new();
+    let mut lines = read_lines(body);
+    let footer_kept = take_footer(outline, &mut lines, &mut misfits);
+    let keys: Vec<String> = outline
+        .headings
+        .iter()
+        .map(|line| {
+            heading_of(line)
+                .map(|title| key(&title))
+                .unwrap_or_default()
+        })
+        .collect();
+    let mut preamble: Vec<String> = Vec::new();
+    // Each known section: its index in the outline, its heading line and its lines.
+    let mut sections: Vec<(usize, String, Vec<String>)> = Vec::new();
+    // Where the next line goes: a section of `sections`, or the preamble.
+    let mut current: Option<usize> = None;
+    for line in lines {
+        let text = match line.heading.as_deref() {
+            None => line.raw,
+            Some(title) => {
+                let Some(at) = keys.iter().position(|known| *known == key(title)) else {
+                    misfits.push(format!("the heading '{title}' is not in the template"));
+                    push_to(
+                        &mut preamble,
+                        &mut sections,
+                        current,
+                        format!("**{title}**"),
+                    );
+                    continue;
+                };
+                if let Some(found) = sections.iter().position(|(index, ..)| *index == at) {
+                    misfits.push(format!("the heading '{title}' is there twice"));
+                    current = Some(found);
+                } else {
+                    // The template's own heading line: its level and its words.
+                    let heading = outline.headings.get(at).cloned().unwrap_or(line.raw);
+                    sections.push((at, heading, Vec::new()));
+                    current = Some(sections.len() - 1);
+                }
+                continue;
+            }
+        };
+        push_to(&mut preamble, &mut sections, current, text);
+    }
+    if sections.windows(2).any(|pair| pair[0].0 > pair[1].0) {
+        misfits.push("the headings are not in the template's order".to_owned());
+        sections.sort_by_key(|(index, ..)| *index);
+    }
+    let extra: Vec<String> = additions
+        .iter()
+        .filter(|addition| !addition.text.trim().is_empty())
+        .map(|addition| format!("**{}**\n\n{}", addition.title, addition.text.trim()))
+        .collect();
+    // The section the additions close: the test section (made from the template's heading when
+    // the body has none), else the end of the body.
+    let test_at = outline
+        .test
+        .filter(|_| !extra.is_empty())
+        .and_then(|at| Some((at, outline.headings.get(at)?)));
+    if let Some((test, heading)) = test_at
+        && !sections.iter().any(|(index, ..)| *index == test)
+    {
+        let at = sections
+            .iter()
+            .position(|(index, ..)| *index > test)
+            .unwrap_or(sections.len());
+        sections.insert(at, (test, heading.clone(), Vec::new()));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let preamble = preamble.join("\n");
+    if !preamble.trim().is_empty() {
+        parts.push(preamble.trim().to_owned());
+    }
+    let mut placed = false;
+    for (index, heading, lines) in sections {
+        let mut blocks = vec![heading];
+        let text = lines.join("\n");
+        if !text.trim().is_empty() {
+            blocks.push(text.trim().to_owned());
+        }
+        if test_at.is_some_and(|(test, _)| test == index) {
+            blocks.extend(extra.iter().cloned());
+            placed = true;
+        }
+        parts.push(blocks.join("\n\n"));
+    }
+    if !placed {
+        parts.extend(extra);
+    }
+    parts.extend(link.map(str::to_owned));
+    // A footer the body left out is a misfit; it is put back when the template marks it as a
+    // footer with a thematic break above it (a last line alone may be a checklist's).
+    if !footer_kept && !outline.footer.is_empty() {
+        misfits.push("the footer line is missing".to_owned());
+    }
+    if footer_kept || outline.footer.len() > 1 {
+        parts.push(outline.footer.join("\n"));
+    }
+    Fitted {
+        body: parts.join("\n\n"),
+        misfits,
+    }
+}
+
+/// `text` onto the lines of the section at `current` in `sections`, or onto the preamble.
+fn push_to(
+    preamble: &mut Vec<String>,
+    sections: &mut [(usize, String, Vec<String>)],
+    current: Option<usize>,
+    text: String,
+) {
+    match current.and_then(|at| sections.get_mut(at)) {
+        Some((_, _, lines)) => lines.push(text),
+        None => preamble.push(text),
+    }
+}
+
+/// One line of a Markdown text: as written, its text with HTML comments left out, whether that
+/// text shows (outside a fenced code block, not blank), and the title of its ATX heading.
+#[derive(Debug)]
+struct Line {
+    raw: String,
+    text: String,
+    visible: bool,
+    heading: Option<String>,
+}
+
+/// The lines of `text` ([`Line`]).
+fn read_lines(text: &str) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut fence: Option<String> = None;
+    let mut in_comment = false;
+    for raw in text.lines() {
+        let trimmed = raw.trim_start();
+        if fence.is_none() && !in_comment {
+            if let Some(mark) = fence_mark(trimmed) {
+                fence = Some(mark);
+                lines.push(Line {
+                    raw: raw.to_owned(),
+                    text: String::new(),
+                    visible: false,
+                    heading: None,
+                });
+                continue;
+            }
+        } else if let Some(mark) = fence.as_deref() {
+            if trimmed.starts_with(mark) && trimmed.trim_end().chars().all(|c| mark.starts_with(c))
+            {
+                fence = None;
+            }
+            lines.push(Line {
+                raw: raw.to_owned(),
+                text: String::new(),
+                visible: false,
+                heading: None,
+            });
+            continue;
+        }
+        let (shown, still) = without_comments(raw, in_comment);
+        in_comment = still;
+        let visible = !shown.trim().is_empty();
+        let heading = heading_of(&shown);
+        lines.push(Line {
+            raw: raw.to_owned(),
+            text: shown,
+            visible,
+            heading,
+        });
+    }
+    lines
+}
+
+/// The fence a line opens: three or more backticks or tildes at its start.
+fn fence_mark(trimmed: &str) -> Option<String> {
+    ['`', '~'].into_iter().find_map(|c| {
+        let n = trimmed.chars().take_while(|&x| x == c).count();
+        (n >= 3).then(|| c.to_string().repeat(n))
+    })
+}
+
+/// `raw` with its HTML comments left out, `open` when a comment is open before it; and whether
+/// one is open after it.
+fn without_comments(raw: &str, open: bool) -> (String, bool) {
+    let mut shown = String::new();
+    let mut rest = raw;
+    let mut open = open;
+    loop {
+        if open {
+            match rest.find("-->") {
+                Some(end) => {
+                    rest = &rest[end + 3..];
+                    open = false;
+                }
+                None => return (shown, true),
+            }
+        } else {
+            let Some(start) = rest.find("<!--") else {
+                shown.push_str(rest);
+                return (shown, false);
+            };
+            shown.push_str(&rest[..start]);
+            rest = &rest[start + 4..];
+            open = true;
+        }
+    }
+}
+
+/// The title of the ATX heading `line` is (`## Test plan` → `Test plan`): up to three spaces,
+/// one to six `#`, a space, the title, its closing `#`s left out.
+fn heading_of(line: &str) -> Option<String> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = line.trim_start_matches(' ');
+    let level = rest.chars().take_while(|&c| c == '#').count();
+    if !(1..=6).contains(&level) {
+        return None;
+    }
+    let after = &rest[level..];
+    if !after.is_empty() && !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let title = after.trim().trim_end_matches('#').trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+/// Whether `text` is a thematic break: three or more of one of `-`, `*`, `_`, spaces between.
+fn is_break(text: &str) -> bool {
+    let marks: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    marks.len() >= 3
+        && ['-', '*', '_']
+            .into_iter()
+            .any(|mark| marks.chars().all(|c| c == mark))
+}
+
+/// The lowercase words of `title`, letters and digits only.
+fn words(title: &str) -> Vec<String> {
+    title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// How a heading's title is compared: its words, one space between.
+fn key(title: &str) -> String {
+    words(title).join(" ")
+}
+
+/// Takes the outline's footer out of `lines` (its last line, the footer line, and the thematic
+/// break directly above it); whether the body held it. A footer line with text after it is a
+/// misfit.
+fn take_footer(outline: &Outline, lines: &mut Vec<Line>, misfits: &mut Vec<String>) -> bool {
+    let Some(footer) = outline.footer.last() else {
+        return false;
+    };
+    let Some(at) = lines
+        .iter()
+        .rposition(|line| line.visible && line.text.trim() == footer)
+    else {
+        return false;
+    };
+    if lines[at + 1..]
+        .iter()
+        .any(|line| !line.raw.trim().is_empty())
+    {
+        misfits.push("the footer line is not the last line".to_owned());
+    }
+    let start = if outline.footer.len() > 1 {
+        lines[..at]
+            .iter()
+            .rposition(|line| !line.raw.trim().is_empty())
+            .filter(|&above| is_break(&lines[above].text))
+            .unwrap_or(at)
+    } else {
+        at
+    };
+    lines.drain(start..=at);
+    // One blank line where the footer was, not two.
+    let blank = |line: Option<&Line>| line.is_some_and(|line| line.raw.trim().is_empty());
+    if start > 0 && blank(lines.get(start - 1)) && blank(lines.get(start)) {
+        lines.remove(start);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEMPLATE: &str = "## Summary\n\n<!-- What changed, and why. -->\n\n## Test plan\n\n\
+                            <!-- How you tested it. -->\n\n## Notes\n\n---\nMade with care.";
+
+    /// A template with no footer.
+    const PLAIN: &str = "## Summary\n\n## Test plan\n\n## Notes";
+
+    #[test]
+    fn a_footer_the_body_left_out_is_put_back_when_a_break_marks_it() {
+        let body = "## Summary\n\nIt sorts.";
+
+        let fitted = fit(&outline(TEMPLATE), body, Some("Closes #15"), &[]);
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\nCloses #15\n\n---\nMade with care."
+        );
+        assert_eq!(fitted.misfits, ["the footer line is missing"]);
+
+        // A last line with no break above it may be a checklist's: not put back.
+        let checklist = outline("## Summary\n\n## Checklist\n\n- [ ] Tests pass");
+        let fitted = fit(&checklist, "## Summary\n\nIt sorts.", None, &[]);
+        assert_eq!(fitted.body, "## Summary\n\nIt sorts.");
+        assert_eq!(fitted.misfits, ["the footer line is missing"]);
+    }
+
+    #[test]
+    fn the_outline_reads_the_headings_the_test_section_and_the_footer() {
+        let read = outline(TEMPLATE);
+
+        assert_eq!(read.headings, ["## Summary", "## Test plan", "## Notes"]);
+        assert_eq!(read.test, Some(1));
+        assert_eq!(read.footer, ["---", "Made with care."]);
+    }
+
+    #[test]
+    fn a_heading_in_a_code_fence_or_a_comment_is_no_heading() {
+        let read = outline(
+            "## Summary\n\n```bash\n# run tests\n```\n\n<!--\n## Testing\n-->\n\n## How to test\n",
+        );
+
+        assert_eq!(read.headings, ["## Summary", "## How to test"]);
+        assert_eq!(read.test, Some(1));
+        assert!(read.footer.is_empty(), "{:?}", read.footer);
+    }
+
+    #[test]
+    fn a_test_section_is_named_by_a_test_a_qa_or_a_verification() {
+        for title in [
+            "Test plan",
+            "How has this been tested?",
+            "QA",
+            "Verification",
+            "Testing",
+        ] {
+            assert!(is_test_heading(title), "{title}");
+        }
+        for title in ["Summary", "Contest rules", "Notes"] {
+            assert!(!is_test_heading(title), "{title}");
+        }
+    }
+
+    #[test]
+    fn the_qa_and_the_notes_go_to_the_test_section_with_no_heading() {
+        let body = "## Summary\n\nIt sorts.\n\n## Test plan\n\nUnit tests.\n\n## Notes\n\nNone.\n\n\
+                    ---\nMade with care.";
+        let fitted = fit(
+            &outline(TEMPLATE),
+            body,
+            Some("Closes #15"),
+            &[
+                Addition {
+                    title: "Manual QA",
+                    text: "- QA1 Sorts: PASS",
+                },
+                Addition {
+                    title: "Review notes",
+                    text: "- Minor `a.rs:3` (claude): a long name. Why it stays: it is the API.",
+                },
+            ],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n## Test plan\n\nUnit tests.\n\n**Manual QA**\n\n\
+             - QA1 Sorts: PASS\n\n**Review notes**\n\n- Minor `a.rs:3` (claude): a long name. \
+             Why it stays: it is the API.\n\n## Notes\n\nNone.\n\nCloses #15\n\n---\nMade with care."
+        );
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    #[test]
+    fn the_footer_stays_last_when_the_test_section_is_last() {
+        let template = "## Summary\n\n## Testing\n\nMade with care.";
+        let body = "## Summary\n\nIt sorts.\n\n## Testing\n\nUnit tests.\n\nMade with care.";
+        let fitted = fit(
+            &outline(template),
+            body,
+            Some("Closes #15"),
+            &[Addition {
+                title: "Manual QA",
+                text: "- QA1 Sorts: PASS",
+            }],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n## Testing\n\nUnit tests.\n\n**Manual QA**\n\n\
+             - QA1 Sorts: PASS\n\nCloses #15\n\nMade with care."
+        );
+    }
+
+    #[test]
+    fn the_headings_go_in_the_templates_order_and_an_unknown_one_is_bold() {
+        let body = "## Test plan\n\nUnit tests.\n\n## Summary\n\nIt sorts.\n\n### Why\n\nSpeed.";
+        let fitted = fit(&outline(PLAIN), body, None, &[]);
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n**Why**\n\nSpeed.\n\n## Test plan\n\nUnit tests."
+        );
+        assert_eq!(
+            fitted.misfits,
+            [
+                "the heading 'Why' is not in the template",
+                "the headings are not in the template's order"
+            ]
+        );
+    }
+
+    #[test]
+    fn text_after_the_footer_moves_above_it() {
+        let body = "## Summary\n\nIt sorts.\n\n---\nMade with care.\n\nCloses #15";
+        let fitted = fit(&outline(TEMPLATE), body, None, &[]);
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\nCloses #15\n\n---\nMade with care."
+        );
+        assert_eq!(fitted.misfits, ["the footer line is not the last line"]);
+    }
+
+    #[test]
+    fn a_missing_test_section_is_made_from_the_template() {
+        let body = "## Summary\n\nIt sorts.\n\n## Notes\n\nNone.";
+        let fitted = fit(
+            &outline(PLAIN),
+            body,
+            None,
+            &[Addition {
+                title: "Manual QA",
+                text: "- QA1 Sorts: PASS",
+            }],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n## Test plan\n\n**Manual QA**\n\n- QA1 Sorts: PASS\n\n\
+             ## Notes\n\nNone."
+        );
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    #[test]
+    fn with_no_test_section_the_additions_go_above_the_footer() {
+        let template = "## Summary\n\n## Notes\n\nMade with care.";
+        let body = "## Summary\n\nIt sorts.\n\nMade with care.";
+        let fitted = fit(
+            &outline(template),
+            body,
+            None,
+            &[Addition {
+                title: "Review notes",
+                text: "- Minor `a.rs:3` (claude): a long name. Why it stays: it is the API.",
+            }],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n**Review notes**\n\n- Minor `a.rs:3` (claude): a long \
+             name. Why it stays: it is the API.\n\nMade with care."
+        );
+    }
+
+    #[test]
+    fn a_heading_in_the_bodys_code_fence_stays_as_it_is() {
+        let body = "## Summary\n\nRun:\n\n```bash\n# run tests\nnpm test\n```";
+        let fitted = fit(&outline(PLAIN), body, None, &[]);
+
+        assert_eq!(fitted.body, body);
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+}

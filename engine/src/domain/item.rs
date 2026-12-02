@@ -985,6 +985,19 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "super::dispute::Disputes::is_empty")]
     #[ts(skip)]
     pub disputes: super::dispute::Disputes,
+    /// Engine-only (issue #88): the Item's one round on its review notes
+    /// (`review::NotesRound`: the notes sent back before the PR, and the ones the Worker kept
+    /// with its reason), which the PR body's notes read. The HUD never reads it.
+    #[serde(default, skip_serializing_if = "super::review::NotesRound::is_empty")]
+    #[ts(skip)]
+    pub notes_round: super::review::NotesRound,
+    /// Engine-only (issue #88): the outline of the repository's PR template
+    /// (`pr_template::Outline`) as the Item's last publish read it from its pushed commit; none
+    /// with no template or a file that did not read. The PR's open and a later edit of its
+    /// text fit the body to it. The HUD never reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub pr_template: Option<super::pr_template::Outline>,
     /// Engine-only (Ruling I-8): when (epoch ms) a Stop took back the Item's start in flight
     /// (`rules::stopped`), whose `--bg` may have run. The Item's next start is an orphan's
     /// whose one rule sees the rows that started since then (less `agents::CLOCK_SKEW`), so

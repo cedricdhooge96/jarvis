@@ -20,7 +20,12 @@
 //! - what the step keeps on the Item ([`ReviewRecord`]: the reviewed commit, its findings, the
 //!   reviewers that ran, and where the step stands) and the reads of its history the rules need
 //!   (the rounds in a row, the escalation, the commit the review runs at);
-//! - the words of its lines, of its fix round's text, of its card and of its blocks.
+//! - the words of its lines, of its fix round's text, of its card and of its blocks;
+//! - the notes round (issue #88, [`NotesRound`]): the findings below the step's blocks-on go
+//!   back to the Worker once per Item, before the PR ([`notes_text`], keys `N<k>`), to fix each
+//!   one or give one sentence why it stays (`Reply N<k>:`); it is no review round. The PR
+//!   body's notes ([`review_notes`]) give each open finding its reason ([`NotesRound::why`]:
+//!   the Worker's, else the engine's [`NO_REASON`], [`FOUND_AFTER`] or [`NOT_SENT`]).
 //!
 //! Pure. The rule that sends a run and takes its outcome is `rules`' (`Work::RunReview`,
 //! `WorkOutcome::Reviewed`); `work::review` runs the reviewers on the clone's host, in the
@@ -1020,17 +1025,16 @@ fn chain(item: &Item) -> impl Iterator<Item = &String> {
 }
 
 /// Whether `item`'s newest fix round before a PR is the Review step's (R7): its newest
-/// [`REVIEW_ROUND`] line is newer than its newest check fail. The step strip reads such a
-/// round at step 9.
+/// [`REVIEW_ROUND`] or notes round ([`NOTES_SENT`], issue #88) line is newer than its newest
+/// check fail. The step strip reads such a round at step 9.
 #[must_use]
 pub fn in_its_round(item: &Item) -> bool {
+    let reviews = |line: &str| line.starts_with(REVIEW_ROUND) || line.starts_with(NOTES_SENT);
     item.history
         .values()
         .rev()
-        .find(|line| {
-            line.starts_with(REVIEW_ROUND) || line.starts_with(super::checks::CHECK_FAILED)
-        })
-        .is_some_and(|line| line.starts_with(REVIEW_ROUND))
+        .find(|line| reviews(line) || line.starts_with(super::checks::CHECK_FAILED))
+        .is_some_and(|line| reviews(line))
 }
 
 /// The fix round's text of the `blocking` findings at `sha`: "fix: review at <sha12>.
@@ -1056,33 +1060,209 @@ pub fn fix_text(sha: &str, blocking: &[Finding]) -> String {
     follow::with_data(head, &lines)
 }
 
-/// The PR body's review notes of `notes` (the findings that do not block): "## Review notes",
-/// then one line per finding `- <Severity> <path>:<line> (<reviewers>): <text>`, at most
-/// [`MAX_NOTES`], the reviewers' words made inert ([`inert`]: no issue closed, no one
-/// notified); none with no note.
+/// The PR body's review notes of `notes` (the findings that do not block), with no heading
+/// (`publish::body_of` puts them under [`REVIEW_NOTES`]): one line per finding `- <Severity>
+/// <path>:<line> (<reviewers>): <text>. Why it stays: <why>`, the why the Worker's from the
+/// Item's notes round `round` ([`NotesRound::why`], issue #88), at most [`MAX_NOTES`], the
+/// reviewers' and the Worker's words made inert ([`inert`]: no issue closed, no one notified);
+/// none with no note.
 #[must_use]
-pub fn review_notes(notes: &[Finding]) -> Option<String> {
+pub fn review_notes(notes: &[Finding], round: &NotesRound) -> Option<String> {
     if notes.is_empty() {
         return None;
     }
-    let mut text = "## Review notes\n".to_owned();
-    for finding in notes.iter().take(MAX_NOTES) {
-        let _ = write!(
-            text,
-            "\n- {} `{}` ({}): {}",
-            finding.severity.word(),
-            inert(&finding.place().replace(['\n', '`'], " ")),
-            inert(&finding.reviewers.join(", ")),
-            inert(&fix_round::cut(
-                &finding.text.replace('\n', " "),
-                MAX_FINDING_CHARS
-            ))
-        );
-    }
+    let lines: Vec<String> = notes
+        .iter()
+        .take(MAX_NOTES)
+        .map(|finding| {
+            let text = fix_round::cut(&finding.text.replace('\n', " "), MAX_FINDING_CHARS);
+            format!(
+                "- {} `{}` ({}): {}{} Why it stays: {}",
+                finding.severity.word(),
+                inert(&finding.place().replace(['\n', '`'], " ")),
+                inert(&finding.reviewers.join(", ")),
+                inert(text.trim_end()),
+                if text.trim_end().ends_with(['.', '!', '?']) {
+                    ""
+                } else {
+                    "."
+                },
+                inert(&round.why(finding))
+            )
+        })
+        .collect();
+    let mut text = lines.join("\n");
     if notes.len() > MAX_NOTES {
         let _ = write!(text, "\n- … {} more", notes.len() - MAX_NOTES);
     }
     Some(text)
+}
+
+/// The title of the review notes in the PR body: a `##` heading with no PR template, a bold
+/// lead line inside the template's test section with one (issue #88).
+pub const REVIEW_NOTES: &str = "Review notes";
+
+/// The lead of the line of the Item's one round on its review notes (issue #88): "review notes
+/// sent at <sha12>".
+pub const NOTES_SENT: &str = "review notes sent at ";
+
+/// The most of a Worker's reason for a kept note the PR body takes, in characters.
+pub const MAX_WHY_CHARS: usize = 300;
+
+/// Why a note stays when the Worker gave no reason in its round.
+pub const NO_REASON: &str = "the Worker gave no reason in its one round on the review notes.";
+
+/// Why a note stays that the reviewers found after the Worker's round.
+pub const FOUND_AFTER: &str =
+    "the reviewers found it after the Worker's one round on the review notes.";
+
+/// Why a note stays that never went to the Worker (it had no session to resume).
+pub const NOT_SENT: &str = "Jarvis had no Worker session to send it to.";
+
+/// A note the Worker kept in its notes round, and its one sentence why (issue #88).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptNote {
+    /// The finding.
+    pub finding: Finding,
+    /// Why it stays, in the Worker's words, one line.
+    pub why: String,
+}
+
+/// The Item's one round on its review notes (engine-only, issue #88): the findings below the
+/// step's blocks-on go back to the Worker once, before the PR, to fix each one or give one
+/// sentence why it stays (a `Reply N<k>:` block). Kept across reviews, so a later review's
+/// note at the place of a kept one carries its reason.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesRound {
+    /// The commit the round was sent at (12 characters); none before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<String>,
+    /// The notes it sent, `N<k>` the k-th.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Finding>,
+    /// Whether the Worker's end answered it.
+    #[serde(default)]
+    pub answered: bool,
+    /// The notes the Worker kept, each with its reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<KeptNote>,
+}
+
+impl NotesRound {
+    /// Whether no round was sent.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.sent_at.is_none() && self.kept.is_empty()
+    }
+
+    /// Whether the round was sent and the Worker has not ended on it yet.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        self.sent_at.is_some() && !self.answered
+    }
+
+    /// The round sent at `sha` with the notes `notes`.
+    #[must_use]
+    pub fn sent(sha: &str, notes: &[Finding]) -> Self {
+        Self {
+            sent_at: Some(sha12(sha).to_owned()),
+            sent: notes.iter().take(MAX_NOTES).cloned().collect(),
+            answered: false,
+            kept: Vec::new(),
+        }
+    }
+
+    /// The Worker's end on the round, with its `Reply <key>:` blocks `replies`: each `N<k>`
+    /// block keeps the k-th note with its reason (one line, cut to [`MAX_WHY_CHARS`]); a note
+    /// with no block was fixed. The other blocks are given back.
+    pub(crate) fn answer(
+        &mut self,
+        replies: &[(super::worker::ThreadKey, String)],
+    ) -> Vec<(super::worker::ThreadKey, String)> {
+        self.answered = true;
+        let mut others = Vec::new();
+        for (key, why) in replies {
+            let note = key
+                .to_string()
+                .strip_prefix('N')
+                .and_then(|k| k.parse::<usize>().ok())
+                .and_then(|k| k.checked_sub(1))
+                .and_then(|k| self.sent.get(k));
+            match note {
+                Some(finding) => self.kept.push(KeptNote {
+                    finding: finding.clone(),
+                    why: fix_round::cut(
+                        &why.split_whitespace().collect::<Vec<_>>().join(" "),
+                        MAX_WHY_CHARS,
+                    ),
+                }),
+                None => others.push((key.clone(), why.clone())),
+            }
+        }
+        others
+    }
+
+    /// Why `note` stays open in the PR body: the Worker's reason for a kept note at its place
+    /// (the same file and severity, its line within [`super::dispute::WINDOW`] or the same
+    /// text); else [`NO_REASON`] for a note the round sent, [`FOUND_AFTER`] for one found
+    /// after it, [`NOT_SENT`] with no round.
+    #[must_use]
+    pub fn why(&self, note: &Finding) -> String {
+        let same = |other: &Finding| {
+            other.path == note.path
+                && other.severity == note.severity
+                && (other.line.abs_diff(note.line) <= super::dispute::WINDOW
+                    || other.text == note.text)
+        };
+        if let Some(kept) = self.kept.iter().find(|kept| same(&kept.finding)) {
+            return kept.why.clone();
+        }
+        if self.sent_at.is_none() {
+            NOT_SENT.to_owned()
+        } else if self.sent.iter().any(same) {
+            NO_REASON.to_owned()
+        } else {
+            FOUND_AFTER.to_owned()
+        }
+    }
+}
+
+/// The notes round's text of the `notes` at `sha` (issue #88): "fix: review notes at <sha12>.",
+/// what to do, then one line per note `[N<k>] <Severity> <path>:<line> (<reviewers>) <text>`,
+/// fenced as data (`follow::with_data`).
+#[must_use]
+pub fn notes_text(sha: &str, notes: &[Finding]) -> String {
+    let head = format!(
+        "fix: review notes at {}. These findings do not block the PR. For each one: fix it, or \
+         keep it and give one sentence why it stays, in a block 'Reply N<k>: <why>' above your \
+         last line. Commit what you change, and end with 'FIXED: <short commit SHA>' (the same \
+         SHA when you changed nothing). Findings:",
+        sha12(sha)
+    );
+    let lines: Vec<String> = notes
+        .iter()
+        .take(MAX_NOTES)
+        .enumerate()
+        .map(|(k, finding)| {
+            format!(
+                "[N{}] {} {} ({}) {}",
+                k + 1,
+                finding.severity.word(),
+                finding.place(),
+                finding.reviewers.join(", "),
+                fix_round::cut(&finding.text, MAX_FINDING_CHARS)
+            )
+        })
+        .collect();
+    follow::with_data(head, &lines)
+}
+
+/// The line of the notes round sent at `sha`: "review notes sent at <sha12>".
+#[must_use]
+pub fn notes_sent_line(sha: &str) -> String {
+    format!("{NOTES_SENT}{}", sha12(sha))
 }
 
 /// `text` (a reviewer's words) made inert in a PR body: a zero-width space after each `#` and
@@ -1162,6 +1342,7 @@ mod tests {
     use super::*;
     use crate::domain::ids::{ItemId, QuestionId};
     use crate::domain::question::Question;
+    use crate::domain::worker::ThreadKey;
 
     fn finding(severity: Severity, path: &str, line: u32, text: &str) -> Finding {
         Finding::new(severity, path, line, text)
@@ -1552,11 +1733,50 @@ mod tests {
     fn the_notes_list_the_findings_that_do_not_block() {
         let mut note = finding(Severity::Minor, "src/a.rs", 3, "a long name");
         note.reviewers = vec!["claude".to_owned()];
+        let mut round = NotesRound::sent("3f9a2c1", std::slice::from_ref(&note));
+        round.answer(&[(
+            ThreadKey::new("N1").unwrap(),
+            "It is the public API's\nname.".to_owned(),
+        )]);
         assert_eq!(
-            review_notes(&[note]).unwrap(),
-            "## Review notes\n\n- Minor `src/a.rs:3` (claude): a long name"
+            review_notes(std::slice::from_ref(&note), &round).unwrap(),
+            "- Minor `src/a.rs:3` (claude): a long name. Why it stays: It is the public API's name."
         );
-        assert_eq!(review_notes(&[]), None);
+        assert_eq!(review_notes(&[], &round), None);
+    }
+
+    /// Issue #88: each note in the PR body says why it stays, the Worker's reason or the engine's.
+    #[test]
+    fn each_note_has_a_reason() {
+        let sent = finding(Severity::Minor, "src/a.rs", 3, "a long name");
+        let later = finding(Severity::Minor, "src/c.rs", 40, "a magic number");
+
+        assert_eq!(NotesRound::default().why(&sent), NOT_SENT);
+        let mut round = NotesRound::sent("3f9a2c1", std::slice::from_ref(&sent));
+        let others = round.answer(&[(ThreadKey::new("T1").unwrap(), "done".to_owned())]);
+        assert_eq!(others.len(), 1, "a key of no note is given back");
+        assert_eq!(round.why(&sent), NO_REASON);
+        assert_eq!(round.why(&later), FOUND_AFTER);
+        round.answer(&[(ThreadKey::new("N1").unwrap(), "It is the API.".to_owned())]);
+        // A later review's note at the same place (its line moved by two) keeps the reason.
+        let moved = finding(Severity::Minor, "src/a.rs", 5, "the name is long");
+        assert_eq!(round.why(&moved), "It is the API.");
+    }
+
+    #[test]
+    fn the_notes_round_fences_the_notes_and_asks_for_a_reason() {
+        let mut note = finding(Severity::Minor, "src/a.rs", 3, "a long name");
+        note.reviewers = vec!["claude".to_owned()];
+
+        let text = notes_text("3f9a2c1d4e5f6a7b", &[note]);
+
+        assert!(
+            text.starts_with("fix: review notes at 3f9a2c1d4e5f. "),
+            "{text}"
+        );
+        assert!(text.contains("'Reply N<k>: <why>'"), "{text}");
+        assert!(text.contains("[N1] Minor src/a.rs:3 (claude) a long name"));
+        assert!(text.contains(routing::DATA_SENTENCE));
     }
 
     /// Fix round 1 (Minor 3): a reviewer's words close no issue and notify no one.
@@ -1565,7 +1785,7 @@ mod tests {
         let mut note = finding(Severity::Minor, "a.rs", 3, "fixes #12, ask @someone");
         note.reviewers = vec!["claude".to_owned()];
 
-        let notes = review_notes(&[note]).unwrap();
+        let notes = review_notes(&[note], &NotesRound::default()).unwrap();
 
         assert!(
             !notes.contains("#12") && !notes.contains("@someone"),
@@ -1590,7 +1810,7 @@ mod tests {
             let mut note = finding(Severity::Minor, "a.rs", 3, words);
             note.reviewers = vec!["claude".to_owned()];
 
-            let notes = review_notes(&[note]).unwrap();
+            let notes = review_notes(&[note], &NotesRound::default()).unwrap();
 
             assert!(
                 !notes.contains("://") && !notes.contains("www.") && !notes.contains("github.com/"),

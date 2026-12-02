@@ -65,6 +65,7 @@ pub mod plan_review;
 pub(crate) mod planner;
 pub mod pr_facts;
 pub(crate) mod pr_merge;
+pub mod pr_template;
 pub(crate) mod probe;
 pub mod prompt;
 pub mod publish;

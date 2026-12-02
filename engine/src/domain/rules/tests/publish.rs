@@ -52,6 +52,7 @@ fn landed() -> PushOutcome {
         branch: BRANCH.to_owned(),
         head: HEAD.to_owned(),
         committed_on: None,
+        template: None,
     }
 }
 
@@ -179,6 +180,7 @@ fn a_worker_that_made_its_own_branch_is_named_in_the_history() {
             branch: "worktree-gh-15".to_owned(),
             head: HEAD.to_owned(),
             committed_on: Some(BRANCH.to_owned()),
+            template: None,
         }),
     )
     .unwrap();
@@ -1377,6 +1379,7 @@ fn a_resumed_item_publishes_onto_its_prs_branch() {
             branch: "gh-15-draft".to_owned(),
             head: HEAD.to_owned(),
             committed_on: None,
+            template: None,
         }),
     )
     .unwrap();
@@ -1798,4 +1801,93 @@ fn no_commits_without_a_no_code_report_still_blocks() {
     let again = taken_patch(&next, &inbox, &doc_id, &retry);
 
     assert_eq!(again.work, vec![push()]);
+}
+
+// --- Issue #88: the PR body follows the repository's PR template ---
+
+/// A template with a test section and a footer under a thematic break.
+const TEMPLATE: &str =
+    "## Summary\n\n<!-- What and why. -->\n\n## Test plan\n\n---\nMade with care.";
+
+fn landed_with(template: &str) -> PushOutcome {
+    PushOutcome::Pushed {
+        branch: BRANCH.to_owned(),
+        head: HEAD.to_owned(),
+        committed_on: None,
+        template: Some(template.to_owned()),
+    }
+}
+
+/// acme-demo-15 after its `READY:` with `text` above it, in a repository with no Check.
+fn pushing_text(text: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = running();
+    let ended = polled(ended_row(), &format!("{text}\nREADY: {SHA}"), None);
+    let patch = apply_at(&state, &inbox, &ended).unwrap();
+    (patch.state.unwrap(), inbox)
+}
+
+#[test]
+fn the_body_follows_the_template_and_its_footer_is_last() {
+    let (state, inbox) = pushing_text(
+        "Title: Sort the list\n\n## Summary\n\nIt sorts by name.\n\n## Test plan\n\nUnit \
+         tests.\n\n---\nMade with care.",
+    );
+
+    let patch = apply_at(&state, &inbox, &pushed(landed_with(TEMPLATE))).unwrap();
+
+    let (_, _, _, _, body) = open_of(&patch);
+    assert_eq!(
+        body,
+        "## Summary\n\nIt sorts by name.\n\n## Test plan\n\nUnit tests.\n\nCloses #15\n\n\
+         ---\nMade with care."
+    );
+    assert!(item_of(&patch.state.unwrap()).pr_template.is_some());
+}
+
+/// The body's headings against the template's, before the open: one `pr-text:` message per
+/// commit; after it, the open fits the body to the template.
+#[test]
+fn headings_out_of_the_templates_order_ask_for_the_pr_text_once() {
+    let text = "Title: Sort the list\n\n## Test plan\n\nUnit tests.\n\n## Summary\n\nIt \
+                sorts.\n\n## Extra\n\nMore.\n\n---\nMade with care.";
+    let (state, inbox) = pushing_text(text);
+
+    let asked = apply_at(&state, &inbox, &pushed(landed_with(TEMPLATE))).unwrap();
+
+    let message = match stop_of(&asked).1 {
+        Some(Work::Resume { text, .. }) => text.clone(),
+        other => panic!("a resume: {other:?}"),
+    };
+    assert!(message.starts_with("pr-text: "), "{message}");
+    assert!(
+        message.contains("the heading 'Extra' is not in the template"),
+        "{message}"
+    );
+    assert!(
+        message.contains("the headings are not in the template's order"),
+        "{message}"
+    );
+
+    // The same PR text again at the same commit: the open fits it, no second ask.
+    let again = resume_landed(asked.state.unwrap());
+    // The Worker answers with its headings still out of order.
+    let answered = polled(
+        ended_row(),
+        &format!("{}\nREADY: {SHA}", text.replace("More.", "More, still.")),
+        None,
+    );
+    let republish = apply_at(&again, &inbox, &answered).unwrap();
+    assert_eq!(republish.work, vec![push()]);
+    let opened = apply_at(
+        &republish.state.unwrap(),
+        &inbox,
+        &pushed(landed_with(TEMPLATE)),
+    )
+    .unwrap();
+    let (_, _, _, _, body) = open_of(&opened);
+    assert_eq!(
+        body,
+        "## Summary\n\nIt sorts.\n\n**Extra**\n\nMore, still.\n\n## Test plan\n\nUnit tests.\n\n\
+         Closes #15\n\n---\nMade with care."
+    );
 }
