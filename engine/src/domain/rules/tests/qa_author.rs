@@ -1181,6 +1181,39 @@ fn a_second_failure_blocks_with_the_line_and_retry_runs_the_author_again() {
     );
 }
 
+/// Issue #78: a QA author's call that failed while the reading shows the usage limit is no
+/// failure the user must retry: it waits for the reset and runs again.
+#[test]
+fn a_qa_author_that_fails_on_the_usage_limit_waits_for_the_reset() {
+    let (state, inbox, _) = at_qa(URL, &no_dev());
+    let state = with_reading(state, Some(100), None, NOW);
+
+    let patch = apply_at(
+        &state,
+        &inbox,
+        &landed(QaOutcome::Failed("claude reported an error".to_owned())),
+    )
+    .unwrap();
+
+    assert_eq!(patch.work, vec![Work::WakeAt { at: at(RESETS) }]);
+    let waiting = patch.state.unwrap();
+    assert_eq!(waiting.workspace.usage_held.held, vec![qa_work(URL)]);
+    assert!(
+        !lines_of(&waiting)
+            .iter()
+            .any(|line| line.starts_with(QA_AUTHOR_FAILED)),
+        "{:?}",
+        lines_of(&waiting)
+    );
+
+    let freed = crate::domain::rules::held_out(&waiting, &inbox, &at(RESETS), Patch::default());
+    assert_eq!(freed.work, vec![qa_work(URL)]);
+    assert_eq!(
+        freed.state.unwrap().items[&item_id(ITEM)].next.as_deref(),
+        Some(WAITS_FOR_QA_PLAN)
+    );
+}
+
 // Issue #86: "Message the agent" to a Worker that waits at its open QA card.
 
 const QA_MESSAGE: &str = "1793534400500-message-m";

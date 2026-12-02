@@ -164,9 +164,10 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
   if (acts !== null) {
     return { word: "WORKING", sub: acts, badge };
   }
-  // Issue #102: a step the usage hold or the pause holds (its Worker's turn ended, the engine keeps it `blocked`) runs
-  // nothing and waits without the user: HELD with the hold's reason, never WORKING nor BLOCKED.
-  const hold = worker?.state === "working" ? null : stepHold(item);
+  // Issue #102: a step the usage hold or the pause holds runs nothing and waits without the user: HELD with the hold's
+  // reason, never WORKING nor BLOCKED. That is a Review whose Worker's turn ended (`blocked`), and a Worker that
+  // reported the usage limit, `working` again with its resume held until the reset (issue #78).
+  const hold = stepHold(item);
   if (hold === "USAGE" || (hold === "PAUSED" && facts.paused)) {
     return plain("HELD", hold);
   }

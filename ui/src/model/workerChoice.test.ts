@@ -24,6 +24,8 @@ describe("a Worker's choice", () => {
     ["a Brainstorm session's approaches", stored(approachesJson), false],
     ["a Worker's free-text question", stored({ ...textJson, evidence: "asked by worker gh-101" }), false],
     ["a choice whose evidence only names a worker", stored({ ...workerJson, evidence: "asked by worker gh-15 twice" }), false],
+    // Issue #79: what the Worker checked before it asked rides after its name.
+    ["a Worker's yes or no with what it checked", stored({ ...workerJson, evidence: "asked by worker gh-15. Checked: git log origin/main" }), true],
   ])("%s: %s", (_, question, expected) => {
     expect(isWorkersChoice(question)).toBe(expected);
   });

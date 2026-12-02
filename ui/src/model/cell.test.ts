@@ -140,6 +140,14 @@ describe("cellState: one case per state of board 0.1", () => {
     expect(cellState(paused, facts({ paused: true }))).toEqual(state("HELD", "PAUSED"));
   });
 
+  // Issues #78 and #102: a Worker that reported the usage limit is `working` again with its resume held until the reset,
+  // its `next` the hold's line. No agent runs: HELD · USAGE, whatever the session read says.
+  test("a_worker_whose_resume_waits_for_the_reset_is_held", () => {
+    const resumes = { ...item, worker: ON_HOST, next: `${linesJson.usageAbove}95 %: continues the work${linesJson.whenUsageDrops}` };
+    expect(cellState(resumes, NO_FACTS)).toEqual(state("HELD", "USAGE"));
+    expect(cellState(resumes, facts({ sessionIdle: true }))).toEqual(state("HELD", "USAGE"));
+  });
+
   test("cellFacts reads the session the engine read: only `idle` is idle", () => {
     const sources = { asks: new Map(), hosts: [], parked: new Set<never>(), paused: false };
     const base = { id: "acme-demo-1" as ItemId, next: "", worker: ON_HOST, pr: null };

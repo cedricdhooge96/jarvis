@@ -18,16 +18,28 @@
 //!   prefill. Either way its `evidence` is [`asked_by_worker`]'s line, so the answer is queued
 //!   for the Worker and relayed as the user's words (`relay::is_workers_question`): "Yes", "No"
 //!   or the user's own text.
+//! - **What the Worker checked** (issue #79): an optional ` | checked: <what it read>` part,
+//!   anywhere after the text, rides in the Question's `evidence`
+//!   (`worker::asked_by_worker_checked`), so each card shows what the Worker read before it
+//!   asked.
+//! - **A question about a fact** ([`asks_a_fact`]): a question the Worker can answer with its
+//!   read commands ("Is #12 merged?", "Does src/a.rs exist?") is sent back to the Worker one
+//!   time ([`read_it_message`], the history line [`sent_back_line`]) before a card opens;
+//!   asked again right after ([`sent_back_last`]), it asks the user.
 
 use super::ids::{ItemId, Timestamp};
+use super::item::Item;
 use super::question::{Question, YesNo};
-use super::worker::{WorkerName, asked_by_worker};
+use super::worker::{WorkerName, asked_by_worker_checked};
 
 /// What leads the line's options part.
 const OPTIONS_PART: &str = " | options: ";
 
 /// What leads the line's recommendation (D29).
 const RECOMMENDED_PART: &str = " | recommended: ";
+
+/// What leads what the Worker checked before it asked (issue #79).
+const CHECKED_PART: &str = " | checked: ";
 
 /// What sits between two options.
 const BETWEEN: &str = "/";
@@ -62,13 +74,16 @@ pub(crate) struct QuestionLine {
     pub options: Vec<String>,
     /// The Worker's own answer; none without the ` | recommended: ` part.
     pub recommended: Option<String>,
+    /// What the Worker read before it asked; none without the ` | checked: ` part (issue #79).
+    pub checked: Option<String>,
 }
 
 impl QuestionLine {
     /// The line after `QUESTION:`; none when its question is empty.
     #[must_use]
     pub(crate) fn read(rest: &str) -> Option<Self> {
-        let (rest, options) = split_options(rest.trim());
+        let (rest, checked) = split_checked(rest.trim());
+        let (rest, options) = split_options(&rest);
         let (text, recommended) = match rest.rsplit_once(RECOMMENDED_PART) {
             Some((text, recommended)) => (
                 text.trim(),
@@ -80,6 +95,7 @@ impl QuestionLine {
             text: text.to_owned(),
             options,
             recommended: recommended.map(str::to_owned),
+            checked,
         })
     }
 
@@ -91,7 +107,9 @@ impl QuestionLine {
             text,
             options,
             recommended,
+            checked,
         } = self;
+        let evidence = asked_by_worker_checked(name, checked.as_deref());
         let options = if !options.is_empty() {
             options
         } else if reads_yes_no(&text)
@@ -106,7 +124,7 @@ impl QuestionLine {
                 repo: None,
                 question: text,
                 recommended,
-                evidence: asked_by_worker(name),
+                evidence,
                 options: Vec::new(),
                 draft: None,
                 asked_at: asked_at.clone(),
@@ -121,7 +139,7 @@ impl QuestionLine {
             repo: None,
             question: text,
             recommended,
-            evidence: asked_by_worker(name),
+            evidence,
             why,
             options,
             notes: None,
@@ -135,6 +153,28 @@ impl QuestionLine {
             asked_at: asked_at.clone(),
         }
     }
+}
+
+/// `rest` without its ` | checked: ` part (up to the next options or recommendation part, or
+/// its end), and what it says; `rest` as it is, and none, without one or with an empty one.
+fn split_checked(rest: &str) -> (String, Option<String>) {
+    let Some(at) = rest.rfind(CHECKED_PART) else {
+        return (rest.to_owned(), None);
+    };
+    let (before, after) = (&rest[..at], &rest[at + CHECKED_PART.len()..]);
+    let end = [OPTIONS_PART, RECOMMENDED_PART]
+        .iter()
+        .filter_map(|part| after.find(part))
+        .min()
+        .unwrap_or(after.len());
+    let checked = after[..end].trim();
+    if checked.is_empty() {
+        return (rest.to_owned(), None);
+    }
+    (
+        format!("{before}{}", &after[end..]),
+        Some(checked.to_owned()),
+    )
 }
 
 /// `rest` without its options part, and the options it gives (see the module's head); `rest`
@@ -223,6 +263,86 @@ fn why_of(rest: &str) -> Option<String> {
     let mut chars = rest.chars();
     let first = chars.next()?;
     Some(first.to_uppercase().chain(chars).collect())
+}
+
+/// The verbs a question about a fact starts with: no modal verb, as "Should", "Can" or "Will"
+/// asks for a decision.
+const FACT_VERBS: [&str; 9] = [
+    "Is", "Are", "Was", "Were", "Does", "Do", "Did", "Has", "Have",
+];
+
+/// The words that name a fact a Worker reads with git, the issue text or the code.
+const FACT_WORDS: [&str; 10] = [
+    "merged", "closed", "landed", "released", "pushed", "deployed", "exist", "exists", "already",
+    "fixed",
+];
+
+/// The phrases that name the default branch.
+const DEFAULT_BRANCH: [&str; 5] = [
+    "default branch",
+    "on main",
+    "on master",
+    "into main",
+    "into master",
+];
+
+/// Whether `question` asks about a fact the Worker can read itself (issue #79): it starts with
+/// a verb of [`FACT_VERBS`] and names a word of [`FACT_WORDS`] or the default branch
+/// ([`DEFAULT_BRANCH`]), in any case: "Is the fix of #12 on the default branch already?",
+/// "Does src/export.rs exist?". A question that starts with a modal verb ("Should I wait until
+/// #12 is merged?") asks for a decision.
+#[must_use]
+pub(crate) fn asks_a_fact(question: &str) -> bool {
+    let lower = question.trim().to_lowercase();
+    let mut words = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+    let leads = words.next().is_some_and(|first| {
+        FACT_VERBS
+            .iter()
+            .any(|verb| verb.eq_ignore_ascii_case(first))
+    });
+    leads
+        && (words.any(|word| FACT_WORDS.contains(&word))
+            || DEFAULT_BRANCH.iter().any(|phrase| lower.contains(phrase)))
+}
+
+/// The lead of the history line of a question sent back to the Worker to read (issue #79).
+const SENT_BACK: &str = "question sent back to read: ";
+
+/// The history line of the question `question` sent back to the Worker to read.
+#[must_use]
+pub(crate) fn sent_back_line(question: &str) -> String {
+    format!("{SENT_BACK}{question}")
+}
+
+/// Whether `item`'s newest question or end line is a question sent back to read
+/// ([`sent_back_line`]), not a Question asked (`asked: `) or a commit (`ready at `,
+/// `fixed at `): the Worker asks again right after, so its question goes to the user.
+#[must_use]
+pub(crate) fn sent_back_last(item: &Item) -> bool {
+    item.history
+        .values()
+        .rev()
+        .find(|line| {
+            [SENT_BACK, "asked: ", "ready at ", "fixed at "]
+                .iter()
+                .any(|lead| line.starts_with(lead))
+        })
+        .is_some_and(|line| line.starts_with(SENT_BACK))
+}
+
+/// The `read:` message that sends a question about a fact back to the Worker (issue #79).
+#[must_use]
+pub(crate) fn read_it_message(question: &str) -> String {
+    format!(
+        "read: Your question asks for a fact that you can read yourself: '{question}' Read it \
+         with your read commands: git (for example 'git fetch origin', then 'git log' or 'git \
+         branch -r --contains <commit>'), the issue text in your prompt, and the code. Then go on \
+         with your work, and end with your last line as before. Ask a QUESTION only for a \
+         decision that the user must make, and add ' | checked: <what you read and what it \
+         showed>' before ' | recommended:'."
+    )
 }
 
 #[cfg(test)]
@@ -320,6 +440,7 @@ mod tests {
                     text: text.to_owned(),
                     options: Vec::new(),
                     recommended: recommended.map(str::to_owned),
+                    checked: None,
                 },
                 "{rest}"
             );
@@ -333,6 +454,7 @@ mod tests {
             text: "File the issue?".to_owned(),
             options: vec!["Yes".to_owned(), "No".to_owned()],
             recommended: Some("Yes".to_owned()),
+            checked: None,
         };
         assert_eq!(
             line("File the issue? | options: Yes / No | recommended: Yes"),
@@ -352,6 +474,7 @@ mod tests {
                 text: "Which page size?".to_owned(),
                 options: vec!["10".to_owned(), "50".to_owned(), "100".to_owned()],
                 recommended: None,
+                checked: None,
             }
         );
     }
@@ -500,6 +623,79 @@ mod tests {
                 },
                 "{rest}"
             );
+        }
+    }
+
+    /// Issue #79: the ` | checked: ` part reads before or after the other parts, and rides in
+    /// the Question's evidence, which still marks it as the Worker's.
+    #[test]
+    fn what_the_worker_checked_rides_in_the_evidence_in_any_order() {
+        const CHECKED: &str = "git log origin/main shows no commit that names #12";
+        for rest in [
+            format!(
+                "Ship the fix without #12? | checked: {CHECKED} | options: Yes / No | recommended: Yes"
+            ),
+            format!(
+                "Ship the fix without #12? | options: Yes / No | checked: {CHECKED} | recommended: Yes"
+            ),
+            format!(
+                "Ship the fix without #12? | options: Yes / No | recommended: Yes | checked: {CHECKED}"
+            ),
+        ] {
+            let read = line(&rest);
+            assert_eq!(read.text, "Ship the fix without #12?", "{rest}");
+            assert_eq!(read.checked.as_deref(), Some(CHECKED), "{rest}");
+            let question = asked(&rest);
+            let Question::Choice {
+                options,
+                recommended,
+                evidence,
+                ..
+            } = &question
+            else {
+                panic!("{rest}: a choice");
+            };
+            assert_eq!(options, &["Yes", "No"], "{rest}");
+            assert_eq!(recommended.as_deref(), Some("Yes"), "{rest}");
+            assert_eq!(
+                evidence,
+                &format!("asked by worker gh-5475. Checked: {CHECKED}"),
+                "{rest}"
+            );
+            assert!(
+                crate::domain::relay::is_workers_question(&question),
+                "{rest}"
+            );
+        }
+        // An empty part is no part, and a line without one keeps the plain evidence.
+        assert_eq!(line("Which page size? | checked: ").checked, None);
+        let Question::Text { evidence, .. } = asked("Which page size?") else {
+            panic!("free text");
+        };
+        assert_eq!(evidence, "asked by worker gh-5475");
+    }
+
+    #[test]
+    fn these_questions_ask_a_fact_and_these_a_decision() {
+        for (question, fact) in [
+            // The maintainer's question of 2026-12-02 and its kind.
+            ("Is the fix of #12 on the default branch already?", true),
+            ("Is #12 merged?", true),
+            ("Has acme/api#7 been merged into main?", true),
+            ("Does src/export.rs exist?", true),
+            ("Are the old fixtures already removed?", true),
+            ("Was #40 closed?", true),
+            ("Is the bug fixed on master?", true),
+            // A decision, or no fact word.
+            ("Should I wait until #12 is merged?", false),
+            ("Can I merge the two migrations?", false),
+            ("Is the old endpoint still used?", false),
+            ("Which branch?", false),
+            ("Do the audit entries use UTC?", false),
+            ("Merge the two migrations?", false),
+            ("", false),
+        ] {
+            assert_eq!(asks_a_fact(question), fact, "{question}");
         }
     }
 }

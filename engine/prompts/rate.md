@@ -309,6 +309,10 @@ need none or one.
   the recommended option against it and name it in `why`.
 - When a linked pull request exists, ask only what it leaves open: a question the branch already
   settles is not a question.
+- A fact you can read is not a Question: whether a change is merged or on the default branch,
+  whether a file or a function exists. Read it (the facts Jarvis gave you, the issue text, the
+  code) and state it in the TLDR. Ask only for a decision the user must make, and let the
+  evidence say what you checked.
 
 ## references/examples.md
 

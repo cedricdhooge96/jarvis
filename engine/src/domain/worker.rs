@@ -1988,6 +1988,30 @@ pub(crate) fn asked_by_worker(name: &WorkerName) -> String {
     format!("asked by worker {name}")
 }
 
+/// What sits between [`asked_by_worker`]'s line and what the Worker checked before its
+/// question (issue #79): `asked by worker gh-15. Checked: <what it read>`.
+pub(crate) const CHECKED_LEAD: &str = ". Checked: ";
+
+/// The `evidence` of a Worker's Question that says what the Worker `checked` before it asked
+/// (issue #79): [`asked_by_worker`]'s line, then [`CHECKED_LEAD`] and `checked`; the line
+/// alone when the Worker said nothing.
+#[must_use]
+pub(crate) fn asked_by_worker_checked(name: &WorkerName, checked: Option<&str>) -> String {
+    match checked {
+        Some(checked) => format!("{}{CHECKED_LEAD}{checked}", asked_by_worker(name)),
+        None => asked_by_worker(name),
+    }
+}
+
+/// The Worker that asked a Question with `evidence` ([`asked_by_worker_checked`]'s form);
+/// none for any other evidence.
+#[must_use]
+pub(crate) fn asker(evidence: &str) -> Option<WorkerName> {
+    let rest = evidence.strip_prefix("asked by worker ")?;
+    let name = rest.split_once(CHECKED_LEAD).map_or(rest, |(name, _)| name);
+    WorkerName::new(name)
+}
+
 /// How the `evidence` of a Worker's input-wait `text` Question starts (user-flow P2 Task 6:
 /// "<agent> asks: <its last text>", answered on the HUD, no terminal).
 pub(crate) const INPUT_WAIT_LEAD: &str = "The agent waits for input.";
@@ -2160,6 +2184,7 @@ mod tests {
                     .map(|option| option.as_str().unwrap().to_owned())
                     .collect(),
                 recommended: result["recommended"].as_str().map(str::to_owned),
+                checked: result["checked"].as_str().map(str::to_owned),
             })),
             "blocked" => Some(WorkerResult::Blocked(text("reason"))),
             other => panic!("unknown kind {other}"),

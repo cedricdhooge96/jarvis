@@ -206,6 +206,80 @@ fn a_clarify_delivers_nothing() {
     assert_eq!(patch.state, None, "the Worker stays blocked");
 }
 
+/// Issue #79: a Worker's question about a fact it can read (the maintainer's question of
+/// 2026-12-02) goes back to the Worker one time, with no card; asked again right after, it
+/// asks the user, and the card shows what the Worker checked.
+#[test]
+fn a_question_about_a_fact_goes_back_to_the_worker_once_then_asks_the_user() {
+    const FACT: &str = "Is the fix of #12 on the default branch already?";
+    let (state, inbox) = running();
+    let patch = apply_at(
+        &state,
+        &inbox,
+        &polled(
+            ended_row(),
+            &format!("QUESTION: {FACT} | options: Yes / No | recommended: No"),
+            None,
+        ),
+    )
+    .unwrap();
+    assert!(patch.asked.is_empty(), "no card: {:?}", patch.asked);
+    let Some(Work::Resume { text, .. }) = resume_of(&patch) else {
+        panic!("a resume, not {:?}", patch.work);
+    };
+    assert!(text.starts_with("read: "), "{text}");
+    assert!(text.contains(FACT), "{text}");
+    let next = patch.state.unwrap();
+    assert_eq!(next.questions, state.questions, "no new Question");
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Working);
+    assert!(
+        lines(&next).contains(&format!("question sent back to read: {FACT}")),
+        "{:?}",
+        lines(&next)
+    );
+
+    // The resume lands; the Worker read it and asks again: the user gets the card, with what
+    // it checked.
+    let next = apply_at(
+        &next,
+        &inbox,
+        &worker_result(
+            ITEM,
+            WorkerEvent::Resumed {
+                id: "fake-acme-demo-15".to_owned(),
+                session_id: "session-acme-demo-15".to_owned(),
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    let checked = "git log origin/main shows no commit that names #12";
+    let again = apply_at(
+        &next,
+        &inbox,
+        &polled(
+            ended_row(),
+            &format!("QUESTION: {FACT} | options: Yes / No | recommended: No | checked: {checked}"),
+            None,
+        ),
+    )
+    .unwrap();
+    let qid = again.asked[0].clone();
+    let after = again.state.unwrap();
+    let Question::Choice { evidence, .. } = &after.questions[&qid] else {
+        panic!("a choice");
+    };
+    assert_eq!(
+        evidence,
+        &format!("asked by worker gh-15. Checked: {checked}")
+    );
+    assert_eq!(
+        after.items[&item_id(ITEM)].next.as_deref(),
+        Some(WAITS_FOR_ANSWER)
+    );
+}
+
 #[test]
 fn the_queue_is_delivered_after_the_result_rule_as_one_resume_and_each_doc_noted() {
     let (state, mut inbox, qid) = asked();

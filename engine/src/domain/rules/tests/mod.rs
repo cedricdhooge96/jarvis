@@ -155,6 +155,8 @@ mod split;
 mod strip;
 /// Task 6e (spec §8.9): a try's wall-clock budget, its clock and the stop at twice it.
 mod try_clock;
+/// Issue #78: a Worker that reports the usage limit waits for the reset.
+mod usage_limit;
 mod window;
 
 /// Task 4c: a sub-patch folded into a commit's patch keeps its routing lines.
