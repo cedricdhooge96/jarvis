@@ -103,7 +103,8 @@ shell after it, and after any engine change, before an e2e run.
 - Rust is pinned to the exact latest stable (`rust-toolchain.toml` = `rust-version` in the root
   `Cargo.toml`, bumped together); Node is LTS (`.nvmrc`, `ui/package.json` engines). Look up a crate
   or npm API the repo does not yet use with context7.
-- Each job's runner is a repository variable (`RUNS_ON_LINUX`, `RUNS_ON_MAC`, `RUNS_ON_WINDOWS`);
-  unset, it is GitHub's own runner. No workflow names a self-hosted label. CI runs every e2e spec on each push that changes more than documentation (a push of only
+- Every job runs on GitHub's hosted runners (`ubuntu-24.04`, `macos-15`, `windows-2025`); no
+  workflow names a self-hosted label or reads a runner variable (the maintainer's decision,
+  2026-12-02). CI runs every e2e spec on each push that changes more than documentation (a push of only
   documentation, the list in `app.yml`'s `paths-ignore`, runs the root `npm test` alone, `docs.yml`); the `windows` job runs on a push
   to main and on dispatch, not on a feature branch (the maintainer's decision, 2026-11-29).

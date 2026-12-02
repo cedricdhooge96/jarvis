@@ -24,8 +24,8 @@ defaults:
 
 jobs:
   cleanup:
-    # The private repository's Docker runner has `gh`, `jq` and GNU `date`.
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    # GitHub's hosted ubuntu runner has `gh`, `jq` and GNU `date`.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}

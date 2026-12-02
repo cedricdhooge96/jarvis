@@ -1,19 +1,17 @@
 name: app
 
-# Design §5, CI. Each job's runner is a repository variable (`RUNS_ON_LINUX`, `RUNS_ON_MAC`,
-# `RUNS_ON_WINDOWS`, each a JSON label list), and GitHub's own runner when it is unset (plan P5,
-# D20): one workflow set for both repositories. The private repository sets its own runners'
-# labels (their notes are not in this repository): a Docker image, a Windows PC and an Apple
-# silicon Mac. The public repository sets none. `rust`, `ui` and `e2e-app` run on every push that
+# Design §5, CI. Every job runs on GitHub's hosted runners (`ubuntu-24.04`, `macos-15`,
+# `windows-2025`), named literally: no repository variable picks a runner (the maintainer's
+# decision, 2026-12-02; plan P5, D20). `rust`, `ui` and `e2e-app` run on every push that
 # changes more than documentation (`paths-ignore` below; docs.yml runs the root tests for the
 # push this file skips); `windows`, `helpers-release` and `helpers` (helpers.yml) run on a push to
 # main only (`windows` on dispatch too); `macos`, `bundle-macos`, `bundle-windows` and `release`
 # are on demand. The app's releases (`v<version>` tags, the updater's `latest.json`) are
 # release.yml's, not this file's.
-# No `cache: npm` on setup-node (removed 2026-11-04, the user): every runner is persistent, so
-# its own ~/.npm is already a warm cache. On the Mac the runner runs as the user, and the post
-# step tarred the user's whole ~/.npm (13 GB, 19 min per run), above the repository's 10 GB
-# Actions cache allowance, so each save evicted the Rust caches. Do not add it back.
+# No `cache: npm` on setup-node (removed 2026-11-04, the user, when the runners were persistent:
+# the post step tarred a whole ~/.npm, 13 GB, above the repository's 10 GB Actions cache
+# allowance, so each save evicted the Rust caches). The jobs run on GitHub's hosted runners since
+# 2026-12-02; the rule is kept as is. Do not add it back without asking.
 on:
   push:
     # Every feature branch (`feat/<name>`, one per phase or plan from the latest main) and main.
@@ -75,9 +73,9 @@ jobs:
   #
   # The Rust half: every step that reads the cargo build. It also holds the gateway e2e: that run
   # needs the engine and the fakes, which this job builds, so moving it to `ui` would build them a
-  # second time (a cold compile) or need the artifacts store, which the private runners lack.
+  # second time (a cold compile) or need the artifacts store, which this account lacks.
   rust:
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     # 45: the Rust half took 17 min on a hosted runner, cold, and the musl check and the gateway e2e
     # a few more. (60 was for the whole of the old `ubuntu` job: 38 min cold.) The musl step is a
     # `cargo check` since CI speed (2026-11-29), no longer a build: nothing read its output, and
@@ -95,8 +93,7 @@ jobs:
           persist-credentials: false
 
       # The list from .claude/skills/tauri-v2/SKILL.md, plus pkg-config and musl-tools for the
-      # musl engine. The private repository's runner image has them, so this is a no-op
-      # there; it stays so the job names what it needs.
+      # musl engine.
       - name: Install apt prerequisites
         run: |
           sudo apt-get update
@@ -114,33 +111,12 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # target/ links to one folder per runner beside the checkout, in _work (the Docker runners'
-      # volume), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
-      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
-      # restore took about 50 s every run and its save about 3 min on each dependency change. A
-      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
-      # Only where RUNS_ON_LINUX names a runner: a hosted runner is new each run, and there
-      # target/ must stay a folder, which the rust-cache step below saves (a link would save nothing).
-      - name: Keep target/ on the runner
-        if: vars.RUNS_ON_LINUX != ''
-        run: |
-          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
-          echo "target/ -> $dir"
-          mkdir -p "$dir"
-          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
-            echo "target/ passed 25 GB: emptied"
-            rm -rf "$dir" && mkdir -p "$dir"
-          fi
-          rm -rf target && ln -s "$dir" target
-
-      # The hosted runners (public repository) start empty each run, so the build cache comes from
-      # Actions' cache. Never read or written where RUNS_ON_LINUX names a runner: those keep a warm
-      # target/ on disk (the step above), and the cache's restore and save cost more than they gave
-      # (2026-11-04). Saved from main only: a branch restores main's cache and saves none, so the
-      # branches do not evict it from the repository's 10 GB allowance. cache-bin is off: its post
-      # step deletes from ${CARGO_HOME}/bin what it did not install, rustup included.
+      # GitHub's hosted runners start empty each run, so the build cache comes from Actions'
+      # cache; target/ stays a folder, which this step saves (a link would save nothing). Saved
+      # from main only: a branch restores main's cache and saves none, so the branches do not
+      # evict it from the repository's 10 GB allowance. cache-bin is off: its post step deletes
+      # from ${CARGO_HOME}/bin what it did not install, rustup included.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: vars.RUNS_ON_LINUX == ''
         with:
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -207,13 +183,12 @@ jobs:
   # `cargo` on the PATH (checked 2026-11-29). Playwright's `--with-deps` installs the libraries
   # Chromium needs.
   ui:
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     # 30: this half took 15 min on a hosted runner (UI e2e 11, UI checks 4).
     timeout-minutes: 30
     env:
-      # `ui/playwright.config.ts` reads it: 4 workers on a hosted runner; the shared
-      # private runner keeps 2 (its runner notes, "CPU").
-      JARVIS_PW_WORKERS: ${{ vars.RUNS_ON_LINUX == '' && '4' || '2' }}
+      # `ui/playwright.config.ts` reads it: 4 workers on the hosted runner.
+      JARVIS_PW_WORKERS: "4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,7 +227,7 @@ jobs:
   # folder API and not from the environment (a per-test folder needs a new shell seam), and the
   # msedgedriver matching tool Tauri's guide uses installs from an unpinned git HEAD.
   e2e-app:
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     # As in `rust` (Ruling C2): no debug info, so target/ and its cache fit the runner's disk.
     env:
@@ -284,33 +259,12 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # target/ links to one folder per runner beside the checkout, in _work (the Docker runners'
-      # volume), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
-      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
-      # restore took about 50 s every run and its save about 3 min on each dependency change. A
-      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
-      # Only where RUNS_ON_LINUX names a runner: a hosted runner is new each run, and there
-      # target/ must stay a folder, which the rust-cache step below saves (a link would save nothing).
-      - name: Keep target/ on the runner
-        if: vars.RUNS_ON_LINUX != ''
-        run: |
-          dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
-          echo "target/ -> $dir"
-          mkdir -p "$dir"
-          if [ "$(du -sk "$dir" | cut -f1)" -gt $((25 * 1024 * 1024)) ]; then
-            echo "target/ passed 25 GB: emptied"
-            rm -rf "$dir" && mkdir -p "$dir"
-          fi
-          rm -rf target && ln -s "$dir" target
-
-      # The hosted runners (public repository) start empty each run, so the build cache comes from
-      # Actions' cache. Never read or written where RUNS_ON_LINUX names a runner: those keep a warm
-      # target/ on disk (the step above), and the cache's restore and save cost more than they gave
-      # (2026-11-04). Saved from main only: a branch restores main's cache and saves none, so the
-      # branches do not evict it from the repository's 10 GB allowance. cache-bin is off: its post
-      # step deletes from ${CARGO_HOME}/bin what it did not install, rustup included.
+      # GitHub's hosted runners start empty each run, so the build cache comes from Actions'
+      # cache; target/ stays a folder, which this step saves (a link would save nothing). Saved
+      # from main only: a branch restores main's cache and saves none, so the branches do not
+      # evict it from the repository's 10 GB allowance. cache-bin is off: its post step deletes
+      # from ${CARGO_HOME}/bin what it did not install, rustup included.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: vars.RUNS_ON_LINUX == ''
         with:
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -350,7 +304,7 @@ jobs:
   release:
     if: github.event_name == 'workflow_dispatch'
     needs: [rust, ui]
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
@@ -365,29 +319,28 @@ jobs:
             --title "Bundles ${{ github.sha }} (${{ inputs.debug && 'debug' || 'release' }})" \
             --notes "On-demand installers from run ${{ github.run_id }}. Pruned automatically."
 
-  # The user turned Smart App Control off on the Windows runner's PC (2026-11-15; it blocked every
-  # unsigned build output, os error 4551). It ran on every push until 2026-11-29. Now (the user,
-  # CI speed plan, replacing the decision of 2026-11-16 "kept on every push") it runs on a push to
-  # main and on dispatch only. The cost: a break that only Windows shows is found at the merge to
-  # main, not on the branch. Do not put it back on every push without asking.
-  # After the Linux jobs, never beside them: the Windows runner shares one 12-CPU PC with the two
-  # Docker runners (5 CPUs each). Run beside them, the engine's first frame in the gateway tests
-  # missed its 5 s (runs 43777530107, 43780058298, 43790928759); run alone it passed (43767618329
-  # attempts 2-3). `!cancelled()`: a red Linux job still leaves the Windows result.
+  # It ran on every push until 2026-11-29. Now (the user, CI speed plan, replacing the decision of
+  # 2026-11-16 "kept on every push") it runs on a push to main and on dispatch only. The cost: a
+  # break that only Windows shows is found at the merge to main, not on the branch. Do not put it
+  # back on every push without asking.
+  # After the Linux jobs, never beside them: the rule came from the shared machine the jobs ran on
+  # before GitHub's hosted runners (the maintainer's decision, 2026-12-02), and is kept as is.
+  # `!cancelled()`: a red Linux job still leaves the Windows result.
   windows:
     needs: [rust, ui, e2e-app]
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
-    runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
+    runs-on: windows-2025
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # This runner's working tree is kept between runs, and its first checkouts were CRLF (Git for
-      # Windows' core.autocrlf). A checkout rewrites only the files that changed, so a file left as
-      # it was keeps its CRLF despite .gitattributes' eol=lf: check every file out again when one
-      # does. A no-op once the tree is LF. (`grep` without -q reads all, so pipefail sees no SIGPIPE.)
+      # For a runner whose working tree is kept between runs and whose first checkouts were CRLF (Git
+      # for Windows' core.autocrlf): a checkout rewrites only the files that changed, so a file left
+      # as it was keeps its CRLF despite .gitattributes' eol=lf: check every file out again when one
+      # does. A no-op on GitHub's hosted runner, whose tree is new each run; kept as is. (`grep`
+      # without -q reads all, so pipefail sees no SIGPIPE.)
       - name: Every file with the line endings .gitattributes sets
         run: |
           if git ls-files --eol | grep 'i/lf *w/crlf' > /dev/null; then
@@ -421,14 +374,14 @@ jobs:
           node shell/scripts/stage-engine.mjs
 
       # nextest, as in `rust` (.config/nextest.toml: older versions are refused), but without
-      # install-action: its Windows steps need PowerShell 7, and the private runner has Windows
-      # PowerShell 5.1 only (run 46255550315). So this step takes nextest's own release zip and
-      # checks its SHA-256 (GitHub shows the same hash as the asset's digest). The folder is kept
-      # in the runner's tool cache, so a runner that keeps its files downloads once. Bump the
-      # version and the hash together; a test pins the version to .config/nextest.toml.
+      # install-action: its Windows steps need PowerShell 7, and the step keeps to Windows
+      # PowerShell 5.1 (run 46255550315), the one every Windows has. So it takes nextest's own
+      # release zip and checks its SHA-256 (GitHub shows the same hash as the asset's digest). The
+      # folder is kept in the runner's tool cache, so a runner that keeps its files downloads once.
+      # Bump the version and the hash together; a test pins the version to .config/nextest.toml.
       - name: Install nextest
-        # Windows PowerShell 5.1, with the script policy bypassed for this step only: the runner's
-        # machine policy refuses the script file Actions writes ("running scripts is disabled").
+        # Windows PowerShell 5.1, with the script policy bypassed for this step only: a machine
+        # policy can refuse the script file Actions writes ("running scripts is disabled").
         shell: powershell -NoProfile -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           NEXTEST_VERSION: 0.9.150
@@ -475,12 +428,11 @@ jobs:
       - name: Repository tests
         run: npm test
 
-  # On dispatch only, as bundle-macos (phase 4, Task 1). Smart App Control, which paused the
-  # Windows jobs on 2026-11-02 (it blocked unsigned build outputs), is off on the runner PC.
+  # On dispatch only, as bundle-macos (phase 4, Task 1).
   bundle-windows:
     if: github.event_name == 'workflow_dispatch'
     needs: [rust, ui, release]
-    runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
+    runs-on: windows-2025
     timeout-minutes: 60
     permissions:
       contents: write
@@ -489,10 +441,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # This runner's working tree is kept between runs, and its first checkouts were CRLF (Git for
-      # Windows' core.autocrlf). A checkout rewrites only the files that changed, so a file left as
-      # it was keeps its CRLF despite .gitattributes' eol=lf: check every file out again when one
-      # does. A no-op once the tree is LF. (`grep` without -q reads all, so pipefail sees no SIGPIPE.)
+      # For a runner whose working tree is kept between runs and whose first checkouts were CRLF (Git
+      # for Windows' core.autocrlf): a checkout rewrites only the files that changed, so a file left
+      # as it was keeps its CRLF despite .gitattributes' eol=lf: check every file out again when one
+      # does. A no-op on GitHub's hosted runner, whose tree is new each run; kept as is. (`grep`
+      # without -q reads all, so pipefail sees no SIGPIPE.)
       - name: Every file with the line endings .gitattributes sets
         run: |
           if git ls-files --eol | grep 'i/lf *w/crlf' > /dev/null; then
@@ -555,7 +508,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     needs: [rust, ui, release]
     # The Mac is Apple silicon (arm64): the bundle is aarch64-apple-darwin.
-    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: write
@@ -571,11 +524,10 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # target/ links to one folder per runner beside the checkout, in _work (on the Mac runner's
-      # own disk), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
-      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
-      # restore took about 50 s every run and its save about 3 min on each dependency change. A
-      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      # target/ links to one folder beside the checkout, in _work, so checkout's `git clean -ffdx`
+      # removes only the link (2026-11-04, the user, for the persistent Mac runner then). On
+      # GitHub's hosted runner (since 2026-12-02) the folder starts empty each run; the step is kept
+      # as is. Emptied past 25 GB.
       - name: Keep target/ on the runner
         run: |
           dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
@@ -628,7 +580,7 @@ jobs:
   # grandchildren, which leans on how macOS reaps them.
   macos:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -642,11 +594,10 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # target/ links to one folder per runner beside the checkout, in _work (on the Mac runner's
-      # own disk), so checkout's `git clean -ffdx` removes only the link and the next build is warm.
-      # It replaced Swatinem/rust-cache (2026-11-04, the user): on these persistent runners its
-      # restore took about 50 s every run and its save about 3 min on each dependency change. A
-      # runner runs one job at a time, and cargo keeps a lock on the folder. Emptied past 25 GB.
+      # target/ links to one folder beside the checkout, in _work, so checkout's `git clean -ffdx`
+      # removes only the link (2026-11-04, the user, for the persistent Mac runner then). On
+      # GitHub's hosted runner (since 2026-12-02) the folder starts empty each run; the step is kept
+      # as is. Emptied past 25 GB.
       - name: Keep target/ on the runner
         run: |
           dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
@@ -692,7 +643,7 @@ jobs:
   helpers-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [rust, ui]
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write

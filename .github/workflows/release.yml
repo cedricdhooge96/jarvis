@@ -14,8 +14,7 @@ name: release
 #   another commit refuses the dispatch, and every write checks the tag's commit (draft-guard).
 # - Jobs: prepare → helpers → bundle-linux, bundle-macos, bundle-windows → publish. Files pass
 #   through the draft release's assets, as app.yml's on-demand bundles do: artifact storage is not
-#   available on this account. The Mac runner may be offline: the run then waits on it, and nothing
-#   is published without all three platforms.
+#   available on this account. Nothing is published without all three platforms.
 # - Only this workflow builds updater artifacts (`--config` with `bundle.createUpdaterArtifacts`),
 #   so only it needs the signing secrets: app.yml's on-demand bundles and every local `tauri build`
 #   stay as they were, with no key. Rejected: the key in `tauri.conf.json`, which would make every
@@ -27,7 +26,7 @@ name: release
 #   (ci/release/fill.mjs), uploaded before the publish. Then, where the repository variable
 #   `JARVIS_SITE` is set (the public repository), the publish asks pages.yml for the install page:
 #   a release published with this run's own token starts no `release: published` run.
-# - Runners: the repository variables `RUNS_ON_*`, else GitHub's own (D20).
+# - Runners: GitHub's hosted runners, named literally (the maintainer's decision, 2026-12-02).
 # - The signing secrets (ruling P5-C3, D8 condition 7): each job that signs names the environment
 #   `release`. A job in an environment still reads the repository's own secrets, so the private
 #   repository keeps its repository secrets (GitHub makes the environment at its first use). The
@@ -67,7 +66,7 @@ jobs:
   # name this run's commit and the release must still be a draft, so a "re-run failed jobs" of a
   # run whose tag has since moved, or of one job of a published release, writes nothing.
   prepare:
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
@@ -187,13 +186,13 @@ jobs:
       tag: ${{ needs.prepare.outputs.tag }}
 
   # The AppImage (the updater's Linux format) with its `.sig`, and a `.deb`. linuxdeploy, which
-  # makes the AppImage, is itself an AppImage, and the Docker runner has no FUSE to mount it: the
+  # makes the AppImage, is itself an AppImage, and a runner without FUSE cannot mount it: the
   # bundler already runs it with `--appimage-extract-and-run` and APPIMAGE_EXTRACT_AND_RUN=1
   # (tauri-bundler 2.10.4, src/bundle/linux/appimage/linuxdeploy.rs), so this job sets neither.
   bundle-linux:
     needs: [prepare, helpers]
     environment: release
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: write
@@ -202,8 +201,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # app.yml's list, which the runner image has, and `file`, which Tauri's Linux prerequisites
-      # name for the AppImage bundling and the image does not have yet.
+      # app.yml's list, and `file`, which Tauri's Linux prerequisites name for the AppImage
+      # bundling.
       - name: Install apt prerequisites
         run: |
           sudo apt-get update
@@ -218,7 +217,7 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # As in app.yml's `rust`: target/ links to one folder per runner beside the checkout.
+      # As in app.yml's `bundle-macos`: target/ links to one folder beside the checkout.
       - name: Keep target/ on the runner
         run: |
           dir="$(dirname "${GITHUB_WORKSPACE:?}")/build/target"
@@ -272,7 +271,7 @@ jobs:
   bundle-macos:
     needs: [prepare, helpers]
     environment: release
-    runs-on: ${{ fromJSON(vars.RUNS_ON_MAC || '"macos-15"') }}
+    runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: write
@@ -344,7 +343,7 @@ jobs:
   bundle-windows:
     needs: [prepare, helpers]
     environment: release
-    runs-on: ${{ fromJSON(vars.RUNS_ON_WINDOWS || '"windows-2025"') }}
+    runs-on: windows-2025
     timeout-minutes: 60
     permissions:
       contents: write
@@ -353,9 +352,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # As app.yml's Windows jobs: this runner's working tree is kept between runs, and a file a
-      # checkout did not rewrite keeps the CRLF of its first checkouts, so every file is checked out
-      # again when one has CRLF. A no-op once the tree is LF.
+      # As app.yml's Windows jobs: for a runner whose working tree is kept between runs, every file
+      # is checked out again when one has CRLF. A no-op on GitHub's hosted runner; kept as is.
       - name: Every file with the line endings .gitattributes sets
         run: |
           if git ls-files --eol | grep 'i/lf *w/crlf' > /dev/null; then
@@ -414,7 +412,7 @@ jobs:
   # release, the newest.
   publish:
     needs: [prepare, bundle-linux, bundle-macos, bundle-windows]
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
@@ -475,7 +473,7 @@ jobs:
   pages:
     needs: publish
     if: vars.JARVIS_SITE != ''
-    runs-on: ${{ fromJSON(vars.RUNS_ON_LINUX || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
