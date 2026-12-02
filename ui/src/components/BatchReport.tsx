@@ -93,6 +93,8 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
                   >
                     {row.reason ?? "Blocked."}
                   </Report.Reason>
+                ) : row.outcome === "noPr" ? (
+                  <Report.Writes why={row.reason} writes={row.writes} />
                 ) : null}
               </Report.Row>
             ))}

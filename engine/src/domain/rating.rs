@@ -253,12 +253,26 @@ pub struct Rating {
     /// The branch the Item resumes, or empty: the engine's.
     #[serde(default)]
     pub resume_branch: String,
+    /// Whether the Item expected no code (issue #90): the engine's, set when its Worker
+    /// reported a result that is not code and its branch had no commit, so the Item ended done
+    /// without a PR. Not written while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub no_code: bool,
 }
 
 /// The fields of [`Rating`] the engine writes and the rater is never asked: the Tier it derives,
-/// `bigRepo` it reads, and the `copilot`, `cherryPick` and `resumeBranch` it decides
-/// ([`rating_entry`] overwrites them, so a value the rater gave would pin nothing).
-const ENGINE_FIELDS: [&str; 5] = ["tier", "bigRepo", "copilot", "cherryPick", "resumeBranch"];
+/// `bigRepo` it reads, the `copilot`, `cherryPick` and `resumeBranch` it decides
+/// ([`rating_entry`] overwrites them, so a value the rater gave would pin nothing), and the
+/// `noCode` mark it sets once the Item ended done without a PR (issue #90).
+const ENGINE_FIELDS: [&str; 6] = [
+    "tier",
+    "bigRepo",
+    "copilot",
+    "cherryPick",
+    "resumeBranch",
+    "noCode",
+];
 
 /// The rating's JSON schema for `claude -p --json-schema`: compact, every subschema inline
 /// (no `$ref`, no `$defs`), no `$schema` key, and no `format` (`schemars` writes `uint32`
@@ -1253,6 +1267,8 @@ pub(crate) fn rating_entry(
         cherry_pick: decided.cherry_pick.clone().unwrap_or_default(),
         resume_branch: decided.resume_branch.clone().unwrap_or_default(),
         big_repo: decided.big_repo,
+        // Issue #90: only the end without a PR marks it.
+        no_code: false,
         ..rating.clone()
     });
     let questions = rating

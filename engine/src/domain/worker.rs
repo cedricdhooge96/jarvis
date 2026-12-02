@@ -5,7 +5,8 @@
 //! spec §9.1; the issue's facts as data, no push, no PR, no `gh`), and the result line its last
 //! turn ends on
 //! (`READY:`, `QA:`, `FIXED:` with its replies and its disputes, issue #31, `QUESTION:`,
-//! `BLOCKED:`).
+//! `BLOCKED:`), and the report of a result that is not code above a `READY:`
+//! ([`NoCodeReport`], issue #90).
 //!
 //! Pure: the Run's I/O (`work/workers.rs`) runs the argv this module gives through the Item's
 //! host's helper, with every prompt and text on stdin, never in argv. An id or sessionId read
@@ -845,6 +846,56 @@ pub(crate) fn ready_line(sha: &str) -> String {
 #[must_use]
 pub(crate) fn fixed_line(sha: &str) -> String {
     format!("fixed at {}", sha12(sha))
+}
+
+/// The lead of the line of a Worker's report that says its result is not code (issue #90).
+const NO_CODE: &str = "No code:";
+
+/// The lead of each write line of a [`NoCodeReport`].
+const WROTE: &str = "Wrote:";
+
+/// The lead of each ticked task box line of a [`NoCodeReport`].
+const TICKED: &str = "Ticked:";
+
+/// A Worker's report of a result that is not code (issue #90): its `READY:` message holds a
+/// line `No code: <why>`, then one line `Wrote: <URL or what>` per write outside the repository
+/// (an issue it filed, a comment) and one line `Ticked: <task>` per task box of the issue it
+/// ticked. It is how the engine knows the Item expected no code: a branch with no commit and
+/// this report ends the Item done without a PR, a branch with no commit and no report blocks.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoCodeReport {
+    /// Why the result is not code, as the Worker says it.
+    pub why: String,
+    /// Each write the Worker reported, in its order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writes: Vec<String>,
+    /// Each task box the Worker reported it ticked, in its order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ticked: Vec<String>,
+}
+
+impl NoCodeReport {
+    /// The report in `text` (a Worker's message above its result line): none without a
+    /// `No code:` line that gives a reason. Its first such line is the reason; every
+    /// non-empty `Wrote:` and `Ticked:` line counts, wherever it stands.
+    #[must_use]
+    pub fn read(text: &str) -> Option<Self> {
+        let after = |line: &str, lead: &str| {
+            line.trim()
+                .strip_prefix(lead)
+                .map(str::trim)
+                .filter(|rest| !rest.is_empty())
+                .map(str::to_owned)
+        };
+        let why = text.lines().find_map(|line| after(line, NO_CODE))?;
+        let each = |lead: &str| text.lines().filter_map(|line| after(line, lead)).collect();
+        Some(Self {
+            why,
+            writes: each(WROTE),
+            ticked: each(TICKED),
+        })
+    }
 }
 
 /// Whether `url` is an `http` or `https` URL with something after the scheme and no blank.
@@ -2660,6 +2711,12 @@ mod tests {
              started, and end with the line 'READY: <short commit SHA>'."
         ));
         assert!(text.contains("a message that starts with 'qa-serve:' asks you"));
+        // Issue #90: a result that is not code ends on its report, which `NoCodeReport` reads.
+        assert!(text.contains(
+            "a line 'No code: <why the result is not code>', then one line 'Wrote: <its URL>' \
+             per change you made outside this repository, and one line 'Ticked: <the task>' per \
+             task box of the issue that you ticked."
+        ));
         // P2 Task 7: a review round's findings, by key; the end is `FIXED:`.
         assert!(text.contains(
             "A message that starts with 'fix: review at' carries the findings of Jarvis's \
@@ -3683,6 +3740,32 @@ mod tests {
         assert_eq!(text, "Title: Sort\nBody.");
         assert_eq!(WorkerResult::parse("READY: HEAD"), None);
         assert_eq!(WorkerResult::parse("READY:"), None);
+    }
+
+    /// Issue #90: a `No code:` line makes the message a report of a result that is not code,
+    /// with each `Wrote:` and `Ticked:` line; an empty line of either is none, and a message
+    /// with no reason is no such report.
+    #[test]
+    fn a_no_code_line_gives_the_writes_and_the_ticked_task_boxes() {
+        let text = "Filed the sub-issues.\nNo code: the epic asked only for its sub-issues.\n\
+                    Wrote: https://github.com/acme/demo/issues/41\nWrote:\n  Wrote: \
+                    https://github.com/acme/demo/issues/42\nTicked: File the sub-issues";
+        assert_eq!(
+            super::NoCodeReport::read(text),
+            Some(super::NoCodeReport {
+                why: "the epic asked only for its sub-issues.".to_owned(),
+                writes: vec![
+                    "https://github.com/acme/demo/issues/41".to_owned(),
+                    "https://github.com/acme/demo/issues/42".to_owned(),
+                ],
+                ticked: vec!["File the sub-issues".to_owned()],
+            })
+        );
+        assert_eq!(super::NoCodeReport::read("Title: Sort\nIt sorts."), None);
+        assert_eq!(
+            super::NoCodeReport::read("No code:\nWrote: https://github.com/acme/demo/issues/41"),
+            None
+        );
     }
 
     /// P1 Task 8: `FIXED:` gives the commit and one reply per `Reply <key>:` block, each up to

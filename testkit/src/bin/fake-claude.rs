@@ -1386,7 +1386,10 @@ mod draft {
 ///   message in the folder the Worker plays in (a fixed author and date, as `e2e-app`'s clones
 ///   commit), and the mark `{head}` in its `text` reads that folder's `HEAD`, 7 hex digits:
 ///   a `READY:` or `FIXED:` line names the commit as a real Worker's does (user-flow P2 Task
-///   16). `waitingFor` is in a row only with a word. After the last turn it lives on
+///   16). A code result (`READY:`, `QA: … @`, `FIXED:`) that names a commit `origin/main`
+///   already holds, with no `No code:` line, names the Worker's own commit instead: one empty
+///   commit beyond `origin/main` made first when `HEAD` has none ([`worker_commit`], issue
+///   #90: the engine publishes no branch without a commit). `waitingFor` is in a row only with a word. After the last turn it lives on
 ///   (for at most [`LIFETIME`]) until `stop`. `mode`: `ok` (the default); `no-id`: a line on stderr, exit 1, no row, no Worker;
 ///   `late-row`: the row shows 15 s after the start; `slow-row` (a start's and a resume
 ///   copy's): the row shows at once
@@ -2083,6 +2086,63 @@ mod worker_forms {
     /// The mark a turn's text names its folder's `HEAD` by.
     const HEAD_MARK: &str = "{head}";
 
+    /// The message of the commit a fake Worker makes for a code result ([`worker_commit`]).
+    const WORKER_COMMIT: &str = "the Worker's change";
+
+    /// The commit a fake Worker's code result names (issue #90: the engine publishes only a
+    /// branch with a commit beyond `origin`'s default branch). `text` ends on a `READY: <sha>`,
+    /// `QA: <url> @ <sha>` or `FIXED: <sha>` line, and `<sha>` is a commit the folder's
+    /// `origin/main` already holds (the fixtures name the clone's first commit, `5f06c59`): the
+    /// fake makes sure the folder has a commit of its own beyond `origin/main` (one empty
+    /// commit, [`WORKER_COMMIT`], when `HEAD` has none) and names its `HEAD` in that line, as a
+    /// real Worker names the commit it made. A text with a `No code:` line (a result that is not
+    /// code), a line that names another commit, and a folder with no `origin/main` stay as
+    /// they are.
+    fn worker_commit(folder: &Path, text: &str) -> io::Result<String> {
+        let Some(last) = text.lines().rev().find(|line| !line.trim().is_empty()) else {
+            return Ok(text.to_owned());
+        };
+        let line = last.trim();
+        let sha = line
+            .strip_prefix("READY:")
+            .or_else(|| line.strip_prefix("FIXED:"))
+            .or_else(|| {
+                line.strip_prefix("QA:")
+                    .and_then(|rest| rest.rsplit_once(" @ "))
+                    .map(|(_, sha)| sha)
+            })
+            .map(str::trim);
+        let base = "refs/remotes/origin/main";
+        let held_by_base = |commit: &str| {
+            std::process::Command::new("git")
+                .args(["merge-base", "--is-ancestor", commit, base])
+                .current_dir(folder)
+                .output()
+                .is_ok_and(|out| out.status.success())
+        };
+        let Some(sha) =
+            sha.filter(|sha| sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            return Ok(text.to_owned());
+        };
+        if text.lines().any(|line| line.trim().starts_with("No code:"))
+            || git_out(folder, &["rev-parse", "--verify", "-q", base]).is_none()
+            || !held_by_base(sha)
+        {
+            return Ok(text.to_owned());
+        }
+        if held_by_base("HEAD") {
+            commit_empty(folder, WORKER_COMMIT)?;
+        }
+        let head = git_out(folder, &["rev-parse", "--short=7", "HEAD"])
+            .ok_or_else(|| io::Error::other("the folder has no HEAD"))?;
+        let renamed = last.replacen(sha, head.trim(), 1);
+        Ok(match text.rfind(last) {
+            Some(at) => format!("{}{}{}", &text[..at], renamed, &text[at + last.len()..]),
+            None => text.to_owned(),
+        })
+    }
+
     /// An empty commit of `message` in the git folder `cwd`, as `e2e-app`'s clones commit: no
     /// system or global config, a fixed author and date (its SHA depends on its parent alone).
     fn commit_empty(cwd: &Path, message: &str) -> io::Result<()> {
@@ -2337,6 +2397,7 @@ mod worker_forms {
             } else {
                 text.to_owned()
             };
+            let text = worker_commit(&folder, &text)?;
             let text = text.as_str();
             let mut content = vec![
                 json!({"type": "thinking", "thinking": "The fake thinks.", "signature": "fake"}),

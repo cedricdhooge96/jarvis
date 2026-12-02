@@ -116,8 +116,8 @@ const MERGE_NOW = "Merge now";
 
 /** The fake GitHub's PR #31: the fixture's Copilot thread, the thread the fake comment opens, the head the fake's push makes. */
 const COPILOT_THREAD = "PRRT_acme_demo_31_1";
-/** The head the engine pushes for the fake Worker's `FIXED: 5f06c59` (the fakes' clones' first commit, P1 Task 11), which the fake then serves as PR #31's head, as GitHub would. */
-const FAKE_H1 = "5f06c59ef44e3b62185c4edd8b18e7ae16f6492f";
+/** The head the engine pushes for the fake Worker's `FIXED: 5f06c59`: the fake names its own empty commit on top of the clones' first commit instead (issue #90, `fake-claude`'s `worker_commit`), which the fake then serves as PR #31's head, as GitHub would. */
+const FAKE_H1 = "b6621c6b2e8664a18efcee1adf65dce38d326de4";
 const REVIEWER = "reviewer-a";
 
 /** A green check rollup on a PR's head commit, as the fake serves PR #31's. */

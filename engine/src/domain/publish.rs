@@ -26,6 +26,12 @@
 //! open PR whose check on its text is red, edits the PR ([`edited_line`]). The opened PR gets the
 //! user as assignee and joins its issue's project ([`assigned_line`], [`added_to_project`]).
 //!
+//! A result that is not code (issue #90): a branch with no commit beyond the default branch is
+//! not pushed (`PushOutcome::NoCommits`). When the Worker's message holds its report
+//! (`worker::NoCodeReport`: `No code:`, `Wrote:` and `Ticked:` lines) the Item ends done without
+//! a PR ([`done_without_pr`], [`wrote_line`], [`ticked_line`]); else it expected code and
+//! blocks ([`no_commits`]).
+//!
 //! Restart safety (Review Focus 2): a push of the same commit again is harmless, and the open
 //! reads the head's open PR first ([`PrOpening::Found`]), so a restart never opens a second.
 //!
@@ -125,6 +131,12 @@ pub enum PushOutcome {
     },
     /// It could not run: the host stayed down, the worktree is gone or on no branch.
     NotRun(String),
+    /// The worktree's `HEAD` has no commit beyond `origin`'s default branch (issue #90):
+    /// nothing was pushed, as no PR could open on it.
+    NoCommits {
+        /// The branch it would have pushed onto.
+        branch: String,
+    },
     /// The worktree's `HEAD` is not the commit the checks passed on (Ruling R35): nothing was
     /// pushed.
     Moved {
@@ -926,7 +938,41 @@ pub fn is_publish_block(next: &str) -> bool {
         || next.starts_with(PUSH_DID_NOT_RUN)
         || next.starts_with(HEAD_MOVED)
         || next.starts_with(PR_NOT_OPENED)
+        || next.starts_with(NO_COMMITS)
         || held_by_the_guard(next)
+}
+
+/// The lead of the block of a branch with no commit whose Worker reported no result without
+/// code (issue #90): "no commits on <branch>: …".
+pub const NO_COMMITS: &str = "no commits on ";
+
+/// The block of branch `branch` with no commit beyond the default branch, its Worker's report
+/// no [`NoCodeReport`](super::worker::NoCodeReport): the Item expected code and has none.
+#[must_use]
+pub fn no_commits(branch: &str) -> String {
+    format!("{NO_COMMITS}{branch}: the Worker reported no result without code")
+}
+
+/// The lead of the `next` and the line of an Item done without a PR (issue #90): its branch has
+/// no commit and its Worker reported a result that is not code.
+pub const DONE_WITHOUT_PR: &str = "done without a PR: ";
+
+/// The `next` and the line of an Item done without a PR: "done without a PR: <why>".
+#[must_use]
+pub fn done_without_pr(why: &str) -> String {
+    format!("{DONE_WITHOUT_PR}{why}")
+}
+
+/// The line of one write a Worker reported in its result that is not code: "wrote <what>".
+#[must_use]
+pub fn wrote_line(write: &str) -> String {
+    format!("wrote {write}")
+}
+
+/// The line of one task box a Worker reported it ticked: "ticked <task>".
+#[must_use]
+pub fn ticked_line(task: &str) -> String {
+    format!("ticked {task}")
 }
 
 /// The line of a landed push: "pushed <branch> at <head12>".

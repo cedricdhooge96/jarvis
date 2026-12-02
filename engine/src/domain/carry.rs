@@ -26,6 +26,7 @@ use super::inbox::InboxDoc;
 use super::item::{Class, Item, ItemNumber, WorkerState, has_live_worker};
 use super::pr_merge::CHERRY_PICK_MERGED;
 use super::probe::reads_its_pr;
+use super::publish::DONE_WITHOUT_PR;
 use super::question::Question;
 use super::rating::TextHash;
 use super::repo_settings::bounds_of;
@@ -546,7 +547,8 @@ fn waits_on_its_branch(was: &Item) -> bool {
 }
 
 /// Whether `was` stands over the fresh `item` by a rule of its own, in this order, the rest of
-/// the carry not applying: the user's skip, the hold's Worker, a cherry-pick, a merge.
+/// the carry not applying: the user's skip, a Research or Brainstorm end, the hold's Worker, a
+/// cherry-pick, a merge, an end without a PR (issue #90).
 fn keep_whole(item: &mut Item, was: &Item, live: &HudState, mode: CarryMode) -> bool {
     keep_owner_skip(item, was, live, mode)
         || keep_research(item, was, live, mode)
@@ -554,6 +556,29 @@ fn keep_whole(item: &mut Item, was: &Item, live: &HudState, mode: CarryMode) -> 
         || keep_held(item, was)
         || keep_cherry_pick(item, was)
         || keep_merged(item, was, live, mode)
+        || keep_done_without_pr(item, was, live, mode)
+}
+
+/// An Item `was` this batch ended done without a PR (issue #90, `rules::no_commits`) over the
+/// fresh `item` ([`CarryMode::Live`] only): its issue stays open, so the board reads it `todo`,
+/// and that row must start no second Worker. It keeps its Class, its Worker, its rating (marked
+/// `noCode`), its history and its report over any row but `skipped`.
+fn keep_done_without_pr(item: &mut Item, was: &Item, live: &HudState, mode: CarryMode) -> bool {
+    let began_at = live.workspace.began_at();
+    let ended = was.class == Class::Done
+        && was.no_code.is_some()
+        && was
+            .lines_since(began_at)
+            .any(|line| line.starts_with(DONE_WITHOUT_PR));
+    if mode != CarryMode::Live || item.class == Class::Skipped || !ended {
+        return false;
+    }
+    if was.tier.is_some() {
+        keep_rating(item, was);
+    }
+    keep_worker(item, was);
+    item.no_code.clone_from(&was.no_code);
+    true
 }
 
 /// A Research Item `was` over the fresh `item` ([`CarryMode::Live`] only, P4 Task 7): one that
@@ -2399,6 +2424,32 @@ mod tests {
         assert_eq!(
             carried(&ended, "todo", "h2", CarryMode::Live).class,
             Class::Done
+        );
+    }
+
+    /// Issue #90: an Item this batch ended done without a PR stays `done`, with its report and
+    /// its rating's mark, over the `todo` row of its open issue, so no second Worker starts; in
+    /// a new batch the row stands.
+    #[test]
+    fn an_item_done_without_a_pr_stays_done_over_a_todo_row() {
+        let mut was = item("acme/demo", 7, "todo");
+        was.tier = Some("c2/high".parse().unwrap());
+        was.rating = Some(super::examples::rating(7, "c2/high", "standard", "none"));
+        was.worker = Some(worker(WorkerState::Done));
+        was.class = Class::Done;
+        was.no_code = crate::domain::worker::NoCodeReport::read(
+            "No code: only issues.\nWrote: https://github.com/acme/demo/issues/41",
+        );
+        was.history
+            .insert(1, crate::domain::publish::done_without_pr("only issues."));
+        let kept = carried(&was, "todo", "h2", CarryMode::Live);
+        assert_eq!(
+            (kept.class, &kept.worker, &kept.no_code),
+            (Class::Done, &was.worker, &was.no_code)
+        );
+        assert_eq!(
+            carried(&was, "todo", "h1", CarryMode::NewBatch).class,
+            Class::Todo
         );
     }
 

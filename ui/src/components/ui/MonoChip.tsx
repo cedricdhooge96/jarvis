@@ -106,17 +106,21 @@ function MonoChipTag(span: SpanProps) {
 
 export type MonoChipOutcomeProps = Omit<SpanProps, "children"> & {
   /** What the Item came to: its colour and its word. */
-  outcome: "merged" | "skipped" | "blocked" | "closed";
+  outcome: "merged" | "skipped" | "blocked" | "closed" | "noPr";
 };
+
+/** The chip's word for each outcome: its own name, but `noPr`'s, which reads "no PR" (issue #90). */
+const OUTCOME_WORDS = { merged: "merged", skipped: "skipped", blocked: "blocked", closed: "closed", noPr: "no PR" } as const;
 
 /**
  * What an Item of a batch came to, in its report's row (board 6.3's `.chip.ok` and `.chip.n`): MERGED green, SKIPPED
- * muted, BLOCKED red, CLOSED muted (someone else closed its issue, Ruling R41), in capitals at its line's height. It is no touch target. `data-outcome` names it for a spec.
+ * muted, BLOCKED red, CLOSED muted (someone else closed its issue, Ruling R41), NO PR green (done without a PR: a result
+ * that is not code, issue #90), in capitals at its line's height. It is no touch target. `data-outcome` names it for a spec.
  */
 function MonoChipOutcome({ outcome, ...span }: MonoChipOutcomeProps) {
   return (
     <span data-outcome={outcome} {...span} className={chipBox({ look: `outcome-${outcome}`, size: "inline" })}>
-      {outcome}
+      {OUTCOME_WORDS[outcome]}
     </span>
   );
 }

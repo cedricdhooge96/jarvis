@@ -46,6 +46,15 @@ test("Report is board 6.3's card: a region named by its head, green edge, counts
   expect(getComputedStyle(within(card).getByText("Left behind: nothing.")).color).toBe("rgb(91, 227, 154)");
 });
 
+test("Report.Writes lists an Item done without a PR's why, muted, and each write, a URL as a link (issue #90)", () => {
+  render(<Report.Writes why="the epic asked only for its sub-issues." writes={["https://github.com/acme/demo/issues/41", "a comment on #40"]} />);
+  expect(getComputedStyle(screen.getByText("the epic asked only for its sub-issues.")).color).toBe("rgb(143, 166, 186)");
+  const writes = within(screen.getByRole("list", { name: "What it wrote" })).getAllByRole("listitem");
+  expect(writes.map((write) => write.textContent)).toEqual(["https://github.com/acme/demo/issues/41", "a comment on #40"]);
+  expect(within(writes[0]!).getByRole("link").getAttribute("href")).toBe("https://github.com/acme/demo/issues/41");
+  expect(within(writes[1]!).queryByRole("link")).toBeNull();
+});
+
 test("Report.Note's idle tone is muted: a report with nothing to do", () => {
   render(<Report.Note tone="idle">Nothing to do.</Report.Note>);
   expect(getComputedStyle(screen.getByText("Nothing to do.")).color).toBe("rgb(143, 166, 186)");

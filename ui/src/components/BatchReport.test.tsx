@@ -1,8 +1,10 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import "../index.css";
 import { REPORTS_SHOWN_KEY } from "../model/batchMenu";
+import { reportView } from "../model/batchReport";
+import { BatchReport } from "./BatchReport";
 import type { Batch } from "../protocol/generated/Batch";
 import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
@@ -232,6 +234,40 @@ test("the Item rows fold behind Items (n) on a desktop, so the queue stays in vi
     const card = await report();
     expect(within(card).getByRole("button", { name: "Items (3)" })).toHaveAttribute("aria-expanded", "true");
     expect(within(card).getByRole("list", { name: "Each Item" })).toBeVisible();
+  });
+});
+
+// Issue #90: an Item done without a PR (a result that is not code) reads NO PR, with why and each write as a link, and
+// no Retry. The fixture engine cannot end an Item so (the report is the engine's), so the view is built here.
+test("an Item done without a PR shows NO PR, why it needed no code and each write it reported", async () => {
+  const writes = ["https://github.com/acme/demo/issues/41", "https://github.com/acme/demo/issues/42"];
+  const view = reportView(
+    {
+      batch: "b2",
+      tookSecs: 600,
+      merged: 0,
+      skipped: 0,
+      blocked: 0,
+      closed: 0,
+      noPr: 1,
+      decisions: { starts: 1, plans: 0, qa: 0, merges: 0, medianWaitSecs: null },
+      sessions: 1,
+      escalations: 0,
+      usage: null,
+      items: [{ item: "acme-demo-40", title: "File the sub-issues", pr: null, outcome: "noPr", reason: "only issues.", writes }],
+      leftBehind: [],
+    },
+    { name: "epic #40", state: "done" },
+    new Map([["acme-demo-40", { n: 40 }]]),
+  );
+  // A phone shows the rows unfolded.
+  await atWindow(PHONE_WINDOW, () => {
+    render(<BatchReport view={view} id="report-b2" writable closing={false} retrying={() => false} onRetry={() => {}} onClose={() => {}} copy={() => Promise.resolve()} />);
+    const row = screen.getByRole("list", { name: "Each Item" }).querySelector<HTMLElement>("[data-item=\"acme-demo-40\"]")!;
+    expect(within(row).getByText("no PR")).toHaveAttribute("data-outcome", "noPr");
+    expect(within(row).getByText("only issues.")).toBeVisible();
+    expect(within(row).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(writes);
+    expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });
 

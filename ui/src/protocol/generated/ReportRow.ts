@@ -24,6 +24,12 @@ pr: ReportPr | null,
  */
 outcome: ReportOutcome, 
 /**
- * Why a blocked Item is blocked (its `next`); `null` for the others.
+ * Why a blocked Item is blocked (its `next`), or why one done without a PR needed no code;
+ * `null` for the others.
  */
-reason: string | null, };
+reason: string | null, 
+/**
+ * Each write the Worker of an Item done without a PR reported (issue #90: an issue it
+ * filed, by its URL), in its order; empty for the others.
+ */
+writes: Array<string>, };

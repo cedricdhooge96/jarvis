@@ -41,7 +41,7 @@ const SECOND = { type: "list", refs: ["acme/demo#101"] };
 const BRANCH = "worktree-gh-17";
 
 /** The `QA:` line gh-17's copy ends its turn on after the Allow (`fixtures/claude-relay/workers/gh-17.json`). */
-const QA_LINE = "QA: http://127.0.0.1:4110/audit @ 5f06c59";
+const QA_LINE = "QA: http://127.0.0.1:4110/audit @ b6621c6";
 
 /** The Bash call gh-17's first 20 s turn ends on (`fixtures/claude-relay/workers/gh-17.json`). */
 const COMMAND = "npm install --save-exact left-pad";
@@ -203,8 +203,8 @@ describe("Workers in the app: Start to a Worker on acme/7, the trust write, a re
     });
     // The copy's `READY:`, the checks (none set), then the `qa-serve:` resume (user-flow P1
     // Ruling R28), a named copy of its own; its reply writes the Worker's last line (Ruling 2B-P15).
-    expect(history("acme-demo-17")).toContain("gh-17: READY: 5f06c59");
-    expect(resumes("gh-17")[1].stdin.startsWith("qa-serve: the checks passed at 5f06c59.")).toBe(true);
+    expect(history("acme-demo-17")).toContain("gh-17: READY: b6621c6");
+    expect(resumes("gh-17")[1].stdin.startsWith("qa-serve: the checks passed at b6621c6.")).toBe(true);
     expect(history("acme-demo-17")).toContain(`gh-17: ${QA_LINE}`);
     workerId = item.worker.id;
 

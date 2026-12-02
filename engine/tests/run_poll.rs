@@ -3613,10 +3613,11 @@ fn the_fake_records_one_reply_per_thread() {
         history(frame, "acme-demo-21").contains(&"fix round ended: PR #31".to_owned())
     });
     let lines = history(&ended, "acme-demo-21");
+    // The fake Worker names its own commit on top of `origin/main` (issue #90).
     assert!(
         lines
             .iter()
-            .any(|line| line.starts_with("pushed gh-21 at 5f06c59")),
+            .any(|line| line.starts_with("pushed gh-21 at b6621c6")),
         "{lines:?}"
     );
     assert!(

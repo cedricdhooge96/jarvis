@@ -32,7 +32,8 @@
 //!   cards) and their median wait, the agents' sessions (the session logs' record) and
 //!   escalations (each route's count), the usage (the five-hour window's peak and the week's
 //!   rise while it ran, [`UsageMarks`]), one row per Item that ended (its PR, a blocked one's
-//!   reason), and each worktree left behind (a clean-up card's Keep, or a clean up that could
+//!   reason, an Item done without a PR's why and writes, issue #90), and each worktree left
+//!   behind (a clean-up card's Keep, or a clean up that could
 //!   not run).
 //! - **The counts** ([`counts`]) each batch's chip reads (Ruling R15): its Items, those that
 //!   ended, those left blocked, and whether all ended.
@@ -74,6 +75,10 @@ pub enum ReportOutcome {
     Blocked,
     /// Someone else closed its issue, with no PR of it (Ruling R41): not a merge.
     Closed,
+    /// It ended done without a PR (issue #90): its Worker reported a result that is not code
+    /// (issues filed, task boxes ticked) and its branch had no commit.
+    #[serde(rename = "noPr")]
+    NoPr,
 }
 
 /// How often the batch waited on the user, and how long.
@@ -131,8 +136,12 @@ pub struct ReportRow {
     pub pr: Option<ReportPr>,
     /// What it came to.
     pub outcome: ReportOutcome,
-    /// Why a blocked Item is blocked (its `next`); `null` for the others.
+    /// Why a blocked Item is blocked (its `next`), or why one done without a PR needed no code;
+    /// `null` for the others.
     pub reason: Option<String>,
+    /// Each write the Worker of an Item done without a PR reported (issue #90: an issue it
+    /// filed, by its URL), in its order; empty for the others.
+    pub writes: Vec<String>,
 }
 
 /// What a done batch came to (board 6.3).
@@ -153,6 +162,8 @@ pub struct BatchReport {
     pub blocked: u32,
     /// Its Items whose issue someone else closed, with no PR (Ruling R41).
     pub closed: u32,
+    /// Its Items done without a PR (issue #90).
+    pub no_pr: u32,
     /// The user's decisions.
     pub decisions: Decisions,
     /// The agent sessions it ran.
@@ -272,6 +283,8 @@ pub(crate) fn outcome_of(item: &Item, left_out: bool) -> Option<ReportOutcome> {
         Class::Done if item.pr.is_some() || item.cherry_pick_of.is_some() => {
             Some(ReportOutcome::Merged)
         }
+        // Its Worker reported a result that is not code (issue #90).
+        Class::Done if item.no_code.is_some() => Some(ReportOutcome::NoPr),
         Class::Done => Some(ReportOutcome::Closed),
         Class::Skipped => Some(ReportOutcome::Skipped),
         _ if is_left_blocked(item) => Some(ReportOutcome::Blocked),
@@ -788,9 +801,16 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
                     url: format!("https://github.com/{}/pull/{}", item.repo, pr.number),
                 }),
                 outcome,
-                reason: (outcome == ReportOutcome::Blocked)
-                    .then(|| item.next.clone().filter(|next| !next.is_empty()))
-                    .flatten(),
+                reason: match outcome {
+                    ReportOutcome::Blocked => item.next.clone().filter(|next| !next.is_empty()),
+                    ReportOutcome::NoPr => item.no_code.as_ref().map(|report| report.why.clone()),
+                    _ => None,
+                },
+                writes: item
+                    .no_code
+                    .as_ref()
+                    .map(|report| report.writes.clone())
+                    .unwrap_or_default(),
             })
         })
         .collect();
@@ -814,6 +834,7 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
         skipped: tally(ReportOutcome::Skipped),
         blocked: tally(ReportOutcome::Blocked),
         closed: tally(ReportOutcome::Closed),
+        no_pr: tally(ReportOutcome::NoPr),
         decisions: Decisions {
             // Ruling R42: the Items that started (a Worker of it, or a session of it landed).
             starts: count(
@@ -1242,6 +1263,37 @@ mod tests {
         assert_eq!((report.merged, report.closed), (0, 1));
         assert_eq!(report.items[0].outcome, ReportOutcome::Closed);
         assert_eq!(report.items[0].pr, None);
+    }
+
+    /// Issue #90: an Item done without a PR is `noPr`, not closed: its row gives why it needed
+    /// no code and lists each write its Worker reported.
+    #[test]
+    fn an_item_done_without_a_pr_lists_its_writes() {
+        let no_code = json!({"noCode": {
+            "why": "the epic asked only for its sub-issues.",
+            "writes": ["https://github.com/acme/demo/issues/41", "https://github.com/acme/demo/issues/42"],
+            "ticked": ["File the sub-issues"]
+        }});
+        let state = done_state(
+            &json!({"acme-demo-1": item(1, "done", &no_code)}),
+            &json!({}),
+        );
+        let report = report_of(&state, &BTreeMap::new());
+        assert_eq!((report.closed, report.no_pr), (0, 1));
+        let row = &report.items[0];
+        assert_eq!(row.outcome, ReportOutcome::NoPr);
+        assert_eq!(
+            row.reason.as_deref(),
+            Some("the epic asked only for its sub-issues.")
+        );
+        assert_eq!(
+            row.writes,
+            [
+                "https://github.com/acme/demo/issues/41",
+                "https://github.com/acme/demo/issues/42"
+            ]
+        );
+        assert_eq!(serde_json::to_value(row.outcome).unwrap(), "noPr");
     }
 
     /// I2: a left-blocked Item's Worker worktree was never cleaned up: it is left behind, by the

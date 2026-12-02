@@ -182,7 +182,7 @@ describe("batches in the app: a list, an epic and held loose work at once, the a
     expect(taken.note).toBe("allowed, gh-51 resumed");
     await waitUntil(() => resumes("gh-51").length === 1, { message: "gh-51's resume in the fake's log" });
     for (const item of ["acme-demo-51", "acme-demo-52", "acme-demo-61"]) {
-      await waitForItem(item, () => history(item).includes("ready at 5f06c59"), { timeout: 60_000, message: `${item}'s READY: line` });
+      await waitForItem(item, () => history(item).includes("ready at b6621c6"), { timeout: 60_000, message: `${item}'s READY: line` });
       await waitForItem(item, (found) => found.next === "paused: runs the checks after Resume", { message: `${item}'s checks held by the pause` });
     }
     expect(checkRuns()).toEqual([]);

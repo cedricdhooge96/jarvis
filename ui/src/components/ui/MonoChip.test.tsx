@@ -114,6 +114,14 @@ test("MonoChip.Outcome says what an Item of a batch came to (board 6.3): merged 
   expect(screen.getByText("blocked").dataset["outcome"]).toBe("blocked");
 });
 
+test("MonoChip.Outcome's noPr reads NO PR in green: an Item done without a PR (issue #90)", () => {
+  render(<MonoChip.Outcome outcome="noPr" />);
+  const chip = screen.getByText("no PR");
+  expect(chip.dataset["outcome"]).toBe("noPr");
+  const style = getComputedStyle(chip);
+  expect([style.borderTopColor, style.color, style.textTransform]).toEqual(["rgb(91, 227, 154)", "rgb(91, 227, 154)", "uppercase"]);
+});
+
 test("MonoChip.State says a machine's state in board 0.1's capitals: red when gone, gold when it waits for a tick", () => {
   render(
     <>

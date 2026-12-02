@@ -66,7 +66,9 @@
 //! [`Work::AskFreshAgent`] and [`Work::RunOwnReview`]; their results land in `own_steps`.
 //!
 //! The publish (user-flow P1 Task 10, `publish`): the checks' pass (or a QA'd commit's) sends
-//! [`Work::Push`]; [`WorkOutcome::Pushed`] sends [`Work::OpenPr`] or blocks; [`WorkOutcome::PrOpened`]
+//! [`Work::Push`]; [`WorkOutcome::Pushed`] sends [`Work::OpenPr`], blocks, or, with no commit
+//! and the Worker's report of a result that is not code, ends the Item done without a PR
+//! (issue #90); [`WorkOutcome::PrOpened`]
 //! makes the Item in review on its PR, or blocks. A reconcile sends a publish the engine died in
 //! again; the Worker's queue waits while it runs. A first push refused for the branch's other
 //! commits reads that branch ([`Work::ReadBranch`], [`WorkOutcome::BranchRead`], P2 Task 9): an
@@ -2971,7 +2973,7 @@ pub(crate) fn apply_in_view(
             sha,
             result,
         } => own_steps::review_ran(state, inbox, (item, step, sha), result, ctx),
-        WorkOutcome::Pushed { item, outcome } => pushed(state, inbox, item, outcome, now),
+        WorkOutcome::Pushed { item, outcome } => pushed(state, inbox, item, outcome, ctx),
         WorkOutcome::BranchRead { item, branch, read } => {
             branch_read(state, inbox, item, branch, read, now)
         }
@@ -6708,6 +6710,8 @@ pub(super) fn publish_begin(id: &ItemId, item: &mut Item, sha: &str, now: &Times
 ///   R40) for the branch's other commits (`publish::other_commits`, P2 Task 9): the line "the branch <b> on GitHub has other
 ///   commits: <reason>", `next` still [`publish::PUSHES`], and one [`Work::ReadBranch`]
 ///   ([`branch_read`] goes on).
+/// - `NoCommits` (issue #90): done without a PR, or blocked, by its Worker's report
+///   ([`no_commits`]).
 /// - `Refused`, `NotRun` and `Moved`: blocked ([`publish_block`]) with "push refused: <git's
 ///   reason>", "push did not run: <reason>" or "HEAD moved since the checks: <head12>, not
 ///   <sha12>": no fix round and no escalation; `retry` publishes again.
@@ -6716,8 +6720,9 @@ fn pushed(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     outcome: &PushOutcome,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
 ) -> Option<Patch> {
+    let now = ctx.wake.now;
     let was = state.items.get(id)?;
     if was.next.as_deref() != Some(publish::PUSHES) {
         return None;
@@ -6737,46 +6742,7 @@ fn pushed(
             item.add_once(now, publish::would_push(branch), began_at);
             branch
         }
-        PushOutcome::Refused { branch, reason } => {
-            // A first push the branch's other commits refused reads that branch first (P2
-            // Task 9): an earlier try's branch asks, an open PR of it blocks (Ruling R38).
-            // Only the Item's own engine-made branch is "an earlier try" (Ruling R40).
-            if item.pr.is_none()
-                && publish::other_commits(reason)
-                && publish::own_branch(item).as_deref() == Some(branch.as_str())
-                && let Some(repo) = item.repo_name()
-            {
-                item.add_line(now, publish::other_commits_line(branch, reason));
-                return Some(Patch {
-                    state: Some(next),
-                    work: vec![Work::ReadBranch {
-                        item: id.clone(),
-                        repo,
-                        branch: branch.clone(),
-                    }],
-                    ..Patch::default()
-                });
-            }
-            publish_block(item, &publish::push_refused(reason), now);
-            return Some(Patch {
-                state: Some(next),
-                ..Patch::default()
-            });
-        }
-        PushOutcome::NotRun(reason) => {
-            publish_block(item, &publish::push_did_not_run(reason), now);
-            return Some(Patch {
-                state: Some(next),
-                ..Patch::default()
-            });
-        }
-        PushOutcome::Moved { head, sha } => {
-            publish_block(item, &publish::head_moved(head, sha), now);
-            return Some(Patch {
-                state: Some(next),
-                ..Patch::default()
-            });
-        }
+        _ => return Some(not_pushed((state, next), id, outcome, ctx)),
     };
     // A fix round's push (P1 Task 11): its replies, then its end; no second PR. Under the write
     // guard each reply is a "would reply" line and the round waits, its replies kept, so a
@@ -6823,6 +6789,120 @@ fn pushed(
         work,
         ..Patch::default()
     })
+}
+
+/// The push of Item `id` that pushed nothing ([`pushed`]'s `Refused`, `NotRun`, `Moved` and
+/// `NoCommits`), on `next`, the state the result is applied to (`state` before it).
+fn not_pushed(
+    (state, mut next): (&HudState, HudState),
+    id: &ItemId,
+    outcome: &PushOutcome,
+    ctx: &WorkContext<'_>,
+) -> Patch {
+    let now = ctx.wake.now;
+    let Some(item) = next.items.get_mut(id) else {
+        return Patch {
+            state: Some(next),
+            ..Patch::default()
+        };
+    };
+    let work = match outcome {
+        PushOutcome::Refused { branch, reason } => {
+            // A first push the branch's other commits refused reads that branch first (P2
+            // Task 9): an earlier try's branch asks, an open PR of it blocks (Ruling R38).
+            // Only the Item's own engine-made branch is "an earlier try" (Ruling R40).
+            if item.pr.is_none()
+                && publish::other_commits(reason)
+                && publish::own_branch(item).as_deref() == Some(branch.as_str())
+                && let Some(repo) = item.repo_name()
+            {
+                item.add_line(now, publish::other_commits_line(branch, reason));
+                vec![Work::ReadBranch {
+                    item: id.clone(),
+                    repo,
+                    branch: branch.clone(),
+                }]
+            } else {
+                publish_block(item, &publish::push_refused(reason), now);
+                Vec::new()
+            }
+        }
+        PushOutcome::NotRun(reason) => {
+            publish_block(item, &publish::push_did_not_run(reason), now);
+            Vec::new()
+        }
+        PushOutcome::Moved { head, sha } => {
+            publish_block(item, &publish::head_moved(head, sha), now);
+            Vec::new()
+        }
+        PushOutcome::NoCommits { branch } => no_commits((state, &mut next), id, branch, ctx),
+        PushOutcome::Pushed { .. } | PushOutcome::Guarded { .. } => Vec::new(),
+    };
+    Patch {
+        state: Some(next),
+        work,
+        ..Patch::default()
+    }
+}
+
+/// Item `id`'s branch `branch` has no commit beyond the default branch (issue #90). Its
+/// Worker's report decides whether the Item expected code (`worker::NoCodeReport`, the one
+/// source: the flow is a code flow for an epic that only files issues, and a plan is absent on
+/// most Items):
+///
+/// - a first publish whose Worker reported a result that is not code ends the Item `done`
+///   without a PR: the line and `next` "done without a PR: <why>", a line "wrote <what>" per
+///   write and "ticked <task>" per task box, the report kept (`Item.noCode`, its batch's report
+///   row lists the writes), the rating marked `noCode`, and its worktrees cleaned up as after a
+///   merge (its Worker's and its Agents', [`merge_clean_up`]);
+/// - else it expected code and has none: blocked, "no commits on <branch>: …", which a `retry`
+///   publishes again ([`publish::is_publish_block`]).
+///
+/// The write guard never gets here: a guarded push reads no commit (`PushOutcome::Guarded`).
+fn no_commits(
+    (state, next): (&HudState, &mut HudState),
+    id: &ItemId,
+    branch: &str,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    let now = ctx.wake.now;
+    let began_at = next.workspace.began_at();
+    let Some(item) = next.items.get_mut(id) else {
+        return Vec::new();
+    };
+    let report = item
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.pr_text.as_deref())
+        .and_then(worker::NoCodeReport::read)
+        .filter(|_| item.pr.is_none());
+    let Some(report) = report else {
+        publish_block(item, &publish::no_commits(branch), now);
+        return Vec::new();
+    };
+    let done = publish::done_without_pr(&report.why);
+    item.add_line(now, done.clone());
+    for write in &report.writes {
+        item.add_line(now, publish::wrote_line(write));
+    }
+    for task in &report.ticked {
+        item.add_line(now, publish::ticked_line(task));
+    }
+    item.retried_steps
+        .retain(|step| *step != BuiltInStep::Publish);
+    set_worker_state(item, WorkerState::Done);
+    if let Some(route) = item.route.as_mut() {
+        route.moved_on();
+    }
+    if let Some(rating) = item.rating.as_mut() {
+        rating.no_code = true;
+    }
+    item.class = Class::Done;
+    item.next = Some(done);
+    item.no_code = Some(report);
+    // Its own Worker's worktree too, judged against the clone's `HEAD` as an Item with no PR
+    // is (`clean_up_work`), and its Agents': as after a merge.
+    merge_clean_up(state, id, item, began_at, ctx)
 }
 
 /// What a [`Work::ReadBranch`] of Item `id`'s `branch` came to (P2 Task 9); none when the

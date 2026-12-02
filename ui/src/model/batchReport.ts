@@ -11,10 +11,21 @@ import type { BatchState } from "../protocol/generated/BatchState";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { ReportOutcome } from "../protocol/generated/ReportOutcome";
 
-/** A count of the report's three (board 6.3): its number, its word and its tone (merged a success, skipped idle, blocked a danger). */
-export type Tally = { count: number; word: ReportOutcome; tone: "success" | "idle" | "danger" };
+/**
+ * A count of the report's three (board 6.3): its number, its outcome's word (`outcomeWord`) and its tone (merged a
+ * success, skipped idle, blocked a danger; closed idle and done without a PR a success, each only when there is one).
+ */
+export type Tally = { count: number; word: string; tone: "success" | "idle" | "danger" };
 
-/** One Item's row: its number, its title, its PR's link (none without a PR), what it came to and, blocked, why. */
+/** An outcome in the report's words: its own name, but `noPr`, which reads "no PR" (issue #90). */
+export function outcomeWord(outcome: ReportOutcome): string {
+  return outcome === "noPr" ? "no PR" : outcome;
+}
+
+/**
+ * One Item's row: its number, its title, its PR's link (none without a PR), what it came to and, blocked, why; done
+ * without a PR (issue #90), why it needed no code and each write its Worker reported.
+ */
 export type ReportRowView = {
   item: ItemId;
   name: string;
@@ -23,6 +34,8 @@ export type ReportRowView = {
   pr: { label: string; url: string } | null;
   outcome: ReportOutcome;
   reason: string | null;
+  /** Each write of an Item done without a PR (an issue it filed, by its URL); empty for the others. */
+  writes: readonly string[];
 };
 
 export type ReportView = {
@@ -112,7 +125,8 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
       title: row.title,
       pr: row.pr === null ? null : { label: `PR #${row.pr.number}`, url: row.pr.url },
       outcome: row.outcome,
-      reason: row.outcome === "blocked" ? row.reason : null,
+      reason: row.outcome === "blocked" || row.outcome === "noPr" ? row.reason : null,
+      writes: row.outcome === "noPr" ? row.writes : [],
     };
   });
   return {
@@ -125,6 +139,8 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
       { count: report.blocked, word: "blocked", tone: "danger" },
       // Board 6.3 draws three; an Item someone else closed (Ruling R41) adds its count only when there is one.
       ...(report.closed > 0 ? [{ count: report.closed, word: "closed" as const, tone: "idle" as const }] : []),
+      // Issue #90: an Item done without a PR (a result that is not code) adds its count only when there is one.
+      ...(report.noPr > 0 ? [{ count: report.noPr, word: outcomeWord("noPr"), tone: "success" as const }] : []),
     ],
     you: youWords(report),
     agents: `${counted(report.sessions, "session")}, ${counted(report.escalations, "escalation")}.`,
@@ -147,7 +163,7 @@ export function reportText(view: ReportView): string {
     `Agents: ${view.agents}`,
     ...(view.usage === null ? [] : [`Usage: ${view.usage}`]),
     ...(view.nothing === null ? [] : [view.nothing]),
-    ...view.rows.map((row) => [`${row.name} ${row.title}`, ...(row.pr ? [row.pr.label] : []), row.outcome, ...(row.reason ? [row.reason] : [])].join(" · ")),
+    ...view.rows.map((row) => [`${row.name} ${row.title}`, ...(row.pr ? [row.pr.label] : []), outcomeWord(row.outcome), ...(row.reason ? [row.reason] : []), ...row.writes].join(" · ")),
     view.leftBehind.text,
   ].join("\n");
 }
