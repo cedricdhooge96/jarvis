@@ -89,7 +89,7 @@ describe("the Setup tab's rows", () => {
     // One row per Setup row, in board P1-T-B's order: its drawn rows, then the further rows, then the Permissions
     // tab's Mode and list (user-flow P2 Task 13), then the Machines tab's Tie (user-flow P5 Task 9). The step-shaped
     // rows moved into the flows in user-flow P4.
-    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Board words", "Mode", "Allowed commands", "Machines"]);
+    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "Board words", "Mode", "Allowed commands", "Machines"]);
     const shown = Object.fromEntries(rows.map((row) => [row.label, [row.show(row.live), row.origin?.source, row.origin?.words]]));
     expect(shown["Install"]).toEqual(["pnpm install", "found", "Found · lockfile"]);
     expect(shown["Checks"]).toEqual(["pnpm lint · pnpm test", "found", "Found · CI file"]);
@@ -309,6 +309,16 @@ describe("the PR text rows (issue #32)", () => {
     expect(setupWire("prTitlePattern", "(feat")).toEqual({ ok: false, why: "not a regular expression" });
     expect(setupWire("prTextChecks", [" pr-title-lint ", "CI / title"])).toEqual({ ok: true, value: ["pr-title-lint", "CI / title"] });
     expect(setupWire("prTextChecks", [""]).ok).toBe(false);
+  });
+});
+
+describe("the branch name pattern (issue #89)", () => {
+  test("a pattern names {issue} and only {type}, {issue} and {slug}; blank is none", () => {
+    expect(setupWire("branchPattern", " {type}/{issue}-{slug} ")).toEqual({ ok: true, value: "{type}/{issue}-{slug}" });
+    expect(setupWire("branchPattern", "  ")).toEqual({ ok: true, value: null });
+    expect(setupWire("branchPattern", "{type}/{slug}")).toEqual({ ok: false, why: "name {issue} in it" });
+    expect(setupWire("branchPattern", "{kind}/{issue}")).toEqual({ ok: false, why: "use {type}, {issue} or {slug}" });
+    expect(setupWire("branchPattern", "a b/{issue}")).toEqual({ ok: false, why: "not a branch name" });
   });
 });
 

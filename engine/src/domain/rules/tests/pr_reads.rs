@@ -6708,6 +6708,7 @@ fn pushed_fixed() -> WorkResult {
     push_landed(crate::domain::publish::PushOutcome::Pushed {
         branch: "gh-12".to_owned(),
         head: FIXED_HEAD.to_owned(),
+        committed_on: None,
     })
 }
 
@@ -7190,6 +7191,7 @@ fn each_round_is_listed_on_the_pr() {
             push_landed(crate::domain::publish::PushOutcome::Pushed {
                 branch: "gh-12".to_owned(),
                 head: "4b5c6d7".repeat(5) + "45678",
+                committed_on: None,
             }),
         ],
     );

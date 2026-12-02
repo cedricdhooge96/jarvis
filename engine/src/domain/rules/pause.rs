@@ -300,7 +300,15 @@ pub(crate) fn held_out(
             .filter(|work| starts_first(work))
             .filter_map(Work::item)
             .collect();
+        let unfrozen: Vec<ItemId> = after
+            .items
+            .iter()
+            .filter(|(_, item)| item.flow_run.is_none())
+            .map(|(id, _)| id.clone())
+            .collect();
         super::super::flow::freeze_first_starts(state, inbox, after, &starts);
+        // The first start's commit names the Item's own branch too (issue #89).
+        super::super::branch_name::name_first_starts(inbox, after, &unfrozen);
     }
     // The own steps after the plan hold the first start, and the own steps' cards are asked
     // (P4 Task 5), before the usage hold and the pause, so their work waits as any work does.

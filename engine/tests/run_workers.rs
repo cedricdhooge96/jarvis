@@ -84,6 +84,15 @@ fn expected(
         answers: answers.to_owned(),
         design: "none".to_owned(),
         resume: resume.to_owned(),
+        // Issue #89: the branch the worktree holds, or the resumed one.
+        branch: if resume.is_empty() {
+            format!(
+                "Your branch is `worktree-{name}`, checked out in this worktree: commit on it, \
+                 and make no other branch."
+            )
+        } else {
+            "Work on the branch that the resume below names, and make no other branch.".to_owned()
+        },
         port: "n/a".to_owned(),
         extras: String::new(),
         issue,
@@ -1520,6 +1529,58 @@ fn a_pr_line_makes_the_item_in_review_with_its_number() {
         site.origin_of("demo")
             .join("refs/heads/worktree-gh-17")
             .exists()
+    );
+}
+
+/// Issue #89: with a branch name pattern in the Setup, Jarvis makes the Worker's worktree on
+/// the pattern's branch before the start, the Worker commits there, and the PR's head branch is
+/// that branch: no `worktree-gh-17` branch is made, in the clone or on GitHub.
+#[test]
+fn a_branch_pattern_names_the_prs_head_branch() {
+    let site = Site::new();
+    site.publishable();
+    let mut rows = test_setup();
+    rows["branchPattern"] = json!("{type}/{issue}-{slug}");
+    site.set_up_on_every_serve(&rows);
+    let fake = fake();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../fixtures/claude/workers/gh-17.json")).unwrap();
+    let mut engine = started_on(&site, &fake, &fixture);
+
+    let done = engine.until(|frame| item(frame, "acme-demo-17")["class"] == "in-review");
+
+    let lines = history(&done, "acme-demo-17");
+    let pushed = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("pushed "))
+        .and_then(|rest| rest.split(" at ").next())
+        .unwrap_or_else(|| panic!("a push: {lines:?}"))
+        .to_owned();
+    assert!(pushed.starts_with("feat/17-"), "{pushed}");
+    let heads = git(
+        &site.origin_of("demo"),
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    );
+    assert_eq!(
+        heads.lines().collect::<Vec<_>>(),
+        [pushed.as_str(), "main"],
+        "the PR's head branch is the pattern's"
+    );
+    let clone = site.clone_path("demo");
+    let branches = git(
+        &clone,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    );
+    assert_eq!(
+        branches.lines().collect::<Vec<_>>(),
+        [pushed.as_str(), "main"],
+        "the Worker made no other branch"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.starts_with("the Worker committed on ")),
+        "{lines:?}"
     );
 }
 

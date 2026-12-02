@@ -122,6 +122,7 @@ function Editor({ row, label, value, tone, stage }: EditorProps) {
     case "install":
     case "prTemplate":
     case "prTitlePattern":
+    case "branchPattern":
       return <OneLine label={label} value={value} stage={stage} row={row} />;
     case "checks":
     case "prTextChecks":

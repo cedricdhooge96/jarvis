@@ -47,9 +47,9 @@ use crate::domain::allow_list::SessionPermissions;
 use crate::domain::clean_up::{
     Base, CLEAN_ARGV, CLONE_HEAD_ARGV, CURRENT_BRANCH_ARGV, CleanUp, DEFAULT_BRANCH_ARGV,
     EXISTS_ARGV, NOT_A_WORKTREE, PRUNE_ARGV, RESET_ARGV, RmAnswer, ahead_argv, branch_ahead_argv,
-    branch_argv, branch_was_gone, default_branch_of, discard_argv, fetch_argv, first_line,
-    hardened, has_branch_argv, judge, numstat_argv, own_branch, own_branch_argv, remove_argv,
-    rm_answer, rm_argv, rm_refused, status_argv,
+    branch_was_gone, default_branch_of, delete_argvs, discard_argv, fetch_argv, first_line,
+    hardened, has_branch_argv, judge, numstat_argv, own_branch, remove_argv, rm_answer, rm_argv,
+    rm_refused, status_argv,
 };
 use crate::domain::cli_agent::{CliAgent, SessionLock};
 use crate::domain::design_check::{FOLDER_NOTE, FOLDER_NOTE_TEXT, copies_folder};
@@ -233,6 +233,24 @@ pub(super) async fn fill_start(
             lock,
             permissions: SessionPermissions::of_session(read.setup, order.kind.role()),
         });
+    }
+    // Issue #89: the Worker's worktree on the branch the Setup's pattern named, made before
+    // `claude --worktree` takes it, so the Worker commits on the PR's branch and makes none.
+    if matches!(order.kind, StartKind::First | StartKind::Escalation { .. })
+        && crate::domain::publish::resumed_branch(item, &order.flow).is_none()
+    {
+        let branch = crate::domain::clean_up::branch_of(Some(item), &name);
+        if branch != format!("worktree-{name}") {
+            super::plan_base::make_worktree(
+                hosts,
+                read.github,
+                (&repo, Some(&host)),
+                &name,
+                &branch,
+            )
+            .await
+            .map_err(|reason| format!("the worktree on {branch} was not made: {reason}"))?;
+        }
     }
     let staged = stage_answers(&client, order).await?;
     let plan = match plan.as_deref() {
@@ -983,6 +1001,9 @@ pub struct CleanUpOrder {
     pub repo: RepoName,
     /// The Worker whose worktree and branch go.
     pub name: WorkerName,
+    /// The worktree's branch (`clean_up::branch_of`): the Item's own branch the Setup's
+    /// pattern named (issue #89), else `worktree-<name>`.
+    pub branch: String,
     /// Every job id of its session rows (`clean_up::session_ids`): each is stopped, then
     /// removed (`claude rm`).
     pub ids: Vec<String>,
@@ -1136,8 +1157,8 @@ async fn asks(
 /// refusal discarded with its value, uncommitted changes reset and cleaned, another refusal
 /// sent once more after [`RM_RETRY_AFTER`]); then, in the clone, the worktree removed while
 /// its `.git` is still there (`remove_argv`, past the stopped session's lock), the branch
-/// (`branch_argv`) and the Worker's own branch (`own_branch_argv`; for each a "not found"
-/// counts as done), `git worktree prune`; any of the git steps failing is `Err`. A row that
+/// (`delete_argvs`: `claude`'s, the pattern's (issue #89) and the Worker's own; for each a
+/// "not found" counts as done), `git worktree prune`; any of the git steps failing is `Err`. A row that
 /// stayed is sent `rm` once more after them (it drops the job row once the worktree is gone,
 /// fact F8); one that stays still is its line (`rm_refused`). Every git call of it runs
 /// [`hardened`] with `hooks` (the host's no-hooks folder): no hook and no file monitor of the
@@ -1218,9 +1239,7 @@ pub(super) async fn clean_up_worktree(
             Err(()) => return Cleaned::Lost,
         }
     }
-    let branches =
-        std::iter::once(branch_argv(&order.name)).chain(own.as_deref().map(own_branch_argv));
-    for argv in branches {
+    for argv in delete_argvs(&order.name, &order.branch, own.as_deref()) {
         match git_step(client, clone, hooks, argv, "git branch -D").await {
             Ok(Some(why)) if !branch_was_gone(&why) => return ended(Err(why)),
             Ok(_) => {}
@@ -1496,7 +1515,7 @@ async fn judge_branch(
     order: &CleanUpOrder,
     head: &str,
 ) -> Judged {
-    let argv = hardened(has_branch_argv(&order.name), hooks);
+    let argv = hardened(has_branch_argv(&order.branch), hooks);
     let exec = Exec::fixed(argv, clone, CLEAN_UP_TIMEOUT);
     match run(client, exec).await {
         Ok(out) if out.code == Some(0) => {}
@@ -1505,7 +1524,7 @@ async fn judge_branch(
         Err(Ran::Lost) => return Judged::Lost,
         Err(Ran::Failed(reason)) => return Judged::Unread(reason),
     }
-    let ahead = match branch_ahead_argv(head, &order.name) {
+    let ahead = match branch_ahead_argv(head, &order.branch) {
         Some(argv) => match count_ahead(client, (clone, hooks), argv, head).await {
             Ok(count) => Some(count),
             Err(judged) => return judged,

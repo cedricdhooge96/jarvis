@@ -50,11 +50,12 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (29: issue #90, an Item done without a PR: `ReportOutcome::NoPr`, `ReportRow.writes`,
+/// (30: issue #89, the Setup row `branchPattern`, the name of each Item's own branch; 29 was
+/// issue #90, an Item done without a PR: `ReportOutcome::NoPr`, `ReportRow.writes`,
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -208,6 +209,8 @@ fn scrub_engine_only(state: &mut crate::domain::HudState) {
 fn scrub_item(item: &mut crate::domain::Item) {
     // An Item's copy of its flow holds prompt texts (P4, cut 8).
     item.flow_run = None;
+    // The own branch's name is the engine's: the HUD reads the PR's (issue #89).
+    item.branch = None;
     item.step_ask = None;
     item.granted_steps.clear();
     item.retried_steps.clear();
@@ -2599,6 +2602,11 @@ mod tests {
         (
             29,
             "b2c0fceedf27bad5c5373c2a145ca222a9413ebca7c958089791fb9dfac6c04c",
+        ),
+        // Issue #89: the Setup row `branchPattern`, the name of each Item's own branch.
+        (
+            30,
+            "b348c3724e1d40816d1c6e0dd6638e98ed5921cb50ef26c35c1bc82d3f3fb309",
         ),
     ];
 

@@ -457,6 +457,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         flow: None,
         flow_proposed: None,
         flow_run: None,
+        branch: None,
         own_done: Vec::new(),
         own_runs: Vec::new(),
         research: None,

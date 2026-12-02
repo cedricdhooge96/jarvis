@@ -1284,6 +1284,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         flow: None,
         flow_proposed: None,
         flow_run: None,
+        branch: None,
         own_done: Vec::new(),
         own_runs: Vec::new(),
         research: None,

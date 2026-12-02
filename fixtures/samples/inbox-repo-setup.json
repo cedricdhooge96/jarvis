@@ -30,6 +30,7 @@
     "prTextChecks": [
       "pr-title-lint"
     ],
+    "branchPattern": "{type}/{issue}-{slug}",
     "reviewers": {
       "kind": "logins",
       "logins": [

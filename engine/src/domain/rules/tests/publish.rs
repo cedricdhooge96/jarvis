@@ -51,6 +51,7 @@ fn landed() -> PushOutcome {
     PushOutcome::Pushed {
         branch: BRANCH.to_owned(),
         head: HEAD.to_owned(),
+        committed_on: None,
     }
 }
 
@@ -114,6 +115,85 @@ fn opening() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, inbox) = pushing();
     let patch = apply_at(&state, &inbox, &pushed(landed())).unwrap();
     (patch.state.unwrap(), inbox)
+}
+
+/// The `Work::Push` of `patch`'s `READY:` result, as its branch.
+fn pushed_onto(patch: &Patch) -> Option<&str> {
+    patch.work.iter().find_map(|work| match work {
+        Work::Push { onto, .. } => Some(onto.as_str()),
+        _ => None,
+    })
+}
+
+/// Issue #89: with a branch name pattern in the Setup, the first start names the Item's own
+/// branch from it (Feature: `feat`, the issue's number, its title's slug), and the publish
+/// pushes onto that branch; a pattern set after the start changes nothing.
+#[test]
+fn a_branch_pattern_names_the_branch_at_the_first_start_and_the_push_takes_it() {
+    let (state, inbox) = past_gate();
+    let state = with_rows(&state, json!({"branchPattern": "{type}/{issue}-{slug}"}));
+    let started = apply_at(&state, &inbox, &result(START, WorkOutcome::Settled))
+        .unwrap()
+        .state
+        .unwrap();
+    assert_eq!(
+        item_of(&started).branch.as_deref(),
+        Some("feat/15-issue-15")
+    );
+    assert_eq!(
+        crate::domain::publish::own_branch(item_of(&started)).as_deref(),
+        Some("feat/15-issue-15")
+    );
+    let started = with_rows(&started, json!({"branchPattern": "other/{issue}"}));
+    let running = apply_at(&started, &inbox, &started_result())
+        .unwrap()
+        .state
+        .unwrap();
+
+    let patch = apply_at(&running, &inbox, &ready(SHA)).unwrap();
+
+    assert_eq!(pushed_onto(&patch), Some("feat/15-issue-15"));
+}
+
+/// Issue #89: without a pattern the Item keeps no name and pushes onto `worktree-<name>`.
+#[test]
+fn without_a_branch_pattern_the_push_takes_the_worktree_branch() {
+    let (state, inbox) = running();
+    assert_eq!(item_of(&state).branch, None);
+
+    let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
+
+    assert_eq!(pushed_onto(&patch), Some("worktree-gh-15"));
+}
+
+/// Issue #89: a push whose Worker committed on a branch of its own says which, after the
+/// pushed line; the PR opens from the branch pushed onto.
+#[test]
+fn a_worker_that_made_its_own_branch_is_named_in_the_history() {
+    let (state, inbox) = pushing();
+
+    let patch = apply_at(
+        &state,
+        &inbox,
+        &pushed(PushOutcome::Pushed {
+            branch: "worktree-gh-15".to_owned(),
+            head: HEAD.to_owned(),
+            committed_on: Some(BRANCH.to_owned()),
+        }),
+    )
+    .unwrap();
+
+    let next = patch.state.as_ref().unwrap();
+    let lines: Vec<&str> = item_of(next).lines_since(None).collect();
+    assert!(
+        lines.contains(&"the Worker committed on gh-15-sort: its commit went onto worktree-gh-15"),
+        "{lines:?}"
+    );
+    assert_eq!(open_of(&patch).1, "worktree-gh-15");
+}
+
+fn started_result() -> WorkResult {
+    super::started(ITEM, false)
 }
 
 #[test]
@@ -1296,6 +1376,7 @@ fn a_resumed_item_publishes_onto_its_prs_branch() {
         &pushed(PushOutcome::Pushed {
             branch: "gh-15-draft".to_owned(),
             head: HEAD.to_owned(),
+            committed_on: None,
         }),
     )
     .unwrap();

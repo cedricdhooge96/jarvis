@@ -37,8 +37,9 @@
 //!
 //! A stale remote branch (P2 Task 9): a first push git refuses because the branch on GitHub
 //! holds other commits ([`other_commits`]) reads that branch ([`RemoteBranch`]), but only for the
-//! Item's own engine-made branch `worktree-<Worker name>` ([`own_branch`], Ruling R40; any other
-//! branch, and the default branch, blocks as before). With no open PR of it the branch card asks
+//! Item's own engine-made branch, the Setup pattern's name or `worktree-<Worker name>`
+//! ([`own_branch`], Ruling R40, issue #89; any other branch, and the default branch, blocks as
+//! before). With no open PR of it the branch card asks
 //! to replace it ([`branch_card`], `branch-<item>-<k>`), and its Yes pushes onto that branch
 //! with a lease on the old head's full oid, read again at the Yes ([`yes_for`]); its No blocks
 //! ([`old_branch`]). An open PR of that branch blocks ([`has_an_open_pr`], Ruling R38): the
@@ -116,6 +117,10 @@ pub enum PushOutcome {
         branch: String,
         /// The commit pushed.
         head: String,
+        /// The branch the worktree's `HEAD` names when it is another branch than `branch`: the
+        /// Worker made one of its own (issue #89). Its commit still went onto `branch`
+        /// (Ruling R41), and the history says so ([`committed_on_line`]).
+        committed_on: Option<String>,
     },
     /// The write guard held it: the branch was read, nothing was sent.
     Guarded {
@@ -182,11 +187,33 @@ pub struct RemoteBranch {
     pub default: bool,
 }
 
-/// The branch the engine made for Item `item`'s Worker: `worktree-<Worker name>` (`claude
-/// --worktree <name>`'s branch). Only this branch is "an earlier try" (Ruling R40).
+/// The branch the engine made for Item `item`'s Worker: the name the Setup's branch name
+/// pattern gave it at its first start (`Item.branch`, issue #89, `branch_name`), else
+/// `worktree-<Worker name>` (`claude --worktree <name>`'s branch). A cherry-pick's Worker always
+/// has its own `worktree-<name>-cherry-pick`. Only this branch is "an earlier try" (Ruling
+/// R40).
 #[must_use]
 pub fn own_branch(item: &Item) -> Option<String> {
-    WorkerName::of_item(item).map(|name| format!("worktree-{name}"))
+    item.branch
+        .clone()
+        .filter(|_| item.cherry_pick_of.is_none())
+        .or_else(|| WorkerName::of_item(item).map(|name| format!("worktree-{name}")))
+}
+
+/// The branch the Worker committed on, from `read` (`git rev-parse --abbrev-ref HEAD` in its
+/// worktree), when it is a branch and not `branch`, the one pushed onto (issue #89); none for
+/// a detached `HEAD` and for `branch` itself.
+#[must_use]
+pub fn committed_on(read: &str, branch: &str) -> Option<String> {
+    let current = read.trim();
+    (super::rating::is_branch_name(current) && current != branch).then(|| current.to_owned())
+}
+
+/// The line of a push whose commit the Worker made on a branch of its own (issue #89): "the
+/// Worker committed on <its branch>: its commit went onto <branch>".
+#[must_use]
+pub fn committed_on_line(own: &str, branch: &str) -> String {
+    format!("the Worker committed on {own}: its commit went onto {branch}")
 }
 
 /// The branch of the issue's linked PR that `item` resumes (Ruling R44): the rating's
@@ -1561,6 +1588,22 @@ mod tests {
         assert_eq!(
             default_branch_did_not_read("acme/demo names none"),
             "the default branch did not read: acme/demo names none"
+        );
+    }
+
+    /// Issue #89: a Worker that committed on a branch of its own is named, its commit pushed
+    /// onto the Item's branch; a detached `HEAD` or the Item's branch itself is not.
+    #[test]
+    fn the_branch_the_worker_committed_on_is_named_when_it_is_another() {
+        assert_eq!(
+            committed_on("fix/17-sort\n", "feat/17-sort").as_deref(),
+            Some("fix/17-sort")
+        );
+        assert_eq!(committed_on("feat/17-sort\n", "feat/17-sort"), None);
+        assert_eq!(committed_on("HEAD\n", "feat/17-sort"), None);
+        assert_eq!(
+            committed_on_line("fix/17-sort", "feat/17-sort"),
+            "the Worker committed on fix/17-sort: its commit went onto feat/17-sort"
         );
     }
 

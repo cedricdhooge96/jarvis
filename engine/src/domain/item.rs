@@ -873,6 +873,13 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub flow_run: Option<std::sync::Arc<super::flow::ResolvedFlow>>,
+    /// Engine-only (issue #89, `branch_name`): the name of the Item's own branch, which the
+    /// Setup's branch name pattern gave it at its first start; none without a pattern (its own
+    /// branch is then `worktree-<Worker name>`, `publish::own_branch`). Kept by the carry with
+    /// the step. Not written while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub branch: Option<String>,
     /// Engine-only (P4 Task 4, D10): the step whose Ask me card holds its work, with the work it
     /// holds and the work its Run it let through; none while no card asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -606,6 +606,11 @@ pub struct RepoSetup {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub pr_text_checks: Option<Vec<String>>,
+    /// The branch name pattern (issue #89, `branch_name`): the name of each Item's own branch,
+    /// such as `{type}/{issue}-{slug}`. Absent when the layer does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub branch_pattern: Option<String>,
     /// Who reviews the PR.
     pub reviewers: Option<Reviewers>,
     /// The board: its Status words and the project fields a rating reads.
@@ -658,6 +663,9 @@ pub enum SetupRefusal {
     /// A check on the PR text that is blank (issue #32).
     #[error("a check on the PR text cannot be blank")]
     BlankTextCheck,
+    /// A branch name pattern that is none (issue #89, `branch_name::pattern_refusal`).
+    #[error("the branch name pattern {0}")]
+    BranchPattern(String),
     /// A dev server's start timeout outside [`START_TIMEOUT_SECS`] (issue #9), the whole
     /// repository's or the Part's at the folder `part`.
     #[error(
@@ -946,6 +954,7 @@ impl RepoSetup {
             SetupRow::PrTemplate
             | SetupRow::PrTitlePattern
             | SetupRow::PrTextChecks
+            | SetupRow::BranchPattern
             | SetupRow::Reviewers
             | SetupRow::Board => return false,
         };
@@ -998,6 +1007,12 @@ impl RepoSetup {
             .or(entry)
             .or(start_timeout)
             .or_else(|| self.pr_text_refusal())
+            .or_else(|| {
+                self.branch_pattern
+                    .as_deref()
+                    .and_then(super::branch_name::pattern_refusal)
+                    .map(SetupRefusal::BranchPattern)
+            })
             .or_else(|| self.command_refusal())
     }
 
@@ -1064,6 +1079,7 @@ impl RepoSetup {
             SetupRow::PrTemplate => self.pr_template.is_some(),
             SetupRow::PrTitlePattern => self.pr_title_pattern.is_some(),
             SetupRow::PrTextChecks => self.pr_text_checks.is_some(),
+            SetupRow::BranchPattern => self.branch_pattern.is_some(),
             SetupRow::Reviewers => self.reviewers.is_some(),
             SetupRow::Board => self.board.is_some(),
             SetupRow::PermissionMode => self.permission_mode.is_some(),
@@ -1086,6 +1102,7 @@ pub enum SetupRow {
     PrTemplate,
     PrTitlePattern,
     PrTextChecks,
+    BranchPattern,
     Reviewers,
     Board,
     PermissionMode,
@@ -1106,6 +1123,7 @@ impl SetupRow {
             Self::PrTemplate => "prTemplate",
             Self::PrTitlePattern => "prTitlePattern",
             Self::PrTextChecks => "prTextChecks",
+            Self::BranchPattern => "branchPattern",
             Self::Reviewers => "reviewers",
             Self::Board => "board",
             Self::PermissionMode => "permissionMode",
@@ -1127,6 +1145,7 @@ impl SetupRow {
             Self::PrTemplate => "PR template",
             Self::PrTitlePattern => "PR title pattern",
             Self::PrTextChecks => "Checks on PR text",
+            Self::BranchPattern => "Branch name pattern",
             Self::Reviewers => "Reviewers",
             Self::Board => "Board words",
             Self::PermissionMode => "Mode",
@@ -1141,7 +1160,12 @@ impl SetupRow {
     pub fn may_be_cleared(self) -> bool {
         matches!(
             self,
-            Self::Install | Self::DevServer | Self::PrTemplate | Self::PrTitlePattern | Self::Board
+            Self::Install
+                | Self::DevServer
+                | Self::PrTemplate
+                | Self::PrTitlePattern
+                | Self::BranchPattern
+                | Self::Board
         )
     }
 }
@@ -1259,6 +1283,7 @@ pub struct ResolvedSetup {
     pub pr_template: Shown<Option<String>>,
     pub pr_title_pattern: Shown<Option<String>>,
     pub pr_text_checks: Shown<Vec<String>>,
+    pub branch_pattern: Shown<Option<String>>,
     pub reviewers: Shown<Reviewers>,
     pub board: Shown<Option<Board>>,
     pub permission_mode: Shown<PermissionMode>,
@@ -1291,6 +1316,7 @@ impl ResolvedSetup {
             pr_template: default_row(None),
             pr_title_pattern: default_row(None),
             pr_text_checks: default_row(Vec::new()),
+            branch_pattern: default_row(None),
             reviewers: default_row(Reviewers::Codeowners),
             board: default_row(None),
             permission_mode: default_row(PermissionMode::SafeAuto),
@@ -1336,6 +1362,7 @@ impl ResolvedSetup {
         over!(optional pr_template, PrTemplate);
         over!(optional pr_title_pattern, PrTitlePattern);
         over!(pr_text_checks, PrTextChecks);
+        over!(optional branch_pattern, BranchPattern);
         over!(reviewers, Reviewers);
         over!(optional board, Board);
         over!(permission_mode, PermissionMode);
@@ -2442,6 +2469,36 @@ mod tests {
             serde_json::to_value(RepoSetup::default())
                 .unwrap()
                 .get("prTitlePattern"),
+            None
+        );
+    }
+
+    /// Issue #89: the branch name pattern names `{issue}` and only known placeholders; a
+    /// doc's row over the defaults gives it, and the default is none.
+    #[test]
+    fn the_branch_pattern_row_takes_a_pattern_that_names_the_issue() {
+        let rows = |value: Value| serde_json::from_value::<RepoSetup>(value).unwrap();
+        let set = rows(json!({"branchPattern": "{type}/{issue}-{slug}"}));
+        assert_eq!(set.refusal(), None);
+        assert_eq!(
+            rows(json!({"branchPattern": "{type}/{slug}"})).refusal(),
+            Some(SetupRefusal::BranchPattern(
+                "does not name {issue}".to_owned()
+            ))
+        );
+        assert_eq!(rows(json!({"cleared": ["branchPattern"]})).refusal(), None);
+        assert_eq!(ResolvedSetup::defaults().branch_pattern.value, None);
+
+        let setup = ResolvedSetup::defaults().with(&set, &|_| SetupSource::SetHere);
+
+        assert_eq!(
+            setup.branch_pattern.value.as_deref(),
+            Some("{type}/{issue}-{slug}")
+        );
+        assert_eq!(
+            serde_json::to_value(RepoSetup::default())
+                .unwrap()
+                .get("branchPattern"),
             None
         );
     }

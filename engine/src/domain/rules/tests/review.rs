@@ -286,6 +286,7 @@ fn a_minor_finding_goes_to_the_pr_body_only() {
             outcome: PushOutcome::Pushed {
                 branch: "worktree-gh-15".to_owned(),
                 head: format!("{SHA}000000000000000000000000000000000"),
+                committed_on: None,
             },
         },
     );

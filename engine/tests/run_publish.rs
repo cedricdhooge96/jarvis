@@ -460,6 +460,8 @@ async fn the_branch_is_pushed_and_the_pr_is_made() {
         PushOutcome::Pushed {
             branch: OWN.to_owned(),
             head: site.head(),
+            // Issue #89: the worktree is on the branch the Worker made: the history names it.
+            committed_on: Some("gh-17-sort".to_owned()),
         }
     );
     assert_eq!(site.pushed(), Some(site.head()));
@@ -822,6 +824,7 @@ async fn yes_pushes_with_a_lease_on_the_old_sha() {
         PushOutcome::Pushed {
             branch: OWN.to_owned(),
             head: site.head(),
+            committed_on: Some("gh-17-sort".to_owned()),
         }
     );
     assert_eq!(site.pushed(), Some(site.head()));
@@ -988,6 +991,7 @@ async fn a_worktree_on_main_pushes_onto_the_items_own_branch() {
         PushOutcome::Pushed {
             branch: OWN.to_owned(),
             head: site.head(),
+            committed_on: Some("main".to_owned()),
         }
     );
     assert_eq!(site.pushed(), Some(site.head()));
@@ -1042,6 +1046,7 @@ async fn a_push_reads_the_default_branch_from_github_first() {
         PushOutcome::Pushed {
             branch: OWN.to_owned(),
             head: site.head(),
+            committed_on: Some("gh-17-sort".to_owned()),
         }
     );
     let reads: Vec<Value> = site

@@ -54,6 +54,11 @@ prTitlePattern?: string | null,
  */
 prTextChecks?: Array<string> | null, 
 /**
+ * The branch name pattern (issue #89, `branch_name`): the name of each Item's own branch,
+ * such as `{type}/{issue}-{slug}`. Absent when the layer does not set it.
+ */
+branchPattern?: string | null, 
+/**
  * Who reviews the PR.
  */
 reviewers: Reviewers | null, 

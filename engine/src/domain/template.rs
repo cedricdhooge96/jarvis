@@ -145,6 +145,7 @@ mod tests {
             "answers",
             "design",
             "resume",
+            "branch",
             "port",
             "extras",
             "issue",
