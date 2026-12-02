@@ -2238,6 +2238,7 @@ fn a_clone_that_fails_after_a_scan_found_its_folder_leaves_no_clone_behind() {
 /// The newest snapshot, read again (a `hello`) until `holds` is true of it, within
 /// [`READ_TIMEOUT`]: a fact can land in a snapshot the writer sends before a reply, so no one
 /// snapshot is waited for.
+#[cfg(unix)]
 fn newest_until(engine: &mut Engine, holds: impl Fn(&Value) -> bool, what: &str) -> Value {
     let deadline = Instant::now() + READ_TIMEOUT;
     loop {
