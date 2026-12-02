@@ -269,8 +269,8 @@ describe("hive order", () => {
   });
 });
 
-// Issue #45, design U1 "Territory": an umbrella's children share one ground under a tab that is the epic.
-describe("an umbrella's territory", () => {
+// Issue #63, the "Flower" (board P5-Flower): an umbrella's epic is a cell at the heart of its children, on one ground.
+describe("an epic in the hive is a flower", () => {
   const child = (n: number, fields: Partial<Item> = {}) => item({ n, title: `Part ${n}`, class: "todo", worker: null, pr: null, parent: "acme-demo-40" as ItemId, ...fields });
   const TERRITORY = seeded({
     items: {
@@ -282,72 +282,80 @@ describe("an umbrella's territory", () => {
     },
     questions: { "acme-demo-44-1": { ...SAMPLES.choice, item: "acme-demo-44" as ItemId } },
   });
-  const LABEL = "#40 · Checkout redesign · 1 of 3 merged · 1 asks you · 1 task open";
+  const NAME = "Epic #40, 1 of 3 closed, acme-demo-40, Checkout redesign";
 
-  test("the umbrella's cell goes: its children follow its tab, together, at its asking child's place, on one ground", async () => {
+  /** A cell's lattice place, from its placement: [column step, half rows] on a desktop. */
+  const placeOf = (id: string) => {
+    const cell = cellOf(id);
+    return { x: parseFloat(cell.style.getPropertyValue("--x")), y: parseFloat(cell.style.getPropertyValue("--y")) };
+  };
+
+  test("the epic is a cell, its hex like any other: before its children, at its asking child's place, all on one ground; no tab", async () => {
     await atWindow(DESKTOP_WINDOW, async () => {
       mountApp({ fixture: TERRITORY });
-      const tab = await screen.findByRole("button", { name: LABEL });
-      expect(screen.queryByTestId("hex-acme-demo-40")).toBeNull();
-      // The asking child ranks first, so the territory does; its children keep their own order in it.
-      expect(hexOrder().filter((id) => id.startsWith("hex-acme"))).toEqual(["hex-acme-demo-44", "hex-acme-demo-42", "hex-acme-demo-41", "hex-acme-demo-12"]);
-      expect(tab.compareDocumentPosition(screen.getByTestId("hex-acme-demo-44")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      for (const id of ["acme-demo-44", "acme-demo-42", "acme-demo-41"]) {
+      const epic = await screen.findByRole("button", { name: NAME });
+      expect(epic).toBe(screen.getByTestId("hex-acme-demo-40"));
+      expect(screen.queryByTestId("tab-acme-demo-40")).toBeNull();
+      expect(epic.textContent).toContain("EPIC · #40");
+      expect(epic.textContent).toContain("Checkout redesign");
+      expect(epic.textContent).toContain("1/3 CLOSED");
+      // The asking child ranks first, so the cluster does: its epic, then its children in their own order.
+      expect(hexOrder().filter((id) => id.startsWith("hex-acme"))).toEqual(["hex-acme-demo-40", "hex-acme-demo-44", "hex-acme-demo-42", "hex-acme-demo-41", "hex-acme-demo-12"]);
+      for (const id of ["acme-demo-40", "acme-demo-44", "acme-demo-42", "acme-demo-41"]) {
         expect(cellOf(id).classList.contains("on-ground"), id).toBe(true);
       }
+      expect(cellOf("acme-demo-40").classList.contains("cell-epic")).toBe(true);
       expect(cellOf("acme-demo-12").classList.contains("on-ground")).toBe(false);
-      expect(screen.getByTestId("hive").querySelectorAll("svg[data-part=ground-wide] polygon[data-part=tile]")).toHaveLength(3);
+      // Each child touches the epic on the lattice: one row above or below, or one column aside and half a row off.
+      const heart = placeOf("acme-demo-40");
+      for (const id of ["acme-demo-44", "acme-demo-42", "acme-demo-41"]) {
+        const { x, y } = placeOf(id);
+        const [dx, dy] = [Math.abs(x - heart.x), Math.abs(y - heart.y)];
+        expect((dx === 0 && dy === 130) || (dx === 113 && dy === 65), `${id} next to the epic`).toBe(true);
+      }
+      expect(screen.getByTestId("hive").querySelectorAll("svg[data-part=ground-wide] polygon[data-part=tile]")).toHaveLength(4);
       expect(document.querySelector("[data-part=hive-label] p")?.textContent).toBe("Hive · 4 items · 1 epic");
       expect(screen.getByTestId("territory-counts-#40")).toHaveTextContent("#40 · 1 of 3 merged · 1 asks you · 1 task open");
     });
   });
 
-  test("a press on the tab opens the epic's panel and the tab wears the selection; a child keeps its own", async () => {
+  test("a press on the epic cell opens the epic's panel and the cell wears the selection; a child keeps its own", async () => {
     await atWindow(DESKTOP_WINDOW, async () => {
       mountApp({ fixture: TERRITORY });
-      const tab = await screen.findByRole("button", { name: LABEL });
-      expect(tab.getAttribute("aria-pressed")).toBe("false");
-      await userEvent.click(tab);
-      await waitFor(() => expect(tab.getAttribute("aria-pressed")).toBe("true"));
+      const epic = await screen.findByRole("button", { name: NAME });
+      expect(epic.getAttribute("aria-pressed")).toBe("false");
+      await userEvent.click(epic);
+      await waitFor(() => expect(epic.getAttribute("aria-pressed")).toBe("true"));
+      expect(cellOf("acme-demo-40").classList.contains("is-selected")).toBe(true);
       expect(document.querySelector("[data-part=tldr]")?.textContent).toContain("Checkout redesign");
       await userEvent.click(screen.getByTestId("hex-acme-demo-42"));
       await waitFor(() => expect(cellOf("acme-demo-42").classList.contains("is-selected")).toBe(true));
-      expect(tab.getAttribute("aria-pressed")).toBe("false");
+      expect(epic.getAttribute("aria-pressed")).toBe("false");
     });
   });
 
-  test("on a phone the territory is a fold, open by default while a child asks: the epic cell, then its children", async () => {
+  test("on a phone the same flower: the epic cell at its children's heart, no fold; its children never fold into MERGED", async () => {
     await atWindow(PHONE_WINDOW, async () => {
       mountApp({ fixture: TERRITORY });
-      const epic = await screen.findByRole("button", { name: `${LABEL}, 3 items` });
-      expect(epic).toBe(screen.getByTestId("hex-epic-acme-demo-40"));
+      const epic = await screen.findByRole("button", { name: NAME });
+      expect(epic.getAttribute("aria-expanded")).toBeNull();
       expect(epic.textContent).toContain("EPIC");
-      expect(epic.textContent).toContain("#40 ×3");
-      expect(epic.getAttribute("aria-expanded")).toBe("true");
-      // The merged child stays on the ground: no MERGED fold takes it.
       expect(screen.queryByTestId("hex-fold-merged")).toBeNull();
-      expect(cellOf("acme-demo-41").style.getPropertyValue("--px")).not.toBe("");
+      for (const id of ["acme-demo-40", "acme-demo-44", "acme-demo-42", "acme-demo-41"]) {
+        expect(cellOf(id).style.getPropertyValue("--px"), id).not.toBe("");
+      }
+      // The page follows the screen: the epic, then its children.
       epic.focus();
       await userEvent.tab();
       expect(document.activeElement).toBe(screen.getByTestId("hex-acme-demo-44"));
-      await userEvent.click(epic);
-      expect(epic.getAttribute("aria-expanded")).toBe("false");
-      expect(cellOf("acme-demo-41").style.getPropertyValue("--px")).toBe("");
-      expect(screen.getByTestId("hive").querySelectorAll("svg[data-part=ground-narrow] polygon[data-part=tile]")).toHaveLength(1);
-    });
-  });
-
-  test("on a phone a territory with no asking child is shut by default", async () => {
-    await atWindow(PHONE_WINDOW, async () => {
-      mountApp({ fixture: seeded({ items: { "acme-demo-40": item({ n: 40, class: "umbrella", worker: null, pr: null }), "acme-demo-41": child(41) } }) });
-      expect((await screen.findByTestId("hex-epic-acme-demo-40")).getAttribute("aria-expanded")).toBe("false");
+      expect(screen.getByTestId("hive").querySelectorAll("svg[data-part=ground-narrow] polygon[data-part=tile]")).toHaveLength(4);
     });
   });
 
   test("an umbrella with no child in view keeps its own cell", async () => {
     mountApp({ fixture: seeded({ items: { "acme-demo-40": item({ n: 40, class: "umbrella", worker: null, pr: null }), "acme-demo-12": item({ n: 12, worker: null, pr: null }) } }) });
     expect((await screen.findByTestId("hex-acme-demo-40")).textContent).toContain("UMBRELLA");
-    expect(screen.queryByTestId("hex-epic-acme-demo-40")).toBeNull();
+    expect(cellOf("acme-demo-40").classList.contains("cell-epic")).toBe(false);
   });
 });
 
