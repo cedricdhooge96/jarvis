@@ -129,6 +129,20 @@ pub enum WorkerState {
     Done,
 }
 
+/// Whether an Item's agent session runs a turn now (issue #102), as the agents poll last read
+/// its row (`agents::session_activity`): a live fact, never stored. Only a busy session runs
+/// an agent; one whose turn ended, was cut by the usage limit or waits on the user is idle,
+/// whatever the Worker's stored state says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum SessionActivity {
+    /// Mid-turn, or right after its start: an agent runs.
+    Busy,
+    /// Alive or gone, but no turn runs.
+    Idle,
+}
+
 /// The `claude --bg` agent doing an Item. The HUD reads `state`, `port` and `host`; the rest is
 /// the engine's, by which it follows the Worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

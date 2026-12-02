@@ -2183,6 +2183,12 @@
     "acme-demo-13",
     "acme-demo-125"
   ],
+  "sessions": {
+    "acme-demo-12": "busy",
+    "acme-demo-21": "idle",
+    "acme-demo-116": "busy",
+    "acme-demo-118": "busy"
+  },
   "strips": {
     "acme-demo-12": {
       "marks": [

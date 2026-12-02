@@ -32,7 +32,7 @@ use crate::domain::tools::ToolAction;
 use crate::domain::{
     BatchId, BatchState, CliAgent, DeviceId, GatewayStatus, GithubSignIn, GithubState, HoldLine,
     HostConfig, HostKind, HostList, HostName, HostState, HudState, InboxDoc, InboxEntry, ItemId,
-    Machine, PairingAsk, RepoName, account_fit,
+    Machine, PairingAsk, RepoName, SessionActivity, account_fit,
 };
 use crate::host::protocol::Probe;
 use crate::host::{HostCandidate, HostFacts};
@@ -50,12 +50,13 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (31: issue #92, the Plan card's detail `claims`, each claim with its mark; 30 was issue #89,
+/// (32: issue #102, `ItemView.session`, whether an Item's agent session runs a turn now; 31 was
+/// issue #92, the Plan card's detail `claims`, each claim with its mark; 30 was issue #89,
 /// the Setup row `branchPattern`, the name of each Item's own branch; 29 was issue #90, an Item done without a PR: `ReportOutcome::NoPr`, `ReportRow.writes`,
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -82,6 +83,9 @@ pub(crate) struct Live {
     pub clone_states: BTreeMap<(RepoName, HostName), CloneState>,
     /// The desktop's ssh config aliases not listed as hosts (user-flow P5, D15).
     pub ssh_aliases: Vec<String>,
+    /// Which followed Workers' sessions run a turn now, as the agents poll last read them
+    /// (issue #102): `ItemView.session`. A Worker left out is not known.
+    pub sessions: BTreeMap<ItemId, SessionActivity>,
 }
 
 /// The gateway's listener as its task reports each try to bind: live, never stored.
@@ -287,7 +291,7 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
     let repos = repo_views(&snapshot, live);
     let strips = strips(&snapshot);
     let holds = holds(&snapshot, live);
-    let item_views = item_views(&snapshot.state, &snapshot.inbox, &holds);
+    let item_views = item_views(&snapshot.state, &snapshot.inbox, &holds, &live.sessions);
     let batch_views = batch_views(&snapshot);
     let flows = flows_view(&snapshot);
     let my_defaults = flow::my_defaults_view(&snapshot.inbox);
@@ -596,12 +600,14 @@ fn holds(snapshot: &Snapshot, live: &Live) -> Vec<HoldLine> {
 /// Each Item's view: its batch's mark; none (the HUD shows `LOOSE`) for a loose Item, for one
 /// the loose group follows now (a running Item of a batch that ended, Task 12 review M3), and
 /// for one whose batch is closed or gone; whether its start is in flight; whether its rating is
-/// (Ruling R48, the parked set and the rate cards read from `inbox`); and why it waits, from
-/// `holds` (Ruling R43).
+/// (Ruling R48, the parked set and the rate cards read from `inbox`); why it waits, from
+/// `holds` (Ruling R43); and whether its Worker's session runs a turn, from `sessions` (issue
+/// #102, the agents poll's last read), for an Item with a Worker.
 fn item_views(
     state: &HudState,
     inbox: &BTreeMap<crate::domain::InboxId, crate::domain::InboxDoc>,
     holds: &[HoldLine],
+    sessions: &BTreeMap<ItemId, SessionActivity>,
 ) -> BTreeMap<ItemId, ItemView> {
     let parked = park::parked(state, inbox);
     let rate_held = crate::domain::start_card::rate_cards_waiting(state, inbox);
@@ -630,6 +636,7 @@ fn item_views(
                         .iter()
                         .find(|hold| hold.item == *id)
                         .map(|hold| hold.wait),
+                    session: item.worker.as_ref().and_then(|_| sessions.get(id).copied()),
                 },
             )
         })
@@ -841,7 +848,7 @@ mod tests {
         EngineState, EngineStatus, ErrorCode, Event, Live, ProtocolError, REQUEST_TYPES,
         RelayFrame, RelayPayload, Reply, Request, SnapshotFrame, to_wire, unread_request,
     };
-    use crate::domain::{BatchId, BatchState, HoldLine, StartWait};
+    use crate::domain::{BatchId, BatchState, HoldLine, SessionActivity, StartWait};
     use crate::domain::{
         Device, DeviceId, DeviceName, GatewaySettings, GatewayStatus, HostConfig, HostKind,
         HostList, HostName, HostSettings, HostState, InboxDoc, InboxId, ItemId, PairedBy,
@@ -1541,6 +1548,44 @@ mod tests {
         }
         let frame = to_wire(landed, &Live::default());
         assert!(!frame.item_views[&id].start_in_flight, "its row showed");
+        Ok(())
+    }
+
+    /// Issue #102: each Item's `session` is the agents poll's last read of its Worker's session,
+    /// busy or idle; an Item the poll did not read has none, and so has one with no Worker.
+    #[test]
+    fn an_items_session_is_the_polls_last_read() -> TestResult {
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let snapshot = store.snapshot();
+        // 101 and 105 run a Worker, 104's waits on the user; 102 has none.
+        let (busy, idle) = (ItemId::new("acme-demo-101")?, ItemId::new("acme-demo-105")?);
+        let unread = ItemId::new("acme-demo-104")?;
+        let no_worker = ItemId::new("acme-demo-102")?;
+        let gone = ItemId::new("acme-demo-999")?;
+        let live = Live {
+            sessions: [
+                (busy.clone(), SessionActivity::Busy),
+                (idle.clone(), SessionActivity::Idle),
+                (no_worker.clone(), SessionActivity::Busy),
+                (gone.clone(), SessionActivity::Busy),
+            ]
+            .into(),
+            ..Live::default()
+        };
+        let frame = to_wire(snapshot, &live);
+        assert_eq!(frame.item_views[&busy].session, Some(SessionActivity::Busy));
+        assert_eq!(frame.item_views[&idle].session, Some(SessionActivity::Idle));
+        assert_eq!(frame.item_views[&unread].session, None);
+        assert_eq!(frame.item_views[&no_worker].session, None);
+        assert!(!frame.item_views.contains_key(&gone));
+        let wire = serde_json::to_value(&frame.item_views[&busy])?;
+        assert_eq!(wire["session"], "busy");
+        assert!(
+            serde_json::to_value(&frame.item_views[&unread])?
+                .get("session")
+                .is_none()
+        );
         Ok(())
     }
 
@@ -2612,6 +2657,11 @@ mod tests {
         (
             31,
             "8a8b1e01820bf2bc423863289f961b6b93f55460cff5c85522d88ba1c5425bae",
+        ),
+        // Issue #102: `ItemView.session`, whether an Item's agent session runs a turn now.
+        (
+            32,
+            "bcde30953c3d8e7aa93ec680cf2f230c2c08d72b939a59f59f81cde2782d607f",
         ),
     ];
 

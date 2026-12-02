@@ -111,10 +111,12 @@ test("the_reactor_shows_counts_and_usage_without_a_countdown", async () => {
   expect(document.querySelector("[data-part=countdown-to]")).toBeNull();
   expect(screen.getByTestId("core").textContent).toBe("1NEED YOU");
   // #101 and #103 (a cherry-pick, still working) merged today; #102 and #105, done but merged yesterday, are left
-  // out. Nothing is blocked, so no blocked count.
-  expect(counts()).toBe("1 need you · 1 working · 0 waiting · 2 done today");
-  expect(screen.getByRole("img", { name: "1 need you, 1 working, 0 waiting, 2 done today" })).toBeTruthy();
-  expect(document.querySelector("[data-part=usage]")?.textContent).toBe("5h 64% · 7d 38%");
+  // out. Nothing is blocked, so no blocked count. Issue #102: "working" counts the agents that run; #103's PR on CI
+  // waits, and #104's cell asks its question: no WORKING cell, so no agent counts as running.
+  expect(counts()).toBe("1 need you · 0 working · 1 waiting · 2 done today");
+  expect(screen.getByRole("img", { name: "1 need you, 0 working, 1 waiting, 2 done today" })).toBeTruthy();
+  // Issue #102: the agents that run against the ticked machines' agents at once, after the usage.
+  expect(document.querySelector("[data-part=usage]")?.textContent).toBe("5h 64% · 7d 38% · agents 0 of 2");
   // No model and effort line: the usage is the account's, not one agent's.
   expect(document.querySelector("[data-part=agent]")).toBeNull();
 });
@@ -238,7 +240,7 @@ test("draws the account's usage windows as rings around the reactor, a hot one i
   expect(dashOf("usage-5h").dash).toMatch(/^894\.\d 2000$/);
   expect(dashOf("usage-7d").dash).toMatch(/^1209\.\d 2000$/);
   const usage = document.querySelector("[data-part=usage]");
-  expect(usage?.textContent).toBe("5h 64% · 7d 85%");
+  expect(usage?.textContent).toBe("5h 64% · 7d 85% · agents 0 of 2");
   const sevenDay = usage?.querySelector('[data-window="7d"]');
   expect(sevenDay?.textContent).toBe("7d 85%");
   expect(sevenDay && getComputedStyle(sevenDay).color).toBe("rgb(255, 90, 102)");

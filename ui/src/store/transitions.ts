@@ -8,7 +8,7 @@ import { isOffline } from "../model/hud";
 import { batchesDone, isPaused } from "../model/workspace";
 import { openQuestions, parkedItems, unseenIds, type OpenQuestion } from "../model/question";
 import { waitsOf } from "../model/held";
-import { ratingInFlight, startInFlight } from "../model/starting";
+import { ratingInFlight, sessionOf, startInFlight } from "../model/starting";
 
 /**
  * What changed between two views, as the HUD tells it: past-tense facts that drive the one-shot
@@ -68,7 +68,7 @@ function cellWords(frame: SnapshotFrame, open: Map<QuestionId, OpenQuestion>): M
   const sources = { asks: asksByItem(asked), hosts: frame.hosts, parked: parkedItems(frame.state, frame.inbox), paused: isPaused(frame.state.workspace) };
   const words = new Map<ItemId, CellWord>();
   for (const [id, item] of Object.entries(frame.state.items)) {
-    const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(frame.itemViews, id), ratingInFlight: ratingInFlight(frame.itemViews, id), ...waitsOf(frame.itemViews, id) }, sources);
+    const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(frame.itemViews, id), ratingInFlight: ratingInFlight(frame.itemViews, id), ...waitsOf(frame.itemViews, id), ...sessionOf(frame.itemViews, id) }, sources);
     words.set(id, cellState(item, facts).word);
   }
   return words;

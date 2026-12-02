@@ -30,7 +30,7 @@ import { needsYouRows, openAsks, questionLists, questionsFor } from "../model/qu
 import { focusOf, focusQueue, queueItems, questionsUnderChip } from "../model/questionQueue";
 import { repoAndNumber } from "../model/items";
 import { requestCellId, shownRequests } from "../model/request";
-import { groupsUnderChip, isWritable, toViewModel } from "../model/hud";
+import { groupsUnderChip, isWritable, lineUnderChip, toViewModel } from "../model/hud";
 import { spokenLine } from "../model/spoken";
 import { boardErrorText, pausedText, questionAlertText, shownBanner } from "../model/banner";
 import { liveNotice } from "../model/machines";
@@ -637,7 +637,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
               className="flex min-w-0 flex-col items-center gap-3 wide:min-h-0 wide:[container-type:size] max-wide:contents"
               aria-label="Reactor"
             >
-              <Reactor reactorState={model.reactorState} groups={groupsUnderChip(model.groups, hiveHexes, shownBatch)} doneToday={model.doneToday} usage={model.usage} lastData={view.snapshotAt} />
+              <Reactor reactorState={model.reactorState} groups={groupsUnderChip(model.groups, hiveHexes, shownBatch)} line={lineUnderChip(model.line, hiveHexes, shownBatch)} agents={model.agents} doneToday={model.doneToday} usage={model.usage} lastData={view.snapshotAt} />
               {/* The slot stays when empty; a new Item's ring draws in afresh. */}
               {/*
                 A width container: the PR view lays out by the reactor column's width (Ruling 2-R32) and fits unscrolled.

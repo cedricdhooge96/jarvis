@@ -19,6 +19,8 @@ const STATE_CLASSES = {
   QA: "cell-qa",
   "MERGE?": "cell-merge",
   WORKING: "cell-working",
+  // Issue #102: a session alive that runs no turn only holds its place: HELD's waiting look (no board draws it yet).
+  IDLE: "cell-held",
   STARTING: "cell-starting",
   "PR · CI": "cell-pr",
   "ON OTHERS": "cell-others",

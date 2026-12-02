@@ -33,7 +33,7 @@ mod writer;
 pub use writer::{Connection, Connections};
 pub(crate) use writer::{FrameSink, Writer};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -47,7 +47,8 @@ use tokio::sync::oneshot;
 use crate::domain::tailnet::{Channel, JoinRefusal, TailnetFacts};
 use crate::domain::{
     AskId, BatchId, DeviceAuth, DeviceId, DeviceName, GatewaySettings, GatewayStatus, GithubState,
-    HostName, InboxDoc, PairRefusal, RepoName, TestStep, Token, Work, WorkResult,
+    HostName, InboxDoc, ItemId, PairRefusal, RepoName, SessionActivity, TestStep, Token, Work,
+    WorkResult,
 };
 use crate::host::{HostCandidate, HostEvent, Hosts, wsl};
 use crate::protocol::gate::{Refusal, Source, admit};
@@ -187,6 +188,10 @@ enum EngineMessage {
     /// The fresh `tailscale status` read the waiting joins share (D3): the facts, or why it
     /// failed or timed out (each of those joins then pairs nothing).
     JoinRead(Result<TailnetFacts, String>),
+    /// Which followed Workers' sessions run a turn now, as the agents poll last read them
+    /// (issue #102, `agents::session_activity`): a live fact, the whole set each time it
+    /// changes; a Worker left out is not known.
+    SessionsRead(BTreeMap<ItemId, SessionActivity>),
     /// The workspace's executor ended while the engine serves (final review M3): a panic, or its
     /// loop's end, and why. The engine stops with an error (exit 1, which the shell restarts):
     /// with no executor no Item's work would run while the HUD looked alive.
@@ -492,6 +497,13 @@ impl BatchResults {
     /// Queues `result` for the actor; `false` once the actor is gone.
     pub async fn send(&self, result: WorkResult) -> bool {
         let message = Inbound::Engine(EngineMessage::WorkResult(Box::new(result)));
+        self.0.send(message).await.is_ok()
+    }
+
+    /// Tells the actor which followed Workers' sessions run a turn now (issue #102); `false`
+    /// once the actor is gone.
+    pub(crate) async fn sessions_read(&self, sessions: BTreeMap<ItemId, SessionActivity>) -> bool {
+        let message = Inbound::Engine(EngineMessage::SessionsRead(sessions));
         self.0.send(message).await.is_ok()
     }
 

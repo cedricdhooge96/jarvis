@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Item } from "../protocol/generated/Item";
+import type { ItemId } from "../protocol/generated/ItemId";
 import type { FixRound } from "../protocol/generated/FixRound";
 import type { Pr } from "../protocol/generated/Pr";
 import linesJson from "../../../fixtures/hud-lines.json" with { type: "json" };
@@ -23,7 +24,7 @@ import {
 
 const item: Pick<Item, "class" | "worker" | "pr" | "next"> = { class: "todo", worker: null, pr: null, next: "" };
 
-const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false };
+const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false };
 
 const facts = (more: Partial<CellFacts>): CellFacts => ({ ...NO_FACTS, ...more });
 
@@ -112,6 +113,47 @@ describe("cellState: one case per state of board 0.1", () => {
     expect(cellState(working, facts({ hostDown: true })).word).toBe("MACHINE DOWN");
     // `hostDown` is R12's fact: only `unreachable` sets it, so an out-of-date host leaves it false.
     expect(cellState(working, facts({ hostDown: false }))).toEqual(state("WORKING", "BUILDING"));
+  });
+
+  // Issue #102: WORKING only while the Item's agent session runs a turn. A session the poll read idle (its turn ended or
+  // was cut at the usage limit, the Worker still `working` in the store) is IDLE, in the waiting group; the start in
+  // flight keeps STARTING, and Jarvis's own work keeps its word.
+  test("a_live_session_that_runs_no_turn_is_idle", () => {
+    const working = { ...item, worker: ON_HOST };
+    expect(cellState(working, facts({ sessionIdle: true }))).toEqual(state("IDLE"));
+    expect(cellGroup("IDLE")).toBe("waits");
+    expect(cellState(working, facts({ sessionIdle: false }))).toEqual(state("WORKING", "BUILDING"));
+    expect(cellState(working, facts({ sessionIdle: true, startInFlight: true }))).toEqual(state("STARTING"));
+    const atChecks = { ...item, worker: { ...ON_HOST, state: "blocked" } as const, step: "checks" as const, next: `${linesJson.runsTheChecks}9f8e7d6c5b4a` };
+    expect(cellState(atChecks, facts({ sessionIdle: true }))).toEqual(state("WORKING", "CHECKS"));
+  });
+
+  // Issue #102: the Review step the usage hold or the pause holds runs nothing (the measured WORKING · REVIEW "303 min on
+  // this step"): HELD with the hold's reason, its Worker blocked, never WORKING nor BLOCKED.
+  test("a_review_the_usage_hold_or_the_pause_holds_is_held", () => {
+    const atReview = { ...item, worker: { ...ON_HOST, state: "blocked" } as const, step: "review" as const };
+    expect(cellState({ ...atReview, next: "" }, NO_FACTS)).toEqual(state("WORKING", "REVIEW"));
+    const usage = { ...atReview, next: `${linesJson.usageAbove}95 %: reviews${linesJson.whenUsageDrops}` };
+    expect(jarvisActs(usage)).toBeNull();
+    expect(cellState(usage, NO_FACTS)).toEqual(state("HELD", "USAGE"));
+    const paused = { ...atReview, next: `${linesJson.paused}review` };
+    expect(cellState(paused, facts({ paused: true }))).toEqual(state("HELD", "PAUSED"));
+  });
+
+  // Issues #78 and #102: a Worker that reported the usage limit is `working` again with its resume held until the reset,
+  // its `next` the hold's line. No agent runs: HELD · USAGE, whatever the session read says.
+  test("a_worker_whose_resume_waits_for_the_reset_is_held", () => {
+    const resumes = { ...item, worker: ON_HOST, next: `${linesJson.usageAbove}95 %: continues the work${linesJson.whenUsageDrops}` };
+    expect(cellState(resumes, NO_FACTS)).toEqual(state("HELD", "USAGE"));
+    expect(cellState(resumes, facts({ sessionIdle: true }))).toEqual(state("HELD", "USAGE"));
+  });
+
+  test("cellFacts reads the session the engine read: only `idle` is idle", () => {
+    const sources = { asks: new Map(), hosts: [], parked: new Set<never>(), paused: false };
+    const base = { id: "acme-demo-1" as ItemId, next: "", worker: ON_HOST, pr: null };
+    expect(cellFacts({ ...base, session: "idle" }, sources).sessionIdle).toBe(true);
+    expect(cellFacts({ ...base, session: "busy" }, sources).sessionIdle).toBe(false);
+    expect(cellFacts(base, sources).sessionIdle).toBe(false);
   });
 
   // D7 (P3-D A): the engine names the machine when it sends the start (P3 Task 7); the start's row has not shown yet

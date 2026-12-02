@@ -12,7 +12,7 @@ import type { WorkerState } from "../protocol/generated/WorkerState";
 import { ASK_WORDS, firstAsk, type ItemAskKind } from "./ask";
 import { heldReason, type HeldReason } from "./held";
 import { gateWordsOf, prMoveOf } from "./prMove";
-import { isFixRound, jarvisActs } from "./step";
+import { isFixRound, jarvisActs, stepHold } from "./step";
 import type { StoredItem } from "./types";
 
 /** The state word a hive cell shows. */
@@ -26,6 +26,7 @@ export type CellWord =
   | "QA"
   | "MERGE?"
   | "WORKING"
+  | "IDLE"
   | "STARTING"
   | "PR · CI"
   | "ON OTHERS"
@@ -57,8 +58,9 @@ export type CellState = { word: CellWord; sub: CellSub | null; badge: "CP" | nul
 /**
  * `startInFlight`: the engine's fact that the Item's start is sent and its row has not shown (D7, Ruling R14).
  * `ratingInFlight`: the engine's fact that its rating is sent and not answered (board 4.5, Ruling R48).
+ * `sessionIdle`: the engine read the Item's agent session and it runs no turn (issue #102, `itemViews[id].session`).
  */
-export type CellFacts = { asks: readonly ItemAskKind[]; hostDown: boolean; held: HeldReason | null; paused: boolean; startInFlight: boolean; ratingInFlight: boolean };
+export type CellFacts = { asks: readonly ItemAskKind[]; hostDown: boolean; held: HeldReason | null; paused: boolean; startInFlight: boolean; ratingInFlight: boolean; sessionIdle: boolean };
 
 /** Every Class the protocol has: a Record, so a new one is a compile error here, not a silent UNKNOWN. */
 const CLASSES: Record<Class, true> = {
@@ -138,8 +140,9 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
  * and opens the PR, WORKING · FIXING while it pushes a PR's fix round and answers its threads (Ruling R47; board 0.1
  * names no publish word, so PUBLISH is the HUD's), all by `jarvisActs`; (5) a blocked or failed Worker, or a blocked
  * Item, that the engine holds, HELD with its reason (issue #30), else a blocked or failed Worker, BLOCKED; (6) a
- * working Worker, STARTING before its start lands, else WORKING with R10's word, but HELD · PAUSED while the pause holds
- * its start or its next step (D6, its `next` the engine's `paused: ` lead); (7) by class, a PR's by R8 and a
+ * working Worker, STARTING before its start lands, IDLE while the engine read its session and it runs no turn (issue
+ * #102: its turn ended or was cut at the usage limit, the session alive), else WORKING with R10's word, but HELD ·
+ * PAUSED while the pause holds its start or its next step (D6, its `next` the engine's `paused: ` lead); (7) by class, a PR's by R8 and a
  * todo's HELD by R11, or HELD · PAUSED while the workspace is paused (D6), else TODO, with RATING… while the engine's
  * rating runs for it (`ratingInFlight`) and RATED once it has a Tier (board 4.5, Ruling R48). A cherry-pick adds the CP
  * badge to rules 4, 6 and 7 (R9).
@@ -161,6 +164,13 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
   if (acts !== null) {
     return { word: "WORKING", sub: acts, badge };
   }
+  // Issue #102: a step the usage hold or the pause holds runs nothing and waits without the user: HELD with the hold's
+  // reason, never WORKING nor BLOCKED. That is a Review whose Worker's turn ended (`blocked`), and a Worker that
+  // reported the usage limit, `working` again with its resume held until the reset (issue #78).
+  const hold = stepHold(item);
+  if (hold === "USAGE" || (hold === "PAUSED" && facts.paused)) {
+    return plain("HELD", hold);
+  }
   // Issue #30: a blocked Item the engine holds (a free place, the usage window, a machine, another person's work) only
   // waits, and goes on without the user: HELD with the reason. BLOCKED is for what a person or an outside event ends.
   const blocked = worker?.state === "blocked" || worker?.state === "failed" || item.class === "blocked";
@@ -175,7 +185,11 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
     return plain("HELD", "PAUSED");
   }
   if (worker?.state === "working") {
-    return facts.startInFlight ? { word: "STARTING", sub: null, badge } : { word: "WORKING", sub: workingSub(worker, item), badge };
+    if (facts.startInFlight) {
+      return { word: "STARTING", sub: null, badge };
+    }
+    // Issue #102: WORKING only while an agent runs; a session that runs no turn holds a place in its step, no more.
+    return facts.sessionIdle ? { word: "IDLE", sub: null, badge } : { word: "WORKING", sub: workingSub(worker, item), badge };
   }
   // Ruling R3 (user-flow P4): the flow's Merge is switched off, so the PR waits for the user's merge on GitHub, still.
   if (item.class === "in-review" && item.next === linesJson.mergeIsOff) {
@@ -208,6 +222,7 @@ const GROUPS: Record<CellWord, CellGroup> = {
   STARTING: "working",
   "PR · CI": "working",
   "ON OTHERS": "working",
+  IDLE: "waits",
   "WAITS FOR MERGE": "waits",
   TODO: "waits",
   HELD: "waits",
@@ -286,8 +301,8 @@ export type FactSources = {
   paused: boolean;
 };
 
-/** The facts of one Item's cell: its asks, whether its Worker's host is down (R12), its hold (R11), the pause (D6) and the engine's start and rating in flight. */
-export function cellFacts(item: Pick<StoredItem, "id" | "next" | "worker" | "step" | "pr" | "startInFlight" | "ratingInFlight" | "waits">, sources: FactSources): CellFacts {
+/** The facts of one Item's cell: its asks, whether its Worker's host is down (R12), its hold (R11), the pause (D6), the engine's start and rating in flight, and its session's turn (issue #102). */
+export function cellFacts(item: Pick<StoredItem, "id" | "next" | "worker" | "step" | "pr" | "startInFlight" | "ratingInFlight" | "waits" | "session">, sources: FactSources): CellFacts {
   return {
     asks: sources.asks.get(item.id) ?? [],
     hostDown: isHostDown(item.worker, sources.hosts, { jarvisActs: jarvisActs(item) !== null }),
@@ -296,6 +311,7 @@ export function cellFacts(item: Pick<StoredItem, "id" | "next" | "worker" | "ste
     paused: sources.paused && !sources.parked.has(item.id),
     startInFlight: item.startInFlight === true,
     ratingInFlight: item.ratingInFlight === true,
+    sessionIdle: item.session === "idle",
   };
 }
 

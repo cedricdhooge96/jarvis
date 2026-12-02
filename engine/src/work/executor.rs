@@ -134,6 +134,7 @@ pub(super) async fn run(
         repos: mut in_use,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
+    let sessions = results.clone();
     let link = Arc::new(Link::new(
         BatchId::workspace(),
         results,
@@ -167,7 +168,12 @@ pub(super) async fn run(
         tunnels,
         poll_out.clone(),
     ));
-    polling.spawn(workers::poll(hosts.clone(), followed, poll_out.clone()));
+    polling.spawn(workers::poll(
+        hosts.clone(),
+        followed,
+        poll_out.clone(),
+        sessions,
+    ));
     let (poll_work, jobs) = mpsc::unbounded_channel::<poll::PollWork>();
     let writes = poll::Poll::writes_only(github.clone(), hosts.clone(), setup_book.clone(), jobs);
     polling.spawn(writes.serve_jobs(poll_out.clone()));

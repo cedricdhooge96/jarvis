@@ -17,7 +17,7 @@ import { requestCell } from "../model/request";
 import { groupHive, territoryWords } from "../model/territory";
 import type { StoredRequest } from "../model/types";
 import { GateRing } from "./GateRing";
-import { UsageLine } from "./UsageLine";
+import { UsageLine, hasUsageLine } from "./UsageLine";
 import { HeadToggle } from "./ui/HeadToggle";
 import { HexCell } from "./ui/HexCell";
 import { Label } from "./ui/Label";
@@ -291,7 +291,8 @@ export const Hive = memo(function Hive({ hexes, usage, requests, selectedId, fli
                 <span className="whitespace-nowrap">· {group}</span>
               </Fragment>
             ))}
-            {usage ? (
+            {/* Issue #102: no agents count here, so the head stays one line (board 7.6); the counts line's "working" says it. */}
+            {hasUsageLine(usage) ? (
               <span className={NARROW_ONLY}>
                 {" "}
                 <span className="whitespace-nowrap">

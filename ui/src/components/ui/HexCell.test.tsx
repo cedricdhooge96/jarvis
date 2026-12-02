@@ -90,6 +90,12 @@ describe("each state of board 0.1", () => {
     }
   });
 
+  // Issue #102: a session alive that runs no turn only holds its place: IDLE in HELD's waiting look, no orbit.
+  test("IDLE wears HELD's look, in the waiting group, with no orbit", () => {
+    const root = cell(state("IDLE"));
+    expect([root.className, root.dataset["word"], root.dataset["group"], partsOf(root)]).toEqual(["cell cell-held", "IDLE", "waits", ["ring"]]);
+  });
+
   test("the root names the state's group of board 0.2", () => {
     expect(cell(state("START?")).dataset["group"]).toBe("needs-you");
     cleanup();

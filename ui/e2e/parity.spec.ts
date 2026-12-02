@@ -1316,8 +1316,10 @@ for (const viewport of PARITY_VIEWPORTS) {
  * need you, with no countdown; under the reactor the counts and the usage line `5h <p>% · 7d <p>%`.
  */
 
-// "done today": #108 and #98 merged this morning (their `merged` lines); the done arc draws the done cells.
-const REACTOR_NAME = "17 need you, 12 working, 8 waiting, 3 blocked, 2 done today";
+// "done today": #108 and #98 merged this morning (their `merged` lines); the done arc draws the done cells. Issue #102:
+// "working" counts the cells whose agent runs; the other cells of the working arc (Jarvis's own work, a PR on CI or on
+// others, a start in flight) are waiting.
+const REACTOR_NAME = "17 need you, 3 working, 17 waiting, 3 blocked, 2 done today";
 
 /** The ring's arcs in drawing order: each one's part, stroke and animation. */
 async function reactorArcs(page: Page) {
@@ -1359,8 +1361,9 @@ for (const viewport of PARITY_VIEWPORTS) {
       expect(running).toBe(0);
       await expect(page.getByTestId("core")).toHaveText("17NEED YOU");
       await expect(page.getByTestId("countdown")).toHaveCount(0);
-      await expect(page.locator("[data-part=counts]")).toHaveText("17 need you · 12 working · 8 waiting · 3 blocked · 2 done today");
-      await expect(page.locator("[data-part=usage]")).toHaveText("5h 64% · 7d 38%");
+      await expect(page.locator("[data-part=counts]")).toHaveText("17 need you · 3 working · 17 waiting · 3 blocked · 2 done today");
+      // Issue #102: the agents that run against the machines' agents at once (#21's session is idle).
+      await expect(page.locator("[data-part=usage]")).toHaveText("5h 64% · 7d 38% · agents 3 of 3");
       await expect(page.locator("[data-part=agent]")).toHaveCount(0);
       mkdirSync(shots, { recursive: true });
       await reactor.scrollIntoViewIfNeeded();

@@ -150,7 +150,7 @@ pub use ids::{
 pub(crate) use inbox::{Attachment, CommandType, Decision, inbox_names_asset};
 pub use inbox::{InboxDoc, InboxEntry, RowChoice, UsageRules};
 pub(crate) use item::unread_rating;
-pub use item::{Class, Item, ItemNumber, StartChoice};
+pub use item::{Class, Item, ItemNumber, SessionActivity, StartChoice};
 pub use merge::merge;
 pub use pr_merge::BranchDeletion;
 pub(crate) use probe::{BoardChange, GoneAs, ProbeDiff, PullLine, gone_as};
