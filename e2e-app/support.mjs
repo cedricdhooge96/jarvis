@@ -947,12 +947,10 @@ export async function shot(spec, name) {
  * It presses again until that holds: a snapshot that lands between the rest check and the press
  * re-ranks the hive at once, with no motion to wait for, and the press lands on the cell that took
  * the place (CI run 44965285061: agents-guard's press on #6 selected #5 as #6's proposal moved it).
- *
- * `territory`: `id` is an umbrella that leads a territory (issue #45, design U1), which has no hex of its own: its
- * tab (`Territory.Tab`, `tab-<id>`, a desktop's) is pressed instead, and opens the umbrella's panel as a hex does.
+ * An umbrella that leads a territory is its flower's epic cell (issue #63), a hex like any other.
  */
-export async function select(id, { territory = false } = {}) {
-  const hex = `[data-testid='${territory ? "tab" : "hex"}-${id}']`;
+export async function select(id) {
+  const hex = `[data-testid='hex-${id}']`;
   const selected = () =>
     browser.execute(
       (sel, item) => document.querySelector(sel)?.getAttribute("aria-pressed") === "true" && localStorage.getItem("jarvisHud.selected") === item,

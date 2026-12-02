@@ -5,7 +5,7 @@ import {
   GATE_RINGS,
   gateArcPaths,
   DESKTOP_HIVE,
-  groundEdge,
+  GROUND_SCALE,
   hexPoints,
   hivePositions,
   hiveLayout,
@@ -182,85 +182,62 @@ describe("the board's reflow on a 390 px phone", () => {
   });
 });
 
-describe("an umbrella's territory (issue #45, design U1)", () => {
-  /** The canvas's Main artboard: the E40 territory's six children first, then I12's three cells and a loose one. */
-  const CANVAS: CellWord[] = ["QUESTION", "WORKING", "PR · CI", "BLOCKED", "MERGED", "MERGED", "WORKING", "TODO", "TODO", "MERGED"];
-  const E40 = { key: "epic:acme-web-40", first: 0, count: 6 } as const;
+describe("an epic in the hive is a flower (issue #63, board P5-Flower)", () => {
+  /** The board's hive after the add tile: two asks, the epic's two asking children, two ON OTHERS, a blocked one, three skipped. */
+  const BOARD: CellWord[] = ["QUESTION", "QUESTION", "QUESTION", "QUESTION", "ON OTHERS", "ON OTHERS", "BLOCKED", "SKIPPED", "SKIPPED", "SKIPPED"];
+  const EPIC = { key: "epic:acme-web-5365", first: 2, count: 2 } as const;
 
-  test("the tab takes a band over the territory's first row, as the artboard draws it: every cell of that row moves down", () => {
-    const layout = hiveLayout(CANVAS, 0, 3, new Set(), [E40]);
-    expect(layout.add.position).toEqual({ x: 0, y: 40 });
-    expect(layout.cells.slice(0, 6).map(({ position }) => position)).toEqual([
-      { x: 113, y: 105 },
-      { x: 226, y: 40 },
-      { x: 0, y: 170 },
-      { x: 113, y: 235 },
-      { x: 226, y: 170 },
-      { x: 0, y: 300 },
-    ]);
+  test("the epic takes a slot of the lattice at the heart of its children, as the board draws it: no tab, no band, no offset", () => {
+    const layout = hiveLayout(BOARD, 0, 3, new Set(), [EPIC]);
     const [territory] = layout.territories;
-    // Over the first row's cells of the territory, from its first cell's left to its row's last one's right.
-    expect(territory?.tab).toEqual({ x: 121, y: 5, width: 251 });
-    expect(territory?.ground).toEqual(layout.cells.slice(0, 6).map(({ position }) => position));
-    expect(customProperties({ kind: "field", layout })["--field-height"]).toBe(`${4 * 130 + 40 + 65}px`);
-  });
-
-  test("a territory that begins lower clears the cells above its tab, and every later row moves down with it", () => {
-    const words: CellWord[] = ["WORKING", "WORKING", "TODO", "TODO", "QUESTION", "TODO", "MERGED"];
-    const plain = hiveLayout(words, 0, 3);
-    const layout = hiveLayout(words, 0, 3, new Set(), [{ key: "epic:acme-demo-40", first: 4, count: 3 }]);
-    const [territory] = layout.territories;
-    const tab = territory!.tab;
-    // The rows above the band stay; the hex above the tab (column 1, row 0) hangs to y 195 at its middle, 180 under the tab.
-    expect(layout.cells.slice(0, 2).map(({ position }) => position)).toEqual(plain.cells.slice(0, 2).map(({ position }) => position));
-    expect(tab.x).toBe(234);
-    expect(tab.y).toBeGreaterThanOrEqual(181 + 5);
-    const shift = layout.cells[4]!.position.y - plain.cells[4]!.position.y;
-    expect(tab.y + 30 + 5).toBeLessThanOrEqual(layout.cells[4]!.position.y);
-    // The band's row moves whole (the cells before the territory in it too), and every row after it.
-    for (const index of [2, 3, 4, 5, 6]) {
-      expect(layout.cells[index]!.position.y - plain.cells[index]!.position.y, `cell ${index}`).toBe(shift);
-    }
-  });
-
-  test("a territory never begins in a row another territory holds a cell of: its ground stays one piece", () => {
-    const words: CellWord[] = ["QUESTION", "TODO", "BLOCKED", "TODO"];
-    const layout = hiveLayout(words, 0, 3, new Set(), [
-      { key: "epic:acme-demo-40", first: 0, count: 2 },
-      { key: "epic:acme-demo-50", first: 2, count: 2 },
+    // The add tile and the two asks keep row 0; the epic sits at column 1 row 1, its children at column 0 and 1 of row 2.
+    expect(layout.add.position).toEqual({ x: 0, y: 0 });
+    expect(layout.cells.slice(0, 2).map(({ position }) => position)).toEqual([{ x: 113, y: 65 }, { x: 226, y: 0 }]);
+    expect(territory?.epic.position).toEqual({ x: 113, y: 195 });
+    expect(layout.cells.slice(2, 4).map(({ position }) => position)).toEqual([{ x: 0, y: 260 }, { x: 113, y: 325 }]);
+    // Every other cell fills the free slots in order: column 0 row 1, column 2 row 1, column 2 row 2, then row 3.
+    expect(layout.cells.slice(4).map(({ position }) => position)).toEqual([
+      { x: 0, y: 130 },
+      { x: 226, y: 130 },
+      { x: 226, y: 260 },
+      { x: 0, y: 390 },
+      { x: 113, y: 455 },
+      { x: 226, y: 390 },
     ]);
-    // The first holds slots 1 and 2 (row 0); the second starts row 1 at column 0, its slot 3 left empty.
-    expect(layout.cells.map(({ position }) => position.x)).toEqual([113, 226, 0, 113]);
-    expect(layout.territories[1]!.ground[0]!.y).toBeGreaterThan(layout.territories[0]!.ground[1]!.y);
+    // The ground under the epic and its children; four rows, the field no taller than the cells need.
+    expect(territory?.ground).toEqual([{ x: 113, y: 195 }, { x: 0, y: 260 }, { x: 113, y: 325 }]);
+    expect(customProperties({ kind: "field", layout })["--field-height"]).toBe(`${3 * 130 + 65 + 130}px`);
   });
 
-  test("on a phone the territory is a fold, open: its epic cell, then its children on the same ground, never in TODO or MERGED folds", () => {
-    const open = hiveLayout(CANVAS, 0, 3, new Set(["epic:acme-web-40"]), [E40]);
-    expect(open.phoneOrder).toEqual(["epic:acme-web-40", 0, 1, 2, 3, 4, 5, 6, "TODO", "MERGED"]);
-    expect(open.folds.map(({ word, count }) => [word, count])).toEqual([
-      ["TODO", 2],
+  test("on a phone the same rule: the epic at the heart of its children, which never fold into TODO or MERGED", () => {
+    const words: CellWord[] = ["QUESTION", "MERGED", "TODO", "WORKING", "TODO", "MERGED"];
+    const layout = hiveLayout(words, 0, 3, new Set(), [{ key: "epic:acme-demo-40", first: 0, count: 3 }]);
+    expect(layout.phoneOrder).toEqual(["epic:acme-demo-40", 0, 1, 2, 3, "TODO", "MERGED"]);
+    expect(layout.folds.map(({ word, count }) => [word, count])).toEqual([
+      ["TODO", 1],
       ["MERGED", 1],
     ]);
-    const [territory] = open.territories;
-    expect(territory?.phoneSlot).toEqual({ x: 84, y: 48 });
-    expect(territory?.phoneGround).toEqual([territory?.phoneSlot, ...open.cells.slice(0, 6).map(({ phoneSlot }) => phoneSlot)]);
+    const [territory] = layout.territories;
+    const epic = territory?.epic.phoneSlot;
+    expect(epic).not.toBeNull();
+    // Each child's phone slot touches the epic's: one row above or below, or one column step aside (half a row up or down: 48 or 49 px).
+    for (const child of layout.cells.slice(0, 3)) {
+      const slot = child.phoneSlot!;
+      const [dx, dy] = [Math.abs(slot.x - epic!.x), Math.abs(slot.y - epic!.y)];
+      expect((dx === 0 && dy === 97) || (dx === 84 && (dy === 48 || dy === 49)), JSON.stringify(slot)).toBe(true);
+    }
+    expect(territory?.phoneGround).toEqual([epic, ...layout.cells.slice(0, 3).map(({ phoneSlot }) => phoneSlot)]);
+    expect(layout.cells[4]?.phoneSlot, "the folded TODO").toBeNull();
   });
 
-  test("shut, the phone shows the epic cell alone, its children hidden", () => {
-    const shut = hiveLayout(CANVAS, 0, 3, new Set(), [E40]);
-    expect(shut.phoneOrder).toEqual(["epic:acme-web-40", 6, "TODO", "MERGED"]);
-    expect(shut.cells.slice(0, 6).every(({ phoneSlot }) => phoneSlot === null)).toBe(true);
-    expect(shut.territories[0]?.phoneGround).toEqual([{ x: 84, y: 48 }]);
+  test("an epic with no territory is a cell like any other: the hive fills its slots in order", () => {
+    const words: CellWord[] = ["QUESTION", "UMBRELLA", "TODO"];
+    expect(hiveLayout(words, 0, 3).cells.map(({ position }) => position)).toEqual([{ x: 113, y: 65 }, { x: 226, y: 0 }, { x: 0, y: 130 }]);
   });
 
-  test("the ground's edge runs only where the territory meets the outside: no line between two of its cells", () => {
-    const one = groundEdge([{ x: 0, y: 0 }], DESKTOP_HIVE);
-    expect(one.split("M")).toHaveLength(7);
-    // Two cells one above the other share their middle edge, which draws no line.
-    const two = groundEdge([{ x: 0, y: 0 }, { x: 0, y: 130 }], DESKTOP_HIVE);
-    expect(two.split("M")).toHaveLength(11);
-    expect(two).not.toContain("M37.5 130 L112.5 130");
+  test("a ground hex is drawn 1.04 times its tile round its middle, so neighbours merge", () => {
     expect(hexPoints({ x: 0, y: 0 }, DESKTOP_HIVE)).toBe("37.5,0 112.5,0 150,65 112.5,130 37.5,130 0,65");
+    expect(hexPoints({ x: 0, y: 0 }, DESKTOP_HIVE, GROUND_SCALE)).toBe("36,-2.6 114,-2.6 153,65 114,132.6 36,132.6 -3,65");
   });
 });
 

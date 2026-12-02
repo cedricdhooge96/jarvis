@@ -16,9 +16,7 @@ const COUNTS = [
 ] as const;
 
 const SLATE_DEEP = "rgb(36, 56, 74)";
-const MUTED = "rgb(143, 166, 186)";
 const GOLD = "rgb(242, 184, 75)";
-const FG = "rgb(220, 234, 245)";
 
 /** Whether anything under `root` runs an animation or a transition now. */
 function moves(root: Element): boolean {
@@ -29,7 +27,7 @@ function moves(root: Element): boolean {
 }
 
 describe("Territory.Ground", () => {
-  test("fills its tiles with the ground and draws one edge round them, under the cells, taking no pointer", async () => {
+  test("fills a hex per tile, 1.04 times its tile, so neighbours merge into one ground under the cells; no edge, no pointer (board P5-Flower)", async () => {
     await atWindow(DESKTOP_WINDOW, () => {
       render(
         <div className="hive-field" style={{ height: "400px" }} data-testid="field">
@@ -41,10 +39,8 @@ describe("Territory.Ground", () => {
       const tiles = wide.querySelectorAll("polygon[data-part=tile]");
       expect(tiles).toHaveLength(2);
       expect(getComputedStyle(tiles[0]!).fill).toBe(SLATE_DEEP);
-      const edge = wide.querySelector("path[data-part=edge]")!;
-      expect(getComputedStyle(edge).stroke).toBe(MUTED);
-      // The shared side between the two tiles draws no line: ten sides of twelve.
-      expect(edge.getAttribute("d")?.split("M")).toHaveLength(11);
+      expect(tiles[0]?.getAttribute("points")).toBe("36,-2.6 114,-2.6 153,65 114,132.6 36,132.6 -3,65");
+      expect(wide.querySelector("path"), "no edge: the epic cell's ring is the territory's line").toBeNull();
       expect(getComputedStyle(screen.getByTestId("field").querySelector("svg[data-part=ground-narrow]")!).display).toBe("none");
       expect(moves(wide), "the ground never moves").toBe(false);
     });
@@ -59,61 +55,9 @@ describe("Territory.Ground", () => {
       );
       const narrow = screen.getByTestId("field").querySelector("svg[data-part=ground-narrow]")!;
       expect(getComputedStyle(narrow).display).not.toBe("none");
-      expect(narrow.querySelector("polygon")?.getAttribute("points")).toBe(`${84 + PHONE_HIVE.width / 4},48 ${84 + (3 * PHONE_HIVE.width) / 4},48 196,96.5 ${84 + (3 * PHONE_HIVE.width) / 4},145 ${84 + PHONE_HIVE.width / 4},145 84,96.5`);
+      expect(narrow.querySelector("polygon")?.getAttribute("points")).toBe("110.88,46.06 169.12,46.06 198.24,96.5 169.12,146.94 110.88,146.94 81.76,96.5");
       expect(DESKTOP_HIVE.width).toBe(150);
-    });
-  });
-});
-
-describe("Territory.Tab", () => {
-  function tab(selected = false, onOpen = vi.fn()) {
-    render(
-      <div className="hive-field" style={{ height: "400px" }}>
-        <Territory.Tab box={{ x: 121, y: 5, width: 251 }} name="E40" title="Checkout redesign" progress="2/6" aria-label="E40 · Checkout redesign · 2 of 6 merged" selected={selected} onOpen={onOpen} />
-      </div>,
-    );
-    return { button: screen.getByLabelText("E40 · Checkout redesign · 2 of 6 merged"), onOpen };
-  }
-
-  test("is a button named by its words, placed at its box, in the ground's look; it never moves", async () => {
-    await atWindow(DESKTOP_WINDOW, () => {
-      const { button } = tab();
-      const style = getComputedStyle(button);
-      expect([style.left, style.top, style.width, style.height]).toEqual(["121px", "5px", "251px", "30px"]);
-      expect(style.backgroundColor).toBe(SLATE_DEEP);
-      expect(style.borderTopColor).toBe(MUTED);
-      expect(style.color).toBe(FG);
-      expect(style.textTransform).toBe("uppercase");
-      expect(button).toHaveTextContent("E40·Checkout redesign·2/6");
-      expect(screen.getByRole("button", { name: "E40 · Checkout redesign · 2 of 6 merged" })).toBe(button);
-      expect(button).toHaveAttribute("aria-pressed", "false");
-      expect(moves(button)).toBe(false);
-    });
-  });
-
-  test("a click, Enter or Space opens the epic", async () => {
-    await atWindow(DESKTOP_WINDOW, async () => {
-      const { button, onOpen } = tab();
-      await userEvent.click(button);
-      button.focus();
-      await userEvent.keyboard("{Enter}");
-      await userEvent.keyboard(" ");
-      expect(onOpen).toHaveBeenCalledTimes(3);
-    });
-  });
-
-  test("selected, it wears the selection's line (issue #34)", async () => {
-    await atWindow(DESKTOP_WINDOW, () => {
-      const { button } = tab(true);
-      expect(button).toHaveAttribute("aria-pressed", "true");
-      expect(getComputedStyle(button).borderTopColor).not.toBe(MUTED);
-    });
-  });
-
-  test("a phone shows no tab: its epic cell is the fold", async () => {
-    await atWindow(PHONE_WINDOW, () => {
-      const { button } = tab();
-      expect(getComputedStyle(button).display).toBe("none");
+      expect(PHONE_HIVE.width).toBe(112);
     });
   });
 });
@@ -132,7 +76,7 @@ describe("Territory.Counts", () => {
     });
   });
 
-  test("the line is a button that opens the epic, a phone's way to it (the tab is a desktop's): 44px tall there", async () => {
+  test("the line is a button that opens the epic: 44px tall on a phone", async () => {
     const onOpen = vi.fn();
     await atWindow(PHONE_WINDOW, async () => {
       render(<Territory.Counts name="E40" counts={COUNTS} label="E40 · Checkout redesign" onOpen={onOpen} />);

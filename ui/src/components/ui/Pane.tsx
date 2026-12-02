@@ -3,7 +3,7 @@ import { Mark, type MarkProps } from "./Mark";
 import { Label, type LabelProps } from "./Label";
 import { recipe } from "./recipe";
 import { textLine } from "./textLine";
-import { FIT_COLUMNS } from "./columns";
+import { FIT_COLUMNS } from "./gridColumns";
 import { FOCUS_RING } from "./focusRing";
 
 const PANEL = "flex flex-col gap-2 bg-surface-page p-3 text-sm/[inherit] max-wide:text-sm";

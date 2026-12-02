@@ -73,7 +73,8 @@ test("a question of an Item on another flow does not say one question at a time"
   const { card } = renderQuestionCard(QUESTION, storedItem("acme-demo-21", { repo: "acme/demo", n: 21, title: "Faster exports", class: "todo", flow: "feature" }), NOW);
   expect(within(card).queryByText("One question at a time.")).toBeNull();
   expect(card.firstElementChild?.firstElementChild?.textContent).toBe("QUESTION · demo-21");
-  // Another worker's choice keeps "I need to clarify".
+  // Another worker's choice (issue #62) has no "I need to clarify" either: its Other takes the user's own words.
   const { card: other } = renderQuestionCard({ ...QUESTION, id: "acme-demo-21-9", evidence: "asked by worker gh-21" } as StoredQuestion, storedItem("acme-demo-21", { repo: "acme/demo", n: 21, title: "Faster exports", class: "todo", flow: "feature" }), NOW);
-  expect(within(other).getByRole("button", { name: "I need to clarify" })).toBeTruthy();
+  expect(within(other).queryByRole("button", { name: "I need to clarify" })).toBeNull();
+  expect(within(other).getAllByRole("radio").at(-1)?.textContent).toMatch(/Other$/);
 });

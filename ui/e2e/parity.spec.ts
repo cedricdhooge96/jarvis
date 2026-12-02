@@ -3613,6 +3613,15 @@ const SPLIT = {
   askedAt: "2026-10-30T09:59:40.000Z",
 };
 
+/** A Worker's yes or no of issue #62 for #109 (`fixtures/samples/question-choice-worker.json` on a parity Item). */
+const WORKER_YES_NO_ID = "acme-demo-109-3";
+const WORKER_YES_NO = {
+  // The sample asked on #15 by gh-15, its words on #109.
+  ...(JSON.parse(readFileSync(new URL("../../fixtures/samples/question-choice-worker.json", import.meta.url), "utf8").replaceAll("#15", "#109").replaceAll("gh-15", "gh-109")) as Record<string, unknown>),
+  item: "acme-demo-109",
+  askedAt: "2026-10-30T09:59:40.000Z",
+};
+
 /** Board 5.14's strip of a Research Item at R1 (D6): its seven steps, as the engine numbers them. */
 const RESEARCH_STRIP: StepStrip = {
   marks: [
@@ -3785,6 +3794,39 @@ for (const viewport of PARITY_VIEWPORTS) {
       await card.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "the split card", `${shots}card-split.png`, { part: card });
+      if (grew > 0) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      }
+    });
+
+    test("a Worker's yes or no is today's gold choice: Yes, No and Other, which opens the free answer (issue #62)", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "apply", { questions: { [WORKER_YES_NO_ID]: WORKER_YES_NO } });
+      const grew = await showCardOf(page, "acme-demo-109", WORKER_YES_NO_ID);
+      const card = page.getByTestId(`question-${WORKER_YES_NO_ID}`);
+      await expect(card).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("heading")).toHaveText(/^File the backend issue from backend-issue-draft\.md in acme\/api .*#109 as blocked by it\?$/);
+      // Yes and No answer on one press, as on every choice; Other is the third radio, and the free answer waits for it.
+      await expect(card.getByRole("radio")).toHaveText(["AYesRECOMMENDED", "BNo", "COther"]);
+      await expect(card.getByRole("radio").first()).toHaveCSS("border-top-color", GOLD);
+      await expect(card.getByRole("textbox")).toHaveCount(0);
+      await expect(card.getByRole("button", { name: /clarify/i })).toHaveCount(0);
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a Worker's yes or no", `${shots}card-worker-yes-no.png`, { part: card });
+
+      await card.getByRole("radio", { name: "Other" }).click();
+      const other = card.getByRole("radio", { name: "Other" });
+      await expect(other).toHaveAttribute("aria-checked", "true");
+      const field = card.getByRole("textbox", { name: "Free answer" });
+      await expect(field).toBeFocused();
+      await expect(card.locator(`#attach-${WORKER_YES_NO_ID}`)).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Send" })).toBeVisible();
+      await card.scrollIntoViewIfNeeded();
+      await calm(page);
+      // Checked, it wears the chosen option's cyan.
+      await expect(other).toHaveCSS("border-top-color", CYAN);
+      await checkAndSave(page, "a Worker's yes or no with Other open", `${shots}card-worker-yes-no-other.png`, { part: card });
       if (grew > 0) {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
       }
@@ -5049,6 +5091,102 @@ for (const viewport of PARITY_VIEWPORTS) {
       await inSettings.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "the PAIR card in Settings, Remote HUD", `${shots}pair-card-settings.png`, { view: true });
+    });
+  });
+}
+
+/*
+ * Issue #63, the "Flower" (the canvas "Umbrella rendering", board P5-Flower): the epic #5365 is a cell at the heart of
+ * its two asking children, on their ground, and every other cell fills the free slots in order: no tab, no extra row.
+ * The board's state, put on the empty fixture through `dev.apply`: two asks of prd-chat, the epic's two asking children
+ * of frontend, two PRs on others, a blocked one and three skipped, all of iteration I2026.
+ */
+const FLOWER_SAMPLE = readFixture("working").hud.items["acme-demo-101"]!;
+const FLOWER_CHOICE = Object.values(readFixture("parity").hud.questions).find((question) => question.kind === "choice")!;
+
+/** Item `n` of `acme/<repo>` worded by its fields, in the board's batch. */
+function flowerItem(repo: string, n: number, title: string, fields: Record<string, unknown>): [string, Record<string, unknown>] {
+  const sample = Object.fromEntries(Object.entries(FLOWER_SAMPLE).filter(([key]) => key !== "history"));
+  return [`acme-${repo}-${n}`, { ...sample, repo: `acme/${repo}`, n, title, tldr: `${title}.`, batch: "run", worker: null, pr: null, next: "", history: {}, ...fields }];
+}
+
+const FLOWER_ON_OTHERS = { class: "in-review", pr: { number: 0, review: "REVIEW_REQUIRED", gates: ["ok", "ok", "wait", "na"] } };
+const FLOWER_ITEMS = [
+  flowerItem("prd-chat", 703, "Chat history paging", {}),
+  flowerItem("prd-chat", 714, "Chat export", {}),
+  flowerItem("frontend", 5365, "Sandbox the visualization of the hive", { class: "umbrella" }),
+  flowerItem("frontend", 5416, "Sandbox the canvas", { parent: "acme-frontend-5365" }),
+  flowerItem("frontend", 5475, "Sandbox the fonts", { parent: "acme-frontend-5365" }),
+  flowerItem("reviewer", 740, "Review queue", { ...FLOWER_ON_OTHERS, pr: { ...FLOWER_ON_OTHERS.pr, number: 741 } }),
+  flowerItem("reviewer", 1666, "Review reminders", { ...FLOWER_ON_OTHERS, pr: { ...FLOWER_ON_OTHERS.pr, number: 1667 } }),
+  flowerItem("routing", 1626, "Route by label", { class: "blocked", next: "blocked by acme/api#88 (reviewer-a)" }),
+  flowerItem("prd-chat", 704, "Chat search", { class: "skipped" }),
+  flowerItem("frontend", 5397, "Old canvas", { class: "skipped" }),
+  flowerItem("prd-chat", 713, "Chat themes", { class: "skipped" }),
+];
+const FLOWER_ASKS = ["acme-prd-chat-703", "acme-prd-chat-714", "acme-frontend-5416", "acme-frontend-5475"];
+const FLOWER_STATE = {
+  workspace: {
+    batches: {
+      run: { id: "run", name: "My iteration", mark: "I2026", source: { type: "iteration", project: "acme/7" }, iteration: 2026, state: "open", newItems: "ask", repos: ["acme/frontend"], beganAt: Date.parse("2026-11-23T09:00:00.000Z") },
+    },
+  },
+  items: Object.fromEntries(FLOWER_ITEMS),
+  questions: Object.fromEntries(FLOWER_ASKS.map((item) => [`${item}-1`, { ...FLOWER_CHOICE, id: `${item}-1`, item }])),
+};
+
+for (const viewport of VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the flower of board P5-Flower at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the epic sits at column 1 row 1, its children at column 0 and 1 of row 2, the other cells round them on the one lattice", async ({ page, hud }) => {
+      await hud.open("empty");
+      await devHook(page, "apply", FLOWER_STATE);
+      const epic = page.getByTestId("hex-acme-frontend-5365");
+      await expect(epic).toHaveAccessibleName("Epic #5365, 0 of 2 closed, acme-frontend-5365, Sandbox the visualization of the hive");
+      await expect(page.getByTestId("tab-acme-frontend-5365")).toHaveCount(0);
+      const place = (id: string) =>
+        page.getByTestId(`hex-${id}`).evaluate((hex, phone) => {
+          const style = (hex.parentElement as HTMLElement).style;
+          return [style.getPropertyValue(phone ? "--px" : "--x"), style.getPropertyValue(phone ? "--py" : "--y")];
+        }, narrow);
+      // The lattice: 113 px a column and 130 a row on a desktop, 84 and 97 on a phone; every odd column half a row lower.
+      const [step, row, drop] = narrow ? [84, 97, 48] : [113, 130, 65];
+      const at = (column: number, line: number) => [`${column * step}px`, `${line * row + (column % 2) * drop}px`];
+      expect(await place("acme-frontend-5365"), "the epic").toEqual(at(1, 1));
+      expect(await place("acme-frontend-5416"), "its first child").toEqual(at(0, 2));
+      expect(await place("acme-frontend-5475"), "its second child").toEqual(at(1, 2));
+      // Every other cell fills the free slots in order: the asks on row 0, a PR before the epic, the rest after it.
+      expect(await place("acme-prd-chat-703")).toEqual(at(1, 0));
+      expect(await place("acme-prd-chat-714")).toEqual(at(2, 0));
+      expect(await place("acme-reviewer-740")).toEqual(at(0, 1));
+      expect(await place("acme-reviewer-1666")).toEqual(at(2, 1));
+      expect(await place("acme-routing-1626")).toEqual(at(2, 2));
+      // The epic cell: the territory's ground, its edge, its inner ring and its three lines; it never moves.
+      const cell = page.locator(".cell-epic");
+      await expect(cell.locator(".hx")).toHaveCSS("background-color", "rgb(36, 56, 74)");
+      await expect(cell.locator(".cell-frame .cell-ring")).toHaveCSS("stroke", "rgb(143, 166, 186)");
+      await expect(cell.locator(".cell-frame .cell-epic-ring")).toHaveCount(1);
+      await expect(epic).toContainText(narrow ? "EPIC" : "EPIC · #5365");
+      await expect(epic.locator("[data-part=sub]").filter({ visible: true })).toHaveText(narrow ? "0/2" : "0/2 CLOSED");
+      expect(await cell.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
+      // One ground under the epic and its children.
+      await expect(page.locator(`svg[data-part=ground-${narrow ? "narrow" : "wide"}] polygon[data-part=tile]`)).toHaveCount(3);
+      await expect(page.locator("[data-part=hive-label] p")).toContainText("Hive · 10 items · 1 epic");
+      await calm(page);
+      await checkAndSave(page, "the flower", `${shots}flower.png`, { part: page.getByTestId("hive") });
+      await checkAndSave(page, "the flower, the page", `${shots}flower-page.png`, { view: true });
+      // Its press selects the epic, as any cell's does.
+      await epic.click();
+      await expect(epic).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("[data-part=tldr]")).toContainText("Sandbox the visualization of the hive");
     });
   });
 }

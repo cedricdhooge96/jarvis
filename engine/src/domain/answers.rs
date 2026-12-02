@@ -211,9 +211,9 @@ pub(crate) fn approves(doc: &InboxDoc, id: &QuestionId, question: &Question) -> 
 ///   takes the offered file as the REPO FILE layer, Not now or Keep my version keeps the flows.
 /// - A generic-prompt `confirm` a store written before spec §9.1 still holds
 ///   ([`is_old_generic_prompt_confirm`]): see [`take_old_generic_prompt`].
-/// - A Worker's `text` Question (its `QUESTION:` line, `relay::is_workers_question`, on an
-///   Item with a Worker): a clarify is taken with no note and delivers nothing (the Worker
-///   stays `blocked`, Ruling 2B-P14b); with no live Run it is taken with [`NO_BATCH_IS_OPEN`];
+/// - A Worker's `text` or `choice` Question (its `QUESTION:` line, issue #62,
+///   `relay::is_workers_question`, on an Item with a Worker): a clarify is taken with no note
+///   and delivers nothing (the Worker stays `blocked`, Ruling 2B-P14b); with no live Run it is taken with [`NO_BATCH_IS_OPEN`];
 ///   while a booting Run awaits its Board commit it waits. Else it stays untaken, queued for
 ///   the Worker ([`to_the_worker`]): delivered once the Worker's turn ended.
 /// - A `qa` Question (Task 7's plan, on an Item with a Worker; Plan 2B Task 8): a second
@@ -2372,8 +2372,8 @@ fn take_brainstorm(
     to_the_worker(state, item_id)
 }
 
-/// The Item of a Worker's `QUESTION:` (a Worker's `text` Question, as `relay::queued` reads
-/// it, on an Item with a Worker); none for any other Question.
+/// The Item of a Worker's `QUESTION:` (a Worker's `text` Question, or its `choice` of issue
+/// #62, as `relay::queued` reads it, on an Item with a Worker); none for any other Question.
 fn workers_question<'a>(state: &HudState, asked: &'a Question) -> Option<&'a ItemId> {
     asked
         .item()

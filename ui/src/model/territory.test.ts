@@ -94,11 +94,15 @@ describe("territoryWords", () => {
   ];
   const [territory] = groupHive(hexes).territories;
 
-  test("the tab names the epic, its title and how many of its children merged", () => {
+  test("the epic's cell (the flower) says EPIC · #<n>, its title and how many of its children closed; its name says them as words", () => {
     const words = territoryWords(territory!);
-    expect(words.name).toBe("E40");
+    expect(words.head).toBe("EPIC · #40");
     expect(words.title).toBe("Checkout redesign");
+    expect(words.closed).toBe("2/7 CLOSED");
     expect(words.progress).toBe("2/7");
+    expect(words.cellName).toBe("Epic #40, 2 of 7 closed, acme-demo-40, Checkout redesign");
+    // The counts line keeps the epic's short name: its batch's mark.
+    expect(words.name).toBe("E40");
     expect(words.label).toBe("E40 · Checkout redesign · 2 of 7 merged · 1 asks you · 1 blocked · 1 task open");
   });
 
@@ -114,12 +118,6 @@ describe("territoryWords", () => {
       { key: "merged", text: "0 of 2 merged", tone: "merged" },
       { key: "open", text: "2 tasks open", tone: null },
     ]);
-  });
-
-  test("a territory is open on a phone by default while a child needs the user", () => {
-    expect(territoryWords(territory!).needsYou).toBe(true);
-    const [quiet] = groupHive([hex(40, "UMBRELLA"), hex(41, "BLOCKED", [40])]).territories;
-    expect(territoryWords(quiet!).needsYou).toBe(false);
   });
 });
 
