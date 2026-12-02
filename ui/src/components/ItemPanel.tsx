@@ -1,9 +1,10 @@
 import type { CloneView } from "../protocol/generated/CloneView";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { canRetry, canStopAgent } from "../model/commands";
 import { beforeTheStart, flowOfItem, type FlowChoice } from "../model/flowChoice";
 import { cherryPickLine } from "../model/items";
 import { inHistoryWords } from "../model/historyWords";
+import { inboxMessage } from "../model/inboxDocs";
 import { historyLines, itemTypeLabel, itemTypeName, latestMessage } from "../model/messages";
 import { cellTone, isBlockedCell, type Hex } from "../model/hex";
 import type { StoredCommand, StoredItem, StoredMessage } from "../model/types";
@@ -14,6 +15,7 @@ import type { ClassLabels } from "../protocol/generated/ClassLabels";
 import type { CommandType } from "../protocol/generated/CommandType";
 import type { FlowId } from "../protocol/generated/FlowId";
 import type { FlowView } from "../protocol/generated/FlowView";
+import type { InboxId } from "../protocol/generated/InboxId";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { StepStrip as WireStrip } from "../protocol/generated/StepStrip";
 import type { Clock } from "../store/clock";
@@ -22,7 +24,7 @@ import type { SendLock } from "../hooks/useSendLock";
 import { Brief } from "./Brief";
 import { History, type ComposerSlot } from "./History";
 import { Links } from "./Links";
-import { sendChangeFlow, sendCommand, sendPlanCommand, type Send } from "./send";
+import { sendChangeFlow, sendCommand, sendDoc, sendPlanCommand, sendWithNotice, type Send } from "./send";
 import { Button } from "./ui/Button";
 import { ChipSelect } from "./ui/ChipSelect";
 import { Ink } from "./ui/Ink";
@@ -43,6 +45,9 @@ const RESCUES: readonly { type: CommandType; label: string; queued: string }[] =
 const STOP = { type: "stopAgent", label: "Stop the agent", queued: "Stopping the agent" } as const;
 const STOP_NOTE = "To stop one agent now: Stop the agent, here in the Item panel.";
 
+/** No clock ticks: the history reads the snapshot's time while no message waits. */
+const NO_TICKS = () => () => {};
+
 export type ItemPanelProps = {
   hex: Hex;
   item: StoredItem;
@@ -50,8 +55,8 @@ export type ItemPanelProps = {
   messages: readonly StoredMessage[];
   /** The clock at the snapshot, for the history's times. */
   now: number;
-  /** The clock a command is stamped with when pressed. */
-  clock: Pick<Clock, "now">;
+  /** The clock a command is stamped with when pressed; it ticks the history while a message waits (issue #86). */
+  clock: Pick<Clock, "now" | "subscribe">;
   /** The commands Jarvis has not taken yet: a pressed Retry or Skip says it is queued. */
   pending: readonly StoredCommand[];
   /**
@@ -188,8 +193,29 @@ export function ItemPanel({
   }
   /** Whether a command of `type` for this Item is on its way or not taken yet: its button says it is queued. */
   const isQueued = (type: CommandType) => sending.has(`${type}-${hex.id}`) || pending.some((command) => command.type === type && command.item === hex.id);
+  // Issue #86: while a message to this Item is not taken, the clock ticks its history, so "sending" turns into
+  // "not delivered" with Retry at the time limit without a new snapshot.
+  const waits = messages.some((message) => message.item === hex.id && !message.doneAt);
+  const ticked = useSyncExternalStore(waits ? clock.subscribe : NO_TICKS, clock.now);
+  const at = waits ? Math.max(now, ticked) : now;
+  /** Issue #86: a message not delivered goes again: the old doc withdrawn, then the same words and files as a new one. */
+  async function retryMessage(id: InboxId) {
+    const message = messages.find((each) => each.id === id);
+    const key = `retry-message-${id}`;
+    if (!message || !sending.start(key)) {
+      return;
+    }
+    try {
+      const isGone = await sendWithNotice(send, { type: "inbox.withdraw", req: `withdraw-${id}`, id }, "Retry", onNotice);
+      if (isGone) {
+        await sendDoc(send, inboxMessage({ item: message.item, text: message.text, attachments: message.attachments, now: clock.now() }), "Message", onNotice);
+      }
+    } finally {
+      sending.finish(key);
+    }
+  }
   // The engine's after-merge lines in the board's words, each with its mark (board 6.2, Ruling 2-R6).
-  const lines = inHistoryWords(historyLines(item, messages, now), item);
+  const lines = inHistoryWords(historyLines(item, messages, at), item);
   const cherryPick = cherryPickLine(item);
   // The engine's cells in the provider's words: `item.tier`, the cell the Item's kept session ran on, else the
   // next start's; and the rated one when they differ.
@@ -298,7 +324,7 @@ export function ItemPanel({
       {planFirst ? <PlanFirstToggle itemId={hex.id} planFirst={planFirst} clock={clock} sending={sending} writable={writable} send={send} onNotice={onNotice} /> : null}
       {lines.length > 0 ? (
         // Keyed by Item: another Item's history opens on its newest line.
-        <History key={hex.id} lines={lines} latest={latestMessage(item, messages)} merged={hex.label === "MERGED"} />
+        <History key={hex.id} lines={lines} latest={latestMessage(item, messages, at)} merged={hex.label === "MERGED"} onRetry={writable ? (id) => void retryMessage(id) : undefined} />
       ) : null}
       {isBlockedCell(hex) && commandNote ? (
         // What came of the last Retry or Skip ("nothing to retry", "still no local clone of …").

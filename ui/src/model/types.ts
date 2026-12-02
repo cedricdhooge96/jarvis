@@ -160,6 +160,8 @@ export type StoredMessage = {
   id: InboxId;
   item: ItemId;
   text: string;
+  /** Its files, which a Retry sends again (issue #86). */
+  attachments: Attachment[];
   at: Timestamp;
   doneAt: Timestamp | null;
   note: string | null;

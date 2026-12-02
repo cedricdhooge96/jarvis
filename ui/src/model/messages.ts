@@ -1,5 +1,7 @@
 /* Messages to an Item's agent, its history lines and its type. */
+import linesJson from "../../../fixtures/hud-lines.json" with { type: "json" };
 import type { HistoryMark } from "./historyWords";
+import type { InboxId } from "../protocol/generated/InboxId";
 import type { Item } from "../protocol/generated/Item";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { ItemNumber } from "../protocol/generated/ItemNumber";
@@ -36,15 +38,53 @@ const DELIVERIES: readonly (readonly [RegExp, string, Tone])[] = [
   [/^new agent\b/i, "new agent", "progress"],
 ];
 
-/** Where a message stands: `word` for the history head, `chip` for its history line, and a tone. */
-export type MessageState = { word: string; chip: string; tone: Tone };
+/**
+ * Where a message stands: `word` for the history head, `chip` for its history line, and a tone; `retry` when Jarvis
+ * did not take it within {@link MESSAGE_LIMIT_MS} and names no wait (issue #86): its line offers Retry.
+ */
+export type MessageState = { word: string; chip: string; tone: Tone; retry?: true };
+
+/** How long a message may show "sending" before it reads "not delivered" with Retry (issue #86). */
+export const MESSAGE_LIMIT_MS = 60_000;
+
+/** What a message Jarvis has not taken waits on: the Item's `next`, and the time now. */
+export type MessageWait = { next?: string | null; now: number };
 
 /**
- * Where a message to `agent` stands, from the note Jarvis wrote on its doc. Sending until Jarvis took it; taken
- * with no note, sent; a note that names no delivery is the reason it failed.
+ * When the agent reads a message the engine holds, from the Item's `next` (the engine's lines, shared through
+ * `fixtures/hud-lines.json`): after its turn, once the QA plan is ready, after the start card's Yes, or once Jarvis
+ * reads the PR's branch; null when `next` names no such wait.
  */
-export function messageState(message: Pick<StoredMessage, "doneAt" | "note">, agent: string): MessageState {
+function readsItWhen(next: string, agent: string): string | null {
+  if (next === `${linesJson.waitsForTurnLead}${agent}${linesJson.turnToEnd}`) {
+    return "when its turn ends";
+  }
+  if (next === linesJson.waitsForTheQaPlan) {
+    return "once the QA plan is ready";
+  }
+  if (next === linesJson.messageWaitsForTheGate) {
+    return "after your Yes on the start card";
+  }
+  if (next.startsWith(linesJson.messageWaitsForABranch)) {
+    return "once Jarvis reads the PR's branch";
+  }
+  return null;
+}
+
+/**
+ * Where a message to `agent` stands, from the note Jarvis wrote on its doc. Until Jarvis took it: queued when the
+ * Item's `next` says what it waits for, else sending, and past {@link MESSAGE_LIMIT_MS} not delivered, with Retry
+ * (issue #86); with no `wait`, sending. Taken with no note, sent; a note that names no delivery is the reason it failed.
+ */
+export function messageState(message: Pick<StoredMessage, "doneAt" | "note" | "at">, agent: string, wait?: MessageWait): MessageState {
   if (!message.doneAt) {
+    const when = wait?.next ? readsItWhen(wait.next, agent) : null;
+    if (when) {
+      return { word: "queued", chip: `queued: ${agent} reads it ${when}`, tone: "idle" };
+    }
+    if (wait && wait.now - Date.parse(message.at) >= MESSAGE_LIMIT_MS) {
+      return { word: "not delivered", chip: `not delivered in ${MESSAGE_LIMIT_MS / 1000} s`, tone: "danger", retry: true };
+    }
     return { word: "sending", chip: "sending", tone: "idle" };
   }
   const note = String(message.note ?? "").trim();
@@ -63,27 +103,29 @@ export function messageState(message: Pick<StoredMessage, "doneAt" | "note">, ag
 export type HistoryLine = {
   time: string;
   line: string;
-  message?: { agent: string; state: MessageState };
+  message?: { agent: string; state: MessageState; id: InboxId };
   /** The line's mark, once it reads in the board's words (`historyWords`): it went through, it failed, or none. */
   mark?: HistoryMark;
 };
 
 /**
  * The last eight history lines of an item, oldest first, as "hh:mm" and the line. The user's `messages` to the
- * item's agent join them by time, each with `message: {agent, state}`.
+ * item's agent join them by time, each with `message: {agent, state, id}`, its state read against the Item's `next`
+ * at `now`.
  */
 export function historyLines(
-  item: { id?: ItemId; n?: ItemNumber; repo?: string; history?: unknown },
+  item: { id?: ItemId; n?: ItemNumber; repo?: string; history?: unknown; next?: string | null },
   messages: readonly StoredMessage[] = [],
   now: number = Date.now(),
 ): HistoryLine[] {
   const agent = agentNameOf(item);
+  const wait = { next: item.next ?? null, now };
   const sent = messages
     .filter((message) => message.item === item.id)
     .map((message) => ({
       at: message.at,
       line: `“${message.text}”`,
-      message: { agent, state: messageState(message, agent) },
+      message: { agent, state: messageState(message, agent, wait), id: message.id },
     }));
   const lines = Array.isArray(item.history)
     ? (item.history as HistoryEntry[]).map(({ at, line }): { at: Timestamp; line: string } => ({ at, line }))
@@ -94,14 +136,19 @@ export function historyLines(
     .map(({ at, ...entry }) => ({ time: historyTime(at, now), ...entry }));
 }
 
-/** The agent and state of the user's latest message to the item's agent, or null; `messages` are oldest first. */
+/**
+ * The agent and state of the user's latest message to the item's agent, or null; `messages` are oldest first. With
+ * `now`, an untaken one reads the Item's `next` as {@link historyLines} does.
+ */
 export function latestMessage(
-  item: { id?: ItemId; n?: ItemNumber; repo?: string },
+  item: { id?: ItemId; n?: ItemNumber; repo?: string; next?: string | null },
   messages: readonly StoredMessage[],
+  now?: number,
 ): { agent: string; state: MessageState } | null {
   const latest = messages.findLast((message) => message.item === item.id);
   const agent = agentNameOf(item);
-  return latest ? { agent, state: messageState(latest, agent) } : null;
+  const wait = now === undefined ? undefined : { next: item.next ?? null, now };
+  return latest ? { agent, state: messageState(latest, agent, wait) } : null;
 }
 
 /** The item type as a screen reader reads it (the Item panel's name): "Feature", or "Issue" without one. */
