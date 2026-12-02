@@ -1180,3 +1180,177 @@ fn a_second_failure_blocks_with_the_line_and_retry_runs_the_author_again() {
         "the Worker stays"
     );
 }
+
+// Issue #86: "Message the agent" to a Worker that waits at its open QA card.
+
+const QA_MESSAGE: &str = "1793534400500-message-m";
+
+/// The `QA:` end [`at_qa`] read: the Worker's last text while it waits at its QA card.
+fn qa_text() -> String {
+    format!("Ready for a hand test.\nQA: {URL} @ {SHA}")
+}
+
+/// acme-demo-15's Worker at its open QA card (round 1), and that card's id.
+fn at_the_card() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
+    let (state, inbox, _) = at_qa(URL, &no_dev());
+    let asked = apply_at(&state, &inbox, &landed(QaOutcome::Plan(plan()))).unwrap();
+    (asked.state.unwrap(), inbox, asked.asked[0].clone())
+}
+
+fn qa_message(text: &str) -> InboxDoc {
+    serde_json::from_value(json!({
+        "kind": "message", "item": ITEM, "text": text, "attachments": [],
+        "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap()
+}
+
+/// The Resume a patch's work makes, after its Stop or alone.
+fn resume_in(patch: &Patch) -> Option<&Work> {
+    patch.work.iter().find_map(|work| match work {
+        Work::Stop { then, .. } => then.as_deref(),
+        Work::Resume { .. } => Some(work),
+        _ => None,
+    })
+}
+
+/// [`at_the_card`] with a message delivered to the Worker and its resume landed.
+fn answering_at_the_card() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
+    let (state, mut inbox, qid) = at_the_card();
+    inbox.insert(
+        id(QA_MESSAGE),
+        qa_message("The QA server answers 500: restart it."),
+    );
+    let delivered = apply_at(&state, &inbox, &polled(ended_row(), &qa_text(), None)).unwrap();
+    inbox.extend(delivered.inbox);
+    let resumed = apply_at(
+        &delivered.state.unwrap(),
+        &inbox,
+        &worker_result(
+            ITEM,
+            WorkerEvent::Resumed {
+                id: "fake-acme-demo-15".to_owned(),
+                session_id: "session-acme-demo-15".to_owned(),
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    (resumed, inbox, qid)
+}
+
+#[test]
+fn a_message_at_the_open_qa_card_reads_the_workers_tail() {
+    let (state, inbox, _) = at_the_card();
+    let message = qa_message("The QA server answers 500: restart it.");
+
+    let patch = taken_patch(&state, &inbox, &id(QA_MESSAGE), &message);
+
+    assert_eq!(
+        patch.work,
+        vec![Work::Tail {
+            item: item_id(ITEM)
+        }]
+    );
+}
+
+#[test]
+fn a_message_at_the_open_qa_card_is_sent_and_the_card_stays_open() {
+    let (state, mut inbox, qid) = at_the_card();
+    inbox.insert(
+        id(QA_MESSAGE),
+        qa_message("The QA server answers 500: restart it."),
+    );
+
+    let patch = apply_at(&state, &inbox, &polled(ended_row(), &qa_text(), None)).unwrap();
+
+    let Some(Work::Resume { text, docs, .. }) = resume_in(&patch) else {
+        panic!("{:?}", patch.work);
+    };
+    assert_eq!(text, &crate::domain::relay::qa_wait_text(URL, SHA));
+    assert_eq!(docs, &vec![id(QA_MESSAGE)]);
+    assert_eq!(
+        note_of_any(&patch.inbox[&id(QA_MESSAGE)]),
+        Some(sent_to(&WorkerName::new("gh-15").unwrap()).as_str())
+    );
+    let next = patch.state.unwrap();
+    assert!(next.questions.contains_key(&qid), "the QA card stays open");
+    let worker = worker_of(&next, ITEM);
+    assert_eq!(worker.state, WorkerState::Working);
+    assert!(worker.answers_at_qa);
+}
+
+#[test]
+fn the_workers_reply_at_the_qa_card_is_a_line_and_it_waits_at_the_card_again() {
+    for reply in [
+        "Restarted the dev server. It answers 200 now.".to_owned(),
+        format!("Restarted the dev server. It answers 200 now.\nQA: {URL} @ {SHA}"),
+    ] {
+        let (state, inbox, qid) = answering_at_the_card();
+
+        let patch = apply_at(&state, &inbox, &polled(ended_row(), &reply, None)).unwrap();
+
+        assert_eq!(
+            patch.work,
+            Vec::<Work>::new(),
+            "no checks, no QA author: {reply}"
+        );
+        let next = patch.state.unwrap();
+        assert!(next.questions.contains_key(&qid), "the QA card stays open");
+        let it = &next.items[&item_id(ITEM)];
+        assert_eq!(it.next.as_deref(), Some(WAITS_FOR_YOUR_QA));
+        assert_eq!(
+            it.history.values().last().map(String::as_str),
+            Some("gh-15: Restarted the dev server.")
+        );
+        let worker = worker_of(&next, ITEM);
+        assert_eq!(worker.state, WorkerState::Blocked);
+        assert!(!worker.answers_at_qa && !worker.delivered);
+    }
+}
+
+#[test]
+fn the_qa_verdict_after_a_reply_at_the_card_is_relayed() {
+    let (answering, mut inbox, qid) = answering_at_the_card();
+    let reply = "Restarted the dev server. It answers 200 now.";
+    let replied = apply_at(&answering, &inbox, &polled(ended_row(), reply, None))
+        .unwrap()
+        .state
+        .unwrap();
+    let (answer_id, answer) = answer_to(&replied, &qid, "QA1 PASS\nQA2 PASS");
+    let taken = taken_patch(&replied, &inbox, &answer_id, &answer);
+    assert_eq!(
+        taken.work,
+        vec![Work::Tail {
+            item: item_id(ITEM)
+        }]
+    );
+    inbox.insert(answer_id.clone(), answer);
+
+    let patch = apply_at(&replied, &inbox, &polled(ended_row(), reply, None)).unwrap();
+
+    let Some(Work::Resume { text, .. }) = resume_in(&patch) else {
+        panic!("{:?}", patch.work);
+    };
+    assert_eq!(text, "qa: pass\nQA1 PASS\nQA2 PASS");
+    assert_eq!(
+        note_of_any(&patch.inbox[&answer_id]),
+        Some(sent_to(&WorkerName::new("gh-15").unwrap()).as_str())
+    );
+}
+
+#[test]
+fn a_message_while_the_qa_plan_is_written_goes_once_the_card_asks() {
+    let (state, mut inbox, _) = at_qa(URL, &no_dev());
+    inbox.insert(id(QA_MESSAGE), qa_message("The QA server answers 500."));
+
+    let patch = apply_at(&state, &inbox, &landed(QaOutcome::Plan(plan()))).unwrap();
+
+    assert_eq!(
+        patch.work,
+        vec![Work::Tail {
+            item: item_id(ITEM)
+        }]
+    );
+}

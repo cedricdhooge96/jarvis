@@ -284,6 +284,13 @@ pub struct Worker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub resume_turn: Option<ResumeTurn>,
+    /// Engine-only: the HUD never reads it. Whether a message reached this Worker while it
+    /// waited at its open QA card (issue #86): its next ended turn, with no result line or its
+    /// same `QA:` line, is its reply, and it waits at that card again. Cleared by that turn;
+    /// not written while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub answers_at_qa: bool,
 }
 
 /// What the engine knows of the turn the last resume of a Worker started ([`Worker::resume_turn`]).
@@ -417,6 +424,7 @@ impl Worker {
             pr_text: None,
             fix_turn: None,
             resume_turn: None,
+            answers_at_qa: false,
         }
     }
 

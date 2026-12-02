@@ -1251,6 +1251,7 @@
                 "A client-side export: breaks on large lists."
               ]
             ],
+            "claims": [],
             "findings": [
               [
                 "Minor",
@@ -1394,6 +1395,7 @@
                 "A client-side export: breaks on large lists."
               ]
             ],
+            "claims": [],
             "findings": []
           }
         },

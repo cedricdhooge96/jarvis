@@ -37,7 +37,7 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import { LOCAL_HOST } from "../transport/localHost";
 
 import { actionabilityRank, cellName, cellTone, hexFor, isBlockedCell } from "./hex";
-import { agentNameOf, canMessage, historyLines, itemTypeLabel, itemTypeName, latestMessage, messageState } from "./messages";
+import { MESSAGE_LIMIT_MS, agentNameOf, canMessage, historyLines, itemTypeLabel, itemTypeName, latestMessage, messageState } from "./messages";
 import { isOffline, isWritable, toViewModel, usageReadout } from "./hud";
 import { announcementKey, questionAnnouncement, spokenLine, type SpokenKey } from "./spoken";
 import { clockTime } from "./time";
@@ -1936,7 +1936,7 @@ describe("hiveColumnsWithin and hiveWidth", () => {
 describe("messages to an item's agent", () => {
   const AT_MS = Date.parse(inboxMessageSample.at);
   const withId = { ...item, id: "acme-demo-101" };
-  const message = (fields: Loose = {}): StoredMessage => ({ id: "1-message-a", item: "acme-demo-101", text: "Gate it", at: inboxMessageSample.at, doneAt: null, note: null, ...fields });
+  const message = (fields: Loose = {}): StoredMessage => ({ id: "1-message-a", item: "acme-demo-101", text: "Gate it", at: inboxMessageSample.at, doneAt: null, note: null, attachments: [], ...fields });
 
   test("a message doc has the sample shape: the item, the trimmed text and the attachments", () => {
     const doc = inboxMessage({ item: "acme-demo-101", text: `  ${inboxMessageSample.text}\n`, now: AT_MS });
@@ -1985,6 +1985,56 @@ describe("messages to an item's agent", () => {
     expect(state({ doneAt, note: "  " })).toEqual({ word: "sent", chip: "sent", tone: "success" });
   });
 
+  // Issue #86: a message Jarvis has not taken says what it waits for, or, past the time limit, that it was not delivered.
+  test("a message Jarvis holds for the agent says when the agent reads it", () => {
+    const state = (next: string) => messageState(message(), "gh-101", { next, now: AT_MS + 5 * 60_000 });
+
+    expect(state("waits for gh-101's turn to end")).toEqual({ word: "queued", chip: "queued: gh-101 reads it when its turn ends", tone: "idle" });
+    expect(state("waits for the QA plan")).toEqual({ word: "queued", chip: "queued: gh-101 reads it once the QA plan is ready", tone: "idle" });
+    expect(state("a message waits for the gate")).toEqual({ word: "queued", chip: "queued: gh-101 reads it after your Yes on the start card", tone: "idle" });
+    expect(state("a message waits for a read of PR #120's branch")).toEqual({ word: "queued", chip: "queued: gh-101 reads it once Jarvis reads the PR's branch", tone: "idle" });
+  });
+
+  test("a message while the workspace is paused is queued until Resume, never not delivered", () => {
+    const late = AT_MS + 5 * 60_000;
+    const resume = { word: "queued", chip: "queued: gh-101 reads it after Resume", tone: "idle" };
+
+    expect(messageState(message(), "gh-101", { next: "", paused: true, now: late })).toEqual(resume);
+    expect(messageState(message(), "gh-101", { next: `${linesJson.paused}checks`, now: late })).toEqual(resume);
+  });
+
+  test("a message while Jarvis runs the checks or publishes is queued until they end, never not delivered", () => {
+    const state = (next: string) => messageState(message(), "gh-101", { next, now: AT_MS + 5 * 60_000 });
+    const checks = { word: "queued", chip: "queued: gh-101 reads it after the checks", tone: "idle" };
+    const publish = { word: "queued", chip: "queued: gh-101 reads it once the PR step ends", tone: "idle" };
+
+    expect(state(`${linesJson.runsTheChecks}4f2c1ab`)).toEqual(checks);
+    expect(state(linesJson.pushesTheBranch)).toEqual(publish);
+    expect(state(`${linesJson.opensAPrFor}fix/101`)).toEqual(publish);
+  });
+
+  test("a message not taken within the time limit is not delivered and offers Retry; before it, sending", () => {
+    const at = (now: number) => messageState(message(), "gh-101", { next: "", now });
+
+    expect(at(AT_MS + MESSAGE_LIMIT_MS - 1)).toEqual({ word: "sending", chip: "sending", tone: "idle" });
+    expect(at(AT_MS + MESSAGE_LIMIT_MS)).toEqual({ word: "not delivered", chip: "not delivered in 60 s", tone: "danger", retry: true });
+    expect(messageState(message({ doneAt: "2026-10-28T09:53:00Z", note: "sent to gh-101" }), "gh-101", { next: "", now: AT_MS + 10 * MESSAGE_LIMIT_MS }).word).toBe("sent");
+  });
+
+  test("a history line of a message carries its id, and reads the Item's wait", () => {
+    const [line] = historyLines({ ...withId, next: "waits for the QA plan", history: [] }, [message()], AT_MS);
+
+    expect(line?.message?.id).toBe("1-message-a");
+    expect(line?.message?.state.word).toBe("queued");
+  });
+
+  test("the engine's wait lines are the shared ones", () => {
+    expect(linesJson.waitsForTurnLead).toBe("waits for ");
+    expect(linesJson.turnToEnd).toBe("'s turn to end");
+    expect(linesJson.messageWaitsForTheGate).toBe("a message waits for the gate");
+    expect(linesJson.messageWaitsForABranch).toBe("a message waits for a read of PR #");
+  });
+
   test("puts the item's messages among its history lines by time and keeps the last eight", () => {
     const history = [
       { at: "2026-10-28T09:00:00Z", line: "rated" },
@@ -1992,7 +2042,7 @@ describe("messages to an item's agent", () => {
     ];
     const messages = [message({ at: "2026-10-28T09:30:00Z" }), message({ id: "2", item: "acme-demo-102", text: "Other" })];
 
-    const lines = historyLines({ ...withId, history }, messages);
+    const lines = historyLines({ ...withId, history }, messages, Date.parse("2026-10-28T09:30:30Z"));
 
     expect(lines.map(({ line, message: sent }) => [line, sent?.agent ?? null, sent?.state.word ?? null])).toEqual([["rated", null, null], ["“Gate it”", "gh-101", "sending"], ["PR #120 opened", null, null]]);
     const many = Array.from({ length: 9 }, (_, index) => message({ id: String(index), at: new Date(AT_MS + index).toISOString() }));

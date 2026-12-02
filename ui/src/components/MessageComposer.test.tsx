@@ -257,6 +257,26 @@ describe("message the item's agent", () => {
     expect(lines[0]!.textContent).toMatch(/^\d\d:\d\d {2}You → gh-101: “Keep the animation” sending$/);
   });
 
+  // Issue #86: no message shows "sending" past the time limit; Retry withdraws it and writes the same words again.
+  test("a message Jarvis did not take in 60 s reads not delivered, and Retry sends it again", async () => {
+    const at = new Date(FIXED_NOW).toISOString();
+    const app = mountApp({ fixture: seedWith({ inbox: [messageDoc("1-message-a", { at, text: "Restart the QA server" } as Partial<InboxEntry>)] }) });
+    const shown = await panel();
+    await userEvent.click(within(shown).getByRole("button", { name: "Show history" }));
+    const chip = () => shown.querySelector<HTMLElement>("li[data-kind=message] [data-part=after]")!.textContent;
+    expect(chip()).toBe("sending");
+    expect(shown.querySelector("[data-action=retry-message]")).toBeNull();
+
+    act(() => app.clock.advance(60_000));
+
+    await waitFor(() => expect(chip()).toBe("not delivered in 60 sRetry"));
+    await userEvent.click(shown.querySelector<HTMLElement>("[data-action=retry-message]")!);
+    await waitFor(() => expect(written(app).length).toBe(1));
+    const withdrawn = app.transport.sent.flatMap((request) => (request.type === "inbox.withdraw" ? [request.id] : []));
+    expect(withdrawn).toEqual(["1-message-a"]);
+    expect(written(app).map((doc) => (doc.kind === "message" ? [doc.item, doc.text] : null))).toEqual([["acme-demo-101", "Restart the QA server"]]);
+  });
+
   test("the collapsed history head shows the latest message's state; the open one says History", async () => {
     const inbox = [sent("1-message-a", "2026-10-28T09:41:00Z", "resumed gh-101"), sent("2-message-b", "2026-10-28T09:42:00Z", "sent to gh-101")];
     mountApp({ fixture: seedWith({ inbox }) });

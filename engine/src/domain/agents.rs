@@ -912,6 +912,7 @@ mod tests {
             pr_text: None,
             fix_turn: None,
             resume_turn: None,
+            answers_at_qa: false,
         });
         item
     }

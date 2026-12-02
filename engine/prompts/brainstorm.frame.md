@@ -14,7 +14,7 @@ QUESTION: <one short question>
 - <an answer> | recommended
 - <another answer>
 
-Give two to four answers, each on its own line led by `- `. Put ` | recommended` after the one answer you recommend, if you recommend one. The user may also answer in free words.
+Give two to four answers, each on its own line led by `- `. Put ` | recommended` after the one answer you recommend, if you recommend one. When a schema or a specification decides which answer is valid, recommend only an answer that keeps it, and name that rule in the question. The user may also answer in free words.
 
 {approaches}
 
