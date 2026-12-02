@@ -46,7 +46,7 @@ function watchTheMerge() {
         if (word === "MERGE?" && !watched.pressed) {
           watched.pressed = true;
           // A DOM `.click()` inside the observer, not a WebDriver click: the MERGE? state lasts one step
-          // (MOTION_STEP_MS, 400 ms here), and a round trip through the driver could miss it. It is a test-only seam, not
+          // (MOTION_STEP_MS, a second here), and a round trip through the driver could miss it. It is a test-only seam, not
           // a real pointer: what it proves is the card the selection shows, read on the next lines, not the press.
           document.querySelector(`[data-testid='hex-${id}']`).click();
         }

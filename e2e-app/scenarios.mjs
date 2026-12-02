@@ -1695,9 +1695,11 @@ const firstLaunch = Object.assign(
  */
 /**
  * The step of the debug shell's sequence in the `motion` scenario (`JARVIS_SEQUENCE_STEP_MS`, read by
- * `dev_play_sequence` only; the tray keeps 2.5 s), so its eight steps play in about 3 s.
+ * `dev_play_sequence` only; the tray keeps 2.5 s), so its eight steps play in about 8 s. A second at least: on a
+ * loaded runner the HUD can render later than a step lands, and React then renders the steps that piled up as one,
+ * so a 400 ms step lost a cell look the spec waits for (QA and the second PR · CI, 2026-12-02).
  */
-export const MOTION_STEP_MS = 400;
+export const MOTION_STEP_MS = 1000;
 
 export const SCENARIOS = {
   seeded: seededRun,
