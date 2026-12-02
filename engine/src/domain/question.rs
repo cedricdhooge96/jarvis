@@ -7,6 +7,7 @@ use super::HudState;
 use super::flow::FlowChange;
 use super::host::HostName;
 use super::ids::{BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
+use super::inbox::Attachment;
 use super::plan_card::PlanCard;
 use super::pr_facts::MergeMethod;
 use super::review::Severity;
@@ -54,6 +55,75 @@ pub struct QaTest {
     pub expected: String,
     /// The verdict kept from an earlier round; `null` while untested.
     pub result: Option<QaVerdict>,
+    /// What the automated QA run found for this test (issue #67): the card pre-fills it, and the
+    /// user confirms or changes it. Absent until a run came back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub automated: Option<QaRunResult>,
+}
+
+/// Where the automated QA run of a `qa` Question stands (issue #67): pressed and running (or held
+/// by the pause or the usage hold), back with each test's result on its test, or failed. The
+/// run never answers the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum QaRun {
+    /// The run was asked at `at` and has not come back.
+    Running {
+        /// When the user pressed Run automated QA: the run's key, so a late result of an
+        /// earlier run changes nothing.
+        at: Timestamp,
+    },
+    /// The run asked at `at` came back; each test holds its result.
+    Done {
+        /// When the run was asked.
+        at: Timestamp,
+    },
+    /// The run asked at `at` could not start or failed: why, in a few words. The hand path stays.
+    Failed {
+        /// When the run was asked.
+        at: Timestamp,
+        /// Why.
+        reason: String,
+    },
+}
+
+impl QaRun {
+    /// When the run was asked.
+    #[must_use]
+    pub fn at(&self) -> &Timestamp {
+        match self {
+            Self::Running { at } | Self::Done { at } | Self::Failed { at, .. } => at,
+        }
+    }
+}
+
+/// What the automated QA run found for one test.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QaRunResult {
+    /// Passed, failed, or could not run.
+    pub verdict: QaRunVerdict,
+    /// One line of what the browser showed.
+    pub evidence: String,
+    /// The test's screenshot in the asset store; absent when the run saved none Jarvis could read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub screenshot: Option<Attachment>,
+}
+
+/// An automated QA run's verdict on one test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum QaRunVerdict {
+    /// What the test expects happened.
+    Passed,
+    /// It did not.
+    Failed,
+    /// The test could not run (no browser, the address not reachable, a step it could not do).
+    Blocked,
 }
 
 /// Which usage window a Usage card asks about, in the words the HUD's bar shows.
@@ -512,6 +582,10 @@ pub enum Question {
         round: u32,
         /// The tests.
         tests: Vec<QaTest>,
+        /// The automated QA run, once the user pressed Run automated QA (issue #67).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        automated: Option<QaRun>,
         /// When it was asked.
         asked_at: Timestamp,
     },

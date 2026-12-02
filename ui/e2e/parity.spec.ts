@@ -5096,6 +5096,113 @@ for (const viewport of PARITY_VIEWPORTS) {
 }
 
 /*
+ * Issue #67: the QA card's Run automated QA, on today's QA card (its board: the QA card, orange QA tone). #105's card in
+ * three states: with the new button, while the run runs, and once it came back, each test pre-filled with its verdict,
+ * evidence line and screenshot thumbnail. Each viewport saves
+ * `qa-automated-button.png`, `qa-automated-running.png` and `qa-automated-done.png`.
+ */
+const QA_AUTOMATED_CARD = "acme-demo-105-1";
+
+/** The screenshot asset of #105's test `id`, as the engine stores one (`qa_run::shot_asset`). */
+const qaShot = (id: string) => ({ id: `qa-${QA_AUTOMATED_CARD}-1793354280000-${id}.jpg`, name: `${id}.jpg`, contentType: "image/jpeg", sizeBytes: 48211 });
+
+/**
+ * #105's two tests once the run came back: QA1 passed, with its screenshot; QA2 could not run, with none, so it is the one
+ * left open for the user (`fixtures/samples/question-qa-automated.json` holds the same shape on the sample card).
+ */
+const QA_AUTOMATED_TESTS = ((state.questions?.[QA_AUTOMATED_CARD] as { tests: { id: string }[] }).tests ?? []).map((test, index) =>
+  index === 0
+    ? { ...test, automated: { verdict: "passed", evidence: "After the login the dashboard showed, with no second login page.", screenshot: qaShot(test.id) } }
+    : { ...test, automated: { verdict: "blocked", evidence: "The session could not be made to expire in the browser, so the step could not run." } },
+);
+
+/** Draws a page as a headless browser's screenshot would show it, as a JPEG's base64, and stores it as each test's asset. */
+async function putQaShots(page: Page): Promise<void> {
+  const base64 = await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(1280, 800);
+    const draw = canvas.getContext("2d")!;
+    draw.fillStyle = "#f4f5f7";
+    draw.fillRect(0, 0, 1280, 800);
+    draw.fillStyle = "#1f2937";
+    draw.fillRect(0, 0, 1280, 72);
+    draw.fillStyle = "#ffffff";
+    draw.fillRect(64, 140, 1152, 560);
+    draw.fillStyle = "#2563eb";
+    draw.fillRect(1056, 104, 160, 28);
+    draw.fillStyle = "#d1d5db";
+    for (let row = 0; row < 8; row++) {
+      draw.fillRect(96, 180 + row * 60, 1088, 2);
+    }
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+  });
+  for (const test of QA_AUTOMATED_TESTS) {
+    const shot = "screenshot" in test.automated ? test.automated.screenshot : null;
+    if (shot) {
+      await devHook(page, "putAsset", { meta: { id: shot.id, name: shot.name, contentType: shot.contentType }, base64 });
+    }
+  }
+}
+
+for (const viewport of VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the QA card's Run automated QA of issue #67 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("the card with Run automated QA, while it runs, and pre-filled once it came back", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await page.getByTestId("hex-acme-demo-105").click();
+      const card = page.getByTestId(`question-${QA_AUTOMATED_CARD}`);
+      await showCard(page, QA_AUTOMATED_CARD);
+      await expect(card).toHaveCSS("border-top-color", ORANGE);
+      const run = card.getByRole("button", { name: "Run automated QA" });
+      await expect(run).toBeEnabled();
+      await expect(card.getByRole("status")).toHaveCount(0);
+      if (narrow) {
+        expect((await run.boundingBox())!.height, "Run automated QA is a touch target").toBeGreaterThanOrEqual(44);
+      }
+      await checkAndSave(page, "the QA card with Run automated QA", `${shots}qa-automated-button.png`, { part: card });
+
+      await run.click();
+      await expect.poll(async () => (await page.evaluate(() => window.__jarvisDev!.inbox())).filter((doc) => doc.kind === "command" && doc.type === "runAutomatedQa" && doc.item === "acme-demo-105").length).toBe(1);
+      await devHook(page, "apply", { questions: { [QA_AUTOMATED_CARD]: { automated: { kind: "running", at: "2026-10-30T09:58:00.000Z" } } } });
+      await expect(card.getByRole("status")).toHaveText("Automated QA running");
+      await expect(card.getByRole("status")).toHaveCSS("color", ORANGE);
+      await expect(run).toBeDisabled();
+      await showCard(page, QA_AUTOMATED_CARD);
+      await checkAndSave(page, "the QA card while its automated QA runs", `${shots}qa-automated-running.png`, { part: card });
+
+      await putQaShots(page);
+      await devHook(page, "apply", { questions: { [QA_AUTOMATED_CARD]: { automated: { kind: "done", at: "2026-10-30T09:58:00.000Z" }, tests: QA_AUTOMATED_TESTS } } });
+      await expect(card.getByRole("status")).toHaveText("Automated QA done · check each verdict, then send");
+      const results = card.locator("[data-part=qa-automated]");
+      await expect(results).toHaveCount(2);
+      await expect(results.first()).toContainText("Automated · passed");
+      await expect(results.last()).toContainText("Automated · could not run");
+      await expect(card.getByRole("button", { name: /^View QA\d\.jpg$/ })).toHaveCount(1);
+      await expect(card.getByText("1 of 2 tested")).toBeVisible();
+      // The test that could not run is the one left open for the user.
+      await expect(card.locator('[aria-current="step"]')).toContainText("QA2");
+      const overflow = await card.evaluate((element) => [...element.querySelectorAll("*")].filter((child) => child.getBoundingClientRect().right > element.getBoundingClientRect().right + 0.5).length);
+      expect(overflow, "nothing sticks out of the card").toBe(0);
+      await showCard(page, QA_AUTOMATED_CARD);
+      await checkAndSave(page, "the QA card pre-filled by its automated QA", `${shots}qa-automated-done.png`, { part: card });
+
+      // A thumbnail opens the image viewer.
+      await card.getByRole("button", { name: "View QA1.jpg" }).click();
+      await expect(page.getByRole("dialog", { name: "QA1.jpg" })).toBeVisible();
+    });
+  });
+}
+
+/*
  * Issue #63, the "Flower" (the canvas "Umbrella rendering", board P5-Flower): the epic #5365 is a cell at the heart of
  * its two asking children, on their ground, and every other cell fills the free slots in order: no tab, no extra row.
  * The board's state, put on the empty fixture through `dev.apply`: two asks of prd-chat, the epic's two asking children

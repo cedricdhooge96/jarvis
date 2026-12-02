@@ -1,6 +1,7 @@
 //! The Worker's restarts and the item commands (spec §3): the
 //! escalation a `BLOCKED:` line or a `retry` makes, the start again a generic-prompt `confirm`'s Yes
-//! makes, and what `retry`, `skip` and `stopAgent` (Stop the agent, P3 Task 5) docs do. The
+//! makes, and what `retry`, `skip`, `stopAgent` (Stop the agent, P3 Task 5) and `runAutomatedQa`
+//! (the QA card's Run automated QA, issue #67, `qa_run::take_run`) docs do. The
 //! workspace's `pause` and `resume` commands are `rules::pause`'s, taken here first.
 //!
 //! The user's `retry` (P4 Task 4): on a blocked Item that holds a copy of its flow it takes a new
@@ -670,7 +671,9 @@ pub(crate) fn take_command(
     // then). A Run that was boarded follows its Workers meanwhile (3B-U6): a skip and Stop the
     // agent go on, and a `retry` waits: its arms start a Worker, or send what that commit checks.
     let board = match command {
-        CommandType::Skip | CommandType::StopAgent => board.of_workers(state),
+        CommandType::Skip | CommandType::StopAgent | CommandType::RunAutomatedQa => {
+            board.of_workers(state)
+        }
         _ => board,
     };
     if board.holds(state) {
@@ -1193,6 +1196,13 @@ pub(crate) fn take_command(
                 stop.into_iter().collect()
             } else {
                 Vec::new()
+            }
+        }
+        // Issue #67: the QA card's Run automated QA.
+        CommandType::RunAutomatedQa => {
+            match super::qa_run::take_run(state, inbox, item_id, &mut next, now, guarded) {
+                Ok(work) => work,
+                Err(note) => return only(note),
             }
         }
         CommandType::Pause

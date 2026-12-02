@@ -432,7 +432,8 @@ impl Server {
         });
     }
 
-    /// `read`: on the blocking pool, under the last scan's clones and this helper's config.
+    /// `read`: on the blocking pool, under the last scan's clones, this helper's config and its
+    /// stage folder (issue #67).
     fn read(&mut self, id: String, path: PathBuf, max_bytes: u64) {
         tracing::debug!(id, max_bytes, "read");
         let clones = self.clones.clone();
@@ -440,8 +441,19 @@ impl Server {
             probe::config_dir_var().as_deref(),
             std::env::home_dir().as_deref(),
         );
+        let staged = stage::state_dir(
+            std::env::var_os("XDG_STATE_HOME").as_deref(),
+            std::env::home_dir().as_deref(),
+        )
+        .map(|state| state.join("attachments"));
         self.spawn_blocking_reply(id, move |id| {
-            match read::read(&path, max_bytes, &clones, config.as_deref()) {
+            match read::read(
+                &path,
+                max_bytes,
+                &clones,
+                config.as_deref(),
+                staged.as_deref(),
+            ) {
                 Ok(Some(found)) => HelperReply::Read {
                     id,
                     found: true,

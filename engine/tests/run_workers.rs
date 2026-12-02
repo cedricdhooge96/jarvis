@@ -4296,6 +4296,160 @@ fn a_pass_answer_relays_qa_pass_and_the_pr_line_lands() {
     );
 }
 
+// Issue #67: the QA card's Run automated QA.
+
+/// acme-demo-17's newest `qa` Question in `frame`.
+fn newest_qa(frame: &Value) -> (String, Value) {
+    qa_questions(frame, "acme-demo-17")
+        .into_iter()
+        .max_by_key(|(_, q)| q["askedAt"].as_str().unwrap().to_owned())
+        .unwrap()
+}
+
+#[test]
+fn run_automated_qa_prefills_the_card_and_the_answer_stays_the_users() {
+    let site = Site::new();
+    let dev = DevServer::new(&site);
+    dev.on_every_serve();
+    let fake = fake();
+    site.qa_run_as(
+        "acme-demo-17",
+        &json!({"tests": {"QA2": {"verdict": "failed", "evidence": "The list was empty."}}}),
+    );
+    let (mut engine, _) = planned(&site, &fake);
+
+    command(&mut engine, "1793534400020-command-r", "runAutomatedQa");
+
+    let ran = engine.until(|frame| newest_qa(frame).1["automated"]["kind"] == "done");
+    let (_, card) = newest_qa(&ran);
+    let tests = card["tests"].as_array().unwrap();
+    assert_eq!(tests[0]["automated"]["verdict"], "passed");
+    assert_eq!(tests[1]["automated"]["verdict"], "failed");
+    assert_eq!(tests[1]["automated"]["evidence"], "The list was empty.");
+    assert!(
+        tests.iter().all(|test| test["result"].is_null()),
+        "nothing marked for the user"
+    );
+    // The card stays the user's: the Worker still waits for the QA.
+    assert_eq!(item(&ran, "acme-demo-17")["next"], WAITS_FOR_YOUR_QA);
+    assert!(has_line(
+        &ran,
+        "acme-demo-17",
+        "automated QA: 1 passed, 1 failed, 0 could not run"
+    ));
+    // The screenshot is an asset the HUD reads by its id: no path of the machine in the frame.
+    let shot = &tests[0]["automated"]["screenshot"];
+    assert_eq!(shot["contentType"], "image/jpeg");
+    assert!(
+        !shot
+            .to_string()
+            .contains(&site.path("").display().to_string())
+    );
+    engine.send(&json!({"type": "asset.get", "req": "shot", "id": shot["id"]}));
+    let read = engine.reply_to("shot");
+    assert_eq!(
+        STANDARD
+            .decode(read["result"]["base64"].as_str().unwrap())
+            .unwrap(),
+        testkit_shot(),
+        "{read}"
+    );
+    // The call: the run's schema, npx and node, Read and Edit in its stage folder only.
+    let calls = site.qa_run_calls();
+    assert_eq!(calls.len(), 1, "{calls:#?}");
+    let argv: Vec<&str> = calls[0]["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect();
+    let schema = argv.iter().position(|arg| *arg == "--json-schema").unwrap();
+    assert_eq!(
+        argv[schema + 1],
+        jarvis_engine::domain::qa_run::qa_run_schema()
+    );
+    let allowed = argv
+        .iter()
+        .position(|arg| *arg == "--allowedTools")
+        .unwrap();
+    assert_eq!(
+        &argv[allowed + 1..allowed + 3],
+        ["Bash(npx:*)", "Bash(node:*)"]
+    );
+    assert!(
+        argv[allowed + 3].starts_with("Read(//")
+            && argv[allowed + 3].contains("/state/jarvis-app/attachments/qa-run-acme-demo-17-"),
+        "{argv:?}"
+    );
+    let worktree = site.clone_path("demo").join(".claude/worktrees/gh-17");
+    assert_eq!(calls[0]["cwd"], json!(worktree));
+    let stdin = calls[0]["stdin"].as_str().unwrap();
+    assert!(
+        stdin.contains("against http://127.0.0.1:4110/migrations"),
+        "{stdin}"
+    );
+    assert!(stdin.contains("playwright@1.64.1"), "{stdin}");
+
+    // The user changes QA1 and sends, as today: the relay is the user's answer.
+    answer_qa(
+        &mut engine,
+        &ran,
+        QA_ANSWER,
+        "QA1 FAIL: the header is cut\nQA2 FAIL: empty",
+    );
+    assert_eq!(
+        taken_doc(&mut engine, &site, QA_ANSWER)["note"],
+        "sent to gh-17"
+    );
+    let resumes = resumes_of_at_least(&site, "gh-17", 3);
+    assert!(
+        resumes.iter().any(|call| call["stdin"]
+            .as_str()
+            .is_some_and(|stdin| stdin.contains("QA1 FAIL: the header is cut"))),
+        "{resumes:#?}"
+    );
+}
+
+/// The bytes the fake writes as a screenshot (`fake-claude`'s `qa_run::SHOT`).
+fn testkit_shot() -> Vec<u8> {
+    b"\xff\xd8fake-jpeg\xff\xd9".to_vec()
+}
+
+#[test]
+fn a_hand_answer_sent_while_the_run_runs_wins() {
+    let site = Site::new();
+    let dev = DevServer::new(&site);
+    dev.on_every_serve();
+    let fake = fake();
+    site.qa_run_as("acme-demo-17", &json!({"delayMs": 3000}));
+    let (mut engine, planned) = planned(&site, &fake);
+
+    command(&mut engine, "1793534400020-command-r", "runAutomatedQa");
+    engine.until(|frame| newest_qa(frame).1["automated"]["kind"] == "running");
+    answer_qa(&mut engine, &planned, QA_ANSWER, "QA1 PASS\nQA2 PASS");
+
+    let dropped = engine.until(|frame| {
+        has_line(
+            frame,
+            "acme-demo-17",
+            "automated QA result dropped: you answered the QA card first",
+        )
+    });
+    let (_, card) = newest_qa(&dropped);
+    assert!(card.get("automated").is_none(), "{card}");
+    assert!(
+        card["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|test| test.get("automated").is_none())
+    );
+    assert_eq!(
+        taken_doc(&mut engine, &site, QA_ANSWER)["note"],
+        "sent to gh-17"
+    );
+}
+
 #[test]
 fn a_fail_answer_starts_round_2_with_the_prior_answer_in_the_prompt() {
     let site = Site::new();

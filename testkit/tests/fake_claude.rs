@@ -2117,6 +2117,88 @@ fn a_qa_prompt_answers_the_plan_from_its_fixture_and_none_and_bad_once() {
     );
 }
 
+/// The automated QA run's prompt (issue #67) for `<repo>#<n>`, its work folder `folder` and the
+/// tests `ids`, as the engine's frame begins and fences them.
+fn qa_run_prompt(n: &str, repo: &str, folder: &Path, ids: &[&str]) -> String {
+    let tests: Vec<String> = ids
+        .iter()
+        .map(|id| json!({"id": id, "role": "admin", "title": format!("Title of {id}"), "steps": [], "expected": "it shows"}).to_string())
+        .collect();
+    format!(
+        "Run the automated QA for GitHub issue #{n} in {repo}: the {} tests of its QA card, each \
+         in a real browser, against http://localhost:4110.\n\nYour work folder: {}. Write every \
+         file there and nowhere else.\n\nThe tests:\n<data id=\"0123456789abcdef\">\n{}\n</data \
+         id=\"0123456789abcdef\">\n",
+        ids.len(),
+        folder.display(),
+        tests.join("\n")
+    )
+}
+
+#[test]
+fn a_qa_run_prompt_answers_each_test_and_writes_its_screenshot_in_the_work_folder() {
+    let site = Site::new();
+    let runs = site.fixtures().join("qa-run");
+    fs::create_dir_all(&runs).unwrap();
+    fs::write(
+        runs.join("acme-demo-17.json"),
+        r#"{"tests":{"QA2":{"verdict":"failed","evidence":"The list was empty."}}}"#,
+    )
+    .unwrap();
+    fs::write(runs.join("acme-demo-18.json"), r#"{"mode":"no-shots"}"#).unwrap();
+    fs::write(runs.join("acme-demo-19.json"), r#"{"mode":"error"}"#).unwrap();
+    let folder = site.base().join("state/attachments/qa-run-acme-demo-17-1");
+    fs::create_dir_all(&folder).unwrap();
+    let args = qa_args(r#"{"type":"object"}"#);
+    let own = site.fixtures();
+
+    let (ran, answered) = print_call(
+        &site,
+        &own,
+        &args,
+        &qa_run_prompt("17", "acme/demo", &folder, &["QA1", "QA2"]),
+    );
+    let (_, no_shots) = print_call(
+        &site,
+        &own,
+        &args,
+        &qa_run_prompt("18", "acme/demo", &site.base().join("nowhere"), &["QA1"]),
+    );
+    let (failed, error) = print_call(
+        &site,
+        &own,
+        &args,
+        &qa_run_prompt("19", "acme/demo", &folder, &["QA1"]),
+    );
+
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    assert_eq!(
+        answered["structured_output"],
+        json!({"tests": [
+            {"id": "QA1", "verdict": "passed", "evidence": "The fake run saw Title of QA1.", "screenshot": "QA1.jpg"},
+            {"id": "QA2", "verdict": "failed", "evidence": "The list was empty.", "screenshot": "QA2.jpg"},
+        ]})
+    );
+    assert!(
+        fs::read(folder.join("QA1.jpg"))
+            .unwrap()
+            .starts_with(b"\xff\xd8")
+    );
+    assert!(folder.join("QA2.jpg").is_file());
+    assert_eq!(
+        no_shots["structured_output"]["tests"][0]["screenshot"],
+        Value::Null
+    );
+    assert_eq!(failed.code, Some(1));
+    assert_eq!(error["is_error"], true);
+    let calls = site
+        .log()
+        .into_iter()
+        .filter(|entry| entry.get("argv").is_some())
+        .count();
+    assert_eq!(calls, 3, "each run is logged");
+}
+
 #[test]
 fn the_qa_form_leaves_the_rating_form_as_it_was() {
     let site = Site::new();

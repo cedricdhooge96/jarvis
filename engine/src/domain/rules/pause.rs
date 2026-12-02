@@ -38,6 +38,7 @@ use super::super::inbox::InboxDoc;
 use super::super::item::{Class, Item, has_live_worker};
 use super::super::plan_review::REVISE_LEAD;
 use super::super::planner::PLAN_SHORTEN;
+use super::super::question::{QaRun, Question};
 use super::super::workspace::Paused;
 use super::{Patch, Taking, Work, noted, taken};
 
@@ -80,6 +81,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::RunOwnReview { .. }
         | Work::ReviewPlan { .. }
         | Work::Qa { .. }
+        | Work::RunQa { .. }
         | Work::Serve { .. }
         | Work::DesignCheck { .. }
         | Work::Rate { .. }
@@ -170,6 +172,7 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         }
         Work::ReviewPlan { .. } => "reviews the plan",
         Work::Qa { .. } => "writes the QA plan",
+        Work::RunQa { .. } => "runs automated QA",
         Work::DesignCheck { .. } => "checks the design",
         Work::Rate { .. } => "rates",
         Work::Push { .. } => "pushes the branch",
@@ -566,5 +569,14 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
         return false;
     };
     let needs_its_worker = worker_pending(work) || matches!(work, Work::Claim { .. });
+    // An automated QA run whose card no longer runs it (the card gone, another run) is dropped.
+    if let Work::RunQa { question, at, .. } = work
+        && !matches!(
+            state.questions.get(question),
+            Some(Question::Qa { automated: Some(QaRun::Running { at: since }), .. }) if since == at
+        )
+    {
+        return false;
+    }
     item.class != Class::Skipped && (!needs_its_worker || has_live_worker(item))
 }

@@ -49,10 +49,11 @@ pub use gateway_req::GatewayReqId;
 pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
-/// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number.
+/// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
+/// (28: issue #67, the QA card's Run automated QA).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 27;
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2585,6 +2586,12 @@ mod tests {
         (
             27,
             "5894f37ba007466c7e3c80addae55ab7715444199f7d25563f036f6207544cff",
+        ),
+        // Issue #67: the QA card's Run automated QA: the `runAutomatedQa` command, a `qa`
+        // Question's `automated` (`QaRun`) and each test's `automated` (`QaRunResult`).
+        (
+            28,
+            "d4c10885a85a20a3f9adf26f30380253e09329218229a8af6f2a49e258908cee",
         ),
     ];
 

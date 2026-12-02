@@ -4,7 +4,8 @@
 //! through a claim, and no check run, push or review runs twice in one worktree: its dedupe
 //! maps are the machine's one.
 //!
-//! It performs a Worker's start, stop and resume, its tail and relay reads, the QA author, the
+//! It performs a Worker's start, stop and resume, its tail and relay reads, the QA author, a QA
+//! card's automated QA run (issue #67), the
 //! design check, the plan reviewer, the checks, the Review step, the push and the base fetch,
 //! the clean up and the purge, each dev server's check (the machine's [`super::Machine`]
 //! `DevServers`: a close never stops a server another batch's Worker uses), each repository's
@@ -31,14 +32,17 @@ use super::queue::{BigRepos, Rater, Waiter, Waiting};
 use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
     clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down,
-    plan_review, poll, publish, purge_logs, qa, resume, review, serve_work, setup, setup_work,
-    start, start_worker, stop, tunnel, window_work, workers, write_trust,
+    plan_review, poll, publish, purge_logs, qa, qa_run, resume, review, serve_work, setup,
+    setup_work, start, start_worker, stop, tunnel, window_work, workers, write_trust,
 };
 use crate::domain::hold::NewIssue;
 use crate::domain::qa::TunnelKey;
 use crate::domain::review::ReviewerSpec;
 use crate::domain::worker::{FollowedWorker, WorkerName};
-use crate::domain::{BatchId, HostName, InboxId, ItemId, RepoName, Work, WorkOutcome, WorkerEvent};
+use crate::domain::{
+    BatchId, HostName, InboxId, ItemId, QuestionId, RepoName, Timestamp, Work, WorkOutcome,
+    WorkerEvent,
+};
 use crate::github::GithubClient;
 use crate::host::HostTokens;
 
@@ -178,6 +182,11 @@ pub(super) async fn run(
     let mut tails: JoinSet<Option<WorkOutcome>> = JoinSet::new();
     let mut qas: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
     let mut authoring: HashMap<task::Id, Authoring> = HashMap::new();
+    // The automated QA runs (issue #67), one per card and press at a time: a reconcile's second
+    // for one in flight is the same run.
+    let mut qa_runs: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
+    let mut running_qa: HashMap<task::Id, (ItemId, QuestionId, Timestamp)> = HashMap::new();
+    let mut qa_run_sent: Unanswered<(QuestionId, Timestamp)> = Unanswered::default();
     let mut designs: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
     let mut checking: HashMap<task::Id, design_check::Checking> = HashMap::new();
     let mut reviews: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
@@ -315,6 +324,16 @@ pub(super) async fn run(
                         authoring.insert(task.id(), call);
                     }
                 }
+                Some(WorkCommand::QaRun(order)) => {
+                    let key = (order.question.clone(), order.at.clone());
+                    if !running_qa.values().any(|(_, question, at)| (question, at) == (&key.0, &key.1))
+                        && !qa_run_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let item = order.item.clone();
+                        let task = qa_runs.spawn(qa_run::run(Arc::clone(&rater), *order));
+                        running_qa.insert(task.id(), (item, key.0, key.1));
+                    }
+                }
                 // One run per Item and commit: a second for one in flight (a reconcile, an Item
                 // that joined another batch) is the same run.
                 Some(WorkCommand::Checks(order)) => {
@@ -427,6 +446,7 @@ pub(super) async fn run(
                         applied += 1;
                         probe_sent.answered(applied);
                         qa_sent.answered(applied);
+                        qa_run_sent.answered(applied);
                         design_sent.answered(applied);
                         plan_sent.answered(applied);
                         checks_sent.answered(applied);
@@ -632,6 +652,32 @@ pub(super) async fn run(
                     return;
                 }
                 qa_sent.sent(call, link.sent());
+            },
+            Some(joined) = qa_runs.join_next_with_id(), if !qa_runs.is_empty() => {
+                let (id, outcome, agent) = match joined {
+                    Ok((id, (outcome, agent))) => (id, Some(outcome), agent),
+                    Err(error) => {
+                        tracing::error!(%error, "an automated QA run ended without a result");
+                        (error.id(), None, None)
+                    }
+                };
+                let Some((item, question, at)) = running_qa.remove(&id) else { continue };
+                if let Some(agent) = agent
+                    && !link.send(agent).await
+                {
+                    return;
+                }
+                // A run that panicked failed: the card says so, and the hand path stays.
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaRan {
+                    item,
+                    question: question.clone(),
+                    at: at.clone(),
+                    outcome: Err("the run stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                qa_run_sent.sent((question, at), link.sent());
             },
             Some(joined) = designs.join_next_with_id(), if !designs.is_empty() => {
                 let (id, outcome, agent) = match joined {

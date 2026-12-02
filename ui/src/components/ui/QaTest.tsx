@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
+import type { QaRunVerdict } from "../../protocol/generated/QaRunVerdict";
 import type { QaVerdict } from "../../protocol/generated/QaVerdict";
 import { recipe } from "./recipe";
 import { FOCUS_RING } from "./focusRing";
@@ -12,6 +13,10 @@ import { PRESSED } from "./pressed";
  *
  * Every row is one grid (improvements item 2): the status ring, the id, the title and the state word are its columns,
  * on one baseline, and what an opened test holds sits under the title, from the title's left edge (`TestBody`).
+ *
+ * Issue #67: a test the automated QA run came back on shows its result (`QaTest.Automated`: the verdict, the evidence
+ * line and the screenshot's thumbnail) under its row, shut or open, and the card's run says where it stands
+ * (`QaTest.Run`).
  */
 const qaTest = recipe({
   base: "grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-baseline gap-x-2.5 border px-3 py-2.5 text-fg",
@@ -101,12 +106,14 @@ export type QaTestShutProps = Omit<ComponentProps<"button">, "className" | "styl
   verdict: QaVerdict | null;
   /** A failed test's note, under its title. */
   failNote: string | null;
+  /** What sits under the row, outside its button: the automated run's result (`QaTest.Automated`). */
+  children?: ReactNode;
 };
 
-/** A test shut to its line: its dot, id, title and state word; a press opens it. */
-function QaTestShut({ testId, title, verdict, failNote, ...button }: QaTestShutProps) {
+/** A test shut to its line: its dot, id, title and state word; a press opens it. The automated run's result under it. */
+function QaTestShut({ testId, title, verdict, failNote, children, ...button }: QaTestShutProps) {
   return (
-    <li>
+    <li className="flex flex-col">
       <button type="button" {...button} aria-expanded={false} className={qaTest({ shape: "shut", verdict: verdict ?? "none" })}>
         <span className={dot({ mark: verdict ?? "none" })} aria-hidden="true" />
         <span className={idLook()}>{testId}</span>
@@ -116,7 +123,79 @@ function QaTestShut({ testId, title, verdict, failNote, ...button }: QaTestShutP
         </span>
         <span className={word({ verdict: verdict ?? "none" })}>{verdict ? WORDS[verdict] : "Open"}</span>
       </button>
+      {children}
     </li>
+  );
+}
+
+/** `.qa-auto`: the automated run's result of one test, edged in the QA colour, its thumbnail at the end. */
+const automated = recipe({
+  base: "flex min-w-0 items-start gap-3 border-l-3 border-state-qa bg-surface-field px-3 py-2",
+  variants: {},
+  defaults: {},
+});
+
+/** The run's verdict word in its tone: passed green, failed red, could not run muted. */
+const RUN_WORD: Record<QaRunVerdict, { verdict: "pass" | "fail" | "none"; text: string }> = {
+  passed: { verdict: "pass", text: "Automated · passed" },
+  failed: { verdict: "fail", text: "Automated · failed" },
+  blocked: { verdict: "none", text: "Automated · could not run" },
+};
+
+export type QaTestAutomatedProps = {
+  verdict: QaRunVerdict;
+  /** One line of what the browser showed. */
+  evidence: string;
+  /** The screenshot's thumbnail (an `Attachments` of its one asset), when the run saved one. */
+  children?: ReactNode;
+};
+
+/** What the automated QA run found for one test: its verdict, the evidence line and the screenshot's thumbnail. */
+function QaTestAutomated({ verdict, evidence, children }: QaTestAutomatedProps) {
+  const shown = RUN_WORD[verdict];
+  return (
+    <div className={automated()} data-part="qa-automated" data-verdict={verdict}>
+      <div className="min-w-0 flex-auto">
+        <span className={word({ verdict: shown.verdict })}>{shown.text}</span>
+        <p className="m-0 text-sm/[inherit] [overflow-wrap:anywhere]">{evidence}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** `.qa-run`: the card's automated run state line, mono and uppercase as the tally, in its tone. */
+const runLine = recipe({
+  base: "m-0 font-mono text-xs tracking-widest uppercase [overflow-wrap:anywhere]",
+  variants: {
+    state: {
+      running: "text-state-qa",
+      done: "text-fg-muted",
+      failed: "text-danger",
+    },
+  },
+  defaults: { state: "running" },
+});
+
+export type QaTestRunProps = {
+  /** Running (the call is out or held), done (each test holds its result), failed (`reason` says why). */
+  state: "running" | "done" | "failed";
+  /** A failed run's reason. */
+  reason?: string;
+};
+
+const RUN_WORDS = {
+  running: "Automated QA running",
+  done: "Automated QA done · check each verdict, then send",
+  failed: "Automated QA failed",
+} as const;
+
+/** Where the card's automated QA run stands, one line; a status for assistive technology. */
+function QaTestRun({ state, reason }: QaTestRunProps) {
+  return (
+    <p className={runLine({ state })} role="status" data-part="qa-run" data-state={state}>
+      {state === "failed" && reason ? `${RUN_WORDS.failed} · ${reason}` : RUN_WORDS[state]}
+    </p>
   );
 }
 
@@ -171,7 +250,7 @@ function TestBody({ steps, expected, children }: Pick<QaTestOpenProps, "steps" |
   );
 }
 
-/** The open test: its steps, the expected result, then Pass and Fail. */
+/** The open test: its steps, the expected result, then Pass and Fail (and the automated run's result first, when the caller gives it). */
 function QaTestOpen({ testId, title, meta, steps, expected, children }: QaTestOpenProps) {
   return (
     <li className={qaTest({ shape: "open", verdict: "current" })} aria-current="step">
@@ -226,7 +305,8 @@ function QaTestVerdict({ verdict, pressed, ...button }: QaTestVerdictProps) {
 
 /**
  * A QA card's tests: `QaTest.List` of `QaTest.Shut` and one `QaTest.Open` with its `QaTest.Verdicts`;
- * an answered card's, `QaTest.Result` each.
+ * an answered card's, `QaTest.Result` each. `QaTest.Automated` is one test's automated result, `QaTest.Run` the
+ * card's run state line (issue #67).
  */
 export const QaTest = Object.assign(QaTestList, {
   Shut: QaTestShut,
@@ -234,4 +314,6 @@ export const QaTest = Object.assign(QaTestList, {
   Result: QaTestResult,
   Verdicts: QaTestVerdicts,
   Verdict: QaTestVerdict,
+  Automated: QaTestAutomated,
+  Run: QaTestRun,
 });

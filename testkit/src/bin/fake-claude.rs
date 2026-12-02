@@ -16,6 +16,8 @@
 //!   `rate_limit_event` line, then the result object as its last line (but under `summaries`);
 //! - `-p …` whose prompt's first line is "Write the manual QA plan for GitHub issue #<n> in
 //!   <repo>…" is the QA author's call instead (Plan 2B): see [`qa`];
+//! - `-p …` whose prompt's first line is "Run the automated QA for GitHub issue #<n> in
+//!   <repo>: …" is a QA card's automated QA run (issue #67): see [`qa_run`];
 //! - `-p …` whose prompt's first line is "Compare pull request <url> with the design for
 //!   issue <url>." is the design check (Plan 3A Task 11), with no `--json-schema`: see
 //!   [`design`];
@@ -176,6 +178,9 @@ fn print_call(args: &[String]) -> Result<ExitCode, String> {
     }
     if let Some(repo) = draft::repo_of(&prompt) {
         return draft::answer(args, &prompt, &repo);
+    }
+    if let Some((n, repo)) = qa_run_issue_of(&prompt) {
+        return qa_run::run(args, &prompt, &n, &repo);
     }
     match qa_issue_of(&prompt) {
         Some((n, repo)) => qa::author(args, &prompt, &n, &repo),
@@ -459,6 +464,12 @@ fn change_review_of(prompt: &str) -> Option<(String, String)> {
 /// issue #<n> in <repo>: …".
 fn qa_issue_of(prompt: &str) -> Option<(String, String)> {
     issue_after(prompt, "Write the manual QA plan for GitHub issue #")
+}
+
+/// `<n>` and `<repo>` of the automated QA run's first line, "Run the automated QA for GitHub
+/// issue #<n> in <repo>: …".
+fn qa_run_issue_of(prompt: &str) -> Option<(String, String)> {
+    issue_after(prompt, "Run the automated QA for GitHub issue #")
 }
 
 /// `<n>` and `<repo>` of the design check's first line, "Compare pull request <url> with the
@@ -2859,5 +2870,157 @@ mod auth {
                 Ok(ExitCode::from(1))
             }
         }
+    }
+}
+
+/// A QA card's automated QA run (issue #67): a prompt whose first line is "Run the automated QA
+/// for GitHub issue #<n> in <repo>: …" answers from `$FAKE_CLAUDE_FIXTURES/qa-run/<owner>-<name>-
+/// <n>.json` when it is there: `{mode?, tests?: {"<id>": {verdict?, evidence?}}, delayMs?}`. It
+/// reads the tests' ids from the fenced data lines of the prompt and its work folder from the line
+/// "Your work folder: <path>." By default each test `passed`, its evidence "The fake run saw
+/// <title>.", and a screenshot `<id>.jpg` (a few bytes) written into the work folder; a fixture's
+/// `tests` entry changes that test's verdict or evidence. The modes:
+///
+/// - `ok` (also with no file): as above;
+/// - `no-shots`: no screenshot written, each `screenshot` null;
+/// - `bad`: every verdict `maybe`, which the engine refuses;
+/// - `error`: `is_error: true`, no `structured_output`, exit 1;
+/// - `budget`: a rating's `budget` stop.
+///
+/// The call is logged as a rating is, and its stream is a rating's.
+mod qa_run {
+    use std::fs;
+    use std::path::Path;
+    use std::process::ExitCode;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::{
+        append, entry, fixture_in, now_ms, print_budget_stop, print_prelude, print_stream,
+        rate_limit_event,
+    };
+
+    /// The bytes of a fake screenshot.
+    pub const SHOT: &[u8] = b"\xff\xd8fake-jpeg\xff\xd9";
+
+    /// One run for `<repo>#<n>`.
+    pub fn run(args: &[String], prompt: &str, n: &str, repo: &str) -> Result<ExitCode, String> {
+        let fixture = fixture_in("qa-run", repo, n)?;
+        let log = std::env::var_os("FAKE_CLAUDE_LOG");
+        if let Some(log) = &log {
+            append(Path::new(log), &entry(args, prompt))?;
+        }
+        if let Some(delay) = fixture.get("delayMs").and_then(Value::as_u64) {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+        let mode = fixture.get("mode").and_then(Value::as_str).unwrap_or("ok");
+        print_prelude(args, rate_limit_event(&fixture).as_ref());
+        let answered = match mode {
+            "ok" | "no-shots" | "bad" => {
+                let folder = folder_of(prompt).ok_or("no work folder in the prompt")?;
+                let tests = tests_of(prompt)
+                    .into_iter()
+                    .map(|test| answer(&test, &fixture, mode, folder))
+                    .collect::<Result<Vec<_>, String>>()?;
+                Ok(print_answer(&json!({ "tests": tests })))
+            }
+            "error" => {
+                let failed = json!({
+                    "type": "result", "subtype": "error_during_execution", "is_error": true,
+                    "result": "the fake run failed", "session_id": "fake",
+                    "total_cost_usd": 0.0, "permission_denials": []
+                });
+                print_stream(&failed.to_string());
+                Ok(ExitCode::FAILURE)
+            }
+            "budget" => Ok(print_budget_stop()),
+            other => Err(format!(
+                "qa-run/{}-{n}.json: unknown mode {other:?}",
+                repo.replace('/', "-")
+            )),
+        };
+        if let Some(log) = &log {
+            append(
+                Path::new(log),
+                &json!({"pid": std::process::id(), "end": now_ms()}),
+            )?;
+        }
+        answered
+    }
+
+    /// The work folder the prompt names: "Your work folder: <path>.".
+    fn folder_of(prompt: &str) -> Option<&str> {
+        prompt
+            .lines()
+            .find_map(|line| line.strip_prefix("Your work folder: "))
+            .and_then(|rest| {
+                rest.split_once(". ")
+                    .map_or(Some(rest), |(path, _)| Some(path))
+            })
+            .map(|path| path.trim_end_matches('.'))
+    }
+
+    /// The tests of the prompt's data fence, one JSON object per line.
+    fn tests_of(prompt: &str) -> Vec<Value> {
+        let mut inside = false;
+        let mut tests = Vec::new();
+        for line in prompt.lines() {
+            if line.starts_with("<data id=") {
+                inside = true;
+            } else if line.starts_with("</data id=") {
+                inside = false;
+            } else if inside && let Ok(test) = serde_json::from_str::<Value>(line) {
+                tests.push(test);
+            }
+        }
+        tests
+    }
+
+    /// The answer to one test, its screenshot written into `folder` unless `no-shots`.
+    fn answer(
+        test: &Value,
+        fixture: &serde_json::Map<String, Value>,
+        mode: &str,
+        folder: &str,
+    ) -> Result<Value, String> {
+        let id = test["id"].as_str().ok_or("a test with no id")?;
+        let given = fixture.get("tests").and_then(|tests| tests.get(id));
+        let verdict = match mode {
+            "bad" => "maybe",
+            _ => given
+                .and_then(|test| test.get("verdict"))
+                .and_then(Value::as_str)
+                .unwrap_or("passed"),
+        };
+        let evidence = given
+            .and_then(|test| test.get("evidence"))
+            .and_then(Value::as_str)
+            .map_or_else(
+                || format!("The fake run saw {}.", test["title"].as_str().unwrap_or(id)),
+                str::to_owned,
+            );
+        let screenshot = if mode == "no-shots" {
+            Value::Null
+        } else {
+            let file = format!("{id}.jpg");
+            fs::write(Path::new(folder).join(&file), SHOT)
+                .map_err(|error| format!("{folder}/{file}: {error}"))?;
+            json!(file)
+        };
+        Ok(json!({"id": id, "verdict": verdict, "evidence": evidence, "screenshot": screenshot}))
+    }
+
+    fn print_answer(output: &Value) -> ExitCode {
+        let result = json!({
+            "type": "result", "subtype": "success", "is_error": false,
+            "result": "ran", "session_id": "fake",
+            "total_cost_usd": 0.02,
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+            "permission_denials": [],
+            "structured_output": output
+        });
+        print_stream(&result.to_string());
+        ExitCode::SUCCESS
     }
 }

@@ -129,6 +129,9 @@ pub enum CommandType {
     /// End the first launch (user-flow P5, D1): the Repositories screen's Continue or Skip
     /// (no Item; desktop only).
     SetupPassed,
+    /// Run the Item's open QA card's tests in a browser (issue #67, `automated_qa`): its results
+    /// come back pre-filled on the card, which still waits for the user's answer.
+    RunAutomatedQa,
 }
 
 /// What a `request` doc carries.
@@ -1037,7 +1040,11 @@ impl InboxDoc {
                 "a setupPassed command names no Item",
             )),
             Self::Command {
-                command: CommandType::StopAgent | CommandType::Retry | CommandType::Skip,
+                command:
+                    CommandType::StopAgent
+                    | CommandType::Retry
+                    | CommandType::Skip
+                    | CommandType::RunAutomatedQa,
                 item: None,
                 ..
             } => Err(InboxDocError::CommandItem("this command names an Item")),
@@ -1070,6 +1077,7 @@ impl InboxDoc {
                     | CommandType::Resume
                     | CommandType::SetupPassed
                     | CommandType::StopAgent
+                    | CommandType::RunAutomatedQa
                     | CommandType::Plan,
                 flow: Some(_),
                 ..
@@ -1090,6 +1098,7 @@ impl InboxDoc {
                     | CommandType::Resume
                     | CommandType::SetupPassed
                     | CommandType::StopAgent
+                    | CommandType::RunAutomatedQa
                     | CommandType::ChangeFlow,
                 on: Some(_),
                 ..

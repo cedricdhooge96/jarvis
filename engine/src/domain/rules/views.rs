@@ -637,6 +637,7 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::BranchRead { item, .. }
         | WorkOutcome::BranchDeleted { item, .. }
         | WorkOutcome::Qa { item, .. }
+        | WorkOutcome::QaRan { item, .. }
         | WorkOutcome::PlanReviewed { item, .. }
         | WorkOutcome::CleanedUp { item, .. }
         | WorkOutcome::LogPurged { item, .. }
