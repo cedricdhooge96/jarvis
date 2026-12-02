@@ -24,6 +24,7 @@ import { sectionHelp, sectionLead } from "../../model/settings/sections";
 import type { SettingKey, SettingValue } from "../../model/settings/settings";
 import type { SettingsView } from "../../model/settings/view";
 import { READ_ONLY_REPO_NOTE } from "../../model/role";
+import { Columns } from "../ui/Columns";
 import { Dialog } from "../ui/Dialog";
 import { HexCell } from "../ui/HexCell";
 import { Label } from "../ui/Label";
@@ -64,111 +65,114 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
   const holds = holdRows(view);
   return (
     <Dialog.Section look="page" title="Limits and usage" lead={sectionLead("limits")} help={sectionHelp("limits")} data-part="limits">
-      <Stack gap="tight" data-part="agents-at-once">
-        <Label>Agents at once · per machine</Label>
-        {view.hosts.map((host) => {
-          const shown = shownOf(agentsKey(host.name));
-          const live = host.settings.agentsAtOnce ?? DEFAULT_AGENTS;
-          return (
-            <div key={host.name} data-machine={host.name}>
-              {shown === undefined ? (
-                <SettingRow label={host.name} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.agents}>
-                  <ReadOnlyValue>{agentsWords(live)}</ReadOnlyValue>
-                </SettingRow>
-              ) : (
-                <ShownSettingRow shown={shown} label={host.name}>
-                  <Stepper
-                    value={typeof shown.value === "number" ? shown.value : live}
-                    min={MIN_AGENTS}
-                    max={MAX_AGENTS}
-                    label={`Agents at once on ${host.name}`}
-                    labelLook="hidden"
-                    tone={shown.tone === "staged" ? "staged" : "live"}
-                    onChange={(next) => onStage(shown.setting.key, next)}
-                  >
-                    <Stepper.Minus aria-label={`Fewer agents on ${host.name}`} data-action="step-machine-agents" data-step="-1" />
-                    <Stepper.Value name={`agentsAtOnce-${host.name}`} />
-                    <Stepper.Plus aria-label={`More agents on ${host.name}`} data-action="step-machine-agents" data-step="1" />
-                  </Stepper>
-                </ShownSettingRow>
-              )}
-            </div>
-          );
-        })}
-      </Stack>
-      <Stack gap="tight" data-part="usage">
-        <Label>Usage · of the agent tool&apos;s plan</Label>
-        <div className="grid grid-cols-2 gap-6 max-wide:grid-cols-1 max-wide:gap-3">
-          {usageMeters(view.usage, now).map((meter) => (
-            <Stack key={meter.label} gap="tight">
-              <Meter look="stacked" label={meter.label} percent={meter.percent} />
-              <Pane.Note tone="muted" data-part="resets">
-                {meter.resets}
-              </Pane.Note>
-            </Stack>
-          ))}
-        </div>
-      </Stack>
-      <Stack gap="tight" data-part="usage-rules">
-        <Label>Rules</Label>
-        {USAGE_RULES.map((rule) => {
-          const on = shownOf(ruleOnKey(rule));
-          const at = shownOf(ruleAtKey(rule));
-          if (on === undefined || at === undefined) {
-            // A remote tab reads the rules: they are limits, set at the desktop (§10 rule 7, Ruling R30).
-            const now = usageRulesOf(view.inbox)[rule];
+      {/* Its four parts side by side as the width grows (issue #60): two at 1440, all four on an ultra-wide window. */}
+      <Columns>
+        <Stack gap="tight" data-part="agents-at-once">
+          <Label>Agents at once · per machine</Label>
+          {view.hosts.map((host) => {
+            const shown = shownOf(agentsKey(host.name));
+            const live = host.settings.agentsAtOnce ?? DEFAULT_AGENTS;
             return (
-              <div key={rule} data-rule={rule}>
-                <SettingRow label={USAGE_RULE_WORDS[rule].lead} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP[rule]}>
-                  <ReadOnlyValue>{now === null ? "off" : `on · ${now} %`}</ReadOnlyValue>
-                </SettingRow>
+              <div key={host.name} data-machine={host.name}>
+                {shown === undefined ? (
+                  <SettingRow label={host.name} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.agents}>
+                    <ReadOnlyValue>{agentsWords(live)}</ReadOnlyValue>
+                  </SettingRow>
+                ) : (
+                  <ShownSettingRow shown={shown} label={host.name}>
+                    <Stepper
+                      value={typeof shown.value === "number" ? shown.value : live}
+                      min={MIN_AGENTS}
+                      max={MAX_AGENTS}
+                      label={`Agents at once on ${host.name}`}
+                      labelLook="hidden"
+                      tone={shown.tone === "staged" ? "staged" : "live"}
+                      onChange={(next) => onStage(shown.setting.key, next)}
+                    >
+                      <Stepper.Minus aria-label={`Fewer agents on ${host.name}`} data-action="step-machine-agents" data-step="-1" />
+                      <Stepper.Value name={`agentsAtOnce-${host.name}`} />
+                      <Stepper.Plus aria-label={`More agents on ${host.name}`} data-action="step-machine-agents" data-step="1" />
+                    </Stepper>
+                  </ShownSettingRow>
+                )}
               </div>
             );
-          }
-          return <RuleRow key={rule} rule={rule} on={on} at={at} onStage={onStage} />;
-        })}
-        <CountRow part="rate-ask" lead={RATE_ASK_LEAD} unit="Items" help={LIMITS_HELP.rateAskAbove} shown={shownOf(RATE_ASK_KEY)} live={rateAskAboveOf(view.inbox)} onStage={onStage} />
-        <CountRow
-          part="questions-at-once"
-          lead={QUESTIONS_LEAD}
-          unit="per batch"
-          help={LIMITS_HELP.questionsAtOnce}
-          shown={shownOf(QUESTIONS_KEY)}
-          live={questionsAtOnceOf(view.inbox)}
-          onStage={onStage}
-        />
-      </Stack>
-      <Stack gap="tight" data-part="holds-now">
-        <Label>
-          What holds work now · <span data-part="holds-count">{`${holds.length} ${holds.length === 1 ? "Item" : "Items"}`}</span>
-        </Label>
-        {holds.length === 0 ? (
-          <Pane.Note tone="muted">Nothing holds work now.</Pane.Note>
-        ) : (
-          holds.map((hold) => (
-            <div key={hold.item} data-hold={hold.item} className="flex flex-wrap items-center gap-3 border-t border-edge py-1">
-              <HexCell state={{ word: "HELD", sub: null, badge: null }} size="peek">
-                <HexCell.Face aria-label={`HELD cell ${hold.n}`}>
-                  <HexCell.Word>HELD</HexCell.Word>
-                  <span>{hold.n}</span>
-                </HexCell.Face>
-              </HexCell>
-              <span data-part="hold-title" className="min-w-0 grow text-sm">
-                {hold.title === "" ? hold.n : `${hold.n} ${hold.title}`}
-              </span>
-              {hold.batch === null ? null : <MonoChip.Tag data-part="hold-batch">{hold.batch}</MonoChip.Tag>}
-              {/* The board's word for the engine's reason (Task 17 M1, Ruling R43); its sentence rides as data. */}
-              <Label data-part="hold-reason" data-reason={hold.reason}>
-                {hold.word}
-              </Label>
-              {/* P5-R39: a failed clone's reason and Try again, as Settings › Repositories › Machines shows them. */}
-              {hold.word === "CLONE FAILED" && hold.repo !== null ? (
-                <RepoClones clones={failedClonesOf(view.repos, hold.repo)} onCloneAgain={onCloneAgain === null ? null : (host) => onCloneAgain(hold.repo!, host)} />
-              ) : null}
-            </div>
-          ))
-        )}
-      </Stack>
+          })}
+        </Stack>
+        <Stack gap="tight" data-part="usage">
+          <Label>Usage · of the agent tool&apos;s plan</Label>
+          <div className="grid grid-cols-2 gap-6 max-wide:grid-cols-1 max-wide:gap-3">
+            {usageMeters(view.usage, now).map((meter) => (
+              <Stack key={meter.label} gap="tight">
+                <Meter look="stacked" label={meter.label} percent={meter.percent} />
+                <Pane.Note tone="muted" data-part="resets">
+                  {meter.resets}
+                </Pane.Note>
+              </Stack>
+            ))}
+          </div>
+        </Stack>
+        <Stack gap="tight" data-part="usage-rules">
+          <Label>Rules</Label>
+          {USAGE_RULES.map((rule) => {
+            const on = shownOf(ruleOnKey(rule));
+            const at = shownOf(ruleAtKey(rule));
+            if (on === undefined || at === undefined) {
+              // A remote tab reads the rules: they are limits, set at the desktop (§10 rule 7, Ruling R30).
+              const now = usageRulesOf(view.inbox)[rule];
+              return (
+                <div key={rule} data-rule={rule}>
+                  <SettingRow label={USAGE_RULE_WORDS[rule].lead} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP[rule]}>
+                    <ReadOnlyValue>{now === null ? "off" : `on · ${now} %`}</ReadOnlyValue>
+                  </SettingRow>
+                </div>
+              );
+            }
+            return <RuleRow key={rule} rule={rule} on={on} at={at} onStage={onStage} />;
+          })}
+          <CountRow part="rate-ask" lead={RATE_ASK_LEAD} unit="Items" help={LIMITS_HELP.rateAskAbove} shown={shownOf(RATE_ASK_KEY)} live={rateAskAboveOf(view.inbox)} onStage={onStage} />
+          <CountRow
+            part="questions-at-once"
+            lead={QUESTIONS_LEAD}
+            unit="per batch"
+            help={LIMITS_HELP.questionsAtOnce}
+            shown={shownOf(QUESTIONS_KEY)}
+            live={questionsAtOnceOf(view.inbox)}
+            onStage={onStage}
+          />
+        </Stack>
+        <Stack gap="tight" data-part="holds-now">
+          <Label>
+            What holds work now · <span data-part="holds-count">{`${holds.length} ${holds.length === 1 ? "Item" : "Items"}`}</span>
+          </Label>
+          {holds.length === 0 ? (
+            <Pane.Note tone="muted">Nothing holds work now.</Pane.Note>
+          ) : (
+            holds.map((hold) => (
+              <div key={hold.item} data-hold={hold.item} className="flex flex-wrap items-center gap-3 border-t border-edge py-1">
+                <HexCell state={{ word: "HELD", sub: null, badge: null }} size="peek">
+                  <HexCell.Face aria-label={`HELD cell ${hold.n}`}>
+                    <HexCell.Word>HELD</HexCell.Word>
+                    <span>{hold.n}</span>
+                  </HexCell.Face>
+                </HexCell>
+                <span data-part="hold-title" className="min-w-0 grow text-sm">
+                  {hold.title === "" ? hold.n : `${hold.n} ${hold.title}`}
+                </span>
+                {hold.batch === null ? null : <MonoChip.Tag data-part="hold-batch">{hold.batch}</MonoChip.Tag>}
+                {/* The board's word for the engine's reason (Task 17 M1, Ruling R43); its sentence rides as data. */}
+                <Label data-part="hold-reason" data-reason={hold.reason}>
+                  {hold.word}
+                </Label>
+                {/* P5-R39: a failed clone's reason and Try again, as Settings › Repositories › Machines shows them. */}
+                {hold.word === "CLONE FAILED" && hold.repo !== null ? (
+                  <RepoClones clones={failedClonesOf(view.repos, hold.repo)} onCloneAgain={onCloneAgain === null ? null : (host) => onCloneAgain(hold.repo!, host)} />
+                ) : null}
+              </div>
+            ))
+          )}
+        </Stack>
+      </Columns>
     </Dialog.Section>
   );
 }

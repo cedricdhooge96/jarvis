@@ -344,6 +344,7 @@ function PageDialog({ open = true, onClose = () => {} }: { open?: boolean; onClo
       </Dialog.Nav>
       <Dialog.Main data-part="page-main">
         <input aria-label="Agents" />
+        <p data-part="page-prose">{"Running text that would run the whole width of the window. ".repeat(40)}</p>
         <div style={{ height: 4000 }} />
       </Dialog.Main>
       <Dialog.Foot data-part="page-foot">
@@ -383,22 +384,33 @@ test("a page dialog fills the window at the wide breakpoint, with no border: the
   }
 });
 
-test("on a very wide window a page dialog still fills it, but the main's content stops at the container's 6xl (1152px), at the main's left", async () => {
+test("on a very wide window, up to ultra-wide, the main's content takes the whole width beside the rail, and running text keeps a readable measure (issue #60)", async () => {
   const size = [window.innerWidth, window.innerHeight] as const;
   try {
-    await page.viewport(2560, 1440);
-    render(<PageDialog />);
-    const dialog = screen.getByRole("dialog", { name: "Settings" });
-    const main = part("page-main").getBoundingClientRect();
-    const content = part("page-main").lastElementChild!.getBoundingClientRect();
-    const wide = { dialog: dialog.getBoundingClientRect().width, content: content.width, left: content.left - main.left };
-    await page.viewport(1440, 900);
-    const atDesktop = part("page-main").lastElementChild!.getBoundingClientRect().width;
-    const mainAtDesktop = part("page-main").getBoundingClientRect().width;
+    for (const [width, height] of [
+      [1440, 900],
+      [2560, 1440],
+      [3440, 1440],
+    ] as const) {
+      await page.viewport(width, height);
+      render(<PageDialog />);
+      const main = part("page-main").getBoundingClientRect();
+      const content = part("page-main").lastElementChild!.getBoundingClientRect();
+      const prose = part("page-prose");
+      const measure = Number.parseFloat(getComputedStyle(prose).maxWidth);
+      const em = Number.parseFloat(getComputedStyle(prose).fontSize);
 
-    expect(wide).toEqual({ dialog: 2560, content: 1152, left: 20 });
-    // Narrower than the bound, the content takes the main's width less its padding.
-    expect(atDesktop).toBe(Math.min(1152, mainAtDesktop - 40));
+      expect({ width, dialog: screen.getByRole("dialog", { name: "Settings" }).getBoundingClientRect().width, content: content.width, left: content.left - main.left }).toEqual({
+        width,
+        dialog: width,
+        content: main.width - 40,
+        left: 20,
+      });
+      // About 75 characters at most: no paragraph runs the width of an ultra-wide window.
+      expect(prose.getBoundingClientRect().width, `${width}`).toBeCloseTo(measure, 1);
+      expect(measure / em, `${width}`).toBeLessThanOrEqual(48);
+      unmountAll();
+    }
   } finally {
     await page.viewport(...size);
   }
@@ -612,8 +624,8 @@ test("a sheet sits at the window's foot, its full width, under the accent's edge
   });
 });
 
-// Issue #6: a page section's help opens under its lead from the ? at the lead's end.
-test("a page Dialog.Section with help puts About <title> after its lead, and its words under the lead once pressed", async () => {
+// Issue #6: a page section's help is the ? at its lead's end; issue #61: its words show in a popover, nothing moves.
+test("a page Dialog.Section with help puts Help: <title> after its lead, and its words in a popover once pressed", async () => {
   render(
     <Dialog.Section look="page" title="Repositories" lead="What Jarvis may do." help="Each repository Jarvis works in.">
       <p>acme/demo</p>
@@ -621,13 +633,16 @@ test("a page Dialog.Section with help puts About <title> after its lead, and its
   );
   const section = screen.getByRole("region", { name: "Repositories" });
   const head = section.querySelector<HTMLElement>("[data-part=section-head]")!;
-  const toggle = within(head).getByRole("button", { name: "About Repositories" });
+  const toggle = within(head).getByRole("button", { name: "Help: Repositories" });
   const text = head.querySelector<HTMLElement>("[data-part=help]")!;
   expect(text.checkVisibility()).toBe(false);
+  const height = head.getBoundingClientRect().height;
 
   await userEvent.click(toggle);
-  expect([text.checkVisibility(), text.textContent]).toEqual([true, "Each repository Jarvis works in."]);
-  expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(head.querySelector<HTMLElement>("[data-part=lead]")!.getBoundingClientRect().bottom);
+  expect([text.matches(":popover-open"), text.textContent]).toEqual([true, "Each repository Jarvis works in."]);
+  expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(toggle.getBoundingClientRect().bottom);
+  // Over the page: the head keeps its height.
+  expect(head.getBoundingClientRect().height).toBe(height);
 });
 
 // A lead that wraps on a phone puts its ? at the section's right edge: the ?'s 44px hit area stays inside the section, so
@@ -645,7 +660,7 @@ test("on a phone the ? at the end of a page Dialog.Section's long lead keeps its
       </Dialog.Section>,
     );
     const section = screen.getByRole("region", { name: "Limits and usage" });
-    const toggle = within(section).getByRole("button", { name: "About Limits and usage" });
+    const toggle = within(section).getByRole("button", { name: "Help: Limits and usage" });
     const edge = section.getBoundingClientRect().right;
     expect(toggle.getBoundingClientRect().width, "a 44px target").toBe(44);
     expect(toggle.getBoundingClientRect().right, "the ? at the end of the lead's line").toBeGreaterThan(edge - 44);

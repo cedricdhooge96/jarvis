@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import "../../index.css";
 import { unmountAll } from "../test-support";
 import { OptionRow } from "./OptionRow";
@@ -157,9 +157,9 @@ test("OptionRow.Approach is an approach's name in bold over its muted note (boar
   expect(button.textContent).toContain("RECOMMENDED");
 });
 
-// Issue #25: the recommended option says why. Its ? (useHelp's, issue #6) sits at the end of the row's line, inside the
-// card, and opens the reason over its evidence under the row on a click, a tap or the keyboard: a phone has no hover.
-test("OptionRow.Why puts a ? beside its row that opens the reason and its evidence under it", async () => {
+// Issue #25: the recommended option says why. Its ? (`Help`, issues #6 and #61) sits at the end of the row's line, inside
+// the card, and shows the reason over its evidence in a popover on a hover, a click, a tap or the keyboard.
+test("OptionRow.Why puts a ? beside its row whose popover shows the reason and its evidence", async () => {
   render(
     <div style={{ width: "358px" }}>
       <OptionRow.Group aria-label="Which list?" initial={1}>
@@ -174,7 +174,7 @@ test("OptionRow.Why puts a ? beside its row that opens the reason and its eviden
       </OptionRow.Group>
     </div>,
   );
-  const toggle = screen.getByRole("button", { name: "About the recommendation" });
+  const toggle = screen.getByRole("button", { name: "Help: the recommendation" });
   const help = document.querySelector<HTMLElement>("[data-part=help]")!;
   const [plain, recommended] = screen.getAllByRole("radio");
   expect(recommended!.tabIndex).toBe(0);
@@ -183,7 +183,7 @@ test("OptionRow.Why puts a ? beside its row that opens the reason and its eviden
   await userEvent.click(toggle);
   expect(help.checkVisibility()).toBe(true);
   expect([...help.children].map((line) => line.textContent)).toEqual(["List B already shows the name.", "src/lists.ts:77 finds the record by id"]);
-  // The ? ends the row's line, a 44px target inside the card's width; the words go under the row.
+  // The ? ends the row's line, a 44px target inside the card's width; the words float under the ?.
   const row = recommended!.getBoundingClientRect();
   const box = toggle.getBoundingClientRect();
   const outer = plain!.getBoundingClientRect();
@@ -191,15 +191,16 @@ test("OptionRow.Why puts a ? beside its row that opens the reason and its eviden
   expect(Math.abs(box.top + box.height / 2 - (row.top + row.height / 2))).toBeLessThan(1);
   expect(box.left).toBeGreaterThanOrEqual(row.right);
   expect(box.right).toBeLessThanOrEqual(outer.right);
-  expect(help.getBoundingClientRect().top).toBeGreaterThanOrEqual(row.bottom);
+  expect(help.getBoundingClientRect().top).toBeGreaterThanOrEqual(box.bottom);
 
   // The arrows still move between the radios, past the ?.
   recommended!.focus();
   await userEvent.keyboard("{ArrowUp}");
   expect(document.activeElement).toBe(plain);
-  // Enter folds the words again.
+  // A key's focus shows the words again; Escape closes them.
   toggle.focus();
-  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(help.checkVisibility()).toBe(true));
+  await userEvent.keyboard("{Escape}");
   expect(help.checkVisibility()).toBe(false);
 });
 
@@ -211,7 +212,7 @@ test("OptionRow.Why with no evidence shows the reason alone", async () => {
       </OptionRow>
     </OptionRow.Why>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "About the recommendation" }));
+  await userEvent.click(screen.getByRole("button", { name: "Help: the recommendation" }));
   const lines = [...document.querySelector<HTMLElement>("[data-part=help]")!.children];
   expect(lines.map((line) => line.textContent)).toEqual(["Every child issue is closed."]);
 });

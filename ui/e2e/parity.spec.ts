@@ -4489,7 +4489,8 @@ for (const viewport of PARITY_VIEWPORTS) {
 
 /*
  * User-flow P5 Task 8, board 3.9: Settings, Machines uses the same machine cards as the first launch, each with its
- * tick, its tool rows and agents at once, then Rescan, Test, and its details (clone folders, tool paths, QA address).
+ * tick, its tool rows and agents at once, then its actions together (Rescan, Up, Down, Test; issue #60), and its details
+ * (clone folders, tool paths with the PATH folded, QA address), side by side as the width grows.
  * Three machines: this one (all found), a WSL distro (all found), and an ssh machine whose GitHub is not signed in,
  * with its Test's eight steps open. Each viewport saves `settings-machines.png`.
  */
@@ -4526,9 +4527,17 @@ for (const viewport of PARITY_VIEWPORTS) {
         // The phone shows the section alone; its list, with the same mark, is one Back away.
         await expect(page.locator("[data-action=open-section][data-section=hosts]")).toContainText(/needs you/i);
       }
-      // One card per machine: the footer line holds the first clone folder and the QA address; the kind shows once.
+      // One card per machine: a shut card's footer line holds the first clone folder and the QA address; the kind shows
+      // once. Issue #60: open, a card shows each value once, in its field, and the machine's actions sit together:
+      // Rescan, Up, Down and Test.
+      const shut = page.locator('[data-machine="This machine"]');
+      await expect(shut.locator("[data-part=clone-folder-fact]")).toBeVisible();
+      await expect(shut.locator("[data-part=qa-address-fact]")).toBeVisible();
       await expect(card.locator("[data-part=clone-folder-fact]")).toBeVisible();
-      await expect(card.locator("[data-part=qa-address-fact]")).toBeVisible();
+      await card.locator("[data-action=toggle-host]").click();
+      await expect(card.locator("[data-part=clone-folder-fact]")).toHaveCount(0);
+      await expect(card.locator("[data-part=clone-root-path]")).toHaveCount(0);
+      await expect(card.getByRole("group", { name: "Actions of build-box" }).getByRole("button")).toHaveText(["Rescan", "Up", "Down", "Test"]);
       await expect(card.locator("[data-part=host-kind]")).toHaveCount(0);
       await card.getByRole("button", { name: "Test build-box" }).click();
       await expect(card.locator("[data-part=test-step]")).toHaveCount(8);

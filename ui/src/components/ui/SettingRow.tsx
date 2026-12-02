@@ -1,7 +1,7 @@
 import { createContext, use, useId, type ComponentProps, type ReactNode } from "react";
 import { Button } from "./Button";
 import { FOCUS_RING_INSET } from "./focusRing";
-import { HELP_LINE, useHelp } from "./Help";
+import { Help, HELP_LINE } from "./Help";
 import { PRESSED } from "./pressed";
 import { recipe } from "./recipe";
 
@@ -116,10 +116,16 @@ const back = recipe({ base: "col-start-2 row-start-3 flex justify-self-end @3xl:
  * A card of setting rows (`Grid`): one column on a narrow card, five on a wide one that its `fill` rows share
  * (`subgrid`): the words' 12rem with the row's inset and the space after them, the fields, a line's action, the chips and
  * Reset, each part after the field 16px from the one before it, so a column no row fills takes no room. Each part but a
- * `fill` row takes the card's width. The card is the width container its rows ask (`@3xl`, 48rem).
+ * `fill` row takes the card's width. The card is the width container its rows ask (`@3xl`, 48rem). From the container's
+ * 7xl (80rem: an ultra-wide window's Settings, issue #60) its rows sit two a line, each on five columns of its own, so
+ * no field runs the width of the window; a part that is no row (a note, a link) still takes the whole width.
  */
 const card = recipe({ base: "@container min-w-0", variants: {}, defaults: {} });
-const cardColumns = recipe({ base: "grid min-w-0 grid-cols-1 [&>*]:col-span-full @3xl:grid-cols-[--spacing(55)_minmax(0,1fr)_auto_auto_auto]", variants: {}, defaults: {} });
+const cardColumns = recipe({
+  base: "grid min-w-0 grid-cols-1 [&>*]:col-span-full @3xl:grid-cols-[--spacing(55)_minmax(0,1fr)_auto_auto_auto] @7xl:grid-cols-[repeat(2,--spacing(55)_minmax(0,1fr)_auto_auto_auto)] @7xl:[&>[role=group]]:col-span-5",
+  variants: {},
+  defaults: {},
+});
 
 /** The lines of a list in a `fill` row's slot (`Lines`), each a `Line` on the slot's two columns. */
 const lines = recipe({ base: "col-span-full grid min-w-0 grid-cols-subgrid gap-y-1 [&>*]:col-span-full", variants: {}, defaults: {} });
@@ -184,8 +190,8 @@ export type SettingRowProps =
       /** Muted lines about this setting ("4 used", what a choice does), inside the row under its control; none by default. */
       hint?: ReactNode;
       /**
-       * What the setting does, when Jarvis uses it, and an example (issue #6): a ? after the label ("About <label>")
-       * opens it inside the row, under its control and its hint; none by default.
+       * What the setting does, when Jarvis uses it, and an example (issue #6): a ? after the label ("Help: <label>")
+       * shows it at once in a popover (`Help`, issue #61); none by default.
        */
       help?: string;
       onOpen?: never;
@@ -252,7 +258,8 @@ function SettingRowRoot(props: SettingRowProps) {
 
 function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: backTo = "default", onOpen, place = "end", aside: after, asideAt = "end", landed = false, hint, help: helpWords, children, ...div }: SettingRowProps) {
   const labelId = useId();
-  const help = useHelp(name, helpWords);
+  // The ? after the label (issue #6), its words in a popover (`Help`, issue #61); none without words.
+  const help = helpWords === undefined || helpWords === "" ? null : <Help about={name} words={helpWords} />;
   const way = BACK[backTo];
   const useDefault =
     onUseDefault === undefined ? null : (
@@ -278,7 +285,7 @@ function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: 
     // The card's columns: the words, the control (a field and a line's action), the chip and Reset (issue #5).
     return (
       <div role="group" aria-labelledby={labelId} {...div} data-landed={landed ? "" : undefined} className={row({ kind: "fill", tone, landed: landed ? "yes" : "no", align: "baseline" })}>
-        <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} help={help.toggle} />
+        <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} help={help} />
         <div data-part="control" className={slot({ place })}>
           {children}
         </div>
@@ -293,13 +300,12 @@ function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: 
             {hint}
           </div>
         )}
-        {help.text}
       </div>
     );
   }
   return (
     <div role="group" aria-labelledby={labelId} {...div} data-landed={landed ? "" : undefined} className={row({ kind: "control", tone, landed: landed ? "yes" : "no", align: "center" })}>
-      <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} lead={asideAt === "name" && hasAside} help={help.toggle} />
+      <Words label={name} mark={line} tone={tone} crumb={where} labelId={labelId} kind="control" place={place} lead={asideAt === "name" && hasAside} help={help} />
       {useDefault}
       {asideAt !== "head" || !hasAside ? null : (
         <div data-part="aside" className={aside({ at: asideAt })}>
@@ -319,7 +325,6 @@ function Row({ label: name, mark: line, tone, crumb: where, onUseDefault, back: 
           {hint}
         </div>
       )}
-      {help.text}
     </div>
   );
 }

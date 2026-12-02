@@ -1,5 +1,5 @@
 import { createContext, use, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
-import { useHelp } from "./Help";
+import { Help } from "./Help";
 import { recipe } from "./recipe";
 import { FOCUS_RING } from "./focusRing";
 import { PRESSED } from "./pressed";
@@ -207,23 +207,23 @@ const whyLine = recipe({
 
 /**
  * The recommended option with why Jarvis recommends it (issue #25): its row (an `OptionRow` or an `OptionRow.Radio`), a ?
- * at the end of the row's line ("About the recommendation", `useHelp`, issue #6: a press, a tap, Enter or Space opens it,
- * never a hover), and under the row, while open, the reason over its evidence. The ? is the row's sibling, never inside
- * it: a button holds no button. In an `OptionRow.Group` the arrows still move between the radios only.
+ * at the end of the row's line ("Help: the recommendation", `Help`, issue #61) whose popover shows the reason over its
+ * evidence at once, on a hover, a focus or a tap. The ? is the row's sibling, never inside it: a button holds no button.
+ * In an `OptionRow.Group` the arrows still move between the radios only.
  */
 function OptionRowWhy({ why, evidence, children }: { why: string; evidence: string | null; children: ReactNode }) {
-  const help = useHelp(
-    "the recommendation",
-    <>
-      <span className={whyLine({ part: "reason" })}>{why}</span>
-      {evidence ? <span className={whyLine({ part: "evidence" })}>{evidence}</span> : null}
-    </>,
-  );
   return (
     <div data-part="recommendation" className={whyRow()}>
       {children}
-      {help.toggle}
-      {help.text}
+      <Help
+        about="the recommendation"
+        words={
+          <>
+            <span className={whyLine({ part: "reason" })}>{why}</span>
+            {evidence ? <span className={whyLine({ part: "evidence" })}>{evidence}</span> : null}
+          </>
+        }
+      />
     </div>
   );
 }

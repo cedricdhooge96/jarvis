@@ -7,7 +7,7 @@ import { recipe } from "./recipe";
  * (1895-1923), one `div` per fact with no box; `wrap` is a host card's facts (Settings
  * Task 8), side by side, each its term over its value, wrapping under one another on a short line;
  * `panel` is About's facts (Settings Task 10), each its term over its value in a bordered panel,
- * three a row at the wide breakpoint and one a row below it; `marked` is the setup card's rows (board 3.5), each
+ * as many 18rem columns a row as fit (three in 1440's Settings, more on an ultra-wide window, one on a phone); `marked` is the setup card's rows (board 3.5), each
  * its term, then its value and a mark (where the value comes from) in one cell: the mark at the first line's end, a
  * long value wrapping inside its own box (Ruling R47 of P4). In `boxed`, `rows` and `marked` a term sits on
  * the first line of its value (one baseline): the term's mono caption is smaller than the value's
@@ -20,7 +20,8 @@ const factList = recipe({
       boxed: "grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 border border-edge bg-surface-field px-3 py-2.5",
       rows: "flex flex-col gap-1",
       wrap: "flex flex-wrap gap-x-6 gap-y-2",
-      panel: "grid gap-x-6 gap-y-3 border border-edge bg-surface-field p-3 wide:grid-cols-3",
+      // As many 18rem columns as fit (issue #60): three in 1440's Settings, more on an ultra-wide window, one on a phone.
+      panel: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,--spacing(72)),1fr))] gap-x-6 gap-y-3 border border-edge bg-surface-field p-3",
       marked: "grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-2.5 gap-y-2.5 wide:grid-cols-[110px_minmax(0,1fr)]",
     },
   },

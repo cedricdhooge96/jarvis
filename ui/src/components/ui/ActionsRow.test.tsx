@@ -63,7 +63,7 @@ test("on the phone its buttons wrap inside the row", async () => {
   });
 });
 
-test("ActionsList: the same label over a bordered list of actions, each its title, its sentence and its button at the line's end", async () => {
+test("ActionsList: the same label over a list of bordered actions side by side as the width grows, each its title, its sentence and its button at the line's end", async () => {
   render(
     <ActionsList>
       <ActionsList.Item title="Restart the engine" detail="Workers keep running." data-part="restart">
@@ -81,10 +81,14 @@ test("ActionsList: the same label over a bordered list of actions, each its titl
     ["restart", "Restart engine"],
     ["quit", "Quit"],
   ]);
-  expect(getComputedStyle(list).borderTopColor).toBe("rgb(30, 58, 82)");
-  // The second row is ruled off from the first.
-  expect(getComputedStyle(items[1]!).borderTopWidth).toBe("1px");
+  // Each action is a bordered box of its own (issue #60: side by side as the width grows).
+  expect(items.map((item) => [getComputedStyle(item).borderTopColor, getComputedStyle(item).borderTopWidth])).toEqual([
+    ["rgb(30, 58, 82)", "1px"],
+    ["rgb(30, 58, 82)", "1px"],
+  ]);
   await atWindow(DESKTOP_WINDOW, () => {
+    // Two at 1440: side by side, so neither button sits a whole window away from its words.
+    expect(Math.round(items[1]!.getBoundingClientRect().top)).toBe(Math.round(items[0]!.getBoundingClientRect().top));
     const title = within(items[0]!).getByText("Restart the engine");
     const button = within(items[0]!).getByRole("button");
     expect(button.getBoundingClientRect().left).toBeGreaterThan(title.getBoundingClientRect().right);
