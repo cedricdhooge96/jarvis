@@ -589,8 +589,9 @@ impl HostClient {
     }
 
     /// One file of at most `max_bytes` (256 KiB at most) under a scanned clone,
-    /// `<config>/skills` or `<config>/plugins`, a `*` component expanded under
-    /// `<config>/plugins`; none when it is absent or larger.
+    /// `<config>/skills`, `<config>/plugins` or the helper's stage folder (issue #67: an
+    /// automated QA run's screenshots), a `*` component expanded under `<config>/plugins`; none
+    /// when it is absent or larger.
     ///
     /// # Errors
     /// As [`HostClient::probe`]; refused for a path outside those folders.

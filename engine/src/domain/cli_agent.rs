@@ -136,6 +136,26 @@ impl ToolPolicy {
         }
     }
 
+    /// The automated QA run's (issue #67): `Read`, `Write` and `Bash`, `Bash` allowed only for
+    /// `npx` and `node` (the browser and its script), `Read` and `Edit` (which holds `Write`)
+    /// only inside the run's own work folder `folder` (an absolute path on the call's host, outside
+    /// the worktree the call runs in); no `gh` login. Under `dontAsk` a call no rule allows is
+    /// refused, a chained command too ([C1]).
+    #[must_use]
+    pub fn automated_qa(folder: &str) -> Self {
+        let inside = format!("{}/**", absolute_rule_path(folder));
+        Self {
+            tools: words(&["Read", "Write", "Bash"]),
+            rule: ToolRule::Allow(vec![
+                "Bash(npx:*)".to_owned(),
+                "Bash(node:*)".to_owned(),
+                format!("Read({inside})"),
+                format!("Edit({inside})"),
+            ]),
+            gh_login: false,
+        }
+    }
+
     /// No tool at all (`--tools ""`), no `gh` login: the test set's judge ([C3]).
     #[must_use]
     pub fn no_tools() -> Self {
@@ -145,6 +165,13 @@ impl ToolPolicy {
             gh_login: false,
         }
     }
+}
+
+/// `folder` as a permission rule names an absolute path: `//` and the path from the root
+/// (`/home/me/x` reads `//home/me/x`); a Windows path's backslashes as slashes after `//`.
+fn absolute_rule_path(folder: &str) -> String {
+    let folder = folder.trim_end_matches(['/', '\\']).replace('\\', "/");
+    format!("//{}", folder.trim_start_matches('/'))
 }
 
 /// The tools of the call's host, as its helper probed them.

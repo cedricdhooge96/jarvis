@@ -205,3 +205,42 @@ test("a shut test's id is in the QA colour, readable on its row, and a marked on
   expect(getComputedStyle(screen.getByText("Pass")).color).toBe("rgb(91, 227, 154)");
   expect(getComputedStyle(screen.getByText("Fail")).color).toBe("rgb(255, 90, 102)");
 });
+
+test("QaTest.Automated shows a test's automated verdict in its tone, its evidence and its thumbnail, under a shut row outside its button", () => {
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null}>
+        <QaTest.Automated verdict="passed" evidence="Export is above the table.">
+          <span data-testid="thumb">thumb</span>
+        </QaTest.Automated>
+      </QaTest.Shut>
+      <QaTest.Shut testId="QA2" title="No rows" verdict={null} failNote={null}>
+        <QaTest.Automated verdict="blocked" evidence="No filter had zero runs." />
+      </QaTest.Shut>
+    </QaTest>,
+  );
+  const [first, second] = [...document.querySelectorAll<HTMLElement>("[data-part=qa-automated]")];
+  expect(first?.parentElement?.localName).toBe("li");
+  expect(first?.closest("button")).toBeNull();
+  expect(first?.textContent).toBe("Automated · passedExport is above the table.thumb");
+  expect(first?.querySelector("span")?.classList.contains("text-success")).toBe(true);
+  expect(first?.classList.contains("border-state-qa")).toBe(true);
+  expect(second?.textContent).toBe("Automated · could not runNo filter had zero runs.");
+  expect(second?.querySelector("span")?.classList.contains("text-fg-muted")).toBe(true);
+});
+
+test("QaTest.Run says where the card's automated run stands, as a status in its tone", () => {
+  render(
+    <>
+      <QaTest.Run state="running" />
+      <QaTest.Run state="failed" reason="no browser could be installed" />
+      <QaTest.Run state="done" />
+    </>,
+  );
+  const [running, failed, done] = screen.getAllByRole("status");
+  expect(running?.textContent).toBe("Automated QA running");
+  expect(running?.classList.contains("text-state-qa")).toBe(true);
+  expect(failed?.textContent).toBe("Automated QA failed · no browser could be installed");
+  expect(failed?.classList.contains("text-danger")).toBe(true);
+  expect(done?.textContent).toBe("Automated QA done · check each verdict, then send");
+});

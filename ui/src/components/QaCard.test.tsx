@@ -394,3 +394,90 @@ describe("a failed test's note takes a paste, as the card's other fields do", ()
     expect(app.shellFake.calls.clipboardImage).toBe(1);
   });
 });
+
+// Issue #67: Run automated QA, its state line, and a card the run came back on.
+
+import automatedJson from "../../../fixtures/samples/question-qa-automated.json";
+import runningJson from "../../../fixtures/samples/question-qa-running.json";
+
+const AUTOMATED = { ...automatedJson, askedAt: SAMPLES.batch.lastWake } as Question;
+const RUNNING = { ...runningJson, askedAt: SAMPLES.batch.lastWake } as Question;
+
+function runButton(): HTMLButtonElement {
+  return within(card()).getByRole("button", { name: "Run automated QA" });
+}
+
+function commands(app: Mounted) {
+  return app.transport.sent.flatMap((request) => (request.type === "inbox.add" && request.doc.kind === "command" ? [request.doc] : []));
+}
+
+describe("Run automated QA (issue #67)", () => {
+  test("its press sends the command on the card's Item, and the card stays open with nothing answered", async () => {
+    const app = mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+    expect(runButton().id).toBe(`qa-run-${ID}`);
+    expect(within(card()).queryByRole("status")).toBeNull();
+
+    await act(async () => fireEvent.click(runButton()));
+
+    await waitFor(() => expect(commands(app)).toHaveLength(1));
+    expect(commands(app)[0]).toMatchObject({ type: "runAutomatedQa", item: "acme-demo-101" });
+    expect(answers(app)).toEqual([]);
+    expect(card().textContent).toContain("0 of 5 tested");
+  });
+
+  test("while it runs the card says so, its button waits, and the hand path stays", async () => {
+    mountApp({ fixture: seedWith({ questions: { [ID]: RUNNING } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(within(card()).getByRole("status").textContent).toBe("Automated QA running");
+    expect(runButton().disabled).toBe(true);
+    expect(mark("Pass").disabled).toBe(false);
+  });
+
+  test("a failed run says why, and Run automated QA can go again", async () => {
+    const failed = { ...RUNNING, automated: { kind: "failed", at: "2026-10-29T10:31:00Z", reason: "the QA card has no address to open" } } as Question;
+    mountApp({ fixture: seedWith({ questions: { [ID]: failed } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(within(card()).getByRole("status").textContent).toBe("Automated QA failed · the QA card has no address to open");
+    expect(runButton().disabled).toBe(false);
+  });
+
+  test("a run that came back pre-fills each verdict with its evidence and screenshot, and the user's answer goes", async () => {
+    const app = mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+    const shot = { id: "qa-acme-demo-101-1-1793269860000-QA1.jpg", name: "QA1.jpg", contentType: "image/jpeg" } as const;
+    await app.transport.putAsset(shot, new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), "p");
+
+    await act(async () => app.transport.apply({ questions: { [ID]: AUTOMATED } }));
+
+    await waitFor(() => expect(within(card()).getByRole("status").textContent).toBe("Automated QA done · check each verdict, then send"));
+    const results = [...card().querySelectorAll<HTMLElement>("[data-part=qa-automated]")];
+    expect(results.map((result) => result.dataset["verdict"])).toEqual(["passed", "failed", "passed", "blocked", "passed"]);
+    expect(results[1]?.textContent).toContain("Automated · failedruns.csv held 42 rows; the filtered list showed 7.");
+    expect(results[3]?.textContent).toContain("Automated · could not run");
+    // The screenshot is the asset's thumbnail, which opens the image viewer.
+    await waitFor(() => expect(within(results[0]!).getByRole("button", { name: "View QA1.jpg" })).toBeTruthy());
+    // Passed and failed are marked; the test that could not run is the one open for the user.
+    expect(card().textContent).toContain("4 of 5 tested3 pass1 fail");
+    expect(openTest().textContent).toContain("QA4");
+    // The evidence of a failed test is its note, shown once.
+    const second = within(card()).getByRole("button", { name: /^QA2/ });
+    expect(second.textContent).not.toContain("runs.csv held 42 rows");
+
+    // The user changes QA1 to a Fail with a note of their own, marks QA4, and sends.
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: /^QA1/ })));
+    await act(async () => fireEvent.click(mark("Fail")));
+    await userEvent.type(within(openTest()).getByRole("textbox", { name: "What went wrong in QA1" }), "Cut on the right.");
+    await act(async () => fireEvent.click(within(openTest()).getByRole("button", { name: "Next" })));
+    await act(async () => fireEvent.click(mark("Pass")));
+    await act(async () => fireEvent.click(sendResults()));
+
+    await waitFor(() => expect(answers(app)).toHaveLength(1));
+    expect(answers(app)[0]).toMatchObject({
+      question: ID,
+      answer: "QA1 FAIL: Cut on the right.\nQA2 FAIL: runs.csv held 42 rows; the filtered list showed 7.\nQA3 PASS\nQA4 PASS\nQA5 PASS",
+    });
+  });
+});

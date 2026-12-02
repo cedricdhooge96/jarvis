@@ -158,6 +158,7 @@ use super::probe::{
 };
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
+use super::qa_run;
 use super::question::{Question, YesNo};
 use super::rating::{Decided, Design, Rating, TextHash, derived_tier, rating_entry};
 use super::relay::{self, Approval};
@@ -587,6 +588,19 @@ pub enum Work {
         url: String,
         /// The `QA:` line's commit.
         sha: String,
+    },
+    /// Run the tests of Item `item`'s open `qa` Question `question` in a browser (issue #67,
+    /// `qa_run`): one `claude -p` on the Item's machine (`work/qa_run.rs`), answered with
+    /// [`WorkOutcome::QaRan`]. `at` is when the user pressed Run automated QA, the run's key. A
+    /// paid call on the Worker's host, as the QA author's: the usage hold, the pause and the
+    /// write guard hold it.
+    RunQa {
+        /// The Item.
+        item: ItemId,
+        /// Its open `qa` Question.
+        question: QuestionId,
+        /// When the run was asked.
+        at: Timestamp,
     },
     /// Read the comments of a Research Item's issue for the engine's report comment
     /// (`research::REPORT_MARKER`): before its session starts, and after a restart lost a
@@ -1180,6 +1194,7 @@ impl Work {
             | Self::Relay { item, .. }
             | Self::Tail { item, .. }
             | Self::Qa { item, .. }
+            | Self::RunQa { item, .. }
             | Self::ReadReport { item, .. }
             | Self::FindIssues { item, .. }
             | Self::Comment { item, .. }
@@ -1259,6 +1274,7 @@ impl Work {
             | Self::Tail { .. }
             | Self::Relay { .. }
             | Self::Qa { .. }
+            | Self::RunQa { .. }
             | Self::DesignCheck { .. }
             | Self::CleanUp { .. }
             | Self::PurgeLog { .. }
@@ -1336,6 +1352,7 @@ impl Work {
             | Self::Tail { .. }
             | Self::Relay { .. }
             | Self::Qa { .. }
+            | Self::RunQa { .. }
             | Self::Trust { .. }
             | Self::TrustAtConnect { .. }
             | Self::ReadWindows { .. }
@@ -1692,6 +1709,19 @@ pub enum WorkOutcome {
         round: u32,
         /// What came of it.
         outcome: QaOutcome,
+    },
+    /// What the automated QA run of Item `item`'s `qa` Question `question`, asked at `at`, came
+    /// to ([`Work::RunQa`], issue #67): each test the run answered, with its screenshot's bytes
+    /// the actor stores before the commit, or why it failed.
+    QaRan {
+        /// The Item.
+        item: ItemId,
+        /// Its `qa` Question.
+        question: QuestionId,
+        /// When the run was asked.
+        at: Timestamp,
+        /// What came of it.
+        outcome: Result<Vec<qa_run::RanTest>, String>,
     },
     /// The plan reviewer's verdict on Item `item`'s work plan of round `round` whose text
     /// hashed `hash` ([`Work::ReviewPlan`], spec §4), or why it could not check it (two tries
@@ -2886,6 +2916,15 @@ pub(crate) fn apply_in_view(
             round,
             outcome,
         } => qa_landed(state, inbox, item, url, sha, *round, outcome, now),
+        WorkOutcome::QaRan {
+            item,
+            question,
+            at,
+            outcome,
+        } => qa_run::landed(state, inbox, (item, question, at), outcome, now).map(|next| Patch {
+            state: Some(next),
+            ..Patch::default()
+        }),
         WorkOutcome::ChecksRan {
             item,
             sha,
@@ -8477,6 +8516,8 @@ fn reconciled(
                 sha,
             });
         }
+        // An automated QA run the engine died in runs again (issue #67).
+        authors.extend(qa_run::running_again(state, inbox, id));
         // An Agent runs no dev server (2C-U8): only a Worker's repository is checked, on the
         // machine its Worker runs on (P3 Task 7), with the Parts whose servers its QA uses
         // while it is in its QA (issue #7).
@@ -8908,6 +8949,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Relay { .. }
         | Work::Serve { .. }
         | Work::Qa { .. }
+        | Work::RunQa { .. }
         | Work::ReadReport { .. }
         | Work::FindIssues { .. }
         | Work::Comment { .. }
@@ -11975,6 +12017,7 @@ fn changed(
             | Work::Relay { .. }
             | Work::Serve { .. }
             | Work::Qa { .. }
+            | Work::RunQa { .. }
             | Work::ReadReport { .. }
             | Work::FindIssues { .. }
             | Work::Comment { .. }

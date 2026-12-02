@@ -1,13 +1,14 @@
 import { useEffect, useRef } from "react";
 import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
-import { inboxAnswer } from "../model/inboxDocs";
+import { inboxAnswer, inboxCommand } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
 import { qaAnswer, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
 import type { HostView } from "../protocol/generated/HostView";
+import type { QaTest as Test } from "../protocol/generated/QaTest";
 import type { QaVerdict } from "../protocol/generated/QaVerdict";
 import { useAssets, useAttach } from "../hooks/useAttach";
 import { useReply } from "../hooks/useReply";
@@ -32,10 +33,16 @@ export type QaCardProps = QuestionCardProps & { card: Plan };
  * in the note) folds it so, its row showing the note. Send results writes the marks as the answer once every test is marked or one
  * fails, with the files picked through the paperclip before it. The marks, the notes and the open test live above the card (`useQuestionMemory`), so they
  * stay while another Item is selected.
+ *
+ * Issue #67: Run automated QA, a secondary action beside testing by hand, sends a `runAutomatedQa` command; the run's
+ * state line says it runs, came back or failed. Once it came back each test shows its automated result (`QaTest.Automated`:
+ * the verdict, the evidence and the screenshot's thumbnail, which opens the image viewer) and its mark is pre-filled
+ * (`qaMarkOf`); the user confirms or changes them and sends as by hand.
  */
 export function QaCard({ question, card, item, hosts, role, isEntering, memory, answering, writable, send, now, onAnswered, onNotice }: QaCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
   const attach = useAttach(`question:${card.id}`);
+  const assets = useAssets();
   const marks = memory.qaMarks(card.id);
   const openId = memory.qaOpenTest(card.id);
   // Where the focus goes once the press re-rendered the card.
@@ -57,10 +64,13 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
   const isLocked = isSending || attach.isUploading || !writable;
   const testKey = (testId: string) => `${card.id}-${testId}`;
 
+  /** The test's mark as the card shows it: the user's, else the one the automated run or an earlier round pre-filled. */
+  const shownMark = (testId: string) => progress.rows.find(({ test }) => test.id === testId)?.mark ?? null;
+
   /** Opens a shut test: at its note when it failed, else at its Pass. */
   function open(testId: string) {
     memory.setQaOpenTest(card.id, testId);
-    focusNext.current = marks.get(testId)?.verdict === "fail" ? `qa-note-${testKey(testId)}` : `qa-pass-${testKey(testId)}`;
+    focusNext.current = shownMark(testId)?.verdict === "fail" ? `qa-note-${testKey(testId)}` : `qa-pass-${testKey(testId)}`;
   }
 
   /** Folds the open test (its Pass, or Next on its Fail) and moves on to the next test's Pass, else to Send results. */
@@ -71,7 +81,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
   }
 
   function markTest(testId: string, verdict: QaVerdict) {
-    const mark: QaMark = { verdict, note: marks.get(testId)?.note ?? "" };
+    const mark: QaMark = { verdict, note: shownMark(testId)?.note ?? "" };
     memory.setQaMark(card.id, testId, mark);
     if (verdict === "fail") {
       memory.setQaOpenTest(card.id, testId);
@@ -89,8 +99,26 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
     }
   }
 
+  /** Run automated QA: the command on the card's Item; the card stays open, so nothing is answered. */
+  function runAutomated() {
+    if (question.item) {
+      const itemId = question.item;
+      void reply("Run automated QA", () => inboxCommand("runAutomatedQa", itemId, now()), () => {});
+    }
+  }
+
+  /** A test's automated result under its row, its screenshot as a thumbnail that opens the image viewer. */
+  function automatedOf(test: Test) {
+    const result = test.automated;
+    return result ? (
+      <QaTest.Automated verdict={result.verdict} evidence={result.evidence}>
+        {result.screenshot ? <Attachments items={[result.screenshot]} getAsset={assets.get} /> : null}
+      </QaTest.Automated>
+    ) : null;
+  }
+
   function note(testId: string, text: string) {
-    const mark = marks.get(testId);
+    const mark = shownMark(testId);
     if (mark) {
       memory.setQaMark(card.id, testId, { ...mark, note: text });
     }
@@ -99,6 +127,18 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
   return (
     <Card kind={card.ask} entering={isEntering} waits data-testid={`question-${card.id}`}>
       <PlanHead question={question} item={item} hosts={hosts} role={role} card={card} />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-part="qa-automation">
+        <Button
+          id={`qa-run-${card.id}`}
+          data-action="qa-run"
+          data-question={card.id}
+          disabled={isLocked || card.run.kind === "running" || !question.item}
+          onClick={runAutomated}
+        >
+          Run automated QA
+        </Button>
+        {card.run.kind === "none" ? null : <QaTest.Run state={card.run.kind} {...(card.run.kind === "failed" ? { reason: card.run.reason } : {})} />}
+      </div>
       <QaTest>
         {progress.rows.map(({ test, mark }) =>
           test.id === progress.openId ? (
@@ -110,6 +150,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               steps={test.steps}
               expected={test.expected}
             >
+              {automatedOf(test)}
               <QaTest.Verdicts>
                 {(["pass", "fail"] as const).map((verdict) => (
                   <QaTest.Verdict
@@ -160,14 +201,17 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               testId={test.id}
               title={test.title}
               verdict={mark?.verdict ?? null}
-              failNote={mark?.verdict === "fail" && mark.note.trim() ? mark.note.trim() : null}
+              // The automated run's own evidence shows once, in its result under the row.
+              failNote={mark?.verdict === "fail" && mark.note.trim() && mark.note.trim() !== test.automated?.evidence ? mark.note.trim() : null}
               id={`qa-${testKey(test.id)}`}
               data-action="qa-open"
               data-question={card.id}
               data-test={test.id}
               disabled={isLocked}
               onClick={() => open(test.id)}
-            />
+            >
+              {automatedOf(test)}
+            </QaTest.Shut>
           ),
         )}
       </QaTest>

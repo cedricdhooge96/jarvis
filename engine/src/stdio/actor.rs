@@ -138,8 +138,8 @@ use crate::domain::{
     AskId, AssetId, Attachment, BatchId, Device, DeviceAuth, DeviceId, DeviceName, GatewaySettings,
     GithubState, HostConfig, HostKind, HostList, HostName, HostSettings, InboxDoc, InboxId,
     IssueKey, ItemId, ItemNumber, OwnStepId, PairRefusal, PairedBy, Pairing, PairingAsk,
-    PairingCode, QuestionId, RepoName, Source, Timestamp, Token, device_name_of, may_ask, pair_url,
-    question_title, tick_refusals,
+    PairingCode, Question, QuestionId, RepoName, Source, Timestamp, Token, device_name_of, may_ask,
+    pair_url, question_title, tick_refusals,
 };
 use crate::domain::{design, design_check, flow, flow_file, flow_history};
 use crate::github::ReadError;
@@ -154,8 +154,8 @@ use crate::store::{AssetMeta, Store, StoreError};
 use crate::tailnet::Tailnet;
 use crate::work::{
     BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, PlanReviewOrder,
-    PurgeOrder, QaOrder, QueuedDoc, RaterBook, RaterSetup, RelayOrder, ResumeOrder, Runner,
-    SetupBook, StartOrder, StopOrder, WorkCommand,
+    PurgeOrder, QaOrder, QaRunOrder, QueuedDoc, RaterBook, RaterSetup, RelayOrder, ResumeOrder,
+    Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
     checks::{ChecksOrder, OwnCommandOrder, own_command_setup},
     publish::{FetchOrder, PushOrder},
     reads_the_source,
@@ -929,6 +929,8 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         Work::Qa { item, url, sha } => {
             qa_order(store, &item, url, sha).map(|order| WorkCommand::Qa(Box::new(order)))
         }
+        Work::RunQa { item, question, at } => qa_run_order(store, &item, question, at)
+            .map(|order| WorkCommand::QaRun(Box::new(order))),
         Work::RunChecks { item, sha, .. } => {
             checks_order(store, &item, sha).map(|order| WorkCommand::Checks(Box::new(order)))
         }
@@ -1155,6 +1157,42 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
             .settings(BuiltInStep::Qa)
             .cloned()
             .unwrap_or_else(|| prompt::shipped(PromptStep::Qa)),
+    })
+}
+
+/// The [`QaRunOrder`] of the automated QA run of Item `item`'s `qa` Question `question` asked at
+/// `at` (issue #67): the card's address, commit, login and tests, the Item's repository, Worker
+/// and machine. None when the Question is no `qa` card of the Item.
+fn qa_run_order(
+    store: &Store,
+    item: &ItemId,
+    question: QuestionId,
+    at: Timestamp,
+) -> Option<QaRunOrder> {
+    let state = store.state();
+    let it = state.items.get(item)?;
+    let Some(Question::Qa {
+        item: Some(of),
+        env,
+        tests,
+        ..
+    }) = state.questions.get(&question)
+    else {
+        return None;
+    };
+    (of == item).then_some(())?;
+    Some(QaRunOrder {
+        item: item.clone(),
+        question,
+        at,
+        repo: it.repo_name()?,
+        name: WorkerName::of_item(it)?,
+        n: it.n.to_string(),
+        url: env.url.clone(),
+        sha: env.sha.clone(),
+        login: env.login.clone(),
+        tests: tests.clone(),
+        host: it.machine().cloned(),
     })
 }
 
@@ -3129,6 +3167,17 @@ impl Actor {
             } => Some(device.clone()),
             _ => None,
         };
+        // Issue #67: under the write guard Run automated QA runs nothing; the rules write its
+        // "would run automated QA" line, and this is the guard's log line beside it.
+        if self.batches.write_guard
+            && let InboxDoc::Command {
+                command: crate::domain::CommandType::RunAutomatedQa,
+                item: Some(item),
+                ..
+            } = doc
+        {
+            tracing::info!(%item, "would run automated QA (write guard)");
+        }
         let batches = &self.batches;
         let taking = self.in_context(|ctx| {
             rules::take_with(
@@ -3571,6 +3620,9 @@ impl Actor {
             return Ok(());
         };
         let mut asked: Vec<QuestionId> = patch.asked.clone();
+        // An automated QA run's screenshots go into the asset store before the commit that names
+        // them (issue #67), so the HUD never reads an id with no bytes.
+        self.store_shots(&result.outcome, &patch);
         let rev = self.store.rev();
         let work = patch.work.clone();
         // Work or routing lines alone store nothing (`Store::commit_patch`): no rev.
@@ -3612,6 +3664,45 @@ impl Actor {
         }
         let frame = self.publish();
         self.notify(&frame, asked)
+    }
+
+    /// Stores each screenshot of an automated QA run's `outcome` that `patch`'s state names on its
+    /// card (issue #67): a result the rules dropped (a hand answer came first) stores none. A
+    /// failed write is logged; the card then shows the screenshot as unavailable.
+    fn store_shots(&mut self, outcome: &WorkOutcome, patch: &Patch) {
+        let (
+            WorkOutcome::QaRan {
+                question,
+                outcome: Ok(ran),
+                ..
+            },
+            Some(state),
+        ) = (outcome, patch.state.as_ref())
+        else {
+            return;
+        };
+        let Some(Question::Qa { tests, .. }) = state.questions.get(question) else {
+            return;
+        };
+        for (asset, bytes) in ran.iter().filter_map(|test| test.shot.as_ref()) {
+            let named = tests.iter().any(|test| {
+                test.automated
+                    .as_ref()
+                    .and_then(|result| result.screenshot.as_ref())
+                    .is_some_and(|shot| shot.id == asset.id)
+            });
+            if !named {
+                continue;
+            }
+            let meta = AssetMeta {
+                id: asset.id.clone(),
+                name: asset.name.clone(),
+                content_type: asset.content_type.clone(),
+            };
+            if let Err(error) = self.store.put_asset(meta, &bytes.0) {
+                tracing::warn!(asset = %asset.id, %error, "an automated QA screenshot was not stored");
+            }
+        }
     }
 
     /// Raises a `notify` for each Question `asked` that `frame` shows.

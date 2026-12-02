@@ -6,10 +6,11 @@ import type { HoldLine } from "./protocol/generated/HoldLine";
 import type { HostCandidate } from "./protocol/generated/HostCandidate";
 import type { HostState } from "./protocol/generated/HostState";
 import type { HostView } from "./protocol/generated/HostView";
+import type { AssetMeta } from "./protocol/generated/AssetMeta";
 import type { InboxEntry } from "./protocol/generated/InboxEntry";
 import { fixedClock } from "./store/clock";
 import type { GatewayView } from "./protocol/generated/GatewayView";
-import { FIXTURE_NAMES, FixturePairing, FixtureTransport, loadFixture, type CannedKind, type FixtureBoard, type FixtureIssue, type RepoFacts } from "./transport/fixture";
+import { base64ToBytes, FIXTURE_NAMES, FixturePairing, FixtureTransport, loadFixture, type CannedKind, type FixtureBoard, type FixtureIssue, type RepoFacts } from "./transport/fixture";
 import { flowCase } from "./transport/fixtureViews";
 import type { RepoChoice } from "./protocol/generated/RepoChoice";
 import type { ShellApi } from "./transport/shell";
@@ -72,6 +73,8 @@ export type DevHook = {
   setFlowCase(name: string): void;
   /** What the shell's next `update_check` answers (About checks once when it opens): board 7.3's lines read it. */
   setUpdate(status: UpdateStatus): void;
+  /** Stores an asset in the fake engine, as the engine stores one (issue #67: an automated QA run's screenshot). */
+  putAsset(asset: { meta: AssetMeta; base64: string }): void;
 };
 
 declare global {
@@ -174,6 +177,9 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
     setFlowCase: (name) => transport.setFlows(flowCase(name)),
     setStartsInFlight: (items) => transport.setStartsInFlight(items),
     setRatingsInFlight: (items) => transport.setRatingsInFlight(items),
+    putAsset: ({ meta, base64 }) => {
+      void transport.putAsset(meta, base64ToBytes(base64), `dev-asset-${meta.id}`);
+    },
     setUpdate: (status) => {
       update = status;
     },

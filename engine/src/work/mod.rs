@@ -49,6 +49,7 @@ mod plan_review;
 mod poll;
 pub mod publish;
 mod qa;
+mod qa_run;
 mod queue;
 pub mod rate;
 pub mod repos;
@@ -93,6 +94,7 @@ pub(crate) use design_check::DesignCheckOrder;
 pub use executor::ExecutorStart;
 pub(crate) use plan_review::PlanReviewOrder;
 pub(crate) use qa::QaOrder;
+pub(crate) use qa_run::QaRunOrder;
 pub use start::BoardRunner;
 pub(crate) use workers::{
     CleanUpOrder, PurgeOrder, QueuedDoc, RelayOrder, ResumeOrder, StartOrder, Started, StopOrder,
@@ -197,6 +199,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::Relay { .. }
         | Work::Tail { .. }
         | Work::Qa { .. }
+        | Work::RunQa { .. }
         | Work::ReadReport { .. }
         | Work::FindIssues { .. }
         | Work::Resolve { .. }
@@ -418,6 +421,8 @@ pub enum WorkCommand {
     Relay(Box<RelayOrder>),
     /// The QA author's call for a Worker's `QA:` line ([`Work::Qa`]), sent as a start is.
     Qa(Box<QaOrder>),
+    /// An automated QA run of a `qa` card ([`Work::RunQa`], issue #67), sent as a start is.
+    QaRun(Box<QaRunOrder>),
     /// A design check of a followed PR ([`Work::DesignCheck`]), sent as a start is.
     DesignCheck(Box<DesignCheckOrder>),
     /// A run of the checks on a Worker's change ([`Work::RunChecks`]), sent as a start is.
@@ -879,6 +884,7 @@ async fn run_loop(
                     | WorkCommand::Tail(_)
                     | WorkCommand::Relay(_)
                     | WorkCommand::Qa(_)
+                    | WorkCommand::QaRun(_)
                     | WorkCommand::Checks(_)
                     | WorkCommand::Review(_)
                     | WorkCommand::OwnCommand(_)
