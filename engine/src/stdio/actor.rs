@@ -2189,6 +2189,13 @@ impl Actor {
                 }
                 return Ok(());
             }
+            EngineMessage::SessionsRead(sessions) => {
+                // Issue #102: shown, never stored; a set the HUD already has is no new snapshot.
+                if self.live.sessions == sessions {
+                    return Ok(());
+                }
+                self.live.sessions = sessions;
+            }
             EngineMessage::HostsAwaited { batch, hosts } => {
                 // A stale batch's set, sent before its task was aborted, is not the live one's.
                 if !self.batches.runs(&batch) {

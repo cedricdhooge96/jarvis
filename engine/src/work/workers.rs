@@ -40,8 +40,8 @@ use tokio::time::{Instant, sleep};
 use super::rate::{Early, Git, Out, collect, fence_id, git, git_read, last_line};
 use crate::domain::agents::{
     AdoptedRow, AgentRow, Turn, WaitingFor, adoptable, adoptable_unstored, adopted, ageless,
-    followed as followed_row, is_claude_id, parse_rows, started_since, tail_decides, told_by_tail,
-    turn,
+    followed as followed_row, is_claude_id, parse_rows, session_activity, started_since,
+    tail_decides, told_by_tail, turn,
 };
 use crate::domain::allow_list::SessionPermissions;
 use crate::domain::clean_up::{
@@ -70,8 +70,8 @@ use crate::domain::worker::{
     staged_name, start_argv, start_prompt, stop_argv, worktree_of,
 };
 use crate::domain::{
-    AssetId, Attachment, Decision, HostName, InboxId, ItemId, QuestionId, RepoName, Tier, Work,
-    WorkOutcome, WorkerEvent,
+    AssetId, Attachment, Decision, HostName, InboxId, ItemId, QuestionId, RepoName,
+    SessionActivity, Tier, Work, WorkOutcome, WorkerEvent,
 };
 use crate::host::protocol::Exec;
 use crate::host::{
@@ -2203,10 +2203,20 @@ fn words(row: Option<&AgentRow>) -> RowWords {
 /// once per connection, not per Run (spec §4.6): one that went and came back mid-Run is
 /// reconciled again on its new helper, which may hold a newer row of its Worker (a resume the
 /// lost link cut).
+///
+/// Issue #102: each poll also tells the actor, through `sessions`, which followed Workers'
+/// sessions run a turn now ([`session_activity`]), a live fact sent only when it changed: a
+/// Worker whose host did not read is left out (not known), and none is known once no Worker
+/// is followed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the poll's one loop: the reconcile, the rows, the sessions read; each step is a call"
+)]
 pub(super) async fn poll(
     hosts: HostTokens,
     mut followed: tokio::sync::watch::Receiver<Vec<FollowedWorker>>,
     out: tokio::sync::mpsc::UnboundedSender<WorkOutcome>,
+    sessions: super::BatchResults,
 ) {
     let mut seen: HashMap<ItemId, RowWords> = HashMap::new();
     let mut unfound: HashSet<ItemId> = HashSet::new();
@@ -2214,7 +2224,15 @@ pub(super) async fn poll(
     let mut unread = UnreadReads::new();
     // Each host's connection its last reconcile went through.
     let mut reconciled: BTreeMap<HostName, Connection> = BTreeMap::new();
+    // The sessions last told to the actor.
+    let mut told: BTreeMap<ItemId, SessionActivity> = BTreeMap::new();
     loop {
+        if followed.borrow().is_empty() && !told.is_empty() {
+            told.clear();
+            if !sessions.sessions_read(told.clone()).await {
+                return;
+            }
+        }
         if followed
             .wait_for(|workers| !workers.is_empty())
             .await
@@ -2256,6 +2274,7 @@ pub(super) async fn poll(
         let workers = followed.borrow().clone();
         seen.retain(|item, _| workers.iter().any(|worker| worker.item == *item));
         forget_gone(&workers, &mut unfound, &mut unwritten, &mut unread);
+        let mut read: BTreeMap<ItemId, SessionActivity> = BTreeMap::new();
         for (host, workers) in by_host(&workers) {
             let Some((client, clone)) = host_of(&hosts, host, &workers) else {
                 continue;
@@ -2274,6 +2293,10 @@ pub(super) async fn poll(
             };
             let config = hosts.claude_config(host);
             let place = (&client, clone.as_path(), config.as_deref());
+            for worker in &workers {
+                let row = followed_row(&rows, worker.id.as_deref(), Some(&worker.session_id));
+                read.insert(worker.item.clone(), session_activity(row));
+            }
             for worker in workers {
                 let row = followed_row(&rows, worker.id.as_deref(), Some(&worker.session_id));
                 let now = words(row);
@@ -2307,6 +2330,12 @@ pub(super) async fn poll(
                 if out.send(outcome).is_err() {
                     return;
                 }
+            }
+        }
+        if read != told {
+            told = read;
+            if !sessions.sessions_read(told.clone()).await {
+                return;
             }
         }
     }

@@ -4,7 +4,7 @@
  * subject (`fromStore`, `hex`, `prMove`, `questionCard`, `questionColumn`, `items`, `request`, `messages`, `inboxDocs`,
  * `time`, `spoken`, `commands`, `types`, `cell`, `ask`, `held`, `question`, `mergeCard`, `cleanUpCard`, `disputeCard`, `splitCard`, `setupCard`, `planCard`, `reportCard`, `brainstorm`, `workspace`,
  * `historyWords`, `prLines`, `folder`, `step`, `batches`, `addWork`, `sources`, `batchMenu`, `batchReport`, `nextDay`, `ratingLine`, `flowLayers`, `fullPrompt`, `flowFile`,
- * `recommended`, `questionQueue`, `territory`, `flower`, `workerChoice`); this module
+ * `recommended`, `questionQueue`, `territory`, `flower`, `workerChoice`, `agents`); this module
  * calls them and does not restate them.
  */
 import type { EngineState } from "../protocol/generated/EngineState";
@@ -12,6 +12,7 @@ import type { EngineStatus } from "../protocol/generated/EngineStatus";
 import type { HostView } from "../protocol/generated/HostView";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { ItemView } from "../protocol/generated/ItemView";
+import type { SessionActivity } from "../protocol/generated/SessionActivity";
 import type { BatchId } from "../protocol/generated/BatchId";
 import type { BatchView } from "../protocol/generated/BatchView";
 import type { Timestamp } from "../protocol/generated/Timestamp";
@@ -29,7 +30,8 @@ import { type QuestionCard, questionCard } from "./questionCard";
 import { type StoredCommand, type HudItem, type StoredQuestion, awaitsAnswer } from "./types";
 import { doneToday, isPaused, type AnyHistory } from "./workspace";
 import { waitsOf } from "./held";
-import { ratingInFlight, startInFlight } from "./starting";
+import { ratingInFlight, sessionOf, startInFlight } from "./starting";
+import { agentsLine, lineCounts, type AgentsLine, type LineCounts } from "./agents";
 import { umbrellaPlaceFor } from "./territory";
 
 /** The engine states in which the HUD cannot reach Jarvis: the app has no live engine to talk to. */
@@ -93,6 +95,10 @@ export type ViewModel = {
   reactorState: ReactorState;
   /** How many cells each group holds: the reactor's arcs (board 0.2 d). */
   groups: GroupCounts;
+  /** The counts line's words (issue #102): "working" the agents that run, every other in-step cell waiting. */
+  line: LineCounts;
+  /** The agents that run now against the ticked machines' agents at once (issue #102), beside the usage line. */
+  agents: AgentsLine;
   /** How many Items merged since local midnight, as of the snapshot (`doneToday`): the counts line's last word. */
   doneToday: number;
   hexes: Hex[];
@@ -113,7 +119,7 @@ export type ViewModelInput = {
   items: readonly (HudItem & { history?: AnyHistory })[];
   questions: readonly StoredQuestion[];
   commands: readonly StoredCommand[];
-  hosts: readonly Pick<HostView, "name" | "state">[];
+  hosts: readonly Pick<HostView, "name" | "state" | "settings">[];
   parked: ReadonlySet<ItemId>;
   /** The snapshot's views of the Items (`itemViews`): each one's batch mark, whether its start is in flight and why it waits. None: no mark line, no start in flight, no hold. */
   itemViews?: Partial<Record<ItemId, ItemView>>;
@@ -123,15 +129,18 @@ export type ViewModelInput = {
   now: number;
 };
 
-/** The state word of a workspace that holds a snapshot (`ReactorState`). */
-function reactorStateOf(workspace: Pick<Workspace, "paused">, items: ViewModelInput["items"], offline: boolean): ReactorState {
+/**
+ * The state word of a workspace that holds a snapshot (`ReactorState`): `working` while a Worker is `working` and the
+ * engine did not read its session idle (issue #102), also under an open card.
+ */
+function reactorStateOf(workspace: Pick<Workspace, "paused">, items: readonly (HudItem & { session?: SessionActivity })[], offline: boolean): ReactorState {
   if (offline) {
     return "offline";
   }
   if (isPaused(workspace)) {
     return "paused";
   }
-  return items.some((item) => item.worker?.state === "working") ? "working" : "waiting";
+  return items.some((item) => item.worker?.state === "working" && item.session !== "idle") ? "working" : "waiting";
 }
 
 /**
@@ -140,6 +149,11 @@ function reactorStateOf(workspace: Pick<Workspace, "paused">, items: ViewModelIn
  */
 export function groupsUnderChip(groups: GroupCounts, cells: readonly Pick<Hex, "label">[], shown: ChipValue): GroupCounts {
   return shown === ALL ? groups : groupCounts(cells.map((cell) => cell.label));
+}
+
+/** The counts line under the shown chip, as `groupsUnderChip` (issue #102: "working" the agents that run). */
+export function lineUnderChip(line: LineCounts, cells: readonly Pick<Hex, "label" | "runsAgent">[], shown: ChipValue): LineCounts {
+  return shown === ALL ? line : lineCounts(cells);
 }
 
 export function toViewModel({ workspace, items, questions, commands, hosts, parked, itemViews, batchViews, engine, now }: ViewModelInput): ViewModel {
@@ -153,13 +167,16 @@ export function toViewModel({ workspace, items, questions, commands, hosts, park
     .filter(inHive(workspace))
     .map((item) => {
       const id = itemId(item);
-      const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(itemViews, id), ratingInFlight: ratingInFlight(itemViews, id), ...waitsOf(itemViews, id) }, sources);
+      const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(itemViews, id), ratingInFlight: ratingInFlight(itemViews, id), ...waitsOf(itemViews, id), ...sessionOf(itemViews, id) }, sources);
       return hexFor(item, facts, { chip: chip(item), mark: batchMark(itemViews?.[id]), ...umbrellaPlace(item) });
     })
     .toSorted(byActionability({ openQuestions }));
+  const agents = agentsLine(hexes, hosts);
   return {
-    reactorState: workspace ? reactorStateOf(workspace, items, offline) : "booting",
+    reactorState: workspace ? reactorStateOf(workspace, items.map((item) => ({ ...item, ...sessionOf(itemViews, itemId(item)) })), offline) : "booting",
     groups: groupCounts(workspace ? hexes.map((hex) => hex.label) : []),
+    line: lineCounts(workspace ? hexes : []),
+    agents,
     doneToday: workspace ? doneToday(items, now) : 0,
     hexes,
     chips: batchChips(workspace, items, batchViews),

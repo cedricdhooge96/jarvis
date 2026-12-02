@@ -31,7 +31,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::host::HostName;
-use super::item::{Item, WorkerState};
+use super::item::{Item, SessionActivity, WorkerState};
 use super::transcript::TranscriptTail;
 use super::worker::WorkerName;
 
@@ -224,6 +224,19 @@ pub(crate) fn turn(row: Option<&AgentRow>) -> Turn {
         Some("blocked" | "done" | "stopped") => Turn::Ended,
         _ if matches!(status, None | Some("idle")) => Turn::Ended,
         _ => Turn::Working,
+    }
+}
+
+/// Whether the session whose row is `row` (none: gone) runs an agent now (issue #102): busy
+/// only while its turn is [`Turn::Working`] (mid-turn, or right after its start). A settled
+/// `working`/`idle` row is idle: booting for a second or two, or a turn that ended or was
+/// cut (a usage limit) while the session lives on, which only its tail tells apart.
+#[must_use]
+pub(crate) fn session_activity(row: Option<&AgentRow>) -> SessionActivity {
+    if turn(row) == Turn::Working {
+        SessionActivity::Busy
+    } else {
+        SessionActivity::Idle
     }
 }
 
@@ -553,10 +566,11 @@ mod tests {
     use super::{
         AgentRow, CLOCK_SKEW, ReconcileOn, Reconciled, Turn, UserWait, WaitingFor, adoptable,
         adoptable_unstored, adopted, ageless, followed, is_background, is_claude_id, parse_rows,
-        reconcile, started_since, tail_decides, told_by_tail, turn, turn_told, user_wait,
+        reconcile, session_activity, started_since, tail_decides, told_by_tail, turn, turn_told,
+        user_wait,
     };
     use crate::domain::host::HostName;
-    use crate::domain::item::{Item, Worker, WorkerState};
+    use crate::domain::item::{Item, SessionActivity, Worker, WorkerState};
     use crate::domain::transcript::{PendingCall, TranscriptTail};
 
     const CLONE: &str = "/home/me/src/demo";
@@ -676,6 +690,34 @@ mod tests {
         let rows = parse_rows(json).unwrap().rows;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "e5f6a7b8");
+    }
+
+    /// Issue #102: only a session mid-turn (or right after its start) runs an agent; a live
+    /// session whose turn ended or was cut (a usage limit), one that waits on the user and a
+    /// gone one run none.
+    #[test]
+    fn a_session_is_busy_only_mid_turn() {
+        let busy = |fields: &Value| session_activity(Some(&row("a1", "gh-1", fields)));
+        assert_eq!(busy(&json!({})), SessionActivity::Busy, "busy/working");
+        assert_eq!(
+            busy(&json!({"pid": null, "status": null, "cwd": CLONE})),
+            SessionActivity::Busy,
+            "just started"
+        );
+        assert_eq!(
+            busy(&json!({"status": "idle"})),
+            SessionActivity::Idle,
+            "idle/working: booting, or its turn ended (stopped at the usage limit)"
+        );
+        assert_eq!(
+            busy(&json!({"status": "waiting", "state": "blocked", "waitingFor": "input needed"})),
+            SessionActivity::Idle
+        );
+        assert_eq!(
+            busy(&json!({"status": "idle", "state": "done"})),
+            SessionActivity::Idle
+        );
+        assert_eq!(session_activity(None), SessionActivity::Idle, "gone");
     }
 
     #[test]

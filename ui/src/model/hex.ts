@@ -8,6 +8,7 @@ import { type Tone, type HudItem, type GateWords, type StoredQuestion, awaitsAns
 import { repoAndNumber, itemId } from "./items";
 import { type PrMove, gateWordsOf, prMoveOf, gateLabel } from "./prMove";
 import { LOOSE, type ChipValue } from "./batches";
+import { jarvisActs } from "./step";
 
 /** What line 2 of a cell shows: the Item's short name, its PR, its Worker's port, or the token the HUD does not know. */
 type Line2 = "pr" | "repo" | "port" | "token";
@@ -22,6 +23,7 @@ const LINE2: Record<CellWord, Line2> = {
   QA: "repo",
   "MERGE?": "repo",
   WORKING: "port",
+  IDLE: "port",
   STARTING: "port",
   "MACHINE DOWN": "port",
   "PR · CI": "pr",
@@ -71,6 +73,7 @@ const CELL_TONES: Record<CellWord, Tone> = {
   STARTING: "working",
   "PR · CI": "working",
   "ON OTHERS": "working",
+  IDLE: "idle",
   "WAITS FOR MERGE": "idle",
   TODO: "idle",
   HELD: "idle",
@@ -119,6 +122,8 @@ export type Hex = {
   umbrellas: readonly ItemId[];
   /** What a territory's counts line names it by, should it lead one (issue #45): its batch's mark when it is its batch's epic (`E40`), else `#<n>`. */
   epicName: string;
+  /** Its agent runs a turn and the cell says so (issue #102): WORKING by its Worker or Agent, not by Jarvis's own work. */
+  runsAgent: boolean;
 };
 
 /** Where a cell is in the workspace: its batch chip and its mark (`batches.ts`), and its umbrellas (`territory.ts`). */
@@ -126,7 +131,7 @@ export type CellPlace = Pick<Hex, "chip" | "mark"> & Partial<Pick<Hex, "umbrella
 
 const NO_PLACE: CellPlace = { chip: LOOSE, mark: null };
 
-const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false };
+const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false };
 
 /**
  * The cell of one item: its state (`cellState`, from the Item and its `facts`), line 2, accessible title, the four
@@ -152,6 +157,7 @@ export function hexFor(item: HudItem, facts: CellFacts = NO_FACTS, place: CellPl
     prNumber: item.pr?.number ?? null,
     umbrellas: [],
     epicName: `#${item.n}`,
+    runsAgent: state.word === "WORKING" && jarvisActs(item) === null,
     ...place,
   };
 }

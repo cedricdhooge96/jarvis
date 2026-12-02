@@ -33,6 +33,7 @@ import batchJson from "./liveBatch.sample.json";
 import parity from "../../../fixtures/parity.json";
 import linesJson from "../../../fixtures/hud-lines.json";
 import type { HostView } from "../protocol/generated/HostView";
+import type { ItemId } from "../protocol/generated/ItemId";
 import { LOCAL_HOST } from "../transport/localHost";
 
 import { actionabilityRank, cellName, cellTone, hexFor, isBlockedCell } from "./hex";
@@ -128,6 +129,8 @@ describe("toViewModel", () => {
     expect(viewModel).toEqual({
       reactorState: "booting",
       groups: { "needs-you": 0, working: 0, waits: 0, problem: 0, done: 0 },
+      line: { "needs-you": 0, working: 0, waits: 0, problem: 0 },
+      agents: { running: 0, limit: 0 },
       doneToday: 0,
       hexes: [],
       chips: [],
@@ -196,6 +199,31 @@ describe("toViewModel", () => {
     expect(viewModel.groups).toEqual({ "needs-you": 0, working: 1, waits: 0, problem: 0, done: 1 });
   });
 
+
+  // Issue #102: "agents <running> of <limit>" beside the usage, the limit the ticked machines' agents at once; the counts
+  // line's "working" the agents that run, an idle session's Item waiting.
+  test("counts the running agents against the limit", () => {
+    const hosts: HostView[] = [
+      { ...SAMPLE_HOST, settings: { ...SAMPLE_HOST.settings, agentsAtOnce: 2, agents: true } },
+      { ...SAMPLE_HOST, name: "Build box", settings: { ...SAMPLE_HOST.settings, agentsAtOnce: 3, agents: false } },
+    ];
+    const working = (n: number) => itemWith({ id: `acme-demo-${n}`, n, pr: null, step: "implement", next: "", worker: { state: "working", port: null, host: "This machine" } });
+    const viewModel = toViewModel({ hosts, parked: new Set(),
+      engine: READY,
+      workspace,
+      items: [working(1), working(2), working(3)],
+      questions: [],
+      commands: [],
+      itemViews: { ["acme-demo-1" as ItemId]: { batchMark: null, startInFlight: false, session: "busy" }, ["acme-demo-2" as ItemId]: { batchMark: null, startInFlight: false, session: "idle" } },
+      now: NEXT_WAKE_MS,
+    });
+
+    // The session not read goes by the stored state: two WORKING cells, two agents, the limit the ticked machine's.
+    expect(viewModel.agents).toEqual({ running: 2, limit: 2 });
+    expect(viewModel.hexes.map((hex) => hex.label).toSorted()).toEqual(["IDLE", "WORKING", "WORKING"]);
+    expect(viewModel.line).toEqual({ "needs-you": 0, working: 2, waits: 1, problem: 0 });
+    expect(viewModel.groups).toEqual({ "needs-you": 0, working: 2, waits: 1, problem: 0, done: 0 });
+  });
 
   test("marks the hex of an item with an open question as a question", () => {
     const viewModel = toViewModel({ hosts: [], parked: new Set(),
@@ -307,7 +335,7 @@ describe("hexFor", () => {
   // Item 15 of the improvements, Ruling I-4: a Worker whose start has not landed (no host yet) is STARTING, in the
   // working tone; Review Focus 1: a start that failed or a Worker not new never is.
   test("a start in flight is STARTING, in the working tone", () => {
-    const inFlight = { asks: [], hostDown: false, held: null, paused: false, startInFlight: true, ratingInFlight: false };
+    const inFlight = { asks: [], hostDown: false, held: null, paused: false, startInFlight: true, ratingInFlight: false, sessionIdle: false };
     const starting = hexFor(itemWith({ class: "todo", pr: null, worker: { state: "working", port: 3105, host: "local" } }), inFlight);
     expect([starting.label, starting.phoneLabel, cellTone(starting.label)]).toEqual(["STARTING", "STARTS", "working"]);
     expect(starting.line2).toBe("101 · :3105");
@@ -1251,7 +1279,7 @@ describe("actionabilityRank", () => {
 
   // Ruling 2-R23: a gate's Question names no one Item, so a START? cell ranks by its state, with the other asks.
   test("ranks a START? cell first, with the open questions, not with the TODO work", () => {
-    const start = hexFor(itemWith({ ...idle, class: "todo" }), { asks: ["start"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false });
+    const start = hexFor(itemWith({ ...idle, class: "todo" }), { asks: ["start"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false });
     expect(start.label).toBe("START?");
     expect(actionabilityRank(start, { openQuestions: [] })).toBe(1);
   });
@@ -1864,7 +1892,7 @@ describe("isBlockedCell", () => {
     const blocked = hexFor(itemWith({ class: "blocked", worker: null, pr: null }));
     const failed = hexFor(itemWith({ class: "in-review", worker: { state: "failed", port: null } }));
     const working = hexFor(itemWith({ class: "blocked", worker: { state: "working", port: 3101 } }));
-    const asking = hexFor(itemWith({ class: "blocked", worker: null, pr: null }), { asks: ["question"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false });
+    const asking = hexFor(itemWith({ class: "blocked", worker: null, pr: null }), { asks: ["question"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false });
 
     expect([blocked, failed, working, asking].map(isBlockedCell)).toEqual([true, true, false, false]);
   });

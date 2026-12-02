@@ -826,6 +826,41 @@ fn a_live_row_with_the_items_name_is_adopted_and_no_bg_runs() {
     );
 }
 
+/// Issue #102: the snapshot says whether a Worker's session runs a turn, as the agents poll
+/// reads its row. A busy row is `busy`; once the session stops mid-turn and lives on idle (a
+/// usage limit, its turn not ended in its tail) it is `idle`, while the Worker stays `working`.
+#[test]
+fn the_snapshot_says_whether_a_workers_session_runs_a_turn() {
+    let site = Site::new();
+    let fake = fake();
+    let (mut engine, answered) = answered(&site, &fake, 1);
+    plant_row(&site, "fake-planted1", "gh-17", &site.clone_path("demo"));
+    testkit::workers::update_rows(site.claude_config(), |rows| {
+        for row in rows.iter_mut().filter(|row| row["id"] == "fake-planted1") {
+            row["status"] = json!("busy");
+        }
+    })
+    .unwrap();
+    let session = |frame: &Value| frame["itemViews"]["acme-demo-17"]["session"].clone();
+
+    engine.yes(&answered, "1793534400005-answer-g");
+    let busy = engine.until(|frame| session(frame) == "busy");
+    assert_eq!(item(&busy, "acme-demo-17")["worker"]["state"], "working");
+
+    testkit::workers::update_rows(site.claude_config(), |rows| {
+        for row in rows.iter_mut().filter(|row| row["id"] == "fake-planted1") {
+            row["status"] = json!("idle");
+        }
+    })
+    .unwrap();
+    let idle = engine.until(|frame| session(frame) == "idle");
+    assert_eq!(
+        item(&idle, "acme-demo-17")["worker"]["state"],
+        "working",
+        "the stored state is the Worker's, the session's turn the live fact"
+    );
+}
+
 #[test]
 fn the_items_own_stored_row_does_not_stop_a_start() {
     let site = Site::new();

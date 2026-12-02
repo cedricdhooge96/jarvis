@@ -16,8 +16,8 @@ use crate::domain::tools::{ToolAction, ToolCommand};
 use crate::domain::{
     AccountFit, AskId, BatchId, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState, HoldLine,
     HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId,
-    PAIR_BY_ITSELF_DEFAULT, PairedBy, QuestionId, RepoName, StartWait, TestStep, Timestamp,
-    test_passed,
+    PAIR_BY_ITSELF_DEFAULT, PairedBy, QuestionId, RepoName, SessionActivity, StartWait, TestStep,
+    Timestamp, test_passed,
 };
 use crate::helper::clones::{CloneEntry, CloneRoot};
 use crate::host::HostCandidate;
@@ -125,6 +125,13 @@ pub struct ItemView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub waits: Option<StartWait>,
+    /// Whether its Worker's session runs a turn now (issue #102), as the agents poll last read
+    /// it: `busy` runs an agent, `idle` runs none (its turn ended or was cut, or it waits on the
+    /// user). Absent when not read: no Worker, a Worker not followed, its machine not read.
+    /// The HUD's WORKING and its running agents read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session: Option<SessionActivity>,
 }
 
 /// What the snapshot derives for one batch.

@@ -12,6 +12,7 @@ import type { Question } from "../protocol/generated/Question";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { RequestType } from "../protocol/generated/RequestType";
 import type { RowChoice } from "../protocol/generated/RowChoice";
+import type { SessionActivity } from "../protocol/generated/SessionActivity";
 import type { StartWait } from "../protocol/generated/StartWait";
 import type { Source } from "../protocol/generated/Source";
 import type { Timestamp } from "../protocol/generated/Timestamp";
@@ -74,6 +75,8 @@ export type StoredItem = Omit<Item, "links" | "next" | "history"> & {
   ratingInFlight?: boolean;
   /** Why its start waits: the engine's `itemViews[id].waits` (Ruling R43, `waitsOf`); absent when nothing holds it. */
   waits?: StartWait;
+  /** Whether its agent session runs a turn: the engine's `itemViews[id].session` (issue #102, `sessionOf`); absent when not read. */
+  session?: SessionActivity;
 };
 
 /**

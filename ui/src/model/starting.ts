@@ -2,6 +2,7 @@
  * whose answer has not landed (board 4.5, Ruling R48). */
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { ItemView } from "../protocol/generated/ItemView";
+import type { StoredItem } from "./types";
 
 /**
  * Whether Item `id`'s start is in flight: the engine's own fact, `itemViews[id].startInFlight` (P3 Task 7, Ruling R14).
@@ -22,4 +23,14 @@ export function startInFlight(itemViews: Partial<Record<ItemId, Pick<ItemView, "
  */
 export function ratingInFlight(itemViews: Partial<Record<ItemId, Pick<ItemView, "ratingInFlight">>> | undefined, id: ItemId): boolean {
   return itemViews?.[id]?.ratingInFlight === true;
+}
+
+/**
+ * Item `id`'s agent session as the engine last read it (issue #102): `itemViews[id].session`, `busy` while a turn runs and
+ * `idle` while none does, to spread on its stored Item. None when the engine did not read it: the HUD then goes by the
+ * Worker's stored state.
+ */
+export function sessionOf(itemViews: Partial<Record<ItemId, Pick<ItemView, "session">>> | undefined, id: ItemId): Pick<StoredItem, "session"> {
+  const session = itemViews?.[id]?.session;
+  return session === undefined ? {} : { session };
 }
