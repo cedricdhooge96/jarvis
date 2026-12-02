@@ -1,5 +1,5 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
-import { PAIR_COLUMNS } from "./columns";
+import { PAIR_COLUMNS } from "./gridColumns";
 import { Label } from "./Label";
 import { recipe } from "./recipe";
 import { textLine } from "./textLine";

@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { FIT_COLUMNS } from "./columns";
+import { FIT_COLUMNS } from "./gridColumns";
 import { recipe } from "./recipe";
 
 /**
