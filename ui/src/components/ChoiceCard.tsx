@@ -37,7 +37,9 @@ export type ChoiceCardProps = QuestionCardProps & {
  * usage window it asks about as a bar (`Meter`) under its options, its reset time the evidence under the bar. Board 5.7's
  * approaches (a choice with `notes`, Ruling R19) show each name over its note (`OptionRow.Approach`). A plan is no plain card:
  * the Plan card (`PlanCard`) has its own body. A design pick shows its one Design artifact as a link once, above the
- * artboards its options name (`link`, issue #26), as the MERGE? card shows its PR's links.
+ * artboards its options name (`link`, issue #26), as the MERGE? card shows its PR's links. A Worker's choice (issue #62:
+ * Yes and No, or its own options) adds Other as its last radio: a press checks it and opens the free answer with its
+ * paperclip, focused, and sends nothing; a press on an option sends it at once, as on any choice.
  */
 export function ChoiceCard({ question, card, drafts, answering, writable, send, now, queue, onAnswered, onClarified, onNotice }: ChoiceCardProps) {
   const { isSending, reply } = useReply({
@@ -91,6 +93,11 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
   const isRadioGroup = card.kind === "choice" && card.options.length > 0;
   // Every plain card keeps its free answer, the window card too (P3 Task 17); a confirm has no clarify (`canClarify`).
   const takesText = card.allowsText;
+  // Issue #62: a Worker's choice offers its free answer as the last radio, Other, which opens the field (a draft keeps it
+  // open); any other card shows the field under its options.
+  const asksOther = takesText && isRadioGroup && "freeAnswer" in card && card.freeAnswer === "other";
+  const [otherChosen, setOtherChosen] = useState(() => draft !== "");
+  const showsField = takesText && (!asksOther || otherChosen);
   // Issue #25: on an open card the recommended option says why, with its evidence under it, so no loose line repeats it.
   const why = isOpen && card.recommendedIndex >= 0 && "why" in card && card.why !== undefined ? card.why : null;
   const withWhy = (index: number, row: ReactNode) =>
@@ -131,6 +138,7 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
               disabled={isLocked}
               onClick={() => {
                 setPressed(index);
+                setOtherChosen(false);
                 answer(option);
               }}
               >
@@ -138,6 +146,24 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
               </OptionRow.Radio>,
             ),
           )}
+          {asksOther ? (
+            <OptionRow.Radio
+              index={card.options.length}
+              recommended={false}
+              chosen={otherChosen}
+              id={`option-${card.id}-other`}
+              data-action="other"
+              data-question={card.id}
+              disabled={isLocked}
+              onClick={() => {
+                // Nothing is sent: the field opens, and takes the focus once it is there.
+                focusesAnswer.current = true;
+                setOtherChosen(true);
+              }}
+            >
+              Other
+            </OptionRow.Radio>
+          ) : null}
         </OptionRow.Group>
       ) : card.options.length > 0 ? (
         <Card.Options>
@@ -172,7 +198,7 @@ export function ChoiceCard({ question, card, drafts, answering, writable, send, 
       {"window" in card && card.window ? <Meter label={card.window.span} percent={card.window.percent} /> : null}
       {/* A Brainstorm session's card names its flow in its head: its "asked by worker" line says nothing more (board 5.7). */}
       {card.evidence && why === null && !isSessionChoice(question) ? <Card.Evidence>{card.evidence}</Card.Evidence> : null}
-      {isOpen && takesText ? (
+      {isOpen && showsField ? (
         <TextForm
           hooks={{ "data-action": "answer-text", "data-question": card.id }}
           id={`answer-${card.id}`}

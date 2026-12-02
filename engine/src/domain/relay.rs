@@ -581,7 +581,8 @@ pub(crate) fn words_of(doc: &InboxDoc, state: &HudState) -> Option<Words> {
     }
 }
 
-/// Whether `question` is a Worker's own Question: a `text` Question whose `evidence` is
+/// Whether `question` is a Worker's own Question: a `text` Question, or a `choice` (a yes or
+/// no, or the Worker's own options, issue #62), whose `evidence` is
 /// [`asked_by_worker`](super::worker::asked_by_worker)'s form: `asked by worker ` and a
 /// Worker name, or its input wait's (`worker::is_input_wait`, user-flow P2 Task 6), or a
 /// Brainstorm session's card (`brainstorm::is_card`, P4 Task 8): its answer is queued for the
@@ -593,7 +594,7 @@ pub(crate) fn is_workers_question(question: &Question) -> bool {
     if is_input_wait(question) || super::brainstorm::is_card(question) {
         return true;
     }
-    let Question::Text { evidence, .. } = question else {
+    let (Question::Text { evidence, .. } | Question::Choice { evidence, .. }) = question else {
         return false;
     };
     evidence
@@ -1587,6 +1588,43 @@ mod tests {
             "asked by worker -x".clone_into(evidence);
         }
         assert!(!is_workers_question(&not_a_name));
+    }
+
+    /// Issue #62: a Worker's yes or no is a `choice` asked by the Worker: its answer, "Yes" or the
+    /// user's own text, is queued for the Worker and quoted as a text answer's words are.
+    #[test]
+    fn a_workers_choice_is_its_question_and_its_answer_is_quoted_as_the_users_words() {
+        let yes_no: Question = serde_json::from_value(json!({
+            "kind": "choice", "item": "acme-demo-17", "question": "Add the index?",
+            "recommended": "Yes", "evidence": "asked by worker gh-17", "options": ["Yes", "No"],
+            "draft": null, "askedAt": ASKED
+        }))
+        .unwrap();
+        assert!(is_workers_question(&yes_no));
+        let hud = state(
+            vec![("acme-demo-17", item("acme/demo", 17, "todo"))],
+            vec![("acme-demo-17-1", yes_no)],
+        );
+        let mut yes = answer(
+            "acme-demo-17-1",
+            ASKED,
+            "2026-11-05T10:00:00Z",
+            false,
+            false,
+        );
+        if let InboxDoc::Answer { answer, .. } = &mut yes {
+            "Yes".clone_into(answer);
+        }
+        let inbox = BTreeMap::from([(InboxId::new("a-yes").unwrap(), yes)]);
+        let docs = queued(&hud, &inbox, &item_id("acme-demo-17"));
+        let words: Vec<Words> = docs
+            .iter()
+            .filter_map(|(_, doc)| words_of(doc, &hud))
+            .collect();
+        assert_eq!(
+            queue_text("", &words),
+            "The user answered your question \"Add the index?\" on the HUD: \"Yes\""
+        );
     }
 
     #[test]
