@@ -624,8 +624,8 @@ test("a sheet sits at the window's foot, its full width, under the accent's edge
   });
 });
 
-// Issue #6: a page section's help opens under its lead from the ? at the lead's end.
-test("a page Dialog.Section with help puts About <title> after its lead, and its words under the lead once pressed", async () => {
+// Issue #6: a page section's help is the ? at its lead's end; issue #61: its words show in a popover, nothing moves.
+test("a page Dialog.Section with help puts Help: <title> after its lead, and its words in a popover once pressed", async () => {
   render(
     <Dialog.Section look="page" title="Repositories" lead="What Jarvis may do." help="Each repository Jarvis works in.">
       <p>acme/demo</p>
@@ -633,13 +633,16 @@ test("a page Dialog.Section with help puts About <title> after its lead, and its
   );
   const section = screen.getByRole("region", { name: "Repositories" });
   const head = section.querySelector<HTMLElement>("[data-part=section-head]")!;
-  const toggle = within(head).getByRole("button", { name: "About Repositories" });
+  const toggle = within(head).getByRole("button", { name: "Help: Repositories" });
   const text = head.querySelector<HTMLElement>("[data-part=help]")!;
   expect(text.checkVisibility()).toBe(false);
+  const height = head.getBoundingClientRect().height;
 
   await userEvent.click(toggle);
-  expect([text.checkVisibility(), text.textContent]).toEqual([true, "Each repository Jarvis works in."]);
-  expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(head.querySelector<HTMLElement>("[data-part=lead]")!.getBoundingClientRect().bottom);
+  expect([text.matches(":popover-open"), text.textContent]).toEqual([true, "Each repository Jarvis works in."]);
+  expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(toggle.getBoundingClientRect().bottom);
+  // Over the page: the head keeps its height.
+  expect(head.getBoundingClientRect().height).toBe(height);
 });
 
 // A lead that wraps on a phone puts its ? at the section's right edge: the ?'s 44px hit area stays inside the section, so
@@ -657,7 +660,7 @@ test("on a phone the ? at the end of a page Dialog.Section's long lead keeps its
       </Dialog.Section>,
     );
     const section = screen.getByRole("region", { name: "Limits and usage" });
-    const toggle = within(section).getByRole("button", { name: "About Limits and usage" });
+    const toggle = within(section).getByRole("button", { name: "Help: Limits and usage" });
     const edge = section.getBoundingClientRect().right;
     expect(toggle.getBoundingClientRect().width, "a 44px target").toBe(44);
     expect(toggle.getBoundingClientRect().right, "the ? at the end of the lead's line").toBeGreaterThan(edge - 44);

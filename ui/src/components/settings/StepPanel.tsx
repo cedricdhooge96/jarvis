@@ -21,7 +21,7 @@ import type { RunWhen } from "../../protocol/generated/RunWhen";
 import type { StepOptions } from "../../protocol/generated/StepOptions";
 import type { StepView } from "../../protocol/generated/StepView";
 import { Button } from "../ui/Button";
-import { useHelp } from "../ui/Help";
+import { Help } from "../ui/Help";
 import { MonoChip } from "../ui/MonoChip";
 import { Pane } from "../ui/Pane";
 import { ReadOnlyValue } from "../ui/ReadOnlyValue";
@@ -138,7 +138,7 @@ export type StepPanelFrameProps = {
   chips: ReactNode;
   /** `data-own` of an own step's panel: `new` before it is added, `step` after. */
   own?: "new" | "step";
-  /** What the step does, when it runs, an example (issue #6): a ? beside the heading ("About step 9 Review") opens it under the head; none for an own step. */
+  /** What the step does, when it runs, an example (issue #6): a ? beside the heading ("Help: step 9 Review") shows it in a popover (issue #61); none for an own step. */
   help?: string;
   children: ReactNode;
 };
@@ -149,7 +149,6 @@ export type StepPanelFrameProps = {
  */
 export function StepPanelFrame({ step, number, name, head, chips, own, help: helpWords, children }: StepPanelFrameProps) {
   const headingId = useId();
-  const help = useHelp(`${number.toLowerCase()} ${name}`, helpWords);
   return (
     <div
       role="group"
@@ -162,9 +161,8 @@ export function StepPanelFrame({ step, number, name, head, chips, own, help: hel
       <Cluster>
         {head === "shown" ? <PanelHeading id={headingId} lead={number} name={name} /> : null}
         {chips}
-        {help.toggle}
+        <Help about={`${number.toLowerCase()} ${name}`} words={helpWords} />
       </Cluster>
-      {help.text}
       {children}
     </div>
   );

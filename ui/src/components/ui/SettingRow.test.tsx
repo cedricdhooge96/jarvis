@@ -363,8 +363,9 @@ test("place fill gives the control the rest of the words' line at the wide break
   });
 });
 
-// Issue #6: a row's help opens on a press of the ? beside its name, and its words then sit inside the row, under its control.
-test("a row's help: About <label> beside the name, its words inside the row under the control once pressed", async () => {
+// Issue #6: a row's help is a ? beside its name; issue #61: its words show at once in a popover, over the page, and
+// the row keeps its height.
+test("a row's help: Help: <label> beside the name, its words in a popover over the row once pressed; the row does not grow", async () => {
   await at(1440, 900, async () => {
     render(
       <SettingRow.Grid>
@@ -374,23 +375,25 @@ test("a row's help: About <label> beside the name, its words inside the row unde
       </SettingRow.Grid>,
     );
     const row = screen.getByRole("group", { name: "Parts" });
-    const toggle = within(row).getByRole("button", { name: "About Parts" });
+    const toggle = within(row).getByRole("button", { name: "Help: Parts" });
     const label = row.querySelector<HTMLElement>("[data-part=label]")!.getBoundingClientRect();
     // On the name's line, after it.
     expect(toggle.getBoundingClientRect().left).toBeGreaterThanOrEqual(label.right);
     expect(Math.abs(toggle.getBoundingClientRect().top + toggle.getBoundingClientRect().height / 2 - (label.top + label.height / 2))).toBeLessThanOrEqual(2);
     const text = row.querySelector<HTMLElement>("[data-part=help]")!;
     expect(text.checkVisibility()).toBe(false);
+    expect(toggle.getAttribute("aria-describedby")).toBe(text.id);
+    const height = row.getBoundingClientRect().height;
 
     await userEvent.click(toggle);
-    expect(text.checkVisibility()).toBe(true);
+    expect(text.matches(":popover-open")).toBe(true);
     expect(text.textContent).toBe("A folder of a monorepo with checks of its own.");
-    expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(screen.getByRole("textbox", { name: "Parts" }).getBoundingClientRect().bottom);
-    expect(row.contains(text)).toBe(true);
+    expect(text.getBoundingClientRect().top).toBeGreaterThanOrEqual(toggle.getBoundingClientRect().bottom);
+    expect(row.getBoundingClientRect().height).toBe(height);
   });
 });
 
-test("a row with no help has no About", () => {
+test("a row with no help has no ?", () => {
   render(<Rows />);
-  expect(screen.queryByRole("button", { name: /^About/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Help:/ })).toBeNull();
 });

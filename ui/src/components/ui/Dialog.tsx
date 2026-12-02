@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref, type RefObject } from "react";
-import { HELP_LINE, useHelp } from "./Help";
+import { Help, HELP_LINE } from "./Help";
 import { Label } from "./Label";
 import { IconButton, type IconButtonProps } from "./IconButton";
 import { BackIcon, CloseIcon, LockIcon } from "./LineIcon";
@@ -399,8 +399,8 @@ export type DialogSectionProps = Omit<ComponentProps<"section">, "className" | "
   /** A `page`'s line under its heading: what the section is for; none by default. */
   lead?: ReactNode;
   /**
-   * A `page`'s help (issue #6): more of what it holds, when Jarvis reads it, an example. A ? at its lead's end ("About
-   * <title>") opens it under the lead; none by default (and none without a lead).
+   * A `page`'s help (issue #6): more of what it holds, when Jarvis reads it, an example. A ? at its lead's end ("Help:
+   * <title>") shows it at once in a popover (`Help`, issue #61); none by default (and none without a lead).
    */
   help?: string;
   /** A `page` the viewer only reads: its tag ("Read only · changed at the desktop") and the line that says why; none by default. */
@@ -436,7 +436,7 @@ const readOnlyTag = recipe({
  */
 function DialogSection({ title, look = "caption", titleShown = "wide", lead, help: helpWords, readOnly, children, ...section }: DialogSectionProps) {
   const headingId = useId();
-  const help = useHelp(title, lead === undefined || lead === null ? undefined : helpWords);
+  const hasHelp = lead !== undefined && lead !== null && helpWords !== undefined && helpWords !== "";
   return (
     <section {...section} aria-labelledby={headingId} className="flex flex-col gap-2.5">
       {look === "caption" ? (
@@ -448,7 +448,7 @@ function DialogSection({ title, look = "caption", titleShown = "wide", lead, hel
           <h3 id={headingId} tabIndex={-1} className={pageHeading({ shown: titleShown })}>
             {title}
           </h3>
-          {lead === undefined || lead === null ? null : help.toggle === null ? (
+          {lead === undefined || lead === null ? null : !hasHelp ? (
             <p data-part="lead" className={textLine({ tone: "muted" })}>
               {lead}
             </p>
@@ -457,10 +457,9 @@ function DialogSection({ title, look = "caption", titleShown = "wide", lead, hel
               <p data-part="lead" className={textLine({ tone: "muted" })}>
                 {lead}
               </p>
-              {help.toggle}
+              <Help about={title} words={helpWords} />
             </div>
           )}
-          {help.text}
           {readOnly === undefined || readOnly === null ? null : (
             <div data-part="read-only-note" className={readOnlyNote()}>
               <span data-part="read-only-tag" className={readOnlyTag()}>
