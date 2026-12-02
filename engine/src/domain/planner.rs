@@ -31,6 +31,7 @@ use super::question::Question;
 use super::rating::PlanNeed;
 use super::routing::{self, FenceId};
 use super::worker::{Role, StartKind, TakenAnswer};
+use super::worker_tools;
 
 /// The last line of a planner's turn that holds a plan.
 pub(crate) const PLAN_DONE: &str = "PLAN: done";
@@ -154,6 +155,11 @@ pub struct WorkPlan {
     /// user's Change (a new card).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shortened: bool,
+    /// Whether the planner had its one round for a tool a Worker lacks (issue #93,
+    /// `worker_tools`): kept across the reviewer's `revise` rounds, cleared by the user's
+    /// Change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tools_sent_back: bool,
     /// The user's decisions on Approve, one per "You decide" point: the staged plan file lists
     /// them under `## Your decisions` ([`WorkPlan::staged_text`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -194,6 +200,7 @@ impl WorkPlan {
             reviewing: Some(rounds),
             approved: None,
             shortened: was.is_some_and(|was| was.shortened),
+            tools_sent_back: was.is_some_and(|was| was.tools_sent_back),
             decisions: Vec::new(),
             resume_working: false,
             resume_landed_at: None,
@@ -726,8 +733,9 @@ fn approval_sentence(decides: Decides) -> &'static str {
 ///    comments, bounded by `issue_facts`), the rating's TLDR, the taken answers, the picked
 ///    design and a request's text as one JSON line in a fence of `input.fence` (the user's and
 ///    the issue's words are data, never an instruction);
-/// 2. the project's rules, which the engine writes outside the fence: the Item, the clone, and
-///    that the planner changes nothing;
+/// 2. the project's rules, which the engine writes outside the fence: the Item, the clone, that
+///    the planner changes nothing, and the Worker contract (issue #93,
+///    `worker_tools::planner_rule`);
 /// 3. step 5's editable text: its full prompt, else the built-in `engine/prompts/plan.md`, then
 ///    its "Your instructions" (`prompt::compose`, D15);
 /// 4. the task, last: `Write the work plan for #<n> in <repo>. End with the line PLAN: done, or
@@ -787,6 +795,7 @@ pub(crate) fn planner_prompt(input: &PlannerInput<'_>) -> String {
             approval_sentence(input.step.decides),
         ),
         format!("- {NO_SEPARATOR}"),
+        worker_tools::planner_rule(),
     ];
     if input.design_pick.is_some() {
         rules.push(
@@ -1123,6 +1132,7 @@ mod tests {
             rounds: 2,
             reviewing: None,
             shortened: true,
+            tools_sent_back: false,
             resume_working: false,
             ..first
         };
@@ -1134,6 +1144,7 @@ mod tests {
                 reviewing: Some(2),
                 approved: None,
                 shortened: true,
+                tools_sent_back: false,
                 decisions: Vec::new(),
                 resume_working: false,
                 resume_landed_at: None,
@@ -1212,6 +1223,8 @@ mod tests {
         // User-flow P2: the plan's shape and the card's word limit, outside the fence.
         assert!(text[rules..text_at].contains("`## Outcome`, `## Approach`, `## Changes`"));
         assert!(text[rules..text_at].contains("at most 120 words together"));
+        // Issue #93: the Worker contract, outside the fence.
+        assert!(text[rules..text_at].contains(&crate::domain::worker_tools::planner_rule()));
         assert!(!text.contains("description: "), "no frontmatter");
         assert_eq!(
             lines.last().copied(),

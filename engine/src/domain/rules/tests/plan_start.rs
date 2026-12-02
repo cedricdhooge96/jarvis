@@ -33,6 +33,7 @@ fn work_plan(approved: bool) -> WorkPlan {
         reviewing: (!approved).then_some(0),
         approved: approved.then_some(PlanApprover::User),
         shortened: false,
+        tools_sent_back: false,
         decisions: Vec::new(),
         resume_working: false,
         resume_landed_at: None,

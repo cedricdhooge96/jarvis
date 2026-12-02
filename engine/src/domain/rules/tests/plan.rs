@@ -18,6 +18,7 @@ use crate::domain::planner::{PLAN_REFUSED, PlanApprover, approved_plan};
 use crate::domain::rating::PlanNeed;
 use crate::domain::routing::PlanOutcome;
 use crate::domain::worker::Role;
+use crate::domain::worker_tools;
 
 /// A plan in the card's shape whose six fields hold `outcome` and one "You decide" point.
 fn shaped(outcome: &str) -> String {
@@ -189,6 +190,58 @@ fn a_short_card_goes_to_the_reviewer_at_once() {
         }]
     );
     assert!(!plan_of(&patch.state.unwrap()).shortened);
+}
+
+/// Issue #93: a plan that tells the Worker to use `AskUserQuestion`, a tool a Worker does not
+/// have, goes back to the planner one time before any review, with the tool and its Jarvis
+/// form (a `QUESTION:` line).
+#[test]
+fn a_plan_that_names_a_tool_the_worker_lacks_goes_back_once() {
+    let (patch, _) = ends_on(&shaped(
+        "The Worker asks the user with AskUserQuestion which column to sort by.",
+    ));
+
+    assert!(
+        !patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ReviewPlan { .. })),
+        "{:?}",
+        patch.work
+    );
+    let (_, then) = stop_of(&patch);
+    let Some(Work::Resume { text: sent, .. }) = then else {
+        panic!("{:?}", patch.work)
+    };
+    assert!(sent.starts_with(worker_tools::TOOLS_LEAD), "{sent}");
+    assert!(sent.contains("AskUserQuestion"), "{sent}");
+    assert!(sent.contains("`QUESTION:"), "{sent}");
+    let next = patch.state.unwrap();
+    let plan = plan_of(&next);
+    assert_eq!((plan.tools_sent_back, plan.reviewing), (true, None));
+    let tools = worker_tools::named_in("AskUserQuestion");
+    assert_eq!(
+        lines_of(&next, ITEM, &worker_tools::tools_sent_back(&tools)),
+        1
+    );
+}
+
+/// Issue #93: the plan written again goes to the reviewer even when it still names the tool:
+/// one round only.
+#[test]
+fn the_plan_written_again_goes_to_the_reviewer_whatever_it_names() {
+    let (patch, inbox) = ends_on(&shaped("The Worker calls AskUserQuestion."));
+    let sent_back = patch.state.unwrap();
+
+    let patch = resumed_and_ended_on(&sent_back, &inbox, &shaped("Still AskUserQuestion."));
+
+    assert_eq!(
+        patch.work,
+        [Work::ReviewPlan {
+            item: item_id(ITEM),
+            round: 0
+        }]
+    );
 }
 
 /// Spec §9.8 ruling 1: the reviewer's `approve` asks the user's Plan card (its review

@@ -761,6 +761,7 @@ pub(crate) fn take_plan_answer(
             let plan = it.plan.as_mut()?;
             plan.rounds = 0;
             plan.shortened = false;
+            plan.tools_sent_back = false;
             plan.reviewing = None;
             if it.next.as_deref() == Some(WAITS_FOR_ANSWER) {
                 it.next = None;

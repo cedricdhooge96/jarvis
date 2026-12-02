@@ -40,6 +40,7 @@ use super::repo_settings::RepoSettings;
 use super::routing::{self, FenceId, RoutedRole, Tier};
 use super::rules::Work;
 use super::worker::TakenAnswer;
+use super::worker_tools;
 
 /// The reviewer's word on a plan.
 // The variants carry no doc comments: `schemars` writes a documented unit variant as a `oneOf`
@@ -272,6 +273,7 @@ pub(crate) fn plan_review_prompt(input: &ReviewInput<'_>) -> String {
          `findings` (one string per finding; for `approve`, only minor ones or none) and \
          `question` (what only the user can decide; empty unless you doubt)."
             .to_owned(),
+        worker_tools::reviewer_rule(),
     ];
     if input.request.is_some() {
         rules.push(
