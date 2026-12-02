@@ -3,6 +3,7 @@ import { Mark, type MarkProps } from "./Mark";
 import { Label, type LabelProps } from "./Label";
 import { recipe } from "./recipe";
 import { textLine } from "./textLine";
+import { FIT_COLUMNS } from "./columns";
 import { FOCUS_RING } from "./focusRing";
 
 const PANEL = "flex flex-col gap-2 bg-surface-page p-3 text-sm/[inherit] max-wide:text-sm";
@@ -121,15 +122,21 @@ function PaneActions({ look = "ruled", ...props }: Omit<ComponentProps<"div">, "
   return <div {...props} className={paneActions({ look })} />;
 }
 
-/** The list's columns: one, or two side by side at the wide breakpoint (a host test's eight steps). */
+/**
+ * The list's columns: one, two side by side at the wide breakpoint (a host test's eight steps), or as many as fit
+ * (`fit`, `FIT_COLUMNS`: Settings' machine cards, issue #60), each item its own height.
+ */
 const list = recipe({
   base: "grid gap-2",
-  variants: { columns: { one: "", two: "wide:grid-cols-2 wide:gap-x-6" } },
+  variants: { columns: { one: "", two: "wide:grid-cols-2 wide:gap-x-6", fit: `items-start gap-x-3 gap-y-3 ${FIT_COLUMNS}` } },
   defaults: { columns: "one" },
 });
 
-/** The list of a Settings section's rows (Ruling C25: Hosts among them), 8px apart; `columns="two"` pairs them on a desktop. */
-function PaneList({ ref, columns = "one", ...rest }: Omit<ComponentProps<"ul">, "className" | "style" | "ref"> & { ref?: Ref<HTMLUListElement>; columns?: "one" | "two" }) {
+/**
+ * The list of a Settings section's rows (Ruling C25: Hosts among them), 8px apart; `columns="two"` pairs them on a
+ * desktop, `columns="fit"` lays them side by side as the width grows (one on a phone, two at 1440, more on a wider one).
+ */
+function PaneList({ ref, columns = "one", ...rest }: Omit<ComponentProps<"ul">, "className" | "style" | "ref"> & { ref?: Ref<HTMLUListElement>; columns?: "one" | "two" | "fit" }) {
   return <ul ref={ref} {...rest} className={list({ columns })} />;
 }
 

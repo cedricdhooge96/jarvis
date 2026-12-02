@@ -37,6 +37,7 @@ import { ShownSettingRow } from "./settings/ShownSettingRow";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { CardHead } from "./ui/CardHead";
+import { Columns } from "./ui/Columns";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Dialog } from "./ui/Dialog";
 import { Ink } from "./ui/Ink";
@@ -312,39 +313,46 @@ export function GatewaySection({ gateway, settings, onStage, send, clock, role, 
           }}
         />
       )}
-      {/* Served, the pane wears the accent's edge: Jarvis serves it (board 7.4, board 0.1's cyan). */}
-      {served ? <Pane.Selected data-part="tailscale">{paneBody}</Pane.Selected> : <Pane as="div" data-part="tailscale">{paneBody}</Pane>}
-      <ReasonList reasons={reasons} data-part="gateway-reasons" />
-      <Pane.Label>Paired devices</Pane.Label>
-      <DeviceList
-        gateway={gateway}
-        clock={clock}
-        readOnly={readOnly}
-        revokes={revokes}
-        revokeButtons={revokeButtons}
-        onRevoke={(device, button) => {
-          revokeFocus.current = button;
-          setRevoking({ device, isAsking: true });
-        }}
-      />
-      {/* Issue #10: the desktop's switch for what paired devices may change; a remote tab reads it only (the engine refuses it from there). */}
-      {devicesChange === undefined ? (
-        <Pane.Note tone="plain" data-part="devices-change">{`${DEVICES_CHANGE_WORDS}: ${gateway.devicesChangeWhatRuns ? "on" : "off"}`}</Pane.Note>
-      ) : (
-        <ShownSettingRow shown={devicesChange} hint={DEVICES_CHANGE_HINT}>
-          <Switch
-            checked={devicesChange.value === true}
-            tone={devicesChange.tone === "staged" ? "staged" : "live"}
-            label={devicesChange.value === true ? "On" : "Off"}
-            aria-label={DEVICES_CHANGE_WORDS}
-            data-action="devices-change"
-            onCheckedChange={(on) => onStage(REMOTE_DEVICES_CHANGE_KEY, on)}
+      {/* Tailscale's pane and the paired devices side by side as the width grows (issue #60). */}
+      <Columns>
+        <Stack gap="normal">
+          {/* Served, the pane wears the accent's edge: Jarvis serves it (board 7.4, board 0.1's cyan). */}
+          {served ? <Pane.Selected data-part="tailscale">{paneBody}</Pane.Selected> : <Pane as="div" data-part="tailscale">{paneBody}</Pane>}
+          <ReasonList reasons={reasons} data-part="gateway-reasons" />
+        </Stack>
+        <Stack gap="normal" data-part="paired-devices">
+          <Pane.Label>Paired devices</Pane.Label>
+          <DeviceList
+            gateway={gateway}
+            clock={clock}
+            readOnly={readOnly}
+            revokes={revokes}
+            revokeButtons={revokeButtons}
+            onRevoke={(device, button) => {
+              revokeFocus.current = button;
+              setRevoking({ device, isAsking: true });
+            }}
           />
-        </ShownSettingRow>
-      )}
-      <Pane.Note tone="muted" data-part="device-may">
-        {deviceMayLine(gateway)}
-      </Pane.Note>
+          {/* Issue #10: the desktop's switch for what paired devices may change; a remote tab reads it only (the engine refuses it from there). */}
+          {devicesChange === undefined ? (
+            <Pane.Note tone="plain" data-part="devices-change">{`${DEVICES_CHANGE_WORDS}: ${gateway.devicesChangeWhatRuns ? "on" : "off"}`}</Pane.Note>
+          ) : (
+            <ShownSettingRow shown={devicesChange} hint={DEVICES_CHANGE_HINT}>
+              <Switch
+                checked={devicesChange.value === true}
+                tone={devicesChange.tone === "staged" ? "staged" : "live"}
+                label={devicesChange.value === true ? "On" : "Off"}
+                aria-label={DEVICES_CHANGE_WORDS}
+                data-action="devices-change"
+                onCheckedChange={(on) => onStage(REMOTE_DEVICES_CHANGE_KEY, on)}
+              />
+            </ShownSettingRow>
+          )}
+          <Pane.Note tone="muted" data-part="device-may">
+            {deviceMayLine(gateway)}
+          </Pane.Note>
+        </Stack>
+      </Columns>
       <ConfirmDialog
         open={revoking.isAsking}
         title={`Revoke ${revoking.device?.name ?? ""}?`}

@@ -47,9 +47,10 @@ const pagePart = recipe({
       head: "flex shrink-0 items-center justify-between gap-3 border-b border-edge px-5 py-3 wide:col-span-2",
       nav: "shrink-0 wide:col-start-1 wide:row-span-2 wide:row-start-2 wide:min-h-0 wide:overflow-y-auto",
       // `relative`: what it holds out of the flow (a visually hidden label) scrolls with it, never past the dialog.
-      // Its content stops at the container's 6xl (1152px), at its left: on a very wide window a row's
-      // label and its control stay near; at 1440 × 900 the content is narrower than that.
-      main: "relative min-h-0 flex-1 overflow-y-auto p-5 *:max-w-6xl wide:col-start-2 wide:row-start-2",
+      // Its content takes the whole width beside the rail, up to ultra-wide (issue #60): a section lays its parts out
+      // in columns that come as the width grows (`Columns`), and its running text keeps a readable measure, 65
+      // characters at most (`max-w-prose` on each paragraph), so no line runs the width of a 3440px window.
+      main: "relative min-h-0 flex-1 overflow-y-auto p-5 wide:col-start-2 wide:row-start-2 [&_p]:max-w-prose",
       foot: "shrink-0 wide:col-start-2 wide:row-start-3",
     },
   },

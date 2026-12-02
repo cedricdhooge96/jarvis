@@ -344,6 +344,7 @@ function PageDialog({ open = true, onClose = () => {} }: { open?: boolean; onClo
       </Dialog.Nav>
       <Dialog.Main data-part="page-main">
         <input aria-label="Agents" />
+        <p data-part="page-prose">{"Running text that would run the whole width of the window. ".repeat(40)}</p>
         <div style={{ height: 4000 }} />
       </Dialog.Main>
       <Dialog.Foot data-part="page-foot">
@@ -383,22 +384,33 @@ test("a page dialog fills the window at the wide breakpoint, with no border: the
   }
 });
 
-test("on a very wide window a page dialog still fills it, but the main's content stops at the container's 6xl (1152px), at the main's left", async () => {
+test("on a very wide window, up to ultra-wide, the main's content takes the whole width beside the rail, and running text keeps a readable measure (issue #60)", async () => {
   const size = [window.innerWidth, window.innerHeight] as const;
   try {
-    await page.viewport(2560, 1440);
-    render(<PageDialog />);
-    const dialog = screen.getByRole("dialog", { name: "Settings" });
-    const main = part("page-main").getBoundingClientRect();
-    const content = part("page-main").lastElementChild!.getBoundingClientRect();
-    const wide = { dialog: dialog.getBoundingClientRect().width, content: content.width, left: content.left - main.left };
-    await page.viewport(1440, 900);
-    const atDesktop = part("page-main").lastElementChild!.getBoundingClientRect().width;
-    const mainAtDesktop = part("page-main").getBoundingClientRect().width;
+    for (const [width, height] of [
+      [1440, 900],
+      [2560, 1440],
+      [3440, 1440],
+    ] as const) {
+      await page.viewport(width, height);
+      render(<PageDialog />);
+      const main = part("page-main").getBoundingClientRect();
+      const content = part("page-main").lastElementChild!.getBoundingClientRect();
+      const prose = part("page-prose");
+      const measure = Number.parseFloat(getComputedStyle(prose).maxWidth);
+      const em = Number.parseFloat(getComputedStyle(prose).fontSize);
 
-    expect(wide).toEqual({ dialog: 2560, content: 1152, left: 20 });
-    // Narrower than the bound, the content takes the main's width less its padding.
-    expect(atDesktop).toBe(Math.min(1152, mainAtDesktop - 40));
+      expect({ width, dialog: screen.getByRole("dialog", { name: "Settings" }).getBoundingClientRect().width, content: content.width, left: content.left - main.left }).toEqual({
+        width,
+        dialog: width,
+        content: main.width - 40,
+        left: 20,
+      });
+      // About 75 characters at most: no paragraph runs the width of an ultra-wide window.
+      expect(prose.getBoundingClientRect().width, `${width}`).toBeCloseTo(measure, 1);
+      expect(measure / em, `${width}`).toBeLessThanOrEqual(48);
+      unmountAll();
+    }
   } finally {
     await page.viewport(...size);
   }

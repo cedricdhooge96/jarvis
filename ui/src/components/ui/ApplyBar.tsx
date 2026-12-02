@@ -29,12 +29,12 @@ const heading = recipe({
 
 /**
  * The bar's content, in the DOM order words, buttons, Dismiss, so the keys go as a desktop shows
- * it; up to the container's 6xl (1152px), as the section's content above it (`Dialog.Main`). At
+ * it; the bar's whole width, as the section's content above it (`Dialog.Main`, issue #60). At
  * the wide breakpoint one row: the words, the buttons, Dismiss. Below it the grid places Dismiss
  * beside the words (its row, its own column) and the buttons under both, by layout alone.
  */
 const layout = recipe({
-  base: "grid max-w-6xl min-w-0 flex-1 items-start gap-3 wide:items-center wide:gap-x-5",
+  base: "grid min-w-0 flex-1 items-start gap-3 wide:items-center wide:gap-x-5",
   variants: {
     dismiss: {
       with: "grid-cols-[minmax(0,1fr)_auto] wide:grid-cols-[minmax(0,1fr)_auto_auto]",

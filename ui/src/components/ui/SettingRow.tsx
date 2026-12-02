@@ -116,10 +116,16 @@ const back = recipe({ base: "col-start-2 row-start-3 flex justify-self-end @3xl:
  * A card of setting rows (`Grid`): one column on a narrow card, five on a wide one that its `fill` rows share
  * (`subgrid`): the words' 12rem with the row's inset and the space after them, the fields, a line's action, the chips and
  * Reset, each part after the field 16px from the one before it, so a column no row fills takes no room. Each part but a
- * `fill` row takes the card's width. The card is the width container its rows ask (`@3xl`, 48rem).
+ * `fill` row takes the card's width. The card is the width container its rows ask (`@3xl`, 48rem). From the container's
+ * 7xl (80rem: an ultra-wide window's Settings, issue #60) its rows sit two a line, each on five columns of its own, so
+ * no field runs the width of the window; a part that is no row (a note, a link) still takes the whole width.
  */
 const card = recipe({ base: "@container min-w-0", variants: {}, defaults: {} });
-const cardColumns = recipe({ base: "grid min-w-0 grid-cols-1 [&>*]:col-span-full @3xl:grid-cols-[--spacing(55)_minmax(0,1fr)_auto_auto_auto]", variants: {}, defaults: {} });
+const cardColumns = recipe({
+  base: "grid min-w-0 grid-cols-1 [&>*]:col-span-full @3xl:grid-cols-[--spacing(55)_minmax(0,1fr)_auto_auto_auto] @7xl:grid-cols-[repeat(2,--spacing(55)_minmax(0,1fr)_auto_auto_auto)] @7xl:[&>[role=group]]:col-span-5",
+  variants: {},
+  defaults: {},
+});
 
 /** The lines of a list in a `fill` row's slot (`Lines`), each a `Line` on the slot's two columns. */
 const lines = recipe({ base: "col-span-full grid min-w-0 grid-cols-subgrid gap-y-1 [&>*]:col-span-full", variants: {}, defaults: {} });

@@ -252,22 +252,25 @@ test("place fill sets the words, the control's first line, the aside, Reset and 
 // its field earlier than the others'; a line's action (Remove) has a column of its own, so its field ends there too.
 test("the fill rows of one Grid end their fields at one right edge, whatever their aside, Reset and line actions", async () => {
   await at(1440, 900, () => {
+    // In 1440's Settings main, beside the rail: one row a line (two from 80rem, issue #60).
     render(
-      <SettingRow.Grid>
-        <SettingRow label="Install" mark="" tone="default" place="fill" aside={<span>DEFAULT</span>}>
-          <input aria-label="Install" />
-        </SettingRow>
-        <SettingRow label="Checks" mark="staged" tone="staged" place="fill" back="layer" onUseDefault={() => undefined} aside={<span>FOUND · PACKAGE.JSON</span>}>
-          <SettingRow.Lines>
-            <SettingRow.Line action={<button type="button">Remove</button>}>
-              <input aria-label="Check 1" />
-            </SettingRow.Line>
-          </SettingRow.Lines>
-        </SettingRow>
-        <SettingRow label="PR template" mark="" tone="default" place="fill" aside={<span>PROPOSED</span>}>
-          <input aria-label="PR template" />
-        </SettingRow>
-      </SettingRow.Grid>,
+      <div style={{ width: 1100 }}>
+        <SettingRow.Grid>
+          <SettingRow label="Install" mark="" tone="default" place="fill" aside={<span>DEFAULT</span>}>
+            <input aria-label="Install" />
+          </SettingRow>
+          <SettingRow label="Checks" mark="staged" tone="staged" place="fill" back="layer" onUseDefault={() => undefined} aside={<span>FOUND · PACKAGE.JSON</span>}>
+            <SettingRow.Lines>
+              <SettingRow.Line action={<button type="button">Remove</button>}>
+                <input aria-label="Check 1" />
+              </SettingRow.Line>
+            </SettingRow.Lines>
+          </SettingRow>
+          <SettingRow label="PR template" mark="" tone="default" place="fill" aside={<span>PROPOSED</span>}>
+            <input aria-label="PR template" />
+          </SettingRow>
+        </SettingRow.Grid>
+      </div>,
     );
     const right = (name: string) => Math.round(screen.getByRole("textbox", { name }).getBoundingClientRect().right);
     const left = (name: string) => Math.round(screen.getByRole("textbox", { name }).getBoundingClientRect().left);
@@ -277,6 +280,38 @@ test("the fill rows of one Grid end their fields at one right edge, whatever the
     const chips = [...document.querySelectorAll<HTMLElement>("[data-part=aside]")].map((aside) => Math.round(aside.getBoundingClientRect().left));
     expect(new Set(chips).size).toBe(1);
   });
+});
+
+// Issue #60: a card of rows uses an ultra-wide window: from the container's 7xl (80rem) its rows sit two a line, each
+// half on the card's five columns, so no field runs 2000px long; a note or a link still takes the card's width.
+test("a Grid at least 80rem wide lays its rows out two a line, each half on its own columns; a note takes the whole width", () => {
+  const card = (width: number) => {
+    render(
+      <div style={{ width }}>
+        <SettingRow.Grid>
+          {["Install", "Checks", "Dev server", "PR template"].map((label) => (
+            <SettingRow key={label} label={label} mark="" tone="default" place="fill" aside={<span>DEFAULT</span>}>
+              <input aria-label={label} />
+            </SettingRow>
+          ))}
+          <p data-testid="note">A change applies at the next poll.</p>
+        </SettingRow.Grid>
+      </div>,
+    );
+    const box = (name: string) => screen.getByRole("textbox", { name }).getBoundingClientRect();
+    const shape = {
+      // Install and Checks share a line; Dev server starts the next one under Install, PR template under Checks.
+      sideBySide: Math.round(box("Install").top) === Math.round(box("Checks").top) && box("Checks").left > box("Install").right,
+      secondLine: Math.round(box("Dev server").top) === Math.round(box("PR template").top) && Math.round(box("Dev server").left) === Math.round(box("Install").left),
+      note: Math.round(screen.getByTestId("note").getBoundingClientRect().width),
+    };
+    unmountAll();
+    return shape;
+  };
+
+  expect(card(2200)).toEqual({ sideBySide: true, secondLine: true, note: 2200 });
+  // Narrower than 80rem (1440's content), one row a line, as before.
+  expect(card(1100)).toEqual({ sideBySide: false, secondLine: false, note: 1100 });
 });
 
 // Board P1-T-B on a phone: the control goes under the name, its chip and Reset on the line under it, Reset at its end.

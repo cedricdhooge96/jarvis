@@ -1,4 +1,5 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
+import { FIT_COLUMNS } from "./columns";
 import { Label } from "./Label";
 import { recipe } from "./recipe";
 import { textLine } from "./textLine";
@@ -14,10 +15,10 @@ const group = recipe({
 });
 const buttons = recipe({ base: "ml-auto flex min-w-0 flex-wrap items-center gap-2", variants: {}, defaults: {} });
 
-/** The bordered list, each row ruled off from the one before it. */
-const list = recipe({ base: "m-0 list-none border border-edge bg-surface-page p-0", variants: {}, defaults: {} });
-/** One action: its words, and its button at the line's end, under the words on a short line. */
-const item = recipe({ base: "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 p-3 not-first:border-t not-first:border-edge", variants: {}, defaults: {} });
+/** The list: its actions side by side as the width grows (issue #60, `FIT_COLUMNS`), one under another on a phone. */
+const list = recipe({ base: `m-0 grid list-none items-stretch gap-2 p-0 ${FIT_COLUMNS}`, variants: {}, defaults: {} });
+/** One action, a bordered box: its words, and its button at the line's end, under the words on a short line. */
+const item = recipe({ base: "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border border-edge bg-surface-page p-3", variants: {}, defaults: {} });
 const words = recipe({ base: "flex min-w-0 flex-1 basis-60 flex-col gap-0.5", variants: {}, defaults: {} });
 const title = recipe({ base: "font-semibold text-fg", variants: {}, defaults: {} });
 const action = recipe({ base: "ml-auto flex flex-none items-center", variants: {}, defaults: {} });
@@ -67,8 +68,8 @@ function ActionsGroup({ label, look, children }: { label: string; look: "row" | 
 }
 
 /**
- * The same group as a list (Settings Task 10, About and Quit): `ACTIONS_LABEL` over a bordered list
- * of `ActionsList.Item`s, each an action's title, one sentence of what it does, and its button.
+ * The same group as a list (Settings Task 10, About and Quit): `ACTIONS_LABEL` over a list of bordered
+ * `ActionsList.Item`s, side by side as the width grows, each an action's title, one sentence of what it does, and its button.
  */
 function ActionsListRoot({ children }: { children: ReactNode }) {
   return (
