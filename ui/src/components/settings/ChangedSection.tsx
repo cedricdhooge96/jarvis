@@ -1,6 +1,7 @@
 import type { ShownSetting } from "../../model/settings/rows";
 import type { SettingKey } from "../../model/settings/settings";
 import { CHANGED_LEAD, CHANGED_NOTE } from "../../model/settings/sections";
+import { Columns } from "../ui/Columns";
 import { Dialog } from "../ui/Dialog";
 import { ShownSettingLink } from "./ShownSettingRow";
 
@@ -24,7 +25,8 @@ export function ChangedSection({ settings, onOpen, onUseDefault }: ChangedSectio
       {settings.length === 0 ? (
         <Dialog.Note>Every setting is at its default.</Dialog.Note>
       ) : (
-        <div className="min-w-0">
+        // The links side by side as the width grows (issue #60): Changed can list a hundred settings.
+        <Columns look="rows">
           {settings.map((shown) => (
             <ShownSettingLink
               key={shown.setting.key}
@@ -33,7 +35,7 @@ export function ChangedSection({ settings, onOpen, onUseDefault }: ChangedSectio
               {...(shown.linkUseDefault ? { onUseDefault: () => onUseDefault(shown.setting.key) } : {})}
             />
           ))}
-        </div>
+        </Columns>
       )}
       <Dialog.Note>{CHANGED_NOTE}</Dialog.Note>
     </Dialog.Section>

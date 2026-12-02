@@ -308,24 +308,24 @@ test("the mode and the list are the Permissions tab's: no row of theirs in the S
   await waitFor(() => expect(setupDocs(app).at(-1)?.rows.install).toBe("pnpm install --x"));
 });
 
-// Issue #6: every Setup row says what it does on a press of its About, and the section says what it holds.
-test("each Setup row and the section open their help: About Parts says what a part is", async () => {
+// Issue #6: every Setup row says what it does from its ?, and the section says what it holds (issue #61: in a popover).
+test("each Setup row and the section show their help: Help: Parts says what a part is", async () => {
   await openSite();
   for (const label of ["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "Board words"]) {
-    expect(within(rowOf(label)).getByRole("button", { name: `About ${label}` }), label).toBeTruthy();
+    expect(within(rowOf(label)).getByRole("button", { name: `Help: ${label}` }), label).toBeTruthy();
   }
   const text = rowOf("Parts").querySelector<HTMLElement>("[data-part=help]")!;
   expect(text.checkVisibility()).toBe(false);
 
-  await userEvent.click(within(rowOf("Parts")).getByRole("button", { name: "About Parts" }));
+  await userEvent.click(within(rowOf("Parts")).getByRole("button", { name: "Help: Parts" }));
 
   expect(text.checkVisibility()).toBe(true);
   expect(text.textContent).toBe(SETUP_HELP.parts);
-  // The section's own About, under its lead.
-  await userEvent.click(within(section().querySelector<HTMLElement>("[data-part=section-head]")!).getByRole("button", { name: "About Repositories" }));
+  // The section's own ?, at its lead's end.
+  await userEvent.click(within(section().querySelector<HTMLElement>("[data-part=section-head]")!).getByRole("button", { name: "Help: Repositories" }));
   expect(section().querySelector<HTMLElement>("[data-part=section-head] [data-part=help]")?.checkVisibility()).toBe(true);
   // The Permissions and Machines tabs' rows have theirs.
-  for (const name of ["About Mode", "About Always allowed in acme/site", "About Machines"]) {
+  for (const name of ["Help: Mode", "Help: Always allowed in acme/site", "Help: Machines"]) {
     expect(section().querySelector(`[aria-label="${name}"]`), name).not.toBeNull();
   }
 });

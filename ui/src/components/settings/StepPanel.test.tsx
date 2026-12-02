@@ -348,7 +348,7 @@ test("a step and each of its values open their help", async () => {
   await openFlows();
   await select("review");
 
-  await userEvent.click(within(panel()).getByRole("button", { name: "About step 9 Review" }));
+  await userEvent.click(within(panel()).getByRole("button", { name: "Help: step 9 Review" }));
   const stepHelp = [...panel().querySelectorAll<HTMLElement>("[data-part=help]")].find((each) => each.textContent === STEP_HELP.review);
   expect(stepHelp?.checkVisibility()).toBe(true);
   for (const [name, help] of [
@@ -356,10 +356,10 @@ test("a step and each of its values open their help", async () => {
     ["Run when", FIELD_HELP.runWhen],
     ["If it fails", FIELD_HELP.ifFails],
   ] as const) {
-    await userEvent.click(within(row(name)).getByRole("button", { name: `About ${name}` }));
+    await userEvent.click(within(row(name)).getByRole("button", { name: `Help: ${name}` }));
     expect(row(name).querySelector<HTMLElement>("[data-part=help]")?.textContent, name).toBe(help);
   }
   await select("publish");
-  await userEvent.click(within(row("Linked PR")).getByRole("button", { name: "About Linked PR" }));
+  await userEvent.click(within(row("Linked PR")).getByRole("button", { name: "Help: Linked PR" }));
   expect(row("Linked PR").querySelector<HTMLElement>("[data-part=help]")?.textContent).toBe(OPTION_HELP.openPr);
 });
