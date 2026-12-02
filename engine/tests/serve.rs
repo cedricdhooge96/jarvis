@@ -1060,6 +1060,22 @@ fn committed(engine: &mut Engine, frame: &Value) -> (Value, Value) {
     (snapshot, reply)
 }
 
+/// Reads snapshots from `snapshot` (the newest the test holds) on until the first
+/// repository's first clone is in the state `kind`; returns that snapshot. The state, not the
+/// next frame: under load the clone can land before the commit's reply, in the snapshot
+/// `committed` returned (issue #71).
+fn until_first_clone(engine: &Engine, mut snapshot: Value, kind: &str) -> Value {
+    let deadline = Instant::now() + READ_TIMEOUT;
+    while snapshot["repos"][0]["clones"][0]["state"]["kind"] != kind {
+        assert!(Instant::now() < deadline, "no clone {kind}: {snapshot}");
+        let frame = engine.next();
+        if frame["type"] == "snapshot" {
+            snapshot = frame;
+        }
+    }
+    snapshot
+}
+
 /// The `local` host of a first start, as `hosts.set` takes it back.
 fn local_host(snapshot: &Value) -> Value {
     let local = snapshot["hosts"]
@@ -2058,21 +2074,13 @@ fn repo_clone_checks_the_repository_the_machine_and_the_tie() {
     let doc = json!({"kind": "repoSetup", "repo": "acme/demo",
         "rows": {"machines": {"kind": "order", "machines": [this_machine()]}},
         "at": "2026-11-28T10:01:00.000Z", "doneAt": null, "note": null});
-    committed(
+    let (tied, _) = committed(
         &mut engine,
         &json!({"type": "inbox.add", "req": "d2", "id": "1795860060000-repoSetup-d", "doc": doc}),
     );
     // The Tie's doc sent the clone itself; Try again while it runs is the same clone, and once
     // the scan found it, it is refused.
-    let deadline = Instant::now() + READ_TIMEOUT;
-    loop {
-        let frame = engine.next();
-        if frame["type"] == "snapshot" && frame["repos"][0]["clones"][0]["state"]["kind"] == "found"
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "no clone landed");
-    }
+    until_first_clone(&engine, tied, "found");
     assert_eq!(
         refused(&mut engine, clone("f", "acme/demo", this_machine())),
         "invalid"
@@ -2098,19 +2106,12 @@ fn a_failed_clone_waits_for_try_again() {
             "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null}})
     };
     let order = json!({"kind": "order", "machines": [this_machine()]});
-    committed(
+    let (tied, _) = committed(
         &mut engine,
         &tie("a", "1795860000000", json!({"machines": order})),
     );
     let state = |snapshot: &Value| snapshot["repos"][0]["clones"][0]["state"]["kind"].clone();
-    let deadline = Instant::now() + READ_TIMEOUT;
-    loop {
-        let frame = engine.next();
-        if frame["type"] == "snapshot" && state(&frame) == "failed" {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the clone did not fail");
-    }
+    until_first_clone(&engine, tied, "failed");
 
     engine.send(&tie(
         "b",
