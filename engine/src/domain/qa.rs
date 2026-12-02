@@ -369,6 +369,7 @@ fn test_of(k: usize, value: &Value) -> Result<QaTest, QaRefusal> {
         steps,
         expected: text_of(object, &id, "expected")?,
         result,
+        automated: None,
         id,
     })
 }
@@ -412,6 +413,7 @@ pub(crate) fn qa_question(
         },
         round,
         tests: plan.tests,
+        automated: None,
         asked_at: now.clone(),
     }
 }
@@ -455,7 +457,11 @@ fn open_qa_questions(
 }
 
 /// Whether no answer was relayed yet to the `qa` Question `id` (`question`).
-fn is_open(inbox: &BTreeMap<InboxId, InboxDoc>, id: &QuestionId, question: &Question) -> bool {
+pub(crate) fn is_open(
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &QuestionId,
+    question: &Question,
+) -> bool {
     !inbox.values().any(|doc| relayed_to(doc, id, question))
 }
 
@@ -1268,6 +1274,7 @@ mod tests {
                         steps: vec!["Open /runs.".to_owned(), "Look at the header.".to_owned()],
                         expected: "A Status column after Name.".to_owned(),
                         result: (id == "QA2").then_some(QaVerdict::Pass),
+                        automated: None,
                     })
                     .collect(),
             })

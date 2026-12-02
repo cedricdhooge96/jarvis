@@ -1,7 +1,9 @@
 //! The `read` frame: one small file under a clone of the last scan, `<config>/skills` or
 //! `<config>/plugins` (spec Section 8; the worker skill's file, D20), or a job's
 //! `<config>/jobs/<id>/state.json` (F8: where a held call's text is, its `needs`), `<id>` a
-//! `claude` id (`domain::agents::is_claude_id`); the rest of `<config>/jobs` is refused.
+//! `claude` id (`domain::agents::is_claude_id`); the rest of `<config>/jobs` is refused. Also a
+//! file the helper's own stage folder holds, `<state dir>/attachments/…` (issue #67: an automated
+//! QA run's screenshots, which the run saves in its staged work folder).
 //!
 //! The path is absolute and has no `..`. A `*` component stands for each entry of its
 //! folder, in name order, depth first, and the first path that is a file wins; it is allowed
@@ -40,7 +42,7 @@ pub(crate) struct Found {
 
 /// Answers a `read` frame: the file at `path`, or none when it is absent, not a file, or
 /// over `max_bytes`. `clones` are the last scan's canonical clones; `config` the helper's
-/// `claude` config folder.
+/// `claude` config folder; `staged` the helper's `<state dir>/attachments` (`stage`'s folder).
 ///
 /// # Errors
 /// `refused` when `max_bytes` is over [`MAX_READ_BYTES`], `path` is relative or has a `..`,
@@ -51,6 +53,7 @@ pub(crate) fn read(
     max_bytes: u64,
     clones: &[PathBuf],
     config: Option<&Path>,
+    staged: Option<&Path>,
 ) -> Result<Option<Found>, Refusal> {
     let refused = |why: &str| {
         Refusal::new(
@@ -76,6 +79,7 @@ pub(crate) fn read(
         roots.push(resolve(&config.join("skills")));
     }
     roots.extend(plugins.clone());
+    roots.extend(staged.map(resolve));
     if let Some(jobs) = config.map(|config| resolve(&config.join("jobs"))) {
         let asked = resolve(path);
         if let Ok(rest) = asked.strip_prefix(&jobs) {
@@ -101,7 +105,7 @@ pub(crate) fn read(
         None if inside_a_clone(&resolve(path), &roots) => roots,
         None => {
             return Err(refused(
-                "not under a scanned clone, <config>/skills, <config>/plugins or a job's state.json",
+                "not under a scanned clone, <config>/skills, <config>/plugins, a job's state.json or the stage folder",
             ));
         }
     };
@@ -239,7 +243,8 @@ mod tests {
                 &config.join("plugins/cache/a*b/SKILL.md"),
                 10,
                 &[],
-                Some(&config)
+                Some(&config),
+                None
             ),
             Ok(None)
         );
@@ -256,7 +261,7 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "x").unwrap();
         assert_eq!(
-            read(&file, 10, &[], Some(&config)),
+            read(&file, 10, &[], Some(&config), None),
             Ok(Some(Found {
                 path: file.clone(),
                 bytes: b"x".to_vec()
@@ -268,12 +273,44 @@ mod tests {
     fn without_a_config_folder_only_the_clones_are_roots() {
         let temp = tempfile::tempdir().unwrap();
         let skills = temp.path().join("config/skills/x/SKILL.md");
-        let refusal = read(&skills, 10, &[], None).unwrap_err();
+        let refusal = read(&skills, 10, &[], None, None).unwrap_err();
         assert_eq!(refusal.code, HelperErrorCode::Refused);
         let star = Path::new("/c/plugins/*/SKILL.md");
         assert_eq!(
-            read(star, 10, &[], None).unwrap_err().code,
+            read(star, 10, &[], None, None).unwrap_err().code,
             HelperErrorCode::Refused
+        );
+    }
+
+    /// Issue #67: a file in the helper's stage folder (an automated QA run's screenshot) reads;
+    /// one beside it, outside the folder, is refused.
+    #[test]
+    fn a_file_in_the_stage_folder_reads_and_one_outside_it_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let staged = temp.path().join("state/attachments");
+        let shot = staged.join("qa-run-acme-demo-17-1/QA1.jpg");
+        fs::create_dir_all(shot.parent().unwrap()).unwrap();
+        fs::write(&shot, "jpeg").unwrap();
+        let outside = temp.path().join("state/other.txt");
+        fs::write(&outside, "x").unwrap();
+
+        assert_eq!(
+            read(&shot, 10, &[], None, Some(&staged)),
+            Ok(Some(Found {
+                path: shot.clone(),
+                bytes: b"jpeg".to_vec()
+            }))
+        );
+        assert_eq!(
+            read(&outside, 10, &[], None, Some(&staged))
+                .unwrap_err()
+                .code,
+            HelperErrorCode::Refused
+        );
+        assert_eq!(
+            read(&shot, 10, &[], None, None).unwrap_err().code,
+            HelperErrorCode::Refused,
+            "no stage folder, no root"
         );
     }
 }

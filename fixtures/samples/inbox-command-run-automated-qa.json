@@ -1,0 +1,8 @@
+{
+  "kind": "command",
+  "type": "runAutomatedQa",
+  "item": "acme-demo-101",
+  "at": "2026-10-29T10:31:00Z",
+  "doneAt": null,
+  "note": null
+}

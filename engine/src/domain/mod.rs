@@ -67,6 +67,7 @@ pub(crate) mod probe;
 pub mod prompt;
 pub mod publish;
 pub mod qa;
+pub mod qa_run;
 mod question;
 #[doc(hidden)]
 pub mod rater_bench;
@@ -149,6 +150,7 @@ pub use pr_merge::BranchDeletion;
 pub(crate) use probe::{BoardChange, GoneAs, ProbeDiff, PullLine, gone_as};
 pub use probe::{BoardProbe, PrKey, ProbeKey, probe_diff};
 pub(crate) use question::question_title;
+pub use question::{QaRun, QaRunResult, QaRunVerdict, QaTest};
 pub use question::{Question, StartRow, StartWait};
 pub use rating::{
     BranchCheck, COST_CAP_STOP, ChangedFile, Comment, LinkedPrFacts, ParentFacts, RATER_BUDGET,

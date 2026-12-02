@@ -1,0 +1,27 @@
+{
+  "kind": "qa",
+  "item": "acme-demo-101",
+  "question": "Test the Export button: 5 tests",
+  "recommended": null,
+  "evidence": "Covers the issue's criteria A1 to A3, the empty state and the phone layout.",
+  "options": [],
+  "draft": null,
+  "env": {
+    "url": "http://localhost:3101/runs",
+    "sha": "4f2c1ab",
+    "login": "admin, admin@acme.test"
+  },
+  "round": 1,
+  "tests": [
+    {"id": "QA1", "criterion": "A1", "role": "admin", "title": "Export sits above the table, right-aligned", "steps": ["Open /runs."], "expected": "An Export button above the table, at its right edge.", "result": null, "automated": {"verdict": "passed", "evidence": "The Export button sits above the table at its right edge.", "screenshot": {"id": "qa-acme-demo-101-1-1793269860000-QA1.jpg", "name": "QA1.jpg", "contentType": "image/jpeg", "sizeBytes": 48211}}},
+    {"id": "QA2", "criterion": "A2", "role": "admin", "title": "runs.csv holds only the visible rows", "steps": ["Filter the list to Failed.", "Press Export."], "expected": "runs.csv has one row per run the list shows.", "result": null, "automated": {"verdict": "failed", "evidence": "runs.csv held 42 rows; the filtered list showed 7.", "screenshot": {"id": "qa-acme-demo-101-1-1793269860000-QA2.jpg", "name": "QA2.jpg", "contentType": "image/jpeg", "sizeBytes": 48211}}},
+    {"id": "QA3", "criterion": "A3", "role": "admin", "title": "Columns keep the table's order", "steps": ["Press Export.", "Open runs.csv in a spreadsheet."], "expected": "One header row, then the columns in the order of the table.", "result": null, "automated": {"verdict": "passed", "evidence": "The header row reads Name, Status, Started, Took, in the table's order.", "screenshot": {"id": "qa-acme-demo-101-1-1793269860000-QA3.jpg", "name": "QA3.jpg", "contentType": "image/jpeg", "sizeBytes": 48211}}},
+    {"id": "QA4", "criterion": "Edge", "role": "admin", "title": "No rows: Export is off and says why", "steps": ["Filter a status with no runs."], "expected": "Export is disabled and a hint says there is nothing to export.", "result": null, "automated": {"verdict": "blocked", "evidence": "No status filter had zero runs in the seed data, so the empty state could not be reached."}},
+    {"id": "QA5", "criterion": "Layout", "role": "admin", "title": "On a phone, Export wraps under the filters", "steps": ["Open /runs at 390 px wide."], "expected": "Export sits under the filters and is 44 px high.", "result": null, "automated": {"verdict": "passed", "evidence": "At 390 px Export wraps under the filters and is 44 px high.", "screenshot": {"id": "qa-acme-demo-101-1-1793269860000-QA5.jpg", "name": "QA5.jpg", "contentType": "image/jpeg", "sizeBytes": 48211}}}
+  ],
+  "automated": {
+    "kind": "done",
+    "at": "2026-10-29T10:31:00Z"
+  },
+  "askedAt": "2026-10-29T10:26:00Z"
+}

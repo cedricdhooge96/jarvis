@@ -303,6 +303,24 @@ impl Site {
 
     /// Every QA author call the fake logged: the `-p` calls whose prompt's first line is the
     /// QA author's.
+    /// The automated QA runs the fake logged (issue #67): the `-p` calls whose prompt is the run's.
+    pub fn qa_run_calls(&self) -> Vec<Value> {
+        let mut calls = self.calls();
+        calls.retain(|call| {
+            call["stdin"]
+                .as_str()
+                .is_some_and(|stdin| stdin.starts_with("Run the automated QA"))
+        });
+        calls
+    }
+
+    /// Writes the fake's automated QA fixture of Item `item` (`claude/qa-run/<item>.json`).
+    pub fn qa_run_as(&self, item: &str, fixture: &Value) {
+        let folder = self.path("claude/qa-run");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{item}.json")), fixture.to_string()).unwrap();
+    }
+
     pub fn qa_calls(&self) -> Vec<Value> {
         let mut calls = self.calls();
         calls.retain(|call| {

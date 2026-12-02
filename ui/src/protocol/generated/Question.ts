@@ -8,6 +8,7 @@ import type { ItemId } from "./ItemId";
 import type { MergeFacts } from "./MergeFacts";
 import type { PlanCard } from "./PlanCard";
 import type { QaEnv } from "./QaEnv";
+import type { QaRun } from "./QaRun";
 import type { QaTest } from "./QaTest";
 import type { SetupCard } from "./SetupCard";
 import type { StartRow } from "./StartRow";
@@ -290,6 +291,10 @@ round: number,
  * The tests.
  */
 tests: Array<QaTest>, 
+/**
+ * The automated QA run, once the user pressed Run automated QA (issue #67).
+ */
+automated?: QaRun, 
 /**
  * When it was asked.
  */

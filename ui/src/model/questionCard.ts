@@ -1,4 +1,5 @@
 /* A Question as its card, and a QA card's marks. */
+import type { QaRunResult } from "../protocol/generated/QaRunResult";
 import type { QaTest } from "../protocol/generated/QaTest";
 import type { QaVerdict } from "../protocol/generated/QaVerdict";
 import type { QuestionId } from "../protocol/generated/QuestionId";
@@ -16,6 +17,41 @@ const MAX_OPTIONS = 5;
 const MAX_QA_TESTS = 12;
 
 const QA_RESULTS = new Set<unknown>(["pass", "fail"]);
+
+const RUN_VERDICTS = new Set<unknown>(["passed", "failed", "blocked"]);
+
+/**
+ * Where a QA card's automated QA run stands (issue #67, the Question's `automated`): none pressed yet, running, done
+ * (each test holds its result), or failed with why.
+ */
+export type QaRunState = { kind: "none" } | { kind: "running" } | { kind: "done" } | { kind: "failed"; reason: string };
+
+/** The run state of a `qa` doc's `automated`; an unknown shape reads as none. */
+function qaRunOf(automated: unknown): QaRunState {
+  if (!automated || typeof automated !== "object") {
+    return { kind: "none" };
+  }
+  const run = automated as Partial<Record<string, unknown>>;
+  if (run["kind"] === "running" || run["kind"] === "done") {
+    return { kind: run["kind"] };
+  }
+  if (run["kind"] === "failed") {
+    return { kind: "failed", reason: typeof run["reason"] === "string" ? run["reason"] : "" };
+  }
+  return { kind: "none" };
+}
+
+/** A test's automated result when it is whole; else none. */
+function runResultOf(value: unknown): QaRunResult | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const result = value as Partial<QaRunResult>;
+  if (!RUN_VERDICTS.has(result.verdict) || typeof result.evidence !== "string") {
+    return undefined;
+  }
+  return { verdict: result.verdict!, evidence: result.evidence, ...(result.screenshot ? { screenshot: result.screenshot } : {}) };
+}
 
 /** The card of a question every kind but `permission`, `plan` and a usable `qa` plan shares: options, one free answer. */
 export type PlainCard = {
@@ -130,6 +166,8 @@ export type QaCard = {
   env: { url: string | null; sha: string | null; login: string | null };
   round: number;
   tests: QaTest[];
+  /** The automated QA run (issue #67): its tests' results are on `tests`. */
+  run: QaRunState;
   evidence: string | null;
   options: [];
   recommendedIndex: -1;
@@ -201,6 +239,7 @@ function qaTests(doc: Extract<QuestionDoc, { kind: "qa" }>): QaTest[] | null {
         steps: Array.isArray(test.steps) ? test.steps.filter((step) => typeof step === "string") : [],
         expected: typeof test.expected === "string" ? test.expected : "",
         result: QA_RESULTS.has(test.result) ? test.result : null,
+        ...(runResultOf(test.automated) ? { automated: runResultOf(test.automated) } : {}),
       }),
     );
   return tests.length > 0 ? tests : null;
@@ -217,6 +256,7 @@ function qaCard(doc: Extract<QuestionDoc, { kind: "qa" }>, tests: QaTest[]): QaC
     env: { url: text(env["url"]), sha: text(env["sha"]), login: text(env["login"]) },
     round: Number.isInteger(doc.round) ? doc.round : 1,
     tests,
+    run: qaRunOf(doc.automated),
     evidence: doc.evidence ?? null,
     options: [],
     recommendedIndex: -1,
@@ -285,9 +325,25 @@ function isHttpsLink(url: string): boolean {
 /** A user's mark on one test of a QA card. */
 export type QaMark = { verdict: QaVerdict; note: string };
 
-/** A test's mark: the user's on this card, else the result the plan kept from an earlier round, else null. */
-function qaMarkOf(test: QaTest, marks: ReadonlyMap<string, QaMark>): QaMark | null {
-  return marks.get(test.id) ?? (test.result ? { verdict: test.result, note: "" } : null);
+/**
+ * A test's mark: the user's on this card, else the automated QA run's (issue #67: passed is a Pass, failed a Fail
+ * whose note is the run's evidence; a test that could not run is not marked by it), else the result the plan kept
+ * from an earlier round, else null. The run's marks are pre-filled: the user confirms or changes them.
+ */
+export function qaMarkOf(test: QaTest, marks: ReadonlyMap<string, QaMark>): QaMark | null {
+  return marks.get(test.id) ?? automatedMarkOf(test) ?? (test.result ? { verdict: test.result, note: "" } : null);
+}
+
+/** The mark the automated QA run pre-fills for `test`; none for a test it did not run or could not run. */
+export function automatedMarkOf(test: QaTest): QaMark | null {
+  switch (test.automated?.verdict) {
+    case "passed":
+      return { verdict: "pass", note: "" };
+    case "failed":
+      return { verdict: "fail", note: test.automated.evidence };
+    default:
+      return null;
+  }
 }
 
 /**

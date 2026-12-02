@@ -1,5 +1,6 @@
-//! Verification claims 1 to 8, 10 and 12 to 15 of the phase 2 spec (6 and 10 for Plan 2C), and
-//! issue #26's (claim 26: a Design artifact with an artboard per proposal), by hand,
+//! Verification claims 1 to 8, 10 and 12 to 15 of the phase 2 spec (6 and 10 for Plan 2C),
+//! issue #26's (claim 26: a Design artifact with an artboard per proposal), and issue #67's
+//! (claim 67: an automated QA run drives a headless Chromium through `npx`), by hand,
 //! against the real `claude` on this PC, under the user's real config dir (Ruling 2A-P15).
 //! Ignored; the controller runs them, never an implementer:
 //!
@@ -2677,4 +2678,90 @@ fn claim_f_design_check_reads_the_pr() {
             stream_facts(&claim, line);
         }
     }
+}
+
+/// Claim 67 (issue #67): the automated QA run's real call, as the engine asks it (`qa_run`'s
+/// argv, tools and prompt), on a page of the scratch folder opened as a `file://` address: does
+/// `npx` install a headless Chromium of the pinned Playwright, does the call stay inside its
+/// tools (`Bash(npx:*)`, `Bash(node:*)`, `Read` and `Edit` in its work folder), and does it answer
+/// the schema with a screenshot the work folder holds. The work folder stands in for the helper's
+/// stage folder. Prints the denials, the answer and the folder's files.
+#[test]
+#[ignore = "runs a real claude -p (sonnet) that downloads Playwright and Chromium with npx; the controller runs it by hand"]
+fn claim_67_an_automated_qa_run_drives_a_headless_chromium_through_npx() {
+    use jarvis_engine::domain::cli_agent::CliAgent;
+    use jarvis_engine::domain::qa_run::{RunInput, run_call, run_prompt};
+    use jarvis_engine::domain::routing::FenceId;
+
+    let scratch = Scratch::new("67");
+    scratch.trust_clone();
+    let page = scratch.root.join("site/index.html");
+    fs::create_dir_all(page.parent().unwrap()).unwrap();
+    fs::write(
+        &page,
+        "<!doctype html><title>Runs</title><h1>Runs</h1><button id=export>Export</button>\n",
+    )
+    .unwrap();
+    let folder = scratch.root.join("state/attachments/qa-run-claim-67");
+    fs::create_dir_all(&folder).unwrap();
+    let folder_text = folder.to_string_lossy().into_owned();
+    let tests: Vec<jarvis_engine::domain::QaTest> = serde_json::from_value(json!([
+        {"id": "QA1", "criterion": "A1", "role": "visitor", "title": "The page shows an Export button",
+         "steps": ["Open the page."], "expected": "A button named Export.", "result": null},
+        {"id": "QA2", "criterion": "A2", "role": "visitor", "title": "The heading reads Orders",
+         "steps": ["Open the page."], "expected": "The heading reads Orders.", "result": null},
+    ]))
+    .unwrap();
+    let url = format!("file://{}", page.display());
+    let prompt = run_prompt(&RunInput {
+        n: "67",
+        repo: "acme/acme-demo",
+        url: &url,
+        sha: "0000000",
+        login: "",
+        folder: &folder_text,
+        tests: &tests,
+        fence: &FenceId::from_bytes([6, 7, 6, 7, 6, 7, 6, 7]),
+    })
+    .unwrap();
+    let argv = CliAgent::Claude.argv(&run_call(&folder_text));
+    fact("67", "argv", format!("{:?}", &argv[1..]));
+    let call_args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+
+    let started = Instant::now();
+    let ran = claude(&call_args, &scratch.clone_dir(), &prompt);
+
+    fact("67", "exit", format!("{:?}", ran.code));
+    fact("67", "took", format!("{:?}", started.elapsed()));
+    let result = ran
+        .stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .rfind(|line| line["type"] == "result")
+        .unwrap_or(Value::Null);
+    fact("67", "is_error", &result["is_error"]);
+    fact("67", "total_cost_usd", &result["total_cost_usd"]);
+    fact("67", "permission_denials", &result["permission_denials"]);
+    fact("67", "structured_output", &result["structured_output"]);
+    let files: Vec<String> = fs::read_dir(&folder)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let size = entry.metadata().map(|meta| meta.len()).unwrap_or_default();
+            format!("{} ({size} bytes)", entry.file_name().to_string_lossy())
+        })
+        .collect();
+    fact("67", "the work folder's files", format!("{files:?}"));
+    let answered = &result["structured_output"]["tests"];
+    assert_eq!(answered[0]["verdict"], "passed", "{result}");
+    assert_eq!(answered[1]["verdict"], "failed", "{result}");
+    let shot = answered[0]["screenshot"].as_str().unwrap_or_default();
+    assert!(
+        folder.join(shot).is_file(),
+        "QA1's screenshot {shot:?} is in the work folder"
+    );
+    assert!(
+        fs::metadata(folder.join(shot)).unwrap().len() <= 256 * 1024,
+        "under the helper's read cap"
+    );
 }

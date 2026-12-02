@@ -42,6 +42,8 @@ const HELD_BY_LINE = {
   "would assign you to the PR": ["AddAssignees"],
   "would add the PR to the issue's project": ["AddProjectItem"],
   "would ask the Worker for its PR text": [],
+  // Issue #67: the QA card's Run automated QA, a paid call on the Item's machine, no GitHub mutation.
+  "would run automated QA": [],
   // Issue #37: a split card's Yes, the user's part of a blocked Item as a sub-issue.
   "would open your part as a sub-issue of ": ["CreateIssue"],
   "would link the sub-issue to ": ["AddSubIssue"],
