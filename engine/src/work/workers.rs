@@ -2206,8 +2206,8 @@ fn words(row: Option<&AgentRow>) -> RowWords {
 ///
 /// Issue #102: each poll also tells the actor, through `sessions`, which followed Workers'
 /// sessions run a turn now ([`session_activity`]), a live fact sent only when it changed: a
-/// Worker whose host did not read is left out (not known), and none is known once no Worker
-/// is followed.
+/// Worker whose host did not read keeps its last read (or stays not known), and none is known
+/// once no Worker is followed.
 #[expect(
     clippy::too_many_lines,
     reason = "the poll's one loop: the reconcile, the rows, the sessions read; each step is a call"
@@ -2330,6 +2330,13 @@ pub(super) async fn poll(
                 if out.send(outcome).is_err() {
                     return;
                 }
+            }
+        }
+        // A followed Worker whose host did not read this time keeps its last read: one missed
+        // list does not flip an idle session back to the stored state.
+        for worker in &workers {
+            if let Some(last) = told.get(&worker.item) {
+                read.entry(worker.item.clone()).or_insert(*last);
             }
         }
         if read != told {

@@ -890,6 +890,9 @@ function parity() {
         },
         // #13's start is in flight on this machine, D7's #125's on `Build box` (sent, its row not shown).
         startsInFlight: ["acme-demo-13", "acme-demo-125"],
+        // Issue #102: the agents poll read the sessions of the WORKING cells: #21's planner sits idle (its turn ended at the
+        // usage limit, its session alive: IDLE), the other three run a turn, so 3 agents run of the 3 places.
+        sessions: { "acme-demo-12": "busy", "acme-demo-21": "idle", "acme-demo-116": "busy", "acme-demo-118": "busy" },
         strips: {
             // A step still to come that will ask the user is `asks` (Ruling R46): Manual QA and Merge, as board 5.14 draws them.
             "acme-demo-12": stepStrip("implement", { marks: WILL_ASK, agent: "gh-12", model: "sonnet", machine: HERE, minutes: 14 }),

@@ -1108,6 +1108,22 @@ describe("ratings and the usage rules on the fake engine (final fix wave I2, Rul
     expect(transport.inbox().find((entry) => entry.kind === "settings")).toMatchObject({ rateAskAbove: 25, doneAt: EMPTY.now, note: null });
   });
 
+  // Issue #102: the engine's agents poll says whether each followed Worker's session runs a turn; a fixture says which.
+  test("an Item's session is the fixture's, shown only while it has a Worker, and the driver changes it", () => {
+    const fixture = state(40);
+    const items = (fixture.hud.items ?? {}) as Record<string, Record<string, unknown>>;
+    const seven = items["acme-demo-7"];
+    if (seven) {
+      seven["worker"] = { state: "working", port: null, host: "This machine" };
+    }
+    const transport = new FixtureTransport({ ...fixture, sessions: { "acme-demo-7": "idle", "acme-demo-8": "busy" } });
+    const frames = recorder(transport);
+    expect(lastSnapshot(frames).itemViews["acme-demo-7"]?.session).toBe("idle");
+    expect(lastSnapshot(frames).itemViews["acme-demo-8"]).not.toHaveProperty("session");
+    transport.setSessions({ "acme-demo-7": "busy" });
+    expect(lastSnapshot(frames).itemViews["acme-demo-7"]?.session).toBe("busy");
+  });
+
   test("an unrated Item whose rating the fixture sends is ratingInFlight; a rated one is not, nor one the driver takes out", () => {
     const transport = new FixtureTransport(state(40));
     const frames = recorder(transport);

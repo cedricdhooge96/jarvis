@@ -1,5 +1,6 @@
 //! The rows of `claude agents --json --all` (spec §1 and §3; Task 1's claims 5 and 7): what
-//! one row says, whether it is a Worker's, and where its turn is.
+//! one row says, whether it is a Worker's, where its turn is, and whether its session runs an
+//! agent now ([`session_activity`], issue #102: the snapshot's live `ItemView.session`).
 //!
 //! The agents list is the record of the Workers: the engine follows a Worker by its stored id
 //! and sessionId ([`followed`]), and finds one by name and cwd under the clone only to adopt it

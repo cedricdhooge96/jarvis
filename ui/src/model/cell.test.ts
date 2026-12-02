@@ -128,6 +128,18 @@ describe("cellState: one case per state of board 0.1", () => {
     expect(cellState(atChecks, facts({ sessionIdle: true }))).toEqual(state("WORKING", "CHECKS"));
   });
 
+  // Issue #102: the Review step the usage hold or the pause holds runs nothing (the measured WORKING · REVIEW "303 min on
+  // this step"): HELD with the hold's reason, its Worker blocked, never WORKING nor BLOCKED.
+  test("a_review_the_usage_hold_or_the_pause_holds_is_held", () => {
+    const atReview = { ...item, worker: { ...ON_HOST, state: "blocked" } as const, step: "review" as const };
+    expect(cellState({ ...atReview, next: "" }, NO_FACTS)).toEqual(state("WORKING", "REVIEW"));
+    const usage = { ...atReview, next: `${linesJson.usageAbove}95 %: reviews${linesJson.whenUsageDrops}` };
+    expect(jarvisActs(usage)).toBeNull();
+    expect(cellState(usage, NO_FACTS)).toEqual(state("HELD", "USAGE"));
+    const paused = { ...atReview, next: `${linesJson.paused}review` };
+    expect(cellState(paused, facts({ paused: true }))).toEqual(state("HELD", "PAUSED"));
+  });
+
   test("cellFacts reads the session the engine read: only `idle` is idle", () => {
     const sources = { asks: new Map(), hosts: [], parked: new Set<never>(), paused: false };
     const base = { id: "acme-demo-1" as ItemId, next: "", worker: ON_HOST, pr: null };

@@ -19,6 +19,7 @@ import type { BatchReport } from "../protocol/generated/BatchReport";
 import type { BatchView } from "../protocol/generated/BatchView";
 import type { Item } from "../protocol/generated/Item";
 import type { ItemId } from "../protocol/generated/ItemId";
+import type { SessionActivity } from "../protocol/generated/SessionActivity";
 import type { ReportOutcome } from "../protocol/generated/ReportOutcome";
 import type { ReportRow } from "../protocol/generated/ReportRow";
 import type { ClassLabels } from "../protocol/generated/ClassLabels";
@@ -129,6 +130,11 @@ export type StripFixture = Fixture & {
    * fake engine runs no rater. Each still wants one only while unrated, and the pause or the usage hold rule holds it.
    */
   ratingsInFlight?: string[];
+  /**
+   * Whether each followed Worker's session runs a turn (`itemViews[id].session`, issue #102): the engine's agents poll
+   * reads it; a fixture says which. Shown only while the Item has a Worker; an Item left out is not read.
+   */
+  sessions?: Record<string, SessionActivity>;
   /**
    * The flows and My defaults the snapshot shows, as the engine computed them (`fixtures/flow-views.json`); none: the
    * case of the fixture's `flows` and `myDefaults` docs (`fixtureViews.ts`). A doc sent later changes no view.
@@ -407,6 +413,7 @@ export class FixtureTransport implements Transport {
   #startsInFlight: ReadonlySet<string>;
   /** The Items whose rating is sent: the fixture's, or a driver's (`setRatingsInFlight`); this fake engine runs no rater. */
   #ratingsInFlight: ReadonlySet<string>;
+  #sessions: Readonly<Record<string, SessionActivity>>;
   readonly #listeners = new Set<(frame: RelayFrame) => void>();
   #queue: Queued[] = [];
 
@@ -420,6 +427,7 @@ export class FixtureTransport implements Transport {
     this.#holds = fixture.holds === undefined ? null : structuredClone(fixture.holds);
     this.#startsInFlight = new Set(fixture.startsInFlight ?? []);
     this.#ratingsInFlight = new Set(fixture.ratingsInFlight ?? []);
+    this.#sessions = { ...fixture.sessions };
     this.#hud = structuredClone(fixture.hud);
     this.#inbox = new Map(fixture.inbox.map((entry) => [entry.id, structuredClone(entry)]));
     this.#takenAt = Math.max(0, ...fixture.inbox.map((entry) => Date.parse(entry.doneAt ?? "") || 0));
@@ -593,6 +601,12 @@ export class FixtureTransport implements Transport {
   /** Sets the Items whose start is in flight (a start's row showed: it leaves the set), as the engine says it, at a new rev. */
   setStartsInFlight(items: readonly string[]): void {
     this.#startsInFlight = new Set(items);
+    this.#commit();
+  }
+
+  /** Sets whether each Item's session runs a turn, as the engine's agents poll last read it (issue #102), at a new rev. */
+  setSessions(sessions: Readonly<Record<string, SessionActivity>>): void {
+    this.#sessions = { ...sessions };
     this.#commit();
   }
 
@@ -1462,6 +1476,7 @@ export class FixtureTransport implements Transport {
               // The engine leaves it out while false (`skip_serializing_if`).
               ...(ratings.inFlight.has(id) ? { ratingInFlight: true } : {}),
               ...(wait === undefined ? {} : { waits: wait }),
+              ...(item?.worker && this.#sessions[id] !== undefined ? { session: this.#sessions[id] } : {}),
             },
           ];
         }),

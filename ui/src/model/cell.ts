@@ -12,7 +12,7 @@ import type { WorkerState } from "../protocol/generated/WorkerState";
 import { ASK_WORDS, firstAsk, type ItemAskKind } from "./ask";
 import { heldReason, type HeldReason } from "./held";
 import { gateWordsOf, prMoveOf } from "./prMove";
-import { isFixRound, jarvisActs } from "./step";
+import { isFixRound, jarvisActs, stepHold } from "./step";
 import type { StoredItem } from "./types";
 
 /** The state word a hive cell shows. */
@@ -163,6 +163,12 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
   }
   if (acts !== null) {
     return { word: "WORKING", sub: acts, badge };
+  }
+  // Issue #102: a step the usage hold or the pause holds (its Worker's turn ended, the engine keeps it `blocked`) runs
+  // nothing and waits without the user: HELD with the hold's reason, never WORKING nor BLOCKED.
+  const hold = worker?.state === "working" ? null : stepHold(item);
+  if (hold === "USAGE" || (hold === "PAUSED" && facts.paused)) {
+    return plain("HELD", hold);
   }
   // Issue #30: a blocked Item the engine holds (a free place, the usage window, a machine, another person's work) only
   // waits, and goes on without the user: HELD with the reason. BLOCKED is for what a person or an outside event ends.

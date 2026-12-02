@@ -17,6 +17,19 @@ export function runsTheChecks(item: Pick<Item, "step" | "next">): boolean {
   return item.step === "checks" && (item.next ?? "").startsWith(linesJson.runsTheChecks);
 }
 
+/**
+ * What holds an Item's next step by the engine's own `next` line (issue #102): the usage hold's `usage above <t> %: <the
+ * step> when usage drops` (`rules::usage_hold`) is `USAGE`, the pause's `paused: <the step>` is `PAUSED`; null otherwise.
+ * Such a step runs nothing, so it is never Jarvis at work.
+ */
+export function stepHold(item: Pick<Item, "next">): "USAGE" | "PAUSED" | null {
+  const next = item.next ?? "";
+  if (next.startsWith(linesJson.usageAbove) && next.endsWith(linesJson.whenUsageDrops)) {
+    return "USAGE";
+  }
+  return next.startsWith(linesJson.paused) ? "PAUSED" : null;
+}
+
 /** What Jarvis does on an Item while its Worker waits: its cell's second word under WORKING (board 0.1). */
 export type JarvisAct = "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING";
 
@@ -33,7 +46,8 @@ const REVIEW_BLOCKS: readonly string[] = [linesJson.reviewDidNotRun, linesJson.r
  * `PUBLISH` while it pushes a new branch or opens its PR, and `FIXING` while it pushes a PR's fix round or posts and
  * checks the round's replies. Null otherwise: a publish block and the guard's hold keep the step, not the lines.
  * `REVIEW` while the Review step runs (Ruling R20): the step is `review`, whatever the Worker's state (the engine keeps
- * it `blocked` while the reviewers run), unless a review block holds it: a failed Worker or a block's `next` line.
+ * it `blocked` while the reviewers run), unless a review block holds it: a failed Worker or a block's `next` line, or the
+ * usage hold or the pause holds it (`stepHold`, issue #102).
  */
 export function jarvisActs(item: Pick<Item, "step" | "next" | "pr" | "worker">): JarvisAct | null {
   if (runsTheChecks(item)) {
@@ -41,7 +55,8 @@ export function jarvisActs(item: Pick<Item, "step" | "next" | "pr" | "worker">):
   }
   if (item.step === "review") {
     const next = item.next ?? "";
-    return item.worker?.state === "failed" || REVIEW_BLOCKS.some((lead) => next.startsWith(lead)) ? null : "REVIEW";
+    // Issue #102: a review the usage hold or the pause holds does not run.
+    return item.worker?.state === "failed" || REVIEW_BLOCKS.some((lead) => next.startsWith(lead)) || stepHold(item) !== null ? null : "REVIEW";
   }
   if (item.step !== "publish") {
     return null;
