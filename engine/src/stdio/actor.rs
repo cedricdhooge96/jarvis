@@ -1565,6 +1565,10 @@ pub(super) struct Actor {
     /// The hosts each task (a reader, the executor) waits for, by its id: `live.awaited` is
     /// their union.
     awaited_by: BTreeMap<BatchId, BTreeSet<HostName>>,
+    /// The Items whose session the agents poll read idle at two polls in a row (issue #132): the
+    /// dispatch counts no agent place for them. One read of idle is not enough: an ended turn is
+    /// acted on (resumed) at that same poll, and a session may still be booting.
+    stalled: BTreeSet<ItemId>,
     /// The gateway's settings, as the gateway reads them, each change a new start.
     gateway_settings: watch::Sender<GatewayStart>,
     /// The paired devices, as the gateway reads them.
@@ -1615,6 +1619,7 @@ impl Actor {
             ports: PortFacts::default(),
             windows: WindowFacts::default(),
             awaited_by: BTreeMap::new(),
+            stalled: BTreeSet::new(),
             gateway_settings: outputs.settings,
             devices: outputs.devices,
             pairing: None,
@@ -2254,12 +2259,20 @@ impl Actor {
                 }
                 return Ok(());
             }
-            EngineMessage::SessionsRead(sessions) => {
+            EngineMessage::SessionsRead(sessions, stalled) => {
                 // Issue #102: shown, never stored; a set the HUD already has is no new snapshot.
-                if self.live.sessions == sessions {
+                // Issue #132: the stalled ones are the dispatch's, never shown.
+                let moved = self.stalled != stalled;
+                if self.live.sessions == sessions && !moved {
                     return Ok(());
                 }
                 self.live.sessions = sessions;
+                self.stalled = stalled;
+                // A session that stalled or woke changes which starts have a free place: each
+                // task settles again and dispatches.
+                if moved {
+                    self.batches.tell_each(Vec::new(), &self.store);
+                }
             }
             EngineMessage::HostsAwaited { batch, hosts } => {
                 // A stale batch's set, sent before its task was aborted, is not the live one's.
@@ -3360,6 +3373,7 @@ impl Actor {
         let clones = self.clones();
         let machines = self.machines();
         let failed = self.failed_clones();
+        let idle = self.idle_sessions();
         rules(&WorkContext {
             wake: Wake { now: &now },
             clones: &clones,
@@ -3369,7 +3383,14 @@ impl Actor {
             workspace: None,
             machines: &machines,
             failed_clones: &failed,
+            idle_sessions: &idle,
         })
+    }
+
+    /// The Items whose agent session stands idle (issue #132, [`Actor::stalled`]): the dispatch
+    /// counts no agent place for them.
+    fn idle_sessions(&self) -> Vec<ItemId> {
+        self.stalled.iter().cloned().collect()
     }
 
     /// The clones that failed and wait for Try again (P5-R39): what the dispatch holds their
