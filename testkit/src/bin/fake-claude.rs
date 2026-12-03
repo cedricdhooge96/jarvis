@@ -772,6 +772,7 @@ mod qa {
             "criterion": format!("The issue's criterion {k} holds"),
             "role": "developer",
             "title": format!("Criterion {k} by hand"),
+            "data": "none",
             "steps": [format!("Open the page criterion {k} names"), "Do what it asks"],
             "expected": format!("Criterion {k} holds"),
             "result": null,

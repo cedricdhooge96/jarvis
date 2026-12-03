@@ -1176,6 +1176,7 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
             .as_ref()
             .filter(|plan| plan.is_approved())
             .and_then(|plan| plan.note.clone()),
+        report: it.worker.as_ref().and_then(|worker| worker.pr_text.clone()),
         step: flow::of_item(state, store.inbox(), it)
             .settings(BuiltInStep::Qa)
             .cloned()
@@ -5028,6 +5029,55 @@ mod tests {
             Some(format!("1. Add the button.\n\n{USER_NOTE}{note}").as_str())
         );
         assert_eq!(qa.note.as_deref(), Some(note));
+    }
+
+    /// Issue #81: the QA author's order carries the Worker's report, the PR text its newest
+    /// `READY:` or `QA:` turn left; an Item whose Worker left none carries none.
+    #[test]
+    fn the_qa_order_carries_the_workers_report() {
+        use crate::domain::Worker;
+        use crate::domain::WorkerState;
+        use crate::domain::carry::examples::{item, rated};
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let report =
+            "Title: Add the export\n\nThe Export menu item does not exist: it cannot work.";
+        let mut entry = rated(
+            item("acme/demo", 7, "todo"),
+            "sonnet/high",
+            "standard",
+            None,
+        );
+        entry.worker = Some(Worker {
+            id: Some("fake-7".to_owned()),
+            session_id: Some("session-7".to_owned()),
+            pr_text: Some(report.to_owned()),
+            ..Worker::new(WorkerState::Blocked, None)
+        });
+        let mut bare = rated(
+            item("acme/demo", 8, "todo"),
+            "sonnet/high",
+            "standard",
+            None,
+        );
+        bare.worker = Some(Worker::new(WorkerState::Blocked, None));
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-demo-7": entry, "acme-demo-8": bare}}))
+            .unwrap();
+        let order = |n: &str| {
+            super::qa_order(
+                &store,
+                &ItemId::new(n).unwrap(),
+                "n/a".to_owned(),
+                "3f9a2c1".to_owned(),
+            )
+            .unwrap()
+        };
+
+        assert_eq!(order("acme-demo-7").report.as_deref(), Some(report));
+        assert_eq!(order("acme-demo-8").report, None);
     }
 
     /// Task 9 (review minor): a start the plan's rule holds that reaches the actor anyway (a

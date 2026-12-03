@@ -9,6 +9,7 @@
         "criterion": "The migration check runs on the migrations page",
         "role": "developer",
         "title": "The check shows a result per migration",
+        "data": "none",
         "steps": ["Open /migrations", "Press Check"],
         "expected": "Each migration shows ok or a reason",
         "result": null
@@ -18,6 +19,7 @@
         "criterion": "A failed migration names its reason",
         "role": "developer",
         "title": "A failed migration shows why",
+        "data": "none",
         "steps": ["Open /migrations", "Press Check", "Read the failed row"],
         "expected": "The failed row names the missing column",
         "result": null
