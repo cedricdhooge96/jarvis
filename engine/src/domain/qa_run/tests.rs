@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{
-    NO_ADDRESS, NO_OPEN_CARD, PLAYWRIGHT_VERSION, QA_RUN_BUDGET, RESULT_DROPPED, RUN_ASKED,
-    RUNS_ALREADY, RanTest, RunAnswer, RunInput, RunRefusal, ShotBytes, WOULD_RUN, landed,
-    parse_run, qa_run_schema, run_call, run_folder, run_prompt, running_again, shot_asset,
+    NO_ADDRESS, NO_OPEN_CARD, NO_TEST_TO_RUN, PLAYWRIGHT_VERSION, QA_RUN_BUDGET, RESULT_DROPPED,
+    RUN_ASKED, RUNS_ALREADY, RanTest, RunAnswer, RunInput, RunRefusal, ShotBytes, WOULD_RUN,
+    landed, parse_run, qa_run_schema, run_call, run_folder, run_prompt, running_again, shot_asset,
     take_run,
 };
 use crate::domain::HudState;
@@ -14,7 +14,7 @@ use crate::domain::examples::at;
 use crate::domain::ids::{InboxId, ItemId, QuestionId};
 use crate::domain::inbox::InboxDoc;
 use crate::domain::qa::{QaPlan, qa_question};
-use crate::domain::question::{QaRun, QaRunVerdict, QaTest, Question};
+use crate::domain::question::{QaBy, QaRun, QaRunVerdict, QaTest, Question};
 use crate::domain::rules::Work;
 use crate::domain::template::names;
 
@@ -44,6 +44,7 @@ fn test(k: u32) -> QaTest {
         kept: None,
         why: None,
         automated: None,
+        by: None,
     }
 }
 
@@ -638,4 +639,54 @@ fn a_run_leaves_out_the_kept_passes_unless_every_test_is_kept() {
         ids(super::tests_to_run(&[kept(1), kept(2)])),
         ["QA1", "QA2"]
     );
+}
+
+/// Issue #139: a test the author marked `"by": "person"` is never the run's: it is left out of
+/// the run, even when the rest of the card is kept, so it never comes back "could not run".
+#[test]
+fn a_run_leaves_out_the_tests_a_person_runs() {
+    let person = |k: u32| QaTest {
+        by: Some(QaBy::Person),
+        ..test(k)
+    };
+    let kept = |k: u32| QaTest {
+        result: Some(crate::domain::question::QaVerdict::Pass),
+        kept: Some(crate::domain::question::QaKept {
+            round: 1,
+            sha: "4f2c1ab".to_owned(),
+        }),
+        ..test(k)
+    };
+    let ids = |tests: Vec<QaTest>| tests.into_iter().map(|test| test.id).collect::<Vec<_>>();
+    assert_eq!(ids(super::tests_to_run(&[person(1), test(2)])), ["QA2"]);
+    assert_eq!(ids(super::tests_to_run(&[kept(1), person(2)])), ["QA1"]);
+    assert_eq!(
+        super::tests_to_run(&[person(1), person(2)]),
+        Vec::<QaTest>::new()
+    );
+}
+
+/// Issue #139: a press on a card whose every test a person runs asks no run and changes
+/// nothing: the note says why.
+#[test]
+fn a_press_on_a_card_a_person_runs_whole_asks_no_run() {
+    let mut before = state();
+    if let Some(Question::Qa { tests, .. }) = before.questions.get_mut(&card()) {
+        for test in tests.iter_mut() {
+            test.by = Some(QaBy::Person);
+        }
+    }
+    let mut next = before.clone();
+    assert_eq!(
+        take_run(
+            &before,
+            &BTreeMap::new(),
+            &item(),
+            &mut next,
+            &at(PRESSED),
+            false
+        ),
+        Err(NO_TEST_TO_RUN)
+    );
+    assert_eq!(next, before);
 }

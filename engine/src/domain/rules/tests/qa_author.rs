@@ -93,6 +93,7 @@ fn test(k: u32) -> QaTest {
         kept: None,
         why: None,
         automated: None,
+        by: None,
     }
 }
 
