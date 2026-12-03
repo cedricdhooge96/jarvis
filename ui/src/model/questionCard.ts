@@ -246,6 +246,9 @@ export type PermissionCard = {
  * The card of a `qa` question: the QA agent's test plan for a worker's change, which the user runs by hand before
  * the PR opens. `env` says where (`url`, `sha`, `login`); each test is marked Pass or Fail on the card.
  */
+/** The QA card's Skip QA (issue #77): the answer the engine reads as no manual QA. */
+export const QA_SKIP = "Skip QA";
+
 export type QaCard = {
   id: QuestionId;
   kind: "qa";
@@ -260,6 +263,8 @@ export type QaCard = {
   ready: QaReadyState;
   /** How the plan is served (issue #85); null when the QA author named no mode. */
   serve: QaServeView | null;
+  /** Whether the change needs manual QA and why (issue #77), such as "Full QA: a UI file changed: <path>"; null when the QA author decided. */
+  decision: string | null;
   evidence: string | null;
   options: [];
   recommendedIndex: -1;
@@ -359,6 +364,7 @@ function qaCard(doc: Extract<QuestionDoc, { kind: "qa" }>, tests: QaTest[]): QaC
     run: qaRunOf(doc.automated),
     ready: qaReadyOf(doc.ready),
     serve: qaServeOf(doc.serve),
+    decision: text(doc.qaDecision),
     evidence: doc.evidence ?? null,
     options: [],
     recommendedIndex: -1,

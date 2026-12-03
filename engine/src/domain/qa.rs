@@ -703,6 +703,7 @@ pub(crate) fn qa_question(
         automated: None,
         ready: None,
         serve: plan.serve,
+        qa_decision: None,
         asked_at: now.clone(),
     }
 }
