@@ -1197,8 +1197,11 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
     let server_env = qa_port::port_of_qa(&setup, &url, worker_port)
         .map(|port| qa_port::filled(&setup.server_env.value, port))
         .unwrap_or_default();
+    // Issue #85: whether the Setup has a production preview, which the author may choose.
+    let preview = crate::domain::qa_preview::author_sentence(setup.preview_server.value.as_ref());
     Some(QaOrder {
         server_env,
+        preview,
         item: item.clone(),
         host: it.machine().cloned(),
         batch: it.batch.clone(),

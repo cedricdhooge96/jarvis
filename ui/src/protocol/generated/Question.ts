@@ -10,6 +10,7 @@ import type { PlanCard } from "./PlanCard";
 import type { QaEnv } from "./QaEnv";
 import type { QaReady } from "./QaReady";
 import type { QaRun } from "./QaRun";
+import type { QaServe } from "./QaServe";
 import type { QaTest } from "./QaTest";
 import type { SetupCard } from "./SetupCard";
 import type { StartRow } from "./StartRow";
@@ -301,6 +302,12 @@ automated?: QaRun,
  * the repository's Setup names one and the card has an address.
  */
 ready?: QaReady, 
+/**
+ * How the plan is served (issue #85, `qa_preview`): the QA author's mode (dev or
+ * production preview), its instances and why, and the serve's state; absent when the
+ * author named none (the dev server, as before).
+ */
+serve?: QaServe, 
 /**
  * When it was asked.
  */

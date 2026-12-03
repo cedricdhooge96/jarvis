@@ -59,6 +59,7 @@ fn state_at(url: &str) -> HudState {
         evidence: "Covers A1 and A2.".to_owned(),
         login: "admin, admin@acme.test".to_owned(),
         tests: vec![test(1), test(2)],
+        serve: None,
     };
     state.questions.insert(
         card(),

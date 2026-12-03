@@ -119,6 +119,9 @@ mod qa_ready;
 /// Issue #83: the server environment values and the fixed QA port.
 mod qa_port;
 
+/// Issue #85: the QA plan's mode, and the serve of a production preview at the card.
+mod qa_preview;
+
 /// User-flow P4 Task 7: the Research flow and its REPORT card (the hand-off's successor).
 mod research;
 

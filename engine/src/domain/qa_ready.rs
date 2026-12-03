@@ -464,7 +464,10 @@ pub(crate) fn take_restart(
 ) -> Result<Vec<Work>, &'static str> {
     let (id, question) = open_card(state, inbox, item).ok_or(NO_CHECK)?;
     let check = check_of(state, inbox, item).ok_or(NO_CHECK)?;
-    let Question::Qa { env, ready, .. } = question else {
+    let Question::Qa {
+        env, ready, serve, ..
+    } = question
+    else {
         return Err(NO_CHECK);
     };
     if !has_address(question) {
@@ -493,6 +496,13 @@ pub(crate) fn take_restart(
     );
     // Issue #83: the server runs again with the Setup's environment values, on the card's port.
     let setup = setup_of(state, inbox, it.repo.as_str());
+    // Issue #85: a card served on the production preview (or on more instances) is served so
+    // again.
+    if let Some(sentence) =
+        super::qa_preview::restart_sentence(serve.as_ref(), setup.preview_server.value.as_ref())
+    {
+        text = format!("{text} {sentence}");
+    }
     let worker_port = it.worker.as_ref().and_then(|worker| worker.port);
     if let Some(sentence) = super::qa_port::port_of_qa(&setup, &env.url, worker_port)
         .and_then(|port| super::qa_port::env_sentence(&setup.server_env.value, port))

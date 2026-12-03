@@ -81,6 +81,38 @@ function qaReadyOf(ready: unknown): QaReadyState {
   }
 }
 
+/**
+ * How a QA plan is served (issue #85, the Question's `serve`): the mode in words ("production preview, 2 instances"),
+ * the QA author's reason, and where its serve stands: none (the dev server serves it as it is), serving, served, or
+ * missing (the plan needs a production preview and the Setup has none).
+ */
+export type QaServeView = { words: string; why: string; state: "none" | "serving" | "served" | "missing" };
+
+/** The note a QA card shows before its first test while its mode is served, or when the Setup lacks it. */
+export const QA_SERVE_NOTES = {
+  serving: (words: string) => `Jarvis is serving the ${words}: wait for it before the first test.`,
+  missing: "This plan needs a production preview, and the Setup has no production preview command. Serve a production build by hand before the first test, or add Production preview in Settings › Repositories › Setup.",
+} as const;
+
+/** The serve of a `qa` doc's `serve`, or null when it names none (or an unknown shape). */
+function qaServeOf(serve: unknown): QaServeView | null {
+  if (!serve || typeof serve !== "object") {
+    return null;
+  }
+  const doc = serve as Partial<Record<string, unknown>>;
+  const mode = doc["mode"] === "preview" ? "production preview" : doc["mode"] === "dev" ? "dev server" : null;
+  if (mode === null) {
+    return null;
+  }
+  const instances = typeof doc["instances"] === "number" && doc["instances"] > 1 ? doc["instances"] : 1;
+  const state = doc["state"] && typeof doc["state"] === "object" ? (doc["state"] as Partial<Record<string, unknown>>)["kind"] : undefined;
+  return {
+    words: instances > 1 ? `${mode}, ${instances} instances` : mode,
+    why: typeof doc["why"] === "string" ? doc["why"] : "",
+    state: state === "serving" || state === "served" || state === "missing" ? state : "none",
+  };
+}
+
 /** How long a readiness result holds before opening the card checks again. */
 export const QA_RECHECK_AFTER_MS = 30_000;
 
@@ -226,6 +258,8 @@ export type QaCard = {
   run: QaRunState;
   /** The QA server's readiness check (issue #84). */
   ready: QaReadyState;
+  /** How the plan is served (issue #85); null when the QA author named no mode. */
+  serve: QaServeView | null;
   evidence: string | null;
   options: [];
   recommendedIndex: -1;
@@ -324,6 +358,7 @@ function qaCard(doc: Extract<QuestionDoc, { kind: "qa" }>, tests: QaTest[]): QaC
     tests,
     run: qaRunOf(doc.automated),
     ready: qaReadyOf(doc.ready),
+    serve: qaServeOf(doc.serve),
     evidence: doc.evidence ?? null,
     options: [],
     recommendedIndex: -1,

@@ -37,6 +37,7 @@ fn plan() -> QaPlan {
             kept: None,
             why: None,
         }],
+        serve: None,
     }
 }
 
