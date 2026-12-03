@@ -94,7 +94,7 @@ export const NO_TESTS_LINE = "Agents write the change without tests. The review 
 const BOARD_ROWS = ["install", "checks", "parts", "devServer", "prTemplate", "reviewers", "board"] as const;
 
 /** The rows the board does not draw, in the wire's order: shown only when their source is not the default. */
-const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "branchPattern", "qaReady"] as const;
+const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "branchPattern", "qaReady", "serverEnv", "qaPort"] as const;
 
 type Shown = (typeof BOARD_ROWS)[number] | (typeof OTHER_ROWS)[number] | "permissionMode" | "allowList" | "machines";
 
@@ -111,6 +111,8 @@ const LABELS: Record<Shown, string> = {
   prTextChecks: "Checks on PR text",
   branchPattern: "Branch name pattern",
   qaReady: "QA readiness check",
+  serverEnv: "Server environment values",
+  qaPort: "QA needs a fixed port",
   permissionMode: "Mode",
   allowList: "Allowed commands",
   machines: "Machines",
@@ -259,6 +261,15 @@ const WORDS: Record<Shown, (value: unknown) => Words> = {
   prTitlePattern: textWords,
   branchPattern: textWords,
   qaReady: qaReadyWords,
+  // Issue #83: each value as NAME=value, and the fixed QA port.
+  serverEnv: (value) => {
+    if (!Array.isArray(value)) {
+      return UNKNOWN;
+    }
+    const lines = value.map((each: unknown) => (typeof each === "object" && each !== null && "name" in each && "value" in each && isText(each.name) && isText(each.value) ? `${each.name}=${each.value}` : null));
+    return lines.includes(null) ? UNKNOWN : lines.length === 0 ? null : lines.join(", ");
+  },
+  qaPort: (value) => (value === null ? null : typeof value === "number" ? `:${value}` : UNKNOWN),
   prTextChecks: (value) => {
     const list = texts(value);
     return list === null ? UNKNOWN : list.length === 0 ? null : list.join(", ");

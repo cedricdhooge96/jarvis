@@ -1,0 +1,269 @@
+//! The QA server's port and environment values (issue #83): a sign-in works in QA only on the
+//! address the identity provider allows, and with the auth base URL of that address.
+//!
+//! Two Setup rows, both machine rows (`repo_setup::MACHINE_ROWS`: they say how a server runs):
+//!
+//! - `serverEnv` ([`ServerEnvValue`]): environment values a Worker's dev server runs with, each
+//!   value with a `{port}` placeholder ([`PORT`]) that is the server's port: the Worker's own
+//!   port in its start prompt (`worker::extras_text`), the QA port in the `qa-serve:` message and
+//!   a restart of the QA server ([`env_sentence`]), and the QA author reads them as data
+//!   ([`filled`], `qa::QaInput::server_env`).
+//! - `qaPort` ("QA needs a fixed port"): the QA serves on that port and not on the Worker's own
+//!   ([`serve_port`]). One Item at a time holds it ([`holds_the_port`]: a `qa-serve:` went to its
+//!   Worker since its newest `READY:`, and the Item is not blocked or ended), counted over the
+//!   whole workspace (a remote machine's QA reaches the user's machine through a tunnel on the
+//!   same port). The fixed port is never a Worker's own port (`ResolvedSetup::worker_ports`).
+//!
+//! The queue is derived, never stored. An Item whose checks passed while another holds the port
+//! waits at the QA step: the line [`wait_line`] (its commit) and `next` [`waits_next`]. Each
+//! commit (`rules::dispatched`) hands a free port to the Item that waited longest
+//! ([`next_waiters`]); the `qa-serve:` message then goes as it would have at its pass. The port
+//! goes free at the holder's next `READY:` (after `qa: pass`, or after a QA fail's fix), or when
+//! the holder is blocked, stopped or ended.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::HudState;
+use super::checks::{QA_SERVE_SENT, qa_serving};
+use super::ids::{InboxId, ItemId};
+use super::inbox::InboxDoc;
+use super::item::{Class, Item, WorkerState, has_live_worker};
+use super::repo_setup::{ResolvedSetup, setup_of};
+use super::worker::sha12;
+
+/// The placeholder of a value that is the server's port.
+pub const PORT: &str = "{port}";
+
+/// The most environment values a Setup holds.
+const MAX_VALUES: usize = 32;
+
+/// The longest name of an environment value.
+const MAX_NAME: usize = 128;
+
+/// The longest value of an environment value.
+const MAX_VALUE: usize = 2048;
+
+/// The lowest port a fixed QA port may be: a lower one needs the administrator.
+const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
+
+/// The lead of the history line of an Item that waits for the fixed QA port.
+const WAIT_LEAD: &str = "QA port :";
+
+/// The middle of that line, before the commit.
+const WAIT_AT: &str = " is busy: waits at ";
+
+/// The lead of the `next` of an Item that waits for the fixed QA port.
+pub(crate) const WAITS_FOR_THE_QA_PORT: &str = "waits for the QA port :";
+
+/// One environment value of a Worker's dev server (the Setup row `serverEnv`): its name and its
+/// value, where `{port}` is the server's port.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ServerEnvValue {
+    /// The name: `BASE_URL`. A letter or `_` first, then letters, digits and `_`.
+    pub name: String,
+    /// The value: `http://localhost:{port}`. One line.
+    pub value: String,
+}
+
+impl ServerEnvValue {
+    /// This value with `{port}` replaced by `port`, as the server reads it: `NAME=value`.
+    #[must_use]
+    pub fn filled(&self, port: u16) -> String {
+        format!(
+            "{}={}",
+            self.name,
+            self.value.replace(PORT, &port.to_string())
+        )
+    }
+
+    fn refusal(&self) -> Option<String> {
+        let name = &self.name;
+        let mut chars = name.chars();
+        let first_fits = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+        if !first_fits
+            || name.len() > MAX_NAME
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Some(format!(
+                "{name:?} is no name: a letter or _ first, then letters, digits and _"
+            ));
+        }
+        if self.value.len() > MAX_VALUE || self.value.chars().any(char::is_control) {
+            return Some(format!("the value of {name} must be one line"));
+        }
+        None
+    }
+}
+
+/// Why `values` are refused: more than [`MAX_VALUES`], a name twice, or a value that is none
+/// ([`ServerEnvValue::refusal`]). None when they keep every rule.
+#[must_use]
+pub fn env_refusal(values: &[ServerEnvValue]) -> Option<String> {
+    if values.len() > MAX_VALUES {
+        return Some(format!("at most {MAX_VALUES} environment values"));
+    }
+    for (at, value) in values.iter().enumerate() {
+        if let Some(why) = value.refusal() {
+            return Some(why);
+        }
+        if values[..at].iter().any(|other| other.name == value.name) {
+            return Some(format!("{} is named twice", value.name));
+        }
+    }
+    None
+}
+
+/// Why `port` is no fixed QA port: below 1024. None when it is one.
+#[must_use]
+pub fn port_refusal(port: u16) -> Option<String> {
+    (port < FIRST_UNPRIVILEGED_PORT)
+        .then(|| format!("the QA port is {FIRST_UNPRIVILEGED_PORT} or above, not {port}"))
+}
+
+/// `values` filled with `port`, each `NAME=value`.
+#[must_use]
+pub fn filled(values: &[ServerEnvValue], port: u16) -> Vec<String> {
+    values.iter().map(|value| value.filled(port)).collect()
+}
+
+/// The sentence that asks a Worker to start its dev server on `port` with `values`; none
+/// without values.
+#[must_use]
+pub fn env_sentence(values: &[ServerEnvValue], port: u16) -> Option<String> {
+    if values.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = filled(values, port)
+        .into_iter()
+        .map(|value| format!("`{value}`"))
+        .collect();
+    Some(format!(
+        "Start the dev server on port {port} with these environment values set in its \
+         environment, over any value a copied file holds: {}.",
+        list.join(", ")
+    ))
+}
+
+/// The port of the QA served at `url` (a QA card's address): its own, else the port the QA of a
+/// Worker on `worker_port` serves on ([`serve_port`]); none for `n/a` with no Worker port.
+#[must_use]
+pub fn port_of_qa(setup: &ResolvedSetup, url: &str, worker_port: Option<u16>) -> Option<u16> {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.port_or_known_default())
+        .or_else(|| worker_port.map(|port| serve_port(setup, port)))
+}
+
+/// The fixed QA port of `setup`: its `qaPort`, unless that is the own port of one of its dev
+/// servers (the engine runs that server from the clone, so the Item's commit could not be
+/// served there). None: the QA serves on the Worker's own port.
+#[must_use]
+pub fn fixed_port(setup: &ResolvedSetup) -> Option<u16> {
+    let port = setup.qa_port.value?;
+    let own = setup.dev_servers().iter().any(|at| at.server.port == port);
+    (!own && port_refusal(port).is_none()).then_some(port)
+}
+
+/// The port the QA of a Worker on `worker_port` serves on: the fixed QA port, else its own.
+#[must_use]
+pub fn serve_port(setup: &ResolvedSetup, worker_port: u16) -> u16 {
+    fixed_port(setup).unwrap_or(worker_port)
+}
+
+/// Whether `item` holds the QA port it serves on: a `qa-serve:` went to its Worker since its
+/// newest `READY:` (`checks::qa_serving`), its Worker lives, and it is not blocked or ended.
+#[must_use]
+pub(crate) fn holds_the_port(item: &Item) -> bool {
+    qa_serving(item)
+        && has_live_worker(item)
+        && !matches!(item.class, Class::Blocked | Class::Done | Class::Skipped)
+}
+
+/// The Item other than `id` that holds the fixed QA port `port` in `state`: in its QA on a
+/// repository whose fixed QA port is `port`.
+#[must_use]
+pub(crate) fn holder<'a>(
+    state: &'a HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    port: u16,
+) -> Option<&'a Item> {
+    state.items.iter().find_map(|(other, item)| {
+        (other != id
+            && holds_the_port(item)
+            && fixed_port(&setup_of(state, inbox, item.repo.as_str())) == Some(port))
+        .then_some(item)
+    })
+}
+
+/// The history line of an Item whose checks passed at `sha` while the QA port `port` is busy.
+#[must_use]
+pub(crate) fn wait_line(port: u16, sha: &str) -> String {
+    format!("{WAIT_LEAD}{port}{WAIT_AT}{}", sha12(sha))
+}
+
+/// The `next` of an Item that waits for the QA port `port`, which `holder` holds.
+#[must_use]
+pub(crate) fn waits_next(port: u16, holder: &Item) -> String {
+    format!("{WAITS_FOR_THE_QA_PORT}{port} (#{} is in QA)", holder.n)
+}
+
+/// The port and commit `item` waits at, with the line's key (when it began to wait): its newest
+/// line of a `qa-serve:`, a `READY:` or a wait is a [`wait_line`], its `next` still
+/// [`waits_next`] (a `retry` or the write guard changed it), and its Worker waits idle (a
+/// session, its turn ended, nothing pending) on an Item that is not blocked or ended.
+#[must_use]
+pub(crate) fn waiting_at(item: &Item) -> Option<(u64, u16, String)> {
+    let idle = item.worker.as_ref().is_some_and(|worker| {
+        worker.state == WorkerState::Blocked
+            && worker.session_id.is_some()
+            && worker.pending.is_none()
+    });
+    let waits = item
+        .next
+        .as_deref()
+        .is_some_and(|next| next.starts_with(WAITS_FOR_THE_QA_PORT));
+    if !idle || !waits || matches!(item.class, Class::Blocked | Class::Done | Class::Skipped) {
+        return None;
+    }
+    let (at, line) = item.history.iter().rev().find(|(_, line)| {
+        line.starts_with(QA_SERVE_SENT)
+            || line.starts_with("ready at ")
+            || line.starts_with(WAIT_LEAD)
+    })?;
+    let (port, sha) = line.strip_prefix(WAIT_LEAD)?.split_once(WAIT_AT)?;
+    Some((*at, port.parse().ok()?, sha.to_owned()))
+}
+
+/// The Items a commit hands a fixed QA port to, in `state`: for each port no Item holds, the one
+/// that has waited for it longest, with its port and commit.
+#[must_use]
+pub(crate) fn next_waiters(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Vec<(ItemId, u16, String)> {
+    let mut first: BTreeMap<u16, (u64, ItemId, String)> = BTreeMap::new();
+    for (id, item) in &state.items {
+        let Some((at, port, sha)) = waiting_at(item) else {
+            continue;
+        };
+        if first.get(&port).is_none_or(|(since, _, _)| at < *since) {
+            first.insert(port, (at, id.clone(), sha));
+        }
+    }
+    first
+        .into_iter()
+        .filter(|(port, (_, id, _))| holder(state, inbox, id, *port).is_none())
+        .map(|(port, (_, id, sha))| (id, port, sha))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -258,7 +258,15 @@ pub(crate) struct QaInput<'a> {
     pub fence: &'a FenceId,
     /// Step 10's settings: its full prompt and "Your instructions" (D15).
     pub step: &'a StepSettings,
+    /// The QA server's environment values (issue #83, `qa_port::filled`), each `NAME=value`
+    /// with the server's port; data in the fence `fence`, after the Worker's report.
+    pub server_env: &'a [String],
 }
+
+/// The line that leads the QA server's environment values in the author's data fence (issue
+/// #83): a sign-in works only on an address they name.
+pub(crate) const SERVER_ENV: &str =
+    "The QA server's environment values (the repository's Setup, with the server's port):\n";
 
 /// The line that leads the Worker's report in the author's data fence (issue #81).
 pub(crate) const WORKER_REPORT: &str = "The Worker's report on its change (its PR text):\n";
@@ -280,6 +288,14 @@ fn facts_with_note(input: &QaInput<'_>) -> String {
         .filter(|report| !report.is_empty())
     {
         text = format!("{text}\n\n{WORKER_REPORT}{report}");
+    }
+    if !input.server_env.is_empty() {
+        let values: Vec<String> = input
+            .server_env
+            .iter()
+            .map(|value| format!("- {value}"))
+            .collect();
+        text = format!("{text}\n\n{SERVER_ENV}{}", values.join("\n"));
     }
     if let Some(earlier) = input.earlier {
         text = format!(
@@ -1083,9 +1099,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        EarlierRound, EarlierTest, EarlierVerdict, QaAnswer, QaInput, QaPlan, QaRefusal, TunnelKey,
-        diffstat_argv, earlier_of, facts_of, files_argv, qa_call, qa_prompt, qa_question,
-        qa_schema, round_of, since_diffstat_argv, since_files_argv, tunnel_failed_on,
+        EarlierRound, EarlierTest, EarlierVerdict, QaAnswer, QaInput, QaPlan, QaRefusal,
+        SERVER_ENV, TunnelKey, diffstat_argv, earlier_of, facts_of, files_argv, qa_call, qa_prompt,
+        qa_question, qa_schema, round_of, since_diffstat_argv, since_files_argv, tunnel_failed_on,
         tunnels_wanted,
     };
     use crate::domain::HudState;
@@ -1130,7 +1146,29 @@ mod tests {
             refused: None,
             fence: &FENCE,
             step: &QA_STEP,
+            server_env: &[],
         }
+    }
+
+    /// Issue #83: the QA server's environment values, filled with its port, are data in the
+    /// try's fence after the facts, so the plan's sign-in uses an address where it works.
+    #[test]
+    fn the_server_environment_values_are_fenced_after_the_facts() {
+        let worktree = Path::new("/clones/demo/.claude/worktrees/gh-20");
+        let values = ["BASE_URL=http://localhost:3000".to_owned()];
+        let prompt = qa_prompt(&QaInput {
+            server_env: &values,
+            ..input("http://localhost:3000", worktree)
+        })
+        .unwrap();
+        let fenced = crate::domain::routing::fenced(
+            "0123456789abcdef",
+            &format!(
+                "{}\n\n{SERVER_ENV}- BASE_URL=http://localhost:3000",
+                r#"{"title":"Migrate the {old} table"}"#
+            ),
+        );
+        assert!(prompt.contains(&fenced), "{prompt}");
     }
 
     /// Step 10's built-in settings.

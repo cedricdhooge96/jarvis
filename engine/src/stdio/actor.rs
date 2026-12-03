@@ -114,6 +114,7 @@ use crate::domain::planner::{self, StartPlan, WorkPlan};
 use crate::domain::probe::{PrKey, followed_prs};
 use crate::domain::prompt::{self, PromptStep};
 use crate::domain::qa::{self, TunnelKey, tunnels_wanted};
+use crate::domain::qa_port;
 use crate::domain::relay::words_of;
 use crate::domain::remote_edit::{self, RemoteChange, WhatRuns};
 use crate::domain::repo_settings::{bounds_of, raises_a_bound, with_desktop_values};
@@ -1160,7 +1161,14 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
         ItemNumber::Int(_) => (it.issue_key(), None),
         ItemNumber::Text(_) => (None, it.request_words()),
     };
+    // Issue #83: the Setup's server environment values, filled with the QA server's port.
+    let setup = crate::domain::repo_setup::setup_of(state, store.inbox(), it.repo.as_str());
+    let worker_port = it.worker.as_ref().and_then(|worker| worker.port);
+    let server_env = qa_port::port_of_qa(&setup, &url, worker_port)
+        .map(|port| qa_port::filled(&setup.server_env.value, port))
+        .unwrap_or_default();
     Some(QaOrder {
+        server_env,
         item: item.clone(),
         host: it.machine().cloned(),
         batch: it.batch.clone(),
