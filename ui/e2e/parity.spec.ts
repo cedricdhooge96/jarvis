@@ -1470,6 +1470,8 @@ const SETUP_TAB_CHIPS = [
   // Issue #32: the PR title rule and the checks on the PR's text.
   ["PR title pattern", "Default"],
   ["Checks on PR text", "Default"],
+  // Issue #130: the PR footer line, after the PR text rows (on no board).
+  ["PR footer", "Default"],
   // Issue #89: the branch name pattern, after the PR text rows (not on board 3.11, as those are not).
   ["Branch name pattern", "Default"],
   // Issue #84: the QA readiness check, after the branch name pattern (on no board).
