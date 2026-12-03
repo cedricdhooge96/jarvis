@@ -1815,7 +1815,7 @@ function fixtureHolds(hud: HudState, hosts: readonly HostView[]): HoldLine[] {
     line === linesJson.readsTheWindow ||
     line === linesJson.waitsForTheWindowCard ||
     line.startsWith(linesJson.waitsForTheWindow) ||
-    (line.startsWith(linesJson.usageAbove) && line.endsWith(linesJson.usageStartsWait));
+    (line.startsWith(linesJson.usageAbove) && (line.endsWith(linesJson.usageStartsWait) || line.endsWith(linesJson.newWorkWaits)));
   const holdOf = (item: Item, line: string): Pick<HoldLine, "wait" | "reason"> | null => {
     if (line.startsWith(linesJson.paused)) {
       return { wait: "paused", reason: line };

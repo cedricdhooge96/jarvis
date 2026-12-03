@@ -11,4 +11,10 @@ askAbove: number | null,
 /**
  * Above this percent of either window (1 to 100), starts wait with no card; `null`: off.
  */
-holdAbove: number | null, };
+holdAbove: number | null, 
+/**
+ * Above this percent of the five hours (1 to 100), an Item that never started waits with no
+ * card, and the work already started goes on (issue #96, `routing::holds_new_work`);
+ * `null`: off. A doc stored before the field reads its default, 80.
+ */
+holdNewAbove: number | null, };

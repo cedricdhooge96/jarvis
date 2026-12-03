@@ -129,7 +129,8 @@ fn a_c3_start_at_81_percent_asks_it() {
     );
 }
 
-/// `inbox` with a `settings` doc taken: the usage rules `ask_above` and `hold_above` (D16).
+/// `inbox` with a `settings` doc taken: the usage rules `ask_above` and `hold_above` (D16), the
+/// new-work rule off (issue #96: these tests are about the other two).
 fn with_rules(
     mut inbox: BTreeMap<InboxId, InboxDoc>,
     ask_above: Option<u8>,
@@ -141,6 +142,7 @@ fn with_rules(
             usage_rules: Some(crate::domain::inbox::UsageRules {
                 ask_above,
                 hold_above,
+                hold_new_above: None,
             }),
             rate_ask_above: None,
             questions_at_once: None,
@@ -1025,4 +1027,106 @@ fn a_held_start_with_no_room_asks_no_probe_loop() {
         apply(&after, &inbox, &settle, ctx)
     });
     assert!(again.is_none_or(|patch| reads(&patch) == 0));
+}
+
+/// `inbox` with a `settings` doc taken whose `holdNewAbove` is `hold_new_above` (issue #96), the
+/// other rules at their defaults.
+fn with_new_work_rule(
+    mut inbox: BTreeMap<InboxId, InboxDoc>,
+    hold_new_above: Option<u8>,
+) -> BTreeMap<InboxId, InboxDoc> {
+    inbox.insert(
+        InboxId::new("1793353560000-settings-ab13").unwrap(),
+        InboxDoc::Settings {
+            usage_rules: Some(crate::domain::inbox::UsageRules {
+                hold_new_above,
+                ..crate::domain::inbox::UsageRules::default()
+            }),
+            rate_ask_above: None,
+            questions_at_once: None,
+            at: at(NOW),
+            done_at: Some(at(NOW)),
+            note: None,
+        },
+    );
+    inbox
+}
+
+/// Issue #96: near the five-hour limit (above `holdNewAbove`, 80 by default) an Item that never
+/// started waits with no card, its line says why, and it is read again at the five hours'
+/// reset; at the threshold itself it starts, and a rule set to null holds nothing.
+#[test]
+fn near_the_limit_a_new_item_does_not_start() {
+    let (state, inbox) = past_gate_at("c1/medium", 10);
+    let near = with_reading(state.clone(), Some(85), Some(10), NOW);
+
+    let patch = settled(&near, &inbox, &WindowFacts::default());
+
+    assert!(dispatches(&patch).is_empty(), "{:?}", patch.work);
+    assert_eq!(window_cards(&patch), [] as [&str; 0]);
+    assert!(
+        patch.work.contains(&Work::WakeAt { at: at(RESETS) }),
+        "{:?}",
+        patch.work
+    );
+    let next = patch.state.unwrap();
+    for item in ["acme-demo-15", "acme-demo-16"] {
+        assert_eq!(
+            next_of(&next, item),
+            Some("usage above 80 % of five hours: new Items wait"),
+            "{item}"
+        );
+    }
+
+    let at_80 = with_reading(state.clone(), Some(80), Some(10), NOW);
+    let starts_at_80 = settled(&at_80, &inbox, &WindowFacts::default());
+    assert_eq!(dispatches(&starts_at_80), ["acme-demo-15", "acme-demo-16"]);
+
+    let off = settled(
+        &near,
+        &with_new_work_rule(inbox.clone(), None),
+        &WindowFacts::default(),
+    );
+    assert_eq!(dispatches(&off), ["acme-demo-15", "acme-demo-16"]);
+
+    let lower = with_reading(state, Some(75), Some(10), NOW);
+    let held = settled(
+        &lower,
+        &with_new_work_rule(inbox, Some(70)),
+        &WindowFacts::default(),
+    );
+    assert!(dispatches(&held).is_empty(), "{:?}", held.work);
+    assert_eq!(
+        next_of(held.state.as_ref().unwrap(), "acme-demo-15"),
+        Some("usage above 70 % of five hours: new Items wait")
+    );
+}
+
+/// Issue #96: near the five-hour limit the budget that stays goes to the work already started:
+/// the `retry` of an Item whose Worker ran (its escalation's start failed) still starts.
+#[test]
+fn near_the_limit_a_started_item_still_starts() {
+    let (state, mut inbox) = running_on_the_cell("c3/high");
+    let (ceiling_id, ceiling) = ceiling_c4();
+    inbox.insert(ceiling_id, ceiling);
+    let (escalated, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), TEXT, None));
+    let failed = apply_at(
+        &escalated.state.unwrap(),
+        &inbox,
+        &worker_result(
+            "acme-demo-15",
+            WorkerEvent::StartFailed {
+                reason: "no claude".to_owned(),
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    let failed = with_reading(failed, Some(85), Some(10), NOW);
+    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
+
+    let patch = taken_windowed(&failed, &inbox, &doc_id, &retry, &WindowFacts::default());
+
+    assert_eq!(starts(&patch), ["acme-demo-15"], "{:?}", patch.work);
 }

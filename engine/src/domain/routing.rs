@@ -1670,15 +1670,44 @@ pub fn usage_holds(threshold: u8) -> String {
     format!("{USAGE_HOLDS_LEAD}{threshold}{USAGE_HOLDS_END}")
 }
 
-/// The threshold [`usage_holds`]'s `line` names; none for any other line.
+/// The end of the new-work rule's `next` line, [`new_work_waits`].
+pub const NEW_WORK_WAITS_END: &str = " % of five hours: new Items wait";
+
+/// The `next` of an Item that never started which the new-work rule holds (issue #96): "usage
+/// above <t> % of five hours: new Items wait".
+#[must_use]
+pub fn new_work_waits(threshold: u8) -> String {
+    format!("{USAGE_HOLDS_LEAD}{threshold}{NEW_WORK_WAITS_END}")
+}
+
+/// The new-work rule (issue #96) at `now`: the threshold of `rules`' `holdNewAbove` when the
+/// five hours of `reading` are strictly above it (a reading that is not fresh, or whose five
+/// hours reset, holds nothing); none otherwise. The dispatch asks it only for an Item that never
+/// started, so the budget near the limit goes to the work already on its way to a PR.
+#[must_use]
+pub fn holds_new_work(
+    rules: UsageRules,
+    reading: Option<&UsageReading>,
+    now: &Timestamp,
+) -> Option<u8> {
+    let threshold = rules.hold_new_above?;
+    let five_hour = reading
+        .filter(|reading| reading.fresh_at(now))
+        .and_then(|reading| reading.five_hour)?;
+    (five_hour > threshold).then_some(threshold)
+}
+
+/// The threshold [`usage_holds`]'s or [`new_work_waits`]'s `line` names; none for any other
+/// line.
 #[must_use]
 pub fn usage_hold_threshold(line: &str) -> Option<u8> {
-    line.strip_prefix(USAGE_HOLDS_LEAD)
-        .and_then(|rest| rest.strip_suffix(USAGE_HOLDS_END))
+    let rest = line.strip_prefix(USAGE_HOLDS_LEAD)?;
+    rest.strip_suffix(USAGE_HOLDS_END)
+        .or_else(|| rest.strip_suffix(NEW_WORK_WAITS_END))
         .and_then(|threshold| threshold.parse::<u8>().ok())
 }
 
-/// Whether `line` is [`usage_holds`]'s.
+/// Whether `line` is [`usage_holds`]'s or [`new_work_waits`]'s.
 #[must_use]
 pub fn is_usage_hold_line(line: &str) -> bool {
     usage_hold_threshold(line).is_some()

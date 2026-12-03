@@ -133,6 +133,8 @@ describe("Settings' Apply against the real engine: Limits and usage, the Remote 
     await waitUntil(() => machineAgents() === 3, { message: "the engine took 3 agents at once on This machine" });
     await waitUntil(() => usageRules()?.askAbove === 70, { message: "the engine took the ask-above rule at 70" });
     expect(usageRules().holdAbove).toBe(95);
+    // Issue #96: the new-work rule goes with the doc, at its default.
+    expect(usageRules().holdNewAbove).toBe(80);
 
     await pressBar("undo-settings");
     await waitForBar("undone", "2 changes undone");

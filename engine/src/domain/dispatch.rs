@@ -40,7 +40,9 @@
 //! User-flow P3 Task 7b: the usage rules (D16, `UsageRules`) are the window rule's thresholds
 //! ([`window_room`]): above `askAbove` of the week every start asks the Usage card, above
 //! `holdAbove` of either window starts wait with no card ([`Held::Usage`]; each strictly above,
-//! Ruling R44). Why a start waits is a
+//! Ruling R44). Issue #96: above `holdNewAbove` of the five hours an Item that never started
+//! waits with no card ([`Held::NewWork`], `routing::holds_new_work`), so the usage that is left
+//! goes to the work already on its way to a PR. Why a start waits is a
 //! [`StartWait`] ([`Held::wait`], Ruling R34): a start card's rows ([`starts_now`]) and "What
 //! holds work now" ([`holds_now`], Ruling R43, the snapshot's `holds` and `itemViews[id].waits`).
 
@@ -291,6 +293,9 @@ pub(crate) enum Held {
     /// The hold rule (D16): a usage window is above this `holdAbove`, so starts wait with
     /// no card ([`routing::usage_holds`]).
     Usage(u8),
+    /// The new-work rule (issue #96): the five hours are above this `holdNewAbove`, so an Item
+    /// that never started waits with no card ([`routing::new_work_waits`]); started work goes on.
+    NewWork(u8),
     /// The write guard is on (U18): the start of Worker (or Agent) `name` is held as one
     /// "would start <name>" line ([`guard::would_start`]), written once since `since` (the
     /// Run's `beganAt`); the Item keeps no Worker and holds no slot. `name` is none only for
@@ -342,6 +347,7 @@ impl Held {
             Self::WindowCard { .. } => WAITS_FOR_THE_WINDOW_CARD.to_owned(),
             Self::Window(resets) => routing::waits_for_the_window(&resets),
             Self::Usage(threshold) => routing::usage_holds(threshold),
+            Self::NewWork(threshold) => routing::new_work_waits(threshold),
             Self::Guarded { name, .. } => name.as_ref().map_or_else(
                 || format!("{}a Worker", guard::WOULD_START),
                 guard::would_start,
@@ -367,9 +373,11 @@ impl Held {
             Self::Accounts(_) => Some(StartWait::OtherAccount),
             Self::Cloning(_) => Some(StartWait::Cloning),
             Self::CloneFailed(..) => Some(StartWait::CloneFailed),
-            Self::ReadsTheWindow | Self::WindowCard { .. } | Self::Window(_) | Self::Usage(_) => {
-                Some(StartWait::Usage)
-            }
+            Self::ReadsTheWindow
+            | Self::WindowCard { .. }
+            | Self::Window(_)
+            | Self::Usage(_)
+            | Self::NewWork(_) => Some(StartWait::Usage),
             Self::Setup => Some(StartWait::Setup),
             _ => None,
         }
@@ -381,7 +389,7 @@ impl Held {
     #[must_use]
     pub(crate) fn usage_above(&self, rules: Option<UsageRules>) -> Option<u8> {
         match self {
-            Self::Usage(threshold) => Some(*threshold),
+            Self::Usage(threshold) | Self::NewWork(threshold) => Some(*threshold),
             Self::WindowCard { .. } | Self::Window(_) => rules?.ask_above,
             _ => None,
         }
@@ -655,6 +663,12 @@ pub(crate) fn window_room(
     {
         return Err(Held::Usage(threshold));
     }
+    // Issue #96: near the five-hour limit only the work already started goes on.
+    if let Some(threshold) =
+        routing::holds_new_work(check.rules, reading.as_ref(), now).filter(|_| never_started(item))
+    {
+        return Err(Held::NewWork(threshold));
+    }
     let route = item.route.as_ref();
     if route.is_some_and(routing::Route::window_passed) {
         return Ok(None);
@@ -682,6 +696,13 @@ pub(crate) fn window_room(
             })
         }
     }
+}
+
+/// Whether `item` never started (issue #96): no session (a Worker or an Agent such as its
+/// planner) ran for it, it has no route, no plan and no PR. The new-work rule holds only such an
+/// Item; an escalation, a retry, a Worker after its approved plan go on.
+fn never_started(item: &Item) -> bool {
+    item.worker.is_none() && item.route.is_none() && item.plan.is_none() && item.pr.is_none()
 }
 
 /// When the window card's No holds an Item to when the reading names no reset: one
@@ -2172,6 +2193,13 @@ mod tests {
             crate::domain::rules::usage_hold::WHEN_USAGE_DROPS
         );
         assert!(is_window_line(&Held::Usage(95).next()));
+        // Issue #96: the new-work rule's line, a usage hold that wakes at its window's reset.
+        assert_eq!(lines["newWorkWaits"], routing::NEW_WORK_WAITS_END);
+        let new_work = Held::NewWork(80).next();
+        assert_eq!(new_work, "usage above 80 % of five hours: new Items wait");
+        assert!(is_window_line(&new_work) && Held::for_room(&new_work));
+        assert_eq!(routing::usage_hold_threshold(&new_work), Some(80));
+        assert_eq!(Held::NewWork(80).usage_above(None), Some(80));
         for key in [
             "readsTheWindow",
             "waitsForTheWindowCard",
