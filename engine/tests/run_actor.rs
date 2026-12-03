@@ -433,7 +433,9 @@ async fn answer(commands: &mut UnboundedReceiver<WorkCommand>) -> WorkCommand {
 
 /// Task 6, in user-flow P4: a commit that took a `flows` doc tells the live Run the ratings'
 /// setup with the repository's step 2, before that commit's work: its next rating runs on the
-/// new class, effort, rung and prompt. Another repository rates on the defaults.
+/// new class, effort, rung and prompt, within the repository's bounds (issue #108: `c4/low`
+/// under the default `c1/medium` to `c3/high` is `c3/medium`). Another repository rates on
+/// the defaults.
 #[tokio::test]
 async fn a_step_2_change_reaches_the_next_rating() {
     let mut engine = Engine::start().await;
@@ -459,8 +461,8 @@ async fn a_step_2_change_reaches_the_next_rating() {
     assert_eq!(
         setup.settings,
         RaterSettings {
-            class: ModelClass::C4,
-            effort: RaterEffort::Low,
+            class: ModelClass::C3,
+            effort: RaterEffort::Medium,
             access: RaterAccess::Full,
             trusted: true,
         }
