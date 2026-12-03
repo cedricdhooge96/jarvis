@@ -62,6 +62,7 @@ pub(crate) mod park;
 pub(crate) mod plan_base;
 pub mod plan_card;
 pub(crate) mod plan_claims;
+pub mod plan_files;
 pub mod plan_review;
 pub(crate) mod planner;
 pub mod pr_facts;

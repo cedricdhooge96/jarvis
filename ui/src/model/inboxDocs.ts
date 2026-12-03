@@ -111,11 +111,12 @@ export function inboxApproval(
  * The inbox doc of the user's answer to a Plan card (board 5.2): `approve` (the Worker starts with the plan and the
  * `picks`), `change` (`text` goes to the planner, who writes the plan again) or `stop`. One pick per "You decide"
  * point, in the card's order, each the index of an answer of that point. A `change` says what to change, as the
- * engine requires; an `approve` or a `stop` carries no text.
+ * engine requires; an `approve` or a `stop` carries no text. `runAfter` (issue #94): an `approve` whose Worker waits for
+ * the PRs of the Items the card names as changing the same files.
  */
 export function inboxPlanAnswer(
   doc: PlanQuestion,
-  { verdict, picks, text }: { verdict: PlanVerdictOfUser; picks: readonly number[]; text?: string },
+  { verdict, picks, text, runAfter = false }: { verdict: PlanVerdictOfUser; picks: readonly number[]; text?: string; runAfter?: boolean },
   now: number = Date.now(),
 ): Of<"planAnswer"> {
   if (doc.kind !== "plan") {
@@ -130,7 +131,16 @@ export function inboxPlanAnswer(
     throw new TypeError("a change to a plan says what to change");
   }
   return inboxDoc<Of<"planAnswer">>(
-    { kind: "planAnswer", question: doc.id, questionAskedAt: doc.askedAt, verdict, text: said === "" ? null : said, picks: [...picks] },
+    {
+      kind: "planAnswer",
+      question: doc.id,
+      questionAskedAt: doc.askedAt,
+      verdict,
+      text: said === "" ? null : said,
+      picks: [...picks],
+      // Issue #94: only an approve runs after the Items the card names.
+      ...(runAfter && verdict === "approve" ? { runAfter: true } : {}),
+    },
     now,
   );
 }

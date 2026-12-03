@@ -706,6 +706,7 @@ function parity() {
                 claims: [],
                 findings: [["Minor", "Name the endpoint in the PR body."]],
             },
+            overlaps: [],
         },
     };
     // The same card where the reviewer failed twice: the strip says why, and two points wait for the user.

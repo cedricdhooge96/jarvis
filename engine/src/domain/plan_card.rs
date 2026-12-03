@@ -29,6 +29,7 @@ use super::hold::answered;
 use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::plan_claims;
+use super::plan_files::PlanOverlap;
 use super::question::Question;
 
 /// The most "You decide" points a card has (spec §5.5).
@@ -135,6 +136,11 @@ pub struct PlanCard {
     pub review: PlanReview,
     /// The agent's layer.
     pub detail: PlanDetail,
+    /// The other Items of the batch whose plan changes a file this plan changes too (issue
+    /// #94, `plan_files::overlaps`): the card offers Run after, Run at the same time and
+    /// Change the plan. Empty in a card stored before it.
+    #[serde(default)]
+    pub overlaps: Vec<PlanOverlap>,
 }
 
 /// The user's verdict on a Plan card.
@@ -319,6 +325,7 @@ pub fn card_of(text: &str, title: &str, review: PlanReview, shape: PlanShape<'_>
             claims: plan_claims::detail_lines(text),
             findings: Vec::new(),
         },
+        overlaps: Vec::new(),
     }
 }
 

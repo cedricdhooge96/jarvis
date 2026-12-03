@@ -305,6 +305,47 @@ test("closed, the card keeps its fields and its picks and says the answer", () =
   expect(getComputedStyle(card).animationName).toBe("none");
 });
 
+/** `question` whose plan changes a file the plan of #16 changes too (issue #94). */
+const overlapping = (question: StoredQuestion): StoredQuestion =>
+  question.kind === "plan"
+    ? { ...question, card: { ...question.card, overlaps: [{ item: "acme-demo-16" as StoredItem["id"], name: "#16", title: "Sort the orders", files: ["orders/List.tsx"] }] } }
+    : question;
+
+test("two plans that change the same file: the card names the other Item and offers its three ways (issue #94)", async () => {
+  const { card, docs } = renderCard(overlapping(planQuestion(DOUBT_ID)));
+
+  expect(card.textContent).toContain("Also changed by #16: orders/List.tsx");
+  const actions = [...card.querySelectorAll("[data-part=plan-actions] button")].map((each) => each.textContent);
+  expect(actions).toEqual(["Run after #16", "Run at the same time", "Change the plan…", "Stop"]);
+
+  await act(async () => fireEvent.click(button(card, "Run after #16")));
+
+  await waitFor(() => expect(docs).toHaveLength(1));
+  expect(docs[0]).toMatchObject({ kind: "planAnswer", verdict: "approve", runAfter: true });
+});
+
+test("Run at the same time is a plain Approve (issue #94)", async () => {
+  const { card, docs } = renderCard(overlapping(planQuestion(DOUBT_ID)));
+
+  await act(async () => fireEvent.click(button(card, "Run at the same time")));
+
+  await waitFor(() => expect(docs).toHaveLength(1));
+  expect(docs[0]).toMatchObject({ kind: "planAnswer", verdict: "approve" });
+  expect(docs[0]).not.toHaveProperty("runAfter");
+});
+
+test("on a phone the card with an overlap fits its width and each control is 44px tall (issue #94)", async () => {
+  await page.viewport(390, 844);
+  const { card } = renderCard(overlapping(planQuestion(DOUBT_ID)));
+
+  const box = card.getBoundingClientRect();
+  const sticksOut = [...card.querySelectorAll("*")].filter((each) => each.getBoundingClientRect().right > box.right + 0.5);
+  expect(sticksOut.map((each) => each.outerHTML.slice(0, 80))).toEqual([]);
+  for (const control of [...card.querySelectorAll("button")]) {
+    expect(control.getBoundingClientRect().height, control.textContent ?? "").toBeGreaterThanOrEqual(44);
+  }
+});
+
 test("on a phone the card fits its width and each control is 44px tall", async () => {
   await page.viewport(390, 844);
   const { card } = renderCard(planQuestion(DOUBT_ID));

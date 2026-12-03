@@ -54,15 +54,26 @@ pub(crate) struct PlanClaim {
     pub text: String,
 }
 
-/// The marked claims of `plan`'s [`CLAIMS`] section, in its order. A section starts at a `## `
-/// or `### ` heading named [`CLAIMS`] and ends at the next such heading outside a code fence.
-/// A bullet (`- ` or `* `) starts a claim, and an indented line under it continues it. A bullet
-/// with no mark (`- None`, or a claim the planner did not mark) is no claim: the plan reviewer
-/// judges it (`reviewer_rule`). The mark may be bold or in backticks, in any case, and is
-/// followed by `:`.
+/// The marked claims of `plan`'s [`CLAIMS`] section, in its order ([`section_bullets`]). A
+/// bullet with no mark (`- None`, or a claim the planner did not mark) is no claim: the plan
+/// reviewer judges it (`reviewer_rule`). The mark may be bold or in backticks, in any case, and
+/// is followed by `:`.
 #[must_use]
 pub(crate) fn claims_in(plan: &str) -> Vec<PlanClaim> {
-    let mut in_claims = false;
+    section_bullets(plan, CLAIMS)
+        .iter()
+        .filter_map(|bullet| marked(bullet))
+        .collect()
+}
+
+/// The bullets of `plan`'s section `name` (in any case), in its order: the one reader of a
+/// plan's detail section of bullets (the claims, and the files of issue #94, `plan_files`). A
+/// section starts at a `## ` or `### ` heading named `name` and ends at the next such heading
+/// outside a code fence. A bullet (`- ` or `* `) starts an entry, and an indented line under
+/// it continues it, joined by a space; a fenced line is no entry.
+#[must_use]
+pub(crate) fn section_bullets(plan: &str, name: &str) -> Vec<String> {
+    let mut in_section = false;
     let mut in_fence = false;
     // Each bullet of the section, its wrapped lines joined.
     let mut bullets: Vec<String> = Vec::new();
@@ -75,15 +86,15 @@ pub(crate) fn claims_in(plan: &str) -> Vec<PlanClaim> {
             continue;
         }
         if !in_fence
-            && let Some(name) = trimmed
+            && let Some(heading) = trimmed
                 .strip_prefix("### ")
                 .or_else(|| trimmed.strip_prefix("## "))
         {
-            in_claims = name.trim().eq_ignore_ascii_case(CLAIMS);
+            in_section = heading.trim().eq_ignore_ascii_case(name);
             open = false;
             continue;
         }
-        if !in_claims || in_fence {
+        if !in_section || in_fence {
             continue;
         }
         if let Some(bullet) = trimmed
@@ -101,7 +112,7 @@ pub(crate) fn claims_in(plan: &str) -> Vec<PlanClaim> {
             open = false;
         }
     }
-    bullets.iter().filter_map(|bullet| marked(bullet)).collect()
+    bullets
 }
 
 /// The claim of one bullet's text, when it leads with a mark and `:`.

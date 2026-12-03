@@ -39,6 +39,7 @@ fn work_plan(approved: bool) -> WorkPlan {
         resume_landed_at: None,
         revising: None,
         planner_ran_on: None,
+        runs_after: Vec::new(),
     }
 }
 

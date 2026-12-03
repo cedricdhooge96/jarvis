@@ -306,6 +306,7 @@ fn plan_done_stores_the_plan_and_asks_its_review() {
             resume_landed_at: None,
             revising: None,
             planner_ran_on: Some(crate::domain::examples::cell("c3/high")),
+            runs_after: Vec::new(),
         })
     );
     let worker = worker_of(&next, ITEM);
@@ -366,6 +367,7 @@ fn a_rewritten_plan_keeps_its_rounds() {
         resume_landed_at: None,
         revising: None,
         planner_ran_on: None,
+        runs_after: Vec::new(),
     });
 
     let patch = apply_at(&state, &inbox, &polled(ended_row(), &plan_done(), None)).unwrap();
@@ -392,6 +394,7 @@ fn a_rewritten_plan_keeps_its_rounds() {
             resume_landed_at: None,
             revising: None,
             planner_ran_on: Some(crate::domain::examples::cell("c3/high")),
+            runs_after: Vec::new(),
         })
     );
 }

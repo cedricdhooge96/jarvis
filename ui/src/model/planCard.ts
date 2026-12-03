@@ -4,7 +4,8 @@
  * it for the HUD: the head (the Item and its flow) and its facts, the fields the engine sends in its order (`fields`, the
  * Item's flow's Plan step: Feature's six, Quick fix's Done when first, Risks and Steps when a flow lists them; lists as
  * lists, a missing one "none", board 5.4) with the word count against the engine's `wordLimit` (Task 9), the "You decide" points with the answer each default is, the
- * reviewer's strip and footer, and the agent's detail in board 5.3's order. What the user picks is a list of indices,
+ * reviewer's strip and footer, the agent's detail in board 5.3's order, and the other plans of the batch that change the
+ * same files (issue #94, `overlap`). What the user picks is a list of indices,
  * one per point (`defaultPicks`, `planChoice`); the answer goes out as the `planAnswer` doc `inboxPlanAnswer` writes.
  */
 import type { PlanCard as WireCard } from "../protocol/generated/PlanCard";
@@ -66,7 +67,32 @@ export type PlanCardView = {
   footer: { words: string; over: string | null };
   /** The sections behind "+ Detail", none empty; an empty list means no "+ Detail". */
   detail: PlanDetailSection[];
+  /** The other plans of the batch that change the same files (issue #94); none when no other plan does. */
+  overlap: PlanOverlapView | null;
 };
+
+/**
+ * Issue #94: the strip of a plan whose files another plan of the batch changes too ("Also changed by #16"), a line per
+ * file, and the words of the Run after button.
+ */
+export type PlanOverlapView = { label: string; lines: string[]; runAfter: string };
+
+/** The Items' names as one phrase: "#16", "#16 and #17", "#16, #17 and #18". */
+function namesOf(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+function overlap(card: WireCard): PlanOverlapView | null {
+  if (card.overlaps.length === 0) {
+    return null;
+  }
+  const names = namesOf(card.overlaps.map((each) => each.name));
+  return {
+    label: `Also changed by ${names}`,
+    lines: card.overlaps.flatMap((each) => each.files.map((file) => `Also changed by ${each.name}: ${file}`)),
+    runAfter: `Run after ${names}`,
+  };
+}
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
@@ -178,6 +204,7 @@ export function planCard(question: PlanQuestion, item: Pick<StoredItem, "n" | "r
     strip: strip(card.review),
     footer: footer(card, card.wordLimit),
     detail: DETAIL_SECTIONS.flatMap(([label, key]) => (card.detail[key].length > 0 && !asFields.has(key) ? [{ label, lines: card.detail[key] }] : [])),
+    overlap: overlap(card),
   };
 }
 

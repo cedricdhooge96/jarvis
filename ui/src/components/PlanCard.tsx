@@ -28,6 +28,9 @@ const NOT_GIVEN_DECISIONS = "Nothing to decide.";
 /** No repository's flows: the card reads its Item's built-in flow. */
 const NO_FLOWS: Flows = {};
 
+/** Issue #94: Approve on a card whose files another plan of the batch changes too. */
+const RUN_BESIDE = "Run at the same time";
+
 /** Under the chips (Decision D5). */
 const KEPT = "Approve keeps the ticked answers.";
 
@@ -50,7 +53,9 @@ function Detail({ sections }: { sections: readonly PlanDetailSection[] }) {
  * step ticks, in its order (Feature's six: Outcome, Approach, Changes, Not doing, Done when as lists, You decide as a
  * chip for each answer, the default ticked; Quick fix's Done when first); the reviewer's strip (a doubt
  * in gold, or why no review came); the foot with the reviewer's verdict, the word count and "+ Detail", which
- * unfolds board 5.3's sections in the card and folds the five fields away; then Approve, Change… and Stop.
+ * unfolds board 5.3's sections in the card and folds the five fields away; then Approve, Change… and Stop. When another
+ * plan of the batch changes the same files (issue #94, on no board yet), a gold strip names it and each file, and the
+ * actions are Run after it (an approve with `runAfter`), Run at the same time (an approve), Change the plan… and Stop.
  * Approve sends the ticked answers as a `planAnswer` doc, and so does Stop; Change… opens a field in the card and
  * becomes Send, which goes to the planner once it has words. Any device may answer it (a plan answer is not one the
  * engine refuses a remote client). A closed card keeps its fields, shows the picks that were taken and says the answer.
@@ -67,6 +72,7 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
     },
   });
   const view = planCard(question, item, planFlowName(item === undefined ? null : itemFlow(flows, item), flowOfItem(item)));
+  const { overlap } = view;
   const isOpen = awaitsAnswer(question);
   const isLocked = isSending || !writable;
   const detailId = useId();
@@ -84,8 +90,8 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
   }, [isChanging]);
   const picks = picksFor(question.card, isOpen ? memory.planPicks(question.id) : (question.picks ?? null));
 
-  const answer = (verdict: PlanVerdictOfUser, what: string) =>
-    void reply(what, () => inboxPlanAnswer(question, { verdict, picks, ...(verdict === "change" ? { text: draft } : {}) }, now()));
+  const answer = (verdict: PlanVerdictOfUser, what: string, runAfter = false) =>
+    void reply(what, () => inboxPlanAnswer(question, { verdict, picks, runAfter, ...(verdict === "change" ? { text: draft } : {}) }, now()));
   const hasDetail = view.detail.length > 0;
   const fold = hasDetail ? (
     <Card.Fold expanded={isDetailOpen} controls={detailId} onToggle={() => setDetailOpen((open) => !open)}>
@@ -149,6 +155,16 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
           ))}
         </Card.Strip>
       ) : null}
+      {overlap ? (
+        // Issue #94: another plan of the batch changes the same files; the user acts, so gold as a doubt.
+        <Card.Strip look="doubt" label={overlap.label}>
+          {overlap.lines.map((line, index) => (
+            <p key={index} className="m-0">
+              {line}
+            </p>
+          ))}
+        </Card.Strip>
+      ) : null}
       <Card.Foot>
         <span data-part="plan-footer">
           {view.footer.words}
@@ -177,9 +193,20 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
       ) : null}
       {isOpen ? (
         <Card.Actions data-part="plan-actions">
-          <Button variant="primary" data-action="plan-approve" data-question={question.id} disabled={isLocked} onClick={() => answer("approve", "Approve")}>
-            Approve
-          </Button>
+          {overlap ? (
+            <>
+              <Button variant="primary" data-action="plan-run-after" data-question={question.id} disabled={isLocked} onClick={() => answer("approve", overlap.runAfter, true)}>
+                {overlap.runAfter}
+              </Button>
+              <Button variant="plan" data-action="plan-approve" data-question={question.id} disabled={isLocked} onClick={() => answer("approve", RUN_BESIDE)}>
+                {RUN_BESIDE}
+              </Button>
+            </>
+          ) : (
+            <Button variant="primary" data-action="plan-approve" data-question={question.id} disabled={isLocked} onClick={() => answer("approve", "Approve")}>
+              Approve
+            </Button>
+          )}
           {isChanging ? (
             <Button variant="plan" data-action="plan-change" data-question={question.id} disabled={isLocked || draft.trim() === ""} onClick={() => answer("change", "Change")}>
               Send
@@ -195,7 +222,7 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
                 setChanging(true);
               }}
             >
-              Change…
+              {overlap ? "Change the plan…" : "Change…"}
             </Button>
           )}
           <Button variant="danger" data-action="plan-stop" data-question={question.id} disabled={isLocked} onClick={() => answer("stop", "Stop")}>

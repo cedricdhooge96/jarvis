@@ -41,9 +41,9 @@ function historyList(history: unknown): HistoryEntry[] {
     .map(([at, line]) => ({ at: at.toISOString(), line: String(line) }));
 }
 
-/** What a closed Plan card says of the answer taken: "Approved", "Change: <text>" or "Stopped". */
-function planAnswerWords({ verdict, text }: Extract<Reply, { kind: "planAnswer" }>): string {
-  return verdict === "approve" ? "Approved" : verdict === "stop" ? "Stopped" : `Change: ${text ?? ""}`;
+/** What a closed Plan card says of the answer taken: "Approved" ("Approved, run after", issue #94), "Change: <text>" or "Stopped". */
+function planAnswerWords({ verdict, text, runAfter }: Extract<Reply, { kind: "planAnswer" }>): string {
+  return verdict === "approve" ? (runAfter ? "Approved, run after" : "Approved") : verdict === "stop" ? "Stopped" : `Change: ${text ?? ""}`;
 }
 
 /** How a Question stands with its newest reply (`replyTo`); `isParked`: its Item is parked (`parkedItems`). */

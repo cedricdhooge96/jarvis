@@ -156,6 +156,12 @@ text: string | null,
  */
 picks: Array<number>, 
 /**
+ * Run after (issue #94): an Approve whose Worker waits for the PRs of the Items the
+ * card names as changing the same files (`card.overlaps`). Absent: false, the Worker
+ * starts at once (Run at the same time).
+ */
+runAfter?: boolean, 
+/**
  * The paired device that sent it, which the gateway stamps on a remote client's
  * answer. Absent: the desktop's.
  */

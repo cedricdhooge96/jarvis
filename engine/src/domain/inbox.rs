@@ -86,6 +86,9 @@ pub(crate) enum InboxDocError {
     /// A `planAnswer` doc's Change without a text for the planner.
     #[error("a change to a plan says what to change")]
     ChangeWithoutText,
+    /// A `planAnswer` doc's Run after (issue #94) on a verdict other than Approve.
+    #[error("only an approve runs after another Item")]
+    RunAfterWithoutApprove,
     /// A `changeFlow` command without the flow, or another command with one.
     #[error("only a changeFlow command names a flow, and it names one")]
     FlowOfCommand,
@@ -431,6 +434,11 @@ pub enum InboxDoc {
         /// One pick per "You decide" point of the card, in its order: the index of the answer
         /// picked. Approve applies them.
         picks: Vec<usize>,
+        /// Run after (issue #94): an Approve whose Worker waits for the PRs of the Items the
+        /// card names as changing the same files (`card.overlaps`). Absent: false, the Worker
+        /// starts at once (Run at the same time).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        run_after: bool,
         /// The paired device that sent it, which the gateway stamps on a remote client's
         /// answer. Absent: the desktop's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1126,6 +1134,11 @@ impl InboxDoc {
             } if text.as_deref().is_none_or(|text| text.trim().is_empty()) => {
                 Err(InboxDocError::ChangeWithoutText)
             }
+            Self::PlanAnswer {
+                verdict: PlanVerdictOfUser::Change | PlanVerdictOfUser::Stop,
+                run_after: true,
+                ..
+            } => Err(InboxDocError::RunAfterWithoutApprove),
             _ => Ok(()),
         }
     }
@@ -1820,6 +1833,24 @@ mod rules {
         assert_eq!(
             plan_answer(&json!({"verdict": "stop", "text": null})).validate(),
             Ok(())
+        );
+    }
+
+    /// Issue #94: only an Approve runs after another Item.
+    #[test]
+    fn a_plan_answer_runs_after_only_on_approve() {
+        assert_eq!(
+            plan_answer(&json!({"verdict": "approve", "runAfter": true})).validate(),
+            Ok(())
+        );
+        assert_eq!(
+            plan_answer(&json!({"verdict": "stop", "text": null, "runAfter": true})).validate(),
+            Err(InboxDocError::RunAfterWithoutApprove)
+        );
+        assert_eq!(
+            plan_answer(&json!({"verdict": "change", "text": "Wait.", "runAfter": true}))
+                .validate(),
+            Err(InboxDocError::RunAfterWithoutApprove)
         );
     }
 

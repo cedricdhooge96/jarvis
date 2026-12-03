@@ -43,6 +43,7 @@ use super::inbox::{CommandType, Decision, take_time};
 use super::inbox::{InboxDoc, RowChoice};
 use super::item::{Class, Item, PendingWork, Worker, WorkerState};
 use super::plan_card::{self, PlanVerdictOfUser};
+use super::plan_files;
 use super::plan_review;
 use super::planner::{self, PlanApprover};
 use super::pr_merge::{self, MergeAnswer};
@@ -648,7 +649,10 @@ fn take_report(
 /// - Approve: its picks taken as the user's decisions (`plan_card::decisions`; picks that do
 ///   not fit the card are taken with [`plan_card::PICKS_DO_NOT_FIT`] and the card asked again),
 ///   the plan approved by the user, the line [`plan_review::APPROVED_BY_YOU`]: the commit's
-///   dispatch starts the Item's Worker with the plan and the decisions staged.
+///   dispatch starts the Item's Worker with the plan and the decisions staged. With Run after
+///   (issue #94) the plan keeps the Items the card names as changing the same files
+///   (`plan_files::run_after`; none, or one that runs after this Item, is taken with its note
+///   and the card asked again), and the dispatch holds the Worker until their PRs merged.
 /// - Change: the rounds and the shorten round start again and the text goes to the planner
 ///   ([`to_the_planner`]), taken with [`relay::sent_to`] the planner: it writes a new plan,
 ///   and a new card follows. No limit: each is the user's act. While the planner works it is
@@ -674,6 +678,7 @@ pub(crate) fn take_plan_answer(
         verdict,
         text,
         picks,
+        run_after,
         ..
     } = doc
     else {
@@ -725,6 +730,15 @@ pub(crate) fn take_plan_answer(
                 Ok(decisions) => decisions,
                 Err(note) => return again(note),
             };
+            // Issue #94: Run after waits for the PRs of the Items the card names.
+            let runs_after = if *run_after {
+                match plan_files::run_after(state, item_id, &card.overlaps) {
+                    Ok(first) => first,
+                    Err(note) => return again(note),
+                }
+            } else {
+                Vec::new()
+            };
             let line = routing::RoutingEvent::Plan {
                 item: item_id.clone(),
                 round: plan.rounds,
@@ -734,6 +748,7 @@ pub(crate) fn take_plan_answer(
             let plan = it.plan.as_mut()?;
             plan.approved = Some(PlanApprover::User);
             plan.decisions = decisions;
+            plan.runs_after = runs_after;
             // The card's own wait goes; any other `next` (a hold, the planner's block) stays
             // for `startable_once_approved` to read.
             if it.next.as_deref() == Some(WAITS_FOR_ANSWER) {

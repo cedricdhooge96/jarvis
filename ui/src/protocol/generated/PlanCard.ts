@@ -2,6 +2,7 @@
 import type { DecidePoint } from "./DecidePoint";
 import type { PlanDetail } from "./PlanDetail";
 import type { PlanField } from "./PlanField";
+import type { PlanOverlap } from "./PlanOverlap";
 import type { PlanReview } from "./PlanReview";
 
 /**
@@ -67,4 +68,10 @@ review: PlanReview,
 /**
  * The agent's layer.
  */
-detail: PlanDetail, };
+detail: PlanDetail, 
+/**
+ * The other Items of the batch whose plan changes a file this plan changes too (issue
+ * #94, `plan_files::overlaps`): the card offers Run after, Run at the same time and
+ * Change the plan. Empty in a card stored before it.
+ */
+overlaps: Array<PlanOverlap>, };
