@@ -170,6 +170,10 @@ pub struct Waiver {
     pub reason: String,
     /// The commit its place is read at (12 characters).
     pub sha: String,
+    /// Whether the user skipped the Review step with this finding open (issue #140) instead of
+    /// dropping it on a dispute card: there is no Worker reason, and the reviewers read so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skipped: bool,
     /// Whether the code at its place changed since the ruling (or a read of it failed): the
     /// reviewers read so, and its place no longer waives a finding by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -200,6 +204,7 @@ impl Waiver {
             },
             reason: self.reason.clone(),
             sha: sha12(sha).to_owned(),
+            skipped: self.skipped,
             changed: self.changed,
         }
     }
@@ -304,6 +309,7 @@ impl Disputes {
                         finding: dispute.finding,
                         reason: dispute.reason,
                         sha: sha12(&end.reviewed).to_owned(),
+                        skipped: false,
                         changed: false,
                     });
                 }
@@ -326,6 +332,22 @@ impl Disputes {
             Some(Settled::ToTheWorker {
                 text: ruled_text(&end.reviewed, &to_worker),
             })
+        }
+    }
+
+    /// The Review step skipped on the failure card with `findings` (its blocking ones) open, at
+    /// `sha` (issue #140): each is kept as a [`Waiver`] marked `skipped`, one of the same place
+    /// replaced, as a drop's is. The user ruled on them by going on.
+    pub fn skip_review(&mut self, findings: &[Finding], sha: &str) {
+        for finding in findings {
+            self.waivers.retain(|waiver| !waiver.waives(finding));
+            self.waivers.push(Waiver {
+                finding: finding.clone(),
+                reason: String::new(),
+                sha: sha12(sha).to_owned(),
+                skipped: true,
+                changed: false,
+            });
         }
     }
 
@@ -602,6 +624,7 @@ mod tests {
             finding: finding(line),
             reason: "v1.4.0 is tagged".to_owned(),
             sha: "3f9a2c1".to_owned(),
+            skipped: false,
             changed: false,
         }
     }

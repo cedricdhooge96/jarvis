@@ -18,7 +18,9 @@
 //! - Skip: the line `skipped <step>: <why>`, the Item unblocked, and the step's pass path goes
 //!   on (the Checks to the Review, the QA and the publish; the Review to the QA and the
 //!   publish; step 12 leaves the PR's fixes at its head to the user, R3's off path). Steps 7
-//!   and 11 are Required: never skipped.
+//!   and 11 are Required: never skipped. The user's Skip this step on a failed Review also keeps
+//!   the findings that blocked as the user's rulings ([`rule_on_failed_review`], issue #140), so
+//!   the next reviews do not raise them again.
 //! - The user's RETRY of such a block grants the step and reads it on the new copy of the flow:
 //!   a step the copy now skips is skipped ([`skipped_on_retry`], D3).
 
@@ -296,6 +298,29 @@ pub(crate) fn open_failure(
         step,
         flow::may_be_skipped(&flow::of_item(state, inbox, item), step),
     ))
+}
+
+/// The user's Skip this step on a failed Review (issue #140) is a ruling on the findings that
+/// blocked: they stay on `item` as waivers marked `skipped` (`Disputes::skip_review`), so every
+/// later review reads them with a key (`review_decisions`) and does not raise them again unless
+/// the facts they rest on change. `state` and `inbox` give the flow's blocking severities. Only
+/// the user's answer on the card does it: a Skip that the flow's If it fails does by itself is
+/// no ruling.
+pub(crate) fn rule_on_failed_review(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &mut Item,
+) {
+    let Some(record) = item
+        .review
+        .as_ref()
+        .filter(|record| record.status == ReviewStatus::Blocking)
+    else {
+        return;
+    };
+    let blocking = record.blocking(&flow::of_item(state, inbox, item).review());
+    let sha = record.sha.clone();
+    item.disputes.skip_review(&blocking, &sha);
 }
 
 /// Step `step` that failed on Item `id` (`item`, in the commit's state; `state` the state

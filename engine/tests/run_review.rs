@@ -510,6 +510,7 @@ async fn a_dropped_finding_holds_and_a_change_at_its_place_marks_it() {
         finding: Finding::new(Severity::Important, "sort.ts", 6, "the name says nothing"),
         reason: "the name is the issue's own word".to_owned(),
         sha: dropped_at,
+        skipped: false,
         changed: false,
     };
     // Two lines above it, in the same file, far enough from its place: it holds, moved.
