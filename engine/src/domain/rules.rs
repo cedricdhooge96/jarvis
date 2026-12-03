@@ -9355,7 +9355,8 @@ struct RowRead<'a> {
 ///   text acted on (a resume booting over the old end; a planner's whose new turn was read
 ///   `working` is acted on); the no-result path when its transcript is not found (sent only
 ///   past the start timeout); else nothing. Any resume whose row stays so with no new end in
-///   its tail, never read busy, for [`ResumeTurn::NO_TURN_MS`] never ran: the Item is
+///   its tail, or reads ended over the text acted on (issue #143), never read busy, for
+///   [`ResumeTurn::NO_TURN_MS`] never ran: the Item is
 ///   `blocked` ([`WorkerRead::no_new_turn`], the P2 try 2).
 /// - **Working**: a `blocked` Worker works again (the user answered in the terminal):
 ///   `working`, `next` cleared, its open wait Question gone (a dismissed one too).
@@ -9389,20 +9390,25 @@ fn worker_row(
     if worker.delivered && matches!(worker.pending, Some(PendingWork::Resume { .. })) {
         return None;
     }
-    // Any resume whose row stays `working`/`idle` with no new end in its tail (booting, a
+    // Any resume whose row stays `working`/`idle`, or reads ended (a `done` row, the stopped
+    // row its sessionId still names, issue #143), with no new end in its tail (booting, a
     // copy's first tail over the held call, or the old turn's end over the text acted on) and
     // was never read busy within its bound never ran: blocked, never a silent wait (the P2 try
-    // 2 waited 61 minutes so). A tail that ended on a new text is that resume's turn, read
-    // below; a transcript not found takes the no-result path.
+    // 2 waited 61 minutes so, issue #143 55 minutes on an answer's relay). A tail that ended on
+    // a new text is that resume's turn, read below; a transcript not found takes the
+    // no-result path.
     let over_old_text = tail
         .and_then(|tail| tail.last_text.as_deref())
         .map(TextHash::of_text)
         .as_ref()
         == read.last_result;
     let new_end = tail.is_some_and(TranscriptTail::settled_ended) && !over_old_text;
-    if turn(row) == Turn::Settled
+    let no_new_end = match turn(row) {
+        Turn::Settled => !new_end,
+        _ => turn_told(row, tail, false) == Turn::Ended && over_old_text,
+    };
+    if no_new_end
         && tail.is_some_and(|tail| tail.found)
-        && !new_end
         && worker
             .resume_turn
             .as_ref()
@@ -9969,9 +9975,21 @@ impl WorkerRead<'_> {
         if failed {
             item.add_line(self.now, relay::resumed(&self.name));
         }
+        self.answer_lines(item, &docs);
         self.take_delivered(&mut patch, qa, docs, &note);
         patch.state = Some(next);
         patch
+    }
+
+    /// Each answer among the delivered `docs` written on `item`'s history as
+    /// [`relay::answer_sent_line`] (issue #143): the history shows the answer went to the Worker.
+    fn answer_lines(&self, item: &mut Item, docs: &[InboxId]) {
+        for answer in docs.iter().filter_map(|doc| match self.inbox.get(doc) {
+            Some(InboxDoc::Answer { answer, .. }) => Some(answer),
+            _ => None,
+        }) {
+            item.add_line(self.now, relay::answer_sent_line(answer, &self.name));
+        }
     }
 
     /// Whether the Item's `next` in `patch` (else in the state) says what its Worker's
@@ -10712,8 +10730,18 @@ impl WorkerRead<'_> {
     fn planned(&self, text: &str, plan: String, hash: TextHash) -> Option<Patch> {
         let flow = flow::of_item(self.state, self.inbox, self.state.items.get(self.id)?);
         let shape = plan_card::PlanShape::of(&flow);
+        // Issue #148: a plan from a planner resumed on its block frees the Item.
+        let freed = planner::freed_by_its_plan(
+            self.id,
+            self.state.items.get(self.id)?,
+            &self.state.questions,
+            self.inbox,
+        );
         let mut next = self.state.clone();
         let item = next.items.get_mut(self.id)?;
+        if freed {
+            item.class = Class::Todo;
+        }
         // The reply's line after a delivery (a revise's resume); a result, so no resume once.
         self.after_delivery(item, text, true);
         if let Some(worker) = item.worker.as_mut() {

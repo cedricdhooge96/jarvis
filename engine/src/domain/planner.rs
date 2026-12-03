@@ -547,18 +547,48 @@ pub(crate) fn blocked_by_its_planner_alone(
                 || next.starts_with(NO_PLAN)
                 || next.starts_with(FAILED_TWICE)
         });
-    let open_question = questions.iter().any(|(qid, question)| {
-        question.item() == Some(id)
-            && !super::plan_card::is_plan_card(question)
-            && (!planner.window_held || !routing::is_window_card(qid, question))
-            && !inbox
-                .values()
-                .any(|doc| doc.done_at().is_some() && super::answers::answers(doc, qid, question))
+    let open_question = other_open_question(id, questions, inbox, |qid, question| {
+        planner.window_held && routing::is_window_card(qid, question)
     });
     item.class == super::item::Class::Blocked
         && planners_line
         && item.class_before_hold.is_none()
         && !open_question
+}
+
+/// Whether Item `id` has an open Question other than its Plan cards and those `aside` keeps
+/// out (`questions` and `inbox` read before the commit; a Question a taken doc answers is not
+/// open).
+fn other_open_question(
+    id: &ItemId,
+    questions: &BTreeMap<QuestionId, Question>,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    aside: impl Fn(&QuestionId, &Question) -> bool,
+) -> bool {
+    questions.iter().any(|(qid, question)| {
+        question.item() == Some(id)
+            && !super::plan_card::is_plan_card(question)
+            && !aside(qid, question)
+            && !inbox
+                .values()
+                .any(|doc| doc.done_at().is_some() && super::answers::answers(doc, qid, question))
+    })
+}
+
+/// Whether the plan its planner just wrote frees Item `id` (`item`, before the commit; issue
+/// #148): the Item is `blocked`, not On Hold, with no other open Question. Its planner was
+/// resumed on the block (a message, or a revision), and its plan ends what blocked it: the
+/// Item is startable again (`todo`), so its plan's approval starts the Worker as on any plan.
+#[must_use]
+pub(crate) fn freed_by_its_plan(
+    id: &ItemId,
+    item: &Item,
+    questions: &BTreeMap<QuestionId, Question>,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> bool {
+    item.class == super::item::Class::Blocked
+        && item.class_before_hold.is_none()
+        && !other_open_question(id, questions, inbox, |_, _| false)
 }
 
 /// An Item `id` whose plan the user just approved on its Plan card,
