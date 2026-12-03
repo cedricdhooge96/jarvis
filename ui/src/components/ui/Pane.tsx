@@ -152,6 +152,13 @@ function PaneRow(props: Omit<ComponentProps<"div">, "className" | "style">) {
   );
 }
 
+/**
+ * The log's columns, shared by every line through a subgrid (issue #135): the time (44px at least, the board's 42 holds
+ * no "10:42" at 12px), the mark, the words, then the chip a message may have. Each column is as wide as its widest
+ * cell in the whole log, so a "Wed 23:42" above a "10:19" cannot move the words of either.
+ */
+const LOG_COLUMNS = "grid-cols-[minmax(2.75rem,auto)_auto_minmax(0,1fr)_auto] gap-x-2.5";
+
 /** The lines of a log (an Item's history), oldest first: the keyboard scrolls it, past five and a half rows on a desktop. */
 function PaneLog({ ref, ...list }: Omit<ComponentProps<"ol">, "className" | "style" | "ref" | "tabIndex"> & { ref?: Ref<HTMLOListElement> }) {
   return (
@@ -159,16 +166,16 @@ function PaneLog({ ref, ...list }: Omit<ComponentProps<"ol">, "className" | "sty
       ref={ref}
       tabIndex={0}
       {...list}
-      className={`m-0 flex list-none flex-col p-0 ${FOCUS_RING} wide:max-h-40 wide:overflow-y-auto wide:scrollbar-thin`}
+      className={`m-0 grid list-none p-0 ${LOG_COLUMNS} ${FOCUS_RING} wide:max-h-40 wide:overflow-y-auto wide:scrollbar-thin`}
     />
   );
 }
 
 /** Board 6.2's history row: a 1px rule above, 6px above and below, the parts 10px apart. */
-const LOG_LINE = "flex items-baseline gap-2.5 border-t border-edge py-1.5 text-xs";
+const LOG_LINE = "col-span-full grid grid-cols-subgrid items-baseline border-t border-edge py-1.5 text-xs";
 
-/** The row's time: the board's `.lbl`, in a column 44px wide at least (the board's 42 holds no "10:42" at 12px; a time with a day is wider). */
-const LOG_TIME = "min-w-11 flex-none font-mono tracking-widest whitespace-nowrap text-fg-muted uppercase";
+/** The row's time: the board's `.lbl`, in the log's first column (it grows to the widest time, one with a day or a date). */
+const LOG_TIME = "font-mono tracking-widest whitespace-nowrap text-fg-muted uppercase";
 
 export type PaneLogLineProps = {
   /** "10:42", "Wed 10:42". */
@@ -190,14 +197,15 @@ function PaneLogLine({ time, children, after, mark, word, ...data }: PaneLogLine
   return (
     <li {...data} className={LOG_LINE}>
       <time className={LOG_TIME}>{time}</time> {mark === null ? <Mark mark={null} /> : <Mark mark={mark} word={word} />}{" "}
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-part="words">
+      {/* Without a chip the words take the chip's column too, so they end at the row's edge. */}
+      <span className={`min-w-0 [overflow-wrap:anywhere] ${after ? "" : "col-span-2"}`} data-part="words">
         {children}
       </span>
       {after ? (
         <>
           {" "}
           {/* Never shrunk or broken inside its word (issue #38): the words wrap, not the chip. */}
-          <span className="flex-none whitespace-nowrap [overflow-wrap:normal]" data-part="after">
+          <span className="whitespace-nowrap [overflow-wrap:normal]" data-part="after">
             {after}
           </span>
         </>

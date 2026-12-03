@@ -37,7 +37,7 @@ test("Pane.LogLine is board 6.2's history row: a rule above, the time as a mono 
   const mark = first!.querySelector<HTMLElement>("[data-mark]")!;
   const words = first!.querySelector<HTMLElement>("[data-part=words]")!;
 
-  expect([row.borderTopWidth, row.borderTopStyle, row.borderTopColor, row.display, row.columnGap]).toEqual(["1px", "solid", "rgb(30, 58, 82)", "flex", "10px"]);
+  expect([row.borderTopWidth, row.borderTopStyle, row.borderTopColor, row.display, getComputedStyle(first!.parentElement!).columnGap]).toEqual(["1px", "solid", "rgb(30, 58, 82)", "grid", "10px"]);
   expect([time.getBoundingClientRect().width, getComputedStyle(time).fontFamily.includes("Share Tech Mono"), getComputedStyle(time).color]).toEqual([
     44,
     true,
@@ -50,6 +50,35 @@ test("Pane.LogLine is board 6.2's history row: a rule above, the time as a mono 
   // The words line up with or without a mark, and the text keeps a space between its parts.
   expect(second!.querySelector<HTMLElement>("[data-part=words]")!.getBoundingClientRect().left).toBe(words.getBoundingClientRect().left);
   expect(second!.textContent).toBe("10:43  worker gh-98 started");
+});
+
+test("Pane.LogLine's words start at one x position whatever the time reads: a clock, a weekday, a date (issue #135)", () => {
+  render(
+    <Pane.Log aria-label="History">
+      <Pane.LogLine time="Oct 21 15:10" mark="ok" word="done">
+        QA plan: 7 tests, round 1
+      </Pane.LogLine>
+      <Pane.LogLine time="Wed 23:42" mark={null}>
+        QA plan: 7 tests, round 1
+      </Pane.LogLine>
+      <Pane.LogLine time="10:19" mark={null} after={<StateChip tone="working">sending</StateChip>}>
+        automated QA asked
+      </Pane.LogLine>
+      <Pane.LogLine time="10:20" mark="bad" word="failed">
+        automated QA failed
+      </Pane.LogLine>
+    </Pane.Log>,
+  );
+  const rows = screen.getAllByRole("listitem");
+  const left = (row: HTMLElement, part: string) => row.querySelector<HTMLElement>(part)!.getBoundingClientRect().left;
+
+  // The words, and the mark before them, line up in every row; a row's chip does not move them.
+  expect(new Set(rows.map((row) => left(row, "[data-part=words]"))).size).toBe(1);
+  expect(new Set(rows.map((row) => row.querySelector("time")!.nextElementSibling!.getBoundingClientRect().left)).size).toBe(1);
+  // The column is as wide as the widest time, and never narrower than the board's 44px.
+  const widest = Math.max(...rows.map((row) => row.querySelector("time")!.getBoundingClientRect().width));
+  expect(widest).toBeGreaterThan(44);
+  expect(rows[0]!.querySelector("time")!.nextElementSibling!.getBoundingClientRect().left - rows[0]!.getBoundingClientRect().left).toBeCloseTo(widest + 10, 0);
 });
 
 test("Pane.LogLine's after never wraps inside its word: a long message's state chip stays one line at its end (issue #38)", async () => {
