@@ -110,7 +110,8 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::CreateIssue { .. }
         | Work::Trust { .. }
         | Work::CleanUp { .. }
-        | Work::FetchBase { .. } => true,
+        | Work::FetchBase { .. }
+        | Work::PushShots { .. } => true,
         Work::Relay { .. }
         // Issue #84: the QA readiness check is a read.
         | Work::CheckQaReady { .. }
@@ -187,6 +188,7 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         Work::Merge { .. } => "merges",
         Work::CleanUp { .. } => "cleans up",
         Work::FetchBase { .. } => "fetches the base",
+        Work::PushShots { .. } => "pushes the screenshots",
         _ => return None,
     })
 }

@@ -105,7 +105,8 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::TrustAtConnect { .. }
         | Work::ReadAccess { .. }
         | Work::CleanUp { .. }
-        | Work::FetchBase { .. } => false,
+        | Work::FetchBase { .. }
+        | Work::PushShots { .. } => false,
     }
 }
 
