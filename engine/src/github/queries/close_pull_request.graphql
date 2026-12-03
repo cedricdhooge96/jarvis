@@ -1,0 +1,7 @@
+# Closes a PR to start CI that did not start on its head (issue #152): the reopen right after runs
+# the workflows a reopen runs, and the PR keeps its approvals. A mutation has no `rateLimit`.
+mutation ClosePullRequest($pullRequestId: ID!) {
+  closePullRequest(input: { pullRequestId: $pullRequestId }) {
+    pullRequest { id }
+  }
+}

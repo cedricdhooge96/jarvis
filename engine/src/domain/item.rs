@@ -597,6 +597,15 @@ pub struct Pr {
     #[serde(rename = "openRound", default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub open_round: Option<OpenRound>,
+    /// engine-only: since when (ms) the reads found this head approved and waiting on CI (issue
+    /// #152, `ci_start::track_wait`): past `ci_start::APPROVED_WAIT` the CI card asks the user.
+    #[serde(
+        rename = "ciWaitSince",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(skip)]
+    pub ci_wait_since: Option<u64>,
 }
 
 /// What sent a PR back to its Worker for a fix round.
@@ -655,6 +664,7 @@ impl Pr {
             design_copy: None,
             rounds: Vec::new(),
             open_round: None,
+            ci_wait_since: None,
         }
     }
 }

@@ -190,6 +190,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::CreateIssues { .. }
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
+        | Work::StartCi { .. }
         | Work::ReadDepends { .. }
         | Work::ReadBlocker { .. }
         | Work::HoldCard { .. }

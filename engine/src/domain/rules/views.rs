@@ -13,7 +13,8 @@
 //!   with that Item in it); a machine's fact (a host's agents list, a dev server, a QA tunnel)
 //!   on every view in turn; the workspace's (a usage reading, a wake, a trust write, a Setup
 //!   read) on the view that sent it while open, else the first that holds an Item of its
-//!   repository, else the first (the loose group's when none is open).
+//!   repository, else the first (the loose group's when none is open); a wake also reads, on the whole
+//!   state, each followed PR whose CI wait ended (issue #152, `rules::ci_wakes`).
 //! - A doc is its Question's or its Item's focus; a `request` is the loose group's; a `newBatch`,
 //!   an `addWork` and a `batchSettings` doc act on the workspace. A doc no single batch owns
 //!   (Ruling R17: a setup card's answer, a trust or reviewer card's, a `repoSettings` or
@@ -635,6 +636,7 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::Pushed { item, .. }
         | WorkOutcome::PrOpened { item, .. }
         | WorkOutcome::PrEdited { item, .. }
+        | WorkOutcome::CiStarted { item, .. }
         | WorkOutcome::BranchRead { item, .. }
         | WorkOutcome::BranchDeleted { item, .. }
         | WorkOutcome::Qa { item, .. }
@@ -750,10 +752,22 @@ pub(crate) fn apply_with(
         Decider::Each => on_each(state, inbox, outcome, ctx, boards)?,
         Decider::Workspace(repo) => {
             let focus = workspace_focus(state, &result.batch, repo);
-            apply_on(state, inbox, outcome, &focus, None, ctx, boards)?
+            match apply_on(state, inbox, outcome, &focus, None, ctx, boards) {
+                Some(patch) => patch,
+                // Issue #152: a wake reads the PRs whose CI wait ended, in any focus.
+                None if matches!(outcome, WorkOutcome::WindowWake) => Patch::default(),
+                None => return None,
+            }
         }
         Decider::Loose => apply_on(state, inbox, outcome, &Focus::Loose, None, ctx, boards)?,
     };
+    let mut patch = patch;
+    if matches!(outcome, WorkOutcome::WindowWake) {
+        let base = patch.state.as_ref().unwrap_or(state);
+        patch
+            .work
+            .extend(super::ci_wakes(base, inbox, ctx.wake.now));
+    }
     // A step that failed takes its If it fails (P4 Task 4, D11) before the end pass reads it.
     let patch = super::if_fails::applied(state, inbox, patch, ctx);
     let mut patch = ended(state, inbox, stamped(patch, ctx.wake.now), ctx.wake.now);

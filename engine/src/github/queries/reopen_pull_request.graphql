@@ -1,0 +1,6 @@
+# Reopens the PR Jarvis closed to start CI on its head (issue #152).
+mutation ReopenPullRequest($pullRequestId: ID!) {
+  reopenPullRequest(input: { pullRequestId: $pullRequestId }) {
+    pullRequest { id }
+  }
+}

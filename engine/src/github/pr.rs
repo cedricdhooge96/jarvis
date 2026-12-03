@@ -65,6 +65,8 @@ const REPOSITORY_ID: &str = include_str!("queries/repository_id.graphql");
 const PULL_REQUEST_OF_HEAD: &str = include_str!("queries/pull_request_of_head.graphql");
 const CREATE_PULL_REQUEST: &str = include_str!("queries/create_pull_request.graphql");
 const UPDATE_PULL_REQUEST: &str = include_str!("queries/update_pull_request.graphql");
+const CLOSE_PULL_REQUEST: &str = include_str!("queries/close_pull_request.graphql");
+const REOPEN_PULL_REQUEST: &str = include_str!("queries/reopen_pull_request.graphql");
 const ADD_PROJECT_ITEM: &str = include_str!("queries/add_project_item.graphql");
 const REQUEST_REVIEWS_BY_LOGIN: &str = include_str!("queries/request_reviews_by_login.graphql");
 const ADD_THREAD_REPLY: &str = include_str!("queries/add_thread_reply.graphql");
@@ -747,6 +749,46 @@ pub async fn update_pull_request(
         json!({ "pullRequestId": pr.as_str(), "title": title, "body": body }),
         |data| data["updatePullRequest"]["pullRequest"]["id"].is_string(),
         || format!("{pr} was not edited"),
+    )
+    .await
+}
+
+/// Closes the PR `pr` (`ClosePullRequest`, issue #152: the first half of a start of CI). Under
+/// the write guard nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn close_pull_request(
+    client: &GithubClient,
+    pr: &PrNodeId,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "ClosePullRequest",
+        CLOSE_PULL_REQUEST,
+        json!({ "pullRequestId": pr.as_str() }),
+        |data| data["closePullRequest"]["pullRequest"]["id"].is_string(),
+        || format!("{pr} was not closed"),
+    )
+    .await
+}
+
+/// Reopens the PR `pr` (`ReopenPullRequest`, issue #152: the second half of a start of CI).
+/// Under the write guard nothing is sent.
+///
+/// # Errors
+/// As [`resolve_thread`].
+pub async fn reopen_pull_request(
+    client: &GithubClient,
+    pr: &PrNodeId,
+) -> Result<WriteOutcome, ReadError> {
+    write_outcome(
+        client,
+        "ReopenPullRequest",
+        REOPEN_PULL_REQUEST,
+        json!({ "pullRequestId": pr.as_str() }),
+        |data| data["reopenPullRequest"]["pullRequest"]["id"].is_string(),
+        || format!("{pr} was not reopened"),
     )
     .await
 }

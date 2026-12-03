@@ -6,7 +6,8 @@
 //! reads run under the guard too. It decides nothing: what an outcome commits is
 //! `rules`'. Plan 3A Task 10: the follow's thread resolves, the AI reviewer asked again
 //! and the stale re-request. Spec §9.1: the claim's assign ([`assign`]). User-flow P1 Task 11: a
-//! fix round's reply on a review thread ([`reply`]).
+//! fix round's reply on a review thread ([`reply`]). Issue #152: CI that did not start started
+//! by a close and reopen of the PR ([`start_ci`]).
 
 use std::collections::BTreeMap;
 
@@ -19,7 +20,8 @@ use crate::domain::pr_merge::{MergeOrder, MergeOutcome};
 use crate::domain::umbrella;
 use crate::domain::{CallKind, IssueKey, Opened, PrNodeId, ReviewerId, ThreadId, WriteOutcome};
 use crate::github::pr::{
-    close_issue, merge_pull_request, reply_to_thread, request_reviews, resolve_thread,
+    close_issue, close_pull_request, merge_pull_request, reopen_pull_request, reply_to_thread,
+    request_reviews, resolve_thread,
 };
 use crate::github::{
     GithubClient, IssueNode, add_assignees, add_comment, by_repo, create_issue, issue_comments,
@@ -271,4 +273,24 @@ pub(super) async fn close(
     }
     let id = IssueNodeId::new(node.id.clone());
     patiently(github, None, || close_issue(github, &id)).await
+}
+
+/// Starts CI that did not start on the PR `pr` (issue #152): `ClosePullRequest`, then
+/// `ReopenPullRequest`, each sat out while GitHub holds it back; the PR keeps its approvals.
+/// Under the write guard nothing is sent ([`WriteOutcome::Guarded`]).
+///
+/// # Errors
+///
+/// GitHub's words when the close fails, or when the reopen fails after it: then the PR stays
+/// closed and the words say so.
+pub(super) async fn start_ci(github: &GithubClient, pr: &PrNodeId) -> Result<WriteOutcome, String> {
+    let closed = patiently(github, None, || close_pull_request(github, pr)).await?;
+    if closed == WriteOutcome::Guarded {
+        return Ok(WriteOutcome::Guarded);
+    }
+    patiently(github, None, || reopen_pull_request(github, pr))
+        .await
+        .map_err(|reason| {
+            format!("the PR is closed and did not reopen: {reason}; reopen it on GitHub")
+        })
 }
