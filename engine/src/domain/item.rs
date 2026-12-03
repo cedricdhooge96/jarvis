@@ -579,6 +579,16 @@ pub struct Pr {
     )]
     #[ts(skip)]
     pub design_rows: Option<String>,
+    /// engine-only: which local copy the check behind `designRows` read, in the words the
+    /// design fix ends with (issue #138): the Worker learns the table may be against an old
+    /// copy.
+    #[serde(
+        rename = "designAgainst",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(skip)]
+    pub design_against: Option<String>,
     /// engine-only: the file name of the design's local copy a design check fetched by URL
     /// into the Item's copies folder on its clone's host (3A-U6), so it is fetched once.
     #[serde(
@@ -661,6 +671,7 @@ impl Pr {
             head_repo: None,
             design_head: None,
             design_rows: None,
+            design_against: None,
             design_copy: None,
             rounds: Vec::new(),
             open_round: None,

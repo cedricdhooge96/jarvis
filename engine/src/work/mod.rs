@@ -57,6 +57,7 @@ pub mod rate;
 pub mod repos;
 pub mod review;
 pub mod setup;
+pub mod shots;
 mod start;
 mod tunnel;
 mod workers;
@@ -226,6 +227,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ReadBranch { .. }
         | Work::DeleteBranch { .. }
         | Work::FetchBase { .. }
+        | Work::PushShots { .. }
         | Work::Trust { .. }
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }
@@ -449,6 +451,8 @@ pub enum WorkCommand {
     /// The fetch of a PR's base before its conflict round ([`Work::FetchBase`]), sent as a
     /// start is.
     FetchBase(Box<publish::FetchOrder>),
+    /// The push of a PR's screenshots ([`Work::PushShots`], issue #131), sent as a start is.
+    PushShots(Box<shots::ShotsOrder>),
     /// The plan reviewer's call on an Item's work plan ([`Work::ReviewPlan`]), sent as a start
     /// is.
     PlanReview(Box<PlanReviewOrder>),
@@ -899,6 +903,7 @@ async fn run_loop(
                     | WorkCommand::OwnReview(_)
                     | WorkCommand::FreshAgent(_)
                     | WorkCommand::FetchBase(_)
+                    | WorkCommand::PushShots(_)
                     | WorkCommand::Push(_)
                     | WorkCommand::DesignCheck(_)
                     | WorkCommand::PlanReview(_)),

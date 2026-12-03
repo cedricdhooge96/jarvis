@@ -347,6 +347,13 @@ fn samples() -> Vec<Work> {
             base: "main".to_owned(),
             head: "3f9a2c1d4e5f".to_owned(),
         },
+        Work::PushShots {
+            item: item.clone(),
+            key: pr_key(),
+            head: "worktree-gh-15".to_owned(),
+            title: "Sort the list".to_owned(),
+            body: "![After](shot:after.png)".to_owned(),
+        },
         Work::ReadLogs {
             item: item.clone(),
             key: pr_key(),
@@ -436,6 +443,7 @@ fn kind(work: &Work) -> &'static str {
         Work::ReadBranch { .. } => "readBranch",
         Work::DeleteBranch { .. } => "deleteBranch",
         Work::FetchBase { .. } => "fetchBase",
+        Work::PushShots { .. } => "pushShots",
         Work::ReadLogs { .. } => "readLogs",
         Work::Reply { .. } => "reply",
         Work::HoldCard { .. } => "holdCard",
@@ -629,7 +637,7 @@ fn a_write_to_the_code_host_waits_while_paused() {
 
 #[test]
 fn a_worktree_change_waits_while_paused() {
-    assert_table(&["cleanUp", "fetchBase"], true);
+    assert_table(&["cleanUp", "fetchBase", "pushShots"], true);
     let clean_up = of_kinds(&["cleanUp"]).remove(0);
     assert!(
         held_while_paused(&stop_then(Some(clean_up))),
@@ -696,7 +704,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 59, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 60, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1447,8 +1455,9 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // The own steps' work (P4 Task 5), Make issues' (Task 7) and the flow file's read (Task 11)
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
-    // #37's split, issue #67's automated QA run and issue #152's start of CI.
-    const OWN_STEP_KINDS: [&str; 15] = [
+    // #37's split, issue #67's automated QA run, issue #131's screenshots' push and issue
+    // #152's start of CI.
+    const OWN_STEP_KINDS: [&str; 16] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1463,6 +1472,7 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "split",
         "runQa",
         "checkQaReady",
+        "pushShots",
         "startCi",
     ];
     filled_samples()

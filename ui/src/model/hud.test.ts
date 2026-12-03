@@ -1347,6 +1347,32 @@ describe("actionabilityRank", () => {
   test("ranks an unknown class with blocked", () => {
     expect(rankOf({ ...idle, class: "parked" })).toBe(7);
   });
+
+  // Issue #133: the merge or the skip stops a live Worker, which the engine marks failed (issue #114). The cell says
+  // MERGED or SKIPPED, so it ranks at the end, never with the BLOCKED cells in the middle of the hive or an epic.
+  test("ranks a merged or skipped Item last, whatever its stopped Worker", () => {
+    for (const state of ["blocked", "failed"]) {
+      expect(rankOf({ class: "done", worker: { name: "gh-101", state, port: 3101 } }), state).toBe(9);
+      expect(rankOf({ class: "skipped", worker: { name: "gh-101", state, port: 3101 } }), state).toBe(8);
+    }
+    expect(rankOf({ ...idle, class: "done", pr: reviewPr({ review: "CHANGES_REQUESTED" }) })).toBe(9);
+  });
+
+  // Issue #133 (issue #30's HELD): a blocked Worker the engine holds waits without the user, so it ranks after the work
+  // that runs, by its class, not with the BLOCKED cells.
+  test("ranks a held Item after the working ones, by its class", () => {
+    const held = hexFor(itemWith({ class: "todo", worker: { name: "gh-101", state: "blocked", port: 3101 } }), {
+      asks: [],
+      hostDown: false,
+      held: "NO FREE MACHINE",
+      paused: false,
+      startInFlight: false,
+      ratingInFlight: false,
+      sessionIdle: false,
+    });
+    expect(held.label).toBe("HELD");
+    expect(actionabilityRank(held, { openQuestions: [] })).toBe(6);
+  });
 });
 
 describe("toViewModel order", () => {

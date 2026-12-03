@@ -166,6 +166,7 @@ impl RatingQueue {
             | WorkCommand::FreshAgent(_)
             | WorkCommand::Push(_)
             | WorkCommand::FetchBase(_)
+            | WorkCommand::PushShots(_)
             | WorkCommand::DesignCheck(_)
             | WorkCommand::PlanReview(_)
             | WorkCommand::Follow(_)
@@ -232,6 +233,7 @@ impl RatingQueue {
                 | Work::Reply { .. }
                 | Work::ReadLogs { .. }
                 | Work::FetchBase { .. }
+                | Work::PushShots { .. }
                 | Work::DesignCheck { .. }
                 | Work::Merge { .. }
                 | Work::Claim { .. }

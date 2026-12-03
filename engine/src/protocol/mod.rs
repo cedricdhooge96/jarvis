@@ -266,6 +266,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
         pr.head_ref = None;
         pr.head_repo = None;
         pr.design_rows = None;
+        pr.design_against = None;
         pr.open_round = None;
     }
 }

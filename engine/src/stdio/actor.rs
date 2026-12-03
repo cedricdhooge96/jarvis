@@ -103,6 +103,7 @@ use crate::domain::Machine;
 use crate::domain::allow_list::SessionPermissions;
 use crate::domain::batch_view::{Focus, foci, focus_of, issues_elsewhere, loose_refs, view};
 use crate::domain::clean_up::IgnoredAtChecks;
+use crate::domain::design_check::{CopyFile, CopyOrigin};
 use crate::domain::dispatch::{PortFacts, WindowFacts, start_bound};
 use crate::domain::flow::{FlowId, OwnStep, OwnStepKind, PromptWhich, StepKey, plan_rule_for};
 use crate::domain::flow_step::BuiltInStep;
@@ -162,6 +163,7 @@ use crate::work::{
     reads_the_source,
     review::ReviewOrder,
     review::{FreshOrder, OwnReviewOrder},
+    shots::ShotsOrder,
 };
 
 /// Why the actor stopped without an error of its own.
@@ -821,6 +823,33 @@ fn fetch_command(store: &Store, work: Work) -> Option<WorkCommand> {
     })))
 }
 
+/// The push of a PR's screenshots ([`Work::PushShots`], issue #131): from the worktree of the
+/// Item's Worker, on its machine; none for any other work or an Item with no Worker.
+fn shots_command(store: &Store, work: Work, write_guard: bool) -> Option<WorkCommand> {
+    let Work::PushShots {
+        item,
+        key,
+        head,
+        title,
+        body,
+    } = work
+    else {
+        return None;
+    };
+    let it = store.state().items.get(&item)?;
+    Some(WorkCommand::PushShots(Box::new(ShotsOrder {
+        repo: key.repo.clone(),
+        name: WorkerName::of_item(it)?,
+        host: it.machine().cloned(),
+        item,
+        key,
+        head,
+        title,
+        body,
+        write_guard,
+    })))
+}
+
 /// The machine Item `item`'s work runs on (`Item::machine`, P3 Task 7): every order of a later
 /// step of the Item names it, so the step runs where its start ran. None: the first machine
 /// that holds the clone.
@@ -971,6 +1000,7 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         } => push_order(store, item, sha, (expect, onto), write_guard)
             .map(|order| WorkCommand::Push(Box::new(order))),
         fetch @ Work::FetchBase { .. } => fetch_command(store, fetch),
+        shots @ Work::PushShots { .. } => shots_command(store, shots, write_guard),
         Work::DesignCheck { item, key, head } => design_check_order(store, &item, key.number, head)
             .map(|order| WorkCommand::DesignCheck(Box::new(order))),
         // Whatever the Worker's state: a `done` or `failed` Worker's delivery read runs too.
@@ -1348,7 +1378,16 @@ fn design_check_order(
         .pr
         .as_ref()
         .and_then(|pr| pr.design_copy.clone())
-        .or_else(|| design::picked_proposal(state, inbox, item).map(design_check::proposal_file));
+        .map(|name| CopyFile {
+            name,
+            origin: CopyOrigin::Fetched,
+        })
+        .or_else(|| {
+            design::picked_proposal(state, inbox, item).map(|k| CopyFile {
+                name: design_check::proposal_file(k),
+                origin: CopyOrigin::Saved,
+            })
+        });
     let issue = match &it.n {
         ItemNumber::Int(n) => it
             .url

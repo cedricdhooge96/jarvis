@@ -1389,7 +1389,9 @@ fn plan_waits_again(
 /// read tries the merge again (its job reads the PR once more first). A resolve refused
 /// ([`follow::resolve_refused`]) the same way, the line [`follow::RETRY_RESOLVE`], and a
 /// re-request refused ([`follow::re_request_refused`]), the line [`follow::RETRY_RE_REQUEST`]:
-/// with both refused one `retry` writes both. None for any other Item.
+/// with both refused one `retry` writes both. A `retry` of a stop on the design's differences
+/// ([`follow::DESIGN_STILL_DIFFERS`]) also clears `pr.designHead`, so the same head is checked
+/// again on the copy as it is now (issue #138). None for any other Item.
 pub(super) fn follow_again(id: &ItemId, item: &mut Item, now: &Timestamp) -> Option<Work> {
     let next = item.next.as_deref().unwrap_or_default();
     let refused = item.class.follows_a_pr() && pr_merge::refused_head(item).is_some();
@@ -1401,7 +1403,14 @@ pub(super) fn follow_again(id: &ItemId, item: &mut Item, now: &Timestamp) -> Opt
         _ => None,
     };
     let line = match stopped {
-        Some(line) => line,
+        Some(line) => {
+            // Issue #138: a stop on the design's differences may be an old copy's: the head is
+            // checked again, reading the copy as it is now.
+            if next == follow::DESIGN_STILL_DIFFERS {
+                item.pr.as_mut()?.design_head = None;
+            }
+            line
+        }
         None if design_check::ask_again(item) => design_check::RETRY_CHECK,
         None if held => {
             item.pr.as_mut()?.design_head = None;

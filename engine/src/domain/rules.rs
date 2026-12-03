@@ -120,7 +120,7 @@ use super::commands::{
     ITEM_SKIPPED, escalate, held_line, may_escalate, of_a_skipped_item, pending_work, queue_ended,
     restart, restart_room, stop_live, take_command, waits_for_its_plan,
 };
-use super::design_check::{self, CheckOutcome, DesignVerdict};
+use super::design_check::{self, CheckOutcome, Compared, DesignVerdict};
 use super::dispatch::{
     BOARD_READ_RETRY, DEV_SERVER_DOWN, DEV_SERVER_RETRY, DispatchFacts, Held, Places, PortFacts,
     REPO_ANSWERED_RETRY, WAITS_FOR_ANSWER, WAITS_FOR_PORT, WAITS_FOR_THE_BOARD,
@@ -167,7 +167,7 @@ use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
 use super::qa_ready;
 use super::qa_run;
-use super::question::{Question, YesNo};
+use super::question::{MergeFacts, Question, YesNo};
 use super::rating::{Decided, Design, Rating, TextHash, derived_tier, rating_entry};
 use super::relay::{self, Approval};
 use super::repo_asks::{
@@ -181,6 +181,7 @@ use super::review::{self, ReviewRecord, ReviewResult, ReviewStatus};
 use super::routing::{self, FailStep, Route, RoutingEvent, RoutingLine, Trigger};
 use super::scope::scope_errors;
 use super::setup_card;
+use super::shots;
 use super::start_card::{self, CardFacts, GateStep, gate, later_gate, passed};
 use super::step_strip::enter_step;
 use super::transcript::TranscriptTail;
@@ -1167,6 +1168,24 @@ pub enum Work {
         /// The head CI did not start on (12 characters).
         head: String,
     },
+    /// Push the screenshots Item `item`'s PR text names (issue #131, `domain::shots`) to the
+    /// orphan branch `assets/pr-<n>` of its PR (`key`), from its Worker's worktree's
+    /// `shots::SHOTS_DIR`, on the clone's host with the host user's credentials and no hook, as
+    /// the push (`work::shots`); the Run sends [`WorkOutcome::ShotsPushed`], whose rule edits the
+    /// PR to `title` and `body` with each marker an image ([`Work::EditPr`]). Under the write
+    /// guard nothing is pushed.
+    PushShots {
+        /// The Item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's head branch.
+        head: String,
+        /// The PR's title.
+        title: String,
+        /// The PR's body, its markers as written.
+        body: String,
+    },
     /// Read Item `item`'s `branch` on GitHub after its first push git refused for the
     /// branch's other commits (P2 Task 9, `publish::other_commits`): the poll's task reads its
     /// head (`RefOf`) and its open PR in the repository itself (`PullRequestOfHead`), and sends
@@ -1297,6 +1316,7 @@ impl Work {
             | Self::ReadBranch { item, .. }
             | Self::DeleteBranch { item, .. }
             | Self::FetchBase { item, .. }
+            | Self::PushShots { item, .. }
             | Self::ReadLogs { item, .. }
             | Self::HoldCard { item, .. }
             | Self::Reply { item, .. } => Some(item),
@@ -1356,7 +1376,9 @@ impl Work {
             | Self::RunOwnReview { .. }
             | Self::Push { .. }
             // A host's git call in the clone, as the push: handed with the Worker's work.
-            | Self::FetchBase { .. } => true,
+            | Self::FetchBase { .. }
+            // Issue #131: a host's git calls in the worktree and a push, as the push.
+            | Self::PushShots { .. } => true,
             // A dev server is no `claude` call: it reaches no Worker, nor GitHub.
             Self::Rate { .. }
             | Self::ReadRequest { .. }
@@ -1450,6 +1472,7 @@ impl Work {
             // writes go through the client's guard.
             | Self::Push { .. }
             | Self::FetchBase { .. }
+            | Self::PushShots { .. }
             | Self::OpenPr { .. }
             | Self::EditPr { .. }
             | Self::StartCi { .. }
@@ -1762,6 +1785,22 @@ pub enum WorkOutcome {
         /// What came of it, or GitHub's words.
         outcome: Result<WriteOutcome, String>,
     },
+    /// What a [`Work::PushShots`] came to (issue #131): its order's PR, title and body back,
+    /// and what came of the push.
+    ShotsPushed {
+        /// The Item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's head branch.
+        head: String,
+        /// The PR's title.
+        title: String,
+        /// The PR's body, its markers as written.
+        body: String,
+        /// What came of the push.
+        outcome: shots::ShotsOutcome,
+    },
     /// What a [`Work::ReadBranch`] came to (P2 Task 9): the branch (none: gone), or why it did
     /// not read.
     BranchRead {
@@ -2054,6 +2093,8 @@ pub enum WorkOutcome {
         /// The file name of a local copy the check fetched by URL (3A-U6), kept as
         /// `pr.designCopy`; none when it fetched none.
         fetched: Option<String>,
+        /// The local copy the check read (issue #138); none when it read none.
+        compared: Option<Compared>,
         /// The verdict, a skip for want of a local copy, or why it failed.
         outcome: CheckOutcome,
     },
@@ -3096,7 +3137,7 @@ pub(crate) fn apply_in_view(
             assigned,
             project,
         } => pr_opened(
-            state,
+            (state, inbox),
             item,
             branch,
             opened,
@@ -3122,6 +3163,14 @@ pub(crate) fn apply_in_view(
             head,
             outcome,
         } => ci_started(state, item, (*number, head), outcome, now),
+        WorkOutcome::ShotsPushed {
+            item,
+            key,
+            head,
+            title,
+            body,
+            outcome,
+        } => shots_pushed(state, item, (key, head), (title, body), outcome, now),
         WorkOutcome::PlanReviewed {
             item,
             round,
@@ -5027,15 +5076,15 @@ fn merge_asked(
     let question = match ask {
         MergeAsk::MissingApprovals(who) => pr_merge::missing_approvals_choice(
             id,
-            number,
             who,
-            &facts.approved_on_head,
-            &facts.head,
+            approval_facts(number, facts, merge_method, ask, &next, inbox, id),
             now,
         ),
-        MergeAsk::NoReview => {
-            pr_merge::no_review_choice(id, number, &facts.approved_on_head, &facts.head, now)
-        }
+        MergeAsk::NoReview => pr_merge::no_review_choice(
+            id,
+            approval_facts(number, facts, merge_method, ask, &next, inbox, id),
+            now,
+        ),
         MergeAsk::CherryPick => {
             let item = next.items.get(id)?;
             let branch = pr_merge::cherry_pick_branch_of(item).unwrap_or_default();
@@ -5061,6 +5110,23 @@ fn merge_asked(
         asked
     };
     Some((next, Vec::new(), vec![asked]))
+}
+
+/// The MERGE? card's facts a merge ask about an approval carries (issue #134), so the HUD shows
+/// it in the merge card. The method is the repository's single one; where it leaves a choice
+/// (the merge will block on [`pr_merge::no_method`]) the Setup's `wanted` stands in.
+fn approval_facts(
+    number: u32,
+    facts: &PrFacts,
+    wanted: MergeMethod,
+    ask: &MergeAsk,
+    next: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+) -> MergeFacts {
+    let method = pr_merge::method_of(wanted, facts.merge_methods).unwrap_or(wanted);
+    let qa = qa::facts_of(next, inbox, id);
+    pr_merge::merge_facts(number, facts, method, ask, qa)
 }
 
 /// The card move of Item `id` to its Setup's done Status after its PR merged (Task 13):
@@ -5809,6 +5875,7 @@ fn design_check_asked(
     let pr = next.items.get_mut(&key.item)?.pr.as_mut()?;
     pr.design_head = Some(head.clone());
     pr.design_rows = None;
+    pr.design_against = None;
     if let Gates::Words(words) = &mut pr.gates {
         words[3] = GateWord::Run;
     }
@@ -5834,6 +5901,7 @@ fn design_checked(state: &HudState, checked: &WorkOutcome, now: &Timestamp) -> O
         number,
         head,
         fetched,
+        compared,
         outcome,
     } = checked
     else {
@@ -5863,12 +5931,21 @@ fn design_checked(state: &HudState, checked: &WorkOutcome, now: &Timestamp) -> O
         CheckOutcome::Verdict(DesignVerdict::Pass) => {
             set_g4(pr, GateWord::Ok);
             pr.design_rows = None;
+            pr.design_against = None;
+            if let Some(compared) = compared {
+                item.add_line(now, compared.line());
+            }
             item.add_line(now, design_check::passed(head));
             true
         }
         CheckOutcome::Verdict(DesignVerdict::Differs(rows)) => {
             set_g4(pr, GateWord::Differs);
             pr.design_rows = Some(rows.clone());
+            pr.design_against = compared.as_ref().map(Compared::fix_note);
+            // Issue #138: before the differs line, which `differences` must follow.
+            if let Some(compared) = compared {
+                item.add_line(now, compared.line());
+            }
             item.add_line(now, design_check::differs(head));
             // Issue #137: the differs line stays as the rules match it; this one says what.
             item.add_line(now, design_check::differences(rows));
@@ -5877,6 +5954,7 @@ fn design_checked(state: &HudState, checked: &WorkOutcome, now: &Timestamp) -> O
         CheckOutcome::NoCopy => {
             set_g4(pr, GateWord::Na);
             pr.design_rows = None;
+            pr.design_against = None;
             item.add_once(now, design_check::NO_LOCAL_COPY.to_owned(), None);
             true
         }
@@ -7140,6 +7218,7 @@ fn pushed(
     let work = pr_title_asks(state, inbox, (id, item), outcome, now).unwrap_or_else(|| {
         item.next = Some(publish::opening(branch));
         open_pr_work(state, inbox, id, item, branch)
+            .map(shots_pending)
             .into_iter()
             .collect()
     });
@@ -8000,7 +8079,7 @@ fn pr_edited(
 /// A card that stays (`stays`, [`card_stays`]: its issue's work is unfinished, issue #42) gets
 /// its line where a move's would be.
 fn pr_opened(
-    state: &HudState,
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
     id: &ItemId,
     branch: &str,
     opened: &Result<PrOpening, String>,
@@ -8061,10 +8140,103 @@ fn pr_opened(
         .repo_name()
         .map(|repo| Work::read_pr(id, repo, number))
         .into_iter()
+        .chain(opened_shots(state, inbox, (id, was), branch, number))
         .collect();
     Some(Patch {
         state: Some(next),
         work,
+        ..Patch::default()
+    })
+}
+
+/// The [`Work::OpenPr`] `work` with each screenshot marker of its body a plain line (issue
+/// #131, [`shots::pending`]): the PR opens with no `shot:` link, and its images come with the
+/// edit after their push ([`opened_shots`]).
+fn shots_pending(work: Work) -> Work {
+    match work {
+        Work::OpenPr {
+            item,
+            repo,
+            key,
+            branch,
+            base,
+            title,
+            body,
+            ai,
+        } => Work::OpenPr {
+            item,
+            repo,
+            key,
+            branch,
+            base,
+            title,
+            body: shots::pending(&body),
+            ai,
+        },
+        other => other,
+    }
+}
+
+/// The push of the screenshots Item `id`'s (`item`'s) PR text names (issue #131), once its PR
+/// #`number` of `branch` opened: one [`Work::PushShots`] of the title and body it opened with,
+/// its markers as written; none when the body names no file to upload.
+fn opened_shots(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, item): (&ItemId, &Item),
+    branch: &str,
+    number: u32,
+) -> Option<Work> {
+    let Work::OpenPr {
+        repo, title, body, ..
+    } = open_pr_work(state, inbox, id, item, branch)?
+    else {
+        return None;
+    };
+    (!shots::files(&body).is_empty()).then(|| Work::PushShots {
+        item: id.clone(),
+        key: PrKey {
+            repo,
+            number,
+            item: id.clone(),
+        },
+        head: branch.to_owned(),
+        title,
+        body,
+    })
+}
+
+/// What a [`Work::PushShots`] of Item `id`'s PR (`key`) came to (issue #131): the line
+/// [`shots::line`], and the [`Work::EditPr`] of `title` and `body` with each pushed marker an
+/// image and each other a plain line ([`shots::rewritten`]: never a `shot:` link, under the
+/// guard and after a failed push too). None when the Item no longer follows that PR.
+fn shots_pushed(
+    state: &HudState,
+    id: &ItemId,
+    (key, head): (&PrKey, &str),
+    (title, body): (&str, &str),
+    outcome: &shots::ShotsOutcome,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let was = state.items.get(id)?;
+    if was.pr.as_ref().map(|pr| pr.number) != Some(key.number) {
+        return None;
+    }
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    item.add_line(
+        now,
+        shots::line(key.number, shots::files(body).len(), outcome),
+    );
+    Some(Patch {
+        state: Some(next),
+        work: vec![Work::EditPr {
+            item: id.clone(),
+            key: key.clone(),
+            head: head.to_owned(),
+            title: title.to_owned(),
+            body: shots::rewritten(body, &key.repo, key.number, outcome),
+        }],
         ..Patch::default()
     })
 }
@@ -9584,6 +9756,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Reply { .. }
         | Work::ReadLogs { .. }
         | Work::FetchBase { .. }
+        | Work::PushShots { .. }
         | Work::DesignCheck { .. }
         | Work::Merge { .. }
         | Work::Claim { .. }
@@ -11502,16 +11675,27 @@ impl WorkerRead<'_> {
         else {
             return None;
         };
+        let key = PrKey {
+            repo,
+            number,
+            item: self.id.clone(),
+        };
+        // Issue #131: a text that names screenshots pushes them first; the edit follows.
+        if !shots::files(&body).is_empty() {
+            return Some(Work::PushShots {
+                item: self.id.clone(),
+                key,
+                head,
+                title,
+                body,
+            });
+        }
         Some(Work::EditPr {
             item: self.id.clone(),
-            key: PrKey {
-                repo,
-                number,
-                item: self.id.clone(),
-            },
+            key,
             head,
             title,
-            body,
+            body: shots::pending(&body),
         })
     }
 
@@ -12959,6 +13143,7 @@ fn changed(
             | Work::Reply { .. }
             | Work::ReadLogs { .. }
             | Work::FetchBase { .. }
+            | Work::PushShots { .. }
             | Work::DesignCheck { .. }
             | Work::Merge { .. }
             | Work::Claim { .. }

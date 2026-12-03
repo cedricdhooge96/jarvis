@@ -54,7 +54,14 @@ const CLEARED: &[(&str, &[&str])] = &[
     ),
     (
         "pr",
-        &["head", "headRef", "headRepo", "designRows", "openRound"],
+        &[
+            "head",
+            "headRef",
+            "headRepo",
+            "designRows",
+            "designAgainst",
+            "openRound",
+        ],
     ),
     (
         "item",
@@ -183,6 +190,7 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     pr.head_repo = Some(RepoName::new("acme/demo")?);
     pr.design_head = Some("abc".to_owned());
     pr.design_rows = Some("THE DESIGN ROWS".to_owned());
+    pr.design_against = Some("THE COPY".to_owned());
     pr.design_copy = Some("design.png".to_owned());
     pr.open_round = Some(of(json!({"prId": "PR_1", "text": "THE ROUND"}))?);
     item.flow_run = Some(std::sync::Arc::new(flow::resolve_or_feature(

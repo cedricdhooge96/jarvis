@@ -98,6 +98,7 @@ pub mod seeded;
 pub mod setup_call;
 pub mod setup_card;
 pub mod setup_detect;
+pub mod shots;
 mod slice;
 pub mod split;
 pub(crate) mod start_card;

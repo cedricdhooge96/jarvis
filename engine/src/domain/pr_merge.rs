@@ -6,7 +6,7 @@
 //! [`ci_card`] in its place, issue #152, which also asks an approved PR that waited on CI for over
 //! an hour, [`CiCause`]; an open card whose words changed is asked again,
 //! [`open_confirm_evidence`]; one whose words hold takes a later read's facts in place,
-//! [`refresh_open_confirm`]), the missing-approvals and no-review `choice`s bound to a head
+//! [`refresh_open_confirm`]), the missing-approvals and no-review `choice`s bound to a head, each carrying the same facts so the HUD shows it in the MERGE? card (issue #134)
 //! (Rulings 3A-P4, 3A-P10), the merge method ([`method_of`]), the order the poll's merge job runs
 //! ([`MergeOrder`], [`recheck`]) and its lines.
 //!
@@ -399,49 +399,45 @@ pub(crate) fn drop_open_asks(
     });
 }
 
-/// The "Merge #<p> without the approval of <who>?" `choice` of Item `item` at `head12`
-/// (spec "The merge"): wait or merge now, recommended wait; the evidence names who approved
-/// the head.
+/// The "Merge #<p> without the approval of <who>?" `choice` of Item `item` (spec "The merge"):
+/// wait or merge now, recommended wait; the evidence names who approved the head. It carries
+/// the MERGE? card's facts (`merge`, issue #134), so the HUD shows it inside that card.
 #[must_use]
 pub(crate) fn missing_approvals_choice(
     item: &ItemId,
-    number: u32,
     who: &[String],
-    approvers: &[String],
-    head12: &str,
+    merge: MergeFacts,
     now: &Timestamp,
 ) -> Question {
     let who: Vec<&str> = who.iter().map(String::as_str).collect();
     choice(
         item,
-        format!("Merge #{number} without the approval of {}?", listed(&who)),
+        format!(
+            "Merge #{} without the approval of {}?",
+            merge.pr,
+            listed(&who)
+        ),
         ["Wait for their approval", "Merge now without them"],
-        approvers,
-        head12,
+        merge,
         now,
     )
 }
 
 /// The "#<p> needs no review here. Merge it with <approvers>' approval?" `choice` (Ruling
-/// 3A-P10), bound to the head as the missing-approvals one.
+/// 3A-P10), bound to the head as the missing-approvals one and carrying the MERGE? card's
+/// facts as it does.
 #[must_use]
-pub(crate) fn no_review_choice(
-    item: &ItemId,
-    number: u32,
-    approvers: &[String],
-    head12: &str,
-    now: &Timestamp,
-) -> Question {
-    let names: Vec<&str> = approvers.iter().map(String::as_str).collect();
+pub(crate) fn no_review_choice(item: &ItemId, merge: MergeFacts, now: &Timestamp) -> Question {
+    let names: Vec<&str> = merge.approved_by.iter().map(String::as_str).collect();
     choice(
         item,
         format!(
-            "#{number} needs no review here. Merge it with {}' approval?",
+            "#{} needs no review here. Merge it with {}' approval?",
+            merge.pr,
             listed(&names)
         ),
         ["Wait for a review", "Merge now"],
-        approvers,
-        head12,
+        merge,
         now,
     )
 }
@@ -450,22 +446,21 @@ fn choice(
     item: &ItemId,
     question: String,
     options: [&str; 2],
-    approvers: &[String],
-    head12: &str,
+    merge: MergeFacts,
     now: &Timestamp,
 ) -> Question {
-    let names: Vec<&str> = approvers.iter().map(String::as_str).collect();
+    let names: Vec<&str> = merge.approved_by.iter().map(String::as_str).collect();
     Question::Choice {
         item: Some(item.clone()),
         repo: None,
         question,
         recommended: Some(options[0].to_owned()),
         why: None,
-        evidence: format!("{} approved {head12}", listed(&names)),
+        evidence: format!("{} approved {}", listed(&names), merge.head),
         options: options.map(str::to_owned).to_vec(),
         notes: None,
         draft: None,
-        merge: None,
+        merge: Some(merge),
         clean_up: None,
         setup: None,
         round: None,
@@ -2012,7 +2007,7 @@ mod tests {
     fn merge_answers_read_their_lead() {
         let item = ItemId::new("acme-demo-12").unwrap();
         let now = Timestamp::from_epoch_millis(1_000);
-        let choice = no_review_choice(&item, 12, &["reviewer-a".to_owned()], "abc", &now);
+        let choice = no_review_choice(&item, approved_facts(12, "abc"), &now);
         assert_eq!(
             merge_answer("Merge now without them", &choice),
             MergeAnswer::MergeNow
@@ -2220,6 +2215,21 @@ mod tests {
         assert_eq!(part_of_answer("sure"), PartOfAnswer::Other);
     }
 
+    /// The card facts of PR `pr` at `head` that reviewer-a approved.
+    fn approved_facts(pr: u32, head: &str) -> MergeFacts {
+        MergeFacts {
+            approved_by: vec!["reviewer-a".to_owned()],
+            head: head.to_owned(),
+            ..merge_facts(
+                pr,
+                &pr_120(),
+                MergeMethod::Squash,
+                &MergeAsk::NoReview,
+                None,
+            )
+        }
+    }
+
     #[test]
     fn the_choices_name_who_and_the_head() {
         let item = ItemId::new("acme-demo-15").unwrap();
@@ -2232,10 +2242,8 @@ mod tests {
             ..
         } = missing_approvals_choice(
             &item,
-            31,
             &["reviewer-b".to_owned()],
-            &["reviewer-a".to_owned()],
-            "313131313131",
+            approved_facts(31, "313131313131"),
             &now,
         )
         else {
@@ -2250,7 +2258,7 @@ mod tests {
         assert_eq!(evidence, "reviewer-a approved 313131313131");
         let Question::Choice {
             question, options, ..
-        } = no_review_choice(&item, 31, &["reviewer-a".to_owned()], "313131313131", &now)
+        } = no_review_choice(&item, approved_facts(31, "313131313131"), &now)
         else {
             panic!()
         };
