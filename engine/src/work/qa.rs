@@ -22,6 +22,7 @@ use crate::domain::flow::StepSettings;
 use crate::domain::qa::{
     EarlierRound, QA_COST_CAP_STOP, QA_TIMEOUT, QaAnswer, QaInput, QaOutcome, diffstat_argv,
     files_argv, parse_qa, qa_call, qa_prompt, since_diffstat_argv, since_files_argv,
+    since_patch_argv, since_patch_of,
 };
 use crate::domain::routing::Bounds;
 use crate::domain::worker::{WorkerName, worktree_of};
@@ -180,6 +181,7 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                 earlier: order.earlier.as_ref(),
                 since_diffstat: &diff.since_diffstat,
                 since_files: &diff.since_files,
+                since_patch: &diff.since_patch,
                 facts,
                 note: order.note.as_deref(),
                 report: order.report.as_deref(),
@@ -273,11 +275,12 @@ struct Diff {
     files: String,
     since_diffstat: String,
     since_files: String,
+    since_patch: String,
 }
 
 /// The [`Diff`] of `order`'s commit, read in `worktree`.
 async fn diff_of(client: &crate::host::HostClient, worktree: &Path, order: &QaOrder) -> Diff {
-    let (since_diffstat, since_files) = match &order.earlier {
+    let (since_diffstat, since_files, since_patch) = match &order.earlier {
         Some(earlier) => (
             summary_of(
                 client,
@@ -286,15 +289,41 @@ async fn diff_of(client: &crate::host::HostClient, worktree: &Path, order: &QaOr
             )
             .await,
             files_of(client, worktree, since_files_argv(&earlier.sha, &order.sha)).await,
+            patch_of(client, worktree, since_patch_argv(&earlier.sha, &order.sha)).await,
         ),
-        None => (NOT_READ.to_owned(), NOT_READ.to_owned()),
+        None => (
+            NOT_READ.to_owned(),
+            NOT_READ.to_owned(),
+            NOT_READ.to_owned(),
+        ),
     };
     Diff {
         diffstat: summary_of(client, worktree, diffstat_argv(&order.sha)).await,
         files: files_of(client, worktree, files_argv(&order.sha)).await,
         since_diffstat,
         since_files,
+        since_patch,
     }
+}
+
+/// The hunks a `git diff --patch` prints, cut at `MAX_SINCE_PATCH` characters
+/// (`qa::since_patch_of`), or [`NOT_READ`]; none for `argv` is not read, and an empty diff
+/// reads as such.
+async fn patch_of(
+    client: &crate::host::HostClient,
+    worktree: &Path,
+    argv: Option<Vec<String>>,
+) -> String {
+    let Some(argv) = argv else {
+        return NOT_READ.to_owned();
+    };
+    git_read(client, worktree, argv).await.map_or_else(
+        || NOT_READ.to_owned(),
+        |out| match out.trim() {
+            "" => "(no change)".to_owned(),
+            patch => since_patch_of(patch),
+        },
+    )
 }
 
 /// A `git diff --stat`'s summary line (the change's size, or the size since the earlier

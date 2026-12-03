@@ -129,6 +129,25 @@ impl EarlierRound {
             })
     }
 
+    /// Test `id` kept as this round passed it: its text as the tester ran it (never the author's
+    /// copy, which may say something else), `result` `pass`, `kept` [`Self::pass_of`], no `why`
+    /// and no automated result. None when this round gave `id` no PASS.
+    fn kept_test(&self, id: &str) -> Option<QaTest> {
+        let kept = self.pass_of(id)?;
+        let test = &self
+            .tests
+            .iter()
+            .find(|earlier| earlier.test.id == id)?
+            .test;
+        Some(QaTest {
+            result: Some(QaVerdict::Pass),
+            kept: Some(kept),
+            why: None,
+            automated: None,
+            ..test.clone()
+        })
+    }
+
     /// The round as the author reads it, data in its fence: a lead line, then one JSON line
     /// per test (its plan, `verdict` `pass`, `fail`, `not testable` or `not run`, the tester's
     /// `note`, and a PASS's `passed` round and commit).
@@ -168,6 +187,26 @@ impl EarlierRound {
 /// The words that lead the earlier round in the author's data fence (issue #95).
 pub(crate) const EARLIER_ROUND: &str = "The earlier QA round ";
 
+/// The words that lead the diff since the earlier round in the author's data fence (issue #95).
+pub(crate) const SINCE_PATCH: &str = "The diff since the earlier round:\n";
+
+/// The most characters of the diff since the earlier round the author reads (issue #95): a fix
+/// round's diff is small; a larger one is cut, and its stat and files still name every file.
+pub const MAX_SINCE_PATCH: usize = 20_000;
+
+/// The line that ends a diff cut at [`MAX_SINCE_PATCH`] characters.
+const PATCH_CUT: &str = "\n(the diff is cut here: read the files the stat names)";
+
+/// The diff since the earlier round as the author reads it: `patch` cut at
+/// [`MAX_SINCE_PATCH`] characters, with [`PATCH_CUT`] after a cut.
+#[must_use]
+pub fn since_patch_of(patch: &str) -> String {
+    match patch.char_indices().nth(MAX_SINCE_PATCH) {
+        Some((at, _)) => format!("{}{PATCH_CUT}", &patch[..at]),
+        None => patch.to_owned(),
+    }
+}
+
 /// What the author's prompt is filled with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct QaInput<'a> {
@@ -190,6 +229,10 @@ pub(crate) struct QaInput<'a> {
     pub since_diffstat: &'a str,
     /// `git diff <earlier sha> <sha> --name-only`, or `(not read)`; unused in round 1.
     pub since_files: &'a str,
+    /// `git diff <earlier sha> <sha>`, the hunks, cut at [`MAX_SINCE_PATCH`] characters, or
+    /// `(not read)`; unused in round 1. Data in the fence `fence`, after the earlier round (the
+    /// author has no `git`).
+    pub since_patch: &'a str,
     /// The issue as the engine read it, one JSON line (a request Item: its text as one JSON
     /// string); the prompt holds it in the fence `fence`.
     pub facts: &'a str,
@@ -236,7 +279,11 @@ fn facts_with_note(input: &QaInput<'_>) -> String {
         text = format!("{text}\n\n{WORKER_REPORT}{report}");
     }
     if let Some(earlier) = input.earlier {
-        text = format!("{text}\n\n{}", earlier.data());
+        text = format!(
+            "{text}\n\n{}\n\n{SINCE_PATCH}{}",
+            earlier.data(),
+            input.since_patch
+        );
     }
     text
 }
@@ -549,16 +596,14 @@ fn test_of(k: usize, value: &Value, earlier: Option<&EarlierRound>) -> Result<Qa
         Some(_) => return Err(QaRefusal::BadResult),
         None => return Err(QaRefusal::MissingField(id, "result")),
     };
-    let kept = match result {
+    if result.is_some() {
+        // A kept PASS is the test as the earlier round ran it, whatever text the author gave.
+        return earlier
+            .and_then(|earlier| earlier.kept_test(&id))
+            .ok_or(QaRefusal::NoEarlierPass(id));
+    }
+    let why = match earlier {
         Some(_) => Some(
-            earlier
-                .and_then(|earlier| earlier.pass_of(&id))
-                .ok_or_else(|| QaRefusal::NoEarlierPass(id.clone()))?,
-        ),
-        None => None,
-    };
-    let why = match (earlier, &kept) {
-        (Some(_), None) => Some(
             object
                 .get("why")
                 .and_then(Value::as_str)
@@ -567,7 +612,7 @@ fn test_of(k: usize, value: &Value, earlier: Option<&EarlierRound>) -> Result<Qa
                 .map(str::to_owned)
                 .ok_or_else(|| QaRefusal::MissingField(id.clone(), "why"))?,
         ),
-        _ => None,
+        None => None,
     };
     Ok(QaTest {
         criterion: text_of(object, &id, "criterion")?,
@@ -576,7 +621,7 @@ fn test_of(k: usize, value: &Value, earlier: Option<&EarlierRound>) -> Result<Qa
         steps,
         expected: text_of(object, &id, "expected")?,
         result,
-        kept,
+        kept: None,
         why,
         automated: None,
         id,
@@ -997,6 +1042,13 @@ fn since_argv(from: &str, to: &str, flag: &str) -> Option<Vec<String>> {
     })
 }
 
+/// The hunks since the earlier QA round (issue #95): `git diff <from> <to> --patch`, run in the
+/// worktree; none for a commit outside `[0-9a-f]{7,40}`.
+#[must_use]
+pub(crate) fn since_patch_argv(from: &str, to: &str) -> Option<Vec<String>> {
+    since_argv(from, to, "--patch")
+}
+
 /// The engine's fixed read of the change since the earlier QA round (issue #95): `git diff
 /// <from> <to> --stat`, run in the worktree; none for a commit outside `[0-9a-f]{7,40}`.
 #[must_use]
@@ -1064,6 +1116,7 @@ mod tests {
             earlier: None,
             since_diffstat: "(not read)",
             since_files: "(not read)",
+            since_patch: "(not read)",
             facts: r#"{"title":"Migrate the {old} table"}"#,
             note: None,
             report: None,
@@ -2080,6 +2133,7 @@ mod tests {
             earlier: Some(&earlier),
             since_diffstat: "1 file changed, 2 insertions(+)",
             since_files: "src/list.ts",
+            since_patch: "+  'failed',",
             ..input("n/a", worktree)
         })
         .unwrap();
@@ -2093,7 +2147,7 @@ mod tests {
         let fenced = crate::domain::routing::fenced(
             "0123456789abcdef",
             &format!(
-                "{}\n\n{}",
+                "{}\n\n{}\n\nThe diff since the earlier round:\n+  'failed',",
                 r#"{"title":"Migrate the {old} table"}"#,
                 earlier.data()
             ),
@@ -2139,6 +2193,8 @@ mod tests {
         let parse = |value: &Value| super::parse_qa(value, Some(&earlier));
         let mut kept = test_of("QA1");
         kept["result"] = json!("pass");
+        // The author's copy of a kept test is not what the card shows: round 1's test is.
+        kept["title"] = json!("Something nobody ran");
         let mut again = test_of("QA2");
         again["why"] = json!("The fix changed the list's header, which QA2 reads.");
         let QaAnswer::Plan(plan) = parse(&plan_of(&[kept.clone(), again.clone()])).unwrap() else {
@@ -2153,6 +2209,8 @@ mod tests {
             })
         );
         assert_eq!(plan.tests[0].why, None);
+        assert_eq!(plan.tests[0].title, "QA1 holds");
+        assert_eq!(plan.tests[0].steps, ["Open /runs."]);
         assert_eq!(plan.tests[1].kept, None);
         assert_eq!(
             plan.tests[1].why.as_deref(),
@@ -2219,7 +2277,22 @@ mod tests {
         assert_eq!(round_2.pass_of("QA3"), None);
     }
 
-    /// Issue #95: the change since the earlier round is two more fixed `git` reads.
+    /// Issue #95: a diff since the earlier round longer than the cap is cut, with a line that
+    /// says so; a short one is whole.
+    #[test]
+    fn the_diff_since_the_earlier_round_is_cut_at_its_cap() {
+        assert_eq!(super::since_patch_of("+ one line"), "+ one line");
+        let long = "é".repeat(super::MAX_SINCE_PATCH + 5);
+        let cut = super::since_patch_of(&long);
+        assert!(cut.starts_with(&"é".repeat(super::MAX_SINCE_PATCH)));
+        assert!(cut.ends_with("(the diff is cut here: read the files the stat names)"));
+        assert_eq!(
+            cut.chars().count(),
+            super::MAX_SINCE_PATCH + super::PATCH_CUT.chars().count()
+        );
+    }
+
+    /// Issue #95: the change since the earlier round is three more fixed `git` reads.
     #[test]
     fn the_since_argvs_name_both_commits_and_refuse_a_bad_one() {
         assert_eq!(
@@ -2229,6 +2302,10 @@ mod tests {
         assert_eq!(
             since_files_argv("4f2c1ab", "5a6b7c8").unwrap(),
             ["git", "diff", "4f2c1ab", "5a6b7c8", "--name-only"]
+        );
+        assert_eq!(
+            super::since_patch_argv("4f2c1ab", "5a6b7c8").unwrap(),
+            ["git", "diff", "4f2c1ab", "5a6b7c8", "--patch"]
         );
         assert_eq!(since_diffstat_argv("-4f2c1ab", "5a6b7c8"), None);
         assert_eq!(since_files_argv("4f2c1ab", "--output=x"), None);

@@ -1216,7 +1216,7 @@ fn qa_run_order(
         url: env.url.clone(),
         sha: env.sha.clone(),
         login: env.login.clone(),
-        tests: tests.clone(),
+        tests: crate::domain::qa_run::tests_to_run(tests),
         bounds: bounds_of(store.inbox(), &it.repo),
         host: it.machine().cloned(),
     })
