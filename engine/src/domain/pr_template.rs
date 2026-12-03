@@ -16,10 +16,14 @@
 //!   a verification ("Test plan", "How has this been tested?", "QA", "Verification");
 //! - the footer: the template's last line, when it is no heading (with the thematic break
 //!   `---` directly above it, when the template has one there);
-//! - the fit of a body to the outline ([`fit`]): the agent's sections in the template's order,
-//!   a heading the template does not have made a bold line inside the section above it, Jarvis's
-//!   additions (the QA results, the review notes) at the end of the test section with no heading
-//!   of their own, the issue's link line at the end, and the footer last;
+//! - the fit of a body to the outline ([`fit`]): the agent's sections in the template's order;
+//!   the sections the body has in front of the template's first heading stay as written (issue
+//!   #130: a repository's PR skill puts its own Summary and How to test there, and nothing of
+//!   the template can sit before them), except the two headings Jarvis writes itself; a heading
+//!   the template does not have, after its first heading, made a bold line inside the section
+//!   above it; Jarvis's additions (the QA results, the review notes) at the end of the section
+//!   in front whose heading says "tested" ("How this was tested"), else of the test section,
+//!   with no heading of their own; the issue's link line at the end, and the footer last;
 //! - the misfits the fit repaired, as words ([`Fitted::misfits`]): the rules ask the Worker for
 //!   its PR text once with them (`rules::pr_title_asks`).
 //!
@@ -31,6 +35,9 @@
 //! Pure.
 
 use serde::{Deserialize, Serialize};
+
+use super::publish::MANUAL_QA;
+use super::review::REVIEW_NOTES;
 
 /// The most of a template's text the engine reads, in bytes.
 pub const MAX_TEMPLATE_BYTES: usize = 64 * 1024;
@@ -124,48 +131,11 @@ pub fn fit(
     let mut misfits = Vec::new();
     let mut lines = read_lines(body);
     let footer_kept = take_footer(outline, &mut lines, &mut misfits);
-    let keys: Vec<String> = outline
-        .headings
-        .iter()
-        .map(|line| {
-            heading_of(line)
-                .map(|title| key(&title))
-                .unwrap_or_default()
-        })
-        .collect();
-    let mut preamble: Vec<String> = Vec::new();
-    // Each known section: its index in the outline, its heading line and its lines.
-    let mut sections: Vec<(usize, String, Vec<String>)> = Vec::new();
-    // Where the next line goes: a section of `sections`, or the preamble.
-    let mut current: Option<usize> = None;
-    for line in lines {
-        let text = match line.heading.as_deref() {
-            None => line.raw,
-            Some(title) => {
-                let Some(at) = keys.iter().position(|known| *known == key(title)) else {
-                    misfits.push(format!("the heading '{title}' is not in the template"));
-                    push_to(
-                        &mut preamble,
-                        &mut sections,
-                        current,
-                        format!("**{title}**"),
-                    );
-                    continue;
-                };
-                if let Some(found) = sections.iter().position(|(index, ..)| *index == at) {
-                    misfits.push(format!("the heading '{title}' is there twice"));
-                    current = Some(found);
-                } else {
-                    // The template's own heading line: its level and its words.
-                    let heading = outline.headings.get(at).cloned().unwrap_or(line.raw);
-                    sections.push((at, heading, Vec::new()));
-                    current = Some(sections.len() - 1);
-                }
-                continue;
-            }
-        };
-        push_to(&mut preamble, &mut sections, current, text);
-    }
+    let Sorted {
+        preamble,
+        leading,
+        mut sections,
+    } = sort(outline, lines, &mut misfits);
     if sections.windows(2).any(|pair| pair[0].0 > pair[1].0) {
         misfits.push("the headings are not in the template's order".to_owned());
         sections.sort_by_key(|(index, ..)| *index);
@@ -177,9 +147,12 @@ pub fn fit(
         .collect();
     // The section the additions close: the test section (made from the template's heading when
     // the body has none), else the end of the body.
+    let tested_in_front = leading.iter().rposition(|(heading, _)| {
+        heading_of(heading).is_some_and(|title| is_tested_heading(&title))
+    });
     let test_at = outline
         .test
-        .filter(|_| !extra.is_empty())
+        .filter(|_| !extra.is_empty() && tested_in_front.is_none())
         .and_then(|at| Some((at, outline.headings.get(at)?)));
     if let Some((test, heading)) = test_at
         && !sections.iter().any(|(index, ..)| *index == test)
@@ -196,6 +169,18 @@ pub fn fit(
         parts.push(preamble.trim().to_owned());
     }
     let mut placed = false;
+    for (at, (heading, lines)) in leading.into_iter().enumerate() {
+        let mut blocks = vec![heading];
+        let text = lines.join("\n");
+        if !text.trim().is_empty() {
+            blocks.push(text.trim().to_owned());
+        }
+        if tested_in_front == Some(at) {
+            blocks.extend(extra.iter().cloned());
+            placed = true;
+        }
+        parts.push(blocks.join("\n\n"));
+    }
     for (index, heading, lines) in sections {
         let mut blocks = vec![heading];
         let text = lines.join("\n");
@@ -226,17 +211,124 @@ pub fn fit(
     }
 }
 
-/// `text` onto the lines of the section at `current` in `sections`, or onto the preamble.
-fn push_to(
+/// A body's lines sorted to the places of the fit ([`fit`]).
+struct Sorted {
+    /// The text before the body's first heading.
+    preamble: Vec<String>,
+    /// The body's own sections in front of the template's first heading: each one's heading line
+    /// as written and its lines.
+    leading: Vec<(String, Vec<String>)>,
+    /// Each known section: its index in the outline, its heading line and its lines.
+    sections: Vec<(usize, String, Vec<String>)>,
+}
+
+/// The `lines` of a body sorted to the places of `outline` ([`Sorted`]); what they break goes
+/// to `misfits`.
+fn sort(outline: &Outline, lines: Vec<Line>, misfits: &mut Vec<String>) -> Sorted {
+    let keys: Vec<String> = outline
+        .headings
+        .iter()
+        .map(|line| {
+            heading_of(line)
+                .map(|title| key(&title))
+                .unwrap_or_default()
+        })
+        .collect();
+    let mut preamble: Vec<String> = Vec::new();
+    let mut leading: Vec<(String, Vec<String>)> = Vec::new();
+    let mut sections: Vec<(usize, String, Vec<String>)> = Vec::new();
+    // Where the next line goes.
+    let mut current = Place::Preamble;
+    for line in lines {
+        let text = match line.heading.as_deref() {
+            None => line.raw,
+            Some(title) => {
+                let Some(at) = keys.iter().position(|known| *known == key(title)) else {
+                    if sections.is_empty() && !is_jarvis_heading(title) {
+                        leading.push((line.raw.trim().to_owned(), Vec::new()));
+                        current = Place::Leading(leading.len() - 1);
+                        continue;
+                    }
+                    let mut why = format!("the heading '{title}' is not in the template");
+                    if !sections.is_empty() && !is_jarvis_heading(title) {
+                        why.push_str(
+                            " and comes after its first heading: a section of your own goes \
+                             before the template's first heading",
+                        );
+                    }
+                    misfits.push(why);
+                    place(
+                        &mut preamble,
+                        &mut leading,
+                        &mut sections,
+                        current,
+                        format!("**{title}**"),
+                    );
+                    continue;
+                };
+                if let Some(found) = sections.iter().position(|(index, ..)| *index == at) {
+                    misfits.push(format!("the heading '{title}' is there twice"));
+                    current = Place::Section(found);
+                } else {
+                    // The template's own heading line: its level and its words.
+                    let heading = outline.headings.get(at).cloned().unwrap_or(line.raw);
+                    sections.push((at, heading, Vec::new()));
+                    current = Place::Section(sections.len() - 1);
+                }
+                continue;
+            }
+        };
+        place(&mut preamble, &mut leading, &mut sections, current, text);
+    }
+    Sorted {
+        preamble,
+        leading,
+        sections,
+    }
+}
+
+/// Where the next line of the body goes ([`fit`]).
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    /// The text before the body's first heading.
+    Preamble,
+    /// The section in front of the template's first heading at this index of `leading`.
+    Leading(usize),
+    /// The section of the template's at this index of `sections`.
+    Section(usize),
+}
+
+/// `text` onto the lines of the place `at`.
+fn place(
     preamble: &mut Vec<String>,
+    leading: &mut [(String, Vec<String>)],
     sections: &mut [(usize, String, Vec<String>)],
-    current: Option<usize>,
+    at: Place,
     text: String,
 ) {
-    match current.and_then(|at| sections.get_mut(at)) {
-        Some((_, _, lines)) => lines.push(text),
+    let lines = match at {
+        Place::Preamble => None,
+        Place::Leading(at) => leading.get_mut(at).map(|(_, lines)| lines),
+        Place::Section(at) => sections.get_mut(at).map(|(_, _, lines)| lines),
+    };
+    match lines {
+        Some(lines) => lines.push(text),
         None => preamble.push(text),
     }
+}
+
+/// Whether a heading's `title` is one Jarvis writes itself (the QA results, the review notes):
+/// never a section of the body's own.
+fn is_jarvis_heading(title: &str) -> bool {
+    [MANUAL_QA, REVIEW_NOTES]
+        .iter()
+        .any(|jarvis| key(jarvis) == key(title))
+}
+
+/// Whether a heading's `title` says what was tested, not how to test ("How this was tested",
+/// "How has this been tested?"): the word `tested`, in any case.
+fn is_tested_heading(title: &str) -> bool {
+    words(title).iter().any(|word| word == "tested")
 }
 
 /// One line of a Markdown text: as written, its text with HTML comments left out, whether that
@@ -535,7 +627,8 @@ mod tests {
         assert_eq!(
             fitted.misfits,
             [
-                "the heading 'Why' is not in the template",
+                "the heading 'Why' is not in the template and comes after its first heading: a \
+                 section of your own goes before the template's first heading",
                 "the headings are not in the template's order"
             ]
         );
@@ -572,6 +665,109 @@ mod tests {
              ## Notes\n\nNone."
         );
         assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    /// A template whose first heading is not the summary: the repository's PR skill puts its own
+    /// sections in front of it.
+    const CHECKLIST: &str = "## Checklist\n\n- [ ] Tests pass\n\n## Test plan\n\n## Notes";
+
+    #[test]
+    fn the_sections_the_body_has_in_front_of_the_templates_headings_stay() {
+        let body = "## Summary\n\nIt sorts.\n\n## How to test\n\nOpen the list.\n\n\
+                    ## Checklist\n\n- [ ] Tests pass\n\n## Test plan\n\nUnit tests.";
+        let fitted = fit(&outline(CHECKLIST), body, Some("Closes #15"), &[]);
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n## How to test\n\nOpen the list.\n\n## Checklist\n\n\
+             - [ ] Tests pass\n\n## Test plan\n\nUnit tests.\n\nCloses #15"
+        );
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    #[test]
+    fn a_summary_with_no_template_heading_after_it_stays_a_heading() {
+        let fitted = fit(&outline(CHECKLIST), "## Summary\n\nIt sorts.", None, &[]);
+
+        assert_eq!(fitted.body, "## Summary\n\nIt sorts.");
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    #[test]
+    fn the_qa_and_the_notes_go_under_how_this_was_tested_when_the_body_has_it() {
+        let body = "## Summary\n\nIt sorts.\n\n## How to test\n\nOpen the list.\n\n\
+                    ## How this was tested\n\n| Test | Result |\n\n## Checklist\n\n- [ ] x\n\n\
+                    ## Test plan\n\nUnit tests.";
+        let fitted = fit(
+            &outline(CHECKLIST),
+            body,
+            None,
+            &[Addition {
+                title: "Manual QA",
+                text: "- QA1 Sorts: PASS",
+            }],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n## How to test\n\nOpen the list.\n\n\
+             ## How this was tested\n\n| Test | Result |\n\n**Manual QA**\n\n- QA1 Sorts: PASS\n\n\
+             ## Checklist\n\n- [ ] x\n\n## Test plan\n\nUnit tests."
+        );
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    #[test]
+    fn a_how_to_test_section_in_front_is_not_where_the_qa_goes() {
+        let body = "## How to test\n\nOpen the list.\n\n## Checklist\n\n- [ ] x";
+        let fitted = fit(
+            &outline(CHECKLIST),
+            body,
+            None,
+            &[Addition {
+                title: "Manual QA",
+                text: "- QA1 Sorts: PASS",
+            }],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## How to test\n\nOpen the list.\n\n## Checklist\n\n- [ ] x\n\n## Test plan\n\n\
+             **Manual QA**\n\n- QA1 Sorts: PASS"
+        );
+    }
+
+    #[test]
+    fn a_heading_jarvis_writes_itself_is_never_a_section_in_front() {
+        let body = "## Manual QA\n\n- QA1 Sorts: PASS\n\n## Summary\n\nIt sorts.";
+        let fitted = fit(&outline(CHECKLIST), body, None, &[]);
+
+        assert_eq!(
+            fitted.body,
+            "**Manual QA**\n\n- QA1 Sorts: PASS\n\n## Summary\n\nIt sorts."
+        );
+        assert_eq!(
+            fitted.misfits,
+            ["the heading 'Manual QA' is not in the template"]
+        );
+    }
+
+    #[test]
+    fn a_heading_after_the_first_template_heading_is_bold_and_the_ask_says_where_it_goes() {
+        let body = "## Checklist\n\n- [ ] x\n\n## Summary\n\nIt sorts.";
+        let fitted = fit(&outline(CHECKLIST), body, None, &[]);
+
+        assert_eq!(
+            fitted.body,
+            "## Checklist\n\n- [ ] x\n\n**Summary**\n\nIt sorts."
+        );
+        assert_eq!(
+            fitted.misfits,
+            [
+                "the heading 'Summary' is not in the template and comes after its first heading: \
+              a section of your own goes before the template's first heading"
+            ]
+        );
     }
 
     #[test]

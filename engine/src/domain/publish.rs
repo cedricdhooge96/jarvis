@@ -853,9 +853,10 @@ pub enum IssueLink {
 /// `review::review_notes`) when it had some.
 ///
 /// With the repository's PR template's outline `template` (issue #88) the body follows it
-/// ([`pr_template::fit`]): only the template's headings, in its order, the QA results and the
-/// notes at the end of its test section under a bold lead line, the link line, then the
-/// template's footer last. With none, the link line, then each part under its own `##`
+/// ([`pr_template::fit`]): the template's headings, in its order, with the body's own sections in
+/// front of them (issue #130), the QA results and the notes at the end of the section in front
+/// that says what was tested ("How this was tested"), else of the template's test section, under
+/// a bold lead line, the link line, then the template's footer last. With none, the link line, then each part under its own `##`
 /// heading ([`MANUAL_QA`], `review::REVIEW_NOTES`), as before.
 #[must_use]
 pub fn body_of(
@@ -1650,6 +1651,40 @@ mod tests {
         );
         assert!(!fitted.contains("## Manual QA") && !fitted.contains("## Review notes"));
         assert!(fitted.ends_with("Made with care."));
+    }
+
+    /// Issue #130: the repository's PR skill puts its own sections (Summary, How to test, How this
+    /// was tested) in front of the template's headings; the fit keeps them, the QA results and
+    /// the notes end "How this was tested", and the body shows no Jarvis heading.
+    #[test]
+    fn with_a_template_the_sections_in_front_of_it_stay_and_hold_the_qa() {
+        let template = crate::domain::pr_template::outline(
+            "## Checklist\n\n- [ ] Tests pass\n\n## Notes\n\n---\nMade with care.",
+        );
+        let body = "## Summary\n\nIt sorts.\n\n## How to test\n\nOpen the list.\n\n\
+                    ## How this was tested\n\n| Test | Result |\n\n## Checklist\n\n\
+                    - [ ] Tests pass\n\n## Notes\n\nNone.\n\n---\nMade with care.";
+
+        let fitted = body_of(
+            body,
+            Some(IssueLink::Closes(15)),
+            (
+                Some("- QA1 Sorts: PASS"),
+                Some("- Minor `a.rs:3` (claude): x. Why it stays: y."),
+            ),
+            Some(&template),
+        );
+
+        assert_eq!(
+            fitted,
+            "## Summary\n\nIt sorts.\n\n## How to test\n\nOpen the list.\n\n\
+             ## How this was tested\n\n| Test | Result |\n\n**Manual QA**\n\n- QA1 Sorts: PASS\n\n\
+             **Review notes**\n\n- Minor `a.rs:3` (claude): x. Why it stays: y.\n\n\
+             ## Checklist\n\n- [ ] Tests pass\n\n## Notes\n\nNone.\n\nCloses #15\n\n\
+             ---\nMade with care."
+        );
+        let misfits = body_misfits(&template, body);
+        assert!(misfits.is_empty(), "{misfits:?}");
     }
 
     #[test]
