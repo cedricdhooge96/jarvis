@@ -1240,10 +1240,11 @@ pub(crate) struct IssueData<'a> {
 }
 
 /// `{pr_template}`: "Follow the PR template at `<path>` in your worktree for the body." when the
-/// Setup names one, else [`DEFAULT_PR_TEXT`].
+/// Setup names one, else [`DEFAULT_PR_TEXT`]; then, when the Setup sets a footer line
+/// (`prFooter`, issue #130), the line the body ends with.
 #[must_use]
 fn pr_template_text(setup: &ResolvedSetup) -> String {
-    match setup
+    let body = match setup
         .pr_template
         .value
         .as_deref()
@@ -1252,6 +1253,13 @@ fn pr_template_text(setup: &ResolvedSetup) -> String {
     {
         Some(path) => format!("Follow the PR template at `{path}` in your worktree for the body."),
         None => DEFAULT_PR_TEXT.to_owned(),
+    };
+    match setup.pr_footer.value.as_deref().map(str::trim) {
+        Some(footer) => format!(
+            "{body} End the PR body with this line, in place of any other footer or \
+             attribution line: '{footer}'"
+        ),
+        None => body,
     }
 }
 
@@ -4047,6 +4055,39 @@ mod tests {
 
     /// D6 and spec §5.3: the prompt names the Setup's PR template (or the short default) and
     /// its files to copy.
+    /// Issue #130: the Setup's footer line is named in the prompt, so the Worker's first PR
+    /// text ends with it.
+    #[test]
+    fn the_prompt_names_the_setups_footer_line() {
+        let setup = setup_with(json!({"prFooter": "Signed by the team."}));
+        let place = FillPlace {
+            clone: Path::new("/src/demo"),
+            setup: &setup,
+            flow: &flow_with(json!({})),
+            me: "me",
+            staged: &BTreeMap::new(),
+            plan: None,
+            fence: &FILL_FENCE,
+            issue: None,
+        };
+
+        let prompt = start_prompt(
+            &facts(rated(ItemNumber::Int(7), ""), Vec::new()),
+            &place,
+            &StartKind::First,
+            cell("c2/high"),
+        )
+        .unwrap();
+
+        assert!(
+            prompt.contains(&format!(
+                "{DEFAULT_PR_TEXT} End the PR body with this line, in place of any other \
+                 footer or attribution line: 'Signed by the team.'"
+            )),
+            "{prompt}"
+        );
+    }
+
     #[test]
     fn the_prompt_names_the_template_and_the_files_to_copy() {
         let setup = setup_with(json!({

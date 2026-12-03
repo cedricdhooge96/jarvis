@@ -40,7 +40,7 @@ import type { SettingsView } from "./view";
  * the allow list (the Permissions tab), shown since user-flow P2 Task 13, then the Tie (the Machines tab, user-flow P5
  * Task 9): every row an Apply writes back, so the Tie is never reset to All by the Apply of another row (P5-R5).
  */
-export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "branchPattern", "qaReady", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
+export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
 
 /** Each row's caption, in the board's words. */
 export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
@@ -53,6 +53,7 @@ export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
   prTemplate: "PR template",
   prTitlePattern: "PR title pattern",
   prTextChecks: "Checks on PR text",
+  prFooter: "PR footer",
   branchPattern: "Branch name pattern",
   qaReady: "QA readiness check",
   board: "Board words",
@@ -82,6 +83,8 @@ export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
     "A regular expression the PR title must match before Jarvis opens the PR. A title that does not match goes back to the Worker once for a new one. Example: ^(feat|fix|chore)(\\(.+\\))?: .+$.",
   prTextChecks:
     "The CI checks about the PR's title or body, by name. When one fails, the Worker writes its PR text again and Jarvis edits the PR: no code change and no fix round. Example: pr-title-lint.",
+  prFooter:
+    "The last line of every PR body Jarvis opens, in place of the PR template's footer (with none, the template's footer stays). A PR text without it goes back to the Worker once, and the line goes last either way. Example: Signed by the team.",
   branchPattern:
     "The name of each Item's branch, which the Worker commits on and the PR opens from: {type} is feat, fix or chore by the flow, {issue} the issue's number, {slug} a short form of its title. With none the branch is worktree-gh-<issue>. Example: {type}/{issue}-{slug}.",
   qaReady:
@@ -107,6 +110,7 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
   prTemplate: ["setup", "pr", "template"],
   prTitlePattern: ["setup", "pr", "title", "pattern", "conventional", "regex"],
   prTextChecks: ["setup", "pr", "title", "body", "checks", "lint"],
+  prFooter: ["setup", "pr", "footer", "attribution", "last line"],
   branchPattern: ["setup", "branch", "name", "pattern", "head"],
   qaReady: ["setup", "qa", "ready", "readiness", "session", "sign in", "health"],
   board: ["setup", "board", "status", "words", "fields"],
@@ -137,7 +141,7 @@ export const EMPTY_ORDER = linesJson.emptyOrder;
 export const TIE_AT_THE_DESKTOP = linesJson.tieAtTheDesktop;
 
 /** The rows whose value may be none (`SetupRow::may_be_cleared`): an emptied one is cleared. */
-export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "branchPattern", "qaReady", "board"]);
+export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "prFooter", "branchPattern", "qaReady", "board"]);
 
 /** None, staged: the row cleared at this layer (in the doc's `cleared`). */
 export const NONE = "null";
@@ -544,6 +548,8 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
       return patternWire(value);
     case "prTextChecks":
       return wordsOf(value, "check");
+    case "prFooter":
+      return footerWire(value);
     case "branchPattern":
       return branchPatternWire(value);
     case "qaReady":
@@ -560,6 +566,16 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
     case "machines":
       return tieWire(value);
   }
+}
+
+/** The PR footer's wire value (issue #130): one line of text, or none when blank (the engine's `SetupRefusal::PrFooter`). */
+function footerWire(value: unknown): Wire {
+  const text = textWire(value);
+  if (!text.ok || text.value === null) {
+    return text;
+  }
+  const line = String(text.value).trim();
+  return /[\r\n]/u.test(line) ? { ok: false, why: "one line only" } : ok(line);
 }
 
 /** The PR title pattern's wire value (issue #32): a regular expression, or none when blank. */
@@ -861,6 +877,7 @@ export const EMPTY_SETUP: RepoSetup = {
   prTemplate: null,
   prTitlePattern: null,
   prTextChecks: null,
+  prFooter: null,
   branchPattern: null,
   qaReady: null,
   reviewers: null,

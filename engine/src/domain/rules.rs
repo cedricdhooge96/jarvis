@@ -7568,7 +7568,8 @@ pub(crate) const EDITS_THE_PR: &str = "edits the PR's title and body";
 /// `publish::manual_qa`); an issue with unfinished work (`Item.unfinished`, issue #42) only
 /// `Part of` it, with no card to move (the PR's open writes [`epic::stays_line`]); a
 /// cherry-pick's onto its branch (`pr_merge::cherry_pick_branch_of`), closing nothing, with no
-/// QA and no card to move. None for a repository name that is none.
+/// QA and no card to move; the Setup's footer line (`prFooter`, issue #130) last. None for
+/// a repository name that is none.
 fn open_pr_work(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -7612,6 +7613,8 @@ fn open_pr_work(
         .as_ref()
         .filter(|rating| rating.copilot && !cherry_pick && review_runs)
         .map(|_| AiReviewer::Copilot);
+    // Issue #130: the Setup's footer line replaces the template's.
+    let footer = setup_of(state, inbox, &item.repo).pr_footer.value;
     Some(Work::OpenPr {
         item: id.clone(),
         repo,
@@ -7624,6 +7627,7 @@ fn open_pr_work(
             link,
             (qa.as_deref(), notes.as_deref()),
             item.pr_template.as_ref(),
+            footer.as_deref(),
         ),
         ai,
     })
@@ -7685,12 +7689,13 @@ fn pr_title_asks(
     let pattern = setup.pr_title_pattern.value.as_deref();
     // Issue #88: the body's headings against the template's, checked with the title (one
     // `pr-text:` message per commit); the open fits the body to the template whatever the
-    // Worker answers.
-    let misfits = item
-        .pr_template
-        .as_ref()
-        .map(|template| publish::body_misfits(template, &body))
-        .unwrap_or_default();
+    // Worker answers. Issue #130: with the summary above the template and the Setup's footer
+    // line.
+    let misfits = publish::body_misfits(
+        item.pr_template.as_ref(),
+        setup.pr_footer.value.as_deref(),
+        &body,
+    );
     let why = publish::title_misfit(pattern, &title)
         .into_iter()
         .chain(misfits)

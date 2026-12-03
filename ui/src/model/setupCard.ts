@@ -94,7 +94,7 @@ export const NO_TESTS_LINE = "Agents write the change without tests. The review 
 const BOARD_ROWS = ["install", "checks", "parts", "devServer", "prTemplate", "reviewers", "board"] as const;
 
 /** The rows the board does not draw, in the wire's order: shown only when their source is not the default. */
-const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "branchPattern", "qaReady"] as const;
+const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady"] as const;
 
 type Shown = (typeof BOARD_ROWS)[number] | (typeof OTHER_ROWS)[number] | "permissionMode" | "allowList" | "machines";
 
@@ -109,6 +109,7 @@ const LABELS: Record<Shown, string> = {
   filesToCopy: "Files to copy",
   prTitlePattern: "PR title pattern",
   prTextChecks: "Checks on PR text",
+  prFooter: "PR footer",
   branchPattern: "Branch name pattern",
   qaReady: "QA readiness check",
   permissionMode: "Mode",
@@ -257,6 +258,7 @@ const WORDS: Record<Shown, (value: unknown) => Words> = {
     return list === null ? UNKNOWN : list.length === 0 ? null : list.join(", ");
   },
   prTitlePattern: textWords,
+  prFooter: textWords,
   branchPattern: textWords,
   qaReady: qaReadyWords,
   prTextChecks: (value) => {

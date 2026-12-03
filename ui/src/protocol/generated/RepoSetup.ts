@@ -55,6 +55,12 @@ prTitlePattern?: string | null,
  */
 prTextChecks?: Array<string> | null, 
 /**
+ * The PR footer line (issue #130, `pr_template::fit`): the line every PR body Jarvis opens
+ * or edits ends with, in place of the PR template's footer line. Absent when the layer
+ * does not set it.
+ */
+prFooter?: string | null, 
+/**
  * The branch name pattern (issue #89, `branch_name`): the name of each Item's own branch,
  * such as `{type}/{issue}-{slug}`. Absent when the layer does not set it.
  */
