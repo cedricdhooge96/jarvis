@@ -1376,6 +1376,95 @@ fn skipping_a_failed_review_keeps_its_finding_as_a_ruling() {
     );
 }
 
+/// Issue #140: the wider scope that the user accepted, as a reviewer's finding names it.
+const WIDER_SCOPE: &str = "The change also renames src/b.rs, which the plan did not list.";
+
+/// Issue #140: the user's message to the agent ("Message the agent") is the user's own decision:
+/// the reviewers read it with a key, and a finding that names it does not block.
+#[test]
+fn a_scope_the_users_message_accepted_is_not_a_blocking_finding() {
+    use crate::domain::review_decisions::{of_item, reviewer_data};
+    let (state, mut inbox) = reviewing(&[claude()]);
+    let message = |item: &str, text: &str| -> InboxDoc {
+        serde_json::from_value(json!({
+            "kind": "message", "item": item, "text": text, "attachments": [],
+            "at": NOW, "doneAt": NOW, "note": null
+        }))
+        .unwrap()
+    };
+    inbox.insert(
+        id("1793534400400-message-a"),
+        message(ITEM, "I accepted the wider scope during QA round 2."),
+    );
+    inbox.insert(
+        id("1793534400401-message-b"),
+        message("acme-demo-16", "Another Item's words."),
+    );
+    let data = reviewer_data(&of_item(&state, &inbox, &item_id(ITEM)), &[]);
+    assert!(
+        data.contains(
+            "- [D1] The user wrote to the agent: I accepted the wider scope during QA round 2.\n"
+        ),
+        "{data}"
+    );
+    assert!(!data.contains("Another Item's words"), "{data}");
+    let wider = Finding::new(
+        Severity::Important,
+        "src/b.rs",
+        1,
+        &format!("{WIDER_SCOPE} Decided D1."),
+    );
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![wider]))).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 1 sent"), 0);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+}
+
+/// Issue #140: the section of the agent's PR text that records where the change differs from
+/// the approved plan is the record of the scope changes the user approved: the reviewers read
+/// it with a key, and a finding that names it does not block.
+#[test]
+fn a_scope_change_the_pr_text_records_is_not_a_blocking_finding() {
+    use crate::domain::review_decisions::{of_item, reviewer_data};
+    let (state, inbox) = running_reviewed(&[claude()]);
+    let ready = ended(&format!(
+        "Title: Sort the list\n\nIt sorts by name.\n\n## Where this differs from the approved \
+         plan\n- src/b.rs: renamed too, as the user accepted in QA round 2.\n\n## Testing\n\
+         Ran it.\nREADY: {SHA}"
+    ));
+    let state = apply_at(&state, &inbox, &ready).unwrap().state.unwrap();
+    let data = reviewer_data(&of_item(&state, &inbox, &item_id(ITEM)), &[]);
+    assert!(
+        data.contains(
+            "- [D1] The agent's PR text records where the change differs from the approved \
+             plan, as the user approved it (\"Where this differs from the approved plan\"):\n  \
+             - src/b.rs: renamed too, as the user accepted in QA round 2.\n"
+        ),
+        "{data}"
+    );
+    assert!(!data.contains("Ran it."), "{data}");
+    let wider = Finding::new(
+        Severity::Important,
+        "src/b.rs",
+        1,
+        &format!("{WIDER_SCOPE} Decided D1."),
+    );
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![wider]))).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 1 sent"), 0);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+}
+
 /// Issue #143: a Worker in the Review step asks a free-text `QUESTION:`. The user's answer
 /// reaches it as a Relay (one stop and one resume carrying it) and the history says so.
 #[test]
