@@ -1175,6 +1175,19 @@ fn a_third_bot_round_with_the_escalation_spent_blocks_the_item() {
         (item_of(&next).class, item_of(&next).next.as_deref()),
         (Class::Blocked, Some(BOT_ROUNDS_STOPPED))
     );
+    // Issue #137: its history line names the open thread, so a person can check it.
+    let thread = open_case("Copilot's thread alone (bots only)").open_threads[0]
+        .id
+        .clone();
+    let line = lines_of(&next, "acme-demo-15")
+        .into_iter()
+        .find(|line| line.starts_with(BOT_ROUNDS_STOPPED))
+        .unwrap();
+    assert!(
+        line.starts_with(&format!("{BOT_ROUNDS_STOPPED}: ")),
+        "{line}"
+    );
+    assert!(line.contains(&thread), "{line}");
 }
 
 /// acme-demo-15's board row `in-review` on its open PR #31.

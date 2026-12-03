@@ -501,6 +501,57 @@ pub(crate) fn differs(head: &str) -> String {
     format!("design check: differs @ {}", head12(head))
 }
 
+/// The most rows [`summary`] names.
+const SUMMARY_ROWS: usize = 5;
+
+/// What a check's differences table says, in one line (issue #137): each row as `<element>
+/// (<column>: <cell>; …)`, the first five, then "and <n> more".
+#[must_use]
+pub(crate) fn summary(rows: &str) -> String {
+    let cells = |line: &str| -> Vec<String> {
+        line.trim()
+            .trim_matches('|')
+            .split('|')
+            .map(|cell| cell.trim().to_owned())
+            .collect()
+    };
+    let mut lines = rows.lines();
+    let header = lines.next().map(cells).unwrap_or_default();
+    let body: Vec<Vec<String>> = lines.skip(1).map(cells).collect();
+    let mut named: Vec<String> = body
+        .iter()
+        .take(SUMMARY_ROWS)
+        .filter_map(|row| {
+            let (element, rest) = row.split_first()?;
+            let parts: Vec<String> = rest
+                .iter()
+                .enumerate()
+                .map(
+                    |(at, cell)| match header.get(at + 1).filter(|name| !name.is_empty()) {
+                        Some(name) => format!("{name}: {cell}"),
+                        None => cell.clone(),
+                    },
+                )
+                .collect();
+            Some(if parts.is_empty() {
+                element.clone()
+            } else {
+                format!("{element} ({})", parts.join("; "))
+            })
+        })
+        .collect();
+    if body.len() > SUMMARY_ROWS {
+        named.push(format!("and {} more", body.len() - SUMMARY_ROWS));
+    }
+    named.join("; ")
+}
+
+/// The line that follows [`differs`]: what the check found, as [`summary`] reads the table.
+#[must_use]
+pub(crate) fn differences(rows: &str) -> String {
+    format!("design differences: {}", summary(rows))
+}
+
 /// The lead of [`differs_no_fix`].
 const DIFFERS_NO_FIX_LEAD: &str = "design differs on PR #";
 
@@ -861,6 +912,36 @@ mod tests {
             design_of(&it, None),
             Some(DESIGN_THE_ISSUE_NAMES.to_owned())
         );
+    }
+
+    /// Issue #137: the differences as one line, each row named by its first cell and its
+    /// columns by the header.
+    #[test]
+    fn a_summary_names_each_row_and_its_columns() {
+        let rows = "| element | design | PR |\n|---|---|---|\n| Save | right | left |\n| Close | top | bottom |";
+
+        assert_eq!(
+            summary(rows),
+            "Save (design: right; PR: left); Close (design: top; PR: bottom)"
+        );
+        assert_eq!(
+            differences(rows),
+            "design differences: Save (design: right; PR: left); Close (design: top; PR: bottom)"
+        );
+    }
+
+    #[test]
+    fn a_summary_names_five_rows_and_counts_the_rest() {
+        let rows = [
+            "| element | design | PR |".to_owned(),
+            "|---|---|---|".to_owned(),
+        ]
+        .into_iter()
+        .chain((1..=7).map(|k| format!("| e{k} | a | b |")))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+        assert!(summary(&rows).ends_with("e5 (design: a; PR: b); and 2 more"));
     }
 
     #[test]
