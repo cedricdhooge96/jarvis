@@ -101,7 +101,10 @@ pub(crate) fn failed_step(item: &Item) -> Option<BuiltInStep> {
         Some(BuiltInStep::Review)
     } else if publish::is_publish_block(next) {
         Some(BuiltInStep::Publish)
-    } else if next == follow::CHECKS_STILL_RED || next == follow::BOT_ROUNDS_STOPPED {
+    } else if next == follow::CHECKS_STILL_RED
+        || next == follow::BOT_ROUNDS_STOPPED
+        || next == follow::DESIGN_STILL_DIFFERS
+    {
         Some(BuiltInStep::Follow)
     } else if item.pr.is_none()
         && item

@@ -4534,12 +4534,14 @@ fn followed(
     {
         let reason = match fix {
             Fix::Review { .. } => follow::BOT_ROUNDS_STOPPED,
+            Fix::Design(_) => follow::DESIGN_STILL_DIFFERS,
             _ => follow::CHECKS_STILL_RED,
         };
         let item = next.items.get_mut(id)?;
+        let line = follow::block_detail(reason, facts, item).unwrap_or_else(|| reason.to_owned());
         item.class = Class::Blocked;
         item.next = Some(reason.to_owned());
-        item.add_line(now, reason.to_owned());
+        item.add_line(now, line);
         return none(next);
     }
     // Step 12 set to Ask me (P4 Task 4, Ruling R7): its card asks before each fix round; one
@@ -4595,8 +4597,9 @@ fn followed(
         Some(follow::Step::Block(reason)) => {
             let item = next.items.get_mut(id)?;
             item.class = Class::Blocked;
-            item.next = Some(reason.clone());
-            item.add_line(now, reason);
+            let line = follow::block_detail(&reason, facts, item).unwrap_or_else(|| reason.clone());
+            item.next = Some(reason);
+            item.add_line(now, line);
             none(next)
         }
         Some(follow::Step::Fix(fix)) => {
@@ -5566,6 +5569,8 @@ fn design_checked(state: &HudState, checked: &WorkOutcome, now: &Timestamp) -> O
             set_g4(pr, GateWord::Differs);
             pr.design_rows = Some(rows.clone());
             item.add_line(now, design_check::differs(head));
+            // Issue #137: the differs line stays as the rules match it; this one says what.
+            item.add_line(now, design_check::differences(rows));
             true
         }
         CheckOutcome::NoCopy => {

@@ -183,15 +183,47 @@ pub(crate) fn no_branch_read(number: u32) -> String {
     format!("no branch read for PR #{number}: retry once it is read")
 }
 
-/// `next` and the line of an Item whose bot-only review or design fixes ran twice on its PR
-/// (3A-U3) once the PR's one fix escalation is spent (Task 6d: the third round takes it while
+/// `next` and the line of an Item whose bot-only review fixes ran twice on its PR (3A-U3;
+/// its design fixes have [`DESIGN_STILL_DIFFERS`], issue #137) once the PR's one fix escalation is spent (Task 6d: the third round takes it while
 /// it is left, this line its reason): `blocked`, the user decides (`retry` resets the count).
 pub(crate) const BOT_ROUNDS_STOPPED: &str = "bot comments still open after two fixes";
+
+/// `next` and the line of an Item whose design check still found differences after two design
+/// fixes on its PR (issue #137: it had the words of [`BOT_ROUNDS_STOPPED`] before, though no bot
+/// comment was open), once the PR's one fix escalation is spent: `blocked`, the user decides
+/// (`retry` resets the count).
+pub(crate) const DESIGN_STILL_DIFFERS: &str = "design still differs after two fixes";
 
 /// `next` and the line of an Item whose checks stayed red after two fixes on two heads (U5)
 /// once the PR's one fix escalation is spent (Task 6d: the third round takes it while it is
 /// left, this line its reason): `blocked`, the user decides (`retry` resets the count).
 pub(crate) const CHECKS_STILL_RED: &str = "checks still red after two fixes";
+
+/// The history line of a round limit's block with the facts that caused it (issue #137), so a
+/// person can check them: for [`BOT_ROUNDS_STOPPED`] each open thread of a bot, its place and
+/// node id; for [`DESIGN_STILL_DIFFERS`] what the design check found. None for any other
+/// reason: its line is `reason` alone. `next` stays `reason` alone, which the rules match.
+#[must_use]
+pub(crate) fn block_detail(reason: &str, facts: &PrFacts, item: &Item) -> Option<String> {
+    let named = match reason {
+        BOT_ROUNDS_STOPPED => {
+            let open: Vec<String> = facts
+                .open_threads
+                .iter()
+                .filter(|thread| thread.by_bot)
+                .map(|thread| format!("{} ({})", thread.place(), thread.id))
+                .collect();
+            if open.is_empty() {
+                "a bot's review that requests changes".to_owned()
+            } else {
+                open.join(", ")
+            }
+        }
+        DESIGN_STILL_DIFFERS => design_check::summary(item.pr.as_ref()?.design_rows.as_deref()?),
+        _ => return None,
+    };
+    Some(format!("{reason}: {named}"))
+}
 
 /// The line written once per Run when the facts were read with no GitHub login: the gates
 /// show, no fix is sent.
@@ -884,13 +916,24 @@ fn red_rounds(item: &Item) -> usize {
         .len()
 }
 
-/// The bot-only rounds of `item`'s PR (3A-U3): its `review (bots)` and `design` lines since
-/// the newest [`RETRY_BOTS`] (the design check counts as a bot: no person asked for it). A
-/// fix the guard held is no round.
+/// The bot-only review rounds of `item`'s PR (3A-U3): its `review (bots)` lines since the
+/// newest [`RETRY_BOTS`]. A fix the guard held is no round. Design rounds are counted apart
+/// ([`design_rounds`], issue #137): a review round on a bot thread that was fixed and resolved
+/// is no reason to stop a design fix.
 #[must_use]
 fn bot_rounds(item: &Item) -> usize {
     fix_lines_since(item, RETRY_BOTS)
-        .filter(|line| line.bots)
+        .filter(|line| line.bots && line.kind == FixKind::Review)
+        .count()
+}
+
+/// The design rounds of `item`'s PR: its `design` lines since the newest [`RETRY_BOTS`] (the
+/// design check counts as a bot as to `retry`: no person asked for it). A fix the guard held
+/// is no round.
+#[must_use]
+fn design_rounds(item: &Item) -> usize {
+    fix_lines_since(item, RETRY_BOTS)
+        .filter(|line| line.kind == FixKind::Design)
         .count()
 }
 
@@ -965,7 +1008,7 @@ pub(crate) struct FollowContext<'a> {
 /// 6. `CONFLICTING`: once per head.
 /// 7. Design: an Item with a design whose `pr.designHead` is not the head gets the check
 ///    ([`Step::DesignCheck`]); a check that found differences at the head sends them once
-///    ([`Fix::Design`], a bot round: after two it escalates or blocks as rule 1). The check is a
+///    ([`Fix::Design`]; design rounds count apart from rule 1's, and after two it escalates or blocks, [`DESIGN_STILL_DIFFERS`]). The check is a
 ///    read-only `-p` call, no fix: none with no login read or while the Worker lives, but
 ///    it runs on another's PR under `mergeOnly` too, so G4 never merges unread there; its
 ///    differences, which may send no fix there, hold the Item once per check
@@ -1408,8 +1451,8 @@ fn design_step(item: &Item, facts: &PrFacts, fixes: bool, rounds: Rounds) -> Opt
         return None;
     }
     let fix = Fix::Design(rows.clone());
-    if bot_rounds(item) >= 2 {
-        return Some(rounds.past_the_limit(fix, BOT_ROUNDS_STOPPED));
+    if design_rounds(item) >= 2 {
+        return Some(rounds.past_the_limit(fix, DESIGN_STILL_DIFFERS));
     }
     Some(Step::Fix(fix))
 }
@@ -1925,7 +1968,7 @@ mod tests {
         );
     }
 
-    /// Task 6d: the third bot-only round, a design round among them, takes it too.
+    /// Task 6d: the third bot-only review round, and the third design round, take it too.
     #[test]
     fn a_third_bot_round_takes_the_prs_fix_escalation_while_one_is_left() {
         let mut item = followed();
@@ -1956,7 +1999,7 @@ mod tests {
             }),
             Some(Step::EscalatedFix {
                 fix: Fix::Design(ROWS.to_owned()),
-                limit: BOT_ROUNDS_STOPPED.to_owned(),
+                limit: DESIGN_STILL_DIFFERS.to_owned(),
             })
         );
     }
@@ -3267,7 +3310,8 @@ mod tests {
         );
         let line = last_fix(&item, FixKind::Design, false).unwrap();
         assert_eq!((line.head.as_str(), line.bots), (ready.head.as_str(), true));
-        assert_eq!(bot_rounds(&item), 1, "the design check is a bot");
+        assert_eq!(design_rounds(&item), 1);
+        assert_eq!(bot_rounds(&item), 0, "a design round is no review round");
         assert_eq!(designed_and_send(&mut item, &ready), None, "once per head");
     }
 
@@ -3287,7 +3331,77 @@ mod tests {
 
         assert_eq!(
             step(&designed(&item, &third)),
-            Some(Step::Block(BOT_ROUNDS_STOPPED.to_owned()))
+            Some(Step::Block(DESIGN_STILL_DIFFERS.to_owned()))
+        );
+    }
+
+    /// Issue #137: two review rounds on bot threads, each fixed and resolved, are no design
+    /// rounds. The first design difference gets its own fix, not the block "bot comments still
+    /// open after two fixes" (no bot comment is open).
+    #[test]
+    fn a_design_round_does_not_count_the_bots_review_rounds() {
+        let mut item = followed();
+        for (at, line) in [
+            (
+                1_000,
+                "fix sent: review (bots) @ a1b2c3d4e5f6 2026-12-01T09:00:00Z",
+            ),
+            (
+                2_000,
+                "fix sent: review (bots) @ b2c3d4e5f6a1 2026-12-01T09:10:00Z",
+            ),
+        ] {
+            item.add_line(&Timestamp::from_epoch_millis(at), line.to_owned());
+        }
+        let ready = at_head(&facts("ready to merge"), "c3d4e5f6a1b2");
+        checked(&mut item, &ready, GateWord::Differs, Some(ROWS));
+
+        assert_eq!(
+            designed_and_send(&mut item, &ready),
+            Some(Step::Fix(Fix::Design(ROWS.to_owned())))
+        );
+    }
+
+    /// The other way round: two design rounds are no review rounds of bots.
+    #[test]
+    fn a_bots_review_round_does_not_count_the_design_rounds() {
+        let mut item = followed();
+        for (at, line) in [
+            (1_000, "fix sent: design @ a1b2c3d4e5f6"),
+            (2_000, "fix sent: design @ b2c3d4e5f6a1"),
+        ] {
+            item.add_line(&Timestamp::from_epoch_millis(at), line.to_owned());
+        }
+        let bots = facts("Copilot's thread alone (bots only)");
+
+        assert_eq!(
+            step_and_send(&mut item, &bots),
+            Some(Step::Fix(Fix::Review { bots: true }))
+        );
+    }
+
+    /// Issue #137: the block's history line names each open bot thread.
+    #[test]
+    fn the_bot_block_line_names_each_open_thread() {
+        let bots = facts("Copilot's thread alone (bots only)");
+
+        let detail = block_detail(BOT_ROUNDS_STOPPED, &bots, &followed()).unwrap();
+
+        let thread = &bots.open_threads[0];
+        assert!(detail.starts_with(BOT_ROUNDS_STOPPED), "{detail}");
+        assert!(detail.contains(&thread.id), "{detail}");
+    }
+
+    /// Issue #137: the design block's line says what differs.
+    #[test]
+    fn the_design_block_line_says_what_differs() {
+        let mut item = followed();
+        let ready = at_head(&facts("ready to merge"), "c3d4e5f6a1b2");
+        checked(&mut item, &ready, GateWord::Differs, Some(ROWS));
+
+        assert_eq!(
+            block_detail(DESIGN_STILL_DIFFERS, &ready, &item).as_deref(),
+            Some("design still differs after two fixes: Save (design: right; PR: left)")
         );
     }
 

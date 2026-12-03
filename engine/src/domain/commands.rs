@@ -1396,7 +1396,7 @@ pub(super) fn follow_again(id: &ItemId, item: &mut Item, now: &Timestamp) -> Opt
     let held = design_check::is_differs_no_fix(next);
     let stopped = match next {
         follow::CHECKS_STILL_RED => Some(follow::RETRY_CHECKS),
-        follow::BOT_ROUNDS_STOPPED => Some(follow::RETRY_BOTS),
+        follow::BOT_ROUNDS_STOPPED | follow::DESIGN_STILL_DIFFERS => Some(follow::RETRY_BOTS),
         _ => None,
     };
     let line = match stopped {
