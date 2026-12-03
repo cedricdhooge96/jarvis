@@ -1346,6 +1346,9 @@ fn take_fail_card(
         let mut next = state.clone();
         let item = next.items.get_mut(item_id)?;
         let why = SkipWhy::Failed(item.next.clone().unwrap_or_default());
+        if step == BuiltInStep::Review {
+            if_fails::rule_on_failed_review(state, inbox, item);
+        }
         let work = if_fails::skip_failed(state, inbox, (item_id, item), (step, why), ctx)?;
         return Some(Taking::Taken(Patch {
             state: Some(next),

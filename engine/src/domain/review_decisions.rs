@@ -10,7 +10,10 @@
 //!   defaults when the plan reviewer approved it, D8), and the user's own answers to the
 //!   findings that the Worker disputed (`dispute::ReviewerNote`);
 //! - `W<k>`, each finding that the user dropped (`dispute::Waiver`), in the Item's order, with a
-//!   note when the code at its place changed since the ruling.
+//!   note when the code at its place changed since the ruling. A Skip this step on the Review's
+//!   failure card (issue #140) is such a ruling too: each blocking finding of the failed run
+//!   becomes a waiver marked `skipped` (`rules::if_fails::rule_on_failed_review`), worded "the
+//!   user skipped the Review step with this finding open and went on".
 //!
 //! The frame (`engine/prompts/review.frame.md`) tells a reviewer that a decided point is no
 //! finding. A finding that names a key ([`tag_of`]) is judged by [`judge`]:
@@ -212,13 +215,22 @@ pub fn reviewer_data(decisions: &[Decision], waivers: &[Waiver]) -> String {
         } else {
             ""
         };
-        let _ = writeln!(
-            text,
-            "- [W{}] The user dropped the finding: {} (the agent's reason: {}).{changed}",
-            k + 1,
-            waiver.finding.summary(),
-            one_line(&waiver.reason)
-        );
+        let key = k + 1;
+        let summary = waiver.finding.summary();
+        let _ = if waiver.skipped {
+            writeln!(
+                text,
+                "- [W{key}] The user skipped the Review step with this finding open and went \
+                 on: {summary}.{changed}"
+            )
+        } else {
+            writeln!(
+                text,
+                "- [W{key}] The user dropped the finding: {summary} (the agent's reason: {}).\
+                 {changed}",
+                one_line(&waiver.reason)
+            )
+        };
     }
     text
 }
@@ -382,6 +394,7 @@ mod tests {
             finding: Finding::new(Severity::Important, "CHANGELOG.md", 12, "the entry is late"),
             reason: "v1.4.0 is tagged".to_owned(),
             sha: "3f9a2c1".to_owned(),
+            skipped: false,
             changed,
         }
     }

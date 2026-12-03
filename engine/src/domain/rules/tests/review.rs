@@ -1327,3 +1327,51 @@ fn the_decisions_read_the_taken_rating_answers() {
         }]
     );
 }
+
+/// Issue #140: the Review step failed on a blocking finding after its rounds, and the user
+/// answered Skip this step on the failure card. That answer is a ruling on the finding: it
+/// stays on the Item as a dropped one, and the reviewers read it with a key.
+#[test]
+fn skipping_a_failed_review_keeps_its_finding_as_a_ruling() {
+    use crate::domain::review_decisions::{of_item, reviewer_data};
+    use crate::domain::rules::if_fails::is_fail_card;
+    let (state, mut inbox) = running_reviewed(&[claude()]);
+    super::flow_steps::set_step(
+        &mut inbox,
+        "feature",
+        "review",
+        &json!({"ifFails": "askMe"}),
+    );
+    let state = flows_set_before_the_start(&state, &inbox);
+    let reviewing = apply_at(&state, &inbox, &ready(SHA))
+        .unwrap()
+        .state
+        .unwrap();
+    let mut spent = no_escalation(reviewing);
+    let item = spent.items.get_mut(&item_id(ITEM)).unwrap();
+    item.add_line(&now(), review::round_line(1));
+    item.add_line(&now(), review::round_line(2));
+    let blocked = apply_at(&spent, &inbox, &reviewed(SHA, by_claude(vec![critical()]))).unwrap();
+    let asked = blocked.state.clone().unwrap();
+    let [card] = blocked.asked.as_slice() else {
+        panic!("the failure card: {:?}", blocked.asked);
+    };
+    assert!(is_fail_card(card, &asked.questions[card]));
+
+    let (doc_id, skip) = answer_to(&asked, card, "Skip this step");
+    let skipped = taken_patch(&asked, &inbox, &doc_id, &skip).state.unwrap();
+
+    let waivers = &item_of(&skipped).disputes.waivers;
+    assert_eq!(waivers.len(), 1, "{waivers:?}");
+    assert_eq!(waivers[0].finding.summary(), critical().summary());
+    assert_eq!(waivers[0].sha, SHA);
+    assert!(waivers[0].skipped);
+    let data = reviewer_data(&of_item(&skipped, &inbox, &item_id(ITEM)), waivers);
+    assert!(
+        data.contains(
+            "- [W1] The user skipped the Review step with this finding open and went on: \
+             Critical src/a.rs:12 the lock leaks."
+        ),
+        "{data}"
+    );
+}
