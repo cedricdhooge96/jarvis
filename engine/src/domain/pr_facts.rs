@@ -4,7 +4,9 @@
 //! [`facts_of`] reads the `pullRequest` node of the facts query ([`PullRequestNode`]) into a
 //! [`PrRead`]: an open PR's [`PrFacts`] (G1 mergeable, G2 checks, G3 every human reviewer
 //! approved the head with no thread that waits; G4, the design check, is not a fact of the PR),
-//! or the merge, or a close. [`hud_of`] is what the HUD shows of the facts: the words of G1 to G3
+//! or the merge, or a close. On a PR GitHub reads approved and `CLEAN` with nothing for the
+//! Worker, what G3 still waits on is only missing approvals (`waitsOnlyFor`, issue #128), which
+//! the merge rule decides. [`hud_of`] is what the HUD shows of the facts: the words of G1 to G3
 //! and whose move it is.
 //!
 //! Beside the serialized fields the read keeps the engine's own (`PrFacts`' skipped fields): the
@@ -611,7 +613,9 @@ pub struct PrFacts {
     /// The human reviewers G3 still waits on.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub awaiting: Vec<String>,
-    /// Only these approvals stand between G3 and a pass.
+    /// Only these approvals stand between G3 and a pass; or, on a PR GitHub reads approved
+    /// and `CLEAN` with nothing for the Worker, between it and the merge: a stale approver,
+    /// one asked again, a replied thread's opener (issue #128).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits_only_for: Option<Vec<String>>,
     /// The openers of the threads that wait on the Worker (a bot's as `<login> (bot)`).
@@ -1264,6 +1268,41 @@ fn reviews_of(node: &PullRequestNode, me: Option<&str>) -> ReviewFacts {
     }
 }
 
+/// Issue #128: the reviewers G3 still waits on when GitHub reads the PR approved and `CLEAN`
+/// (its branch rules let the merge through) and nothing waits on the Worker: an approval of an
+/// older head, a reviewer asked again, the opener of a thread the engine replied to. They are
+/// only missing approvals, so the merge rule decides (step 13), never a wait with no end. None
+/// otherwise, or when no one is left.
+fn only_approvals_left(
+    node: &PullRequestNode,
+    me: Option<&str>,
+    (awaiting, changes_requested): (&[String], &[String]),
+    threads: &Threads,
+) -> Option<Vec<String>> {
+    let github_lets_it_through = node.review_decision == Some(ReviewDecision::Approved)
+        && node.mergeable == Mergeable::Mergeable
+        && node.merge_state_status == MergeStateStatus::Clean
+        && !node.review_threads.page_info.has_next_page
+        && threads.unresolved.is_empty()
+        && threads.resolvable.is_empty()
+        && changes_requested.is_empty();
+    if !github_lets_it_through {
+        return None;
+    }
+    let holders = unique(
+        awaiting
+            .iter()
+            .chain(&threads.answered)
+            .filter(|login| !is_me(login, me))
+            .cloned(),
+    );
+    (!holders.is_empty()).then_some(holders)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flat read of the node into its facts, field by field"
+)]
 fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
     let ReviewFacts {
         approved_on_head,
@@ -1295,6 +1334,13 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         && checks.total > 0
         && (checks.counts.pass + checks.counts.skipping) as usize == checks.total;
     let g3 = is_approved_otherwise && awaiting.is_empty();
+    let waits_only_for = if is_approved_otherwise && !awaiting.is_empty() {
+        Some(awaiting.clone())
+    } else if g3 {
+        None
+    } else {
+        only_approvals_left(node, me, (&awaiting, &changes_requested), &threads)
+    };
 
     let newest_review_at = [
         threads.newest.clone(),
@@ -1329,7 +1375,7 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         changes_requested,
         human_reviews,
         requested: requested_of(node),
-        waits_only_for: (is_approved_otherwise && !awaiting.is_empty()).then(|| awaiting.clone()),
+        waits_only_for,
         awaiting,
         unresolved: threads.unresolved,
         answered: unique(threads.answered),
@@ -1712,6 +1758,50 @@ mod tests {
                 assert_eq!(&form[key], expected, "{name}: {key}");
             }
         }
+    }
+
+    /// Issue #128: GitHub reads the PR approved and `CLEAN`, but its one approval is of an older
+    /// head. G3 still waits on that reviewer, and only that approval stands between the PR and
+    /// the merge, so the merge rule (step 13's missing approvals) decides, not a wait forever.
+    #[test]
+    fn an_approved_clean_pr_with_a_stale_approval_waits_only_for_that_reviewer() {
+        let mut stale = case("an approval on an older head (stale)");
+        stale["pr"]["reviewDecision"] = json!("APPROVED");
+
+        let facts = open(&stale);
+
+        assert!(!facts.gates[2]);
+        assert_eq!(
+            facts.waits_only_for.as_deref(),
+            Some(&["reviewer-a".to_owned()][..])
+        );
+    }
+
+    /// Issue #128: an approved, `CLEAN` PR whose reviewer did not answer the engine's reply on
+    /// their thread waits only for that reviewer.
+    #[test]
+    fn an_approved_clean_pr_with_a_replied_thread_waits_only_for_its_opener() {
+        let facts = open(&case(
+            "a person's thread replied, not approved after (answered)",
+        ));
+
+        assert_eq!(
+            facts.waits_only_for.as_deref(),
+            Some(&["reviewer-a".to_owned()][..])
+        );
+    }
+
+    /// A stale approval GitHub does not count (`REVIEW_REQUIRED`), or a merge state GitHub
+    /// blocks, waits for the review: nothing is left only to the missing approvals.
+    #[test]
+    fn a_stale_approval_github_does_not_count_waits_for_the_review() {
+        let facts = open(&case("an approval on an older head (stale)"));
+        assert_eq!(facts.waits_only_for, None);
+
+        let mut blocked = case("an approval on an older head (stale)");
+        blocked["pr"]["reviewDecision"] = json!("APPROVED");
+        blocked["pr"]["mergeStateStatus"] = json!("BLOCKED");
+        assert_eq!(open(&blocked).waits_only_for, None);
     }
 
     /// Task 12 (fact F9): the size of the change, which the MERGE? card shows.

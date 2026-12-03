@@ -1079,6 +1079,34 @@ fn a_done_workers_reply_with_no_result_line_keeps_it_done_with_one_line() {
     assert_eq!(added, vec!["gh-15: Added the changelog line.".to_owned()]);
 }
 
+/// Issue #128: a delivered turn (a fix round's, a message's) that the agent tool cut at the
+/// usage limit is no reply: its last text is the tool's own limit message. The Worker is not
+/// done; as a `BLOCKED: usage limit` (issue #78) the usage is read and it is resumed after the
+/// reset, so a conflict round cut at the limit runs again.
+#[test]
+fn a_delivered_turn_cut_at_the_usage_limit_is_resumed_after_the_reset() {
+    use crate::domain::rules::usage_hold::READS_THE_USAGE;
+
+    let (state, inbox) = done_and_delivered();
+    let state = with_reading(state, Some(40), Some(40), NOW);
+    let cut = "You've hit your 5-hour limit · resets 3pm";
+
+    let patch = apply_at(&state, &inbox, &polled(ended_row(), cut, None)).unwrap();
+
+    assert_eq!(
+        patch.work,
+        vec![Work::ReadWindows {
+            repo: RepoName::new("acme/demo").unwrap()
+        }]
+    );
+    let next = patch.state.unwrap();
+    assert_ne!(worker_of(&next, ITEM).state, WorkerState::Done);
+    assert_eq!(
+        next.items[&item_id(ITEM)].next.as_deref(),
+        Some(READS_THE_USAGE)
+    );
+}
+
 /// Ruling 2B-U10: a done Worker's reply that ends on a result line goes through the
 /// result rules as any turn does.
 #[test]

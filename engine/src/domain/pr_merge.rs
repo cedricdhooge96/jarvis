@@ -1608,6 +1608,28 @@ mod tests {
         );
     }
 
+    /// Issue #128: an approved, `CLEAN` PR whose one approval is of an older head no longer
+    /// waits forever: it asks "Merge without the approval of reviewer-a?", and a Merge now
+    /// bound to its head merges it.
+    #[test]
+    fn an_approved_clean_pr_with_a_stale_approval_asks_about_the_missing_approval() {
+        let PrRead::Open(stale) = crate::domain::pr_facts::examples::read_of_edited_case(
+            "an approval on an older head (stale)",
+            |pr| pr["reviewDecision"] = json!("APPROVED"),
+        ) else {
+            panic!("not open");
+        };
+
+        assert_eq!(
+            readiness(&stale, GateWord::Na, defaults(), None),
+            Readiness::Ask(MergeAsk::MissingApprovals(vec!["reviewer-a".to_owned()]))
+        );
+        assert_eq!(
+            readiness(&stale, GateWord::Na, defaults(), Some(&stale.head)),
+            Readiness::Ready
+        );
+    }
+
     #[test]
     fn a_merge_now_bound_to_the_head_is_ready_and_to_another_head_asks() {
         let facts = open("waits only for one requested reviewer");

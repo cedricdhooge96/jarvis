@@ -1775,12 +1775,19 @@ mod tests {
         );
     }
 
+    /// An answered thread sends no fix. On a PR GitHub reads approved and `CLEAN` (issue #128)
+    /// the thread's opener is only a missing approval: the merge rule asks about it.
     #[test]
-    fn an_answered_thread_sends_nothing() {
+    fn an_answered_thread_sends_no_fix_and_asks_about_the_missing_approval() {
         let item = followed();
         let answered = facts("a person's thread replied, not approved after (answered)");
 
-        assert_eq!(step(&context(&item, &answered)), None);
+        assert_eq!(
+            step(&context(&item, &answered)),
+            Some(Step::Ask(MergeAsk::MissingApprovals(vec![
+                "reviewer-a".to_owned()
+            ])))
+        );
     }
 
     #[test]
