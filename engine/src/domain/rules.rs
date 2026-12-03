@@ -10712,8 +10712,18 @@ impl WorkerRead<'_> {
     fn planned(&self, text: &str, plan: String, hash: TextHash) -> Option<Patch> {
         let flow = flow::of_item(self.state, self.inbox, self.state.items.get(self.id)?);
         let shape = plan_card::PlanShape::of(&flow);
+        // Issue #148: a plan from a planner resumed on its block frees the Item.
+        let freed = planner::freed_by_its_plan(
+            self.id,
+            self.state.items.get(self.id)?,
+            &self.state.questions,
+            self.inbox,
+        );
         let mut next = self.state.clone();
         let item = next.items.get_mut(self.id)?;
+        if freed {
+            item.class = Class::Todo;
+        }
         // The reply's line after a delivery (a revise's resume); a result, so no resume once.
         self.after_delivery(item, text, true);
         if let Some(worker) = item.worker.as_mut() {
