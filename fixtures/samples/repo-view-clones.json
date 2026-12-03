@@ -62,6 +62,18 @@
         "kind": "default"
       }
     },
+    "serverEnv": {
+      "value": [],
+      "source": {
+        "kind": "default"
+      }
+    },
+    "qaPort": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
     "reviewers": {
       "value": {
         "kind": "codeowners"

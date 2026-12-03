@@ -89,7 +89,7 @@ describe("the Setup tab's rows", () => {
     // One row per Setup row, in board P1-T-B's order: its drawn rows, then the further rows, then the Permissions
     // tab's Mode and list (user-flow P2 Task 13), then the Machines tab's Tie (user-flow P5 Task 9). The step-shaped
     // rows moved into the flows in user-flow P4.
-    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Board words", "Mode", "Allowed commands", "Machines"]);
+    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Server environment values", "QA needs a fixed port", "Board words", "Mode", "Allowed commands", "Machines"]);
     const shown = Object.fromEntries(rows.map((row) => [row.label, [row.show(row.live), row.origin?.source, row.origin?.words]]));
     expect(shown["Install"]).toEqual(["pnpm install", "found", "Found · lockfile"]);
     expect(shown["Checks"]).toEqual(["pnpm lint · pnpm test", "found", "Found · CI file"]);
@@ -156,7 +156,7 @@ describe("the Setup tab's rows", () => {
     const remote = view({ role: "remote" });
 
     // Ruling R2: the permission mode and the allow list are the desktop's too (spec §10 rule 7): they say what runs.
-    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "qaReady", "permissionMode", "allowList", "machines"]);
+    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "qaReady", "serverEnv", "qaPort", "permissionMode", "allowList", "machines"]);
     expect(refusal(settingOf(remote, "checks"), stagedSetup(["npm test"]))).toBe("changing the commands Jarvis runs is done at the desktop");
     expect(refusal(settingOf(remote, "reviewers"), stagedSetup({ kind: "none" }))).toBeNull();
   });
@@ -341,6 +341,32 @@ describe("the QA readiness check (issue #84)", () => {
     expect(setupWire("qaReady", { path: "/api/me", status: "200", session: { file: "", renew: "npm run auth:save" } })).toEqual({ ok: false, why: "name the session file the step makes" });
     for (const file of ["/etc/passwd", "../up.json", "a/../../b", "C:\\x.json", "~/.auth"]) {
       expect(setupWire("qaReady", { path: "/", status: "200", session: { file } }), file).toEqual({ ok: false, why: "its session file must be a path inside the worktree" });
+    }
+  });
+});
+
+describe("the QA server's rows (issue #83)", () => {
+  test("environment values are NAME=value lines, blank ones left out, refused as the engine refuses them", () => {
+    expect(setupWire("serverEnv", ["BASE_URL=http://localhost:{port}", " ", "NODE_ENV=dev=x"])).toEqual({
+      ok: true,
+      value: [
+        { name: "BASE_URL", value: "http://localhost:{port}" },
+        { name: "NODE_ENV", value: "dev=x" },
+      ],
+    });
+    expect(setupWire("serverEnv", [{ name: "A", value: "1" }])).toEqual({ ok: true, value: [{ name: "A", value: "1" }] });
+    expect(setupWire("serverEnv", [])).toEqual({ ok: true, value: [] });
+    expect(setupWire("serverEnv", ["no value"]).ok).toBe(false);
+    expect(setupWire("serverEnv", ["1A=x"]).ok).toBe(false);
+    expect(setupWire("serverEnv", ["A=1", "A=2"])).toEqual({ ok: false, why: "A is named twice" });
+  });
+
+  test("the fixed QA port is 1024 to 65535; blank is none", () => {
+    expect(setupWire("qaPort", "3000")).toEqual({ ok: true, value: 3000 });
+    expect(setupWire("qaPort", 3000)).toEqual({ ok: true, value: 3000 });
+    expect(setupWire("qaPort", "")).toEqual({ ok: true, value: null });
+    for (const bad of ["80", "70000", "30x0"]) {
+      expect(setupWire("qaPort", bad).ok, bad).toBe(false);
     }
   });
 });

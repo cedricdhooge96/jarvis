@@ -10,7 +10,7 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import type { Worker } from "../protocol/generated/Worker";
 import type { WorkerState } from "../protocol/generated/WorkerState";
 import { ASK_WORDS, firstAsk, type ItemAskKind } from "./ask";
-import { heldReason, type HeldReason } from "./held";
+import { heldReason, waitsForQaPort, type HeldReason } from "./held";
 import { gateWordsOf, prMoveOf } from "./prMove";
 import { isFixRound, jarvisActs, stepHold } from "./step";
 import type { StoredItem } from "./types";
@@ -186,6 +186,10 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
   const blocked = worker?.state === "blocked" || worker?.state === "failed" || item.class === "blocked";
   if (blocked && worker?.state !== "working" && facts.held !== null) {
     return plain("HELD", facts.held);
+  }
+  // Issue #83: an Item at QA whose turn on the fixed QA port has not come; the engine hands the port on by itself.
+  if (worker?.state === "blocked" && item.class !== "blocked" && waitsForQaPort(item.next)) {
+    return plain("HELD", "QA PORT");
   }
   if (worker?.state === "blocked" || worker?.state === "failed") {
     return plain("BLOCKED");

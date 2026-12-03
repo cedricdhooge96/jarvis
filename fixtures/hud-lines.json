@@ -4,6 +4,7 @@
   "cherryPickStarted": "cherry-pick of PR #31 onto release/1",
   "waitsForYourQa": "waits for your QA",
   "waitsForTheQaPlan": "waits for the QA plan",
+  "waitsForTheQaPort": "waits for the QA port :",
   "prIsADraft": "PR is a draft",
   "waitsForAPlaceOn": "waits for a free agent place on ",
   "emptyOrder": "Pick at least one machine, or All",

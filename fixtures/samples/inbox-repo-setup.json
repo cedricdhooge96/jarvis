@@ -39,6 +39,13 @@
         "renew": "npm run auth:save"
       }
     },
+    "serverEnv": [
+      {
+        "name": "BASE_URL",
+        "value": "http://localhost:{port}"
+      }
+    ],
+    "qaPort": 3000,
     "reviewers": {
       "kind": "logins",
       "logins": [

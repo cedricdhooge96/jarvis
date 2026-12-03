@@ -69,10 +69,10 @@ describe("search", () => {
   test("a word finds what has a word that starts with it, so a word half typed finds and a word inside another does not", () => {
     expect(search(viewOf(), "merg").sections).toEqual(["repositories"]);
     expect(keys(search(viewOf(), "ceil").settings)).toEqual(["repo:acme/demo:workerCeiling"]);
-    // "port" is no Import: Profiles is not found by it. It finds the dev server's port of a repository's Setup; the
-    // Remote HUD has no port row since P6 (D10).
+    // "port" is no Import: Profiles is not found by it. It finds the dev server's port of a repository's Setup and,
+    // since issue #83, the server environment values and the fixed QA port; the Remote HUD has no port row since P6 (D10).
     expect(search(viewOf(), "port").sections).toEqual([]);
-    expect(keys(search(viewOf(), "port").settings)).toEqual(["setup:acme/demo:devServer"]);
+    expect(keys(search(viewOf(), "port").settings)).toEqual(["setup:acme/demo:devServer", "setup:acme/demo:serverEnv", "setup:acme/demo:qaPort"]);
     expect(keys(search(viewOf(), "tails").settings)).toEqual(["remote.pairByItself"]);
   });
 
@@ -82,7 +82,7 @@ describe("search", () => {
     // Its thirteen Setup rows (the permission mode, the allow list and the Tie too; the PR title pattern and the checks
     // on PR text since issue #32), then its floor and ceiling: the step-shaped rows, the five rules and the rater's
     // settings moved into the flows in user-flow P4.
-    expect(keys(search(view, "acme/tools").settings)).toHaveLength(17);
+    expect(keys(search(view, "acme/tools").settings)).toHaveLength(19);
     // "pr" starts "PR", never the "pr" inside "approvals": the PR template, and the rows whose help names the PR
     // (issue #6: Search reads a row's help too), but not the install, whose help says no "PR".
     expect(keys(search(view, "tools pr").settings)).toEqual(["setup:acme/tools:checks", "setup:acme/tools:reviewers", "setup:acme/tools:prTemplate", "setup:acme/tools:prTitlePattern", "setup:acme/tools:prTextChecks", "setup:acme/tools:branchPattern", "setup:acme/tools:board", "setup:acme/tools:allowList"]);

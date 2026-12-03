@@ -171,6 +171,7 @@ use super::probe::{
 };
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
+use super::qa_port;
 use super::qa_ready;
 use super::qa_run;
 use super::question::{MergeFacts, Question, YesNo};
@@ -2906,6 +2907,12 @@ fn dispatched(
         next = started;
         patch.work.extend(work);
     }
+    // Issue #83: each Item that waits for a fixed QA port gets its turn, or waits on.
+    patch.work.extend(qa_port_turns(
+        &mut next,
+        (docs, ctx.workspace),
+        (ctx.write_guard, ctx.wake.now),
+    ));
     // An open start card's live facts (each row's `startsNow`, its machine, the usage note)
     // follow the commit; its Items, id and `askedAt` stay (Ruling R22).
     let fresh = next.clone();
@@ -7043,10 +7050,31 @@ fn checks_go_on(
     if !cherry_pick && !checks::qa_at(item, sha) && qa.skipped().is_none() {
         let port = item.worker.as_ref().and_then(|worker| worker.port);
         let skipped = match port {
-            Some(port) => match qa_serve(id, item, sha, port, (guarded, now)) {
-                Some(work) => return work,
-                None => "the Worker has no session",
-            },
+            Some(port) => {
+                // Issue #83: with a fixed QA port the Item waits for its turn on it, which this
+                // commit's dispatch gives it at once when the port is free over the whole
+                // workspace (`qa_port_turns`).
+                let setup = setup_of(state, inbox, item.repo.as_str());
+                if let Some(line) = qa_port::unused_port_line(&setup) {
+                    item.add_once(now, line, None);
+                }
+                if let Some(fixed) = qa_port::fixed_port(&setup) {
+                    enter_step(item, Some(FlowStep::Qa), now);
+                    item.next = Some(qa_port::waits_next(fixed, None));
+                    item.add_line(now, qa_port::wait_line(fixed, sha));
+                    return Vec::new();
+                }
+                match qa_serve(
+                    id,
+                    item,
+                    sha,
+                    (port, &setup.server_env.value),
+                    (guarded, now),
+                ) {
+                    Some(work) => return work,
+                    None => "the Worker has no session",
+                }
+            }
             None => "the Worker has no port",
         };
         item.add_line(now, format!("{}{skipped}", checks::QA_SKIPPED));
@@ -8266,7 +8294,9 @@ fn step_block(item: &mut Item, reason: &str, now: &Timestamp) {
 }
 
 /// The QA's serve after the checks passed at `sha` (Ruling R28): the same session resumed
-/// with `checks::qa_serve_text` (its Worker's `port`), the line "qa-serve sent at <sha12>",
+/// with `checks::qa_serve_text` on `port` (its Worker's, or the fixed QA port, issue #83) and
+/// the Setup's server environment values `env` filled with it (`qa_port::env_sentence`), the
+/// line "qa-serve sent at <sha12>",
 /// the Item at [`FlowStep::Qa`]; its `QA:` end then leads to the QA. Under the write guard the
 /// line "would send qa-serve at <sha12>" and `next` [`checks::HELD_BY_THE_GUARD`], no work
 /// (`retry` once the guard is off runs the checks again). None when the Worker has no session.
@@ -8274,7 +8304,7 @@ fn qa_serve(
     id: &ItemId,
     item: &mut Item,
     sha: &str,
-    port: u16,
+    (port, env): (u16, &[qa_port::ServerEnvValue]),
     (guarded, now): (bool, &Timestamp),
 ) -> Option<Vec<Work>> {
     if guarded {
@@ -8283,10 +8313,58 @@ fn qa_serve(
         item.add_line(now, format!("would send {}", checks::qa_serve_line(sha)));
         return Some(Vec::new());
     }
-    let work = resume_for_checks(id, item, checks::qa_serve_text(sha, port), now)?;
+    let text = match qa_port::env_sentence(env, port) {
+        Some(sentence) => format!("{} {sentence}", checks::qa_serve_text(sha, port)),
+        None => checks::qa_serve_text(sha, port),
+    };
+    let work = resume_for_checks(id, item, text, now)?;
     item.add_line(now, checks::qa_serve_line(sha));
     enter_step(item, Some(FlowStep::Qa), now);
     Some(work)
+}
+
+/// Issue #83: each Item of the view `next` that waits for a fixed QA port (`qa_port::turns`,
+/// over the whole `workspace`): the one whose turn it is gets its `qa-serve:` ([`qa_serve`] on
+/// the fixed port, which the pause's router holds as it holds every `qa-serve:`); each other one
+/// waits on, its `next` naming the Item that holds the port.
+fn qa_port_turns(
+    next: &mut HudState,
+    (docs, workspace): (&BTreeMap<InboxId, InboxDoc>, Option<&HudState>),
+    (guarded, now): (bool, &Timestamp),
+) -> Vec<Work> {
+    let mut work = Vec::new();
+    for (id, port, sha, turn) in qa_port::turns((next, workspace), docs) {
+        let Some(repo) = next.items.get(&id).map(|item| item.repo.clone()) else {
+            continue;
+        };
+        let setup = setup_of(next, docs, repo.as_str());
+        let Some(item) = next.items.get_mut(&id) else {
+            continue;
+        };
+        match turn {
+            qa_port::Turn::Wait(waits) => {
+                if item.next.as_deref() != Some(waits.as_str()) {
+                    item.next = Some(waits);
+                }
+            }
+            qa_port::Turn::Serve => {
+                match qa_serve(
+                    &id,
+                    item,
+                    &sha,
+                    (port, &setup.server_env.value),
+                    (guarded, now),
+                ) {
+                    Some(served) => work.extend(served),
+                    None => item.add_line(
+                        now,
+                        format!("{}the Worker has no session", checks::QA_SKIPPED),
+                    ),
+                }
+            }
+        }
+    }
+    work
 }
 
 /// What a [`Work::RunChecks`] of Item `id` at `sha` came to (P1 Task 9, §10 rule 6); none when

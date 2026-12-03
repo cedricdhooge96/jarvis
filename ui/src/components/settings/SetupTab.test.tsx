@@ -81,7 +81,7 @@ test("the_setup_tab_has_no_moved_rows", async () => {
 
   // Board 3.12's Setup: install, checks, dev server, PR template, reviewers, board words (and parts, files to copy).
   const labels = [...pageOf("setup").querySelectorAll<HTMLElement>("[data-part=setup-rows] > [role=group] [data-part=label]")].map((label) => label.textContent);
-  expect(labels).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Board words"]);
+  expect(labels).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Server environment values", "QA needs a fixed port", "Board words"]);
   for (const moved of ["Merge", "Plan", "Your instructions", "Cherry-pick", "Design check", "Hand-off", "Review · step 9", "Follow and merge"]) {
     expect(within(pageOf("setup")).queryByRole("group", { name: moved }), moved).toBeNull();
   }
@@ -177,6 +177,19 @@ test("the QA readiness check (issue #84) takes a path, a status and a saved sess
 
   await waitFor(() => expect(setupDocs(app)).toHaveLength(1));
   expect(setupDocs(app)[0]!.rows.qaReady).toEqual({ path: "/api/me", status: 200, session: { file: ".auth/admin.json", renew: "npm run auth:save" } });
+});
+
+test("the server environment values and the fixed QA port (issue #83) are staged, and Apply sends them", async () => {
+  const app = await openSite();
+
+  await userEvent.click(within(rowOf("Server environment values")).getByRole("button", { name: "+ Add a value" }));
+  await userEvent.type(within(rowOf("Server environment values")).getByRole("textbox", { name: "Value 1" }), "BASE_URL=http://localhost:{{port}");
+  await userEvent.type(within(rowOf("QA needs a fixed port")).getByRole("textbox", { name: "QA needs a fixed port" }), "3000");
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+
+  await waitFor(() => expect(setupDocs(app)).toHaveLength(1));
+  expect(setupDocs(app)[0]!.rows.serverEnv).toEqual([{ name: "BASE_URL", value: "http://localhost:{port}" }]);
+  expect(setupDocs(app)[0]!.rows.qaPort).toBe(3000);
 });
 
 test("a check with a quote is refused before Apply, in the engine's words", async () => {

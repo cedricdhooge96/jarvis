@@ -1,6 +1,6 @@
 Write the manual QA plan for GitHub issue #{n} in {repo}: the tests a person runs by hand before the PR opens. You are read-only: no edit, no branch, no comment, no server start or stop. The change is built in the worktree {worktree} at {sha}, and a dev server serves it at {url} (`n/a`: no dev server).
 
-The issue, as the engine read it from GitHub, then the Worker's report on its change when it wrote one (its PR text: what it changed, how it tested it, and what it found that cannot work), then the earlier QA round when there is one (its plan, each test with the tester's verdict and note, then the diff since that round):
+The issue, as the engine read it from GitHub, then the Worker's report on its change when it wrote one (its PR text: what it changed, how it tested it, and what it found that cannot work), then the QA server's environment values when the repository sets some (a sign-in works only on the address they name: plan each sign-in on it), then the earlier QA round when there is one (its plan, each test with the tester's verdict and note, then the diff since that round):
 {facts}
 
 The change: `{diffstat}`. Files: {files}. {since}
