@@ -720,6 +720,35 @@ fn wait_on_merge_asks_the_end_card() {
     assert!(words.contains("its PR waits on you"), "{words}");
 }
 
+/// Issue #141: the end card of an Item whose PR waits on the user carries the PR's own words of
+/// that move, so the card says what to do.
+#[test]
+fn the_end_card_carries_the_words_of_the_prs_wait() {
+    let (mut state, inbox) = waits_on_its_pr(
+        &json!(["ok", "ok", "wait", "na"]),
+        "you",
+        "GitHub requires a review and the Setup's Reviewers is None: name one",
+        "",
+    );
+    state
+        .items
+        .get_mut(&item_id("acme-demo-15"))
+        .unwrap()
+        .add_line(
+            &at("2026-11-01T12:10:00.000Z"),
+            crate::domain::pr_merge::no_checks_line(&HEAD_105[..12]),
+        );
+    let patch = any_commit(&state, &inbox);
+
+    let words = end_card_of_15(&state, &patch).expect("the end card");
+    assert!(
+        words.contains(
+            "its PR waits on you (GitHub requires a review and the Setup's Reviewers is None"
+        ),
+        "{words}"
+    );
+}
+
 /// Ruling R47: a draft PR waits on the user (nothing acts on a draft): the end card.
 #[test]
 fn a_draft_pr_asks_the_end_card() {

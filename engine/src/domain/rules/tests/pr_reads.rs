@@ -8402,3 +8402,49 @@ fn a_red_check_on_the_pr_text_edits_the_pr_not_the_code() {
             .contains(&"edited PR #31's text: feat: sort the list".to_owned())
     );
 }
+
+// Issue #141: a Setup with Reviewers None.
+
+/// A taken `repoSetup` doc of acme/demo whose Reviewers row is `reviewers` (a `Reviewers` in
+/// its wire form).
+fn reviewers_doc(reviewers: &Value) -> (InboxId, InboxDoc) {
+    let doc = serde_json::from_value(json!({
+        "kind": "repoSetup", "repo": "acme/demo", "rows": {"reviewers": reviewers},
+        "at": NOW, "doneAt": NOW, "note": null
+    }))
+    .unwrap();
+    (id("1793534400320-repoSetup-reviewers"), doc)
+}
+
+/// What the read of the case "no review and no request" (GitHub asks a review, no one is
+/// requested) writes as the wait of acme-demo-15, under `reviewers`.
+fn wait_with_reviewers(reviewers: &Value) -> crate::domain::item::PrWait {
+    let (state, mut inbox) = in_review();
+    let (doc_id, doc) = reviewers_doc(reviewers);
+    inbox.insert(doc_id, doc);
+    let patch = apply_at(&state, &inbox, &case("no review and no request")).unwrap();
+    item_of(&patch.state.unwrap())
+        .pr
+        .clone()
+        .unwrap()
+        .wait
+        .unwrap()
+}
+
+/// Issue #141: Reviewers None, and GitHub asks a review: the PR's wait says where to change it,
+/// not "You name a reviewer", which no setting lets the user do.
+#[test]
+fn reviewers_none_with_a_required_review_says_where_to_change_it() {
+    let wait = wait_with_reviewers(&json!({"kind": "none"}));
+
+    assert_eq!(wait.owner, WaitOwner::You);
+    assert!(wait.text.contains("Reviewers is None"), "{}", wait.text);
+    assert!(wait.text.contains("Setup"), "{}", wait.text);
+}
+
+#[test]
+fn another_reviewers_row_keeps_the_wait_naming_a_reviewer() {
+    let wait = wait_with_reviewers(&json!({"kind": "codeowners"}));
+
+    assert_eq!(wait.text, "You name a reviewer");
+}

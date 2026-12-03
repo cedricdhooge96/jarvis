@@ -518,8 +518,16 @@ pub const PR_WAITS_ON_YOU: &str = "its PR waits on you";
 #[must_use]
 pub fn end_card(id: &ItemId, item: &Item, name: &str, now: &Timestamp) -> Question {
     // Ruling R47: an Item asked this card on its open PR waits on the user's move there.
-    let on_its_pr = follows_its_pr(item).then_some(PR_WAITS_ON_YOU);
+    // It names the PR's own words of the user's move, so the card says what to do (issue #141).
+    let on_its_pr =
+        follows_its_pr(item).then(|| match item.pr.as_ref().and_then(|pr| pr.wait.as_ref()) {
+            Some(wait) if wait.owner == WaitOwner::You && !wait.text.is_empty() => {
+                format!("{PR_WAITS_ON_YOU} ({})", wait.text)
+            }
+            _ => PR_WAITS_ON_YOU.to_owned(),
+        });
     let why = on_its_pr
+        .as_deref()
         .or_else(|| item.next.as_deref().filter(|next| !next.is_empty()))
         .unwrap_or(match item.class {
             Class::Chained => "it waits for another Item",
