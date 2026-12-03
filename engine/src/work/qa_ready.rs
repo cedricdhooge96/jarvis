@@ -9,10 +9,9 @@
 //! address is this machine's, a tailnet's or a tunnel's), and a refused connect is tried again for
 //! a few seconds: a QA tunnel opens with the card, beside this check.
 
-use std::path::Path;
 use std::time::Duration;
 
-use crate::domain::qa_ready::{QaReadyCheck, QaReadyRead, session_cookies};
+use crate::domain::qa_ready::{QaReadyCheck, QaReadyRead, session_cookies, session_path};
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{HostName, ItemId, QuestionId, RepoName, Timestamp, WorkOutcome};
 use crate::host::{HostTokens, RatingHost};
@@ -95,7 +94,7 @@ async fn session_of(
         RatingHost::Down { host } => return Err(format!("{host} is down")),
         RatingHost::NoClone => return Err(crate::host::no_clone_reason(order.host.as_ref())),
     };
-    let path = worktree_of(&clone, &order.name).join(Path::new(file));
+    let path = session_path(&worktree_of(&clone, &order.name), file);
     let read = client
         .read(&path, MAX_SESSION_BYTES)
         .await

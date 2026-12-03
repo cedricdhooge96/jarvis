@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::{
     QaReady, QaReadyCheck, QaReadyRead, QaSession, check_url, restart_words, session_cookies,
-    verdict,
+    session_path, verdict,
 };
 use crate::domain::examples::at;
 
@@ -145,6 +145,18 @@ fn a_storage_state_whose_cookies_all_expired_is_gone() {
         Err("every cookie of the session expired".to_owned())
     );
     assert!(session_cookies("not json", 1_000).is_err());
+}
+
+/// P5-R39: the session file of a Worker on a WSL or ssh machine is that machine's POSIX path,
+/// joined with `/` whatever the controller's system.
+#[test]
+fn the_session_file_is_joined_by_its_machines_rule() {
+    let worktree = std::path::Path::new("/home/dev/Repositories/demo/.claude/worktrees/gh-15");
+
+    assert_eq!(
+        session_path(worktree, ".auth/admin.json").to_string_lossy(),
+        "/home/dev/Repositories/demo/.claude/worktrees/gh-15/.auth/admin.json"
+    );
 }
 
 #[test]

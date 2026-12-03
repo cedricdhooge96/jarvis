@@ -307,6 +307,14 @@ pub fn session_cookies(text: &str, now_secs: i64) -> Result<String, String> {
     Ok(live.join("; "))
 }
 
+/// The session file `file` in the Worker's worktree `worktree`, a path on the Item's machine:
+/// joined by that machine's rule ([`super::host::path_on`], P5-R39), so a WSL or ssh machine's
+/// path stays POSIX on a Windows controller.
+#[must_use]
+pub(crate) fn session_path(worktree: &std::path::Path, file: &str) -> std::path::PathBuf {
+    super::host::path_on(worktree, file)
+}
+
 /// The address the check asks: the card's `url` (a link with no scheme is `http://`) with its
 /// host part `localhost`, `127.0.0.1` or `[::1]` replaced by the Worker's machine's QA `address`
 /// when it has one (as the HUD's Open link, `qaLink`), and its path and query the check's `path`.
