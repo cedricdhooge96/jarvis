@@ -10663,9 +10663,13 @@ impl WorkerRead<'_> {
             },
             // The planner's plan (spec §4): above a last `PLAN: done`; one over 32 KiB, or
             // empty, blocks the Item as its `BLOCKED:` does, both "no plan: <reason>".
+            // A plan over 32 KiB goes back to the planner once to shorten (issue #147).
             Some(Role::Plan) => match planner::parse(text) {
                 Some(Ok(plan)) => return self.planned(text, plan, hash),
-                Some(Err(reason)) => refused = Some(reason),
+                Some(Err(planner::NoPlan::TooLarge(plan))) if !self.size_sent_back() => {
+                    return self.too_large(text, plan, hash);
+                }
+                Some(Err(no_plan)) => refused = Some(no_plan.reason()),
                 None => {}
             },
             None => {}
@@ -10821,6 +10825,54 @@ impl WorkerRead<'_> {
             .at(self.now),
         );
         Some(patch)
+    }
+
+    /// Whether the Item's plan had its size round already ([`WorkPlan::size_sent_back`]).
+    fn size_sent_back(&self) -> bool {
+        self.state
+            .items
+            .get(self.id)
+            .and_then(|item| item.plan.as_ref())
+            .is_some_and(|plan| plan.size_sent_back)
+    }
+
+    /// The planner's turn ended on `plan`, over [`planner::MAX_PLAN_BYTES`], and the plan had
+    /// no size round yet (issue #147): the plan stored over the Item's, never under review, the
+    /// line [`planner::size_sent_back`], and the planner resumed with [`planner::size_text`]
+    /// (`to_the_planner`). A plan still over the limit after it blocks the Item, "no plan:
+    /// <its size and the limit>". Under the write guard nothing is resumed: the Item blocks as
+    /// after the round.
+    fn too_large(&self, text: &str, plan: String, hash: TextHash) -> Option<Patch> {
+        let mut next = self.state.clone();
+        let item = next.items.get_mut(self.id)?;
+        self.after_delivery(item, text, true);
+        if let Some(worker) = item.worker.as_mut() {
+            worker.resumed = false;
+        }
+        set_worker_state(item, WorkerState::Done);
+        let bytes = plan.len();
+        let plan = WorkPlan {
+            size_sent_back: true,
+            reviewing: None,
+            ..WorkPlan::written(plan, item.plan.as_ref())
+        };
+        item.plan = Some(plan);
+        item.next = None;
+        for open in plan_card::open_cards(self.state, self.inbox, self.id) {
+            next.questions.remove(&open);
+        }
+        let item = next.items.get_mut(self.id)?;
+        if self.guarded {
+            set_worker_state(item, WorkerState::Failed);
+            item.class = Class::Blocked;
+            let reason = planner::too_large(bytes);
+            item.next = Some(planner::no_plan(&reason));
+            item.add_line(self.now, format!("{}{reason}", hold::BLOCKED_LINE));
+            return Some(self.ended_patch(next, hash, Vec::new(), Vec::new()));
+        }
+        item.add_line(self.now, planner::size_sent_back(bytes));
+        let work = to_the_planner(self.id, item, planner::size_text(bytes), self.now);
+        Some(self.ended_patch(next, hash, Vec::new(), work))
     }
 
     /// The Worker's resume never ran a turn ([`ResumeTurn::never_ran`]): the line "<name>: no
