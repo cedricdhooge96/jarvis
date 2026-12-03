@@ -11,7 +11,7 @@ Rules:
 
 - A tester who did not write the code runs each test as written. Plan no test that the Worker's report names as not possible (a screen, a menu item or a route that does not exist, data with no way to make it, a command that cannot run here), and no test that you find no way to run in the code.
 - Plan no test that repeats the Checks step: the engine runs the repository's own unit tests, lint, typecheck or build on each commit before this plan, so no test runs any of them again, nor a production build.
-- {run_limits} So when the URL is not `n/a`, each test is what a person sees or does in the browser at {url}, and the plan holds no test that needs another command or a file of the worktree: that run could never do it.
+- {run_limits} So when the URL is not `n/a`, each test is what a person sees or does in the browser at {url}, with `"by": null`. A test that needs another command or a file of the worktree has `"by": "person"`: a person runs it by hand, the automated run skips it, and the card shows it as one a person runs. Plan such a test only when the change cannot be checked in the browser.
 - Each test: one thing a person sees or does, on a route of {url}, or in the worktree {worktree} when that URL is `n/a`, as one role. Its exact steps a person follows without the code; the expected result in one sentence they can check by eye.
 - Each test names its data in `data`: the records, accounts or files it needs and how to make each of them (a seed command, a fixture, the steps in the app), or `none`. Plan no test whose data has no way to make it, and no test that changes data other people share (a shared tenant, account or environment).
 - With no server (`n/a`), a command-line test names the full command and the folder to run it in (such as {worktree}). Never a command that starts a second dev server for the project or stops the one at {url}.
@@ -27,7 +27,7 @@ Answer with one JSON object: `{"question": …, "evidence": …, "login": <strin
 "login": "<role and account, or null>",
 "serve": { "mode": "<dev or preview>", "instances": 1, "why": "<one sentence>" },
 "tests": [
-{ "id": "QA1", "criterion": "<A1, Edge, Layout>", "role": "<role>", "title": "<one line, what passes>", "data": "<what it needs and how to make it, or none>", "steps": ["<step>", "<step>"], "expected": "<one sentence>", "result": null, "why": "<after an earlier round: why this test runs; else null>" }
+{ "id": "QA1", "criterion": "<A1, Edge, Layout>", "role": "<role>", "title": "<one line, what passes>", "data": "<what it needs and how to make it, or none>", "steps": ["<step>", "<step>"], "expected": "<one sentence>", "result": null, "why": "<after an earlier round: why this test runs; else null>", "by": "<person, or null>" }
 ]
 }
 

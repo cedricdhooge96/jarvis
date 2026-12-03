@@ -53,6 +53,12 @@
         "kind": "default"
       }
     },
+    "prFooter": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
     "branchPattern": {
       "value": null,
       "source": {
