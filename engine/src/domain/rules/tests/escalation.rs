@@ -320,6 +320,7 @@ fn a_cherry_picks_blocked_before_its_pr_counts_on_its_own_route() {
         &state,
         &mut next,
         &inbox,
+        &[],
         &now()
     ));
     let ran = landed(&next, &inbox);
@@ -649,7 +650,7 @@ fn granted_session() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         &now(),
         crate::domain::flow::PlanRule::RatingAsks,
     );
-    crate::domain::worker::routes_committed(&state, &mut next, &inbox, &now());
+    crate::domain::worker::routes_committed(&state, &mut next, &inbox, &[], &now());
     (landed(&next, &inbox), inbox)
 }
 

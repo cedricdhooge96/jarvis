@@ -964,3 +964,40 @@ fn plan_first_still_asks_when_automatic() {
     assert_eq!(card_in(&next).review, PlanReview::Approve { minor: 0 });
     assert_eq!(plan_of(&next).approved, None);
 }
+
+/// Issue #148: an Item its planner blocked ("no plan: …"), whose planner a message resumed
+/// (`delivered`, `next` cleared by the resume): the plan it writes takes the Item out of
+/// Blocked, and the user's Approve on its card starts the Worker with no Retry.
+#[test]
+fn a_plan_from_a_planner_a_message_resumed_unblocks_and_its_approve_starts_the_worker() {
+    let (mut state, inbox) = planner_running();
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    item.class = Class::Blocked;
+    item.next = None;
+    let worker = item.worker.as_mut().unwrap();
+    worker.state = WorkerState::Working;
+    worker.delivered = true;
+
+    let written = apply_at(&state, &inbox, &polled(ended_row(), &plan_done(PLAN), None))
+        .unwrap()
+        .state
+        .unwrap();
+    assert_eq!(written.items[&item_id(ITEM)].class, Class::Todo);
+
+    let carded = apply_at(
+        &written,
+        &inbox,
+        &reviewed(0, PLAN, Ok(verdict(Verdict::Approve, &[]))),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    let (qid, _) = doubt_of(&carded);
+    let patch = answered(&carded, &inbox, &qid, "Yes").0;
+
+    assert_eq!(starts_of_item(&patch), [&StartKind::First]);
+    assert_eq!(
+        patch.state.unwrap().items[&item_id(ITEM)].class,
+        Class::Todo
+    );
+}

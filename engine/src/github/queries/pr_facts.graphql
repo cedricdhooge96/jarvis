@@ -4,7 +4,8 @@
 # reviewer's node id, the size of the change). User-flow P1 Task 11: what a fix round's text
 # carries (each open thread's path, line, opener and its last 19 comments with their count, its
 # last comment's text, the PR comments' bodies, each check run's job id, app and link, the base
-# branch). Owner, name and number in `variables` only.
+# branch). Issue #152: the head's `.github/workflows` files, whether CI runs on a PR push.
+# Owner, name and number in `variables` only.
 query PrFacts($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -12,7 +13,9 @@ query PrFacts($owner: String!, $name: String!, $number: Int!) {
       headRefOid baseRefName changedFiles additions deletions headRefName isCrossRepository headRepository { nameWithOwner } body
       closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }
       repository { squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed }
-      commits(last: 1) { nodes { commit { committedDate statusCheckRollup {
+      commits(last: 1) { nodes { commit { committedDate
+        workflows: file(path: ".github/workflows") { object { ... on Tree { entries { name object { ... on Blob { text } } } } } }
+        statusCheckRollup {
         contexts(first: 100) { pageInfo { hasNextPage } nodes {
           __typename
           ... on CheckRun { name status conclusion databaseId detailsUrl checkSuite { app { slug } } }

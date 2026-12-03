@@ -538,7 +538,8 @@ pub(super) fn stop_live(id: &ItemId, item: &mut Item) -> Option<Work> {
 ///   started again as itself, one ESCALATE step from its role's cell on its own Worker's flag
 ///   (spec §8.6). An Item with a Worker (live or ended) takes one ESCALATE step of its route,
 ///   not counted ([`retry_worker`]: at the ceiling noted `routing::nothing_above`, issue
-///   #108), its `next` as the reason (the failures named), its
+///   #108, unless its last FAIL was over time: then a fresh session on the same cell, issue
+///   #136), its `next` as the reason (the failures named), its
 ///   Worker stopped first; one whose Worker is starting is taken with [`STARTING`]. An Item with no Worker but a rating
 ///   (a start that failed, Ruling T11a) is started again as the dispatch starts it
 ///   (`dispatch::start_kind`: its Agent first for a Research or Generate Item), on its own
@@ -1772,7 +1773,9 @@ fn retry_start(
 /// `retry`'s step), the retry is that start, its note with it. The reason is its `next` (the
 /// failures named), and what it hands over the waiting start's, or its card's, last message,
 /// else its Worker's last `BLOCKED:` turn. Under the ceiling: [`escalate`], the Item's open
-/// `qa` Questions and On Hold proposal dropped. At the ceiling: noted
+/// `qa` Questions and On Hold proposal dropped. At the ceiling after an over-time FAIL
+/// (`routing::is_over_time`, issue #136): [`escalate`] on the cell it ran on, the same model
+/// going on in a fresh session. At the ceiling after any other FAIL: noted
 /// [`routing::nothing_above`], the Item as it is (issue #108: no card past the ceiling). A Worker adopted with no
 /// rating has no route (call 29): nothing to retry.
 fn retry_worker(

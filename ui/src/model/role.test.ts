@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Request } from "../protocol/generated/Request";
-import { engineHeadline, isReadOnly, lastDataLine, maySend, mayAnswer, READ_ONLY_TAG, readOnlyLine, roleOf } from "./role";
+import { engineHeadline, hudStateOf, isReadOnly, lastDataLine, maySend, mayAnswer, READ_ONLY_TAG, readOnlyLine, roleOf } from "./role";
 
 /** Every request the engine refuses from a remote client (`Request::remote_allowed`). */
 const DESKTOP_ONLY_REQUESTS: Request["type"][] = [
@@ -109,5 +109,13 @@ describe("an answer a remote client may not send", () => {
     expect(mayAnswer("remote", "clean-up-acme-demo-108", "Keep")).toBe(true);
     expect(mayAnswer("desktop", "clean-up-acme-demo-108", "Remove")).toBe(true);
     expect(mayAnswer("remote", "acme-demo-101-1", "Remove")).toBe(true);
+  });
+});
+
+describe("the state a script reads off the page", () => {
+  test("is out-of-date while the engine says so, and nothing otherwise", () => {
+    expect(hudStateOf("out-of-date")).toBe("out-of-date");
+    expect(hudStateOf("ready")).toBeUndefined();
+    expect(hudStateOf("restarting")).toBeUndefined();
   });
 });
