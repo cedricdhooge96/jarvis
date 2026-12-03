@@ -2,12 +2,14 @@
  * A batch's report as the HUD shows it (board 6.3, D9 P3-F A): the engine's `BatchReport` (P3 Task 6) in the board's
  * words. Its head ("BATCH epic #40 · DONE", or "· ALL DONE FOR NOW" for a growing source's batch), how long it ran,
  * the three counts, the user's decisions, the agents, the usage (the five-hour peak and the week's rise), one row per
- * Item (its PR and, blocked, its reason, both the engine's) or, with none, "Nothing to do" (final review M5), what was
+ * Item (its PR and, blocked, its reason, both the engine's; the cell its Worker ran on, marked above the limit, issue #107) or, with none, "Nothing to do" (final review M5), what was
  * left behind, and the same as plain text for Copy as text.
  * Pure: no DOM, no I/O.
  */
 import type { BatchReport } from "../protocol/generated/BatchReport";
 import type { BatchState } from "../protocol/generated/BatchState";
+import type { ClassLabels } from "../protocol/generated/ClassLabels";
+import { tierWords } from "./tiers";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { ReportOutcome } from "../protocol/generated/ReportOutcome";
 
@@ -36,6 +38,10 @@ export type ReportRowView = {
   reason: string | null;
   /** Each write of an Item done without a PR (an issue it filed, by its URL); empty for the others. */
   writes: readonly string[];
+  /** The cell its Worker last ran on in the provider's words ("sonnet, high", issue #107); null for an Item that never started. */
+  ranOn: string | null;
+  /** Whether that cell is above its repository's ceiling (the engine's mark). */
+  aboveLimit: boolean;
 };
 
 export type ReportView = {
@@ -115,8 +121,16 @@ function stateWord(state: BatchState): string {
   return state === "open" || state === "booting" ? "ALL DONE FOR NOW" : "DONE";
 }
 
-/** `report` of batch `batch` in the board's words, its rows read with the Items the HUD holds (`items`). */
-export function reportView(report: BatchReport, batch: { name: string; state: BatchState }, items: ReadonlyMap<ItemId, ReportItem>): ReportView {
+/** The words of a row's cell (issue #107): "ran on sonnet, high", and "above the limit" when the engine marked it. */
+export function ranOnWords(row: Pick<ReportRowView, "ranOn" | "aboveLimit">): string[] {
+  return row.ranOn === null ? [] : [`ran on ${row.ranOn}`, ...(row.aboveLimit ? ["above the limit"] : [])];
+}
+
+/**
+ * `report` of batch `batch` in the board's words, its rows read with the Items the HUD holds (`items`) and each cell in
+ * the provider's words (`classes`, the snapshot's; none: the cell as the engine wrote it).
+ */
+export function reportView(report: BatchReport, batch: { name: string; state: BatchState }, items: ReadonlyMap<ItemId, ReportItem>, classes: ClassLabels | null = null): ReportView {
   const rows = report.items.map((row): ReportRowView => {
     const item = items.get(row.item);
     return {
@@ -127,8 +141,12 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
       outcome: row.outcome,
       reason: row.outcome === "blocked" || row.outcome === "noPr" ? row.reason : null,
       writes: row.outcome === "noPr" ? row.writes : [],
+      ranOn: row.ranOn === null ? null : tierWords(row.ranOn, classes),
+      aboveLimit: row.aboveLimit,
     };
   });
+  // Issue #107: the batch's check, the rows whose Worker ran above the limit, named only when there is one.
+  const above = report.aboveLimit > 0 ? `, ${report.aboveLimit} above the limit` : "";
   return {
     batch: report.batch,
     title: `BATCH ${batch.name} · ${stateWord(batch.state)}`,
@@ -143,7 +161,7 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
       ...(report.noPr > 0 ? [{ count: report.noPr, word: outcomeWord("noPr"), tone: "success" as const }] : []),
     ],
     you: youWords(report),
-    agents: `${counted(report.sessions, "session")}, ${counted(report.escalations, "escalation")}.`,
+    agents: `${counted(report.sessions, "session")}, ${counted(report.escalations, "escalation")}${above}.`,
     usage: usageWords(report),
     rows,
     nothing: rows.length === 0 ? NOTHING_TO_DO : null,
@@ -163,7 +181,7 @@ export function reportText(view: ReportView): string {
     `Agents: ${view.agents}`,
     ...(view.usage === null ? [] : [`Usage: ${view.usage}`]),
     ...(view.nothing === null ? [] : [view.nothing]),
-    ...view.rows.map((row) => [`${row.name} ${row.title}`, ...(row.pr ? [row.pr.label] : []), outcomeWord(row.outcome), ...(row.reason ? [row.reason] : []), ...row.writes].join(" · ")),
+    ...view.rows.map((row) => [`${row.name} ${row.title}`, ...(row.pr ? [row.pr.label] : []), outcomeWord(row.outcome), ...(row.reason ? [row.reason] : []), ...row.writes, ...ranOnWords(row)].join(" · ")),
     view.leftBehind.text,
   ].join("\n");
 }

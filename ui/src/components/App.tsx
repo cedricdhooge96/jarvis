@@ -280,7 +280,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
       reports: Object.fromEntries(
         Object.entries(snapshot?.reports ?? {}).flatMap(([id, report]) => {
           const batch = allBatches[id];
-          return report && batch ? [[id, reportView(report, batch, storedItems)]] : [];
+          return report && batch ? [[id, reportView(report, batch, storedItems, snapshot?.classes ?? null)]] : [];
         }),
       ) as Partial<Record<BatchId, ReportView>>,
       refusal: refusedBatch(snapshot?.inbox ?? NO_INBOX),

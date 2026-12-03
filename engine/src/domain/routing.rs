@@ -548,6 +548,14 @@ pub fn within(tier: Tier, bounds: &Bounds) -> bool {
     limit(tier, bounds) == tier
 }
 
+/// Whether `tier` is above the ceiling of `bounds` (issue #107): its class or its effort is
+/// above the ceiling's. A cell below the floor is not: the HUD marks only a session that may
+/// spend more than the limit allows (one that started before the ceiling was lowered).
+#[must_use]
+pub fn above_ceiling(tier: Tier, bounds: &Bounds) -> bool {
+    lowered(tier, bounds) != tier
+}
+
 /// `tier` within `bounds` ([`limit`], spec §8.5, issue #108), read as the ladder step at or
 /// below it, with what moved it: a floor above the cell raises it, a ceiling below lowers it,
 /// and a floor above the ceiling gives the ceiling (it guards the spend). None when the cell
