@@ -9,9 +9,19 @@
 //! nothing may hold it back on a push to a PR onto `base`: no `paths` or `paths-ignore` filter, a
 //! `types` filter (if any) that holds `synchronize`, and branch filters that let `base` through.
 //! Whatever it cannot read counts as no CI, as before this rule.
+//!
+//! [`ci_on_a_reopen`] names, by the same reading, those a reopen of the PR runs (a `types`
+//! filter, if any, that holds `reopened`): Jarvis starts CI that did not start by closing and
+//! reopening the PR only when one of them would run (`domain::ci_start`).
 
 /// The events that run a workflow on a PR's push.
 const PR_EVENTS: [&str; 2] = ["pull_request", "pull_request_target"];
+
+/// The activity type of a push to a PR.
+const SYNCHRONIZE: &str = "synchronize";
+
+/// The activity type of a PR reopened.
+const REOPENED: &str = "reopened";
 
 /// The workflow files (`name`, `text`) of `files` that run on a push to a PR onto `base`, by
 /// file name, in their order; only `.yml` and `.yaml` files count.
@@ -20,6 +30,25 @@ pub(crate) fn ci_on_a_pr_push<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a str)>,
     base: &str,
 ) -> Vec<String> {
+    named_that_run(files, base, SYNCHRONIZE)
+}
+
+/// The workflow files of `files` that a reopen of a PR onto `base` runs (issue #152): as
+/// [`ci_on_a_pr_push`], with `reopened` in place of `synchronize`.
+#[must_use]
+pub(crate) fn ci_on_a_reopen<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a str)>,
+    base: &str,
+) -> Vec<String> {
+    named_that_run(files, base, REOPENED)
+}
+
+/// The names of the workflow files of `files` that the PR activity `action` onto `base` runs.
+fn named_that_run<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a str)>,
+    base: &str,
+    action: &str,
+) -> Vec<String> {
     files
         .into_iter()
         .filter(|(name, _)| {
@@ -27,14 +56,20 @@ pub(crate) fn ci_on_a_pr_push<'a>(
                 ext.eq_ignore_ascii_case("yml") || ext.eq_ignore_ascii_case("yaml")
             })
         })
-        .filter(|(_, text)| runs_on_a_pr_push(text, base))
+        .filter(|(_, text)| runs_on(text, base, action))
         .map(|(name, _)| name.to_owned())
         .collect()
 }
 
 /// Whether the workflow `text` runs on a push to a PR onto `base` (see the module's head).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn runs_on_a_pr_push(text: &str, base: &str) -> bool {
+    runs_on(text, base, SYNCHRONIZE)
+}
+
+/// Whether the workflow `text` runs on the PR activity `action` onto `base`.
+fn runs_on(text: &str, base: &str, action: &str) -> bool {
     let lines: Vec<(usize, &str)> = text
         .lines()
         .map(uncommented)
@@ -73,7 +108,7 @@ pub(crate) fn runs_on_a_pr_push(text: &str, base: &str) -> bool {
                 }
             } else if let Some((key, rest)) = line.split_once(':')
                 && is_pr_event(unquoted(key.trim()))
-                && event_lets_a_push_through(rest.trim(), &block[at + 1..body_end], base)
+                && event_lets_it_through(rest.trim(), &block[at + 1..body_end], base, action)
             {
                 return true;
             }
@@ -84,8 +119,8 @@ pub(crate) fn runs_on_a_pr_push(text: &str, base: &str) -> bool {
 }
 
 /// Whether a PR event of an `on:` block, its inline value `inline` and its body `body`, runs on
-/// a push to a PR onto `base`.
-fn event_lets_a_push_through(inline: &str, body: &[(usize, &str)], base: &str) -> bool {
+/// the PR activity `action` onto `base`.
+fn event_lets_it_through(inline: &str, body: &[(usize, &str)], base: &str, action: &str) -> bool {
     if !matches!(inline, "" | "null" | "~" | "{}") {
         // A one-line map of filters: read as no CI, as the module's head says.
         return false;
@@ -120,7 +155,7 @@ fn event_lets_a_push_through(inline: &str, body: &[(usize, &str)], base: &str) -
     }
     filters.iter().all(|(key, values)| match *key {
         "paths" | "paths-ignore" => false,
-        "types" => values.contains(&"synchronize"),
+        "types" => values.contains(&action),
         "branches" => !has_negation(values) && values.iter().any(|glob| matches(glob, base)),
         "branches-ignore" => !values.iter().any(|glob| matches(glob, base)),
         _ => true,
@@ -196,6 +231,29 @@ fn matches(glob: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #152: GitHub's default types hold `reopened`, so a workflow with no `types` runs
+    /// on a reopen; one whose `types` leave it out does not.
+    #[test]
+    fn a_reopen_runs_the_workflows_whose_types_allow_it() {
+        let files = [
+            ("pr.yml", "on: pull_request\n"),
+            (
+                "sync.yml",
+                "on:\n  pull_request:\n    types: [opened, synchronize]\n",
+            ),
+            (
+                "both.yml",
+                "on:\n  pull_request:\n    types: [synchronize, reopened]\n",
+            ),
+        ];
+
+        assert_eq!(ci_on_a_reopen(files, "main"), ["pr.yml", "both.yml"]);
+        assert_eq!(
+            ci_on_a_pr_push(files, "main"),
+            ["pr.yml", "sync.yml", "both.yml"]
+        );
+    }
 
     #[test]
     fn a_scalar_pull_request_runs_on_a_push() {

@@ -54,6 +54,9 @@
 //!
 //! User-flow P1 Task 11: a fix round's reply on its thread ([`PollWork::Reply`]), and a PR read
 //! with its failing GitHub Actions checks' log tails ([`Work::ReadLogs`], one try per job).
+//!
+//! Issue #152: CI that did not start on a followed PR's head started by a close and reopen of the
+//! PR ([`PollWork::StartCi`], `writes::start_ci`), one [`WorkOutcome::CiStarted`].
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -457,6 +460,18 @@ pub(super) enum PollWork {
         /// The new body.
         body: String,
     },
+    /// CI that did not start on an Item's PR started by a close and reopen ([`Work::StartCi`],
+    /// issue #152).
+    StartCi {
+        /// The Item.
+        item: ItemId,
+        /// Its PR's number.
+        number: u32,
+        /// The PR's node id.
+        pr: PrNodeId,
+        /// The head CI did not start on (12 characters).
+        head: String,
+    },
     /// The branch of an Item's first push git refused read ([`Work::ReadBranch`], P2 Task 9).
     ReadBranch {
         /// The Item.
@@ -635,6 +650,17 @@ impl PollWork {
                     title: title.clone(),
                     body: body.clone(),
                 }),
+                Work::StartCi {
+                    item,
+                    key,
+                    pr,
+                    head,
+                } => Some(Self::StartCi {
+                    item: item.clone(),
+                    number: key.number,
+                    pr: pr.clone(),
+                    head: head.clone(),
+                }),
                 branch @ (Work::ReadBranch { .. } | Work::DeleteBranch { .. }) => {
                     Self::branch_job(branch)
                 }
@@ -692,6 +718,7 @@ impl PollWork {
                 | WorkOutcome::Split { .. }
                 | WorkOutcome::PrOpened { .. }
                 | WorkOutcome::PrEdited { .. }
+                | WorkOutcome::CiStarted { .. }
                 | WorkOutcome::BranchRead { .. }
                 | WorkOutcome::BranchDeleted { .. }
         )
@@ -1250,6 +1277,23 @@ impl Poll {
                     item,
                     key,
                     title,
+                    outcome,
+                }
+            }
+            PollWork::StartCi {
+                item,
+                number,
+                pr,
+                head,
+            } => {
+                let outcome = writes::start_ci(&self.github, &pr).await;
+                if let Err(reason) = &outcome {
+                    tracing::warn!(%item, number, reason, "CI was not started");
+                }
+                WorkOutcome::CiStarted {
+                    item,
+                    number,
+                    head,
                     outcome,
                 }
             }

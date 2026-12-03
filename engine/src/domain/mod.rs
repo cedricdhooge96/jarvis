@@ -24,6 +24,7 @@ pub mod branch_name;
 pub(crate) mod card_catch_up;
 pub(crate) mod carry;
 pub mod checks;
+pub(crate) mod ci_start;
 pub(crate) mod ci_workflows;
 pub(crate) mod claim;
 pub mod clean_up;

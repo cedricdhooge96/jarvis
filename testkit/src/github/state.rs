@@ -1049,6 +1049,8 @@ impl FakeState {
             | pulls::ADD_THREAD_REPLY_OPERATION
             | pulls::DELETE_REF_OPERATION
             | pulls::UPDATE_PULL_REQUEST_OPERATION
+            | pulls::CLOSE_PULL_REQUEST_OPERATION
+            | pulls::REOPEN_PULL_REQUEST_OPERATION
             | pulls::ADD_PROJECT_ITEM_OPERATION
             | split::ADD_SUB_ISSUE_OPERATION
             | split::SET_ITERATION_OPERATION => {
@@ -1135,6 +1137,12 @@ impl FakeState {
             pulls::ADD_THREAD_REPLY_OPERATION => self.add_thread_reply(variables),
             pulls::DELETE_REF_OPERATION => self.delete_ref(variables),
             pulls::UPDATE_PULL_REQUEST_OPERATION => self.update_pull_request(variables),
+            pulls::CLOSE_PULL_REQUEST_OPERATION => {
+                self.set_pull_open(variables, "closePullRequest")
+            }
+            pulls::REOPEN_PULL_REQUEST_OPERATION => {
+                self.set_pull_open(variables, "reopenPullRequest")
+            }
             pulls::ADD_PROJECT_ITEM_OPERATION => self.add_project_item(variables),
             split::ADD_SUB_ISSUE_OPERATION => self.add_sub_issue(variables),
             split::SET_ITERATION_OPERATION => self.set_iteration(variables),

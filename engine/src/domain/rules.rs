@@ -118,6 +118,7 @@ use super::board::{BoardIds, FirstState, IssueKey, Row, UmbrellaChild, first_sta
 use super::card_catch_up::{self, Missed};
 use super::carry::{CarryMode, FROM_THE_HUD, carry, dropped_workers, to_rate};
 use super::checks::{self, ChecksResult};
+use super::ci_start;
 use super::claim::{self, Assigned, BesideOthers};
 use super::clean_up::{self, CleanUp, IgnoredAtChecks, IgnoredRead};
 use super::cli_agent::CliAgent;
@@ -1158,6 +1159,21 @@ pub enum Work {
         /// The new body.
         body: String,
     },
+    /// Start CI that did not start on Item `item`'s PR (`key`, node id `pr`) at `head` (its 12
+    /// characters; issue #152, `ci_start`): the poll's task closes and reopens the PR
+    /// (`ClosePullRequest`, `ReopenPullRequest`; held under the write guard), which keeps its
+    /// approvals and runs the workflows a reopen runs, then [`WorkOutcome::CiStarted`]. Once
+    /// per head.
+    StartCi {
+        /// The Item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's node id.
+        pr: PrNodeId,
+        /// The head CI did not start on (12 characters).
+        head: String,
+    },
     /// Push the screenshots Item `item`'s PR text names (issue #131, `domain::shots`) to the
     /// orphan branch `assets/pr-<n>` of its PR (`key`), from its Worker's worktree's
     /// `shots::SHOTS_DIR`, on the clone's host with the host user's credentials and no hook, as
@@ -1302,6 +1318,7 @@ impl Work {
             | Self::Push { item, .. }
             | Self::OpenPr { item, .. }
             | Self::EditPr { item, .. }
+            | Self::StartCi { item, .. }
             | Self::ReadBranch { item, .. }
             | Self::DeleteBranch { item, .. }
             | Self::FetchBase { item, .. }
@@ -1405,6 +1422,7 @@ impl Work {
             | Self::WakeAt { .. }
             | Self::OpenPr { .. }
             | Self::EditPr { .. }
+            | Self::StartCi { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             // A read-only `-p` call in the clone: no Worker's.
@@ -1463,6 +1481,7 @@ impl Work {
             | Self::PushShots { .. }
             | Self::OpenPr { .. }
             | Self::EditPr { .. }
+            | Self::StartCi { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             | Self::Rate { .. }
@@ -1749,6 +1768,17 @@ pub enum WorkOutcome {
         /// What came of the PR added to its issue's project (issue #32): only with Board words
         /// and a card of the issue.
         project: Option<Result<WriteOutcome, String>>,
+    },
+    /// What a [`Work::StartCi`] came to (issue #152).
+    CiStarted {
+        /// The Item.
+        item: ItemId,
+        /// Its PR's number.
+        number: u32,
+        /// The head CI did not start on (12 characters).
+        head: String,
+        /// What came of the close and reopen, or GitHub's words.
+        outcome: Result<WriteOutcome, String>,
     },
     /// What a [`Work::EditPr`] came to (issue #32).
     PrEdited {
@@ -3133,6 +3163,12 @@ pub(crate) fn apply_in_view(
             title,
             outcome,
         } => pr_edited(state, item, key, title, outcome, now),
+        WorkOutcome::CiStarted {
+            item,
+            number,
+            head,
+            outcome,
+        } => ci_started(state, item, (*number, head), outcome, now),
         WorkOutcome::ShotsPushed {
             item,
             key,
@@ -3466,8 +3502,10 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
 /// kept, or `done` when the board read the issue done before ([`follow::board_read_done`]);
 /// an `Open` read then is `done` too, its line [`follow::pr_stays_open`] (the issue closed
 /// by hand). An `Open` read then takes the follow's step ([`followed`], Task 9); a second read of
-/// its head with zero checks writes its line, and asks the CI card where CI did not start
-/// ([`zero_checks_read_twice`], [`ci_card_asked`], issue #152).
+/// its head with zero checks writes its line, and where CI did not start Jarvis starts it once
+/// or asks the CI card ([`zero_checks_read_twice`], [`ci_waits`], issue #152), which also asks an
+/// approved PR that waited on CI for over an hour; a `Closed` read while Jarvis's start of CI
+/// goes is its own close, dropped ([`ci_start_goes`]).
 #[expect(
     clippy::too_many_lines,
     reason = "one arm per PR read, each a call or the lines it writes"
@@ -3550,6 +3588,9 @@ fn pr_read(
         PrRead::Open(facts) => {
             let no_checks_seen = pr_merge::no_checks_read_before(was.pr.as_ref(), facts);
             opened_read(item, (facts, &basis), now);
+            if let Some(pr) = item.pr.as_mut() {
+                ci_start::track_wait(was.pr.as_ref(), pr, facts, now);
+            }
             let ci_did_not_start = zero_checks_read_twice(item, facts, no_checks_seen, now);
             let read = FollowedRead {
                 number,
@@ -3557,16 +3598,15 @@ fn pr_read(
                 // Where CI should run, zero checks never asks MERGE? "No checks ran.".
                 no_checks_seen: no_checks_seen && facts.ci_workflows.is_empty(),
             };
-            let (mut followed, work, mut asked) = followed(next, inbox, id, &read, ctx)?;
-            if ci_did_not_start {
-                asked.extend(ci_card_asked(
-                    &mut followed,
-                    inbox,
-                    id,
-                    (number, facts),
-                    now,
-                ));
-            }
+            let (mut followed, mut work, mut asked) = followed(next, inbox, id, &read, ctx)?;
+            ci_waits(
+                &mut followed,
+                inbox,
+                id,
+                (number, facts, ci_did_not_start),
+                (&mut work, &mut asked),
+                now,
+            );
             merge_step(&mut followed, inbox, id, (&facts.head, &work), now);
             // A read that changed only an open MERGE? card's facts is a commit too.
             if work.is_empty()
@@ -3584,6 +3624,9 @@ fn pr_read(
             });
         }
         PrRead::Merged { .. } => return None,
+        // Issue #152: Jarvis closes and reopens the PR to start CI; a read between the two is
+        // its own close.
+        PrRead::Closed if ci_start_goes(item, number, now) => return None,
         // Step 13 off: the user closed the PR on GitHub (Ruling R3).
         PrRead::Closed => {
             work = closed(state, inbox, (id, item), ctx);
@@ -4811,14 +4854,14 @@ fn zero_checks_read_twice(
     true
 }
 
-/// The CI card of Item `id` on PR #`number` at `facts`' head (issue #152,
+/// The CI card of Item `id` on PR #`number` at `facts`' head for its `cause` (issue #152,
 /// [`pr_merge::ci_card`]), asked on `next` once per head and never past a gate that holds the
 /// Item: its id, to notify.
 fn ci_card_asked(
     next: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
-    (number, facts): (u32, &PrFacts),
+    (number, facts, cause): (u32, &PrFacts, pr_merge::CiCause<'_>),
     now: &Timestamp,
 ) -> Option<QuestionId> {
     if start_card::held_by_the_gate(next, inbox, id).is_some()
@@ -4826,9 +4869,176 @@ fn ci_card_asked(
     {
         return None;
     }
-    let (card, question) = pr_merge::ci_card(id, (number, &facts.head), &facts.ci_workflows, now)?;
+    let (card, question) = pr_merge::ci_card(id, (number, &facts.head), cause, now)?;
     next.questions.insert(card.clone(), question);
     Some(card)
+}
+
+/// What an open read of Item `id`'s PR #`number` with `facts` does about CI on `next` (issue
+/// #152, [`ci_start`]), beside the follow's `work` and `asked`:
+///
+/// - where CI did not start (`ci_did_not_start`, [`zero_checks_read_twice`]): Jarvis starts it
+///   once per head ([`Work::StartCi`], its line [`ci_start::starting_line`]) where a reopen
+///   runs a workflow, then, past [`ci_start::START_WAIT`] with still no check (at once with no
+///   start), the CI card asks;
+/// - an approved PR that waited on CI past [`ci_start::APPROVED_WAIT`] asks the CI card, unless
+///   a Question of the Item is open (it shows in NEED YOU already);
+/// - the PR card's wait says [`ci_start::CI_DID_NOT_START`] once that is known
+///   ([`ci_start::wait_of`]);
+/// - a wake at the end of the CI wait ([`ci_start::deadline`]) while the read commits anyway.
+///
+/// Nothing goes past a gate that holds the Item.
+fn ci_waits(
+    next: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    (number, facts, ci_did_not_start): (u32, &PrFacts, bool),
+    (work, asked): (&mut Vec<Work>, &mut Vec<QuestionId>),
+    now: &Timestamp,
+) {
+    let held = start_card::held_by_the_gate(next, inbox, id).is_some();
+    let Some(item) = next.items.get(id) else {
+        return;
+    };
+    let reopen_runs = !facts.ci_on_reopen.is_empty();
+    if ci_did_not_start && !held {
+        match ci_start::next_move(item, (number, &facts.head), reopen_runs, now) {
+            ci_start::CiMove::Start => {
+                let key = item.pr_key(id);
+                if let (Some(item), Some(key)) = (next.items.get_mut(id), key) {
+                    item.add_once(now, ci_start::starting_line(number, &facts.head), None);
+                    work.push(Work::StartCi {
+                        item: id.clone(),
+                        key,
+                        pr: PrNodeId::new(facts.id.clone()),
+                        head: facts.head.clone(),
+                    });
+                }
+            }
+            ci_start::CiMove::Wait => {}
+            ci_start::CiMove::Ask => asked.extend(ci_card_asked(
+                next,
+                inbox,
+                id,
+                (
+                    number,
+                    facts,
+                    pr_merge::CiCause::DidNotStart(&facts.ci_workflows),
+                ),
+                now,
+            )),
+        }
+    } else if !ci_did_not_start
+        && item
+            .pr
+            .as_ref()
+            .is_some_and(|pr| ci_start::waited_too_long(pr, now))
+        && !next
+            .questions
+            .values()
+            .any(|question| question.item() == Some(id))
+    {
+        let cause = if pr_merge::ran_no_checks(facts) {
+            pr_merge::CiCause::NoCheckForAnHour
+        } else {
+            pr_merge::CiCause::RunForAnHour
+        };
+        asked.extend(ci_card_asked(next, inbox, id, (number, facts, cause), now));
+    }
+    if let Some(wait) = ci_start::wait_of(next, inbox, id, facts)
+        && let Some(pr) = next.items.get_mut(id).and_then(|item| item.pr.as_mut())
+    {
+        pr.wait = Some(wait);
+    }
+    let pending = ci_start::deadline(next, inbox, id).filter(|at| *at > now.epoch_millis());
+    if let Some(at) = pending {
+        work.push(Work::WakeAt {
+            at: Timestamp::from_epoch_millis(at),
+        });
+    }
+}
+
+/// Whether Jarvis's start of CI on `item`'s PR #`number` goes out now ([`ci_start::starting`]).
+fn ci_start_goes(item: &Item, number: u32, now: &Timestamp) -> bool {
+    item.pr
+        .as_ref()
+        .and_then(|pr| pr.head.as_deref()?.get(..12))
+        .is_some_and(|head12| ci_start::starting(item, (number, head12), now))
+}
+
+/// What a [`Work::StartCi`] of Item `id`'s PR #`number` at `head12` came to (issue #152): the
+/// line [`ci_start::started_line`], [`ci_start::would_start_line`] under the guard, each with a
+/// wake at the end of [`ci_start::START_WAIT`], whose read asks the CI card while no check
+/// started; or [`ci_start::could_not_start_line`] and the PR read again, whose read asks it at
+/// once. None when the Item no longer follows that PR.
+fn ci_started(
+    state: &HudState,
+    id: &ItemId,
+    (number, head12): (u32, &str),
+    outcome: &Result<WriteOutcome, String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let was = state.items.get(id)?;
+    if was.pr.as_ref().map(|pr| pr.number) != Some(number) {
+        return None;
+    }
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    let (line, work) = match outcome {
+        Ok(sent) => {
+            let wait = i64::try_from(ci_start::START_WAIT.as_millis()).unwrap_or(i64::MAX);
+            let wake = Work::WakeAt {
+                at: Timestamp::from_epoch_millis(now.epoch_millis().saturating_add(wait)),
+            };
+            let line = match sent {
+                WriteOutcome::Sent => ci_start::started_line(number, head12),
+                WriteOutcome::Guarded => ci_start::would_start_line(number, head12),
+            };
+            (line, wake)
+        }
+        Err(reason) => (
+            ci_start::could_not_start_line(head12, reason),
+            Work::read_pr(id, item.repo_name()?, number),
+        ),
+    };
+    item.add_line(now, line);
+    Some(Patch {
+        state: Some(next),
+        work: vec![work],
+        ..Patch::default()
+    })
+}
+
+/// The reads a wake (`WorkOutcome::WindowWake`) at `now` makes (issue #152): each followed PR
+/// whose CI wait ended ([`ci_start::deadline`]) is read again, its read deciding afresh, and a
+/// wake at the next end of one; a head no CI reports on moves no probe line.
+pub(crate) fn ci_wakes(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    now: &Timestamp,
+) -> Vec<Work> {
+    let mut work = Vec::new();
+    let mut next_wake: Option<i64> = None;
+    for (id, item) in &state.items {
+        if !item.class.follows_a_pr() {
+            continue;
+        }
+        let Some(at) = ci_start::deadline(state, inbox, id) else {
+            continue;
+        };
+        if at > now.epoch_millis() {
+            next_wake = Some(next_wake.map_or(at, |was| was.min(at)));
+        } else if let Some(key) = item.pr_key(id) {
+            work.push(Work::ReadPr {
+                item: id.clone(),
+                key,
+            });
+        }
+    }
+    work.extend(next_wake.map(|at| Work::WakeAt {
+        at: Timestamp::from_epoch_millis(at),
+    }));
+    work
 }
 
 /// One open read of an Item's PR #`number` that [`followed`] takes a step on: its `facts`, and
@@ -9576,6 +9786,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Push { .. }
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
+        | Work::StartCi { .. }
         | Work::ReadBranch { .. }
         | Work::DeleteBranch { .. }
         | Work::ReadSetup { .. }
@@ -13005,6 +13216,7 @@ fn changed(
             | Work::Push { .. }
             | Work::OpenPr { .. }
             | Work::EditPr { .. }
+            | Work::StartCi { .. }
             | Work::ReadBranch { .. }
             | Work::DeleteBranch { .. }
             | Work::ReadSetup { .. }

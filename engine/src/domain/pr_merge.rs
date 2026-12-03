@@ -3,7 +3,8 @@
 //! ([`confirm_choice`], carrying its facts [`merge_facts`], "You are the only check." with no reviewer, "No checks ran." with no
 //! checks, asked only when the read before found the same head with none,
 //! [`no_checks_read_before`], or, where the head's workflows run on a PR push, the CI card
-//! [`ci_card`] in its place, issue #152; an open card whose words changed is asked again,
+//! [`ci_card`] in its place, issue #152, which also asks an approved PR that waited on CI for over
+//! an hour, [`CiCause`]; an open card whose words changed is asked again,
 //! [`open_confirm_evidence`]; one whose words hold takes a later read's facts in place,
 //! [`refresh_open_confirm`]), the missing-approvals and no-review `choice`s bound to a head, each carrying the same facts so the HUD shows it in the MERGE? card (issue #134)
 //! (Rulings 3A-P4, 3A-P10), the merge method ([`method_of`]), the order the poll's merge job runs
@@ -687,32 +688,76 @@ const STARTED_IT: &str = "I started it";
 /// The CI card's option that leaves the PR to the user.
 const LEAVE_IT_TO_ME: &str = "Leave it to me";
 
-/// The CI card of Item `item` on PR #`number` at `head12` (issue #152), with its id: CI did
-/// not start on an open PR whose `workflows` run on a push to it, so a person starts it
-/// (closing and reopening the PR keeps its approvals). Asked once per head ([`ci_card_asked`]),
-/// so the PR never waits on CI unseen (none for an id the rules refuse). Either answer is taken as is: the next read with checks
-/// goes on as any read.
+/// The CI card's option of an approved PR whose checks run past the hour: Jarvis waits on.
+const WAIT_FOR_CI: &str = "Wait for CI";
+
+/// Why the CI card asks (issue #152, `ci_start`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CiCause<'a> {
+    /// CI did not start on a head whose workflows (these) run on a push to a PR, and Jarvis's
+    /// own start (a close and reopen) did not start it, or could not run.
+    DidNotStart(&'a [String]),
+    /// An approved PR waited on CI for over an hour (`ci_start::APPROVED_WAIT`) and no check
+    /// started.
+    NoCheckForAnHour,
+    /// An approved PR waited on CI for over an hour, its checks still running.
+    RunForAnHour,
+}
+
+/// The CI card of Item `item` on PR #`number` at `head12` (issue #152), with its id, for its
+/// `cause`: CI did not start on an open PR, or an approved PR waited on CI for over an hour, so
+/// a person looks (closing and reopening the PR keeps its approvals). Asked once per head
+/// ([`ci_card_asked`]), whatever its cause, so the PR never waits on CI unseen (none for an id
+/// the rules refuse). Either answer is taken as is: the next read with checks goes on as any
+/// read.
 #[must_use]
 pub(crate) fn ci_card(
     item: &ItemId,
     (number, head12): (u32, &str),
-    workflows: &[String],
+    cause: CiCause<'_>,
     now: &Timestamp,
 ) -> Option<(QuestionId, Question)> {
     let id = QuestionId::new(format!("{CI_CARD_LEAD}{}-{head12}", item.as_str())).ok()?;
+    let start_it = format!("CI did not start on PR #{number}. Start it on GitHub?");
+    let restart = "Close and reopen the PR (its approvals stay) or run the workflow again; \
+                   Jarvis follows the checks once they start.";
+    let (question, evidence, first) = match cause {
+        CiCause::DidNotStart(workflows) => (
+            start_it,
+            format!(
+                "No check started on {head12}, though {} run on a push to a PR. {restart}",
+                workflows.join(", ")
+            ),
+            STARTED_IT,
+        ),
+        CiCause::NoCheckForAnHour => (
+            start_it,
+            format!(
+                "PR #{number} is approved, and no check started on {head12} in over an hour. \
+                 {restart}"
+            ),
+            STARTED_IT,
+        ),
+        CiCause::RunForAnHour => (
+            format!(
+                "PR #{number} is approved and its checks have run for over an hour. Look at \
+                 them on GitHub?"
+            ),
+            format!(
+                "The checks on {head12} started over an hour ago and have not ended. Jarvis \
+                 follows them and goes on once they end."
+            ),
+            WAIT_FOR_CI,
+        ),
+    };
     let question = Question::Choice {
         item: Some(item.clone()),
         repo: None,
-        question: format!("CI did not start on PR #{number}. Start it on GitHub?"),
+        question,
         recommended: None,
         why: None,
-        evidence: format!(
-            "No check started on {head12}, though {} run on a push to a PR. Close and reopen \
-             the PR (its approvals stay) or run the workflow again; Jarvis follows the checks \
-             once they start.",
-            workflows.join(", ")
-        ),
-        options: vec![STARTED_IT.to_owned(), LEAVE_IT_TO_ME.to_owned()],
+        evidence,
+        options: vec![first.to_owned(), LEAVE_IT_TO_ME.to_owned()],
         notes: None,
         draft: None,
         merge: None,

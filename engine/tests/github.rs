@@ -39,8 +39,9 @@ use jarvis_engine::github::issue::{
 };
 use jarvis_engine::github::pick::{PICK_LIMIT, PickFilter, Previewed, pick_issues, preview};
 use jarvis_engine::github::pr::{
-    MergeOutcome, close_issue, job_log_tail, merge_pull_request, probe_pulls, read_contents,
-    read_pr, reply_to_thread, request_reviews, resolve_thread, umbrella_children,
+    MergeOutcome, close_issue, close_pull_request, job_log_tail, merge_pull_request, probe_pulls,
+    read_contents, read_pr, reopen_pull_request, reply_to_thread, request_reviews, resolve_thread,
+    umbrella_children,
 };
 use jarvis_engine::github::{
     GithubClient, GithubError, GithubOptions, Mutation, ReadError, RestReply, Token, TokenFuture,
@@ -2399,6 +2400,38 @@ async fn close_pr_closes_without_a_merge() {
         IssueState::Open,
         "a close closes no issue"
     );
+}
+
+/// Issue #152: a start of CI closes the PR and reopens it; the fake records both, the PR is open
+/// again with its approvals, and the issue it closes stays open.
+#[tokio::test]
+async fn close_then_reopen_leaves_the_pr_open_with_its_review() {
+    let fake = prs_fake();
+    let client = client(&fake);
+    let node = pr_of(&client, 31).await;
+    let pr = PrNodeId::new(node.id.clone());
+
+    let closed = close_pull_request(&client, &pr).await.unwrap();
+    assert_eq!(closed, WriteOutcome::Sent);
+    assert_eq!(pr_of(&client, 31).await.state, PullRequestState::Closed);
+    let reopened = reopen_pull_request(&client, &pr).await.unwrap();
+
+    assert_eq!(reopened, WriteOutcome::Sent);
+    let after = pr_of(&client, 31).await;
+    assert_eq!(after.state, PullRequestState::Open);
+    assert_eq!(after.review_decision, node.review_decision);
+    assert_eq!(issue_state(&client, 21).await, IssueState::Open);
+    let names: Vec<_> = fake
+        .mutations()
+        .iter()
+        .map(|mutation| {
+            mutation["operationName"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(names, ["ClosePullRequest", "ReopenPullRequest"]);
 }
 
 // Plan 3A Task 11, claim F2: the design check's screenshots, read by the engine.
