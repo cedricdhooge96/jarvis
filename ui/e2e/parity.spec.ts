@@ -1476,6 +1476,9 @@ const SETUP_TAB_CHIPS = [
   ["Branch name pattern", "Default"],
   // Issue #84: the QA readiness check, after the branch name pattern (on no board).
   ["QA readiness check", "Default"],
+  // Issue #83: the QA server's rows, after the readiness check (on no board).
+  ["Server environment values", "Default"],
+  ["QA needs a fixed port", "Default"],
   ["Board words", "Default"],
 ];
 

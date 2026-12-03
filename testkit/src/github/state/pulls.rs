@@ -68,6 +68,10 @@ pub(super) const REF_OF_OPERATION: &str = "RefOf";
 pub(super) const DELETE_REF_OPERATION: &str = "DeleteRef";
 /// A PR's title and body edited (issue #32).
 pub(super) const UPDATE_PULL_REQUEST_OPERATION: &str = "UpdatePullRequest";
+/// A PR closed without a merge (issue #152: the first half of a start of CI).
+pub(super) const CLOSE_PULL_REQUEST_OPERATION: &str = "ClosePullRequest";
+/// A closed PR reopened (issue #152: the second half of a start of CI).
+pub(super) const REOPEN_PULL_REQUEST_OPERATION: &str = "ReopenPullRequest";
 /// An issue or a PR added to a project (issue #32).
 pub(super) const ADD_PROJECT_ITEM_OPERATION: &str = "AddProjectItem";
 
@@ -478,6 +482,61 @@ impl FakeState {
         }
         node.insert("updatedAt".to_owned(), json!(stamp));
         Ok(json!({ "data": { "updatePullRequest": { "pullRequest": { "id": id } } } }))
+    }
+
+    /// `closePullRequest` and `reopenPullRequest` (issue #152), the mutation `field`: an open PR
+    /// `CLOSED` (a closed one `OPEN`), its `updatedAt` moved and its other served copies (the
+    /// probe's line) at that state, its reviews and the issues it closes as they were; a PR id
+    /// that does not resolve, or a PR not in the state the mutation starts from (a merged one),
+    /// changes nothing.
+    pub(super) fn set_pull_open(
+        &mut self,
+        variables: &Map<String, Value>,
+        field: &str,
+    ) -> Result<Value, Value> {
+        let (from, to) = if field == "closePullRequest" {
+            ("OPEN", "CLOSED")
+        } else {
+            ("CLOSED", "OPEN")
+        };
+        let id = text(variables, "pullRequestId");
+        let Some((repo, number)) = self.pull_of_id(id) else {
+            return Err(not_found_at(field, id));
+        };
+        let stamp = self.stamp();
+        let Some(node) = self.pull_mut(&repo, number) else {
+            return Err(not_found_at(field, id));
+        };
+        if node.get("state").and_then(Value::as_str) != Some(from) {
+            return Err(json!({
+                "data": { field: null },
+                "errors": [{
+                    "type": "UNPROCESSABLE",
+                    "path": [field],
+                    "message": format!("Pull request is not {from}"),
+                }],
+            }));
+        }
+        node.insert("state".to_owned(), json!(to));
+        node.insert("updatedAt".to_owned(), json!(stamp));
+        let url = node.get("url").cloned().unwrap_or(Value::Null);
+        self.set_pull_line_state(&url, to);
+        Ok(json!({ "data": { field: { "pullRequest": { "id": id } } } }))
+    }
+
+    /// The `state` of each other served copy of the PR at `url` (the probe's line), its issues'
+    /// `closedByPullRequestsReferences` left as they are.
+    fn set_pull_line_state(&mut self, url: &Value, state: &str) {
+        for served in self.routes.values_mut().flatten() {
+            super::for_each_object_mut(&mut served.canned.body, &mut |object| {
+                if object.get("url") == Some(url)
+                    && !object.contains_key("headRefOid")
+                    && let Some(slot) = object.get_mut("state")
+                {
+                    *slot = json!(state);
+                }
+            });
+        }
     }
 
     /// `addProjectV2ItemById` (issue #32): a PR or an issue the fake serves added to the

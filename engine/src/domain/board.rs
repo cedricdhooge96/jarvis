@@ -1362,6 +1362,7 @@ pub(super) fn item_of(row: &Row) -> Item {
             design_copy: None,
             rounds: Vec::new(),
             open_round: None,
+            ci_wait_since: None,
         });
     if row.class == Class::Todo && row.why.as_deref() == Some(WAITS_FOR_A_CLONE) {
         // P5-R38: it waits for its clone; the dispatch names the machine (`clone_waits`).

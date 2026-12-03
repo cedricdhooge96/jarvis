@@ -3900,6 +3900,57 @@ fn a_head_with_no_checks_is_read_again_and_asks_no_checks_ran() {
     );
 }
 
+/// Issue #152: PR #31's head runs `pr.yml` on a push to a PR and on a reopen, and its checks
+/// never came: the second read with zero checks starts CI once by itself, closing and reopening
+/// the PR on the fake, with its line, and the PR card waits on "CI did not start".
+#[test]
+fn ci_that_did_not_start_is_started_once_by_a_close_and_reopen() {
+    let site = Site::new();
+    let dir = site.path("github-prs");
+    copy_dir(&testkit::github::prs_fixtures_dir(), &dir);
+    let pulls = dir.join("pulls-acme-demo.graphql.json");
+    let mut served: Value = serde_json::from_str(&fs::read_to_string(&pulls).unwrap()).unwrap();
+    let workflows = json!({"object": {"entries": [
+        {"name": "pr.yml", "object": {"text": "on: pull_request\n"}},
+    ]}});
+    for response in served["responses"].as_array_mut().unwrap() {
+        for node in response["body"]["data"]["repository"]
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|repository| repository.values_mut())
+            .filter(|node| node["number"] == 31)
+        {
+            if let Some(commit) = node.pointer_mut("/commits/nodes/0/commit") {
+                commit["workflows"] = workflows.clone();
+            }
+        }
+    }
+    fs::write(&pulls, served.to_string()).unwrap();
+    let (mut engine, fake) = prs_settled_on(&site, &dir);
+    let plan = engine.current();
+    engine.yes(&plan, "1793534400005-answer-g");
+    engine
+        .until(|frame| frame["state"]["questions"]["merge-acme-demo-21-313131313131"].is_object());
+
+    fake.set_checks("acme/demo", 31, Value::Null).unwrap();
+    let line = "closed and reopened PR #31 to start CI on 313131313131";
+    let started = engine.until(|frame| {
+        frame["state"]["items"]["acme-demo-21"]["history"]
+            .as_object()
+            .is_some_and(|history| history.values().any(|written| written == line))
+    });
+
+    let names: Vec<String> = mutation_names(&fake)
+        .into_iter()
+        .filter(|name| name.ends_with("PullRequest"))
+        .collect();
+    assert_eq!(names, ["ClosePullRequest", "ReopenPullRequest"]);
+    assert_eq!(
+        item(&started, "acme-demo-21")["pr"]["wait"]["text"],
+        "CI did not start"
+    );
+}
+
 /// Ruling B-F1: a body edited while the Item's own rating runs (spec §3, Polling: "when the
 /// text changed, it is rated again"): once that rating ends the Item is rated again on the
 /// new text, both ratings are counted, and the first rating's unanswered Questions go.

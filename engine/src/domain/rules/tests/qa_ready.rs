@@ -330,3 +330,52 @@ fn restart_is_refused_while_the_worker_does_not_wait_and_held_by_the_guard() {
     );
     assert_eq!(worker_of(&held, ITEM).state, WorkerState::Blocked);
 }
+
+/// Issue #83: a restart names the Setup's server environment values, filled with the card's
+/// port.
+#[test]
+fn restart_names_the_server_environment_values_with_the_cards_port() {
+    let mut rows = checked_rows();
+    rows["serverEnv"] = json!([{"name": "BASE_URL", "value": "http://localhost:{port}"}]);
+    let (patch, inbox, qid) = asked(&rows);
+    let landed = result(
+        START,
+        WorkOutcome::QaReadyChecked {
+            item: item_id(ITEM),
+            question: qid,
+            at: now(),
+            read: QaReadyRead::Answered {
+                status: 500,
+                with_session: true,
+            },
+        },
+    );
+    let state = apply_at(&patch.state.unwrap(), &inbox, &landed)
+        .unwrap()
+        .state
+        .unwrap();
+
+    let restarted = taken_patch(
+        &state,
+        &inbox,
+        &id(RESTART_DOC),
+        &command("restartQaServer"),
+    );
+
+    let text = restarted
+        .work
+        .iter()
+        .find_map(|work| match work {
+            Work::Stop { then, .. } => match then.as_deref() {
+                Some(Work::Resume { text, .. }) => Some(text.clone()),
+                _ => None,
+            },
+            Work::Resume { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{:?}", restarted.work));
+    assert!(
+        text.ends_with("`BASE_URL=http://localhost:4110`."),
+        "{text}"
+    );
+}

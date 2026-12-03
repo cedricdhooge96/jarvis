@@ -40,7 +40,7 @@ import type { SettingsView } from "./view";
  * the allow list (the Permissions tab), shown since user-flow P2 Task 13, then the Tie (the Machines tab, user-flow P5
  * Task 9): every row an Apply writes back, so the Tie is never reset to All by the Apply of another row (P5-R5).
  */
-export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
+export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "serverEnv", "qaPort", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
 
 /** Each row's caption, in the board's words. */
 export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
@@ -56,6 +56,8 @@ export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
   prFooter: "PR footer",
   branchPattern: "Branch name pattern",
   qaReady: "QA readiness check",
+  serverEnv: "Server environment values",
+  qaPort: "QA needs a fixed port",
   board: "Board words",
   permissionMode: "Mode",
   allowList: "Allowed commands",
@@ -89,6 +91,10 @@ export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
     "The name of each Item's branch, which the Worker commits on and the PR opens from: {type} is feat, fix or chore by the flow, {issue} the issue's number, {slug} a short form of its title. With none the branch is worktree-gh-<issue>. Example: {type}/{issue}-{slug}.",
   qaReady:
     "A request that must work before the QA card says the server is ready: a path of the QA address, the status it answers and, optionally, a saved session file (a Playwright storage state in the worktree) and the step that makes a new one. Jarvis sends it when the card opens and each time you open the card. Example: /api/me answers 200 with .auth/admin.json.",
+  serverEnv:
+    "Environment values each Worker's dev server runs with, one NAME=value per line; {port} is that server's port. They win over a copied .env file, so an auth base URL names the Worker's own address, and the QA author reads them too. Example: BASE_URL=http://localhost:{port}.",
+  qaPort:
+    "A port the QA always serves on, for a sign-in whose identity service allows one local address only. Jarvis then serves one Item at a time on it: the others wait at QA until the Item before them ends its QA. Example: 3000, with the dev server on another port.",
   board:
     "The Status words Jarvis moves an Item's project card to (in progress at the claim, in review once its PR is open, on hold, done) and the project fields the rating reads, such as Size. With no board Jarvis moves no card. Example: In Progress, In Review, On Hold, Done.",
   permissionMode:
@@ -113,6 +119,8 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
   prFooter: ["setup", "pr", "footer", "attribution", "last line"],
   branchPattern: ["setup", "branch", "name", "pattern", "head"],
   qaReady: ["setup", "qa", "ready", "readiness", "session", "sign in", "health"],
+  serverEnv: ["setup", "environment", "env", "variables", "port", "base url", "sign in", "auth"],
+  qaPort: ["setup", "qa", "port", "fixed", "sign in", "auth", "callback"],
   board: ["setup", "board", "status", "words", "fields"],
   permissionMode: ["permissions", "mode", "safe auto", "ask"],
   allowList: ["permissions", "allow", "always", "commands"],
@@ -123,7 +131,7 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
  * The rows that name what Jarvis runs on the machine (Rulings R5, R16) or lets run without a card (Ruling R2: the
  * permission mode and the allow list, spec §10 rule 7): only the desktop changes them. The engine's `MACHINE_ROWS`.
  */
-export const COMMAND_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer", "qaReady", "filesToCopy", "permissionMode", "allowList"]);
+export const COMMAND_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer", "qaReady", "serverEnv", "qaPort", "filesToCopy", "permissionMode", "allowList"]);
 
 /**
  * The rows only the desktop changes (the engine's `MACHINE_ROWS`): the command rows, and the Tie (user-flow P5, D10:
@@ -141,7 +149,7 @@ export const EMPTY_ORDER = linesJson.emptyOrder;
 export const TIE_AT_THE_DESKTOP = linesJson.tieAtTheDesktop;
 
 /** The rows whose value may be none (`SetupRow::may_be_cleared`): an emptied one is cleared. */
-export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "prFooter", "branchPattern", "qaReady", "board"]);
+export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "prFooter", "branchPattern", "qaReady", "qaPort", "board"]);
 
 /** None, staged: the row cleared at this layer (in the doc's `cleared`). */
 export const NONE = "null";
@@ -554,6 +562,10 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
       return branchPatternWire(value);
     case "qaReady":
       return qaReadyWire(value);
+    case "serverEnv":
+      return serverEnvWire(value);
+    case "qaPort":
+      return qaPortWire(value);
     case "reviewers":
       return reviewersWire(value);
     case "board":
@@ -627,6 +639,48 @@ function qaReadyWire(value: unknown): Wire {
     return no("its session file must be a path inside the worktree");
   }
   return ok({ path, status, session: renew === "" ? { file } : { file, renew } });
+}
+
+/** An environment value's name (the engine's `qa_port::ServerEnvValue`): a letter or `_`, then letters, digits and `_`. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+/** An environment value as its editor line shows it: `NAME=value`. */
+export const envLine = (value: unknown): string => (isRecord(value) && isText(value["name"]) && isText(value["value"]) ? `${value["name"]}=${value["value"]}` : isText(value) ? value : "");
+
+/**
+ * The server environment values (issue #83): one `NAME=value` line each (or the wire's `{name, value}`), a blank line
+ * left out; refused as the engine's `qa_port::env_refusal` refuses them.
+ */
+function serverEnvWire(value: unknown): Wire {
+  if (!Array.isArray(value)) {
+    return no("the environment values are not a list");
+  }
+  const values: { name: string; value: string }[] = [];
+  for (const line of value.map(envLine)) {
+    if (line.trim() === "") {
+      continue;
+    }
+    const at = line.indexOf("=");
+    const name = (at < 0 ? line : line.slice(0, at)).trim();
+    if (at < 0 || !ENV_NAME.test(name) || name.length > 128) {
+      return no(`${JSON.stringify(line)} is no NAME=value: a letter or _ first, then letters, digits and _`);
+    }
+    if (values.some((each) => each.name === name)) {
+      return no(`${name} is named twice`);
+    }
+    values.push({ name, value: line.slice(at + 1) });
+  }
+  return values.length > 32 ? no("at most 32 environment values") : ok(values);
+}
+
+/** The fixed QA port (issue #83), or none when blank: a whole number from 1024 to 65535 (the engine's `qa_port::port_refusal`). */
+function qaPortWire(value: unknown): Wire {
+  if (blank(value)) {
+    return ok(null);
+  }
+  const text = typeof value === "number" ? String(value) : isText(value) ? value.trim() : "";
+  const port = /^\d+$/u.test(text) ? Number(text) : Number.NaN;
+  return port >= 1024 && port <= 65535 ? ok(port) : no("the QA port is a whole number from 1024 to 65535");
 }
 
 /** The placeholders a branch name pattern may hold (the engine's `branch_name`). */
@@ -880,6 +934,8 @@ export const EMPTY_SETUP: RepoSetup = {
   prFooter: null,
   branchPattern: null,
   qaReady: null,
+  serverEnv: null,
+  qaPort: null,
   reviewers: null,
   board: null,
   permissionMode: null,

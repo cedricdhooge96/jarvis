@@ -23,7 +23,9 @@
 //!
 //! Issue #152: the head commit's `.github/workflows` files are read with the facts, and
 //! `PrFacts::ci_workflows` names those that run on a push to the PR (`ci_workflows`), so two
-//! reads with zero checks tell "CI did not start" from "no CI".
+//! reads with zero checks tell "CI did not start" from "no CI"; `PrFacts::ci_on_reopen` names
+//! those of them a reopen runs, so Jarvis starts CI by a close and reopen only where it helps
+//! (`domain::ci_start`).
 
 use std::collections::BTreeMap;
 
@@ -264,26 +266,32 @@ pub enum GitObject {
     },
 }
 
-/// The workflows of the PR's head commit's `.github/workflows` folder that run on a push to it
-/// (issue #152): their file names.
-fn ci_workflows_of(node: &PullRequestNode) -> Vec<String> {
+/// The workflows of the PR's head commit's `.github/workflows` folder that run on a push to it,
+/// and those of them a reopen runs (issue #152): their file names.
+fn ci_workflows_of(node: &PullRequestNode) -> (Vec<String>, Vec<String>) {
     let base = node.base_ref_name.as_str();
     let head = node.commits.nodes.first().map(|head| &head.commit);
     let Some(Some(GitObject::Tree { entries })) = head
         .and_then(|commit| commit.workflows.as_ref())
         .map(|folder| folder.object.as_ref())
     else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
-    super::ci_workflows::ci_on_a_pr_push(
-        entries.iter().filter_map(|entry| match &entry.object {
+    let files: Vec<(&str, &str)> = entries
+        .iter()
+        .filter_map(|entry| match &entry.object {
             Some(GitObject::Blob { text: Some(text) }) => {
                 Some((entry.name.as_str(), text.as_str()))
             }
             _ => None,
-        }),
-        base,
-    )
+        })
+        .collect();
+    let on_a_push = super::ci_workflows::ci_on_a_pr_push(files.iter().copied(), base);
+    let on_a_reopen = super::ci_workflows::ci_on_a_reopen(files.iter().copied(), base)
+        .into_iter()
+        .filter(|name| on_a_push.contains(name))
+        .collect();
+    (on_a_push, on_a_reopen)
 }
 
 /// A commit's check rollup.
@@ -763,6 +771,11 @@ pub struct PrFacts {
     /// one, zero checks on two reads is CI that did not start, not a repository with no CI.
     #[serde(skip)]
     pub ci_workflows: Vec<String>,
+    /// Those of `ci_workflows` a reopen of the PR runs (issue #152, `ci_workflows::ci_on_a_reopen`):
+    /// with one, Jarvis starts CI that did not start by closing and reopening the PR once
+    /// (`domain::ci_start`).
+    #[serde(skip)]
+    pub ci_on_reopen: Vec<String>,
 }
 
 /// A review thread that waits on the Worker, as a review round's text carries it.
@@ -1365,6 +1378,7 @@ fn only_approvals_left(
     reason = "one flat read of the node into its facts, field by field"
 )]
 fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
+    let (ci_workflows, ci_on_reopen) = ci_workflows_of(node);
     let ReviewFacts {
         approved_on_head,
         approved_earlier,
@@ -1467,7 +1481,8 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         review_by_bots_only,
         me: me.map(str::to_owned),
         base: node.base_ref_name.clone(),
-        ci_workflows: ci_workflows_of(node),
+        ci_workflows,
+        ci_on_reopen,
         open_threads: threads.open,
         kept_comments: kept.iter().map(|comment| kept_comment(comment)).collect(),
         failing_checks: checks.failing,
@@ -1793,6 +1808,24 @@ mod tests {
 
         let PrRead::Open(facts) = read else { panic!() };
         assert_eq!(facts.ci_workflows, ["pr.yml"]);
+        assert!(
+            facts.ci_on_reopen.is_empty(),
+            "its types leave out reopened"
+        );
+    }
+
+    /// Issue #152: a workflow with no `types` filter also runs on a reopen.
+    #[test]
+    fn the_heads_workflows_a_reopen_runs_are_read() {
+        let mut found = case("no checks yet");
+        found["pr"]["commits"]["nodes"][0]["commit"]["workflows"] = json!({"object": {"entries": [
+            {"name": "pr.yml", "object": {"text": "on: pull_request\n"}},
+        ]}});
+
+        let (_, read) = read_of(&found);
+
+        let PrRead::Open(facts) = read else { panic!() };
+        assert_eq!(facts.ci_on_reopen, ["pr.yml"]);
     }
 
     fn read_of(case: &Value) -> (PullRequestNode, PrRead) {

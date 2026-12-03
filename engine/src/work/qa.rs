@@ -82,6 +82,8 @@ pub struct QaOrder {
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
+    /// The QA server's environment values with its port (issue #83, `qa_port::filled`).
+    pub server_env: Vec<String>,
 }
 
 /// Runs the QA author for `order` (see the module's doc): one [`WorkOutcome::Qa`], and the
@@ -190,6 +192,7 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                 refused: refused.as_deref(),
                 fence: &fence,
                 step: &order.step,
+                server_env: &order.server_env,
             }) {
                 Ok(prompt) => prompt,
                 Err(error) => return (QaOutcome::Failed(error.to_string()), seen),

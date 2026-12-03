@@ -2,9 +2,11 @@
 //! repository, one row per value: install, checks, parts, dev server, files to copy, PR
 //! template, the PR text rows (the title pattern and the checks on PR text, issue #32; the
 //! footer line `prFooter`, issue #130), the branch name pattern (issue #89), reviewers, the
-//! board (its words and fields), since user-flow P2 the
-//! permission mode and the allow list, and since issue #84 the QA readiness check
-//! (`qaReady`, [`QaReadyCheck`], a machine row: it names a file Jarvis reads). The
+//! board (its words and fields), since user-flow P2 the permission mode and the allow list,
+//! since issue #84 the QA readiness check (`qaReady`, [`QaReadyCheck`], a machine row: it
+//! names a file Jarvis reads), and since issue #83 the server environment values
+//! (`serverEnv`, [`ServerEnvValue`]) and the fixed QA port (`qaPort`), both machine rows
+//! (`qa_port`; the fixed port is never a Worker port). The
 //! step-shaped rows (merge method, merge ask, when to
 //! plan, the cherry-pick rule, the design check, the hand-off rule, the user's own instructions
 //! and the Review step) moved into their steps in user-flow P4 (`flow`; the store's schema 9
@@ -74,6 +76,7 @@ use super::board::StatusWords;
 use super::host::{HostName, Machine};
 use super::ids::{InboxId, RepoName, Timestamp};
 use super::inbox::{InboxDoc, newest_of_each_repository};
+use super::qa_port::{ServerEnvValue, env_refusal, port_refusal};
 use super::qa_ready::QaReadyCheck;
 use super::rating::CopilotRule;
 use super::review::{ReviewSetup, ReviewerSpec};
@@ -627,6 +630,16 @@ pub struct RepoSetup {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub qa_ready: Option<QaReadyCheck>,
+    /// The environment values a Worker's dev server runs with (issue #83, `qa_port`): each
+    /// value's `{port}` is the server's port. Absent when the layer does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub server_env: Option<Vec<ServerEnvValue>>,
+    /// "QA needs a fixed port" (issue #83, `qa_port`): the QA serves one Item at a time on this
+    /// port. Absent when the layer does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub qa_port: Option<u16>,
     /// Who reviews the PR.
     pub reviewers: Option<Reviewers>,
     /// The board: its Status words and the project fields a rating reads.
@@ -688,6 +701,13 @@ pub enum SetupRefusal {
     /// A QA readiness check that is none (issue #84, `QaReadyCheck::refusal`).
     #[error("the QA readiness check: {0}")]
     QaReady(String),
+    /// Server environment values that are none (issue #83, `qa_port::env_refusal`).
+    #[error("the server environment values: {0}")]
+    ServerEnv(String),
+    /// A fixed QA port that is none (issue #83, `qa_port::port_refusal`), or the own port of a
+    /// dev server of the same layer.
+    #[error("the fixed QA port: {0}")]
+    QaPort(String),
     /// A dev server's start timeout outside [`START_TIMEOUT_SECS`] (issue #9), the whole
     /// repository's or the Part's at the folder `part`.
     #[error(
@@ -940,13 +960,16 @@ pub const COMMANDS_AT_THE_DESKTOP: &str =
 /// permission mode and the allow list; §10 rule 7, Rulings R2, R14). The Review step's
 /// reviewers are a flow's now, which `flow::changes_what_runs` keeps at the desktop (D17). The
 /// Tie (`machines`, user-flow P5) is where it runs.
-const MACHINE_ROWS: [SetupRow; 9] = [
+const MACHINE_ROWS: [SetupRow; 11] = [
     SetupRow::Install,
     SetupRow::Checks,
     SetupRow::Parts,
     SetupRow::DevServer,
     // Issue #84: it names a file Jarvis reads and sends, and a step the Worker is asked to run.
     SetupRow::QaReady,
+    // Issue #83: what a Worker's server runs with, and the port its QA serves on.
+    SetupRow::ServerEnv,
+    SetupRow::QaPort,
     SetupRow::FilesToCopy,
     SetupRow::PermissionMode,
     SetupRow::AllowList,
@@ -976,6 +999,8 @@ impl RepoSetup {
             SetupRow::AllowList => self.allow_list != other.allow_list,
             SetupRow::Machines => self.machines != other.machines,
             SetupRow::QaReady => self.qa_ready != other.qa_ready,
+            SetupRow::ServerEnv => self.server_env != other.server_env,
+            SetupRow::QaPort => self.qa_port != other.qa_port,
             SetupRow::PrTemplate
             | SetupRow::PrTitlePattern
             | SetupRow::PrTextChecks
@@ -1045,7 +1070,37 @@ impl RepoSetup {
                     .and_then(QaReadyCheck::refusal)
                     .map(SetupRefusal::QaReady)
             })
+            .or_else(|| self.qa_server_refusal())
             .or_else(|| self.command_refusal())
+    }
+
+    /// Why this layer's QA server rows break a rule (issue #83): an environment value that is
+    /// none, or a fixed QA port below 1024 or that is the own port of a dev server of this
+    /// layer. A dev server of another layer on that port makes the QA serve on the Worker's
+    /// own port (`qa_port::fixed_port`).
+    fn qa_server_refusal(&self) -> Option<SetupRefusal> {
+        let env = self
+            .server_env
+            .as_deref()
+            .and_then(env_refusal)
+            .map(SetupRefusal::ServerEnv);
+        let port = self.qa_port.and_then(|port| {
+            let servers = self.dev_server.iter().chain(
+                self.parts
+                    .iter()
+                    .flatten()
+                    .filter_map(|part| part.dev_server.as_ref()),
+            );
+            port_refusal(port)
+                .or_else(|| {
+                    servers
+                        .clone()
+                        .any(|server| server.port == port)
+                        .then(|| format!("{port} is a dev server's own port"))
+                })
+                .map(SetupRefusal::QaPort)
+        });
+        env.or(port)
     }
 
     /// Why this layer's PR text rows break a rule (issue #32): a title pattern that does not
@@ -1120,6 +1175,8 @@ impl RepoSetup {
             SetupRow::PrFooter => self.pr_footer.is_some(),
             SetupRow::BranchPattern => self.branch_pattern.is_some(),
             SetupRow::QaReady => self.qa_ready.is_some(),
+            SetupRow::ServerEnv => self.server_env.is_some(),
+            SetupRow::QaPort => self.qa_port.is_some(),
             SetupRow::Reviewers => self.reviewers.is_some(),
             SetupRow::Board => self.board.is_some(),
             SetupRow::PermissionMode => self.permission_mode.is_some(),
@@ -1145,6 +1202,8 @@ pub enum SetupRow {
     PrFooter,
     BranchPattern,
     QaReady,
+    ServerEnv,
+    QaPort,
     Reviewers,
     Board,
     PermissionMode,
@@ -1168,6 +1227,8 @@ impl SetupRow {
             Self::PrFooter => "prFooter",
             Self::BranchPattern => "branchPattern",
             Self::QaReady => "qaReady",
+            Self::ServerEnv => "serverEnv",
+            Self::QaPort => "qaPort",
             Self::Reviewers => "reviewers",
             Self::Board => "board",
             Self::PermissionMode => "permissionMode",
@@ -1192,6 +1253,8 @@ impl SetupRow {
             Self::PrFooter => "PR footer",
             Self::BranchPattern => "Branch name pattern",
             Self::QaReady => "QA readiness check",
+            Self::ServerEnv => "Server environment values",
+            Self::QaPort => "QA needs a fixed port",
             Self::Reviewers => "Reviewers",
             Self::Board => "Board words",
             Self::PermissionMode => "Mode",
@@ -1213,6 +1276,7 @@ impl SetupRow {
                 | Self::PrFooter
                 | Self::BranchPattern
                 | Self::QaReady
+                | Self::QaPort
                 | Self::Board
         )
     }
@@ -1334,6 +1398,8 @@ pub struct ResolvedSetup {
     pub pr_footer: Shown<Option<String>>,
     pub branch_pattern: Shown<Option<String>>,
     pub qa_ready: Shown<Option<QaReadyCheck>>,
+    pub server_env: Shown<Vec<ServerEnvValue>>,
+    pub qa_port: Shown<Option<u16>>,
     pub reviewers: Shown<Reviewers>,
     pub board: Shown<Option<Board>>,
     pub permission_mode: Shown<PermissionMode>,
@@ -1369,6 +1435,8 @@ impl ResolvedSetup {
             pr_footer: default_row(None),
             branch_pattern: default_row(None),
             qa_ready: default_row(None),
+            server_env: default_row(Vec::new()),
+            qa_port: default_row(None),
             reviewers: default_row(Reviewers::Codeowners),
             board: default_row(None),
             permission_mode: default_row(PermissionMode::SafeAuto),
@@ -1417,12 +1485,35 @@ impl ResolvedSetup {
         over!(optional pr_footer, PrFooter);
         over!(optional branch_pattern, BranchPattern);
         over!(optional qa_ready, QaReady);
+        over!(server_env, ServerEnv);
+        over!(optional qa_port, QaPort);
         over!(reviewers, Reviewers);
         over!(optional board, Board);
         over!(permission_mode, PermissionMode);
         over!(allow_list, AllowList);
         over!(machines, Machines);
         self
+    }
+}
+
+#[cfg(test)]
+impl ResolvedSetup {
+    /// These rows with `layer`'s in their place ([`ResolvedSetup::with`]), for another module's
+    /// tests.
+    pub(crate) fn with_for_tests(
+        self,
+        layer: &RepoSetup,
+        source: &impl Fn(SetupRow) -> SetupSource,
+    ) -> Self {
+        self.with(layer, source)
+    }
+}
+
+#[cfg(test)]
+impl RepoSetup {
+    /// The rows only the desktop changes ([`MACHINE_ROWS`]), for another module's tests.
+    pub(crate) fn machine_rows_for_tests() -> &'static [SetupRow] {
+        &MACHINE_ROWS
     }
 }
 
@@ -1521,11 +1612,15 @@ impl ResolvedSetup {
     /// The ports a Worker's start may take, in the order it takes them: the whole repository's
     /// server's Worker ports, then each Part's (issue #7: which Part a Worker's change touches
     /// is not known at its start, so a start takes a port of any server's). Each port once, and
-    /// never a server's own port. None without a dev server.
+    /// never a server's own port nor the fixed QA port (issue #83). None without a dev server.
     #[must_use]
     pub fn worker_ports(&self) -> Vec<u16> {
         let servers = self.dev_servers();
-        let own: Vec<u16> = servers.iter().map(|at| at.server.port).collect();
+        let own: Vec<u16> = servers
+            .iter()
+            .map(|at| at.server.port)
+            .chain(self.qa_port.value)
+            .collect();
         let mut ports: Vec<u16> = Vec::new();
         for port in servers.iter().flat_map(|at| at.server.worker_range()) {
             if !own.contains(&port) && !ports.contains(&port) {

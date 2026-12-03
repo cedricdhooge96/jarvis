@@ -8,6 +8,7 @@ import type { Part } from "./Part";
 import type { PermissionMode } from "./PermissionMode";
 import type { QaReadyCheck } from "./QaReadyCheck";
 import type { Reviewers } from "./Reviewers";
+import type { ServerEnvValue } from "./ServerEnvValue";
 import type { SetupRow } from "./SetupRow";
 
 /**
@@ -70,6 +71,16 @@ branchPattern?: string | null,
  * QA card says the server is ready. Absent when the layer does not set it.
  */
 qaReady?: QaReadyCheck | null, 
+/**
+ * The environment values a Worker's dev server runs with (issue #83, `qa_port`): each
+ * value's `{port}` is the server's port. Absent when the layer does not set it.
+ */
+serverEnv?: Array<ServerEnvValue> | null, 
+/**
+ * "QA needs a fixed port" (issue #83, `qa_port`): the QA serves one Item at a time on this
+ * port. Absent when the layer does not set it.
+ */
+qaPort?: number | null, 
 /**
  * Who reviews the PR.
  */

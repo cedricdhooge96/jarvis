@@ -1,5 +1,5 @@
 import type { SettingKey, SettingValue } from "../../model/settings/settings";
-import { MOVED_ROWS_LINK, pageOfSetupRow, setupKeyOf, setupValueOf, stagedSetup, STATUS_WORDS, storedSetupRefusal } from "../../model/settings/setupRows";
+import { envLine, MOVED_ROWS_LINK, pageOfSetupRow, setupKeyOf, setupValueOf, stagedSetup, STATUS_WORDS, storedSetupRefusal } from "../../model/settings/setupRows";
 import { READ_ONLY_REPO_NOTE } from "../../model/role";
 import { START_TIMEOUT } from "../../model/setupCard";
 import type { SetupRow } from "../../protocol/generated/SetupRow";
@@ -134,6 +134,10 @@ function Editor({ row, label, value, tone, stage }: EditorProps) {
       return <DevServerFields label={label} value={value} stage={stage} row={row} />;
     case "qaReady":
       return <QaReadyFields label={label} value={value} stage={stage} />;
+    case "serverEnv":
+      return <LineList label={label} one="value" value={Array.isArray(value) ? value.map(envLine) : value} stage={stage} row={row} />;
+    case "qaPort":
+      return <OneLine label={label} value={value} stage={stage} row={row} />;
     case "reviewers":
       return <ReviewersEditor label={label} value={value} tone={tone} stage={stage} />;
     case "parts":

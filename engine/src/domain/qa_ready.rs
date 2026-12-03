@@ -486,11 +486,19 @@ pub(crate) fn take_restart(
         it.add_line(now, WOULD_RESTART.to_owned());
         return Ok(Vec::new());
     }
-    let text = format!(
+    let mut text = format!(
         "{}\n\n{}",
         relay::qa_wait_text(&env.url, &env.sha),
         restart_words(&check, ready.as_ref())
     );
+    // Issue #83: the server runs again with the Setup's environment values, on the card's port.
+    let setup = setup_of(state, inbox, it.repo.as_str());
+    let worker_port = it.worker.as_ref().and_then(|worker| worker.port);
+    if let Some(sentence) = super::qa_port::port_of_qa(&setup, &env.url, worker_port)
+        .and_then(|port| super::qa_port::env_sentence(&setup.server_env.value, port))
+    {
+        text = format!("{text} {sentence}");
+    }
     let worker = it.worker.as_mut().ok_or(WORKER_BUSY)?;
     let session_id = worker.session_id.clone().ok_or(WORKER_BUSY)?;
     worker.pending = Some(PendingWork::Resume {

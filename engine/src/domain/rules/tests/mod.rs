@@ -79,6 +79,8 @@ mod batches;
 /// Issue #30: a block the board makes, what ends it, and its retry.
 mod board_blocks;
 mod checks;
+/// Issue #152: CI that did not start is started once, and an approved PR never waits on CI unseen.
+mod ci_start;
 /// Spec §9.1: the claim before a first start.
 mod claim;
 /// Spec §5.6: the clean up after the merge.
@@ -113,6 +115,9 @@ mod qa_author;
 
 /// Issue #84: the QA readiness check and Restart the QA server.
 mod qa_ready;
+
+/// Issue #83: the server environment values and the fixed QA port.
+mod qa_port;
 
 /// User-flow P4 Task 7: the Research flow and its REPORT card (the hand-off's successor).
 mod research;

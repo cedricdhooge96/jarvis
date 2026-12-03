@@ -1156,18 +1156,21 @@ fn copilot_text(copilot: bool) -> String {
 const COPY_FILES_FROM: &str = "Copy these files from ";
 
 /// `{extras}` (spec §10 rule 1, D6): the Setup's files to copy as one line, "Copy these files
-/// from <clone> into your worktree first: <files>." (only when it names some); empty without.
+/// from <clone> into your worktree first: <files>." (only when it names some), then, for a
+/// Worker with a `port`, the Setup's server environment values filled with it (issue #83,
+/// `qa_port::env_sentence`); empty without either.
 #[must_use]
-fn extras_text(setup: &ResolvedSetup, clone: &Path) -> String {
+fn extras_text(setup: &ResolvedSetup, clone: &Path, port: Option<u16>) -> String {
     let files = &setup.files_to_copy.value;
-    if files.is_empty() {
-        return String::new();
-    }
-    format!(
-        "{COPY_FILES_FROM}{} into your worktree first: {}.",
-        clone.display(),
-        files.join(", ")
-    )
+    let copy = (!files.is_empty()).then(|| {
+        format!(
+            "{COPY_FILES_FROM}{} into your worktree first: {}.",
+            clone.display(),
+            files.join(", ")
+        )
+    });
+    let env = port.and_then(|port| super::qa_port::env_sentence(&setup.server_env.value, port));
+    copy.into_iter().chain(env).collect::<Vec<_>>().join(" ")
 }
 
 /// Step 7's settings of `flow` for a start of `kind`: its "Your instructions" with each
@@ -1771,7 +1774,7 @@ fn filled_start(
         extras: match kind {
             StartKind::Agent { .. } | StartKind::CherryPick { .. } => String::new(),
             StartKind::First | StartKind::Escalation { .. } | StartKind::Branch { .. } => {
-                extras_text(place.setup, place.clone)
+                extras_text(place.setup, place.clone, facts.port)
             }
         },
         issue,
@@ -2835,7 +2838,13 @@ mod tests {
              commit, then sends 'qa-serve:' again."
         ));
         // The first-time QA paragraph still works.
-        assert!(text.contains("'QA: <the URL a person opens to see the change, on port 5174> @"));
+        assert!(text.contains("'QA: <the URL a person opens to see the change, on that port> @"));
+        // Issue #83: the port is the one the message names, the Worker's or the fixed QA port.
+        assert!(
+            text.contains(
+                "on the port it names (your port 5174, or the repository's fixed QA port)"
+            )
+        );
         for gone in ["gh pr comment", "re-request", "watch the checks", "GraphQL"] {
             assert!(!text.contains(gone), "{gone}: {text}");
         }
@@ -3007,9 +3016,29 @@ mod tests {
             None
         );
         assert_eq!(
-            extras_text(&ResolvedSetup::defaults(), Path::new("/src/demo")),
+            extras_text(
+                &ResolvedSetup::defaults(),
+                Path::new("/src/demo"),
+                Some(5174)
+            ),
             ""
         );
+    }
+
+    /// Issue #83: a Worker's dev server runs with the Setup's environment values, each `{port}`
+    /// its own port; with no port, no sentence.
+    #[test]
+    fn the_extras_name_the_server_environment_values_with_the_workers_port() {
+        let setup = crate::domain::examples::setup_with(json!({
+            "serverEnv": [{"name": "BASE_URL", "value": "http://localhost:{port}"}]
+        }));
+
+        assert_eq!(
+            extras_text(&setup, Path::new("/src/demo"), Some(3010)),
+            "Start the dev server on port 3010 with these environment values set in its \
+             environment, over any value a copied file holds: `BASE_URL=http://localhost:3010`."
+        );
+        assert_eq!(extras_text(&setup, Path::new("/src/demo"), None), "");
     }
 
     fn owners(names: &[&str]) -> Vec<String> {

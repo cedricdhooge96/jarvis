@@ -18,8 +18,9 @@ import type { StoredItem } from "./types";
  * clone on that machine failed and waits for Try again, P5-R39). Issue #30 adds OTHER PERSON: an In Review Item whose
  * open work is assigned to other people waits on them (its line names them). A free machine lifts
  * none of them, so none is NO FREE MACHINE. A Tie with no machine up is the engine's `machineDown`: NO FREE MACHINE.
+ * Issue #83 adds QA PORT, on no board: an Item at QA that waits for its turn on the fixed QA port (`waitsForQaPort`).
  */
-export type HeldReason = "NO FREE MACHINE" | "AGENTS OFF" | "TWO ACCOUNTS" | "CLONING" | "CLONE FAILED" | "USAGE" | "PAUSED" | "SETUP" | "OTHER PERSON";
+export type HeldReason = "NO FREE MACHINE" | "AGENTS OFF" | "TWO ACCOUNTS" | "CLONING" | "CLONE FAILED" | "USAGE" | "PAUSED" | "SETUP" | "OTHER PERSON" | "QA PORT";
 
 const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   agent: "NO FREE MACHINE",
@@ -39,6 +40,14 @@ const WORDS: Readonly<Record<StartWait, HeldReason>> = {
 /** The board's short word for the engine's reason `wait` (a cell's HELD reason, a line of "What holds work now"). */
 export function heldWord(wait: StartWait): HeldReason {
   return WORDS[wait];
+}
+
+/**
+ * Whether `next` is the engine's line of an Item that waits at QA for its turn on the fixed QA port (issue #83,
+ * `qa_port::waits_next`): the engine hands the port on by itself, so the Item is held, not blocked.
+ */
+export function waitsForQaPort(next: string | null | undefined): boolean {
+  return next?.startsWith(linesJson.waitsForTheQaPort) ?? false;
 }
 
 /** Whether `next` is the engine's line of an Item whose repository's Setup is not confirmed (`dispatch::Held::Setup`): the whole line. */
