@@ -857,9 +857,10 @@ pub(crate) struct Places<'a> {
     pub whole: Option<&'a HudState>,
     /// The clones that failed and wait for Try again (P5-R39: the actor's `CloneState::Failed`).
     pub failed: &'a [FailedClone],
-    /// The Items whose session the engine read idle (issues #102, #132): a turn that ended or was
-    /// cut at the usage limit leaves its Worker `working` in the store, but no agent runs, so it
-    /// takes no place.
+    /// The Items whose session the engine read idle at two agents polls in a row (issues #102,
+    /// #132): a turn that ended or was cut at the usage limit leaves its Worker `working` in the
+    /// store, but no agent runs, so it takes no place. One read is not enough: an ended turn is
+    /// resumed at the poll that reads it, and a session may still be booting.
     pub idle: &'a [ItemId],
 }
 

@@ -866,7 +866,7 @@ fn a_machine_limit_holds_a_start_until_hosts_set_raises_it() {
 /// Issue #132: the local machine runs one agent at once. Its first Worker's session goes idle
 /// (a turn cut at the usage limit: the row says `idle`, the Worker stays `working` in the store),
 /// so it takes no place and the held Item starts, with no `hosts.set` and no new answer: the
-/// agents poll's read of the idle session settles the batch again. The HUD counts the same way.
+/// agents poll's second read of the idle session settles the batch again. The HUD counts the same way.
 #[test]
 fn an_idle_session_frees_its_place_and_the_held_item_starts() {
     let site = Site::new();
@@ -923,8 +923,9 @@ fn an_idle_session_frees_its_place_and_the_held_item_starts() {
     })
     .unwrap();
 
-    // The agents poll reads every 15 s.
-    let deadline = std::time::Instant::now() + Duration::from_secs(45);
+    // The agents poll reads every 15 s, and a session frees its place once it read idle at two
+    // polls in a row.
+    let deadline = std::time::Instant::now() + Duration::from_secs(75);
     let freed = loop {
         let now = engine.current();
         if item(&now, &waiting[0])["worker"]["state"] == "working" {

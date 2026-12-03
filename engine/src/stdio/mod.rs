@@ -190,8 +190,9 @@ enum EngineMessage {
     JoinRead(Result<TailnetFacts, String>),
     /// Which followed Workers' sessions run a turn now, as the agents poll last read them
     /// (issue #102, `agents::session_activity`): a live fact, the whole set each time it
-    /// changes; a Worker left out is not known.
-    SessionsRead(BTreeMap<ItemId, SessionActivity>),
+    /// changes; a Worker left out is not known. With it the Items whose session read idle at two
+    /// polls in a row (issue #132), which take no agent place.
+    SessionsRead(BTreeMap<ItemId, SessionActivity>, BTreeSet<ItemId>),
     /// The workspace's executor ended while the engine serves (final review M3): a panic, or its
     /// loop's end, and why. The engine stops with an error (exit 1, which the shell restarts):
     /// with no executor no Item's work would run while the HUD looked alive.
@@ -502,8 +503,12 @@ impl BatchResults {
 
     /// Tells the actor which followed Workers' sessions run a turn now (issue #102); `false`
     /// once the actor is gone.
-    pub(crate) async fn sessions_read(&self, sessions: BTreeMap<ItemId, SessionActivity>) -> bool {
-        let message = Inbound::Engine(EngineMessage::SessionsRead(sessions));
+    pub(crate) async fn sessions_read(
+        &self,
+        sessions: BTreeMap<ItemId, SessionActivity>,
+        stalled: BTreeSet<ItemId>,
+    ) -> bool {
+        let message = Inbound::Engine(EngineMessage::SessionsRead(sessions, stalled));
         self.0.send(message).await.is_ok()
     }
 

@@ -2226,10 +2226,15 @@ pub(super) async fn poll(
     let mut reconciled: BTreeMap<HostName, Connection> = BTreeMap::new();
     // The sessions last told to the actor.
     let mut told: BTreeMap<ItemId, SessionActivity> = BTreeMap::new();
+    // The Items whose session read idle at the last poll, and the ones told stalled (issue #132).
+    let mut idle_last: BTreeSet<ItemId> = BTreeSet::new();
+    let mut stalled: BTreeSet<ItemId> = BTreeSet::new();
     loop {
         if followed.borrow().is_empty() && !told.is_empty() {
             told.clear();
-            if !sessions.sessions_read(told.clone()).await {
+            idle_last.clear();
+            stalled.clear();
+            if !sessions.sessions_read(told.clone(), stalled.clone()).await {
                 return;
             }
         }
@@ -2332,16 +2337,37 @@ pub(super) async fn poll(
                 }
             }
         }
+        // The sessions read idle at this poll and at the one before: only they take no agent
+        // place (issue #132). An ended turn is acted on at the poll that reads it, and a
+        // session may still be booting, so one read of idle frees nothing.
+        let mut idle_now: BTreeSet<ItemId> = read
+            .iter()
+            .filter(|(_, activity)| **activity == SessionActivity::Idle)
+            .map(|(item, _)| item.clone())
+            .collect();
+        let mut now_stalled: BTreeSet<ItemId> =
+            idle_now.intersection(&idle_last).cloned().collect();
         // A followed Worker whose host did not read this time keeps its last read: one missed
-        // list does not flip an idle session back to the stored state.
+        // list does not flip an idle session back to the stored state, nor change its place.
         for worker in &workers {
+            if read.contains_key(&worker.item) {
+                continue;
+            }
             if let Some(last) = told.get(&worker.item) {
-                read.entry(worker.item.clone()).or_insert(*last);
+                read.insert(worker.item.clone(), *last);
+                if *last == SessionActivity::Idle {
+                    idle_now.insert(worker.item.clone());
+                }
+                if stalled.contains(&worker.item) {
+                    now_stalled.insert(worker.item.clone());
+                }
             }
         }
-        if read != told {
+        idle_last = idle_now;
+        if read != told || now_stalled != stalled {
             told = read;
-            if !sessions.sessions_read(told.clone()).await {
+            stalled = now_stalled;
+            if !sessions.sessions_read(told.clone(), stalled.clone()).await {
                 return;
             }
         }
