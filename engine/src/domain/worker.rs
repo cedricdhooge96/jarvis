@@ -4464,6 +4464,7 @@ mod tests {
             revising: None,
             note: None,
             planner_ran_on: None,
+            runs_after: Vec::new(),
         });
         let setup = setup();
         let path = Path::new("/st/attachments/plan-acme-demo-7/plan-acme-demo-7.md");
@@ -4574,6 +4575,7 @@ mod tests {
             revising: None,
             note: None,
             planner_ran_on: None,
+            runs_after: Vec::new(),
         });
         let setup = setup();
         let place = FillPlace {

@@ -82,6 +82,10 @@ small|medium|large, <n> files, risk low|medium|high
 ### Code map
 - <file or folder>: what changes there and why that place
 
+### Files
+- makes: <the path of a new file, from the repository's root>
+- edits: <the path of a file that exists>
+
 ### Steps
 1. <step>: the files it changes or adds, what changes, and its test
 
@@ -110,6 +114,9 @@ small|medium|large, <n> files, risk low|medium|high
   answer never holds ` / ` or ` — `: the card splits a point at them, so write such an answer
   in other words.
 - **Size** counts the files the steps touch; the risk is the highest of the risks.
+- **Files** lists each file the steps make or edit, one bullet each. The Workers of a batch
+  run at the same time, and Jarvis compares this list with the other plans of the batch: two
+  plans that change the same file give two pull requests that conflict.
 - **Claims** lists each claim about how a system behaves (a framework, a library, a tool, a
   service, a schema or a specification) that the approach depends on. A claim that reads right
   is no evidence: when one command can show it, run the command and mark the claim `measured`.

@@ -43,6 +43,7 @@ use super::inbox::{CommandType, Decision, take_time};
 use super::inbox::{InboxDoc, RowChoice};
 use super::item::{Class, Item, PendingWork, Worker, WorkerState};
 use super::plan_card::{self, PlanVerdictOfUser};
+use super::plan_files;
 use super::plan_review;
 use super::planner::{self, PlanApprover};
 use super::pr_merge::{self, MergeAnswer};
@@ -652,7 +653,10 @@ fn take_report(
 ///   the user's note (issue #87): kept on the plan, staged with the decisions, named in the
 ///   line ([`plan_review::approved_with_note`]); no new plan round. A note over
 ///   [`plan_card::MAX_NOTE`] is taken with [`plan_card::NOTE_TOO_LONG`] and the card asked
-///   again.
+///   again. With Run after (issue #94) the plan keeps the Items the card names as changing
+///   the same files (`plan_files::run_after`; none, or one that runs after this Item, is taken
+///   with its note and the card asked again), and the dispatch holds the Worker until their
+///   PRs merged.
 /// - Change: the rounds and the shorten round start again and the text goes to the planner
 ///   ([`to_the_planner`]), taken with [`relay::sent_to`] the planner: it writes a new plan,
 ///   and a new card follows. No limit: each is the user's act. While the planner works it is
@@ -678,6 +682,7 @@ pub(crate) fn take_plan_answer(
         verdict,
         text,
         picks,
+        run_after,
         ..
     } = doc
     else {
@@ -729,6 +734,15 @@ pub(crate) fn take_plan_answer(
                 Ok(decisions) => decisions,
                 Err(note) => return again(note),
             };
+            // Issue #94: Run after waits for the PRs of the Items the card names.
+            let runs_after = if *run_after {
+                match plan_files::run_after(state, item_id, &card.overlaps) {
+                    Ok(first) => first,
+                    Err(note) => return again(note),
+                }
+            } else {
+                Vec::new()
+            };
             // Issue #87: Approve's text is the user's note, which starts no new plan round.
             let user_note = text
                 .as_deref()
@@ -746,6 +760,7 @@ pub(crate) fn take_plan_answer(
             let plan = it.plan.as_mut()?;
             plan.approved = Some(PlanApprover::User);
             plan.decisions = decisions;
+            plan.runs_after = runs_after;
             plan.note = user_note.map(str::to_owned);
             // The card's own wait goes; any other `next` (a hold, the planner's block) stays
             // for `startable_once_approved` to read.

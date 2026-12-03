@@ -32,7 +32,7 @@ use super::question::Question;
 use super::rating::PlanNeed;
 use super::routing::{self, FenceId};
 use super::worker::{Role, StartKind, TakenAnswer};
-use super::{plan_claims, worker_tools};
+use super::{plan_claims, plan_files, worker_tools};
 
 /// The last line of a planner's turn that holds a plan.
 pub(crate) const PLAN_DONE: &str = "PLAN: done";
@@ -192,6 +192,11 @@ pub struct WorkPlan {
     /// Run, a revise with no session). None in a plan stored before it: the planner Worker's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planner_ran_on: Option<routing::Tier>,
+    /// The Items whose PR the Item's Worker waits for (issue #94, `plan_files`): the Items its
+    /// Plan card named as changing the same files, when the user answered Run after. A plan
+    /// written again starts without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs_after: Vec<ItemId>,
 }
 
 impl WorkPlan {
@@ -213,6 +218,7 @@ impl WorkPlan {
             revising: None,
             note: None,
             planner_ran_on: None,
+            runs_after: Vec::new(),
         }
     }
 
@@ -848,6 +854,7 @@ pub(crate) fn planner_prompt(input: &PlannerInput<'_>) -> String {
         format!("- {NO_SEPARATOR}"),
         worker_tools::planner_rule(),
         plan_claims::planner_rule(),
+        plan_files::planner_rule(),
         plan_claims::RECOMMENDATION_RULE.to_owned(),
     ];
     if input.design_pick.is_some() {
@@ -1211,6 +1218,7 @@ mod tests {
                 revising: None,
                 note: None,
                 planner_ran_on: None,
+                runs_after: Vec::new(),
             }
         );
     }

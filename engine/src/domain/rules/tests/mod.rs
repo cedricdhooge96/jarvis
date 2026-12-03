@@ -140,6 +140,8 @@ mod if_fails;
 mod migrated_flows;
 /// User-flow P2 Task 3: the Plan card; the user approves every plan.
 mod plan;
+/// Issue #94: two Items of a batch plan to change the same file.
+mod plan_overlap;
 mod plan_review;
 /// Task 9: the Worker gets the plan; no Worker of an Item planned first starts without one.
 mod plan_start;

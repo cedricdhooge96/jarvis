@@ -55,6 +55,7 @@ use super::hold::answered;
 use super::ids::{BatchId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::{Class, GateWord, Gates, Item, WaitOwner, has_live_worker};
+use super::plan_files;
 use super::plan_review::review_in_flight;
 use super::pr_merge;
 use super::question::Question;
@@ -265,12 +266,17 @@ pub(crate) fn is_left_blocked(item: &Item) -> bool {
 /// starts it. An Agent that ran for it (the planner, whose plan waits for its review, its Plan
 /// card or its start) is no start of the Item: its `worker` holds the Agent, not its own Worker
 /// (the real P2 try of 2026-11-22 asked "it has not started" end cards in the plan stage).
+///
+/// An Item whose plan waits for another Item's PR (issue #94, `plan_files::is_wait_line`) is not
+/// queued: it waits on that Item, so it is asked the end card with it, and "Leave it blocked" on
+/// the other one lets it start.
 fn queued_to_start(item: &Item) -> bool {
     item.class == Class::Todo
         && item
             .worker
             .as_ref()
             .is_none_or(|worker| worker.role.is_some())
+        && !item.next.as_deref().is_some_and(plan_files::is_wait_line)
 }
 
 /// What Item `item` came to for its batch; none while it has not ended. `left_out`: a start

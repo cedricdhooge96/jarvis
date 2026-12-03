@@ -65,6 +65,7 @@ use super::ids::{InboxId, ItemId, RepoName, Timestamp};
 use super::inbox::{InboxDoc, UsageRules};
 use super::item::{Class, Item, ItemNumber, Worker, WorkerState, has_live_worker};
 use super::park::parked;
+use super::plan_files;
 use super::planner::{self, PlanStep};
 use super::question::{Question, StartWait};
 use super::rating::Design;
@@ -268,6 +269,9 @@ pub(crate) enum Held {
     /// writes in flight, failed or lost (`hold::holds_the_item`): its `next` says which, and
     /// stays.
     OnHoldStep(String),
+    /// Its plan runs after another Item of its batch that changes the same files (issue #94,
+    /// `plan_files::waits_for`): the line names that Item, whose PR it waits for.
+    After(String),
     /// Past the first gate's Yes a gate still decides the Item, or left it out (Plan 3B,
     /// Ruling 3B-P4): [`start_card::held_by_the_gate`]'s line.
     Gate(&'static str),
@@ -340,7 +344,10 @@ impl Held {
             Self::CloneFailed(machine, reason) => format!("{CLONE_FAILED_ON}{machine}: {reason}"),
             Self::Port => WAITS_FOR_PORT.to_owned(),
             Self::DevServer(reason) => format!("{DEV_SERVER_DOWN}{reason}; {DEV_SERVER_RETRY}"),
-            Self::ReportRead(line) | Self::OnHoldStep(line) | Self::Accounts(line) => line,
+            Self::ReportRead(line)
+            | Self::OnHoldStep(line)
+            | Self::Accounts(line)
+            | Self::After(line) => line,
             Self::Gate(line) => line.to_owned(),
             Self::Board => WAITS_FOR_THE_BOARD.to_owned(),
             Self::ReadsTheWindow => routing::READS_THE_WINDOW.to_owned(),
@@ -1189,6 +1196,8 @@ fn free_port(setup: &ResolvedSetup, held: &[u16], listening: &BTreeSet<u16>) -> 
 ///   open route or pick among them), and so is an open On Hold proposal (2C-U2); an Item at
 ///   an On Hold step (`hold::holds_the_item`: its `dependsOn` read, its writes in flight or
 ///   failed) is [`Held::OnHoldStep`];
+/// - a plan that runs after another Item whose PR has not merged is [`Held::After`] (issue
+///   #94, `plan_files::waits_for`), before any place is counted;
 /// - its repository's Setup not confirmed is [`Held::Setup`] (user-flow spec §10 rule 2);
 /// - an open trust `confirm` or reviewer `choice` of its repository this Run is
 ///   [`Held::Untrusted`] (a No'd one made the Item `blocked`: it is no `todo`);
@@ -1210,6 +1219,10 @@ fn free_port(setup: &ResolvedSetup, held: &[u16], listening: &BTreeSet<u16>) -> 
 /// `assumed` (a start card's rows, [`starts_now`]) are dispatched as if a Start admitted them:
 /// no card holds them, and the batch need not be past its first Start.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one chain of holds in their order; each is one branch"
+)]
 fn to_dispatch(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -1275,6 +1288,8 @@ fn to_dispatch(
             Some(Held::OnHoldStep(line.to_owned()))
         } else if let Some(line) = gate_hold(id) {
             Some(Held::Gate(line))
+        } else if let Some(line) = plan_files::waits_for(state, item) {
+            Some(Held::After(line))
         } else if waits_on_rating(state, inbox, id)
             || !hold::open_proposals(state, inbox, id).is_empty()
         {

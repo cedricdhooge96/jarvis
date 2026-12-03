@@ -1258,7 +1258,8 @@
                 "Name the endpoint in the PR body."
               ]
             ]
-          }
+          },
+          "overlaps": []
         },
         "askedAt": "2026-10-30T09:53:00.000Z"
       },
@@ -1397,7 +1398,8 @@
             ],
             "claims": [],
             "findings": []
-          }
+          },
+          "overlaps": []
         },
         "askedAt": "2026-10-30T09:53:00.000Z"
       },

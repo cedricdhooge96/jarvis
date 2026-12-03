@@ -153,6 +153,7 @@ use super::item::{
 use super::item::{GateWord, Gates, Pr, RoundCause};
 use super::park::parked;
 use super::plan_card;
+use super::plan_files;
 use super::plan_review;
 use super::planner::{self, StartPlan, WorkPlan};
 use super::pr_facts::{MergeMethod, PrFacts, PrRead, hud_of_with};
@@ -13249,6 +13250,8 @@ fn plan_review_again(state: &HudState, id: &ItemId, round: u8, now: &Timestamp) 
 ///   default, the lines [`plan_review::REVIEWER_APPROVES`] and
 ///   [`plan_review::APPROVED_AUTOMATIC`]); its commit's dispatch starts the Worker. A doubt, a
 ///   failed review or the Item's "Plan first" still asks the card.
+/// - The card names the other Items of the batch whose ready plan changes the same files
+///   (`plan_files::overlaps`, issue #94); an overlap asks the card on Automatic too.
 /// - A failed review while the reading shows the usage limit asks no card
 ///   ([`plan_review_again`], issue #78).
 fn plan_reviewed(
@@ -13314,9 +13317,16 @@ fn plan_reviewed(
         plan_card::PlanShape::of(&flow),
     );
     card.detail.findings = findings;
+    // Issue #94: the other plans of the batch that change the same files.
+    card.overlaps = plan_files::overlaps(state, id, &plan.text);
     // D8: step 5's "Who approves" set to Automatic takes the reviewer's `approve` as the plan's
-    // approval, with each point's default; the user's "Plan first" on the Item still asks.
-    if approves && !flow.plan_asks() && planner::plan_command(inbox, id, item) != Some(true) {
+    // approval, with each point's default; the user's "Plan first" on the Item still asks, and
+    // so does an overlap with another plan (issue #94).
+    if approves
+        && !flow.plan_asks()
+        && card.overlaps.is_empty()
+        && planner::plan_command(inbox, id, item) != Some(true)
+    {
         let item = next.items.get_mut(id)?;
         let plan = item.plan.as_mut()?;
         plan.reviewing = None;

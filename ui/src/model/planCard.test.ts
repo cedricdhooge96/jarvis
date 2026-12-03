@@ -257,4 +257,38 @@ describe("a planAnswer closes its plan question", () => {
   test("an answer to an earlier asking of the same id closes nothing", () => {
     expect(stored([entry({ questionAskedAt: "2026-10-27T09:00:00.000Z" })]).status).toBe("open");
   });
+
+  test("a Run after says so (issue #94)", () => {
+    expect(stored([entry({ verdict: "approve", picks: [0], runAfter: true })])).toMatchObject({ status: "answered", answer: "Approved, run after" });
+  });
+});
+
+describe("two plans that change the same file (issue #94)", () => {
+  const overlaps = [{ item: "acme-demo-16" as StoredItem["id"], name: "#16", title: "Sort the orders", files: ["orders/List.tsx", "lib/csv.ts"] }];
+
+  test("an overlap names the other Item and each file, and offers Run after it", () => {
+    const card = planCard(withCard({ overlaps }), ITEM);
+
+    expect(card.overlap).toEqual({
+      label: "Also changed by #16",
+      lines: ["Also changed by #16: orders/List.tsx", "Also changed by #16: lib/csv.ts"],
+      runAfter: "Run after #16",
+    });
+  });
+
+  test("two Items are both named", () => {
+    const two = [...overlaps, { item: "acme-demo-17" as StoredItem["id"], name: "#17", title: "Filter the orders", files: ["lib/csv.ts"] }];
+
+    expect(planCard(withCard({ overlaps: two }), ITEM).overlap).toMatchObject({ label: "Also changed by #16 and #17", runAfter: "Run after #16 and #17" });
+  });
+
+  test("a card with no overlap offers no Run after", () => {
+    expect(planCard(withCard({ overlaps: [] }), ITEM).overlap).toBeNull();
+  });
+
+  test("Run after is an Approve with runAfter; a plain Approve has none", () => {
+    const question = withCard({ overlaps });
+    expect(inboxPlanAnswer(question, { verdict: "approve", picks: [0], runAfter: true }, 1).runAfter).toBe(true);
+    expect("runAfter" in inboxPlanAnswer(question, { verdict: "approve", picks: [0] }, 1)).toBe(false);
+  });
 });

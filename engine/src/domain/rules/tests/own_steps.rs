@@ -1033,6 +1033,7 @@ fn approved_plan() -> crate::domain::planner::WorkPlan {
         revising: None,
         note: None,
         planner_ran_on: None,
+        runs_after: Vec::new(),
     }
 }
 

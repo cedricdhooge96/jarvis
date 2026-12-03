@@ -42,7 +42,7 @@ use super::question::Question;
 use super::routing::{self, Bounds, FenceId, RoutedRole, Tier};
 use super::rules::Work;
 use super::worker::TakenAnswer;
-use super::{plan_claims, worker_tools};
+use super::{plan_claims, plan_files, worker_tools};
 
 /// The reviewer's word on a plan.
 // The variants carry no doc comments: `schemars` writes a documented unit variant as a `oneOf`
@@ -291,6 +291,7 @@ pub(crate) fn plan_review_prompt(input: &ReviewInput<'_>) -> String {
             .to_owned(),
         worker_tools::reviewer_rule(),
         plan_claims::reviewer_rule(),
+        plan_files::reviewer_rule(),
     ];
     if input.request.is_some() {
         rules.push(
