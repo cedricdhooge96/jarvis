@@ -499,6 +499,40 @@ describe("Jarvis publishes or answers (Ruling R47)", () => {
   });
 });
 
+/*
+ * Issue #30 (the owner's comment of 2026-12-02): after the Worker's `QA:` line the engine keeps it `blocked` while the
+ * QA author writes the tests (up to 15 minutes, again on each round after a Fail). Jarvis acts there, and the user's
+ * QA card comes next: WORKING · QA PLAN, never BLOCKED. A dev server that did not start and a failed author are blocks.
+ */
+describe("Jarvis writes the QA plan (issue #30)", () => {
+  const writing = {
+    ...item,
+    worker: { ...ON_HOST, state: "blocked" },
+    step: "qa",
+    next: linesJson.waitsForTheQaPlan,
+  } satisfies Pick<Item, "class" | "worker" | "pr" | "next" | "step">;
+
+  test("the QA author's run is WORKING · QA PLAN", () => {
+    expect(cellState(writing, NO_FACTS)).toEqual(state("WORKING", "QA PLAN"));
+    expect(jarvisActText(writing)).toBe("Jarvis writes the QA plan");
+  });
+
+  test("on a PR's round it is Jarvis's move too, and a cherry-pick keeps its badge", () => {
+    const onPr = { ...writing, class: "in-review" as const, pr: pr(["ok", "ok", "ok", "na"], "you") };
+    expect(cellState({ ...writing, class: "cherry-pick" }, NO_FACTS)).toEqual(state("WORKING", "QA PLAN", "CP"));
+    expect(prMoveOf(onPr)).toMatchObject({ owner: "jarvis", text: "Jarvis writes the QA plan", tone: "progress" });
+  });
+
+  test("the open QA card is QA, over the author's line", () => {
+    expect(cellState(writing, facts({ asks: ["qa"] }))).toEqual(state("QA"));
+  });
+
+  test("a dev server that did not start and a failed author are BLOCKED: their line says what ends it", () => {
+    expect(cellState({ ...writing, next: "dev server did not start: port 3112 is taken; the QA plan waits for it" }, NO_FACTS)).toEqual(state("BLOCKED"));
+    expect(cellState({ ...writing, next: "QA author failed: timed out" }, NO_FACTS)).toEqual(state("BLOCKED"));
+  });
+});
+
 describe("phoneWord", () => {
   test.each<[CellWord, string]>([
     ["QUESTION", "ASK"],

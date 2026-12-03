@@ -30,8 +30,11 @@ export function stepHold(item: Pick<Item, "next">): "USAGE" | "PAUSED" | null {
   return next.startsWith(linesJson.paused) ? "PAUSED" : null;
 }
 
-/** What Jarvis does on an Item while its Worker waits: its cell's second word under WORKING (board 0.1). */
-export type JarvisAct = "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING";
+/**
+ * What Jarvis does on an Item while its Worker waits: its cell's second word under WORKING (board 0.1). Board 0.1 names
+ * no word for the QA author's run, so QA PLAN is the HUD's (issue #30), as PUBLISH is.
+ */
+export type JarvisAct = "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN";
 
 /**
  * The leads of the `next` lines of a review block: "review did not run: <reason>" and "review still finds: <first
@@ -47,11 +50,16 @@ const REVIEW_BLOCKS: readonly string[] = [linesJson.reviewDidNotRun, linesJson.r
  * checks the round's replies. Null otherwise: a publish block and the guard's hold keep the step, not the lines.
  * `REVIEW` while the Review step runs (Ruling R20): the step is `review`, whatever the Worker's state (the engine keeps
  * it `blocked` while the reviewers run), unless a review block holds it: a failed Worker or a block's `next` line, or the
- * usage hold or the pause holds it (`stepHold`, issue #102).
+ * usage hold or the pause holds it (`stepHold`, issue #102). `QA PLAN` while the QA author writes the tests after the
+ * Worker's `QA:` line (issue #30): the engine's "waits for the QA plan", at any step (a PR's round too). The author's
+ * usage hold, its failure and a dev server that did not start write other lines.
  */
 export function jarvisActs(item: Pick<Item, "step" | "next" | "pr" | "worker">): JarvisAct | null {
   if (runsTheChecks(item)) {
     return "CHECKS";
+  }
+  if (item.next === linesJson.waitsForTheQaPlan) {
+    return "QA PLAN";
   }
   if (item.step === "review") {
     const next = item.next ?? "";
@@ -86,6 +94,8 @@ export function jarvisActText(item: Pick<Item, "step" | "next" | "pr" | "worker"
         return "Jarvis answers the review threads";
       }
       return item.next === linesJson.checksWhichRepliesLanded ? "Jarvis checks which replies landed" : "Jarvis pushes the fix";
+    case "QA PLAN":
+      return "Jarvis writes the QA plan";
     case null:
       return null;
   }
