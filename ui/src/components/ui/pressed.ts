@@ -19,6 +19,8 @@ export const PRESSED = {
   plan: "pressed:border-state-plan pressed:bg-state-plan pressed:text-fg-on-fill",
   /** Pass, unmarked: it fills green. */
   success: "pressed:border-success pressed:bg-success pressed:text-fg-on-fill",
+  /** Not testable, unmarked (issue #82): it fills with the muted tone. */
+  muted: "pressed:border-fg-muted pressed:bg-fg-muted pressed:text-fg-on-fill",
   /** A control filled at rest (the primary button, a marked verdict): one step past its hover, to the pressed highlight. */
   filled: "pressed:border-pressed pressed:bg-pressed pressed:text-fg-on-fill",
   /** The attention button, tinted at rest and filled on hover: filled, edged in the pressed highlight. */

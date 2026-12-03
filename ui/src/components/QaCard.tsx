@@ -1,15 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
 import { inboxAnswer, inboxCommand } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
-import { qaAnswer, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark } from "../model/questionCard";
+import { lacksReason, qaAnswer, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
 import type { HostView } from "../protocol/generated/HostView";
 import type { QaTest as Test } from "../protocol/generated/QaTest";
-import type { QaVerdict } from "../protocol/generated/QaVerdict";
 import { useAssets, useAttach } from "../hooks/useAttach";
 import { useReply } from "../hooks/useReply";
 import { Attach } from "./Attach";
@@ -29,8 +28,10 @@ export type QaCardProps = QuestionCardProps & { card: Plan };
 /**
  * A QA card: the QA agent's test plan for a worker's change, where
  * to run it, and every test shut to a line but the open one (the first unmarked, or the one the
- * user opened). A Pass folds the test and opens the next; a Fail opens its note, and Next (or Ctrl or Cmd with Enter
- * in the note) folds it so, its row showing the note. Send results writes the marks as the answer once every test is marked or one
+ * user opened). A Pass folds the test and opens the next; a Fail or a Not testable opens its note, and Next (or Ctrl
+ * or Cmd with Enter in the note) folds it so, its row showing the note. Issue #82: the open test always shows its
+ * note: optional before a Pass (typed first, it goes with the pass), "What went wrong" on a Fail, and the required
+ * reason on a Not testable, without which neither Next nor Send results goes. Send results writes the marks as the answer once every test is marked or one
  * fails, with the files picked through the paperclip before it. The marks, the notes and the open test live above the card (`useQuestionMemory`), so they
  * stay while another Item is selected.
  *
@@ -45,6 +46,8 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
   const assets = useAssets();
   const marks = memory.qaMarks(card.id);
   const openId = memory.qaOpenTest(card.id);
+  // A note typed on a test not yet marked: its verdict takes it. Only the open test's field writes it.
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   // Where the focus goes once the press re-rendered the card.
   const focusNext = useRef<string | null>(null);
   useEffect(() => {
@@ -67,10 +70,10 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
   /** The test's mark as the card shows it: the user's, else the one the automated run or an earlier round pre-filled. */
   const shownMark = (testId: string) => progress.rows.find(({ test }) => test.id === testId)?.mark ?? null;
 
-  /** Opens a shut test: at its note when it failed, else at its Pass. */
+  /** Opens a shut test: at its note when it failed or is not testable, else at its Pass. */
   function open(testId: string) {
     memory.setQaOpenTest(card.id, testId);
-    focusNext.current = shownMark(testId)?.verdict === "fail" ? `qa-note-${testKey(testId)}` : `qa-pass-${testKey(testId)}`;
+    focusNext.current = keepsOpen(shownMark(testId)?.verdict) ? `qa-note-${testKey(testId)}` : `qa-pass-${testKey(testId)}`;
   }
 
   /** Folds the open test (its Pass, or Next on its Fail) and moves on to the next test's Pass, else to Send results. */
@@ -80,10 +83,10 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
     focusNext.current = nextOpen === null ? `qa-send-${card.id}` : `qa-pass-${testKey(nextOpen)}`;
   }
 
-  function markTest(testId: string, verdict: QaVerdict) {
-    const mark: QaMark = { verdict, note: shownMark(testId)?.note ?? "" };
+  function markTest(testId: string, verdict: QaMarkVerdict) {
+    const mark: QaMark = { verdict, note: shownMark(testId)?.note ?? drafts.get(testId) ?? "" };
     memory.setQaMark(card.id, testId, mark);
-    if (verdict === "fail") {
+    if (keepsOpen(verdict)) {
       memory.setQaOpenTest(card.id, testId);
       focusNext.current = `qa-note-${testKey(testId)}`;
       return;
@@ -121,6 +124,8 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
     const mark = shownMark(testId);
     if (mark) {
       memory.setQaMark(card.id, testId, { ...mark, note: text });
+    } else {
+      setDrafts((previous) => new Map(previous).set(testId, text));
     }
   }
 
@@ -152,7 +157,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
             >
               {automatedOf(test)}
               <QaTest.Verdicts>
-                {(["pass", "fail"] as const).map((verdict) => (
+                {(["pass", "fail", "untestable"] as const).map((verdict) => (
                   <QaTest.Verdict
                     key={verdict}
                     verdict={verdict}
@@ -167,32 +172,37 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
                   />
                 ))}
               </QaTest.Verdicts>
-              {mark?.verdict === "fail" ? (
-                <>
-                  <TextArea
-                    label={`What went wrong in ${test.id}`}
-                    id={`qa-note-${testKey(test.id)}`}
-                    data-qa-note=""
-                    data-question={card.id}
-                    data-test={test.id}
-                    rows={3}
-                    {...attach.pasteProps}
-                    value={mark.note}
-                    disabled={isLocked}
-                    onChange={(event) => note(test.id, event.target.value)}
-                    onKeyDown={(event) => {
-                      // Enter keeps the note's line break (a phone's keyboard has no other key for one); Ctrl or Cmd with it is Next.
-                      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
-                        event.preventDefault();
-                        fold(marks);
-                      }
-                    }}
-                  />
-                  <Button id={`qa-next-${testKey(test.id)}`} data-action="qa-next" data-question={card.id} data-test={test.id} disabled={isLocked} onClick={() => fold(marks)}>
-                    {/* Done when no test is left unmarked: the fold goes on to Send results. */}
-                    {qaNextOpen(card.tests, marks) === null ? "Done" : "Next"}
-                  </Button>
-                </>
+              <TextArea
+                label={noteLabel(test.id, mark?.verdict)}
+                id={`qa-note-${testKey(test.id)}`}
+                data-qa-note=""
+                data-question={card.id}
+                data-test={test.id}
+                rows={mark ? 3 : 2}
+                {...attach.pasteProps}
+                value={mark?.note ?? drafts.get(test.id) ?? ""}
+                disabled={isLocked}
+                onChange={(event) => note(test.id, event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter keeps the note's line break (a phone's keyboard has no other key for one); Ctrl or Cmd with it is Next.
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && keepsOpen(mark?.verdict) && !lacksReason(mark)) {
+                    event.preventDefault();
+                    fold(marks);
+                  }
+                }}
+              />
+              {keepsOpen(mark?.verdict) ? (
+                <Button
+                  id={`qa-next-${testKey(test.id)}`}
+                  data-action="qa-next"
+                  data-question={card.id}
+                  data-test={test.id}
+                  disabled={isLocked || lacksReason(mark)}
+                  onClick={() => fold(marks)}
+                >
+                  {/* Done when no test is left unmarked: the fold goes on to Send results. */}
+                  {qaNextOpen(card.tests, marks) === null ? "Done" : "Next"}
+                </Button>
               ) : null}
             </QaTest.Open>
           ) : (
@@ -202,7 +212,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               title={test.title}
               verdict={mark?.verdict ?? null}
               // The automated run's own evidence shows once, in its result under the row.
-              failNote={mark?.verdict === "fail" && mark.note.trim() && mark.note.trim() !== test.automated?.evidence ? mark.note.trim() : null}
+              note={mark?.note.trim() && mark.note.trim() !== test.automated?.evidence ? mark.note.trim() : null}
               id={`qa-${testKey(test.id)}`}
               data-action="qa-open"
               data-question={card.id}
@@ -228,7 +238,11 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
         >
           Send results
         </Button>
-        {progress.canSend ? null : <span className="text-fg-muted">Mark every test, or fail one, to send.</span>}
+        {progress.canSend ? null : (
+          <span className="text-fg-muted">
+            {progress.rows.some(({ mark }) => lacksReason(mark)) ? "Give each Not testable test its reason to send." : "Mark every test, or fail one, to send."}
+          </span>
+        )}
       </div>
       <Attach.Files attach={attach} />
       {question.relayNote ? <Card.Note>{question.relayNote}</Card.Note> : null}
@@ -276,14 +290,15 @@ function PlanHead({ question, item, hosts, role, card }: PlanPartProps) {
   );
 }
 
-/** "2 of 5 tested · 1 pass · 1 fail". */
-function Tally({ marked, passed, failed, total }: { marked: number; passed: number; failed: number; total: number }) {
+/** "2 of 5 tested · 1 pass · 1 fail · 1 not testable": a Not testable test is never counted as tested (issue #82). */
+function Tally({ tested, passed, failed, untestable, total }: { tested: number; passed: number; failed: number; untestable: number; total: number }) {
   return (
     <p className="m-0 flex gap-4 font-mono text-xs tracking-widest text-fg-muted uppercase">
       {/* One text run: split text nodes shape the letter-spaced line differently. */}
-      <span>{`${marked} of ${total} tested`}</span>
+      <span>{`${tested} of ${total} tested`}</span>
       {passed > 0 ? <Ink tone="success">{passed} pass</Ink> : null}
       {failed > 0 ? <Ink tone="danger">{failed} fail</Ink> : null}
+      {untestable > 0 ? <span>{untestable} not testable</span> : null}
     </p>
   );
 }
@@ -300,8 +315,8 @@ export function AnsweredQaCard({ question, item, hosts, role, isEntering, card }
   const assets = useAssets();
   const marks = qaMarksOf(card.tests, question.answer ?? "");
   const rows = card.tests.map((test) => ({ test, mark: marks.get(test.id) ?? null }));
-  const count = (verdict: QaVerdict) => rows.filter(({ mark }) => mark?.verdict === verdict).length;
-  const [passed, failed] = [count("pass"), count("fail")];
+  const count = (verdict: QaMarkVerdict) => rows.filter(({ mark }) => mark?.verdict === verdict).length;
+  const [passed, failed, untestable] = [count("pass"), count("fail"), count("untestable")];
   return (
     <Card kind={card.ask} entering={isEntering} waits={false} data-testid={`question-${card.id}`}>
       <PlanHead question={question} item={item} hosts={hosts} role={role} card={card} />
@@ -315,13 +330,30 @@ export function AnsweredQaCard({ question, item, hosts, role, isEntering, card }
             steps={test.steps}
             expected={test.expected}
             verdict={mark?.verdict ?? null}
-            failNote={mark?.verdict === "fail" && mark.note ? mark.note : null}
+            note={mark?.note ? mark.note : null}
           />
         ))}
       </QaTest>
-      <Tally marked={passed + failed} passed={passed} failed={failed} total={card.tests.length} />
+      <Tally tested={passed + failed} passed={passed} failed={failed} untestable={untestable} total={card.tests.length} />
       <Attachments items={question.attachments ?? []} getAsset={assets.get} />
       {question.relayNote ? <Card.Note>{question.relayNote}</Card.Note> : null}
     </Card>
   );
+}
+
+/** Whether a test marked `verdict` stays open at its note: a Fail and a Not testable do, a Pass folds at once. */
+function keepsOpen(verdict: QaMarkVerdict | undefined): boolean {
+  return verdict === "fail" || verdict === "untestable";
+}
+
+/** The open test's note field's label, by its mark (issue #82). */
+function noteLabel(testId: string, verdict: QaMarkVerdict | undefined): string {
+  switch (verdict) {
+    case "fail":
+      return `What went wrong in ${testId}`;
+    case "untestable":
+      return `Why ${testId} cannot be tested`;
+    default:
+      return `Note on ${testId} (optional)`;
+  }
 }

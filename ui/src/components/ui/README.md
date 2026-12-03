@@ -368,9 +368,11 @@ Notes:
   caller's `onKeyDown` runs before the arrow keys, which step unless it prevented the default.
   On the phone its box is 160 by 46, so the buttons and the value are 44 tall inside its border.
 - `QaTest`: a shut test is a button (`aria-expanded="false"`) that opens it; it sets its own
-  leading (Ruling 5d). Pass and Fail are toggles (`aria-pressed`).
+  leading (Ruling 5d). Pass, Fail and Not testable are toggles (`aria-pressed`); Not testable
+  (issue #82) wears the muted tone, as nobody acts on it.
   `QaTest.Result` is an answered plan's test, whole and read-only: nothing to press, its verdict
-  word ("Not tested" without one) and a FAIL's note with its line breaks.
+  word ("Not tested" without one) and its note with its line breaks. A shut or answered test shows
+  the note of any verdict: red on a Fail, muted on a Pass or a Not testable.
   Issue #67: `QaTest.Automated` is one test's automated QA result (its verdict word in the
   verdict's tone, the evidence line, the screenshot's thumbnail the caller passes), edged in the
   QA colour, under a shut row (the row's `children`, outside its button) or in an open test;

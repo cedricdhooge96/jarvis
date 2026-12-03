@@ -9,15 +9,15 @@ afterEach(unmountAll);
 test("QaTest shuts each test to a line and opens one with its steps, the expected result, and Pass and Fail", () => {
   render(
     <QaTest>
-      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null} />
-      <QaTest.Shut testId="QA2" title="runs.csv holds the visible rows" verdict="fail" failNote="All 240 runs." />
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" note={null} />
+      <QaTest.Shut testId="QA2" title="runs.csv holds the visible rows" verdict="fail" note="All 240 runs." />
       <QaTest.Open testId="QA3" title="Columns keep the table's order" meta="A3 · admin" steps={["Press Export.", "Open runs.csv."]} expected="One header row.">
         <QaTest.Verdicts>
           <QaTest.Verdict verdict="pass" pressed={false} />
           <QaTest.Verdict verdict="fail" pressed />
         </QaTest.Verdicts>
       </QaTest.Open>
-      <QaTest.Shut testId="QA4" title="No rows" verdict={null} failNote={null} />
+      <QaTest.Shut testId="QA4" title="No rows" verdict={null} note={null} />
     </QaTest>,
   );
   const list = screen.getByRole("list", { name: "Tests" });
@@ -51,9 +51,9 @@ test("QaTest shuts each test to a line and opens one with its steps, the expecte
 test("QaTest.Result shows a test of an answered plan whole: its steps, the expected result and its verdict, nothing to press", () => {
   render(
     <QaTest>
-      <QaTest.Result testId="QA1" title="Export sits above the table" meta="A1 · admin" steps={["Open /runs."]} expected="An Export button." verdict="pass" failNote={null} />
-      <QaTest.Result testId="QA2" title="runs.csv holds the visible rows" meta="" steps={["Filter.", "Press Export."]} expected="One row per run." verdict="fail" failNote={"All 240 runs.\nThe filter is lost."} />
-      <QaTest.Result testId="QA3" title="Columns keep the table's order" meta="" steps={[]} expected="" verdict={null} failNote={null} />
+      <QaTest.Result testId="QA1" title="Export sits above the table" meta="A1 · admin" steps={["Open /runs."]} expected="An Export button." verdict="pass" note={null} />
+      <QaTest.Result testId="QA2" title="runs.csv holds the visible rows" meta="" steps={["Filter.", "Press Export."]} expected="One row per run." verdict="fail" note={"All 240 runs.\nThe filter is lost."} />
+      <QaTest.Result testId="QA3" title="Columns keep the table's order" meta="" steps={[]} expected="" verdict={null} note={null} />
     </QaTest>,
   );
   const list = screen.getByRole("list", { name: "Tests" });
@@ -69,6 +69,42 @@ test("QaTest.Result shows a test of an answered plan whole: its steps, the expec
   expect(getComputedStyle(note).whiteSpace).toBe("pre-line");
   expect(getComputedStyle(failed as HTMLElement).borderTopColor).toBe("rgb(255, 90, 102)");
   expect(unmarked?.textContent).toBe("QA3Columns keep the table's orderNot tested");
+});
+
+// Issue #82: Not testable is a third verdict, in the muted tone (nobody acts on it), and a note shows under any
+// verdict's title: muted on a pass and a Not testable, red on a fail.
+test("QaTest has a third verdict, Not testable, and shows a note under any verdict", () => {
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" note="Only on Chrome." />
+      <QaTest.Shut testId="QA2" title="runs.csv holds the visible rows" verdict="untestable" note="Needs a second account." />
+      <QaTest.Open testId="QA3" title="Columns keep the table's order" meta="" steps={[]} expected="">
+        <QaTest.Verdicts>
+          <QaTest.Verdict verdict="pass" pressed={false} />
+          <QaTest.Verdict verdict="fail" pressed={false} />
+          <QaTest.Verdict verdict="untestable" pressed />
+        </QaTest.Verdicts>
+      </QaTest.Open>
+      <QaTest.Result testId="QA4" title="No rows" meta="" steps={[]} expected="" verdict="untestable" note="Unit tests only." />
+    </QaTest>,
+  );
+  const list = screen.getByRole("list", { name: "Tests" });
+  const [passed, untestable, open, result] = within(list).getAllByRole("listitem").filter((item) => item.parentElement === list) as HTMLElement[];
+
+  expect(within(passed as HTMLElement).getByRole("button").textContent).toBe("QA1Export sits above the tableOnly on Chrome.Pass");
+  expect(getComputedStyle(within(passed as HTMLElement).getByText("Only on Chrome.")).color).toBe("rgb(143, 166, 186)");
+  expect(within(untestable as HTMLElement).getByRole("button").textContent).toBe("QA2runs.csv holds the visible rowsNeeds a second account.Not testable");
+  expect(getComputedStyle(within(untestable as HTMLElement).getByRole("button")).borderTopColor).toBe("rgb(143, 166, 186)");
+  const button = within(open as HTMLElement).getByRole("button", { name: "Not testable" });
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  expect(getComputedStyle(button).backgroundColor).toBe("rgb(143, 166, 186)");
+  // Pass and Fail side by side as on board 5.12; Not testable takes the whole row under them, so its words never break.
+  const pass = within(open as HTMLElement).getByRole("button", { name: "Pass" }).getBoundingClientRect();
+  const fail = within(open as HTMLElement).getByRole("button", { name: "Fail" }).getBoundingClientRect();
+  expect(pass.top).toBe(fail.top);
+  expect(button.getBoundingClientRect().top).toBeGreaterThan(pass.bottom);
+  expect(Math.round(button.getBoundingClientRect().width)).toBe(Math.round(fail.right - pass.left));
+  expect(result?.textContent).toBe("QA4No rowsNot testableUnit tests only.");
 });
 
 /**
@@ -101,8 +137,8 @@ test("QaTest keeps a fail note's line breaks and wraps a long URL inside its row
   const note = `The rows are not filtered.\n${url}`;
   render(
     <QaTest>
-      <QaTest.Shut testId="QA1" title="runs.csv holds the visible rows" verdict="fail" failNote={note} />
-      <QaTest.Result testId="QA2" title="Columns keep the table's order" meta="" steps={[]} expected="" verdict="fail" failNote={note} />
+      <QaTest.Shut testId="QA1" title="runs.csv holds the visible rows" verdict="fail" note={note} />
+      <QaTest.Result testId="QA2" title="Columns keep the table's order" meta="" steps={[]} expected="" verdict="fail" note={note} />
     </QaTest>,
   );
   await atWindow(PHONE_WINDOW, () => {
@@ -124,7 +160,7 @@ test.each([
 ] as const)("QaTest rows share one grid on a %s: ring, id and title on one line, the open test's parts under the title", async (_size, size) => {
   render(
     <QaTest>
-      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null} />
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" note={null} />
       <QaTest.Open testId="QA2" title="runs.csv holds the visible rows" meta="A2 · admin" steps={["Filter the runs.", "Press Export."]} expected="One row per visible run.">
         <QaTest.Verdicts>
           <QaTest.Verdict verdict="pass" pressed={false} />
@@ -132,7 +168,7 @@ test.each([
         </QaTest.Verdicts>
         <p>The note of a failed test</p>
       </QaTest.Open>
-      <QaTest.Result testId="QA3" title="Columns keep the table's order" meta="" steps={["Open runs.csv."]} expected="The table's order." verdict="fail" failNote="Swapped." />
+      <QaTest.Result testId="QA3" title="Columns keep the table's order" meta="" steps={["Open runs.csv."]} expected="The table's order." verdict="fail" note="Swapped." />
     </QaTest>,
   );
   await atWindow(size, () => {
@@ -191,9 +227,9 @@ function contrast(foreground: string, background: string): number {
 test("a shut test's id is in the QA colour, readable on its row, and a marked one keeps its verdict's colour", () => {
   render(
     <QaTest>
-      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null} />
-      <QaTest.Shut testId="QA2" title="runs.csv holds the visible rows" verdict="fail" failNote={null} />
-      <QaTest.Shut testId="QA3" title="No rows" verdict={null} failNote={null} />
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" note={null} />
+      <QaTest.Shut testId="QA2" title="runs.csv holds the visible rows" verdict="fail" note={null} />
+      <QaTest.Shut testId="QA3" title="No rows" verdict={null} note={null} />
     </QaTest>,
   );
   for (const id of ["QA1", "QA2", "QA3"]) {
@@ -209,12 +245,12 @@ test("a shut test's id is in the QA colour, readable on its row, and a marked on
 test("QaTest.Automated shows a test's automated verdict in its tone, its evidence and its thumbnail, under a shut row outside its button", () => {
   render(
     <QaTest>
-      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" failNote={null}>
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" note={null}>
         <QaTest.Automated verdict="passed" evidence="Export is above the table.">
           <span data-testid="thumb">thumb</span>
         </QaTest.Automated>
       </QaTest.Shut>
-      <QaTest.Shut testId="QA2" title="No rows" verdict={null} failNote={null}>
+      <QaTest.Shut testId="QA2" title="No rows" verdict={null} note={null}>
         <QaTest.Automated verdict="blocked" evidence="No filter had zero runs." />
       </QaTest.Shut>
     </QaTest>,

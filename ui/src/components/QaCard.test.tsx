@@ -208,6 +208,47 @@ describe("Next on a failed test", () => {
   });
 });
 
+describe("Not testable and a note on a pass (issue #82)", () => {
+  const TWO = { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake } as Extract<Question, { kind: "qa" }>;
+  const WITH_TWO = seedWith({ questions: { [ID]: { ...TWO, tests: TWO.tests.slice(0, 2) } } });
+
+  test("a Not testable test needs its reason, is not counted as tested, and is sent as NOT TESTABLE", async () => {
+    const app = mountApp({ fixture: WITH_TWO });
+    await screen.findByTestId(`question-${ID}`);
+    await userEvent.click(mark("Pass"));
+    await userEvent.click(within(openTest()).getByRole("button", { name: "Not testable" }));
+
+    const reason = within(openTest()).getByRole("textbox", { name: "Why QA2 cannot be tested" });
+    expect(document.activeElement).toBe(reason);
+    expect(within(openTest()).getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled).toBe(true);
+    expect(sendResults().disabled).toBe(true);
+    expect(card().textContent).toContain("Give each Not testable test its reason to send.");
+
+    await userEvent.type(reason, "Only unit tests reach it.");
+    await userEvent.click(within(openTest()).getByRole("button", { name: "Done" }));
+
+    expect(within(card()).getByRole("button", { name: /^QA2/ }).textContent).toMatch(/Only unit tests reach it\.Not testable$/);
+    expect(card().textContent).toContain("1 of 2 tested1 pass1 not testable");
+    await userEvent.click(sendResults());
+    await waitFor(() => expect(answers(app)).toHaveLength(1));
+    expect(answers(app)[0]).toMatchObject({ answer: "QA1 PASS\nQA2 NOT TESTABLE: Only unit tests reach it." });
+  });
+
+  test("a note typed before Pass goes with the pass, and its row shows it", async () => {
+    const app = mountApp({ fixture: WITH_TWO });
+    await screen.findByTestId(`question-${ID}`);
+
+    await userEvent.type(within(openTest()).getByRole("textbox", { name: "Note on QA1 (optional)" }), "Only on Chrome.");
+    await userEvent.click(mark("Pass"));
+    await userEvent.click(mark("Pass"));
+
+    expect(within(card()).getByRole("button", { name: /^QA1/ }).textContent).toMatch(/Only on Chrome\.Pass$/);
+    await userEvent.click(sendResults());
+    await waitFor(() => expect(answers(app)).toHaveLength(1));
+    expect(answers(app)[0]).toMatchObject({ answer: "QA1 PASS: Only on Chrome.\nQA2 PASS" });
+  });
+});
+
 test("keeps the QA marks, a fail note and the open test while another item is selected", async () => {
   mountApp({ fixture: seedWith({ items: { "acme-demo-102": OTHER_ITEM }, questions: { [ID]: { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake } as Question } }) });
   await screen.findByTestId(`question-${ID}`);

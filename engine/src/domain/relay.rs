@@ -48,7 +48,8 @@ use super::worker::{WorkerName, is_input_wait, resume_argv};
 /// deliver to.
 pub(crate) const NO_WORKER_NO_BRANCH: &str = "no worker and no branch";
 
-/// The note of a `qa` answer whose lines are not `QA<k> PASS` or `QA<k> FAIL: <note>`.
+/// The note of a `qa` answer whose lines are not `QA<k> PASS`, `QA<k> FAIL: <note>` or
+/// `QA<k> NOT TESTABLE: <reason>` ([`qa_lines`]).
 pub(crate) const NOT_A_QA_RESULT: &str = "not a QA result";
 
 /// The `next` of an Item whose Worker's `QA:` line waits for the QA author's plan.
@@ -645,33 +646,47 @@ pub(crate) fn queued<'a>(
     docs
 }
 
-/// One line of a `qa` answer.
+/// One line of a `qa` answer: a test's verdict and the tester's note on it (issue #82).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum QaLine {
-    /// `QA<k> PASS`: the test's id.
-    Pass(String),
+    /// `QA<k> PASS`, or `QA<k> PASS: <note>`: the test's id and the tester's note, if any.
+    Pass(String, Option<String>),
     /// `QA<k> FAIL: <note>`: the test's id and the note.
     Fail(String, String),
+    /// `QA<k> NOT TESTABLE: <reason>`: the tester could not run the test, and why. It is no
+    /// pass and no fail: it asks the Worker for no fix, and the PR body lists it apart.
+    NotTestable(String, String),
 }
 
 impl QaLine {
     /// The line as the HUD wrote it.
     fn line(&self) -> String {
         match self {
-            Self::Pass(id) => format!("{id} PASS"),
+            Self::Pass(id, None) => format!("{id} PASS"),
+            Self::Pass(id, Some(note)) => format!("{id} PASS: {note}"),
             Self::Fail(id, note) => format!("{id} FAIL: {note}"),
+            Self::NotTestable(id, reason) => format!("{id} NOT TESTABLE: {reason}"),
+        }
+    }
+
+    /// The line's note, when it has one that a next line may go on.
+    fn note_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Pass(_, note) => note.as_mut(),
+            Self::Fail(_, note) | Self::NotTestable(_, note) => Some(note),
         }
     }
 }
 
-/// The lines of a `qa` answer: one per non-empty line, `QA<k> PASS` or `QA<k> FAIL: <note>`
-/// (`k` digits, the note not blank). A line of neither form right after a FAIL (or its
-/// continuation) is the rest of that note, joined by a line break: the HUD's `qaAnswer` keeps
-/// a note typed over several lines as it is. Anything else, or no line, is
-/// [`NOT_A_QA_RESULT`].
+/// The lines of a `qa` answer: one per non-empty line, `QA<k> PASS` (or `QA<k> PASS: <note>`),
+/// `QA<k> FAIL: <note>` or `QA<k> NOT TESTABLE: <reason>` (`k` digits; a FAIL's note and a
+/// NOT TESTABLE's reason not blank, a blank PASS note no note). A line of no such form right
+/// after a line with a note (or its continuation) is the rest of that note, joined by a line
+/// break: the HUD's `qaAnswer` keeps a note typed over several lines as it is. Anything else,
+/// or no line, is [`NOT_A_QA_RESULT`].
 ///
 /// # Errors
-/// [`NOT_A_QA_RESULT`] when a line is neither form nor a FAIL note's continuation, or the
+/// [`NOT_A_QA_RESULT`] when a line is of no such form nor a note's continuation, or the
 /// answer has none.
 pub(crate) fn qa_lines(answer: &str) -> Result<Vec<QaLine>, &'static str> {
     let mut lines: Vec<QaLine> = Vec::new();
@@ -682,7 +697,7 @@ pub(crate) fn qa_lines(answer: &str) -> Result<Vec<QaLine>, &'static str> {
     {
         if let Some(parsed) = qa_line(line) {
             lines.push(parsed);
-        } else if let Some(QaLine::Fail(_, note)) = lines.last_mut() {
+        } else if let Some(note) = lines.last_mut().and_then(QaLine::note_mut) {
             note.push('\n');
             note.push_str(line);
         } else {
@@ -702,11 +717,25 @@ fn qa_line(line: &str) -> Option<QaLine> {
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
+    let id = id.to_owned();
     if rest == "PASS" {
-        return Some(QaLine::Pass(id.to_owned()));
+        return Some(QaLine::Pass(id, None));
     }
-    let note = rest.strip_prefix("FAIL:")?.trim();
-    (!note.is_empty()).then(|| QaLine::Fail(id.to_owned(), note.to_owned()))
+    if let Some(note) = rest.strip_prefix("PASS:") {
+        let note = note.trim();
+        return Some(QaLine::Pass(
+            id,
+            (!note.is_empty()).then(|| note.to_owned()),
+        ));
+    }
+    let (note, verdict): (&str, fn(String, String) -> QaLine) =
+        if let Some(note) = rest.strip_prefix("FAIL:") {
+            (note, QaLine::Fail)
+        } else {
+            (rest.strip_prefix("NOT TESTABLE:")?, QaLine::NotTestable)
+        };
+    let note = note.trim();
+    (!note.is_empty()).then(|| verdict(id, note.to_owned()))
 }
 
 /// Whether an answer taken with `note` relayed nothing, so its Question is still open to the
@@ -825,12 +854,13 @@ pub(crate) fn qa_relay(
     })
 }
 
-/// The lead of a `qa` answer's relay: `qa: pass` and the lines when every line passes, else
-/// `qa:` and the lines; each line as written, unquoted (the HUD's, not the user's free text).
+/// The lead of a `qa` answer's relay: `qa: pass` and the lines when no line fails (a NOT
+/// TESTABLE line asks for no fix, issue #82), else `qa:` and the lines; each line as written,
+/// its note with it, unquoted (the HUD's, not the user's free text).
 #[must_use]
 pub(crate) fn qa_answer_text(lines: &[QaLine]) -> String {
-    let all_pass = lines.iter().all(|line| matches!(line, QaLine::Pass(_)));
-    let head = if all_pass { "qa: pass" } else { "qa:" };
+    let no_fail = !lines.iter().any(|line| matches!(line, QaLine::Fail(..)));
+    let head = if no_fail { "qa: pass" } else { "qa:" };
     std::iter::once(head.to_owned())
         .chain(lines.iter().map(QaLine::line))
         .collect::<Vec<_>>()
@@ -1660,12 +1690,12 @@ mod tests {
         assert_eq!(
             qa_lines("QA1 PASS\n\n  QA2 FAIL: the \"Export\" button says qa: none  \nQA10 PASS"),
             Ok(vec![
-                QaLine::Pass("QA1".to_owned()),
+                QaLine::Pass("QA1".to_owned(), None),
                 QaLine::Fail(
                     "QA2".to_owned(),
                     "the \"Export\" button says qa: none".to_owned()
                 ),
-                QaLine::Pass("QA10".to_owned()),
+                QaLine::Pass("QA10".to_owned(), None),
             ])
         );
         for refused in [
@@ -1678,6 +1708,9 @@ mod tests {
             "QA1 pass",
             "QA1 FAIL",
             "QA1 FAIL:   ",
+            "QA1 NOT TESTABLE",
+            "QA1 NOT TESTABLE:  ",
+            "QA1 not testable: no browser",
             "qa1 PASS",
         ] {
             assert_eq!(qa_lines(refused), Err(NOT_A_QA_RESULT), "{refused:?}");
@@ -1695,7 +1728,7 @@ mod tests {
         assert_eq!(
             qa_lines(HUD_FAIL_OVER_TWO_LINES),
             Ok(vec![
-                QaLine::Pass("QA1".to_owned()),
+                QaLine::Pass("QA1".to_owned(), None),
                 QaLine::Fail(
                     "QA2".to_owned(),
                     "the \"Export\" button\nsays qa: none".to_owned()
@@ -1713,19 +1746,57 @@ mod tests {
     }
 
     #[test]
-    fn qa_answer_text_leads_with_pass_only_when_every_line_passes() {
+    fn qa_answer_text_leads_with_pass_only_when_no_line_fails() {
         let pass = [
-            QaLine::Pass("QA1".to_owned()),
-            QaLine::Pass("QA2".to_owned()),
+            QaLine::Pass("QA1".to_owned(), None),
+            QaLine::Pass("QA2".to_owned(), None),
         ];
         assert_eq!(qa_answer_text(&pass), "qa: pass\nQA1 PASS\nQA2 PASS");
         let fail = [
-            QaLine::Pass("QA1".to_owned()),
+            QaLine::Pass("QA1".to_owned(), None),
             QaLine::Fail("QA2".to_owned(), "no \"Export\" button".to_owned()),
         ];
         assert_eq!(
             qa_answer_text(&fail),
             "qa:\nQA1 PASS\nQA2 FAIL: no \"Export\" button"
+        );
+    }
+
+    /// Issue #82: a PASS may carry the tester's note, and a test the tester could not run is
+    /// `NOT TESTABLE: <reason>`; each note may go on over the next lines.
+    #[test]
+    fn qa_lines_read_a_pass_note_and_a_not_testable_reason() {
+        assert_eq!(
+            qa_lines(
+                "QA1 PASS: only on Chrome\nnot on Safari\nQA2 NOT TESTABLE: needs a second account\nQA3 PASS"
+            ),
+            Ok(vec![
+                QaLine::Pass(
+                    "QA1".to_owned(),
+                    Some("only on Chrome\nnot on Safari".to_owned())
+                ),
+                QaLine::NotTestable("QA2".to_owned(), "needs a second account".to_owned()),
+                QaLine::Pass("QA3".to_owned(), None),
+            ])
+        );
+        assert_eq!(
+            qa_lines("QA1 PASS:   "),
+            Ok(vec![QaLine::Pass("QA1".to_owned(), None)]),
+            "a blank PASS note is no note"
+        );
+    }
+
+    /// Issue #82: a NOT TESTABLE line is no FAIL, so the Worker's relay leads `qa: pass` and
+    /// carries every line, the notes and the reasons with them.
+    #[test]
+    fn a_not_testable_line_is_relayed_with_the_passes() {
+        let lines = [
+            QaLine::Pass("QA1".to_owned(), Some("slow on a phone".to_owned())),
+            QaLine::NotTestable("QA2".to_owned(), "unit tests only".to_owned()),
+        ];
+        assert_eq!(
+            qa_answer_text(&lines),
+            "qa: pass\nQA1 PASS: slow on a phone\nQA2 NOT TESTABLE: unit tests only"
         );
     }
 }

@@ -939,9 +939,10 @@ fn closes_already(body: &str, number: u32) -> bool {
 }
 
 /// The QA results of Item `id` for its PR body ([`body_of`] puts them under [`MANUAL_QA`]): one
-/// line per test of its newest `qa` Question whose answer reached the Worker (`- QA1 <title>: PASS`, `- QA2 <title>:
-/// FAIL: <note>`); none when no answer to it was relayed (no QA ran, or the QA author found
-/// nothing to test).
+/// line per test of its newest `qa` Question whose answer reached the Worker (`- QA1 <title>: PASS`, `- QA1 <title>:
+/// PASS. Note: <note>`, `- QA2 <title>: FAIL: <note>`), then the tests the tester could not
+/// run apart, each with its reason, under [`NOT_TESTABLE`] (issue #82); none when no answer to
+/// it was relayed (no QA ran, or the QA author found nothing to test).
 #[must_use]
 pub fn manual_qa(
     state: &HudState,
@@ -976,12 +977,39 @@ pub fn manual_qa(
             .map(|test| format!(" {}", test.title))
             .unwrap_or_default()
     };
-    let rows = lines.iter().map(|line| match line {
-        QaLine::Pass(test) => format!("- {test}{}: PASS", title(test)),
-        QaLine::Fail(test, note) => format!("- {test}{}: FAIL: {note}", title(test)),
-    });
-    Some(rows.collect::<Vec<_>>().join("\n"))
+    let tested = lines
+        .iter()
+        .filter_map(|line| match line {
+            QaLine::Pass(test, None) => Some(format!("- {test}{}: PASS", title(test))),
+            QaLine::Pass(test, Some(note)) => {
+                Some(format!("- {test}{}: PASS. Note: {note}", title(test)))
+            }
+            QaLine::Fail(test, note) => Some(format!("- {test}{}: FAIL: {note}", title(test))),
+            QaLine::NotTestable(..) => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    // Issue #82: a test the tester could not run is never counted with the passes.
+    let untested = lines
+        .iter()
+        .filter_map(|line| match line {
+            QaLine::NotTestable(test, reason) => Some(format!("- {test}{}: {reason}", title(test))),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let untested = (!untested.is_empty()).then(|| format!("{NOT_TESTABLE}\n{untested}"));
+    Some(
+        [(!tested.is_empty()).then_some(tested), untested]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    )
 }
+
+/// The lead of the PR body's list of the tests the tester could not run (issue #82).
+const NOT_TESTABLE: &str = "Not testable (not counted as passed):";
 
 /// The reviewers the engine requests on the PR it opens, from the Setup's reviewers row
 /// (`from`): the row's logins, never the user (`me`, any case) and never a team (an `org/team`
@@ -1553,6 +1581,25 @@ mod tests {
         assert_eq!(
             manual_qa(&HudState::default(), &inbox, &item_id("acme-demo-15")),
             None
+        );
+    }
+
+    /// Issue #82: a test the tester could not run is never counted as passed: the body lists
+    /// it apart, with its reason, and a PASS keeps its note.
+    #[test]
+    fn the_body_lists_a_not_testable_test_apart_from_the_passes() {
+        let (state, inbox) = qa_state(
+            "QA1 PASS: only on a phone\nQA2 NOT TESTABLE: unit tests only",
+            Some("sent to gh-15"),
+        );
+
+        let qa = manual_qa(&state, &inbox, &item_id("acme-demo-15")).unwrap();
+
+        assert_eq!(
+            qa,
+            "- QA1 Sorts by name: PASS. Note: only on a phone\n\n\
+             Not testable (not counted as passed):\n\
+             - QA2 Empty list: unit tests only"
         );
     }
 

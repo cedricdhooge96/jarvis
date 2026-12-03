@@ -14,7 +14,7 @@ Rules:
 - Each test names its data in `data`: the records, accounts or files it needs and how to make each of them (a seed command, a fixture, the steps in the app), or `none`. Plan no test whose data has no way to make it, and no test that changes data other people share (a shared tenant, account or environment).
 - A command-line test names the full command and the folder to run it in (such as {worktree}). Never a command that starts a second dev server for the project or stops the one at {url}.
 - No test is possible (the change has nothing a person can see, run or check): answer `{"none": "<one sentence why>"}` and nothing else. When the URL is `n/a` there is no server: plan the tests a person runs without one, in the worktree {worktree} (read the diff, run a command, open a file), each with its steps and expected result.
-- Round {round}. Earlier results: {prior}. Keep each earlier PASS whose route and role the fix did not touch, with its `result`; test each earlier FAIL again, and each test on the same route or role.
+- Round {round}. Earlier results: {prior}. Keep each earlier PASS whose route and role the fix did not touch, with its `result`; test each earlier FAIL again, and each test on the same route or role. An earlier NOT TESTABLE is no PASS: plan it again only when its reason no longer holds, never with a `result`.
 
 Answer with one JSON object: `{"question": …, "evidence": …, "login": <string or null>, "tests": [...]}`, or `{"none": "<one sentence why>"}`. Its fields:
 
