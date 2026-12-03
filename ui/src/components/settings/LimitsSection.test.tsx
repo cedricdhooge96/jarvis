@@ -109,7 +109,7 @@ describe("Limits and usage (board 5.16)", () => {
 
     expect(within(rule("askAbove")).queryByRole("switch")).toBeNull();
     expect(within(rule("askAbove")).queryByRole("textbox")).toBeNull();
-    expect([...section().querySelectorAll("[data-rule] [data-part=read-only-value]")].map((value) => value.textContent)).toEqual(["on · 80 %", "on · 95 %"]);
+    expect([...section().querySelectorAll("[data-rule] [data-part=read-only-value]")].map((value) => value.textContent)).toEqual(["on · 80 %", "on · 80 %", "on · 95 %"]);
     expect(rule("askAbove").textContent).toContain("read only · set at the desktop");
   });
 
@@ -144,12 +144,13 @@ describe("Limits and usage (board 5.16)", () => {
     const app = mountApp({ fixture: seed() });
     await openSettings("limits");
 
-    // Both rules on at their defaults, each with its DEFAULT chip.
+    // The three rules on at their defaults, each with its DEFAULT chip (issue #96: the new-work rule between them).
     expect(rule("askAbove").textContent).toContain("Ask me before a start when the week is above");
     expect(within(rule("askAbove")).getByRole("switch", { name: "Ask before a start" }).getAttribute("aria-checked")).toBe("true");
     expect(within(rule("askAbove")).getByRole("textbox", { name: "Ask before a start above, in percent" })).toHaveProperty("value", "80");
     expect(within(rule("holdAbove")).getByRole("textbox", { name: "Hold all starts above, in percent" })).toHaveProperty("value", "95");
-    expect(chips()).toEqual(["Default", "Default"]);
+    expect(within(rule("holdNewAbove")).getByRole("textbox", { name: "Hold new Items above, in percent" })).toHaveProperty("value", "80");
+    expect(chips()).toEqual(["Default", "Default", "Default"]);
 
     // Off: the ask rule; set: the hold rule to 90. A threshold out of range is refused before Apply.
     await userEvent.click(within(rule("askAbove")).getByRole("switch"));
@@ -166,10 +167,10 @@ describe("Limits and usage (board 5.16)", () => {
 
     await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("2 changes applied"));
     const docs = sent(app.transport.sent, "inbox.add").filter((request) => request.doc.kind === "settings");
-    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: null, holdAbove: 90 }, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
+    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: null, holdAbove: 90, holdNewAbove: 80 }, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
     // What holds now: the ask rule off, the hold rule set here; the ask rule's threshold stays its default.
     expect(within(rule("askAbove")).getByRole("switch").getAttribute("aria-checked")).toBe("false");
-    expect(chips()).toEqual(["Set here", "Set here"]);
+    expect(chips()).toEqual(["Set here", "Default", "Set here"]);
   });
 
   // D17 U6 A: on a phone a rule row is two lines: its name with the DEFAULT or SET HERE chip at its right, then the
@@ -244,7 +245,7 @@ describe("Limits and usage (board 5.16)", () => {
     await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("1 change applied"));
     const docs = sent(app.transport.sent, "inbox.add").filter((request) => request.doc.kind === "settings");
     // A whole layer: the rules that hold ride with it.
-    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: 80, holdAbove: 95 }, rateAskAbove: 25, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
+    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 25, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
     expect(rateRow().querySelector("[data-part=source]")?.textContent).toBe("Set here");
     expect(field()).toHaveProperty("value", "25");
   });
@@ -268,7 +269,7 @@ describe("Limits and usage (board 5.16)", () => {
 
     await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("1 change applied"));
     const docs = sent(app.transport.sent, "inbox.add").filter((request) => request.doc.kind === "settings");
-    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: 80, holdAbove: 95 }, questionsAtOnce: 3, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
+    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 }, questionsAtOnce: 3, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
     expect(row().querySelector("[data-part=source]")?.textContent).toBe("Set here");
   });
 
@@ -289,7 +290,7 @@ describe("Limits and usage (board 5.16)", () => {
 
   test("a remote tab reads the rate card's threshold, set at the desktop (Ruling R30)", async () => {
     const fixture = seed();
-    fixture.inbox = [{ id: "1793354400000-settings-a1", kind: "settings", usageRules: { askAbove: 80, holdAbove: 95 }, rateAskAbove: 25, at: "2026-11-10T08:00:00.000Z", doneAt: "2026-11-10T08:00:00.000Z", note: null }];
+    fixture.inbox = [{ id: "1793354400000-settings-a1", kind: "settings", usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 25, at: "2026-11-10T08:00:00.000Z", doneAt: "2026-11-10T08:00:00.000Z", note: null }];
     mountApp({ fixture, role: "remote" });
     await openSettings("limits");
 

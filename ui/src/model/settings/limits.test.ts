@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { HostView } from "../../protocol/generated/HostView";
+import type { UsageRules } from "../../protocol/generated/UsageRules";
 import { applySteps } from "./apply";
 import { stage, EMPTY_DRAFT, refusal } from "./draft";
 import { unsendable } from "./rows";
@@ -12,15 +13,15 @@ const machine = (name: string, agentsAtOnce: number): HostView => ({ ...hostOf(n
 
 describe("the usage rules", () => {
   test("they are the newest settings doc's, else the defaults; null is a rule off", () => {
-    expect(usageRulesOf([])).toEqual({ askAbove: 80, holdAbove: 95 });
-    expect(usageRulesOf([settingsDoc({})])).toEqual({ askAbove: 80, holdAbove: 95 });
-    const older = settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 } }, "2026-11-10T08:00:00.000Z", "a");
-    const newer = settingsDoc({ usageRules: { askAbove: null, holdAbove: 90 } }, "2026-11-10T09:00:00.000Z", "b");
-    expect(usageRulesOf([newer, older])).toEqual({ askAbove: null, holdAbove: 90 });
+    expect(usageRulesOf([])).toEqual({ askAbove: 80, holdAbove: 95, holdNewAbove: 80 });
+    expect(usageRulesOf([settingsDoc({})])).toEqual({ askAbove: 80, holdAbove: 95, holdNewAbove: 80 });
+    const older = settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 } }, "2026-11-10T08:00:00.000Z", "a");
+    const newer = settingsDoc({ usageRules: { askAbove: null, holdAbove: 90, holdNewAbove: 80 } }, "2026-11-10T09:00:00.000Z", "b");
+    expect(usageRulesOf([newer, older])).toEqual({ askAbove: null, holdAbove: 90, holdNewAbove: 80 });
   });
 
   test("a rule off shows its switch off and its default threshold, set here", () => {
-    const settings = settingsOf(viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: null, holdAbove: 95 } })] }));
+    const settings = settingsOf(viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: null, holdAbove: 95, holdNewAbove: 80 } })] }));
     const of = (key: string) => settings.find((each) => each.key === key);
     expect([of(ruleOnKey("askAbove"))?.live, of(ruleOnKey("askAbove"))?.source]).toEqual([false, "set"]);
     expect([of(ruleAtKey("askAbove"))?.live, of(ruleAtKey("askAbove"))?.source]).toEqual([80, "default"]);
@@ -28,12 +29,23 @@ describe("the usage rules", () => {
   });
 
   test("Apply writes one settings doc with both rules, the staged parts over what holds", () => {
-    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 } })] });
+    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 } })] });
     const settings = settingsOf(view);
     const holdAt = settings.find((each) => each.key === ruleAtKey("holdAbove"))!;
     const steps = applySteps(view, stage(EMPTY_DRAFT, holdAt, "90"), NOW);
     expect(steps).toEqual([
-      { keys: [ruleAtKey("holdAbove")], send: { kind: "doc", doc: { kind: "settings", usageRules: { askAbove: 70, holdAbove: 90 }, at: new Date(NOW).toISOString(), doneAt: null, note: null } } },
+      { keys: [ruleAtKey("holdAbove")], send: { kind: "doc", doc: { kind: "settings", usageRules: { askAbove: 70, holdAbove: 90, holdNewAbove: 80 }, at: new Date(NOW).toISOString(), doneAt: null, note: null } } },
+    ]);
+  });
+
+  test("issue #96: a doc stored before the new-work rule reads it at 80, and Apply sends it with the other two", () => {
+    const old = settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 } as unknown as UsageRules });
+    expect(usageRulesOf([old])).toEqual({ askAbove: 70, holdAbove: 95, holdNewAbove: 80 });
+    const view = viewOf({ inbox: [old] });
+    const newAt = settingsOf(view).find((each) => each.key === ruleAtKey("holdNewAbove"))!;
+    expect([newAt.live, newAt.source, newAt.label]).toEqual([80, "default", "Hold new Items above"]);
+    expect(applySteps(view, stage(EMPTY_DRAFT, newAt, "75"), NOW)).toEqual([
+      { keys: [ruleAtKey("holdNewAbove")], send: { kind: "doc", doc: { kind: "settings", usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 75 }, at: new Date(NOW).toISOString(), doneAt: null, note: null } } },
     ]);
   });
 
@@ -62,7 +74,7 @@ describe("the rate card's threshold (spec §5.4: the number is a setting)", () =
     expect(rateAskAboveOf([])).toBe(10);
     const older = settingsDoc({ rateAskAbove: 25 }, "2026-11-10T08:00:00.000Z", "a");
     expect(rateAskAboveOf([older])).toBe(25);
-    const newer = settingsDoc({ usageRules: { askAbove: 80, holdAbove: 95 } }, "2026-11-10T09:00:00.000Z", "b");
+    const newer = settingsDoc({ usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 } }, "2026-11-10T09:00:00.000Z", "b");
     expect(rateAskAboveOf([newer, older])).toBe(10);
   });
 
@@ -73,20 +85,20 @@ describe("the rate card's threshold (spec §5.4: the number is a setting)", () =
   });
 
   test("Apply writes it with the rules that hold, and a rules change keeps it", () => {
-    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25 })] });
+    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 25 })] });
     const settings = settingsOf(view);
     const rate = settings.find((each) => each.key === RATE_ASK_KEY)!;
     const doc = (fields: object) => ({ kind: "settings", ...fields, at: new Date(NOW).toISOString(), doneAt: null, note: null });
     expect(applySteps(view, stage(EMPTY_DRAFT, rate, "40"), NOW)).toEqual([
-      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 40 }) } },
+      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 40 }) } },
     ]);
     const holdAt = settings.find((each) => each.key === ruleAtKey("holdAbove"))!;
     expect(applySteps(view, stage(EMPTY_DRAFT, holdAt, "90"), NOW)).toEqual([
-      { keys: [ruleAtKey("holdAbove")], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 90 }, rateAskAbove: 25 }) } },
+      { keys: [ruleAtKey("holdAbove")], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 90, holdNewAbove: 80 }, rateAskAbove: 25 }) } },
     ]);
     // Back at the default it is left out: absent is 10.
     expect(applySteps(view, stage(EMPTY_DRAFT, rate, "10"), NOW)).toEqual([
-      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 } }) } },
+      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 } }) } },
     ]);
   });
 
@@ -114,20 +126,20 @@ describe("the rating Questions at once (issue #13)", () => {
   });
 
   test("Apply writes it with the values that hold, and another change keeps it", () => {
-    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25, questionsAtOnce: 2 })] });
+    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 25, questionsAtOnce: 2 })] });
     const settings = settingsOf(view);
     const questions = settings.find((each) => each.key === QUESTIONS_KEY)!;
     const rate = settings.find((each) => each.key === RATE_ASK_KEY)!;
     const doc = (fields: object) => ({ kind: "settings", ...fields, at: new Date(NOW).toISOString(), doneAt: null, note: null });
     expect(applySteps(view, stage(EMPTY_DRAFT, questions, "6"), NOW)).toEqual([
-      { keys: [QUESTIONS_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25, questionsAtOnce: 6 }) } },
+      { keys: [QUESTIONS_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 25, questionsAtOnce: 6 }) } },
     ]);
     expect(applySteps(view, stage(EMPTY_DRAFT, rate, "30"), NOW)).toEqual([
-      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 30, questionsAtOnce: 2 }) } },
+      { keys: [RATE_ASK_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 30, questionsAtOnce: 2 }) } },
     ]);
     // Back at the default it is left out: absent is 4.
     expect(applySteps(view, stage(EMPTY_DRAFT, questions, "4"), NOW)).toEqual([
-      { keys: [QUESTIONS_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95 }, rateAskAbove: 25 }) } },
+      { keys: [QUESTIONS_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, rateAskAbove: 25 }) } },
     ]);
   });
 

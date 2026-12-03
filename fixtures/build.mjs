@@ -504,7 +504,7 @@ const ALLOW_DOC = {
 const USAGE_RULES_DOC = {
     id: `${NOW_MS - 50 * MINUTE}-settings-rules`,
     kind: "settings",
-    usageRules: { askAbove: null, holdAbove: 95 },
+    usageRules: { askAbove: null, holdAbove: 95, holdNewAbove: 80 },
     at: iso(-50 * MINUTE),
     doneAt: iso(-50 * MINUTE),
     note: null,

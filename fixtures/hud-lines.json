@@ -14,6 +14,7 @@
   "waitsForTheWindow": "waits for the usage window (resets ",
   "usageAbove": "usage above ",
   "usageStartsWait": " %: starts wait",
+  "newWorkWaits": " % of five hours: new Items wait",
   "whenUsageDrops": " when usage drops",
   "movedTo": "moved to ",
   "closedIssue": "closed #",

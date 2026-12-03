@@ -3189,7 +3189,10 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(section.getByRole("switch", { name: "Ask before a start" })).toHaveAttribute("aria-checked", "false");
       await expect(section.getByRole("switch", { name: "Hold all starts" })).toHaveAttribute("aria-checked", "true");
       await expect(section.getByRole("textbox", { name: "Hold all starts above, in percent" })).toHaveValue("95");
-      await expect(section.locator("[data-rule] [data-part=source]")).toHaveText(["Set here", "Default"]);
+      // Issue #96: the new-work rule, on at 80 (DEFAULT).
+      await expect(section.getByRole("switch", { name: "Hold new Items" })).toHaveAttribute("aria-checked", "true");
+      await expect(section.getByRole("textbox", { name: "Hold new Items above, in percent" })).toHaveValue("80");
+      await expect(section.locator("[data-rule] [data-part=source]")).toHaveText(["Set here", "Default", "Default"]);
       // The rate card's threshold (spec §5.4), the rules' row shape: "Ask before rating more than [10] Items", DEFAULT.
       const rate = section.locator("[data-part=rate-ask]");
       await expect(rate.getByRole("textbox", { name: "Ask before rating more than, in Items" })).toHaveValue("10");

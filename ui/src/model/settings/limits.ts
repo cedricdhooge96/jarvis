@@ -1,8 +1,8 @@
 /**
  * Settings' Limits and usage (board 5.16, user-flow P3 Task 17, D10, D16): agents at once per machine (each host's
  * `HostSettings.agentsAtOnce`, sent whole in one `hosts.set`, desktop only: §10 rule 7), the two usage meters of the
- * agent tool's plan (`workspace.usage`), the two usage rules (`settings.usageRules`, a `settings` doc: "Ask me before a
- * start when the week is above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
+ * agent tool's plan (`workspace.usage`), the three usage rules (`settings.usageRules`, a `settings` doc: "Ask me before a
+ * start when the week is above 80 %", issue #96's "Start no new Item when the five hours are above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
  * off), the rate card's threshold (`settings.rateAskAbove`, spec §5.4: "Rate these N Items?" above it, 10 by default),
  * the rating Questions at once (`settings.questionsAtOnce`, issue #13: a batch holds at most this many open rating
  * Questions, its ratings in flight counted with them, before it rates more; 4 by default), and "What holds work now" (the snapshot's `holds`). Every value waits for Apply (spec S2). Pure: no React, no
@@ -30,17 +30,21 @@ export const MIN_AGENTS = 1;
 export const MAX_AGENTS = 4;
 export const DEFAULT_AGENTS = 2;
 
-/** The two usage rules, by their wire names. */
+/** The three usage rules, by their wire names. */
 export type UsageRule = keyof UsageRules;
 
-export const USAGE_RULES: readonly UsageRule[] = ["askAbove", "holdAbove"];
+export const USAGE_RULES: readonly UsageRule[] = ["askAbove", "holdNewAbove", "holdAbove"];
 
-/** Each rule's default threshold (D16): the week's 80 % asks first, either window's 95 % holds every start. */
-export const USAGE_RULE_DEFAULTS: Readonly<Record<UsageRule, number>> = { askAbove: 80, holdAbove: 95 };
+/**
+ * Each rule's default threshold (D16): the week's 80 % asks first, either window's 95 % holds every start; issue #96: the
+ * five hours' 80 % holds the Items that never started.
+ */
+export const USAGE_RULE_DEFAULTS: Readonly<Record<UsageRule, number>> = { askAbove: 80, holdNewAbove: 80, holdAbove: 95 };
 
 /** Each rule's words, as board 5.16 draws its row ("… [80] %"), and its short name for Changed and Search. */
 export const USAGE_RULE_WORDS: Readonly<Record<UsageRule, { lead: string; name: string }>> = {
   askAbove: { lead: "Ask me before a start when the week is above", name: "Ask before a start" },
+  holdNewAbove: { lead: "Start no new Item when the five hours are above", name: "Hold new Items" },
   holdAbove: { lead: "Hold all starts above", name: "Hold all starts" },
 };
 
@@ -51,6 +55,8 @@ export const USAGE_RULE_WORDS: Readonly<Record<UsageRule, { lead: string; name: 
 export const LIMITS_HELP = {
   agents: "How many agents run at the same time on this machine, from 1 to 4. A start waits until both its batch and this machine have a free place. Example: 2 on a laptop you also work on.",
   askAbove: "Above this share of the week's usage, every start asks you first with a usage card. Jarvis reads the usage from the agent tool's own calls. Example: 80 %.",
+  holdNewAbove:
+    "Above this share of the five-hour usage window, an Item that has not started waits with no card, so the usage that is left goes to the work already on its way to a PR. Started Items go on until the hold rule. Example: 80 %.",
   holdAbove:
     "Above this share of either usage window, five hours or seven days, starts wait with no card, and so do the one-shot calls such as ratings and reviews. They go on once the usage drops. Example: 95 %.",
   rateAskAbove:
@@ -176,7 +182,10 @@ export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
  */
 export function usageRulesOf(inbox: readonly InboxEntry[]): UsageRules {
   const newest = inbox.filter((entry) => entry.kind === "settings").toSorted(byTaking).at(-1);
-  return newest?.kind === "settings" && newest.usageRules !== undefined ? newest.usageRules : { ...USAGE_RULE_DEFAULTS };
+  return newest?.kind === "settings" && newest.usageRules !== undefined
+    ? // A doc stored before issue #96 has no `holdNewAbove`: it reads the default, as the engine reads it.
+      { ...USAGE_RULE_DEFAULTS, ...newest.usageRules }
+    : { ...USAGE_RULE_DEFAULTS };
 }
 
 /** The rate card's threshold that holds now: the newest `settings` doc's `rateAskAbove` (a whole layer: absent is the default). */
@@ -235,7 +244,7 @@ export function limitsRefusal(key: SettingKey, value: SettingValue): string | nu
 
 /**
  * Apply's limits steps: one `hosts.set` with the whole list, each staged machine's agents at once over the snapshot's
- * (`configsOf`), then one `settings` doc with both rules, the rate card's threshold and the rating Questions at once,
+ * (`configsOf`), then one `settings` doc with the three rules, the rate card's threshold and the rating Questions at once,
  * the staged parts over what holds (`usageRulesOf`, `rateAskAboveOf`, `questionsAtOnceOf`). A key whose
  * machine went away is never sent; a remote tab sends no `hosts.set` (it has no such key).
  */

@@ -423,9 +423,11 @@ pub(super) fn held_line(
 ) -> Option<RoutingLine> {
     let held = match room? {
         Held::Guarded { .. } => HeldBy::Guard,
-        Held::ReadsTheWindow | Held::WindowCard { .. } | Held::Window(_) | Held::Usage(_) => {
-            HeldBy::Window
-        }
+        Held::ReadsTheWindow
+        | Held::WindowCard { .. }
+        | Held::Window(_)
+        | Held::Usage(_)
+        | Held::NewWork(_) => HeldBy::Window,
         _ => HeldBy::NoRoom,
     };
     let tier = item.route.as_ref()?.pending()?.target();

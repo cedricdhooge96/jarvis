@@ -182,14 +182,30 @@ pub struct UsageRules {
     pub ask_above: Option<u8>,
     /// Above this percent of either window (1 to 100), starts wait with no card; `null`: off.
     pub hold_above: Option<u8>,
+    /// Above this percent of the five hours (1 to 100), an Item that never started waits with no
+    /// card, and the work already started goes on (issue #96, `routing::holds_new_work`);
+    /// `null`: off. A doc stored before the field reads its default, 80.
+    #[serde(default = "default_hold_new_above")]
+    pub hold_new_above: Option<u8>,
+}
+
+/// [`UsageRules::hold_new_above`]'s default (issue #96): 80 % of the five hours.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "serde's default for an Option field whose null means off"
+)]
+fn default_hold_new_above() -> Option<u8> {
+    Some(80)
 }
 
 impl Default for UsageRules {
-    /// Ask above 80 % of the week, hold above 95 % of either window.
+    /// Ask above 80 % of the week, hold above 95 % of either window, hold new Items above 80 %
+    /// of the five hours.
     fn default() -> Self {
         Self {
             ask_above: Some(80),
             hold_above: Some(95),
+            hold_new_above: default_hold_new_above(),
         }
     }
 }
@@ -275,16 +291,16 @@ pub(crate) fn questions_at_once(inbox: &BTreeMap<InboxId, InboxDoc>) -> u16 {
 impl UsageRules {
     /// A threshold outside [`USAGE_PERCENT`], if one is.
     fn percent_out_of_range(self) -> Option<u8> {
-        [self.ask_above, self.hold_above]
+        [self.ask_above, self.hold_above, self.hold_new_above]
             .into_iter()
             .flatten()
             .find(|percent| !USAGE_PERCENT.contains(percent))
     }
 
-    /// Whether both rules are off: the usage holds no start, so no probe reads it.
+    /// Whether every rule is off: the usage holds no start, so no probe reads it.
     #[must_use]
     pub fn off(self) -> bool {
-        self.ask_above.is_none() && self.hold_above.is_none()
+        self.ask_above.is_none() && self.hold_above.is_none() && self.hold_new_above.is_none()
     }
 
     /// The usage rules the user set: the newest taken `settings` doc's
@@ -1458,6 +1474,25 @@ mod rules {
             settings(json!({"askAbove": 1, "holdAbove": 100})).validate(),
             Ok(())
         );
+        assert_eq!(
+            settings(json!({"askAbove": 80, "holdAbove": 95, "holdNewAbove": 0})).validate(),
+            Err(InboxDocError::UsagePercent(0))
+        );
+    }
+
+    /// Issue #96: a doc stored before the new-work rule reads its default, 80; a null turns it
+    /// off, and alone it keeps the rules on.
+    #[test]
+    fn the_new_work_rule_reads_80_when_a_doc_has_none() {
+        let rules = |value: Value| serde_json::from_value::<super::UsageRules>(value).unwrap();
+        assert_eq!(
+            rules(json!({"askAbove": null, "holdAbove": null})).hold_new_above,
+            Some(80)
+        );
+        let off = rules(json!({"askAbove": null, "holdAbove": null, "holdNewAbove": null}));
+        assert_eq!(off.hold_new_above, None);
+        assert!(off.off());
+        assert!(!rules(json!({"askAbove": null, "holdAbove": null, "holdNewAbove": 70})).off());
     }
 
     /// The rate card's threshold (final review I2): 1 to 999 Items, and the newest taken

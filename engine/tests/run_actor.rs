@@ -411,7 +411,8 @@ async fn a_result_is_applied_against_the_live_state_not_the_state_at_send_time()
     assert_eq!(batch(&snapshot)["state"], "booting");
     assert_eq!(
         listed(&snapshot, "2-settings-x")["usageRules"],
-        json!({"askAbove": 70, "holdAbove": 90}),
+        // Issue #96: a doc with no `holdNewAbove` reads its default, 80.
+        json!({"askAbove": 70, "holdAbove": 90, "holdNewAbove": 80}),
         "the doc added between the read and its apply is still there"
     );
     assert!(
