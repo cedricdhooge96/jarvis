@@ -158,6 +158,11 @@ fn samples() -> Vec<Work> {
             question: crate::domain::QuestionId::new("acme-demo-12-1").unwrap(),
             at: crate::domain::examples::at(NOW),
         },
+        Work::CheckQaReady {
+            item: item.clone(),
+            question: crate::domain::QuestionId::new("acme-demo-12-1").unwrap(),
+            at: crate::domain::examples::at(NOW),
+        },
         Work::ReadReport {
             item: item.clone(),
             key: key(),
@@ -386,6 +391,7 @@ fn kind(work: &Work) -> &'static str {
         Work::Serve { .. } => "serve",
         Work::Qa { .. } => "qa",
         Work::RunQa { .. } => "runQa",
+        Work::CheckQaReady { .. } => "checkQaReady",
         Work::ReadReport { .. } => "readReport",
         Work::Comment { .. } => "comment",
         Work::CreateIssues { .. } => "createIssues",
@@ -523,6 +529,19 @@ fn a_steps_next_work_waits_while_paused() {
         ],
         true,
     );
+}
+
+/// Issue #84: the QA readiness check is a read: neither the pause, the usage hold nor the write
+/// guard holds it; it reads the Worker's worktree, so the Worker side runs it.
+#[test]
+fn a_qa_readiness_check_passes_the_pause_the_usage_hold_and_the_guard() {
+    use crate::domain::rules::usage_hold::one_shot_call;
+    assert_table(&["checkQaReady"], false);
+    for work in of_kinds(&["checkQaReady"]) {
+        assert!(!one_shot_call(&work), "{work:?}");
+        assert!(!work.held_by_the_guard(), "{work:?}");
+        assert!(work.runs_a_worker(), "{work:?}");
+    }
 }
 
 /// Issue #67: the automated QA run is held as the QA author's call is: by the pause, the usage
@@ -669,7 +688,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 57, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 58, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1421,7 +1440,7 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
     // #37's split, and issue #67's automated QA run.
-    const OWN_STEP_KINDS: [&str; 13] = [
+    const OWN_STEP_KINDS: [&str; 14] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1435,6 +1454,7 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "readYourPart",
         "split",
         "runQa",
+        "checkQaReady",
     ];
     filled_samples()
         .into_iter()

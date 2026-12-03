@@ -607,6 +607,11 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         automated: Option<QaRun>,
+        /// Whether the QA server is ready (issue #84, `qa_ready`): its readiness check, while
+        /// the repository's Setup names one and the card has an address.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        ready: Option<super::qa_ready::QaReady>,
         /// When it was asked.
         asked_at: Timestamp,
     },

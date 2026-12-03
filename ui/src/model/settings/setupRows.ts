@@ -40,7 +40,7 @@ import type { SettingsView } from "./view";
  * the allow list (the Permissions tab), shown since user-flow P2 Task 13, then the Tie (the Machines tab, user-flow P5
  * Task 9): every row an Apply writes back, so the Tie is never reset to All by the Apply of another row (P5-R5).
  */
-export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "branchPattern", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
+export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "branchPattern", "qaReady", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
 
 /** Each row's caption, in the board's words. */
 export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
@@ -54,6 +54,7 @@ export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
   prTitlePattern: "PR title pattern",
   prTextChecks: "Checks on PR text",
   branchPattern: "Branch name pattern",
+  qaReady: "QA readiness check",
   board: "Board words",
   permissionMode: "Mode",
   allowList: "Allowed commands",
@@ -83,6 +84,8 @@ export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
     "The CI checks about the PR's title or body, by name. When one fails, the Worker writes its PR text again and Jarvis edits the PR: no code change and no fix round. Example: pr-title-lint.",
   branchPattern:
     "The name of each Item's branch, which the Worker commits on and the PR opens from: {type} is feat, fix or chore by the flow, {issue} the issue's number, {slug} a short form of its title. With none the branch is worktree-gh-<issue>. Example: {type}/{issue}-{slug}.",
+  qaReady:
+    "A request that must work before the QA card says the server is ready: a path of the QA address, the status it answers and, optionally, a saved session file (a Playwright storage state in the worktree) and the step that makes a new one. Jarvis sends it when the card opens and each time you open the card. Example: /api/me answers 200 with .auth/admin.json.",
   board:
     "The Status words Jarvis moves an Item's project card to (in progress at the claim, in review once its PR is open, on hold, done) and the project fields the rating reads, such as Size. With no board Jarvis moves no card. Example: In Progress, In Review, On Hold, Done.",
   permissionMode:
@@ -105,6 +108,7 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
   prTitlePattern: ["setup", "pr", "title", "pattern", "conventional", "regex"],
   prTextChecks: ["setup", "pr", "title", "body", "checks", "lint"],
   branchPattern: ["setup", "branch", "name", "pattern", "head"],
+  qaReady: ["setup", "qa", "ready", "readiness", "session", "sign in", "health"],
   board: ["setup", "board", "status", "words", "fields"],
   permissionMode: ["permissions", "mode", "safe auto", "ask"],
   allowList: ["permissions", "allow", "always", "commands"],
@@ -115,7 +119,7 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
  * The rows that name what Jarvis runs on the machine (Rulings R5, R16) or lets run without a card (Ruling R2: the
  * permission mode and the allow list, spec §10 rule 7): only the desktop changes them. The engine's `MACHINE_ROWS`.
  */
-export const COMMAND_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer", "filesToCopy", "permissionMode", "allowList"]);
+export const COMMAND_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer", "qaReady", "filesToCopy", "permissionMode", "allowList"]);
 
 /**
  * The rows only the desktop changes (the engine's `MACHINE_ROWS`): the command rows, and the Tie (user-flow P5, D10:
@@ -133,7 +137,7 @@ export const EMPTY_ORDER = linesJson.emptyOrder;
 export const TIE_AT_THE_DESKTOP = linesJson.tieAtTheDesktop;
 
 /** The rows whose value may be none (`SetupRow::may_be_cleared`): an emptied one is cleared. */
-export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "branchPattern", "board"]);
+export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "branchPattern", "qaReady", "board"]);
 
 /** None, staged: the row cleared at this layer (in the doc's `cleared`). */
 export const NONE = "null";
@@ -542,6 +546,8 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
       return wordsOf(value, "check");
     case "branchPattern":
       return branchPatternWire(value);
+    case "qaReady":
+      return qaReadyWire(value);
     case "reviewers":
       return reviewersWire(value);
     case "board":
@@ -568,6 +574,43 @@ function patternWire(value: unknown): Wire {
     return { ok: false, why: "not a regular expression" };
   }
   return text;
+}
+
+/**
+ * A QA readiness check (issue #84), or none when blank: a path that starts with one `/` and holds no space, a status
+ * from 100 to 599, and an optional session file inside the worktree with its optional step for a new session (the
+ * engine's `QaReadyCheck::refusal`).
+ */
+function qaReadyWire(value: unknown): Wire {
+  const textOf = (field: unknown): string => (isText(field) ? field : typeof field === "number" ? String(field) : "");
+  if (blank(value)) {
+    return ok(null);
+  }
+  if (!isRecord(value)) {
+    return no("not a readiness check");
+  }
+  const path = textOf(value["path"]).trim();
+  if (!path.startsWith("/") || path.startsWith("//")) {
+    return no("its path must start with one /");
+  }
+  if (/\s/u.test(path)) {
+    return no("its path must be one word");
+  }
+  const statusText = textOf(value["status"]).trim();
+  const status = /^\d+$/u.test(statusText) ? Number(statusText) : Number.NaN;
+  if (!(status >= 100 && status <= 599)) {
+    return no("its status is a whole number from 100 to 599");
+  }
+  const session = isRecord(value["session"]) ? value["session"] : {};
+  const file = textOf(session["file"]).trim();
+  const renew = textOf(session["renew"]).trim();
+  if (file === "") {
+    return renew === "" ? ok({ path, status }) : no("name the session file the step makes");
+  }
+  if (/^[/\\~]|^[A-Za-z]:/u.test(file) || file.split(/[/\\]/u).includes("..")) {
+    return no("its session file must be a path inside the worktree");
+  }
+  return ok({ path, status, session: renew === "" ? { file } : { file, renew } });
 }
 
 /** The placeholders a branch name pattern may hold (the engine's `branch_name`). */
@@ -819,6 +862,7 @@ export const EMPTY_SETUP: RepoSetup = {
   prTitlePattern: null,
   prTextChecks: null,
   branchPattern: null,
+  qaReady: null,
   reviewers: null,
   board: null,
   permissionMode: null,

@@ -1451,6 +1451,8 @@ const SETUP_TAB_CHIPS = [
   ["Checks on PR text", "Default"],
   // Issue #89: the branch name pattern, after the PR text rows (not on board 3.11, as those are not).
   ["Branch name pattern", "Default"],
+  // Issue #84: the QA readiness check, after the branch name pattern (on no board).
+  ["QA readiness check", "Default"],
   ["Board words", "Default"],
 ];
 
@@ -5250,6 +5252,53 @@ for (const viewport of VIEWPORTS) {
       // The kept test opens on a press, so the tester can run it again.
       await card.getByRole("button", { name: /^QA1/ }).click();
       await expect(card.locator('[aria-current="step"]')).toContainText("Kept from round 1 · 4f2c1ab");
+    });
+  });
+}
+
+/*
+ * Issue #84: the QA readiness check on today's QA card (no board draws it). #105's round-2 card of issue #95, its QA
+ * server not ready behind the sign-in, then its session expired: the readiness line under Run automated QA with
+ * Restart the QA server (Make a new session), beside the kept pass and the reason of the test asked again. Each
+ * viewport saves `qa-not-ready.png` and `qa-session-expired.png`.
+ */
+for (const viewport of VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the QA readiness check of issue #84 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("a server not ready says why with Restart the QA server, an expired session its step", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await page.getByTestId("hex-acme-demo-105").click();
+      const ready = { kind: "notReady", at: "2026-10-30T09:58:00.000Z", reason: "500 on /api/me" };
+      await devHook(page, "apply", { questions: { [QA_AUTOMATED_CARD]: { round: 2, tests: QA_ROUND_2_TESTS, ready } } });
+      const card = page.getByTestId(`question-${QA_AUTOMATED_CARD}`);
+      await showCard(page, QA_AUTOMATED_CARD);
+      const line = card.locator("[data-part=qa-ready]");
+      await expect(line).toHaveText("QA server not ready · 500 on /api/me");
+      await expect(card.locator("[data-part=qa-kept]")).toHaveText("Kept from round 1 · 4f2c1ab");
+      const restart = card.getByRole("button", { name: "Restart the QA server" });
+      await expect(restart).toBeEnabled();
+      if (narrow) {
+        expect((await restart.boundingBox())!.height, "Restart the QA server is a touch target").toBeGreaterThanOrEqual(44);
+      }
+      const overflow = () => card.evaluate((element) => [...element.querySelectorAll("*")].filter((child) => child.getBoundingClientRect().right > element.getBoundingClientRect().right + 0.5).length);
+      expect(await overflow(), "nothing sticks out of the card").toBe(0);
+      await checkAndSave(page, "a QA card whose server is not ready", `${shots}qa-not-ready.png`, { part: card });
+
+      const expired = { kind: "sessionExpired", at: "2026-10-30T09:58:00.000Z", file: ".auth/admin.json", renew: "npm run auth:save" };
+      await devHook(page, "apply", { questions: { [QA_AUTOMATED_CARD]: { ready: expired } } });
+      await expect(line).toHaveText("QA session expired · .auth/admin.json · make a new one: npm run auth:save");
+      await expect(card.getByRole("button", { name: "Make a new session" })).toBeVisible();
+      expect(await overflow(), "nothing sticks out of the card").toBe(0);
+      await showCard(page, QA_AUTOMATED_CARD);
+      await checkAndSave(page, "a QA card whose session expired", `${shots}qa-session-expired.png`, { part: card });
     });
   });
 }

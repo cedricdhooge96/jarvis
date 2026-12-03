@@ -668,6 +668,7 @@ pub(crate) fn qa_question(
         round,
         tests: plan.tests,
         automated: None,
+        ready: None,
         asked_at: now.clone(),
     }
 }

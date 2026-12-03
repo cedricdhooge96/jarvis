@@ -43,6 +43,55 @@ function qaRunOf(automated: unknown): QaRunState {
   return { kind: "none" };
 }
 
+/**
+ * Where a QA card's readiness check stands (issue #84, the Question's `ready`): none (the Setup names no check, or the
+ * card has no address), checking, ready, not ready with why, the session expired with its file and the step that
+ * makes a new one, or restarting the QA server. `at` is when the check or the restart was asked, in ms.
+ */
+export type QaReadyState =
+  | { kind: "none" }
+  | { kind: "checking"; at: number }
+  | { kind: "ready"; at: number }
+  | { kind: "notReady"; at: number; reason: string }
+  | { kind: "sessionExpired"; at: number; file: string; renew: string }
+  | { kind: "restarting"; at: number };
+
+/** The readiness state of a `qa` doc's `ready`; an unknown shape reads as none. */
+function qaReadyOf(ready: unknown): QaReadyState {
+  if (!ready || typeof ready !== "object") {
+    return { kind: "none" };
+  }
+  const doc = ready as Partial<Record<string, unknown>>;
+  const at = typeof doc["at"] === "string" ? Date.parse(doc["at"]) : Number.NaN;
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  if (Number.isNaN(at)) {
+    return { kind: "none" };
+  }
+  switch (doc["kind"]) {
+    case "checking":
+    case "ready":
+    case "restarting":
+      return { kind: doc["kind"], at };
+    case "notReady":
+      return { kind: "notReady", at, reason: text(doc["reason"]) };
+    case "sessionExpired":
+      return { kind: "sessionExpired", at, file: text(doc["file"]), renew: text(doc["renew"]) };
+    default:
+      return { kind: "none" };
+  }
+}
+
+/** How long a readiness result holds before opening the card checks again. */
+export const QA_RECHECK_AFTER_MS = 30_000;
+
+/**
+ * Whether opening the card at `now` sends a new check (issue #84): only a card with a check, none in flight (checking,
+ * restarting), and the last result older than `QA_RECHECK_AFTER_MS`, so a re-render or a quick reopen sends nothing.
+ */
+export function qaCheckDue(ready: QaReadyState, now: number): boolean {
+  return (ready.kind === "ready" || ready.kind === "notReady" || ready.kind === "sessionExpired") && now - ready.at >= QA_RECHECK_AFTER_MS;
+}
+
 /** A test's automated result when it is whole; else none. */
 function runResultOf(value: unknown): QaRunResult | undefined {
   if (!value || typeof value !== "object") {
@@ -175,6 +224,8 @@ export type QaCard = {
   tests: QaTest[];
   /** The automated QA run (issue #67): its tests' results are on `tests`. */
   run: QaRunState;
+  /** The QA server's readiness check (issue #84). */
+  ready: QaReadyState;
   evidence: string | null;
   options: [];
   recommendedIndex: -1;
@@ -272,6 +323,7 @@ function qaCard(doc: Extract<QuestionDoc, { kind: "qa" }>, tests: QaTest[]): QaC
     round: Number.isInteger(doc.round) ? doc.round : 1,
     tests,
     run: qaRunOf(doc.automated),
+    ready: qaReadyOf(doc.ready),
     evidence: doc.evidence ?? null,
     options: [],
     recommendedIndex: -1,

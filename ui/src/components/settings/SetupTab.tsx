@@ -131,6 +131,8 @@ function Editor({ row, label, value, tone, stage }: EditorProps) {
       return <LineList label={label} one="file" value={value} stage={stage} row={row} />;
     case "devServer":
       return <DevServerFields label={label} value={value} stage={stage} row={row} />;
+    case "qaReady":
+      return <QaReadyFields label={label} value={value} stage={stage} />;
     case "reviewers":
       return <ReviewersEditor label={label} value={value} tone={tone} stage={stage} />;
     case "parts":
@@ -177,6 +179,36 @@ function LineList({ label, one, value, stage, row }: { label: string; one: strin
         </Button>
       </div>
     </SettingRow.Lines>
+  );
+}
+
+/**
+ * A QA readiness check (issue #84): the path and the status it answers side by side, then the saved session file and
+ * the step that makes a new one. Every field emptied, the row is none.
+ */
+function QaReadyFields({ label, value, stage }: { label: string; value: unknown; stage: Stage }) {
+  const check = isRecord(value) ? value : {};
+  const session = isRecord(check["session"]) ? check["session"] : {};
+  const fields = { path: textOf(check["path"]), status: textOf(check["status"]), file: textOf(session["file"]), renew: textOf(session["renew"]) };
+  const staged = (next: Partial<typeof fields>) => {
+    const all = { ...fields, ...next };
+    stage({ path: all.path, status: all.status, session: { file: all.file, renew: all.renew } });
+  };
+  return (
+    <div className="flex min-w-0 flex-wrap gap-2" data-setup-row="qaReady">
+      <div className="flex min-w-0 grow-3 basis-60">
+        <TextField look="line" label={`${label} path`} labelLook="hidden" placeholder="/api/me" value={fields.path} onChange={(event) => staged({ path: event.target.value })} />
+      </div>
+      <div className="flex min-w-0 grow basis-24">
+        <TextField look="line" label={`${label} status`} labelLook="hidden" inputMode="numeric" placeholder="status" value={fields.status} onChange={(event) => staged({ status: event.target.value })} />
+      </div>
+      <div className="flex min-w-0 grow-3 basis-60">
+        <TextField look="line" label={`${label} session file`} labelLook="hidden" placeholder="no saved session" value={fields.file} onChange={(event) => staged({ file: event.target.value })} />
+      </div>
+      <div className="flex min-w-0 grow-3 basis-60">
+        <TextField look="line" label={`${label} step for a new session`} labelLook="hidden" placeholder="step for a new session" value={fields.renew} onChange={(event) => staged({ renew: event.target.value })} />
+      </div>
+    </div>
   );
 }
 

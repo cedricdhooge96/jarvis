@@ -155,8 +155,8 @@ use crate::store::{AssetMeta, Store, StoreError};
 use crate::tailnet::Tailnet;
 use crate::work::{
     BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, PlanReviewOrder,
-    PurgeOrder, QaOrder, QaRunOrder, QueuedDoc, RaterBook, RaterSetup, RelayOrder, ResumeOrder,
-    Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
+    PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QueuedDoc, RaterBook, RaterSetup, RelayOrder,
+    ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
     checks::{ChecksOrder, OwnCommandOrder, own_command_setup},
     publish::{FetchOrder, PushOrder},
     reads_the_source,
@@ -947,6 +947,8 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         }
         Work::RunQa { item, question, at } => qa_run_order(store, &item, question, at)
             .map(|order| WorkCommand::QaRun(Box::new(order))),
+        Work::CheckQaReady { item, question, at } => qa_ready_order(store, &item, question, at)
+            .map(|order| WorkCommand::QaReady(Box::new(order))),
         Work::RunChecks { item, sha, .. } => {
             checks_order(store, &item, sha).map(|order| WorkCommand::Checks(Box::new(order)))
         }
@@ -1182,6 +1184,49 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
             .cloned()
             .unwrap_or_else(|| prompt::shipped(PromptStep::Qa)),
         bounds: bounds_of(store.inbox(), &it.repo),
+    })
+}
+
+/// The [`QaReadyOrder`] of the readiness check of Item `item`'s `qa` Question `question` asked
+/// at `at` (issue #84): the address it asks (the card's, with the QA address of the machine the
+/// Item's Worker runs on in place of `localhost`, as the HUD's Open link), the Setup's check, the
+/// Item's repository, Worker and machine. None when the Question is no `qa` card of the Item or
+/// the Setup names no check.
+fn qa_ready_order(
+    store: &Store,
+    item: &ItemId,
+    question: QuestionId,
+    at: Timestamp,
+) -> Option<QaReadyOrder> {
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(item)?;
+    let Some(Question::Qa {
+        item: Some(of),
+        env,
+        ..
+    }) = state.questions.get(&question)
+    else {
+        return None;
+    };
+    (of == item).then_some(())?;
+    let check = crate::domain::repo_setup::setup_of(state, inbox, it.repo.as_str())
+        .qa_ready
+        .value?;
+    let address = it
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.host.as_ref())
+        .and_then(|host| store.hosts().get(host))
+        .and_then(|host| host.settings.qa_address.as_deref());
+    Some(QaReadyOrder {
+        item: item.clone(),
+        question,
+        at,
+        url: crate::domain::qa_ready::check_url(&env.url, &check.path, address),
+        check,
+        repo: it.repo_name()?,
+        name: WorkerName::of_item(it)?,
+        host: it.machine().cloned(),
     })
 }
 

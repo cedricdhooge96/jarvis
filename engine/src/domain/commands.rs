@@ -590,9 +590,11 @@ pub(crate) fn take_command(
     // then). A Run that was boarded follows its Workers meanwhile (3B-U6): a skip and Stop the
     // agent go on, and a `retry` waits: its arms start a Worker, or send what that commit checks.
     let board = match command {
-        CommandType::Skip | CommandType::StopAgent | CommandType::RunAutomatedQa => {
-            board.of_workers(state)
-        }
+        CommandType::Skip
+        | CommandType::StopAgent
+        | CommandType::RunAutomatedQa
+        | CommandType::CheckQaServer
+        | CommandType::RestartQaServer => board.of_workers(state),
         _ => board,
     };
     if board.holds(state) {
@@ -1120,6 +1122,19 @@ pub(crate) fn take_command(
         // Issue #67: the QA card's Run automated QA.
         CommandType::RunAutomatedQa => {
             match super::qa_run::take_run(state, inbox, item_id, &mut next, now, guarded) {
+                Ok(work) => work,
+                Err(note) => return only(note),
+            }
+        }
+        // Issue #84: the QA card's readiness check and its Restart the QA server.
+        CommandType::CheckQaServer => {
+            match super::qa_ready::take_check(state, inbox, item_id, &mut next, now) {
+                Ok(work) => work,
+                Err(note) => return only(note),
+            }
+        }
+        CommandType::RestartQaServer => {
+            match super::qa_ready::take_restart(state, inbox, item_id, &mut next, now, guarded) {
                 Ok(work) => work,
                 Err(note) => return only(note),
             }

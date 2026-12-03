@@ -94,7 +94,7 @@ export const NO_TESTS_LINE = "Agents write the change without tests. The review 
 const BOARD_ROWS = ["install", "checks", "parts", "devServer", "prTemplate", "reviewers", "board"] as const;
 
 /** The rows the board does not draw, in the wire's order: shown only when their source is not the default. */
-const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "branchPattern"] as const;
+const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "branchPattern", "qaReady"] as const;
 
 type Shown = (typeof BOARD_ROWS)[number] | (typeof OTHER_ROWS)[number] | "permissionMode" | "allowList" | "machines";
 
@@ -110,6 +110,7 @@ const LABELS: Record<Shown, string> = {
   prTitlePattern: "PR title pattern",
   prTextChecks: "Checks on PR text",
   branchPattern: "Branch name pattern",
+  qaReady: "QA readiness check",
   permissionMode: "Mode",
   allowList: "Allowed commands",
   machines: "Machines",
@@ -226,6 +227,22 @@ const wordOf = (words: Record<string, string>, value: unknown): Words => (isText
 /** A text row (a path), or none. */
 const textWords = (value: unknown): Words => (value === null ? null : isText(value) ? value : UNKNOWN);
 
+/**
+ * A QA readiness check (issue #84) in words: "GET /api/me answers 200", with "with the session .auth/admin.json" when it
+ * sends one; none for none.
+ */
+function qaReadyWords(value: unknown): Words {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "object" || !("path" in value) || !("status" in value) || !isText(value.path)) {
+    return UNKNOWN;
+  }
+  const session = "session" in value && typeof value.session === "object" && value.session !== null && "file" in value.session && isText(value.session.file) ? value.session.file : null;
+  const check = `GET ${value.path} answers ${String(value.status)}`;
+  return session === null ? check : `${check} with the session ${session}`;
+}
+
 /** The words of a one-wire-row value. */
 const WORDS: Record<Shown, (value: unknown) => Words> = {
   install: textWords,
@@ -241,6 +258,7 @@ const WORDS: Record<Shown, (value: unknown) => Words> = {
   },
   prTitlePattern: textWords,
   branchPattern: textWords,
+  qaReady: qaReadyWords,
   prTextChecks: (value) => {
     const list = texts(value);
     return list === null ? UNKNOWN : list.length === 0 ? null : list.join(", ");

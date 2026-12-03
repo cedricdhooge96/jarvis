@@ -89,7 +89,7 @@ describe("the Setup tab's rows", () => {
     // One row per Setup row, in board P1-T-B's order: its drawn rows, then the further rows, then the Permissions
     // tab's Mode and list (user-flow P2 Task 13), then the Machines tab's Tie (user-flow P5 Task 9). The step-shaped
     // rows moved into the flows in user-flow P4.
-    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "Board words", "Mode", "Allowed commands", "Machines"]);
+    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Board words", "Mode", "Allowed commands", "Machines"]);
     const shown = Object.fromEntries(rows.map((row) => [row.label, [row.show(row.live), row.origin?.source, row.origin?.words]]));
     expect(shown["Install"]).toEqual(["pnpm install", "found", "Found · lockfile"]);
     expect(shown["Checks"]).toEqual(["pnpm lint · pnpm test", "found", "Found · CI file"]);
@@ -156,7 +156,7 @@ describe("the Setup tab's rows", () => {
     const remote = view({ role: "remote" });
 
     // Ruling R2: the permission mode and the allow list are the desktop's too (spec §10 rule 7): they say what runs.
-    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "permissionMode", "allowList", "machines"]);
+    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "qaReady", "permissionMode", "allowList", "machines"]);
     expect(refusal(settingOf(remote, "checks"), stagedSetup(["npm test"]))).toBe("changing the commands Jarvis runs is done at the desktop");
     expect(refusal(settingOf(remote, "reviewers"), stagedSetup({ kind: "none" }))).toBeNull();
   });
@@ -319,6 +319,29 @@ describe("the branch name pattern (issue #89)", () => {
     expect(setupWire("branchPattern", "{type}/{slug}")).toEqual({ ok: false, why: "name {issue} in it" });
     expect(setupWire("branchPattern", "{kind}/{issue}")).toEqual({ ok: false, why: "use {type}, {issue} or {slug}" });
     expect(setupWire("branchPattern", "a b/{issue}")).toEqual({ ok: false, why: "not a branch name" });
+  });
+});
+
+describe("the QA readiness check (issue #84)", () => {
+  test("a check is a path, a status and an optional session; every field blank is none", () => {
+    expect(setupWire("qaReady", { path: " /api/me ", status: "200", session: { file: "", renew: "" } })).toEqual({ ok: true, value: { path: "/api/me", status: 200 } });
+    expect(setupWire("qaReady", { path: "/api/me", status: 200, session: { file: ".auth/admin.json", renew: "npm run auth:save" } })).toEqual({
+      ok: true,
+      value: { path: "/api/me", status: 200, session: { file: ".auth/admin.json", renew: "npm run auth:save" } },
+    });
+    expect(setupWire("qaReady", { path: "", status: "", session: { file: "", renew: "" } })).toEqual({ ok: true, value: null });
+  });
+
+  test("it refuses what the engine refuses", () => {
+    expect(setupWire("qaReady", { path: "api/me", status: "200" })).toEqual({ ok: false, why: "its path must start with one /" });
+    expect(setupWire("qaReady", { path: "//evil.test", status: "200" })).toEqual({ ok: false, why: "its path must start with one /" });
+    expect(setupWire("qaReady", { path: "/a b", status: "200" })).toEqual({ ok: false, why: "its path must be one word" });
+    expect(setupWire("qaReady", { path: "/api/me", status: "99" }).ok).toBe(false);
+    expect(setupWire("qaReady", { path: "/api/me", status: "2x0" }).ok).toBe(false);
+    expect(setupWire("qaReady", { path: "/api/me", status: "200", session: { file: "", renew: "npm run auth:save" } })).toEqual({ ok: false, why: "name the session file the step makes" });
+    for (const file of ["/etc/passwd", "../up.json", "a/../../b", "C:\\x.json", "~/.auth"]) {
+      expect(setupWire("qaReady", { path: "/", status: "200", session: { file } }), file).toEqual({ ok: false, why: "its session file must be a path inside the worktree" });
+    }
   });
 });
 

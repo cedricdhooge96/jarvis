@@ -164,6 +164,7 @@ use super::probe::{
 };
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
+use super::qa_ready;
 use super::qa_run;
 use super::question::{Question, YesNo};
 use super::rating::{Decided, Design, Rating, TextHash, derived_tier, rating_entry};
@@ -607,6 +608,19 @@ pub enum Work {
         /// Its open `qa` Question.
         question: QuestionId,
         /// When the run was asked.
+        at: Timestamp,
+    },
+    /// Check that the QA server of Item `item`'s open `qa` Question `question` is ready (issue
+    /// #84, `qa_ready`): one request to the card's address with the Setup's readiness check
+    /// (`work/qa_ready.rs`), answered with [`WorkOutcome::QaReadyChecked`]. `at` is when the check
+    /// was asked, its key. A read: the pause, the usage hold and the write guard let it pass.
+    /// Handed to the Worker side, as it reads the Worker's worktree (the saved session).
+    CheckQaReady {
+        /// The Item.
+        item: ItemId,
+        /// Its open `qa` Question.
+        question: QuestionId,
+        /// When the check was asked.
         at: Timestamp,
     },
     /// Read the comments of a Research Item's issue for the engine's report comment
@@ -1203,6 +1217,7 @@ impl Work {
             | Self::Tail { item, .. }
             | Self::Qa { item, .. }
             | Self::RunQa { item, .. }
+            | Self::CheckQaReady { item, .. }
             | Self::ReadReport { item, .. }
             | Self::FindIssues { item, .. }
             | Self::Comment { item, .. }
@@ -1283,6 +1298,8 @@ impl Work {
             | Self::Relay { .. }
             | Self::Qa { .. }
             | Self::RunQa { .. }
+            // It reads the Worker's worktree (the saved session): the Worker side's.
+            | Self::CheckQaReady { .. }
             | Self::DesignCheck { .. }
             | Self::CleanUp { .. }
             | Self::PurgeLog { .. }
@@ -1374,6 +1391,8 @@ impl Work {
             // The draft's paid call: no rule hands it out under the guard.
             | Self::DraftIssue { .. } => true,
             Self::DesignCheck { .. }
+            // Issue #84: the QA readiness check is a read.
+            | Self::CheckQaReady { .. }
             // A clone and the push right's read are reads of the code host (user-flow P5, D11,
             // D13).
             | Self::CloneRepo { .. }
@@ -1730,6 +1749,18 @@ pub enum WorkOutcome {
         at: Timestamp,
         /// What came of it.
         outcome: Result<Vec<qa_run::RanTest>, String>,
+    },
+    /// What the QA readiness check of Item `item`'s `qa` Question `question`, asked at `at`, read
+    /// ([`Work::CheckQaReady`], issue #84). A read of an earlier check changes nothing.
+    QaReadyChecked {
+        /// The Item.
+        item: ItemId,
+        /// Its `qa` Question.
+        question: QuestionId,
+        /// When the check was asked.
+        at: Timestamp,
+        /// What it read.
+        read: qa_ready::QaReadyRead,
     },
     /// The plan reviewer's verdict on Item `item`'s work plan of round `round` whose text
     /// hashed `hash` ([`Work::ReviewPlan`], spec §4), or why it could not check it (two tries
@@ -2930,6 +2961,15 @@ pub(crate) fn apply_in_view(
             at,
             outcome,
         } => qa_run::landed(state, inbox, (item, question, at), outcome, now).map(|next| Patch {
+            state: Some(next),
+            ..Patch::default()
+        }),
+        WorkOutcome::QaReadyChecked {
+            item,
+            question,
+            at,
+            read,
+        } => qa_ready::landed(state, inbox, (item, question, at), read, now).map(|next| Patch {
             state: Some(next),
             ..Patch::default()
         }),
@@ -8581,6 +8621,10 @@ fn qa_landed(
             let tests = plan.tests.len();
             let question = qa::qa_question(id, plan.clone(), url, sha, round, now);
             let qid = ask(&mut next, &state.questions, inbox, id.as_str(), question)?;
+            // Issue #84: the QA server's readiness check, before the card says it is ready.
+            patch
+                .work
+                .extend(qa_ready::first_check(&mut next, inbox, id, &qid, now));
             patch.asked.push(qid);
             let item = next.items.get_mut(id)?;
             item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
@@ -9210,6 +9254,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Serve { .. }
         | Work::Qa { .. }
         | Work::RunQa { .. }
+        | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
         | Work::FindIssues { .. }
         | Work::Comment { .. }
@@ -10283,9 +10328,10 @@ impl WorkerRead<'_> {
         let mut asked = Vec::new();
         let mut work = Vec::new();
         let item = next.items.get_mut(self.id)?;
-        if self.replied_at_qa(item, text, result.as_ref())
-            || self.after_delivery(item, text, result.is_some())
-        {
+        if self.replied_at_qa(item, text, result.as_ref()) {
+            return Some(self.ended_at_card(next, hash));
+        }
+        if self.after_delivery(item, text, result.is_some()) {
             return Some(self.ended_patch(next, hash, asked, work));
         }
         let Some(result) = result else {
@@ -11244,6 +11290,14 @@ impl WorkerRead<'_> {
         let work = pending_work(self.id, worker, false);
         item.add_line(self.now, format!("resumed {}", self.name));
         work
+    }
+
+    /// The patch of a turn that ended at the Worker's open QA card again
+    /// ([`WorkerRead::replied_at_qa`]): [`Self::ended_patch`], and, after a restart of its QA
+    /// server (issue #84), the card's readiness checked again.
+    fn ended_at_card(&self, mut next: HudState, hash: TextHash) -> Patch {
+        let work = qa_ready::after_restart(&mut next, self.inbox, self.id, self.now);
+        self.ended_patch(next, hash, Vec::new(), work.into_iter().collect())
     }
 
     /// The patch of an ended turn: `hash` stored as the Worker's `lastResult`, and the wait
@@ -12470,6 +12524,7 @@ fn changed(
             | Work::Serve { .. }
             | Work::Qa { .. }
             | Work::RunQa { .. }
+            | Work::CheckQaReady { .. }
             | Work::ReadReport { .. }
             | Work::FindIssues { .. }
             | Work::Comment { .. }

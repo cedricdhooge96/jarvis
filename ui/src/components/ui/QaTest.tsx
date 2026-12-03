@@ -227,6 +227,44 @@ function QaTestRun({ state, reason }: QaTestRunProps) {
   );
 }
 
+const readyLine = recipe({
+  base: "m-0 font-mono text-xs tracking-widest uppercase [overflow-wrap:anywhere]",
+  variants: {
+    state: {
+      checking: "text-state-qa",
+      restarting: "text-state-qa",
+      ready: "text-success",
+      notReady: "text-danger",
+      sessionExpired: "text-attention",
+    },
+  },
+  defaults: { state: "checking" },
+});
+
+export type QaTestReadyProps = {
+  /** Checking or restarting (in flight), ready, not ready (`detail` says why), the session expired (`detail` says what to do). */
+  state: "checking" | "restarting" | "ready" | "notReady" | "sessionExpired";
+  /** Why it is not ready, or the session file and its step for a new one. */
+  detail?: string;
+};
+
+const READY_WORDS = {
+  checking: "Checking the QA server",
+  restarting: "Restarting the QA server",
+  ready: "QA server ready",
+  notReady: "QA server not ready",
+  sessionExpired: "QA session expired",
+} as const;
+
+/** Whether the card's QA server answers its readiness check (issue #84), one line; a status for assistive technology. */
+function QaTestReady({ state, detail }: QaTestReadyProps) {
+  return (
+    <p className={readyLine({ state })} role="status" data-part="qa-ready" data-state={state}>
+      {detail ? `${READY_WORDS[state]} · ${detail}` : READY_WORDS[state]}
+    </p>
+  );
+}
+
 export type QaTestOpenProps = {
   testId: string;
   title: string;
@@ -344,7 +382,7 @@ function QaTestVerdict({ verdict, pressed, ...button }: QaTestVerdictProps) {
 /**
  * A QA card's tests: `QaTest.List` of `QaTest.Shut` and one `QaTest.Open` with its `QaTest.Verdicts`;
  * an answered card's, `QaTest.Result` each. `QaTest.Automated` is one test's automated result, `QaTest.Run` the
- * card's run state line (issue #67).
+ * card's run state line (issue #67), `QaTest.Ready` its QA server's readiness line (issue #84).
  */
 export const QaTest = Object.assign(QaTestList, {
   Shut: QaTestShut,
@@ -355,4 +393,5 @@ export const QaTest = Object.assign(QaTestList, {
   Verdict: QaTestVerdict,
   Automated: QaTestAutomated,
   Run: QaTestRun,
+  Ready: QaTestReady,
 });
