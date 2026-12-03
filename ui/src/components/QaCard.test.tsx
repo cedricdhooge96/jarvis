@@ -632,3 +632,49 @@ describe("the QA readiness check (issue #84)", () => {
     expect(commands(app)).toEqual([]);
   });
 });
+
+describe("the QA plan's mode (issue #85)", () => {
+  const WHY = "The rate limit runs only in a production build.";
+  const withServe = (serve: unknown) => seedWith({ questions: { [ID]: { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake, serve } as Question } });
+
+  function serveLine(): HTMLElement {
+    const line = card().querySelector<HTMLElement>('[data-part="qa-serve"]');
+    if (!line) {
+      throw new Error("no serve line");
+    }
+    return line;
+  }
+
+  test("the card names the mode and the reason", async () => {
+    mountApp({ fixture: withServe({ mode: "preview", instances: 2, why: WHY, state: { kind: "served", at: SAMPLES.batch.lastWake } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(serveLine().textContent).toContain(`production preview, 2 instances: ${WHY}`);
+    expect(card().querySelector('[data-part="qa-serve-note"]')).toBeNull();
+  });
+
+  test("a missing production preview says so before the first test", async () => {
+    mountApp({ fixture: withServe({ mode: "preview", instances: 1, why: WHY, state: { kind: "missing" } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    const note = card().querySelector<HTMLElement>('[data-part="qa-serve-note"]');
+    expect(note?.textContent).toBe(
+      "This plan needs a production preview, and the Setup has no production preview command. Serve a production build by hand before the first test, or add Production preview in Settings › Repositories › Setup.",
+    );
+    expect(note?.compareDocumentPosition(openTest()) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  test("a preview being served asks to wait before the first test", async () => {
+    mountApp({ fixture: withServe({ mode: "preview", instances: 1, why: WHY, state: { kind: "serving", at: SAMPLES.batch.lastWake } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(card().querySelector('[data-part="qa-serve-note"]')?.textContent).toBe("Jarvis is serving the production preview: wait for it before the first test.");
+  });
+
+  test("a card with no mode is as before", async () => {
+    mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(card().querySelector('[data-part="qa-serve"]')).toBeNull();
+  });
+});

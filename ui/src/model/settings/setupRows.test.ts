@@ -89,7 +89,7 @@ describe("the Setup tab's rows", () => {
     // One row per Setup row, in board P1-T-B's order: its drawn rows, then the further rows, then the Permissions
     // tab's Mode and list (user-flow P2 Task 13), then the Machines tab's Tie (user-flow P5 Task 9). The step-shaped
     // rows moved into the flows in user-flow P4.
-    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Server environment values", "QA needs a fixed port", "Board words", "Mode", "Allowed commands", "Machines"]);
+    expect(rows.map((row) => row.label)).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Server environment values", "QA needs a fixed port", "Production preview", "Board words", "Mode", "Allowed commands", "Machines"]);
     const shown = Object.fromEntries(rows.map((row) => [row.label, [row.show(row.live), row.origin?.source, row.origin?.words]]));
     expect(shown["Install"]).toEqual(["pnpm install", "found", "Found · lockfile"]);
     expect(shown["Checks"]).toEqual(["pnpm lint · pnpm test", "found", "Found · CI file"]);
@@ -156,7 +156,7 @@ describe("the Setup tab's rows", () => {
     const remote = view({ role: "remote" });
 
     // Ruling R2: the permission mode and the allow list are the desktop's too (spec §10 rule 7): they say what runs.
-    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "qaReady", "serverEnv", "qaPort", "permissionMode", "allowList", "machines"]);
+    expect(SETUP_ROWS.filter((row) => settingOf(remote, row).offer?.values.length === 0)).toEqual(["install", "checks", "devServer", "parts", "filesToCopy", "qaReady", "serverEnv", "qaPort", "previewServer", "permissionMode", "allowList", "machines"]);
     expect(refusal(settingOf(remote, "checks"), stagedSetup(["npm test"]))).toBe("changing the commands Jarvis runs is done at the desktop");
     expect(refusal(settingOf(remote, "reviewers"), stagedSetup({ kind: "none" }))).toBeNull();
   });
@@ -368,6 +368,14 @@ describe("the QA server's rows (issue #83)", () => {
     for (const bad of ["80", "70000", "30x0"]) {
       expect(setupWire("qaPort", bad).ok, bad).toBe(false);
     }
+  });
+
+  test("the production preview is a build and a start command; both blank is none (issue #85)", () => {
+    expect(setupWire("previewServer", { build: "npm run build", start: "npm run start" })).toEqual({ ok: true, value: { build: "npm run build", start: "npm run start" } });
+    expect(setupWire("previewServer", { build: "", start: " " })).toEqual({ ok: true, value: null });
+    expect(setupWire("previewServer", null)).toEqual({ ok: true, value: null });
+    expect(setupWire("previewServer", { build: "npm run build", start: "" }).ok).toBe(false);
+    expect(setupWire("previewServer", { build: "npm run build && x", start: "npm start" }).ok).toBe(false);
   });
 });
 

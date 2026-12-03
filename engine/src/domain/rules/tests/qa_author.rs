@@ -102,6 +102,7 @@ fn plan() -> QaPlan {
         evidence: "The diff adds the check.".to_owned(),
         login: String::new(),
         tests: vec![test(1), test(2)],
+        serve: None,
     }
 }
 

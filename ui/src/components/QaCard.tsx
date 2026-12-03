@@ -3,7 +3,7 @@ import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
 import { inboxAnswer, inboxCommand } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
-import { lacksReason, qaAnswer, qaCheckDue, qaKeptWords, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
+import { lacksReason, QA_SERVE_NOTES, qaAnswer, qaCheckDue, qaKeptWords, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
@@ -298,7 +298,7 @@ function PlanHead({ question, item, hosts, role, card }: PlanPartProps) {
     <>
       <Card.Head label={`${ASK_WORDS.qa} · ${questionSubject(question, item)}${round}`} time={`ready ${clockTime(question.askedAt)}`} />
       <Card.Title>{card.title}</Card.Title>
-      {open || sha || login ? (
+      {open || sha || login || card.serve ? (
         <FactList look="boxed">
           {open ? <FactList.Item term="Open">{open.kind === "link" ? <TextLink href={open.href}>{open.text}</TextLink> : open.text}</FactList.Item> : null}
           {sha ? (
@@ -311,7 +311,17 @@ function PlanHead({ question, item, hosts, role, card }: PlanPartProps) {
               {login}
             </FactList.Item>
           ) : null}
+          {card.serve ? (
+            <FactList.Item term="Serves" width="row">
+              <span data-part="qa-serve">{card.serve.why ? `${card.serve.words}: ${card.serve.why}` : card.serve.words}</span>
+            </FactList.Item>
+          ) : null}
         </FactList>
+      ) : null}
+      {card.serve?.state === "serving" || card.serve?.state === "missing" ? (
+        <Pane.Note tone="attention" data-part="qa-serve-note">
+          {card.serve.state === "missing" ? QA_SERVE_NOTES.missing : QA_SERVE_NOTES.serving(card.serve.words)}
+        </Pane.Note>
       ) : null}
       {open?.kind === "desktop-only" ? (
         <Pane.Note tone="attention" data-part="qa-desktop-only">

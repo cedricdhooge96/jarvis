@@ -1477,6 +1477,8 @@ const SETUP_TAB_CHIPS = [
   // Issue #83: the QA server's rows, after the readiness check (on no board).
   ["Server environment values", "Default"],
   ["QA needs a fixed port", "Default"],
+  // Issue #85: the production preview, after the QA port (on no board).
+  ["Production preview", "Default"],
   ["Board words", "Default"],
 ];
 

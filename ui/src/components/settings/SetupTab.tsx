@@ -137,6 +137,8 @@ function Editor({ row, label, value, tone, stage }: EditorProps) {
       return <LineList label={label} one="value" value={Array.isArray(value) ? value.map(envLine) : value} stage={stage} row={row} />;
     case "qaPort":
       return <OneLine label={label} value={value} stage={stage} row={row} />;
+    case "previewServer":
+      return <PreviewServerFields label={label} value={value} stage={stage} />;
     case "reviewers":
       return <ReviewersEditor label={label} value={value} tone={tone} stage={stage} />;
     case "parts":
@@ -211,6 +213,22 @@ function QaReadyFields({ label, value, stage }: { label: string; value: unknown;
       </div>
       <div className="flex min-w-0 grow-3 basis-60">
         <TextField look="line" label={`${label} step for a new session`} labelLook="hidden" placeholder="step for a new session" value={fields.renew} onChange={(event) => staged({ renew: event.target.value })} />
+      </div>
+    </div>
+  );
+}
+
+/** A production preview (issue #85): its build command and its start command side by side. Both emptied, none. */
+function PreviewServerFields({ label, value, stage }: { label: string; value: unknown; stage: Stage }) {
+  const preview = isRecord(value) ? value : {};
+  const fields = { build: textOf(preview["build"]), start: textOf(preview["start"]) };
+  return (
+    <div className="flex min-w-0 flex-wrap gap-2" data-setup-row="previewServer">
+      <div className="flex min-w-0 grow-3 basis-60">
+        <TextField look="line" label={`${label} build command`} labelLook="hidden" placeholder="build command" value={fields.build} onChange={(event) => stage({ ...fields, build: event.target.value })} />
+      </div>
+      <div className="flex min-w-0 grow-3 basis-60">
+        <TextField look="line" label={`${label} start command`} labelLook="hidden" placeholder="start command" value={fields.start} onChange={(event) => stage({ ...fields, start: event.target.value })} />
       </div>
     </div>
   );
