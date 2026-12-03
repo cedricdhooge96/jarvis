@@ -86,6 +86,7 @@ pub mod repo_setup;
 pub(crate) mod request;
 pub mod research;
 pub mod review;
+pub mod review_decisions;
 pub mod routing;
 pub(crate) mod rules;
 mod scope;

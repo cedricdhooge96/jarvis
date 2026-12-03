@@ -40,8 +40,8 @@
 //! end at the reviewed commit gets the same findings back (no reviewer runs again), and a fix round's end whose text repeats the last one acted
 //! on is acted on once its new turn is known to have run (`FixTurn`). A `FIXED:` whose
 //! `Dispute R<k>:` blocks dispute the round's findings asks the dispute cards instead, no round
-//! counted, and the findings the user dropped do not block while their code stays ([`disputes`],
-//! issue #31). An Item another person's open issue blocks is read for the user's part, and its
+//! counted; a finding the user dropped stays dropped for the Item, and a finding that names one
+//! of the user's decisions does not block ([`disputes`], issues #31 and #80). An Item another person's open issue blocks is read for the user's part, and its
 //! split card's Yes makes that part a sub-issue ([`splits`], issue #37).
 //!
 //! Step verdicts (user-flow P4 Task 3, Review Focus 2): each step's entry asks its verdict
@@ -187,8 +187,8 @@ use super::worker::{
 };
 use super::workspace::{Batch, BatchState, Source, Usage};
 use super::{
-    brainstorm, design, dispute, epic, guard, log_purge, research, split, umbrella, worker,
-    worker_question, worker_tools,
+    brainstorm, design, dispute, epic, guard, log_purge, research, review_decisions, split,
+    umbrella, worker, worker_question, worker_tools,
 };
 
 /// The history line of an Item whose start in flight the batch's close took back, before the
@@ -1586,9 +1586,9 @@ pub enum WorkOutcome {
         sha: String,
         /// Each reviewer's findings, or why it did not run.
         result: ReviewResult,
-        /// The findings the user dropped that still hold at `sha`, each at its line there
-        /// (issue #31, `dispute::moved`); none when the run read none (a known result, a run
-        /// that stopped): the Item's waivers at `sha` hold.
+        /// The findings the user dropped, each at its line at `sha` or marked changed (issues
+        /// #31 and #80, `dispute::moved`); none when the run read none (a known result, a run
+        /// that stopped): the Item's waivers stay.
         waivers: Option<Vec<dispute::Waiver>>,
     },
     /// What a [`Work::RunOwnCommand`] came to at the commit `sha` (P4 Task 5).
@@ -8154,7 +8154,7 @@ fn review_work(id: &ItemId, item: &Item, sha: &str) -> Work {
         .review
         .as_ref()
         .filter(|record| record.at(sha) && record.status == ReviewStatus::Blocking)
-        .filter(|_| item.disputes.answers.is_empty())
+        .filter(|_| item.disputes.answers.iter().all(|note| note.read))
         .map(ReviewRecord::as_result);
     Work::RunReview {
         item: id.clone(),
@@ -8206,20 +8206,30 @@ fn review_ran(
             ..Patch::default()
         });
     }
+    let decisions = review_decisions::of_item(state, inbox, id).len();
     let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
     // Issue #31: a finding at a place the user dropped one does not block (nor go to the PR's
     // notes) while the code there stays as it was.
-    let in_force = disputes::read_waivers(
-        next.items.get_mut(id)?,
-        sha,
-        (waivers, !result.ran().is_empty()),
-        now,
-    );
-    let (findings, waived) = dispute::split(result.findings(), &in_force);
+    let in_force = disputes::read_waivers(item, sha, (waivers, !result.ran().is_empty()), now);
+    // Issue #80: a finding that names one of the user's decisions does not block; one that
+    // reopens a dropped finding ends that ruling, and counts.
+    let judged = review_decisions::judge(result.findings(), decisions, item.disputes.waivers.len());
+    for (finding, key) in &judged.held {
+        item.add_line(now, review_decisions::held_line(*key, finding));
+    }
+    let indexes: Vec<usize> = judged.reopened.iter().map(|(index, _)| *index).collect();
+    let ended = item.disputes.reopen(&indexes);
+    for (waiver, (_, fact)) in ended.iter().zip(&judged.reopened) {
+        item.add_line(now, review_decisions::reopened_line(waiver, fact));
+    }
+    let in_force: Vec<dispute::Waiver> = in_force
+        .into_iter()
+        .filter(|waiver| !ended.contains(waiver))
+        .collect();
+    let (findings, waived) = dispute::split(judged.findings, &in_force);
     if !waived.is_empty() {
-        next.items
-            .get_mut(id)?
-            .add_line(now, dispute::waived_line(waived.len(), sha));
+        item.add_line(now, dispute::waived_line(waived.len(), sha));
     }
     let record = ReviewRecord {
         sha: worker::sha12(sha).to_owned(),

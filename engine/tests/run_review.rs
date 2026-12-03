@@ -25,6 +25,7 @@ use jarvis_engine::domain::repo_settings::RepoSettings;
 use jarvis_engine::domain::review::{
     CommandPreset, Finding, ReviewResult, ReviewerRun, ReviewerSpec, Severity,
 };
+use jarvis_engine::domain::review_decisions::{Decision, Source};
 use jarvis_engine::domain::worker::WorkerName;
 use jarvis_engine::domain::{
     HostConfig, HostKind, HostName, HostSettings, ItemId, RepoName, WorkOutcome,
@@ -182,6 +183,17 @@ impl Site {
         reviewers: Vec<ReviewerSpec>,
         waivers: Vec<Waiver>,
     ) -> (ReviewResult, Option<Vec<Waiver>>) {
+        self.review_deciding(reviewers, waivers, Vec::new()).await
+    }
+
+    /// The review of this site's head by `reviewers` with the findings the user dropped,
+    /// `waivers`, and the user's other `decisions`: what came of it, and the waivers.
+    async fn review_deciding(
+        &self,
+        reviewers: Vec<ReviewerSpec>,
+        waivers: Vec<Waiver>,
+        decisions: Vec<Decision>,
+    ) -> (ReviewResult, Option<Vec<Waiver>>) {
         let hosts = self.hosts().await;
         let order = ReviewOrder {
             item: ItemId::new("acme-demo-1").unwrap(),
@@ -198,7 +210,7 @@ impl Site {
             step: shipped(PromptStep::Review),
             known: None,
             waivers,
-            answers: Vec::new(),
+            decisions,
         };
         let (outcome, _) = tokio::time::timeout(WAIT, run_review(hosts.tokens(), None, order))
             .await
@@ -482,10 +494,10 @@ async fn the_claude_reviewer_runs_read_only_with_the_lock() {
 }
 
 /// Issue #31: a finding the user dropped holds through a change elsewhere (its line moved by
-/// the lines added above it, the reviewer told of it), and lapses once the code at its place
-/// changes.
+/// the lines added above it, the reviewer told of it); issue #80: a change at its place keeps
+/// it, marked changed, and the reviewer reads so.
 #[tokio::test]
-async fn a_dropped_finding_holds_until_the_code_at_its_place_changes() {
+async fn a_dropped_finding_holds_and_a_change_at_its_place_marks_it() {
     let site = Site::new();
     site.reviewer(
         "codex",
@@ -498,6 +510,7 @@ async fn a_dropped_finding_holds_until_the_code_at_its_place_changes() {
         finding: Finding::new(Severity::Important, "sort.ts", 6, "the name says nothing"),
         reason: "the name is the issue's own word".to_owned(),
         sha: dropped_at,
+        changed: false,
     };
     // Two lines above it, in the same file, far enough from its place: it holds, moved.
     site.commit("sort.ts", &format!("// one\n// two\n{body}"));
@@ -511,16 +524,67 @@ async fn a_dropped_finding_holds_until_the_code_at_its_place_changes() {
         .unwrap()
         .to_owned();
     assert!(
-        stdin.contains("The administrator dropped these findings")
-            && stdin.contains("Important sort.ts:8 the name says nothing"),
+        stdin.contains(
+            "- [W1] The user dropped the finding: Important sort.ts:8 the name says nothing"
+        ),
         "{stdin}"
     );
 
-    // The line at its place changes: it lapses.
+    // The line at its place changes: it stays, marked changed, and the reviewer reads so.
     site.commit(
         "sort.ts",
         &format!("// one\n// two\n{}", body.replace("kept = 2", "kept = 3")),
     );
-    let (_, lapsed) = site.review_with(vec![codex()], vec![waiver]).await;
-    assert_eq!(lapsed, Some(Vec::new()));
+    let (_, changed) = site.review_with(vec![codex()], vec![waiver.clone()]).await;
+    assert_eq!(changed, Some(vec![waiver.changed()]));
+    let stdin = site.calls("reviewer.log")[1]["stdin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        stdin.contains("The code at its place changed since the ruling."),
+        "{stdin}"
+    );
+}
+
+/// Issue #80: the reviewer reads the user's decisions as data, each with its key, and the
+/// frame's rule for a decided point.
+#[tokio::test]
+async fn the_reviewer_reads_the_users_decisions() {
+    let site = Site::new();
+    site.reviewer(
+        "codex",
+        &serde_json::json!({"mode": "findings", "findings": "END FINDINGS\n"}),
+    );
+    let decisions = vec![
+        Decision {
+            source: Source::PlanApproval,
+            question: String::new(),
+            answer: String::new(),
+        },
+        Decision {
+            source: Source::PlanPoint,
+            question: "Who confirms the production value?".to_owned(),
+            answer: "A person, before the merge".to_owned(),
+        },
+    ];
+
+    site.review_deciding(vec![codex()], Vec::new(), decisions)
+        .await;
+
+    let stdin = site.calls("reviewer.log")[0]["stdin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        stdin.contains(
+            "- [D2] A point of the plan: Who confirms the production value? The user picked: A \
+             person, before the merge"
+        ),
+        "{stdin}"
+    );
+    assert!(
+        stdin.contains("A point that a decision settles is no finding, after any commit"),
+        "{stdin}"
+    );
 }
