@@ -329,8 +329,20 @@ function isHttpsLink(url: string): boolean {
   return /^https:\/\/\S+$/.test(url);
 }
 
-/** A user's mark on one test of a QA card. */
-export type QaMark = { verdict: QaVerdict; note: string };
+/**
+ * A user's verdict on one test of a QA card: a pass or a fail as a plan keeps them (`QaVerdict`), or "untestable"
+ * (issue #82): the tester could not run the test. A plan never keeps that one from an earlier round, so it is the
+ * card's own, and the wire's `QaVerdict` stays as it is.
+ */
+export type QaMarkVerdict = QaVerdict | "untestable";
+
+/** A user's mark on one test of a QA card: the verdict and the note (optional on a pass, the reason on "untestable"). */
+export type QaMark = { verdict: QaMarkVerdict; note: string };
+
+/** Whether `mark` is a Not testable with no reason yet: it may not be sent (issue #82). */
+export function lacksReason(mark: QaMark | null): boolean {
+  return mark?.verdict === "untestable" && mark.note.trim() === "";
+}
 
 /**
  * A test's mark: the user's on this card, else the automated QA run's (issue #67: passed is a Pass, failed a Fail
@@ -355,21 +367,24 @@ export function automatedMarkOf(test: QaTest): QaMark | null {
 
 /**
  * Where a QA card stands for the user's `marks` (test id to `{verdict, note}`): each test's mark, the test shown
- * open (`openId` when it names one, else the first unmarked one), the tallies, and whether Send may go: once every
- * test is marked, or as soon as one fails, since a FAIL goes back to the worker at once.
+ * open (`openId` when it names one, else the first unmarked one), the tallies (`tested` the passes and the fails: a
+ * Not testable test is marked but not tested, issue #82), and whether Send may go: once every test is marked, or as
+ * soon as one fails, since a FAIL goes back to the worker at once; never while a Not testable test has no reason.
  */
 export function qaProgress(tests: readonly QaTest[], marks: ReadonlyMap<string, QaMark>, openId: string | null = null) {
   const rows = tests.map((test) => ({ test, mark: qaMarkOf(test, marks) }));
-  const count = (verdict: QaVerdict) => rows.filter(({ mark }) => mark?.verdict === verdict).length;
-  const [passed, failed] = [count("pass"), count("fail")];
+  const count = (verdict: QaMarkVerdict) => rows.filter(({ mark }) => mark?.verdict === verdict).length;
+  const [passed, failed, untestable] = [count("pass"), count("fail"), count("untestable")];
   const open = rows.find(({ test }) => test.id === openId) ?? rows.find(({ mark }) => !mark) ?? null;
+  const reasonsGiven = !rows.some(({ mark }) => lacksReason(mark));
   return {
     rows,
     openId: open?.test.id ?? null,
     passed,
     failed,
-    marked: passed + failed,
-    canSend: failed > 0 || passed === tests.length,
+    untestable,
+    tested: passed + failed,
+    canSend: reasonsGiven && (failed > 0 || passed + untestable === tests.length),
   };
 }
 
@@ -382,41 +397,60 @@ export function qaNextOpen(tests: readonly QaTest[], marks: ReadonlyMap<string, 
   return qaProgress(tests, marks).openId;
 }
 
-/** The answer a QA card sends: one line per marked test, `QA1 PASS` or `QA2 FAIL: <note>`, in the plan's order. */
+/**
+ * The answer a QA card sends: one line per marked test, in the plan's order: `QA1 PASS` (`QA1 PASS: <note>` with a
+ * note), `QA2 FAIL: <note>` or `QA3 NOT TESTABLE: <reason>` (issue #82), the lines `qa_lines` in
+ * engine/src/domain/relay.rs reads.
+ */
 export function qaAnswer(tests: readonly QaTest[], marks: ReadonlyMap<string, QaMark>): string {
   return qaProgress(tests, marks)
-    .rows.flatMap(({ test, mark }) =>
-      mark === null
-        ? []
-        : [mark.verdict === "pass" ? `${test.id} PASS` : `${test.id} FAIL: ${mark.note.trim() || "no note"}`],
-    )
+    .rows.flatMap(({ test, mark }) => (mark === null ? [] : [qaLine(test.id, mark)]))
     .join("\n");
 }
 
+/** One test's line of a QA answer. */
+function qaLine(id: string, { verdict, note }: QaMark): string {
+  const text = note.trim();
+  switch (verdict) {
+    case "pass":
+      return text ? `${id} PASS: ${text}` : `${id} PASS`;
+    case "fail":
+      return `${id} FAIL: ${text || "no note"}`;
+    case "untestable":
+      return `${id} NOT TESTABLE: ${text}`;
+  }
+}
+
 /**
- * The marks an answered QA card's `answer` holds: `qaAnswer`'s inverse. A `<id> PASS` or `<id> FAIL: <note>` line
- * marks the plan's test of that id; a line of neither form right after a FAIL is the rest of its note (a note's
- * line break, as `qa_lines` in engine/src/domain/relay.rs reads it). A line naming a test the plan does not have,
- * and any other line, is ignored; a test the answer names no line for has no mark (no earlier round's result).
+ * The marks an answered QA card's `answer` holds: `qaAnswer`'s inverse. A `<id> PASS` (or `<id> PASS: <note>`),
+ * `<id> FAIL: <note>` or `<id> NOT TESTABLE: <reason>` line marks the plan's test of that id; a line of no such form
+ * right after a line with a note is the rest of its note (a note's line break, as `qa_lines` in
+ * engine/src/domain/relay.rs reads it). A line naming a test the plan does not have, and any other line, is ignored;
+ * a test the answer names no line for has no mark (no earlier round's result).
  */
 export function qaMarksOf(tests: readonly QaTest[], answer: string): Map<string, QaMark> {
   const ids = new Set(tests.map(({ id }) => id));
   const marks = new Map<string, QaMark>();
-  let failed: string | null = null;
+  // The test whose note the next unread line goes on, as `qa_lines` reads it.
+  let noted: string | null = null;
   for (const line of answer.split("\n").map((text) => text.trim())) {
     if (!line) {
       continue;
     }
-    const result = /^(QA\d+) (?:(PASS)|FAIL:(.*))$/.exec(line);
+    const result = /^(QA\d+) (?:PASS(?::(.*))?|FAIL:(.*)|NOT TESTABLE:(.*))$/.exec(line);
     if (result) {
-      const [, id = "", pass, note = ""] = result;
-      failed = ids.has(id) && !pass ? id : null;
+      const [, id = "", passNote, failNote, reason] = result;
+      const verdict: QaMarkVerdict = failNote !== undefined ? "fail" : reason !== undefined ? "untestable" : "pass";
+      const note = (passNote ?? failNote ?? reason ?? "").trim();
+      noted = ids.has(id) && (verdict !== "pass" || note) ? id : null;
       if (ids.has(id)) {
-        marks.set(id, pass ? { verdict: "pass", note: "" } : { verdict: "fail", note: note.trim() });
+        marks.set(id, { verdict, note });
       }
-    } else if (failed !== null) {
-      const mark = marks.get(failed);
-      marks.set(failed, { verdict: "fail", note: mark?.note ? `${mark.note}\n${line}` : line });
+    } else if (noted !== null) {
+      const mark = marks.get(noted);
+      if (mark) {
+        marks.set(noted, { ...mark, note: mark.note ? `${mark.note}\n${line}` : line });
+      }
     }
   }
   return marks;

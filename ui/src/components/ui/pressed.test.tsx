@@ -309,7 +309,7 @@ const CASES: Case[] = [
     name: "QaTest.Shut",
     ui: (
       <QaTest>
-        <QaTest.Shut testId="T1" title="Opens" verdict={null} failNote={null} />
+        <QaTest.Shut testId="T1" title="Opens" verdict={null} note={null} />
       </QaTest>
     ),
     press: () => screen.getByRole("button"),
@@ -319,7 +319,7 @@ const CASES: Case[] = [
     name: "QaTest.Shut, failed",
     ui: (
       <QaTest>
-        <QaTest.Shut testId="T2" title="Saves" verdict="fail" failNote="the row stays" />
+        <QaTest.Shut testId="T2" title="Saves" verdict="fail" note="the row stays" />
       </QaTest>
     ),
     press: () => screen.getByRole("button"),
@@ -329,7 +329,7 @@ const CASES: Case[] = [
     name: "QaTest.Shut, passed",
     ui: (
       <QaTest>
-        <QaTest.Shut testId="T3" title="Opens" verdict="pass" failNote={null} />
+        <QaTest.Shut testId="T3" title="Opens" verdict="pass" note={null} />
       </QaTest>
     ),
     press: () => screen.getByRole("button"),

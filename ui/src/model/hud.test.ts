@@ -9,7 +9,6 @@ import type { InboxDoc } from "../protocol/generated/InboxDoc";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Item } from "../protocol/generated/Item";
 import type { Pr } from "../protocol/generated/Pr";
-import type { QaVerdict } from "../protocol/generated/QaVerdict";
 import type { Question } from "../protocol/generated/Question";
 import type { LiveBatch } from "./liveBatch";
 import inboxAnswerJson from "../../../fixtures/samples/inbox-answer.json";
@@ -47,7 +46,7 @@ import { gateLabel, gateWordsOf, nextText, prMoveOf } from "./prMove";
 import { cellGroup, type CellSub, type CellWord } from "./cell";
 import { hiveColumns, hiveColumnsWithin, hivePositions, hiveWidth } from "./geometry";
 import { inboxAnswer, inboxApproval, inboxCommand, inboxId, inboxMessage, inboxRequest, inboxClarify } from "./inboxDocs";
-import { isQaCard, qaAnswer, qaMarksOf, qaNextOpen, qaProgress, questionCard, type PermissionCard, type QaCard, type QaMark } from "./questionCard";
+import { isQaCard, qaAnswer, qaMarksOf, qaNextOpen, qaProgress, questionCard, type PermissionCard, type QaCard, type QaMark, type QaMarkVerdict } from "./questionCard";
 import { mayWithdraw, requestRepoLink, requestCell, requestKind, shownRequests } from "./request";
 import { needsYouRows, questionLists, questionRow, questionsFor, canClarify } from "./questionColumn";
 import type { GateWords, QuestionDoc, QuestionReply, QuestionStatus, RequestStatus, StoredMessage, StoredQuestion } from "./types";
@@ -1444,7 +1443,7 @@ describe("questionLists", () => {
 
 describe("QA cards", () => {
   const card = qaCardOf({ ...questionQa, id: "acme-demo-101-1" });
-  const marks = (entries: [string, QaVerdict, string?][]) =>
+  const marks = (entries: [string, QaMarkVerdict, string?][]) =>
     new Map<string, QaMark>(entries.map(([id, verdict, note = ""]) => [id, { verdict, note }] as const));
 
   test("reads the plan's tests and environment, and takes no free answer", () => {
@@ -1495,6 +1494,31 @@ describe("QA cards", () => {
     expect(qaAnswer(card.tests.slice(0, 2), marks([["QA1", "pass"], ["QA2", "fail", note]]))).toBe(
       'QA1 PASS\nQA2 FAIL: the "Export" button\nsays qa: none',
     );
+  });
+
+  test("writes a PASS's note and a Not testable's reason (issue #82)", () => {
+    expect(qaAnswer(card.tests.slice(0, 3), marks([["QA1", "pass", " only on a phone "], ["QA2", "untestable", "unit tests only"], ["QA3", "pass", "  "]]))).toBe(
+      "QA1 PASS: only on a phone\nQA2 NOT TESTABLE: unit tests only\nQA3 PASS",
+    );
+  });
+
+  test("a Not testable test counts as marked but not as tested, and needs its reason to send (issue #82)", () => {
+    const all = marks(card.tests.map(({ id }) => [id, id === "QA2" ? "untestable" : "pass", id === "QA2" ? "needs two accounts" : ""]));
+    const progress = qaProgress(card.tests, all);
+
+    expect({ passed: progress.passed, untestable: progress.untestable, tested: progress.tested, canSend: progress.canSend }).toEqual({
+      passed: 4,
+      untestable: 1,
+      tested: 4,
+      canSend: true,
+    });
+    expect(qaProgress(card.tests, new Map(all).set("QA2", { verdict: "untestable", note: "  " })).canSend).toBe(false);
+  });
+
+  test("reads a PASS note and a Not testable reason back, over several lines (issue #82)", () => {
+    const written = marks([["QA1", "pass", "only on Chrome\nnot on Safari"], ["QA2", "untestable", "unit tests only"], ["QA3", "pass"]]);
+
+    expect(qaMarksOf(card.tests, qaAnswer(card.tests, written))).toEqual(written);
   });
 
   test("writes a FAIL without a note as such", () => {

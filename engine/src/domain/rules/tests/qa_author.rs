@@ -947,6 +947,20 @@ fn all_pass_relays_qa_pass_and_the_lines() {
     );
 }
 
+/// Issue #82: the Worker gets every verdict and every note: a PASS's note and a NOT TESTABLE
+/// test's reason, under `qa: pass`, as no line fails.
+#[test]
+fn a_pass_note_and_a_not_testable_reason_reach_the_worker() {
+    let answer = "QA1 PASS: only on Chrome\nQA2 NOT TESTABLE: unit tests only";
+
+    let (_, patch) = answered(answer, &[]);
+
+    assert_eq!(
+        patch.work,
+        relayed(&format!("qa: pass\n{answer}"), Vec::new())
+    );
+}
+
 #[test]
 fn a_fail_relays_qa_and_the_lines_unquoted() {
     let answer = "QA1 PASS\nQA2 FAIL: the \"Export\" button\nsays qa: none";
