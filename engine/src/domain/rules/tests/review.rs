@@ -1148,6 +1148,38 @@ fn a_reopen_ends_the_ruling_and_blocks() {
     );
     assert_eq!(lines_of(&next, ITEM, "review round 2 sent"), 1);
     assert_eq!(item_of(&next).disputes.waivers, Vec::new());
+    // The tag left the stored finding: no later run reads a key in it.
+    let stored = &item_of(&next).review.as_ref().unwrap().findings[0];
+    assert_eq!(
+        stored.text,
+        "the commit removed `drop(guard)`. The lock leaks."
+    );
+
+    // The Worker disputes it again and the user drops it again: the known result at the same
+    // commit passes, the new ruling kept.
+    let disputed = format!("Dispute R1: `drop(guard)` moved to line 16.\nFIXED: {FIXED_SHA}");
+    let asked = apply_at(&resumed_fix(next), &inbox, &ended(&disputed)).unwrap();
+    let card = asked.asked[0].clone();
+    let asking = asked.state.unwrap();
+    let (doc_id, drop) = answer_to(&asking, &card, "Worker is right: drop this finding");
+    let dropped_again = taken_patch(&asking, &inbox, &doc_id, &drop);
+    let known = match dropped_again.work.as_slice() {
+        [
+            Work::RunReview {
+                known: Some(known), ..
+            },
+        ] => known.clone(),
+        other => panic!("the review at the same commit: {other:?}"),
+    };
+    let passed = apply_at(
+        &dropped_again.state.unwrap(),
+        &inbox,
+        &reviewed(FIXED_SHA, known),
+    )
+    .unwrap();
+    let after = passed.state.unwrap();
+    assert_eq!(lines_of(&after, ITEM, "review round 3 sent"), 0);
+    assert_eq!(item_of(&after).disputes.waivers.len(), 1);
 }
 
 /// Issue #80: the state whose user dropped R1 (found at [`SHA`]), its review now running at
@@ -1203,7 +1235,11 @@ fn a_dropped_finding_does_not_come_back_after_a_new_commit() {
         1
     );
     assert_eq!(
-        lines_of(&next, ITEM, "review holds to your decision W1: src/a.rs:30"),
+        lines_of(
+            &next,
+            ITEM,
+            "review holds to your decision W1: Critical src/a.rs:30 the lock leaks."
+        ),
         1
     );
     assert_eq!(item_of(&next).disputes.waivers.len(), 1);
@@ -1237,5 +1273,57 @@ fn a_risk_the_plan_decided_is_not_a_blocking_finding() {
     assert_eq!(
         lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
         1
+    );
+}
+
+/// Issue #80: the reviewer's decisions read the Item's taken answer to its rating Question as
+/// the rating asked it, and leave out another card of the Item and an answer not taken yet.
+#[test]
+fn the_decisions_read_the_taken_rating_answers() {
+    let (mut state, mut inbox) = reviewing(&[claude()]);
+    let asked = |question: &str| -> Question {
+        serde_json::from_value(json!({"kind": "choice", "item": ITEM, "question": question,
+            "recommended": "Name", "evidence": "e", "options": ["Name", "Date"],
+            "askedAt": NOW}))
+        .unwrap()
+    };
+    let rating_question = |question: &str| {
+        serde_json::from_value(json!({"question": question, "options": ["Name", "Date"],
+            "recommended": 0, "why": "w", "evidence": "e"}))
+        .unwrap()
+    };
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    item.rating.as_mut().unwrap().questions = vec![
+        rating_question("Which column first?"),
+        rating_question("Which order?"),
+    ];
+    for (k, question) in ["Which column first?", "Which order?", "Is the lock right?"]
+        .into_iter()
+        .enumerate()
+    {
+        state
+            .questions
+            .insert(qid(&format!("{ITEM}-r{k}")), asked(question));
+    }
+    let answer = |k: usize, text: &str, done: Option<&str>| -> InboxDoc {
+        serde_json::from_value(json!({
+            "kind": "answer", "question": format!("{ITEM}-r{k}"), "questionAskedAt": NOW,
+            "answer": text, "attachments": [], "at": NOW, "doneAt": done, "note": null
+        }))
+        .unwrap()
+    };
+    inbox.insert(id("1793534400400-answer-a"), answer(0, "Date", Some(NOW)));
+    inbox.insert(id("1793534400401-answer-b"), answer(1, "Down", None));
+    inbox.insert(id("1793534400402-answer-c"), answer(2, "Yes", Some(NOW)));
+
+    let decided = crate::domain::review_decisions::of_item(&state, &inbox, &item_id(ITEM));
+
+    assert_eq!(
+        decided,
+        vec![crate::domain::review_decisions::Decision {
+            source: crate::domain::review_decisions::Source::Rating,
+            question: "Which column first?".to_owned(),
+            answer: "Date".to_owned(),
+        }]
     );
 }

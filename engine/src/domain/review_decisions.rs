@@ -15,9 +15,13 @@
 //! The frame (`engine/prompts/review.frame.md`) tells a reviewer that a decided point is no
 //! finding. A finding that names a key ([`tag_of`]) is judged by [`judge`]:
 //!
-//! - its text ends with `Decided <key>.`: it does not block and is not in the PR's notes;
+//! - its text ends with `Decided <key>.`: it does not block and is not in the PR's notes (a
+//!   history line names it);
 //! - its text holds `Reopens <key>: <the fact that changed>`: it counts as any finding, and a
 //!   `W<k>` key ends that ruling (the waiver goes; the rules write a line).
+//!
+//! Either way the tag leaves the finding's text, so no stored finding (the record, a fix round's
+//! text, a dispute card, a later waiver) carries a key that a later run would read again.
 //!
 //! A finding with no key, or with a key that names nothing, counts as any finding; the place of
 //! a waiver whose code did not change still waives it (`dispute::split`).
@@ -307,27 +311,49 @@ pub fn judge(findings: Vec<Finding>, decisions: usize, waivers: usize) -> Judged
         match tag_of(&finding.text).filter(|tag| match tag {
             Tag::Decided(key) | Tag::Reopens(key, _) => key.names_one(decisions, waivers),
         }) {
-            Some(Tag::Decided(key)) => judged.held.push((finding, key)),
+            Some(Tag::Decided(key)) => judged.held.push((untagged(finding), key)),
             Some(Tag::Reopens(Key::Waiver(k), fact)) => {
                 if !judged.reopened.iter().any(|(index, _)| *index == k - 1) {
                     judged.reopened.push((k - 1, fact));
                 }
-                judged.findings.push(finding);
+                judged.findings.push(untagged(finding));
             }
-            Some(Tag::Reopens(Key::Decision(_), _)) | None => judged.findings.push(finding),
+            Some(Tag::Reopens(Key::Decision(_), _)) => judged.findings.push(untagged(finding)),
+            None => judged.findings.push(finding),
         }
     }
     judged
 }
 
+/// `finding` with its tag's words out of its text: `Reopens <key>:` (the fact stays), or the
+/// `Decided <key>` at its end.
+fn untagged(finding: Finding) -> Finding {
+    let text = &finding.text;
+    let cut = if let Some(at) = text.find(REOPENS)
+        && let Some((word, _)) = text[at + REOPENS.len()..].split_once(':')
+        && Key::read(word.trim()).is_some()
+    {
+        let after = at + REOPENS.len() + word.len() + 1;
+        format!("{} {}", &text[..at], &text[after..])
+    } else {
+        let end = text.trim_end().trim_end_matches('.');
+        end.rfind(DECIDED)
+            .map_or_else(|| text.clone(), |at| end[..at].to_owned())
+    };
+    Finding {
+        text: cut.trim().to_owned(),
+        ..finding
+    }
+}
+
 /// The history line of a finding that a decision settles: "review holds to your decision
-/// <key>: <place>".
+/// <key>: <severity> <place> <text>".
 #[must_use]
 pub fn held_line(key: Key, finding: &Finding) -> String {
     format!(
         "review holds to your decision {}: {}",
         key.word(),
-        finding.place()
+        finding.summary()
     )
 }
 
@@ -450,10 +476,7 @@ mod tests {
 
         assert_eq!(
             judged.held,
-            vec![(
-                finding("Confirm the value by hand. Decided D2."),
-                Key::Decision(2)
-            )]
+            vec![(finding("Confirm the value by hand."), Key::Decision(2))]
         );
         assert_eq!(
             judged.reopened,
@@ -462,7 +485,7 @@ mod tests {
         assert_eq!(
             judged.findings,
             vec![
-                finding("Reopens W1: the tag moved. The entry is late."),
+                finding("the tag moved. The entry is late."),
                 finding("Decided D9."),
                 finding("A new bug."),
             ]
