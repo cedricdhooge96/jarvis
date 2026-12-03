@@ -6658,7 +6658,7 @@ fn three_threads() -> PrFacts {
 
 /// acme-demo-15 in review on PR #31 after the review round of `facts` was sent to its
 /// Worker, the resume done (its turn runs).
-fn round_sent(facts: &PrFacts) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+pub(super) fn round_sent(facts: &PrFacts) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, inbox) = in_review();
     let mut next = apply_at(&state, &inbox, &open(facts.clone()))
         .unwrap()

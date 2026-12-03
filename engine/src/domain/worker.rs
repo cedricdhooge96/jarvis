@@ -831,6 +831,30 @@ fn blocks_of(lines: &[&str], word: &str) -> Vec<(ThreadKey, String)> {
         .collect()
 }
 
+/// The PR text of a Worker's ended turn whose last text is `last_text` (issue #115): the lines
+/// above its last line, up to its first `Reply <key>:` or `Dispute <key>:` block line, trimmed.
+/// A `FIXED:` end carries its PR text there too.
+#[must_use]
+pub(crate) fn pr_text_of_turn(last_text: &str) -> String {
+    let lines: Vec<&str> = last_text.lines().collect();
+    let Some(last) = lines.iter().rposition(|line| !line.trim().is_empty()) else {
+        return String::new();
+    };
+    let above = &lines[..last];
+    let end = above
+        .iter()
+        .position(|line| {
+            [REPLY, DISPUTE].into_iter().any(|lead| {
+                line.trim()
+                    .strip_prefix(lead)
+                    .and_then(|rest| rest.split_once(':'))
+                    .is_some_and(|(key, _)| ThreadKey::new(key.trim()).is_some())
+            })
+        })
+        .unwrap_or(above.len());
+    above[..end].join("\n").trim().to_owned()
+}
+
 /// The first 12 characters of a commit SHA, as the lines name it.
 pub(crate) fn sha12(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
@@ -2102,6 +2126,8 @@ mod tests {
     });
 
     use std::path::{Path, PathBuf};
+
+    use super::pr_text_of_turn;
 
     use crate::domain::repo_settings::{ConflictWay, RepoSettings};
     use crate::domain::worker_question::QuestionLine;
@@ -4562,5 +4588,21 @@ mod tests {
         )
         .unwrap();
         assert!(prompt.ends_with(&format!("{automatic}\n")), "{prompt}");
+    }
+
+    #[test]
+    fn the_pr_text_of_a_fixed_turn_stops_at_its_first_block() {
+        let text =
+            "Title: fix: sort\n\nIt sorts.\nReply T1:\nSorted.\nDispute R2:\nNo.\nFIXED: 3f9a2c1";
+
+        assert_eq!(pr_text_of_turn(text), "Title: fix: sort\n\nIt sorts.");
+    }
+
+    #[test]
+    fn the_pr_text_of_a_turn_with_no_block_is_all_above_its_last_line() {
+        assert_eq!(
+            pr_text_of_turn("Title: feat: a\n\nBody.\n\nREADY: 3f9a2c1\n"),
+            "Title: feat: a\n\nBody."
+        );
     }
 }

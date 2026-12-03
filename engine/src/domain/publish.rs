@@ -26,6 +26,9 @@
 //! [`pr_text_asked`]); its answer ([`pr_text_waits`], [`retitled`]) publishes again, or, on an
 //! open PR whose check on its text is red, edits the PR ([`edited_line`]). The opened PR gets the
 //! user as assignee and joins its issue's project ([`assigned_line`], [`added_to_project`]).
+//! Issue #115: the Worker has no `gh` login, so it changes its open PR's title or body by the
+//! PR text of its last message; a new one ([`edited_pr_text`]) edits the PR beside the turn's
+//! own work (`rules`' `Work::EditPr`).
 //!
 //! A result that is not code (issue #90): a branch with no commit beyond the default branch is
 //! not pushed (`PushOutcome::NoCommits`). When the Worker's message holds its report
@@ -64,7 +67,7 @@ use super::question::{Question, YesNo};
 use super::relay::{QaLine, qa_lines, relayed_nothing};
 use super::repo_setup::Reviewers;
 use super::review::REVIEW_NOTES;
-use super::worker::{WorkerName, sha12};
+use super::worker::{self, WorkerName, sha12};
 
 /// How long one `git push` may run before its process group is killed.
 pub const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
@@ -719,6 +722,28 @@ pub fn pr_text_waits(item: &Item) -> Option<Option<&str>> {
         .strip_prefix(PR_TEXT_ASKED)
         .and_then(|rest| rest.split_once(':'))
         .map(|(sha, _)| Some(sha))
+}
+
+/// The new PR text of `item`'s Worker, whose turn ended on `turn`, that edits its open PR (issue
+/// #115): the Worker has no `gh` login, so it changes its PR's title or body by the PR text of
+/// its last message ([`worker::pr_text_of_turn`], above its `Reply` and `Dispute` blocks).
+/// None when the Item has no open PR of its own (none, no head branch, or a fork's), when a
+/// `pr-text:` message waits ([`pr_text_waits`]: its own answer edits the PR), when the text
+/// names no title, or when its title and body are the PR text kept already: a text the Worker
+/// only repeats edits nothing.
+#[must_use]
+pub fn edited_pr_text(item: &Item, turn: &str) -> Option<String> {
+    let pr = item.pr.as_ref()?;
+    if pr.fork || pr.head_ref.is_none() || pr_text_waits(item).is_some() {
+        return None;
+    }
+    let text = worker::pr_text_of_turn(turn);
+    let new = pr_text(Some(&text));
+    let kept = item
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.pr_text.as_deref());
+    (new.0.is_some() && kept.is_none_or(|kept| pr_text(Some(kept)) != new)).then_some(text)
 }
 
 /// The PR text after the Worker's answer `reply` to a `pr-text:` message (issue #32): the

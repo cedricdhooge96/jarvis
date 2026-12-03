@@ -7606,8 +7606,9 @@ impl OpenWrites<'_> {
 
 /// What a [`Work::EditPr`] of Item `id`'s PR (`key`) with `title` came to (issue #32): the line
 /// [`publish::edited_line`], [`publish::would_edit`] under the guard, or
-/// [`publish::could_not_edit`] (never a block: the PR waits on the user), `next` `""`, and the
-/// PR read again. None when the Item no longer follows that PR.
+/// [`publish::could_not_edit`] (never a block: the PR waits on the user), `next` `""` when it
+/// was [`EDITS_THE_PR`] (issue #115: an edit beside the checks leaves theirs), and the PR read
+/// again. None when the Item no longer follows that PR.
 fn pr_edited(
     state: &HudState,
     id: &ItemId,
@@ -7630,7 +7631,10 @@ fn pr_edited(
             Err(reason) => publish::could_not_edit(key.number, reason),
         },
     );
-    item.next = Some(String::new());
+    // Issue #115: an edit beside a turn's checks leaves their `next` as it is.
+    if item.next.as_deref() == Some(EDITS_THE_PR) {
+        item.next = Some(String::new());
+    }
     Some(Patch {
         state: Some(next),
         work: vec![Work::read_pr(id, key.repo.clone(), key.number)],
@@ -8021,6 +8025,49 @@ fn send_back_fact(
     }
     let work = resume_for_checks(id, item, worker_question::read_it_message(question), now)?;
     item.add_line(now, worker_question::sent_back_line(question));
+    Some(work)
+}
+
+/// The new PR text of a commit's end `result` (`READY:`, `QA:` or `FIXED:`; the turn's last
+/// text `text`) that edits `item`'s open PR (issue #115, [`publish::edited_pr_text`]).
+fn new_pr_text(item: &Item, result: &WorkerResult, text: &str) -> Option<String> {
+    matches!(
+        result,
+        WorkerResult::Ready { .. } | WorkerResult::Qa { .. } | WorkerResult::Fixed { .. }
+    )
+    .then(|| publish::edited_pr_text(item, text))
+    .flatten()
+}
+
+/// A Worker's question (its `line`) sent back to it with no card: one about a fact it can read
+/// ([`send_back_fact`], issue #79), else one about writing its PR ([`send_back_pr_write`],
+/// issue #115: Jarvis writes it).
+fn send_back(
+    id: &ItemId,
+    item: &mut Item,
+    line: &worker_question::QuestionLine,
+    now: &Timestamp,
+) -> Option<Vec<Work>> {
+    let question = &line.text;
+    send_back_fact(id, item, question, now).or_else(|| send_back_pr_write(id, item, question, now))
+}
+
+/// A Worker's `question` about writing its PR (issue #115,
+/// [`worker_question::asks_a_pr_write`]) sent back to `item`'s (`id`'s) Worker with a `pr-edit:`
+/// message, the line [`worker_question::pr_write_sent_back_line`] written: no card. None (the
+/// card asks) for any other question, for one asked right after a send-back, and for a Worker
+/// with no session.
+fn send_back_pr_write(
+    id: &ItemId,
+    item: &mut Item,
+    question: &str,
+    now: &Timestamp,
+) -> Option<Vec<Work>> {
+    if !worker_question::asks_a_pr_write(question) || worker_question::sent_back_last(item) {
+        return None;
+    }
+    let work = resume_for_checks(id, item, worker_question::pr_write_message(), now)?;
+    item.add_line(now, worker_question::pr_write_sent_back_line(question));
     Some(work)
 }
 
@@ -10258,14 +10305,13 @@ impl WorkerRead<'_> {
         let after_deny = self.worker.delivered
             && matches!(result, WorkerResult::Blocked(_))
             && relay::denied_last(self.state, self.inbox, self.id);
-        let mut disputed = None;
+        // Issue #115: the new PR text of a commit's end edits the open PR beside its work.
+        let (mut disputed, edited) = (None, new_pr_text(item, &result, text));
         match result {
-            // Issue #62: a `choice` of the Worker's options, or of Yes and No, else free text.
-            // Issue #79: a question about a fact the Worker can read goes back to it once.
-            WorkerResult::Question(line)
-                if let Some(resume) = send_back_fact(self.id, item, &line.text, now) =>
-            {
-                work.extend(resume);
+            // Issue #62: a `choice` of the Worker's options, or of Yes and No, else free text,
+            // unless the Worker can answer it itself (issues #79 and #115: [`send_back`]).
+            WorkerResult::Question(line) if let Some(r) = send_back(self.id, item, &line, now) => {
+                work.extend(r);
             }
             WorkerResult::Question(line) => {
                 let question = line.asked(self.id, &self.name, now);
@@ -10353,6 +10399,7 @@ impl WorkerRead<'_> {
         if let Some(end) = disputed {
             asked.extend(self.ask_disputes(&mut next, end));
         }
+        work.extend(self.edit_with(&mut next, edited));
         Some(self.ended_patch(next, hash, asked, work))
     }
 
@@ -10985,6 +11032,24 @@ impl WorkerRead<'_> {
     /// without the PR's head branch.
     fn edit_pr(&self, item: &mut Item) -> Option<Work> {
         set_worker_state(item, WorkerState::Done);
+        let work = self.edit_pr_work(item)?;
+        item.next = Some(EDITS_THE_PR.to_owned());
+        Some(work)
+    }
+
+    /// The Item's open PR edited to its Worker's new PR text `text` (issue #115,
+    /// [`new_pr_text`]), kept as its PR text in `next`: one [`Work::EditPr`] beside the turn's own
+    /// work. None without new text.
+    fn edit_with(&self, next: &mut HudState, text: Option<String>) -> Option<Work> {
+        let item = next.items.get_mut(self.id)?;
+        keep_pr_text(item, text?);
+        self.edit_pr_work(item)
+    }
+
+    /// The [`Work::EditPr`] of `item`'s open PR with the title and body the PR would open with
+    /// (`open_pr_work`'s), and no change to the Item: issue #115's edit runs beside the turn's
+    /// own work. None without the PR's head branch.
+    fn edit_pr_work(&self, item: &Item) -> Option<Work> {
         let pr = item.pr.as_ref()?;
         let (number, head) = (pr.number, pr.head_ref.clone()?);
         let Work::OpenPr {
@@ -10993,7 +11058,6 @@ impl WorkerRead<'_> {
         else {
             return None;
         };
-        item.next = Some(EDITS_THE_PR.to_owned());
         Some(Work::EditPr {
             item: self.id.clone(),
             key: PrKey {
