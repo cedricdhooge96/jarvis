@@ -301,6 +301,7 @@ fn plan_done_stores_the_plan_and_asks_its_review() {
             approved: None,
             shortened: false,
             tools_sent_back: false,
+            size_sent_back: false,
             decisions: Vec::new(),
             resume_working: false,
             resume_landed_at: None,
@@ -363,6 +364,7 @@ fn a_rewritten_plan_keeps_its_rounds() {
         approved: None,
         shortened: true,
         tools_sent_back: false,
+        size_sent_back: false,
         decisions: Vec::new(),
         resume_working: false,
         resume_landed_at: None,
@@ -391,6 +393,7 @@ fn a_rewritten_plan_keeps_its_rounds() {
             approved: None,
             shortened: true,
             tools_sent_back: false,
+            size_sent_back: false,
             decisions: Vec::new(),
             resume_working: false,
             resume_landed_at: None,
@@ -402,11 +405,44 @@ fn a_rewritten_plan_keeps_its_rounds() {
     );
 }
 
-/// Spec §4: a plan over 32 KiB is no plan: the Item blocks "no plan: the plan is over 32
-/// KiB", the planner `failed`, no review.
+/// Issue #147: a plan over 32 KiB goes back to the planner once to shorten, before the
+/// reviewer: the Item is not blocked, the planner is resumed with the size round, which names
+/// the plan's size and the limit.
 #[test]
-fn a_plan_over_32_kib_blocks_with_no_plan() {
+fn a_plan_over_32_kib_goes_back_to_the_planner_once_to_shorten() {
     let (state, inbox) = planner_running();
+    let text = format!("{}\nPLAN: done", "x".repeat(32 * 1024 + 1));
+
+    let patch = apply_at(&state, &inbox, &polled(ended_row(), &text, None)).unwrap();
+
+    assert!(
+        !patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ReviewPlan { .. })),
+        "{:?}",
+        patch.work
+    );
+    let next = patch.state.unwrap();
+    let item = &next.items[&item_id(ITEM)];
+    assert_ne!(item.class, Class::Blocked);
+    let plan = item.plan.as_ref().unwrap();
+    assert!(plan.size_sent_back);
+    assert_eq!(plan.reviewing, None);
+    let revising = plan.revising.as_deref().unwrap();
+    assert!(revising.contains("Your plan is 32.1 KiB"), "{revising}");
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Working);
+}
+
+/// Issue #147: a plan still over 32 KiB after its size round blocks the Item with its real
+/// size and the limit, the planner `failed`, no review.
+#[test]
+fn a_plan_still_over_32_kib_after_its_size_round_blocks_with_its_size() {
+    let (mut state, inbox) = planner_running();
+    state.items.get_mut(&item_id(ITEM)).unwrap().plan = Some(WorkPlan {
+        size_sent_back: true,
+        ..WorkPlan::written("the plan over the limit".to_owned(), None)
+    });
     let text = format!("{}\nPLAN: done", "x".repeat(32 * 1024 + 1));
 
     let patch = apply_at(&state, &inbox, &polled(ended_row(), &text, None)).unwrap();
@@ -417,9 +453,8 @@ fn a_plan_over_32_kib_blocks_with_no_plan() {
     assert_eq!(item.class, Class::Blocked);
     assert_eq!(
         item.next.as_deref(),
-        Some("no plan: the plan is over 32 KiB")
+        Some("no plan: the plan is 32.1 KiB, the limit is 32 KiB")
     );
-    assert_eq!(item.plan, None);
     assert_eq!(worker_of(&next, ITEM).state, WorkerState::Failed);
 }
 

@@ -20,6 +20,10 @@
 //! only for a checks round, [`PrFacts::needs_logs`]) and the base branch. A thread whose last
 //! comment is the user's account's waits on its opener when the opener is another or the comment
 //! is the engine's marked reply (`fix_round::is_engine_reply`): one account posts both (P1).
+//!
+//! Issue #152: the head commit's `.github/workflows` files are read with the facts, and
+//! `PrFacts::ci_workflows` names those that run on a push to the PR (`ci_workflows`), so two
+//! reads with zero checks tell "CI did not start" from "no CI".
 
 use std::collections::BTreeMap;
 
@@ -227,6 +231,58 @@ pub struct Commit {
     pub committed_date: Timestamp,
     /// Its checks; `null` before any.
     pub status_check_rollup: Option<Rollup>,
+    /// Its `.github/workflows` folder (issue #152, `ci_workflows`); `null` without one.
+    #[serde(default)]
+    pub workflows: Option<TreeEntry>,
+}
+
+/// A tree entry (`Commit.file`, `Tree.entries`): its name and its object.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TreeEntry {
+    /// The file's or folder's name.
+    #[serde(default)]
+    pub name: String,
+    /// A folder's entries or a file's text; `null` for anything else.
+    #[serde(default)]
+    pub object: Option<GitObject>,
+}
+
+/// A tree entry's object: a folder (its entries) or a file (its text, `null` when binary).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum GitObject {
+    /// A folder.
+    Tree {
+        /// Its entries.
+        entries: Vec<TreeEntry>,
+    },
+    /// A file.
+    Blob {
+        /// Its text.
+        text: Option<String>,
+    },
+}
+
+/// The workflows of the PR's head commit's `.github/workflows` folder that run on a push to it
+/// (issue #152): their file names.
+fn ci_workflows_of(node: &PullRequestNode) -> Vec<String> {
+    let base = node.base_ref_name.as_str();
+    let head = node.commits.nodes.first().map(|head| &head.commit);
+    let Some(Some(GitObject::Tree { entries })) = head
+        .and_then(|commit| commit.workflows.as_ref())
+        .map(|folder| folder.object.as_ref())
+    else {
+        return Vec::new();
+    };
+    super::ci_workflows::ci_on_a_pr_push(
+        entries.iter().filter_map(|entry| match &entry.object {
+            Some(GitObject::Blob { text: Some(text) }) => {
+                Some((entry.name.as_str(), text.as_str()))
+            }
+            _ => None,
+        }),
+        base,
+    )
 }
 
 /// A commit's check rollup.
@@ -702,6 +758,10 @@ pub struct PrFacts {
     /// a text and no thread of that bot, its login and its text. Never an approval.
     #[serde(skip)]
     pub bots_not_reviewed: Vec<(String, String)>,
+    /// The head's workflows that run on a push to this PR (issue #152, `ci_workflows`): with
+    /// one, zero checks on two reads is CI that did not start, not a repository with no CI.
+    #[serde(skip)]
+    pub ci_workflows: Vec<String>,
 }
 
 /// A review thread that waits on the Worker, as a review round's text carries it.
@@ -1406,6 +1466,7 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         review_by_bots_only,
         me: me.map(str::to_owned),
         base: node.base_ref_name.clone(),
+        ci_workflows: ci_workflows_of(node),
         open_threads: threads.open,
         kept_comments: kept.iter().map(|comment| kept_comment(comment)).collect(),
         failing_checks: checks.failing,
@@ -1666,6 +1727,23 @@ mod tests {
             .into_iter()
             .find(|case| case["name"] == name)
             .unwrap_or_else(|| panic!("no case {name}"))
+    }
+
+    /// Issue #152: the head's `.github/workflows` files that run on a push to the PR are named;
+    /// a push-only workflow and a folder are not.
+    #[test]
+    fn the_heads_workflows_that_run_on_a_pr_push_are_read() {
+        let mut found = case("no checks yet");
+        found["pr"]["commits"]["nodes"][0]["commit"]["workflows"] = json!({"object": {"entries": [
+            {"name": "pr.yml", "object": {"text": "on:\n  pull_request:\n    types: [synchronize]\n"}},
+            {"name": "pages.yml", "object": {"text": "on: push\n"}},
+            {"name": "scripts", "object": {}},
+        ]}});
+
+        let (_, read) = read_of(&found);
+
+        let PrRead::Open(facts) = read else { panic!() };
+        assert_eq!(facts.ci_workflows, ["pr.yml"]);
     }
 
     fn read_of(case: &Value) -> (PullRequestNode, PrRead) {

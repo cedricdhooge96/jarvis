@@ -353,6 +353,27 @@ pub(crate) fn in_context_on<R>(
     })
 }
 
+/// [`in_context`] while the agents poll reads the sessions of `idle` idle (issues #132, #136).
+#[cfg(test)]
+pub(crate) fn in_context_idle<R>(
+    now: &Timestamp,
+    idle: &[ItemId],
+    rules: impl FnOnce(&WorkContext<'_>) -> R,
+) -> R {
+    let (machines, clones) = test_places(&[]);
+    rules(&WorkContext {
+        wake: Wake { now },
+        clones: &clones,
+        write_guard: false,
+        ports: &PortFacts::default(),
+        windows: None,
+        workspace: None,
+        machines: &machines,
+        failed_clones: &[],
+        idle_sessions: idle,
+    })
+}
+
 /// [`in_context_guarded`] with the usage window rule on, its probe's memory `windows`.
 #[cfg(test)]
 pub(crate) fn in_context_windowed<R>(
@@ -2361,7 +2382,7 @@ pub(crate) fn take_in_view(
     match take_doc(state, inbox, id, doc, ctx, board)? {
         // The Board commit dispatches, on the state it lands on.
         Taking::Taken(patch) if board.holds(state) => {
-            Some(Taking::Taken(routed(state, inbox, patch, now)))
+            Some(Taking::Taken(routed(state, inbox, patch, ctx)))
         }
         Taking::Taken(patch) => {
             let patch = if setup_card::a_task_reads(state) {
@@ -2370,7 +2391,7 @@ pub(crate) fn take_in_view(
                 patch
             };
             let patch = dispatched(state, inbox, patch, ctx);
-            Some(Taking::Taken(routed(state, inbox, patch, now)))
+            Some(Taking::Taken(routed(state, inbox, patch, ctx)))
         }
         other => Some(other),
     }
@@ -2388,21 +2409,22 @@ fn message_starts_a_worker(item: &Item) -> bool {
             .is_some_and(|worker| worker.pending.is_none() && granted_and_ended(worker))
 }
 
-/// `patch` with the routes its starts commit and the Tiers its settings show
-/// ([`worker::routes_committed`]), judged on the state and the inbox as `patch` leaves them
-/// against `state`, the state before it. Every commit of [`take`] and [`apply`] ends with it,
+/// `patch` with the routes its starts commit, the Tiers its settings show and the try clocks
+/// the sessions read idle in `ctx` stop ([`worker::routes_committed`], issue #136), judged on
+/// the state and the inbox as `patch` leaves them against `state`, the state before it. Every commit of [`take`] and [`apply`] ends with it,
 /// after the dispatch.
 fn routed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     mut patch: Patch,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
 ) -> Patch {
+    let now = ctx.wake.now;
     let docs = with_patch_docs(inbox, &patch);
     let mut next = patch.state.as_ref().unwrap_or(state).clone();
     // The tries this commit ended first: a start it made writes the next try's kind.
     let (ended, tried) = worker::tries_ended(state, &mut next, &docs, now);
-    if worker::routes_committed(state, &mut next, &docs, now) || tried {
+    if worker::routes_committed(state, &mut next, &docs, ctx.idle_sessions, now) || tried {
         patch.state = Some(next);
     }
     patch.events.extend(ended);
@@ -3226,7 +3248,7 @@ pub(crate) fn apply_in_view(
     // A result can free a slot or a condition (a rating landed, a Worker that ended, an
     // unpark the Run settled on).
     let patch = dispatched(state, inbox, patch, ctx);
-    let patch = routed(state, inbox, patch, now);
+    let patch = routed(state, inbox, patch, ctx);
     let patch = session_logs(state, patch, at_board, ctx);
     (patch != Patch::default()).then_some(patch)
 }
@@ -3388,7 +3410,13 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
 /// follow-up is Task 13's); [`PrRead::Closed`] `blocked` [`follow::PR_CLOSED`], the Worker
 /// kept, or `done` when the board read the issue done before ([`follow::board_read_done`]);
 /// an `Open` read then is `done` too, its line [`follow::pr_stays_open`] (the issue closed
-/// by hand). An `Open` read then takes the follow's step ([`followed`], Task 9).
+/// by hand). An `Open` read then takes the follow's step ([`followed`], Task 9); a second read of
+/// its head with zero checks writes its line, and asks the CI card where CI did not start
+/// ([`zero_checks_read_twice`], [`ci_card_asked`], issue #152).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per PR read, each a call or the lines it writes"
+)]
 fn pr_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -3468,16 +3496,23 @@ fn pr_read(
         PrRead::Open(facts) => {
             let no_checks_seen = pr_merge::no_checks_read_before(was.pr.as_ref(), facts);
             opened_read(item, (facts, follow), now);
-            // Two reads of this head with zero checks: no CI runs on it (Ruling R47's bound).
-            if no_checks_seen && pr_merge::ran_no_checks(facts) {
-                item.add_once(now, pr_merge::no_checks_line(&facts.head), None);
-            }
+            let ci_did_not_start = zero_checks_read_twice(item, facts, no_checks_seen, now);
             let read = FollowedRead {
                 number,
                 facts,
-                no_checks_seen,
+                // Where CI should run, zero checks never asks MERGE? "No checks ran.".
+                no_checks_seen: no_checks_seen && facts.ci_workflows.is_empty(),
             };
-            let (mut followed, work, asked) = followed(next, inbox, id, &read, ctx)?;
+            let (mut followed, work, mut asked) = followed(next, inbox, id, &read, ctx)?;
+            if ci_did_not_start {
+                asked.extend(ci_card_asked(
+                    &mut followed,
+                    inbox,
+                    id,
+                    (number, facts),
+                    now,
+                ));
+            }
             merge_step(&mut followed, inbox, id, (&facts.head, &work), now);
             // A read that changed only an open MERGE? card's facts is a commit too.
             if work.is_empty()
@@ -4682,6 +4717,48 @@ fn no_login_once(next: &mut HudState, id: &ItemId, began_at: Option<u64>, now: &
     }
 }
 
+/// The line of a second read of `facts`' head with zero checks (`no_checks_seen`, Ruling R47's
+/// bound), written once on `item`: no CI runs on it ([`pr_merge::no_checks_line`]), unless the
+/// head's workflows run on a push to a PR: then CI did not start (issue #152,
+/// [`pr_merge::ci_did_not_start_line`]). Whether CI did not start.
+fn zero_checks_read_twice(
+    item: &mut Item,
+    facts: &PrFacts,
+    no_checks_seen: bool,
+    now: &Timestamp,
+) -> bool {
+    if !no_checks_seen || !pr_merge::ran_no_checks(facts) {
+        return false;
+    }
+    if facts.ci_workflows.is_empty() {
+        item.add_once(now, pr_merge::no_checks_line(&facts.head), None);
+        return false;
+    }
+    let line = pr_merge::ci_did_not_start_line(&facts.head, &facts.ci_workflows);
+    item.add_once(now, line, None);
+    true
+}
+
+/// The CI card of Item `id` on PR #`number` at `facts`' head (issue #152,
+/// [`pr_merge::ci_card`]), asked on `next` once per head and never past a gate that holds the
+/// Item: its id, to notify.
+fn ci_card_asked(
+    next: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    (number, facts): (u32, &PrFacts),
+    now: &Timestamp,
+) -> Option<QuestionId> {
+    if start_card::held_by_the_gate(next, inbox, id).is_some()
+        || pr_merge::ci_card_asked(next, inbox, id, &facts.head)
+    {
+        return None;
+    }
+    let (card, question) = pr_merge::ci_card(id, (number, &facts.head), &facts.ci_workflows, now)?;
+    next.questions.insert(card.clone(), question);
+    Some(card)
+}
+
 /// One open read of an Item's PR #`number` that [`followed`] takes a step on: its `facts`, and
 /// whether the read before found this head with zero checks (`pr_merge::no_checks_read_before`).
 #[derive(Clone, Copy)]
@@ -5785,7 +5862,7 @@ fn send_fix(
         // bounds now (issue #108, `worker::resumed_tier_of`).
         let bounds = super::repo_settings::bounds_of(inbox, &item.repo);
         if let Some(route) = item.route.as_mut() {
-            route.fix_resumed(now);
+            route.fix_resumed();
             item.tier = Some(routing::limit(route.ran_on(), &bounds));
         }
         let worker = item.worker.as_mut()?;
@@ -8015,7 +8092,8 @@ fn fix_turn_landed(item: &mut Item, now: &Timestamp) {
 
 /// `item`'s (`id`'s) Worker's session resumed with `text` (its row stopped first, as a
 /// delivery's), kept in `worker.pending`: the Worker `working` with `delivered`, its try's
-/// clock started again (spec §8.9), `next` `""`. None when the Worker has no session.
+/// clock started again from zero (spec §8.9), stopped until the resume lands (issue #136),
+/// `next` `""`. None when the Worker has no session.
 fn resume_for_checks(
     id: &ItemId,
     item: &mut Item,
@@ -8024,7 +8102,7 @@ fn resume_for_checks(
 ) -> Option<Vec<Work>> {
     let session_id = item.worker.as_ref()?.session_id.clone()?;
     if let Some(route) = item.route.as_mut() {
-        route.fix_resumed(now);
+        route.fix_resumed();
     }
     let worker = item.worker.as_mut()?;
     worker.pending = Some(PendingWork::Resume {
@@ -9355,7 +9433,8 @@ struct RowRead<'a> {
 ///   text acted on (a resume booting over the old end; a planner's whose new turn was read
 ///   `working` is acted on); the no-result path when its transcript is not found (sent only
 ///   past the start timeout); else nothing. Any resume whose row stays so with no new end in
-///   its tail, never read busy, for [`ResumeTurn::NO_TURN_MS`] never ran: the Item is
+///   its tail, or reads ended over the text acted on (issue #143), never read busy, for
+///   [`ResumeTurn::NO_TURN_MS`] never ran: the Item is
 ///   `blocked` ([`WorkerRead::no_new_turn`], the P2 try 2).
 /// - **Working**: a `blocked` Worker works again (the user answered in the terminal):
 ///   `working`, `next` cleared, its open wait Question gone (a dismissed one too).
@@ -9389,20 +9468,25 @@ fn worker_row(
     if worker.delivered && matches!(worker.pending, Some(PendingWork::Resume { .. })) {
         return None;
     }
-    // Any resume whose row stays `working`/`idle` with no new end in its tail (booting, a
+    // Any resume whose row stays `working`/`idle`, or reads ended (a `done` row, the stopped
+    // row its sessionId still names, issue #143), with no new end in its tail (booting, a
     // copy's first tail over the held call, or the old turn's end over the text acted on) and
     // was never read busy within its bound never ran: blocked, never a silent wait (the P2 try
-    // 2 waited 61 minutes so). A tail that ended on a new text is that resume's turn, read
-    // below; a transcript not found takes the no-result path.
+    // 2 waited 61 minutes so, issue #143 55 minutes on an answer's relay). A tail that ended on
+    // a new text is that resume's turn, read below; a transcript not found takes the
+    // no-result path.
     let over_old_text = tail
         .and_then(|tail| tail.last_text.as_deref())
         .map(TextHash::of_text)
         .as_ref()
         == read.last_result;
     let new_end = tail.is_some_and(TranscriptTail::settled_ended) && !over_old_text;
-    if turn(row) == Turn::Settled
+    let no_new_end = match turn(row) {
+        Turn::Settled => !new_end,
+        _ => turn_told(row, tail, false) == Turn::Ended && over_old_text,
+    };
+    if no_new_end
         && tail.is_some_and(|tail| tail.found)
-        && !new_end
         && worker
             .resume_turn
             .as_ref()
@@ -9969,9 +10053,21 @@ impl WorkerRead<'_> {
         if failed {
             item.add_line(self.now, relay::resumed(&self.name));
         }
+        self.answer_lines(item, &docs);
         self.take_delivered(&mut patch, qa, docs, &note);
         patch.state = Some(next);
         patch
+    }
+
+    /// Each answer among the delivered `docs` written on `item`'s history as
+    /// [`relay::answer_sent_line`] (issue #143): the history shows the answer went to the Worker.
+    fn answer_lines(&self, item: &mut Item, docs: &[InboxId]) {
+        for answer in docs.iter().filter_map(|doc| match self.inbox.get(doc) {
+            Some(InboxDoc::Answer { answer, .. }) => Some(answer),
+            _ => None,
+        }) {
+            item.add_line(self.now, relay::answer_sent_line(answer, &self.name));
+        }
     }
 
     /// Whether the Item's `next` in `patch` (else in the state) says what its Worker's
@@ -10649,9 +10745,13 @@ impl WorkerRead<'_> {
             },
             // The planner's plan (spec §4): above a last `PLAN: done`; one over 32 KiB, or
             // empty, blocks the Item as its `BLOCKED:` does, both "no plan: <reason>".
+            // A plan over 32 KiB goes back to the planner once to shorten (issue #147).
             Some(Role::Plan) => match planner::parse(text) {
                 Some(Ok(plan)) => return self.planned(text, plan, hash),
-                Some(Err(reason)) => refused = Some(reason),
+                Some(Err(planner::NoPlan::TooLarge(plan))) if !self.size_sent_back() => {
+                    return self.too_large(text, plan, hash);
+                }
+                Some(Err(no_plan)) => refused = Some(no_plan.reason()),
                 None => {}
             },
             None => {}
@@ -10716,8 +10816,18 @@ impl WorkerRead<'_> {
     fn planned(&self, text: &str, plan: String, hash: TextHash) -> Option<Patch> {
         let flow = flow::of_item(self.state, self.inbox, self.state.items.get(self.id)?);
         let shape = plan_card::PlanShape::of(&flow);
+        // Issue #148: a plan from a planner resumed on its block frees the Item.
+        let freed = planner::freed_by_its_plan(
+            self.id,
+            self.state.items.get(self.id)?,
+            &self.state.questions,
+            self.inbox,
+        );
         let mut next = self.state.clone();
         let item = next.items.get_mut(self.id)?;
+        if freed {
+            item.class = Class::Todo;
+        }
         // The reply's line after a delivery (a revise's resume); a result, so no resume once.
         self.after_delivery(item, text, true);
         if let Some(worker) = item.worker.as_mut() {
@@ -10797,6 +10907,54 @@ impl WorkerRead<'_> {
             .at(self.now),
         );
         Some(patch)
+    }
+
+    /// Whether the Item's plan had its size round already ([`WorkPlan::size_sent_back`]).
+    fn size_sent_back(&self) -> bool {
+        self.state
+            .items
+            .get(self.id)
+            .and_then(|item| item.plan.as_ref())
+            .is_some_and(|plan| plan.size_sent_back)
+    }
+
+    /// The planner's turn ended on `plan`, over [`planner::MAX_PLAN_BYTES`], and the plan had
+    /// no size round yet (issue #147): the plan stored over the Item's, never under review, the
+    /// line [`planner::size_sent_back`], and the planner resumed with [`planner::size_text`]
+    /// (`to_the_planner`). A plan still over the limit after it blocks the Item, "no plan:
+    /// <its size and the limit>". Under the write guard nothing is resumed: the Item blocks as
+    /// after the round.
+    fn too_large(&self, text: &str, plan: String, hash: TextHash) -> Option<Patch> {
+        let mut next = self.state.clone();
+        let item = next.items.get_mut(self.id)?;
+        self.after_delivery(item, text, true);
+        if let Some(worker) = item.worker.as_mut() {
+            worker.resumed = false;
+        }
+        set_worker_state(item, WorkerState::Done);
+        let bytes = plan.len();
+        let plan = WorkPlan {
+            size_sent_back: true,
+            reviewing: None,
+            ..WorkPlan::written(plan, item.plan.as_ref())
+        };
+        item.plan = Some(plan);
+        item.next = None;
+        for open in plan_card::open_cards(self.state, self.inbox, self.id) {
+            next.questions.remove(&open);
+        }
+        let item = next.items.get_mut(self.id)?;
+        if self.guarded {
+            set_worker_state(item, WorkerState::Failed);
+            item.class = Class::Blocked;
+            let reason = planner::too_large(bytes);
+            item.next = Some(planner::no_plan(&reason));
+            item.add_line(self.now, format!("{}{reason}", hold::BLOCKED_LINE));
+            return Some(self.ended_patch(next, hash, Vec::new(), Vec::new()));
+        }
+        item.add_line(self.now, planner::size_sent_back(bytes));
+        let work = to_the_planner(self.id, item, planner::size_text(bytes), self.now);
+        Some(self.ended_patch(next, hash, Vec::new(), work))
     }
 
     /// The Worker's resume never ran a turn ([`ResumeTurn::never_ran`]): the line "<name>: no
@@ -11214,14 +11372,17 @@ impl WorkerRead<'_> {
     /// The try ran past twice its budget (spec §8.6, §8.9): FAIL `over time` through
     /// [`blocked_end`] (no nudge mid-turn: the start prompt named the budget), its live row
     /// stopped (an escalation's stop hands out its new session; a block, at the ceiling too,
-    /// stops it alone). The reason names the budget; there is no last message but it.
+    /// stops it alone). The reason names the budget; there is no last message but it. Its
+    /// line also names the time that counted (`routing::time_counted`, issue #136).
     fn stopped_over_time(&self) -> Option<Patch> {
         let route = self.state.items.get(self.id)?.route.as_ref()?;
-        let minutes = routing::try_budget(route.ran_on().class).as_secs() / 60;
-        let reason = format!("ran past twice its {minutes}-minute budget");
+        let class = route.ran_on().class;
+        let reason = routing::over_time_reason(class);
+        // Issue #136: the line names the time that counted, and the part since the resume.
+        let counted = routing::time_counted(route.try_clock(), class, self.now);
         let mut next = self.state.clone();
         let item = next.items.get_mut(self.id)?;
-        item.add_line(self.now, format!("{}: {reason}", self.name));
+        item.add_line(self.now, format!("{}: {reason}: {counted}", self.name));
         let ended = blocked_end(
             self.state,
             self.inbox,

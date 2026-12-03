@@ -1375,3 +1375,208 @@ fn skipping_a_failed_review_keeps_its_finding_as_a_ruling() {
         "{data}"
     );
 }
+
+/// Issue #140: the wider scope that the user accepted, as a reviewer's finding names it.
+const WIDER_SCOPE: &str = "The change also renames src/b.rs, which the plan did not list.";
+
+/// Issue #140: the user's message to the agent ("Message the agent") is the user's own decision:
+/// the reviewers read it with a key, and a finding that names it does not block.
+#[test]
+fn a_scope_the_users_message_accepted_is_not_a_blocking_finding() {
+    use crate::domain::review_decisions::{of_item, reviewer_data};
+    let (state, mut inbox) = reviewing(&[claude()]);
+    let message = |item: &str, text: &str| -> InboxDoc {
+        serde_json::from_value(json!({
+            "kind": "message", "item": item, "text": text, "attachments": [],
+            "at": NOW, "doneAt": NOW, "note": null
+        }))
+        .unwrap()
+    };
+    inbox.insert(
+        id("1793534400400-message-a"),
+        message(ITEM, "I accepted the wider scope during QA round 2."),
+    );
+    inbox.insert(
+        id("1793534400401-message-b"),
+        message("acme-demo-16", "Another Item's words."),
+    );
+    let data = reviewer_data(&of_item(&state, &inbox, &item_id(ITEM)), &[]);
+    assert!(
+        data.contains(
+            "- [D1] The user wrote to the agent: I accepted the wider scope during QA round 2.\n"
+        ),
+        "{data}"
+    );
+    assert!(!data.contains("Another Item's words"), "{data}");
+    let wider = Finding::new(
+        Severity::Important,
+        "src/b.rs",
+        1,
+        &format!("{WIDER_SCOPE} Decided D1."),
+    );
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![wider]))).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 1 sent"), 0);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+}
+
+/// Issue #140: the section of the agent's PR text that records where the change differs from
+/// the approved plan is the record of the scope changes the user approved: the reviewers read
+/// it with a key, and a finding that names it does not block.
+#[test]
+fn a_scope_change_the_pr_text_records_is_not_a_blocking_finding() {
+    use crate::domain::review_decisions::{of_item, reviewer_data};
+    let (state, inbox) = running_reviewed(&[claude()]);
+    let ready = ended(&format!(
+        "Title: Sort the list\n\nIt sorts by name.\n\n## Where this differs from the approved \
+         plan\n- src/b.rs: renamed too, as the user accepted in QA round 2.\n\n## Testing\n\
+         Ran it.\nREADY: {SHA}"
+    ));
+    let state = apply_at(&state, &inbox, &ready).unwrap().state.unwrap();
+    let data = reviewer_data(&of_item(&state, &inbox, &item_id(ITEM)), &[]);
+    assert!(
+        data.contains(
+            "- [D1] The agent's PR text records where the change differs from the approved \
+             plan, as the user approved it (\"Where this differs from the approved plan\"):\n  \
+             - src/b.rs: renamed too, as the user accepted in QA round 2.\n"
+        ),
+        "{data}"
+    );
+    assert!(!data.contains("Ran it."), "{data}");
+    let wider = Finding::new(
+        Severity::Important,
+        "src/b.rs",
+        1,
+        &format!("{WIDER_SCOPE} Decided D1."),
+    );
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![wider]))).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 1 sent"), 0);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
+}
+
+/// Issue #143: a Worker in the Review step asks a free-text `QUESTION:`. The user's answer
+/// reaches it as a Relay (one stop and one resume carrying it) and the history says so.
+#[test]
+fn an_answer_to_a_question_asked_in_the_review_step_is_relayed_with_its_line() {
+    let (asked, inbox, doc_id) = answered_in_review();
+
+    // The answer's tail read: the same ended turn, the session idle.
+    let relayed = apply_at(&asked, &inbox, &ended(FOOTER)).unwrap();
+
+    assert!(
+        matches!(resume_of(&relayed), Some(Work::Resume { docs, .. }) if *docs == [doc_id.clone()]),
+        "a relay carries the answer: {:?}",
+        relayed.work
+    );
+    let next = relayed.state.unwrap();
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Working);
+    assert_eq!(
+        lines_of(
+            &next,
+            ITEM,
+            "answered: Rewrite it without utils.html. (sent to gh-15)"
+        ),
+        1
+    );
+}
+
+/// Issue #143: the answer's resume landed, but the session ran no turn: its row reads ended
+/// (a `done` row, or the stopped one its sessionId still names) over the text acted on. Past
+/// the resume's bound the Item is blocked with the "no new turn" line, never a silent WORKING,
+/// and a `retry` sends the answer again.
+#[test]
+fn an_answers_resume_that_ran_no_turn_on_an_ended_row_blocks_and_retry_sends_it_again() {
+    let (asked, inbox, doc_id) = answered_in_review();
+    let relayed = apply_at(&asked, &inbox, &ended(FOOTER)).unwrap();
+    let mut inbox = inbox;
+    inbox.extend(relayed.inbox.clone());
+    let landed = apply_at(
+        &relayed.state.unwrap(),
+        &inbox,
+        &worker_result(
+            ITEM,
+            WorkerEvent::Resumed {
+                id: "fake-acme-demo-15".to_owned(),
+                session_id: "session-acme-demo-15".to_owned(),
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    let read_at = |when: &str| {
+        in_context(&at(when), &[], |ctx| {
+            apply(&landed, &inbox, &ended(FOOTER), ctx)
+        })
+    };
+
+    assert_eq!(
+        read_at("2026-11-01T12:01:59.000Z"),
+        None,
+        "inside the bound it waits"
+    );
+    let patch = read_at("2026-11-01T12:02:00.000Z").expect("past the bound: a block");
+
+    let next = patch.state.unwrap();
+    let item = item_of(&next);
+    assert_eq!(item.next.as_deref(), Some(crate::domain::item::NO_NEW_TURN));
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Failed);
+    assert_eq!(
+        lines_of(&next, ITEM, "gh-15: no new turn 2 minutes after its resume"),
+        1
+    );
+    let (retry_id, retry) = command("retry", Some(ITEM));
+    let again = taken_patch(&next, &inbox, &retry_id, &retry);
+    assert!(
+        matches!(resume_of(&again), Some(Work::Resume { docs, .. }) if *docs == [doc_id]),
+        "{:?}",
+        again.work
+    );
+}
+
+/// The Worker's free-text question of issue #143.
+const FOOTER: &str =
+    "QUESTION: Do I keep the footer code as it is, or rewrite it without utils.html?";
+
+/// acme-demo-15's Worker in the Review step (its review runs at [`SHA`]) asked [`FOOTER`],
+/// and the user's answer to it taken (its tail read asked): the state, the inbox with the
+/// answer, and the answer's id.
+fn answered_in_review() -> (HudState, BTreeMap<InboxId, InboxDoc>, InboxId) {
+    let (state, inbox) = reviewing(&[claude()]);
+    let asked = apply_at(&state, &inbox, &ended(FOOTER)).unwrap();
+    let qid = asked.asked[0].clone();
+    let asked = asked.state.unwrap();
+    assert_eq!(item_of(&asked).step, Some(FlowStep::Review));
+    assert_eq!(worker_of(&asked, ITEM).state, WorkerState::Blocked);
+    let (doc_id, answer) = answer_to(&asked, &qid, "Rewrite it without utils.html.");
+    let taken = taken_patch(&asked, &inbox, &doc_id, &answer);
+    assert_eq!(
+        taken.work,
+        vec![Work::Tail {
+            item: item_id(ITEM)
+        }]
+    );
+    let mut inbox = inbox;
+    inbox.insert(doc_id.clone(), answer);
+    (taken.state.unwrap_or(asked), inbox, doc_id)
+}
+
+/// The Resume a patch's work makes, after its Stop or alone.
+fn resume_of(patch: &Patch) -> Option<&Work> {
+    patch.work.iter().find_map(|work| match work {
+        Work::Stop { then, .. } => then.as_deref(),
+        Work::Resume { .. } => Some(work),
+        _ => None,
+    })
+}

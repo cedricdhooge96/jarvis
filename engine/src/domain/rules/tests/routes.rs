@@ -287,6 +287,7 @@ fn a_start_that_replaces_a_start_in_flight_commits_its_route() {
         &before,
         &mut after,
         &inbox,
+        &[],
         &now()
     ));
 
@@ -412,6 +413,7 @@ fn an_older_stores_grant_starts_within_a_lowered_ceiling() {
         &state,
         &mut next,
         &inbox,
+        &[],
         &now()
     ));
     assert_eq!(

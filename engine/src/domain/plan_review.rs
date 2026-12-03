@@ -326,26 +326,30 @@ pub(crate) fn plan_review_prompt(input: &ReviewInput<'_>) -> String {
 /// (`rules::pause`).
 pub(crate) const REVISE_LEAD: &str = "The plan reviewer asks you to revise your plan";
 
-/// What a `revise` sends the planner: its findings, then how to end.
+/// What a `revise` sends the planner: its findings, the plan's size rule
+/// ([`planner::SIZE_RULE`], issue #147), then how to end.
 #[must_use]
 pub(crate) fn revise_text(round: u8, findings: &[String]) -> String {
     let mut text = format!("{REVISE_LEAD} (round {round} of {MAX_ROUNDS}):\n");
     for finding in findings {
         let _ = writeln!(text, "- {}", finding.trim());
     }
+    text.push_str(planner::SIZE_RULE);
     text.push_str(
-        "Write the revised plan, whole, and end with the line PLAN: done, or BLOCKED: <reason>.",
+        "\nWrite the revised plan, whole, and end with the line PLAN: done, or BLOCKED: <reason>.",
     );
     text
 }
 
-/// What the user's Change on the Plan card sends the planner.
+/// What the user's Change on the Plan card sends the planner: their words, the plan's size
+/// rule ([`planner::SIZE_RULE`], issue #147), then how to end.
 #[must_use]
 pub(crate) fn feedback_text(words: &str) -> String {
     format!(
-        "The user read your plan and answered:\n{}\nWrite the revised plan, whole, and end with \
-         the line PLAN: done, or BLOCKED: <reason>.",
-        words.trim()
+        "The user read your plan and answered:\n{}\n{}\nWrite the revised plan, whole, and end \
+         with the line PLAN: done, or BLOCKED: <reason>.",
+        words.trim(),
+        planner::SIZE_RULE
     )
 }
 
@@ -764,5 +768,15 @@ mod tests {
         assert!(text.contains("round 1 of 2"));
         assert!(text.contains("- Step 2 names no file."));
         assert!(text.ends_with("PLAN: done, or BLOCKED: <reason>."));
+    }
+
+    /// Issue #147: a revision request repeats the plan's size limit, so a round never pushes
+    /// the plan over it.
+    #[test]
+    fn the_revise_and_feedback_texts_repeat_the_size_limit() {
+        let revise = revise_text(1, &["Step 2 names no file.".to_owned()]);
+        assert!(revise.contains(planner::SIZE_RULE), "{revise}");
+        let feedback = feedback_text("Add a step for the docs.");
+        assert!(feedback.contains(planner::SIZE_RULE), "{feedback}");
     }
 }

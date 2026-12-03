@@ -2092,6 +2092,77 @@ fn a_second_read_with_zero_checks_says_no_checks_ran_once() {
     assert_eq!(count(&after), 1, "once per head");
 }
 
+/// Issue #152: the approved head of a repository whose workflows run on a PR push, read twice
+/// with zero checks and held BLOCKED by GitHub (its required checks never came), is CI that did
+/// not start: the CI card asks the user to start it, once per head; no "no checks ran" line
+/// takes it as a repository with no CI, and no MERGE? is asked.
+#[test]
+fn an_approved_head_whose_ci_did_not_start_asks_the_ci_card_once() {
+    let (state, inbox) = in_review();
+    let mut blocked = open_case("no checks yet");
+    blocked.ci_workflows = vec!["pr.yml".to_owned()];
+    blocked.merge_state = crate::domain::pr_facts::MergeStateStatus::Blocked;
+    blocked.gates[0] = false;
+    let first = apply_at(&state, &inbox, &open(blocked.clone())).unwrap();
+    assert!(first.asked.is_empty(), "{:?}", first.asked);
+    let state = first.state.unwrap();
+
+    let second = apply_at(&state, &inbox, &open(blocked.clone())).unwrap();
+
+    assert!(merge_of(&second.work).is_none(), "{:?}", second.work);
+    let after = second.state.unwrap();
+    let lines = lines_of(&after, "acme-demo-15");
+    assert!(!lines.contains(&crate::domain::pr_merge::no_checks_line(&blocked.head)));
+    assert!(
+        lines.contains(&crate::domain::pr_merge::ci_did_not_start_line(
+            &blocked.head,
+            &["pr.yml".to_owned()]
+        )),
+        "{lines:?}"
+    );
+    assert_eq!(second.asked.len(), 1, "{:?}", second.asked);
+    let card = &second.asked[0];
+    assert!(card.as_str().starts_with("ci-acme-demo-15-"), "{card}");
+    let Question::Choice { evidence, .. } = &after.questions[card] else {
+        panic!()
+    };
+    assert!(evidence.contains("pr.yml"), "{evidence}");
+    let (doc_id, doc) = answer_to(&after, card, "I started it");
+    let taken = taken_patch(&after, &inbox, &doc_id, &doc);
+    assert!(taken.work.is_empty(), "{:?}", taken.work);
+    let inbox = with_docs(&inbox, &taken);
+    assert!(
+        inbox[&doc_id].done_at().is_some(),
+        "the answer is taken as is"
+    );
+
+    let third = apply_at(&after, &inbox, &open(blocked));
+    assert!(
+        third.is_none_or(|patch| patch.asked.is_empty()),
+        "asked once per head"
+    );
+}
+
+/// Issue #152: a head whose workflows run on a PR push, read twice with zero checks and not
+/// held by GitHub, asks the CI card, not MERGE? with "No checks ran.".
+#[test]
+fn zero_checks_where_ci_runs_ask_the_ci_card_not_merge() {
+    let (state, inbox) = in_review();
+    let mut alone = alone_with_no_checks();
+    alone.ci_workflows = vec!["pr.yml".to_owned()];
+    let first = apply_at(&state, &inbox, &open(alone.clone())).unwrap();
+    let state = first.state.unwrap();
+
+    let second = apply_at(&state, &inbox, &open(alone)).unwrap();
+
+    assert_eq!(second.asked.len(), 1, "{:?}", second.asked);
+    assert!(
+        second.asked[0].as_str().starts_with("ci-"),
+        "{:?}",
+        second.asked
+    );
+}
+
 /// Final review 2: zero checks on another head than the one read before is a first read again.
 #[test]
 fn zero_checks_on_a_new_head_ask_nothing_on_its_first_read() {
@@ -6309,7 +6380,8 @@ fn a_resumed_fix_runs_within_a_lowered_ceiling() {
     );
 }
 
-/// The try clock starts again at a fix sent by resume (spec §8.9).
+/// The try clock starts again at a fix sent by resume (spec §8.9): from zero, stopped until
+/// the resume lands (issue #136: a resume waiting to land does not count).
 #[test]
 fn a_fix_resume_restarts_the_try_clock() {
     let (state, inbox) = in_review_rated_c3_high();
@@ -6320,7 +6392,7 @@ fn a_fix_resume_restarts_the_try_clock() {
     let next = patch.state.unwrap();
     assert_eq!(
         serde_json::to_value(item_of(&next).route.as_ref().unwrap().try_clock()).unwrap(),
-        json!({"workingMs": 0, "since": now()})
+        json!({"workingMs": 0, "since": null})
     );
 }
 

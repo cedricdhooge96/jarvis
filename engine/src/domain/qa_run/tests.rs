@@ -568,6 +568,20 @@ fn the_prompt_fences_the_tests_and_names_the_folder_the_address_and_playwright()
     );
 }
 
+/// Issue #139: what the QA author is told the run can do names each command the run's own
+/// policy allows, and the work folder as the one place it reads.
+#[test]
+fn the_run_limits_name_each_command_the_runs_policy_allows() {
+    let limits = super::run_limits();
+    for command in ToolPolicy::automated_qa("/w/qa-run-x").bash_commands() {
+        assert!(
+            limits.contains(&format!("`{command}`")),
+            "{limits} names {command}"
+        );
+    }
+    assert!(limits.contains("only its own work folder"), "{limits}");
+}
+
 #[test]
 fn the_call_is_the_qa_authors_cell_with_npx_node_and_the_folder_only() {
     let call = run_call(

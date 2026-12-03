@@ -43,7 +43,10 @@ use super::worker::{WorkerResult, is_sha};
 // The QA author's prompt (Ruling 2B-P5) is the frame `engine/prompts/qa-author.frame.md`
 // around step 10's editable text (`engine/prompts/qa-author.md`, D15). The issue, the diff stat
 // and the files come in the prompt (the engine read them), the answer is the `--json-schema`
-// object, and two Rules say what a plan with no server holds (Ruling 2B-U3).
+// object, and two Rules say what a plan with no server holds (Ruling 2B-U3). Two more (issue
+// #139) keep the plan to what the automated run can drive: no test that repeats the Checks
+// step, and, with a server, none that needs a command other than the run's own, which
+// `{run_limits}` names from the run's policy (`qa_run::run_limits`).
 
 /// How long one QA author call may run.
 pub(crate) const QA_TIMEOUT: Duration = Duration::from_mins(15);
@@ -416,7 +419,8 @@ pub(crate) fn qa_prompt(input: &QaInput<'_>) -> Result<String, TemplateError> {
             ),
         )
         .with("diffstat", input.diffstat)
-        .with("files", input.files);
+        .with("files", input.files)
+        .with("run_limits", super::qa_run::run_limits());
     let mut prompt = prompt::compose(PromptStep::Qa, input.step, &frame)?;
     // A second try (final wave T7): the refusal in a fence of its own, the task line last.
     if let Some(reason) = input.refused {
@@ -1650,10 +1654,29 @@ mod tests {
         assert_eq!(env.url, "n/a");
     }
 
+    /// Issue #139: the author is told what Run automated QA can do (from the run's own policy)
+    /// and plans no test that repeats the Checks step or needs another command.
+    #[test]
+    fn the_author_is_told_the_runs_limits_and_plans_no_check_again() {
+        let worktree = Path::new("/w/gh-20");
+        let prompt = qa_prompt(&input("http://127.0.0.1:4110/migrations", worktree)).unwrap();
+        assert!(
+            prompt.contains(&crate::domain::qa_run::run_limits()),
+            "{prompt}"
+        );
+        for rule in [
+            "Plan no test that repeats the Checks step",
+            "unit tests, lint, typecheck or build",
+            "no test that needs another command",
+        ] {
+            assert!(prompt.contains(rule), "the prompt holds {rule}");
+        }
+    }
+
     #[test]
     fn the_prompts_names_are_the_inputs_values() {
         let expected: BTreeSet<String> =
-            "n repo worktree url sha round since facts diffstat files editable"
+            "n repo worktree url sha round since facts diffstat files run_limits editable"
                 .split(' ')
                 .map(str::to_owned)
                 .collect();
