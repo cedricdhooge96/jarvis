@@ -70,7 +70,7 @@ export type ReviewerLine = { words: string; found: string | null; missing: boole
 export function reviewerLine(spec: ReviewerSpec, classes: ClassLabels | null, tools: ReviewerTools): ReviewerLine {
   switch (spec.kind) {
     case "claude": {
-      const model = spec.class === null ? "another model" : classWords(spec.class, classes);
+      const model = spec.class === null ? "the highest model" : classWords(spec.class, classes);
       return { words: ["Claude", model, ...(spec.effort === null ? [] : [spec.effort]), "fresh session"].join(" · "), found: null, missing: false };
     }
     case "command": {
@@ -102,13 +102,13 @@ export const PR_BOT_WORDS = "PR bot · Copilot (acts on the PR, step 12)";
 
 export function addOptions(tools: ReviewerTools): AddOptions {
   return {
-    // The board's order (D2, L3 B): each model from the smallest, then another model than the Worker's.
+    // The board's order (D2, L3 B): each model from the smallest, then the highest model (issue #107).
     claude: [...CLASSES.map((each) => ({ class: each })), { class: null }],
     presets: (Object.keys(PRESETS) as Preset[]).flatMap((preset) => (tools.on[preset].length === 0 ? [] : [{ preset, words: PRESETS[preset].words, found: `found on ${tools.on[preset].join(", ")}` }])),
   };
 }
 
-/** A Claude reviewer on `modelClass` (none: another model than the Worker's), its usual effort. */
+/** A Claude reviewer on `modelClass` (none: the highest model, issue #107), its usual effort. */
 export function claudeReviewer(modelClass: ModelClass | null): ReviewerSpec {
   return { kind: "claude", class: modelClass, effort: null };
 }

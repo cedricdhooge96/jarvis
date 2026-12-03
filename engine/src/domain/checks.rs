@@ -304,8 +304,8 @@ pub fn running_at(item: &Item) -> Option<&str> {
     item.next.as_deref()?.strip_prefix(RUNS_THE_CHECKS)
 }
 
-/// Whether `next` is a checks block ([`still_fail`], [`did_not_run`]; a ceiling card's "(stopped
-/// at …)" after it too) or the write guard's hold ([`HELD_BY_THE_GUARD`]), which a `retry` runs
+/// Whether `next` is a checks block ([`still_fail`], [`did_not_run`]; a stop at the ceiling's
+/// "(stopped at …)" after it too) or the write guard's hold ([`HELD_BY_THE_GUARD`]), which a `retry` runs
 /// the checks again on (the hold once the guard is off).
 #[must_use]
 pub fn is_checks_block(next: &str) -> bool {

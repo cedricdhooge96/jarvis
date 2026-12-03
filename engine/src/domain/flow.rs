@@ -95,7 +95,7 @@ use super::repo_setup::{
     AllowEntry, COMMANDS_AT_THE_DESKTOP, Command, PermissionMode, ResolvedSetup, Shown,
 };
 use super::review::ReviewSetup;
-use super::routing::{LadderStep, ModelClass, Size};
+use super::routing::{self, Bounds, LadderStep, ModelClass, Size, Tier};
 
 /// The longest "Your instructions", an own agent step's text or a gate's question: 4 KiB.
 pub const MAX_INSTRUCTIONS: usize = 4 * 1024;
@@ -2958,6 +2958,18 @@ impl Default for RaterSettings {
 }
 
 impl RaterSettings {
+    /// These settings with their class and effort within `bounds` (issue #108,
+    /// `routing::limit`): the rating, the setup call and the issue draft run on them.
+    #[must_use]
+    pub fn within(self, bounds: &Bounds) -> Self {
+        let cell = routing::limit(Tier::new(self.class, self.effort.effort()), bounds);
+        Self {
+            class: cell.class,
+            effort: RaterEffort::of_effort(cell.effort),
+            ..self
+        }
+    }
+
     /// The rung a rating runs at (spec §3, A5): the access, but `full` without the trust tick
     /// runs at `github`, and under the write guard every rating runs at `facts`.
     #[must_use]

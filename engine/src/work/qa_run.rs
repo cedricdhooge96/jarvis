@@ -23,6 +23,7 @@ use crate::domain::qa_run::{
     RunAnswer, RunInput, ShotBytes, parse_run, run_call, run_folder, run_prompt, shot_asset,
 };
 
+use crate::domain::routing::Bounds;
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{
     AgentResult, HostName, ItemId, QaTest, QuestionId, RepoName, Timestamp, WorkOutcome,
@@ -58,6 +59,9 @@ pub struct QaRunOrder {
     pub login: String,
     /// The card's tests.
     pub tests: Vec<QaTest>,
+    /// The repository's floor and ceiling (`repo_settings::bounds_of`): the call runs within
+    /// them (issue #108).
+    pub bounds: Bounds,
     /// The machine the Item's work runs on; none: the first machine that holds the clone.
     pub host: Option<HostName>,
 }
@@ -134,7 +138,7 @@ async fn ask(
         };
         let call = PrintCall {
             cwd: worktree_of(&clone, &order.name),
-            call: run_call(&folder_text),
+            call: run_call(&folder_text, &order.bounds),
             lock: Some(SessionLock::on_host(&tools.home)),
             tools: *tools,
             prompt,

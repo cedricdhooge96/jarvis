@@ -25,8 +25,7 @@ use super::carry::to_rate;
 use super::claim;
 use super::clean_up::{self, CleanUpAnswer};
 use super::commands::{
-    ITEM_SKIPPED, NO_SUCH_ITEM, escalate, held_line, of_a_skipped_item, on_port, pending_work,
-    restart, restart_room,
+    ITEM_SKIPPED, NO_SUCH_ITEM, of_a_skipped_item, on_port, pending_work, restart, restart_room,
 };
 use super::design;
 use super::dispatch::{DEV_SERVER_DOWN, Held, WAITS_FOR_ANSWER, held_for_a_while, start_port};
@@ -49,7 +48,6 @@ use super::planner::{self, PlanApprover};
 use super::pr_merge::{self, MergeAnswer};
 use super::probe::followed_prs;
 use super::publish;
-use super::qa;
 use super::question::{Question, YesNo};
 use super::relay::{self, NO_WORKER_NO_BRANCH, is_workers_question};
 use super::repo_asks::{is_reviewer, is_trust, take_repo_answer};
@@ -1527,18 +1525,13 @@ fn take_claim_card(
     Some(Taking::Taken(patch))
 }
 
-/// An answer to a ceiling card (spec §8.6, `routing::is_ceiling_card`), in [`items_answer`]'s
-/// order (a second answer [`SUPERSEDED`]; it waits while a booting Run awaits its Board
-/// commit). "Try once on …": the card's offer granted (`Route::grant`): a fresh session on
-/// that cell for this Item only, past the ceiling, not counted, its hand-over note with it,
-/// started under `restart_room` ([`escalate`]: no room, or the write guard's "would start"
-/// line, holds it with the grant waiting on the route, which a later `retry` drops and asks
-/// the card again for); the routing line of the Yes.
-/// An offer the Item moved on from (a new rating, a new Run, a `retry` that asked again, its
-/// Worker's `PR:` after a message resumed it) is [`SUPERSEDED`]. "Leave it blocked": the offer goes (`Route::decline`), the Item stays
-/// `blocked`, and a later `retry` asks the card again; it is not the end card's "Leave it blocked"
-/// (`Item.leftBlocked` stays unset: the end card asks once the others ended, Task 6 M4). Other text: noted
-/// [`pr_merge::NOT_AN_OPTION`] and asked again under a new id.
+/// An answer to an older store's ceiling card (spec §8.6, `routing::is_ceiling_card`), in
+/// [`items_answer`]'s order (a second answer [`SUPERSEDED`]; it waits while a booting Run
+/// awaits its Board commit). Issue #108: no session goes past the ceiling, so whatever it says
+/// the offer goes (`Route::decline`), nothing starts and the Item stays `blocked`; any answer
+/// but "Leave it blocked" is noted [`CEILING_REFUSED`]. It is not the end card's "Leave it
+/// blocked" (`Item.leftBlocked` stays unset). An offer the Item moved on from is
+/// [`SUPERSEDED`].
 fn take_ceiling(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -1553,18 +1546,7 @@ fn take_ceiling(
         Ok(found) => found,
         Err(take) => return take.taking(id, doc, now),
     };
-    let said = routing::ceiling_answer(answer, asked);
-    if said == routing::CeilingAnswer::Other {
-        return asked_again(
-            state,
-            inbox,
-            (id, doc),
-            &routing::ceiling_prefix(item_id),
-            asked,
-            pr_merge::NOT_AN_OPTION,
-            now,
-        );
-    }
+    let leave = routing::is_leave_it_blocked(answer);
     let offered = state
         .items
         .get(item_id)
@@ -1573,46 +1555,28 @@ fn take_ceiling(
     let Some(tier) = offered else {
         return Take::Noted(SUPERSEDED).taking(id, doc, now);
     };
-    let room = restart_room(state, inbox, item_id, ctx.write_guard, &ctx.places());
     let mut next = state.clone();
-    let item = next.items.get_mut(item_id)?;
-    let route = item.route.as_mut()?;
-    let mut events = Vec::new();
-    let (work, answer) = if said == routing::CeilingAnswer::TryOnce {
-        route.grant();
-        let reason = route
-            .pending()
-            .map(|pending| pending.reason().to_owned())
-            .unwrap_or_default();
-        events.extend(held_line(item_id, item, room.as_ref(), now));
-        let when = plan_rule_for(state, inbox, item_id);
-        let work = escalate(item_id, item, &reason, room, inbox, now, when);
-        if !ctx.write_guard {
-            qa::drop_open_qa(state, inbox, item_id, item, &mut next.questions, now);
-        }
-        (work, routing::CardAnswer::Yes)
-    } else {
-        route.decline();
-        (Vec::new(), routing::CardAnswer::No)
-    };
-    events.insert(
-        0,
-        routing::RoutingEvent::Card {
-            item: item_id.clone(),
-            card: routing::CardKind::Ceiling,
-            tier,
-            answer: Some(answer),
-        }
-        .at(now),
-    );
+    next.items.get_mut(item_id)?.route.as_mut()?.decline();
+    let event = routing::RoutingEvent::Card {
+        item: item_id.clone(),
+        card: routing::CardKind::Ceiling,
+        tier,
+        answer: Some(routing::CardAnswer::No),
+    }
+    .at(now);
+    let note = (!leave).then(|| CEILING_REFUSED.to_owned());
     Some(Taking::Taken(Patch {
         state: Some(next),
-        inbox: taken(id, doc, now, None),
-        work,
-        events,
+        inbox: taken(id, doc, now, note),
+        events: vec![event],
         ..Patch::default()
     }))
 }
+
+/// The note of an answer that asks an older store's ceiling card for a session past the
+/// ceiling (issue #108).
+pub(crate) const CEILING_REFUSED: &str =
+    "refused: no session goes above the highest model; raise it in Settings to go higher";
 
 /// An answer to a window card (spec §8.7, `routing::is_window_card`), in [`items_answer`]'s
 /// order (a second answer [`SUPERSEDED`]; it waits while a booting Run awaits its Board

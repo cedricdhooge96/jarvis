@@ -51,16 +51,11 @@
     { "from": "c3/xhigh", "to": "c4/high" },
     { "from": "c4/max", "to": null }
   ],
-  "pastCeiling": [
-    { "from": "c2/high", "to": "c3/high" },
-    { "from": "c3/high", "to": "c4/high" },
-    { "from": "c4/high", "to": "c4/xhigh" },
-    { "from": "c4/xhigh", "to": "c4/max" },
-    { "from": "c4/max", "to": null }
-  ],
   "clamp": [
     { "name": "the defaults leave the smallest step", "tier": "c1/medium", "floor": "c1/medium", "ceiling": "c3/high", "cell": "c1/medium", "clamped": null },
     { "name": "the defaults leave c3/high", "tier": "c3/high", "floor": "c1/medium", "ceiling": "c3/high", "cell": "c3/high", "clamped": null },
+    { "name": "a ceiling of a higher class lowers a higher effort (issue #108)", "tier": "c2/high", "floor": "c1/medium", "ceiling": "c3/medium", "cell": "c2/medium", "clamped": "ceiling" },
+    { "name": "a floor of a higher class raises a lower effort (issue #108)", "tier": "c2/high", "floor": "c3/medium", "ceiling": "c4/high", "cell": "c3/high", "clamped": "floor" },
     { "name": "a floor above the cell raises it", "tier": "c1/medium", "floor": "c2/high", "ceiling": "c3/high", "cell": "c2/high", "clamped": "floor" },
     { "name": "a floor at the cell leaves it", "tier": "c2/high", "floor": "c2/high", "ceiling": "c3/high", "cell": "c2/high", "clamped": null },
     { "name": "a ceiling below the cell lowers it", "tier": "c3/high", "floor": "c1/medium", "ceiling": "c2/high", "cell": "c2/high", "clamped": "ceiling" },

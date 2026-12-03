@@ -30,7 +30,7 @@ use crate::domain::plan_review::{
     plan_review_prompt, review_call,
 };
 
-use crate::domain::routing::{self, Tier};
+use crate::domain::routing::{self, Bounds, Tier};
 use crate::domain::worker::{TakenAnswer, WorkerName};
 use crate::domain::{
     AgentResult, CallKind, HostName, IssueKey, ItemId, ItemNumber, RepoName, TextHash, WorkOutcome,
@@ -73,6 +73,9 @@ pub struct PlanReviewOrder {
     pub hash: TextHash,
     /// The cell the planner ran on; none when no planner is known (a new Run's).
     pub planner: Option<Tier>,
+    /// The repository's floor and ceiling (`repo_settings::bounds_of`): the call runs within
+    /// them (issue #108).
+    pub bounds: Bounds,
     /// Step 5's settings: its plan reviewer's full prompt (D15).
     pub step: StepSettings,
     /// The planner's name: the reviewer runs in its worktree (issue #91).
@@ -125,7 +128,8 @@ pub(super) async fn review(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let (call, lowered) = routing::call_for_window(review_call(order.planner), reading.as_ref());
+    let (call, lowered) =
+        routing::call_for_window(review_call(order.planner, &order.bounds), reading.as_ref());
     let mut before: Vec<WorkOutcome> = lowered
         .map(|(from, to)| WorkOutcome::WindowLowered {
             item: order.item.clone(),

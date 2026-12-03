@@ -116,8 +116,8 @@ use super::claim::{self, Assigned, BesideOthers};
 use super::clean_up::{self, CleanUp, IgnoredAtChecks, IgnoredRead};
 use super::cli_agent::CliAgent;
 use super::commands::{
-    ITEM_SKIPPED, ask_ceiling, ceiling_card, escalate, held_line, may_escalate, of_a_skipped_item,
-    pending_work, queue_ended, restart, restart_room, stop_live, take_command, waits_for_its_plan,
+    ITEM_SKIPPED, escalate, held_line, may_escalate, of_a_skipped_item, pending_work, queue_ended,
+    restart, restart_room, stop_live, take_command, waits_for_its_plan,
 };
 use super::design_check::{self, CheckOutcome, DesignVerdict};
 use super::dispatch::{
@@ -5733,10 +5733,12 @@ fn send_fix(
         .and_then(|worker| worker.last_message.clone());
     if let Some(session_id) = session {
         // The fix round's try starts its clock again (spec §8.9), and the Item shows the cell
-        // the resumed session runs on, not the next start's.
+        // the resumed session runs on, not the next start's: the cell it ran on, within the
+        // bounds now (issue #108, `worker::resumed_tier_of`).
+        let bounds = super::repo_settings::bounds_of(inbox, &item.repo);
         if let Some(route) = item.route.as_mut() {
             route.fix_resumed(now);
-            item.tier = Some(route.ran_on());
+            item.tier = Some(routing::limit(route.ran_on(), &bounds));
         }
         let worker = item.worker.as_mut()?;
         let failed = worker.state == WorkerState::Failed;
@@ -6205,8 +6207,8 @@ fn blockers_read(
 /// Any other asks the route ([`Route::failed`]): one ESCALATE step under the ceiling is the
 /// escalation (`commands::escalate` under `restart_room`, the Item's open `qa` Questions
 /// dropped); at the ceiling, or once the Item's two escalations are spent, the Item is
-/// `blocked` "<reason> (stopped at <cell>)" and the ceiling card asks the step past it (none
-/// past `c4/max`). Its work, the card asked and its routing line, on a patch with no state.
+/// `blocked` "<reason> (stopped at <cell>)", with no card past the ceiling (issue #108). Its
+/// work and its routing line, on a patch with no state.
 pub(super) fn blocked_end(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -6253,7 +6255,7 @@ pub(super) fn blocked_end(
             None => Some(route.failed(trigger, reason, &last, &bounds)),
         },
     };
-    let offered = match step {
+    match step {
         Some(FailStep::Escalate(_)) => {
             // The Worker that failed frees its own place and its escalation takes it back on
             // the same machine in this commit (the dispatch counts after it): no agents at once
@@ -6267,7 +6269,8 @@ pub(super) fn blocked_end(
             }
             return patch;
         }
-        Some(FailStep::Card { next: offered }) => {
+        // Issue #108: at the ceiling the Item stops, with no card past it.
+        Some(FailStep::Stopped) => {
             let at = item.route.as_ref().map(Route::ran_on);
             let line = at.map_or_else(
                 || reason.to_owned(),
@@ -6276,7 +6279,6 @@ pub(super) fn blocked_end(
             set_worker_state(item, WorkerState::Failed);
             item.class = Class::Blocked;
             item.next = Some(line);
-            offered
         }
         None => {
             if let Some(route) = item.route.as_mut() {
@@ -6285,23 +6287,7 @@ pub(super) fn blocked_end(
             set_worker_state(item, WorkerState::Failed);
             item.class = Class::Blocked;
             item.next = Some(reason.to_owned());
-            None
         }
-    };
-    let card = offered.and_then(|offered| {
-        ceiling_card(
-            id,
-            item,
-            reason,
-            (offered, state.workspace.usage.as_ref()),
-            UsageRules::of_inbox(inbox),
-            now,
-        )
-    });
-    if let Some((qid, line)) = card.and_then(|card| ask_ceiling(state, inbox, next, id, card, now))
-    {
-        patch.asked.push(qid);
-        patch.events.push(line);
     }
     patch
 }
@@ -7854,7 +7840,7 @@ fn checks_ran(
 /// [`checks::HELD_BY_THE_GUARD`] instead, so the checks no longer run. A fail past them is
 /// [`blocked_end`]'s, by the route's escalation state (trigger [`Trigger::RoundLimit`], the
 /// reason "checks still fail: <what>"): an escalation when the Item has one left and the
-/// ceiling allows it (its new session gets its own rounds), the ceiling card, or the block,
+/// ceiling allows it (its new session gets its own rounds), or the block,
 /// which `retry` runs the checks again on. At most one escalation for the same failing checks
 /// (Ruling R29, `checks::escalated_for_checks`): past the escalated session's rounds, the
 /// block.
@@ -7926,7 +7912,7 @@ fn checks_failed(
             ..Patch::default()
         });
     }
-    // The checks' one escalation (or its ceiling card, or the block when none is left): the
+    // The checks' one escalation (or the block at the ceiling or when none is left): the
     // session it starts counts its own rounds, and the next spent rounds block.
     item.add_line(now, checks::escalated_line(what));
     let mut patch = blocked_end(
@@ -8460,8 +8446,8 @@ fn review_failed(
         now,
         ctx.write_guard,
     );
-    // Only an escalation that starts (or that the guard holds) writes its line: a block or the
-    // ceiling card leaves the Item `blocked`.
+    // Only an escalation that starts (or that the guard holds) writes its line: a block (at the
+    // ceiling too) leaves the Item `blocked`.
     if let Some(item) = next
         .items
         .get_mut(id)
@@ -11143,8 +11129,8 @@ impl WorkerRead<'_> {
 
     /// The try ran past twice its budget (spec §8.6, §8.9): FAIL `over time` through
     /// [`blocked_end`] (no nudge mid-turn: the start prompt named the budget), its live row
-    /// stopped (an escalation's stop hands out its new session; the ceiling card's and a block
-    /// stop it alone). The reason names the budget; there is no last message but it.
+    /// stopped (an escalation's stop hands out its new session; a block, at the ceiling too,
+    /// stops it alone). The reason names the budget; there is no last message but it.
     fn stopped_over_time(&self) -> Option<Patch> {
         let route = self.state.items.get(self.id)?.route.as_ref()?;
         let minutes = routing::try_budget(route.ran_on().class).as_secs() / 60;

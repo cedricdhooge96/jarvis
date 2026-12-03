@@ -568,7 +568,10 @@ fn the_prompt_fences_the_tests_and_names_the_folder_the_address_and_playwright()
 
 #[test]
 fn the_call_is_the_qa_authors_cell_with_npx_node_and_the_folder_only() {
-    let call = run_call("/home/me/.local/state/jarvis-app/attachments/qa-run-x");
+    let call = run_call(
+        "/home/me/.local/state/jarvis-app/attachments/qa-run-x",
+        &crate::domain::repo_settings::RepoSettings::defaults().bounds(),
+    );
     assert_eq!(call.budget, Some(QA_RUN_BUDGET));
     assert_eq!(call.schema.as_deref(), Some(qa_run_schema().as_str()));
     assert_eq!(

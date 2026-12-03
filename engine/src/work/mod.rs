@@ -78,7 +78,7 @@ use crate::domain::flow_step::BuiltInStep;
 use crate::domain::prompt::{self, PromptStep};
 use crate::domain::repo_asks::RepoFacts;
 use crate::domain::repo_setup::{DevServerAt, ResolvedSetup};
-use crate::domain::routing::UsageReading;
+use crate::domain::routing::{Bounds, UsageReading};
 use crate::domain::worker::{FollowedWorker, Role, StartKind, branch_pr};
 use crate::domain::{
     BatchId, Begin, CallKind, GithubState, HostName, IssueKey, ItemId, PrKey, RatingOutcome,
@@ -378,15 +378,15 @@ impl Default for RaterSetup {
 }
 
 impl RaterSetup {
-    /// What `flow`'s step 2 says.
+    /// What `flow`'s step 2 says, its rater within the repository's `bounds` (issue #108).
     #[must_use]
-    pub fn of_flow(flow: &ResolvedFlow) -> Self {
+    pub fn of_flow(flow: &ResolvedFlow, bounds: &Bounds) -> Self {
         Self {
             step: flow
                 .settings(BuiltInStep::Rate)
                 .cloned()
                 .unwrap_or_else(|| prompt::shipped(PromptStep::Rate)),
-            settings: flow.rater(),
+            settings: flow.rater().within(bounds),
         }
     }
 }

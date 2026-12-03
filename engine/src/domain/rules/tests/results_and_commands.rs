@@ -251,42 +251,19 @@ fn a_dependent_start_waits_for_the_stops_row_read() {
     );
 }
 
+/// Issue #108: at the ceiling a FAIL stops, and no card offers a step past it.
 #[test]
-fn at_the_ceiling_the_card_offers_one_step_past_it() {
+fn at_the_ceiling_a_fail_stops_with_no_card() {
     let (state, inbox) = running_on_the_cell("c3/high");
     let text = "BLOCKED: the API key is missing";
 
     let (patch, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), text, None));
 
     // Spec §8.6: ESCALATE(c3/high) is c4/high, above the default ceiling: no start, the Item
-    // `blocked` "<reason> (stopped at <cell>)", and the ceiling card offers c4/high.
+    // `blocked` "<reason> (stopped at <cell>)", and no card.
     assert!(patch.work.is_empty(), "{:?}", patch.work);
-    let [card] = patch.asked.as_slice() else {
-        panic!("one card: {:?}", patch.asked);
-    };
-    assert_eq!(card.as_str(), "ceiling-acme-demo-15-1");
+    assert!(patch.asked.is_empty(), "no card: {:?}", patch.asked);
     let next = patch.state.unwrap();
-    let Question::Choice {
-        question,
-        recommended,
-        evidence,
-        options,
-        ..
-    } = &next.questions[card]
-    else {
-        panic!("a choice");
-    };
-    assert_eq!(
-        question,
-        "#15 stopped on opus/high: the API key is missing. Try once on fable/high?"
-    );
-    assert_eq!(recommended.as_deref(), Some("Leave it blocked"));
-    assert_eq!(options, &["Leave it blocked", "Try once on fable/high"]);
-    assert_eq!(
-        evidence,
-        "A fable call can bill usage credits without asking, on plans where fable usage does."
-    );
-    assert_eq!(patch.events.len(), 1, "the card's routing line");
     let item = &next.items[&item_id("acme-demo-15")];
     assert_eq!(item.class, Class::Blocked);
     assert_eq!(
@@ -564,7 +541,7 @@ fn a_chatty_turn_is_resumed_once_and_the_second_fails_the_worker() {
             .any(|line| line == "worker failed twice: Still reading.")
     );
 
-    // At the ceiling the stall blocks the Item, its Worker `failed`, and asks the card.
+    // At the ceiling the stall blocks the Item, its Worker `failed`, with no card (issue #108).
     let (mut top, inbox) = running_on_the_cell("c3/high");
     top.items
         .get_mut(&item_id("acme-demo-15"))
@@ -575,7 +552,7 @@ fn a_chatty_turn_is_resumed_once_and_the_second_fails_the_worker() {
         .resumed = true;
     let patch = apply_at(&top, &inbox, &polled(ended_row(), again, None)).unwrap();
     assert_eq!(patch.work, Vec::<Work>::new());
-    assert_eq!(patch.asked.len(), 1, "the ceiling card");
+    assert!(patch.asked.is_empty(), "no card: {:?}", patch.asked);
     let failed = patch.state.unwrap();
     let item = &failed.items[&item_id("acme-demo-15")];
     assert_eq!(item.class, Class::Blocked);

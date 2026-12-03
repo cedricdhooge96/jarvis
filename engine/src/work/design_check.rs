@@ -27,7 +27,7 @@ use crate::domain::design_check::{
     ShotLine, ShotSource, check_call, copies_folder, fetched_file, image_links, is_fetchable,
     parse, prompt, shot_file, shot_source, shots_folder, shots_text,
 };
-use crate::domain::routing;
+use crate::domain::routing::{self, Bounds};
 use crate::domain::{AgentResult, CallKind, HostName, ItemId, RepoName, WorkOutcome};
 use crate::github::Url;
 use crate::github::pr::{read_contents, read_pr};
@@ -69,6 +69,9 @@ pub struct DesignCheckOrder {
     pub copy: Option<String>,
     /// The head's full oid.
     pub head: String,
+    /// The repository's floor and ceiling (`repo_settings::bounds_of`): the call runs within
+    /// them (issue #108).
+    pub bounds: Bounds,
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
@@ -165,7 +168,7 @@ async fn run(
             };
             let call = PrintCall {
                 cwd: clone,
-                call: check_call(),
+                call: check_call(&order.bounds),
                 tools: *tools,
                 prompt,
                 timeout: CHECK_TIMEOUT,
@@ -432,6 +435,7 @@ mod tests {
             design: "https://www.figma.com/file/abc".to_owned(),
             copy: None,
             head: "3f9a2c1d4e5f".to_owned(),
+            bounds: crate::domain::repo_settings::RepoSettings::defaults().bounds(),
             host: None,
         };
         let prompt = check_prompt(&order, Path::new("/copies/design.png"), "none", None).unwrap();

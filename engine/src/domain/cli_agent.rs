@@ -933,7 +933,7 @@ mod tests {
     fn qa_argv(schema: &str) -> Vec<String> {
         AGENT.argv(&AgentCall {
             schema: Some(schema.to_owned()),
-            ..qa_call()
+            ..qa_call(&crate::domain::repo_settings::RepoSettings::defaults().bounds())
         })
     }
 
@@ -1016,7 +1016,12 @@ mod tests {
             "Bash(gh pr view:*)",
             "Bash(gh pr diff:*)",
         ]);
-        assert_eq!(AGENT.argv(&design_check::check_call()), expected);
+        assert_eq!(
+            AGENT.argv(&design_check::check_call(
+                &crate::domain::repo_settings::RepoSettings::defaults().bounds(),
+            )),
+            expected
+        );
     }
 
     fn tools() -> HostTools {
@@ -1243,8 +1248,17 @@ mod tests {
             ("facts", default_rater_call("<schema>").tools),
             ("github", ToolPolicy::github_reads()),
             ("full", ToolPolicy::full()),
-            ("qa author", qa_call().tools),
-            ("design check", design_check::check_call().tools),
+            (
+                "qa author",
+                qa_call(&crate::domain::repo_settings::RepoSettings::defaults().bounds()).tools,
+            ),
+            (
+                "design check",
+                design_check::check_call(
+                    &crate::domain::repo_settings::RepoSettings::defaults().bounds(),
+                )
+                .tools,
+            ),
             ("judge", ToolPolicy::no_tools()),
         ];
         for (rung, policy) in calls {

@@ -21,10 +21,10 @@ use std::time::Duration;
 
 use jarvis_engine::domain::dispute::Waiver;
 use jarvis_engine::domain::prompt::{PromptStep, shipped};
+use jarvis_engine::domain::repo_settings::RepoSettings;
 use jarvis_engine::domain::review::{
     CommandPreset, Finding, ReviewResult, ReviewerRun, ReviewerSpec, Severity,
 };
-use jarvis_engine::domain::routing::{Effort, ModelClass, Tier};
 use jarvis_engine::domain::worker::WorkerName;
 use jarvis_engine::domain::{
     HostConfig, HostKind, HostName, HostSettings, ItemId, RepoName, WorkOutcome,
@@ -190,7 +190,7 @@ impl Site {
             name: WorkerName::new("gh-1").unwrap(),
             sha: self.head(),
             reviewers,
-            worker: Some(Tier::new(ModelClass::C2, Effort::High)),
+            bounds: RepoSettings::defaults().bounds(),
             n: "1".to_owned(),
             title: "Sort the list".to_owned(),
             done_when: Some("Done when the list sorts.".to_owned()),
@@ -414,8 +414,8 @@ async fn a_fake_reviewer_finding_comes_back() {
     );
 }
 
-/// The Claude reviewer: one `claude -p` on another model than the Worker's (`c2/high` → the
-/// third class at `high`), read-only (`--tools Read,Grep,Glob`), its answer in the schema, its
+/// The Claude reviewer: one `claude -p` with no class or effort set, so on the ceiling's
+/// (issue #107: the defaults' `c3/high`), read-only (`--tools Read,Grep,Glob`), its answer in the schema, its
 /// budget, in the worktree, under the session lock.
 #[tokio::test]
 async fn the_claude_reviewer_runs_read_only_with_the_lock() {

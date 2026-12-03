@@ -1138,12 +1138,13 @@ mod tests {
         assert_eq!(question_ids(&changed), Vec::<&str>::new());
     }
 
-    /// A route rated `c3/high` whose ceiling card's Yes started `c4/high` (granted, not counted).
+    /// A route rated `c3/high` whose older store's ceiling card granted `c4/high`: started within
+    /// the ceiling (issue #108), granted, not counted.
     fn granted_route() -> Route {
         let bounds = RepoSettings::defaults().bounds();
         let mut route = Route::new(cell("c3/high"), &bounds);
-        route.offer(cell("c4/high"), Trigger::Blocked, "stuck", "its last words");
-        route.grant();
+        route.stored_offer(cell("c4/high"), Trigger::Blocked, "stuck", "its last words");
+        route.stored_grant();
         route.start_made(&bounds, &at("2026-11-01T12:00:00.000Z"));
         route.start_landed();
         route

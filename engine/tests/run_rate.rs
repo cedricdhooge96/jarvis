@@ -788,9 +788,11 @@ fn set_acme_demos_rater(engine: &mut Engine) {
     );
 }
 
-/// Spec §3: a repository's settings reach its ratings' call: acme/demo's on `fable` at `low`
-/// with the `full` rung and the `gh` login, acme/api's on the defaults (`sonnet`, `high`,
-/// `facts`, no login); both with the one-dollar cap and the advisor off.
+/// Spec §3: a repository's settings reach its ratings' call: acme/demo's `c4`/`low` within its
+/// bounds (issue #108: the default ceiling `c3/high` lowers the class, the floor `c1/medium`
+/// raises the effort), so `opus` at `medium`, with the `full` rung and the `gh` login;
+/// acme/api's on the defaults (`sonnet`, `high`, `facts`, no login); both with the one-dollar
+/// cap and the advisor off.
 #[test]
 fn a_repositorys_rater_settings_reach_its_rating_call() {
     let site = Site::new();
@@ -804,8 +806,8 @@ fn a_repositorys_rater_settings_reach_its_rating_call() {
     let calls = site.calls();
     let call = |id: &str| calls.iter().find(|call| item_of(call) == id).unwrap();
     let (demo, api) = (call("acme-demo-19"), call("acme-api-5"));
-    assert_eq!(flag_words(demo, "--model"), ["fable"]);
-    assert_eq!(flag_words(demo, "--effort"), ["low"]);
+    assert_eq!(flag_words(demo, "--model"), ["opus"]);
+    assert_eq!(flag_words(demo, "--effort"), ["medium"]);
     assert_eq!(
         flag_words(demo, "--tools"),
         ["Read,Grep,Glob,Bash,WebFetch,WebSearch"]
@@ -826,7 +828,8 @@ fn a_repositorys_rater_settings_reach_its_rating_call() {
 }
 
 /// A5, Review Focus 5: under `--write-guard` a repository set to the trusted `full` rung
-/// rates at `facts` (its class and effort kept).
+/// rates at `facts` (its class and effort kept, within the bounds: `c4` under the default
+/// ceiling is `opus`, issue #108).
 #[test]
 fn under_the_write_guard_a_full_repository_rates_at_facts() {
     let site = Site::new();
@@ -840,7 +843,7 @@ fn under_the_write_guard_a_full_repository_rates_at_facts() {
     let calls = site.calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(item_of(&calls[0]), "acme-demo-19");
-    assert_eq!(flag_words(&calls[0], "--model"), ["fable"]);
+    assert_eq!(flag_words(&calls[0], "--model"), ["opus"]);
     assert_eq!(flag_words(&calls[0], "--tools"), ["Read,Grep,Glob"]);
     assert_eq!(flag_words(&calls[0], "--disallowedTools"), ["Bash"]);
     assert!(calls[0]["env"]["GH_CONFIG_DIR"].is_string(), "no gh login");

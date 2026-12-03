@@ -55,7 +55,7 @@ use crate::domain::review::{
     ReviewerSpec, claude_tier, command_argv, diff_pathspec, left_out_note, left_out_pathspec,
     parse_findings, parse_structured, review_call, review_prompt,
 };
-use crate::domain::routing::{self, Tier, UsageReading};
+use crate::domain::routing::{self, Bounds, Tier, UsageReading};
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{AgentResult, HostName, ItemId, OwnStepId, RepoName, WorkOutcome};
 use crate::host::protocol::{CommandCall, OutputKeep};
@@ -89,8 +89,9 @@ pub struct ReviewOrder {
     pub sha: String,
     /// The reviewers the step runs (the Setup's, but the PR bots).
     pub reviewers: Vec<ReviewerSpec>,
-    /// The cell the Item's Worker runs on: the Claude reviewer runs on another model.
-    pub worker: Option<Tier>,
+    /// The repository's floor and ceiling (`repo_settings::bounds_of`): a Claude reviewer runs
+    /// on its row's cell, else the ceiling, within them (`review::claude_tier`, issue #108).
+    pub bounds: Bounds,
     /// The Item's number (`req-<k>` for a request).
     pub n: String,
     /// The issue's title (a request's text).
@@ -548,7 +549,7 @@ async fn tries(
             };
             let once = match reviewer {
                 ReviewerSpec::Claude { class, effort } => {
-                    let tier = claude_tier(*class, *effort, order.worker);
+                    let tier = claude_tier(*class, *effort, &order.bounds);
                     let at = (&order.item, tier, reading);
                     claude_once(ready, &client, &worktree, at, prompt, before).await
                 }

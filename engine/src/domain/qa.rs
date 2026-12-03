@@ -26,8 +26,7 @@ use super::item::{Item, has_live_worker};
 use super::prompt::{self, Frame, PromptStep};
 use super::question::{QaEnv, QaFacts, QaState, QaTest, QaVerdict, Question};
 use super::relay::{QaLine, qa_lines, queued_qa_answers, relayed_nothing};
-use super::repo_settings::RepoSettings;
-use super::routing::{self, FenceId, RoutedRole, role_tier};
+use super::routing::{self, Bounds, FenceId, RoutedRole, role_tier};
 use super::template::TemplateError;
 use super::worker::{WorkerResult, is_sha};
 
@@ -277,16 +276,12 @@ pub const QA_BUDGET: UsdCap = UsdCap { cents: 100 };
 pub const QA_COST_CAP_STOP: &str = "QA author stopped at its cost cap";
 
 /// The author's call: the rater's `facts` reach (Ruling B-T2d, [`ToolPolicy::read_only`]) on
-/// the routing's cell for it ([`RoutedRole::QaAuthor`], `c2/medium`, spec §8.4; neither bound
-/// binds a one-shot call), its answer in [`qa_schema`], with [`QA_BUDGET`]. The prompt goes on
+/// the routing's cell for it ([`RoutedRole::QaAuthor`], `c2/medium`, spec §8.4) within the
+/// repository's `bounds` (issue #108), its answer in [`qa_schema`], with [`QA_BUDGET`]. The prompt goes on
 /// stdin.
 #[must_use]
-pub(crate) fn qa_call() -> AgentCall {
-    let tier = role_tier(
-        RoutedRole::QaAuthor,
-        &RepoSettings::defaults().bounds(),
-        None,
-    );
+pub(crate) fn qa_call(bounds: &Bounds) -> AgentCall {
+    let tier = role_tier(RoutedRole::QaAuthor, bounds, None);
     AgentCall {
         class: tier.class,
         effort: Some(tier.effort),
@@ -1627,7 +1622,12 @@ mod tests {
     fn the_argvs_are_fixed_text_and_refuse_a_bad_sha() {
         let schema = qa_schema();
         // Its argv is `cli_agent`'s, pinned there: the call carries this schema.
-        assert_eq!(qa_call().schema.as_deref(), Some(schema.as_str()));
+        assert_eq!(
+            qa_call(&crate::domain::repo_settings::RepoSettings::defaults().bounds())
+                .schema
+                .as_deref(),
+            Some(schema.as_str())
+        );
         let schema: Value = serde_json::from_str(&schema).unwrap();
         assert_eq!(schema["type"], "object");
         assert_eq!(

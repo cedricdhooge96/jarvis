@@ -22,6 +22,7 @@ use crate::domain::qa::{
     QA_COST_CAP_STOP, QA_TIMEOUT, QaAnswer, QaInput, QaOutcome, diffstat_argv, files_argv,
     parse_qa, qa_call, qa_prompt,
 };
+use crate::domain::routing::Bounds;
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{
     AgentResult, CallKind, HostName, IssueKey, ItemId, RepoName, WorkOutcome, rating_fields,
@@ -68,6 +69,9 @@ pub struct QaOrder {
     pub prior: String,
     /// Step 10's settings: its full prompt and "Your instructions" (D15).
     pub step: StepSettings,
+    /// The repository's floor and ceiling (`repo_settings::bounds_of`): the call runs within
+    /// them (issue #108).
+    pub bounds: Bounds,
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
@@ -181,7 +185,7 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
             };
             let call = PrintCall {
                 cwd: worktree,
-                call: qa_call(),
+                call: qa_call(&order.bounds),
                 tools: *tools,
                 prompt,
                 timeout: QA_TIMEOUT,
