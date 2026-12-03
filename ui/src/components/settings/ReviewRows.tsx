@@ -280,7 +280,7 @@ function SourceOf({ chip }: { chip: SourceChip }) {
   return <MonoChip.Source source={chip.chip}>{chip.words}</MonoChip.Source>;
 }
 
-/** "Claude · opus"; "Claude · another model" for none. */
+/** "Claude · opus"; "Claude · the highest model" for none (issue #107: it runs on the ceiling). */
 function claudeWords(modelClass: ModelClass | null, classes: ClassLabels | null): string {
-  return `Claude · ${modelClass === null ? "another model" : classWords(modelClass, classes)}`;
+  return `Claude · ${modelClass === null ? "the highest model" : classWords(modelClass, classes)}`;
 }

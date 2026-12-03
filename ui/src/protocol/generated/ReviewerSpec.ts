@@ -9,11 +9,11 @@ import type { ModelClass } from "./ModelClass";
  */
 export type ReviewerSpec = { "kind": "claude", 
 /**
- * Its model class; none: another model than the Worker's.
+ * Its model class; none: the highest model's (the ceiling's, issue #107).
  */
 class: ModelClass | null, 
 /**
- * Its effort; none: the class's usual effort.
+ * Its effort; none: the highest model's effort (issue #107).
  */
 effort: Effort | null, } | { "kind": "command", 
 /**

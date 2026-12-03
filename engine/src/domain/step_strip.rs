@@ -164,6 +164,40 @@ pub(crate) fn waits_on_you(
         .unwrap_or(Waits::Nothing)
 }
 
+/// The agent the strip's box names on the Review step while a Claude reviewer runs it (issue
+/// #107): the session that runs the step, not the Worker.
+pub const CLAUDE_REVIEWER: &str = "Claude reviewer";
+
+/// Whether the Review step of `flow` runs a Claude reviewer: its first one is the session the
+/// strip's box names on that step.
+fn claude_reviewer(flow: &ResolvedFlow) -> Option<review::ReviewerSpec> {
+    flow.review()
+        .runs()
+        .into_iter()
+        .find(|spec| matches!(spec, review::ReviewerSpec::Claude { .. }))
+}
+
+/// The Tier of the session that runs `item`'s step now, for the strip's box (issue #107): on
+/// the Review step its first Claude reviewer's under `flow`, within the repository's bounds
+/// (`review::claude_tier`, the cell the review call runs on); else [`worker_tier`].
+#[must_use]
+pub fn session_tier(
+    item: &Item,
+    flow: &ResolvedFlow,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Option<Tier> {
+    if place_of(item) == Place::At(BuiltInStep::Review)
+        && let Some(review::ReviewerSpec::Claude { class, effort }) = claude_reviewer(flow)
+    {
+        return Some(review::claude_tier(
+            class,
+            effort,
+            &bounds_of(inbox, &item.repo),
+        ));
+    }
+    worker_tier(item, inbox)
+}
+
 /// The Tier the Worker on `item` runs on, for the strip's box: an Agent's its role's cell
 /// under the repository's bounds (`worker::tier_of`: the planner's, never the rated cell), the
 /// Item's own Worker's the Item's Tier; none without a Worker.
@@ -295,7 +329,8 @@ fn skipped(step: BuiltInStep, verdict: &Verdict, item: &Item, place: Place) -> b
 /// The step strip of `item` (board 5.14) under its flow `flow` and each step's verdict
 /// `verdicts` (`flow::item_verdicts`), `waits` what of it waits on the user
 /// ([`waits_on_you`]), and, while it has a Worker, `worker_tier` its Tier in the provider's
-/// words and `host` the Worker's host.
+/// words and `host` the Worker's host. On the Review step with a Claude reviewer the box names
+/// the reviewer and `worker_tier` is its cell ([`session_tier`], issue #107).
 ///
 /// - A step that does not run for the Item ([`skipped`]) is [`Mark::Skipped`], but the step the
 ///   Item is on keeps its own mark (current, yours, failed).
@@ -399,6 +434,17 @@ pub fn strip(
         })
         .collect();
     let current = match place {
+        // Issue #107: on the Review step a Claude reviewer is the session, `worker_tier` its
+        // cell ([`session_tier`]).
+        Place::At(step @ BuiltInStep::Review) if !left_out && claude_reviewer(flow).is_some() => {
+            Some(CurrentStep {
+                step,
+                agent: Some(CLAUDE_REVIEWER.to_owned()),
+                model: worker_tier.map(str::to_owned),
+                machine: host.map(str::to_owned),
+                since: since_of(item),
+            })
+        }
         Place::At(step) if !left_out => {
             let worker = item.worker.is_some();
             Some(CurrentStep {

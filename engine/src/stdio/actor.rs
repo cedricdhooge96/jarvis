@@ -1104,7 +1104,7 @@ fn fresh_order(
 
 /// The [`ReviewOrder`] of Item `item`'s change at `sha` (P2 Task 7): its repository, its
 /// Worker's name (the worktree), the reviewers its Setup's `review` row runs (the PR bots
-/// aside), its Worker's cell (the Claude reviewer runs on another model), the issue's title and
+/// aside), the repository's bounds (the Claude reviewer runs within them, issue #107), the issue's title and
 /// "Done when" (`review::done_when_of` of the rating's summary), the approved Work plan, the
 /// repository's instructions, and the `known` result of an end at the same commit.
 fn review_order(

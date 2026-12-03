@@ -47,7 +47,7 @@ const POINTS: Readonly<Record<OwnPoint, { label: string; why: string }>> = {
   afterMerge: { label: "After the merge", why: "After the merge the PR is merged: only a fresh agent or a gate." },
 };
 
-/** The default reviewers of a review step (as step 9's: one Claude reviewer on another model, two rounds). */
+/** The default reviewers of a review step (as step 9's: one Claude reviewer on the highest model, two rounds). */
 const REVIEW: ReviewSetup = { reviewers: [{ kind: "claude", class: null, effort: null }], blocksOn: ["critical", "important"], fixRounds: 2 };
 
 /** A new step's what-runs for `kind`, empty for the user to fill. */

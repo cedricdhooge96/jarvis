@@ -451,7 +451,7 @@ export const STEP_HELP: Readonly<Record<BuiltInStep, string>> = {
   checks:
     "Jarvis runs the Setup's install and checks on the Worker's commit, in its worktree. A failing check goes back to the same session as a fix round, three times, then once to a fresh session one model up. Example: pnpm lint fails, the Worker fixes it, the checks pass.",
   review:
-    "The step's reviewers read the Worker's change before the PR: Claude on another model, a command such as codex, or a PR bot on the PR. Findings of a blocking severity go back to the Worker as fix rounds; the others go into the PR body. Example: an Important finding about a missed null check.",
+    "The step's reviewers read the Worker's change before the PR: Claude on the highest model, a command such as codex, or a PR bot on the PR. Findings of a blocking severity go back to the Worker as fix rounds; the others go into the PR body. Example: an Important finding about a missed null check.",
   qa: "With a dev server set up, the Worker serves its commit on a port of its own and a QA card asks you to test it. Without a dev server the step is skipped. Example: open the link, try the Export button, and answer the card.",
   publish:
     "Jarvis pushes the Worker's commit to the Item's own branch, opens the PR with the Worker's text and asks the Setup's reviewers. The Worker never pushes; a refused push blocks the Item. Example: a PR that closes issue #12.",

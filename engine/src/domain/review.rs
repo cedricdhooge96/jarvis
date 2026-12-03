@@ -1,7 +1,7 @@
 //! The Review step (user-flow spec §6.2 step 9): the repository's Reviewers, the Severity a
 //! Finding has, which severities block, and how many fix rounds the step sends.
 //!
-//! Three kinds of Reviewer (spec §6.2, "Reviewers"): a fresh Claude session on another model,
+//! Three kinds of Reviewer (spec §6.2, "Reviewers"): a fresh Claude session on the highest model,
 //! a command reviewer (any CLI that reads a prompt and prints findings, with presets for codex
 //! and gemini) and a PR bot such as Copilot, which acts on the PR in the follow (step 12).
 //!
@@ -107,9 +107,9 @@ pub enum CommandPreset {
 pub enum ReviewerSpec {
     /// A fresh Claude session.
     Claude {
-        /// Its model class; none: another model than the Worker's.
+        /// Its model class; none: the highest model's (the ceiling's, issue #107).
         class: Option<ModelClass>,
-        /// Its effort; none: the class's usual effort.
+        /// Its effort; none: the highest model's effort (issue #107).
         effort: Option<Effort>,
     },
     /// A CLI that reads a prompt and prints findings.
@@ -144,7 +144,7 @@ pub struct ReviewSetup {
 }
 
 impl Default for ReviewSetup {
-    /// One Claude reviewer on another model, blocking on Critical and Important findings, two
+    /// One Claude reviewer on the highest model (issue #107), blocking on Critical and Important findings, two
     /// fix rounds (spec §6.2 step 9).
     fn default() -> Self {
         Self {
