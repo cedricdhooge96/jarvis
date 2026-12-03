@@ -1779,6 +1779,53 @@ fn a_blocked_with_a_readable_repo_opens_the_issue_there_on_yes() {
     );
 }
 
+/// Issue #151: gh-11's Worker drafts the issue above its `BLOCKED:` line. The card shows the
+/// draft before the Yes, and the issue opened in acme/api carries the draft's own title and
+/// body, never Jarvis's status note.
+#[test]
+fn a_workers_issue_draft_is_what_opens_in_the_other_repository() {
+    let site = Site::new();
+    let fake = common::fake_of(&testkit::github::agents_fixtures_dir());
+    copy_agents(&site);
+    site.worker_as(
+        "gh-11",
+        Some(&json!({"turns": [{"delayMs": 500,
+            "text": "The login test cannot pass.\n\nNew issue:\nTitle: Login answers 500 when the session store is down\n\n## Cause\n\n`src/login.rs:42` unwraps the store.\n\n## Fix\n\nReturn 503.\n\nBLOCKED: #11 waits for the auth service | repo: acme/api"}]})),
+    );
+    let (mut engine, asked) = blocked_asked_copied(&site, &fake, "acme-demo-11");
+    let (question, proposal) = proposal_of(&asked).unwrap();
+    assert!(
+        proposal["evidence"]
+            .as_str()
+            .unwrap()
+            .contains("Issue to open: Login answers 500 when the session store is down\n## Cause"),
+        "{proposal}"
+    );
+
+    answer_with(
+        &mut engine,
+        "1793534400006-answer-h",
+        &question,
+        &proposal,
+        "Yes",
+    );
+    engine.until(|frame| {
+        item(frame, "acme-demo-11")["next"]
+            .as_str()
+            .is_some_and(|next| next.starts_with("On Hold until acme/api#"))
+    });
+
+    let created = &fake.mutations()[1]["variables"];
+    assert_eq!(created["repositoryId"], "R_acme_api");
+    assert_eq!(
+        created["title"],
+        "Login answers 500 when the session store is down"
+    );
+    let body = created["body"].as_str().unwrap();
+    assert!(body.starts_with("## Cause\n\n`src/login.rs:42` unwraps the store."));
+    assert!(body.contains("Found by the Worker on acme/demo#11."));
+}
+
 /// Ruling 2C-P10: a `repo:` the token cannot read: the issue opens in the Item's own
 /// repository, and the proposal says why before the Yes.
 #[test]
@@ -1805,7 +1852,7 @@ fn an_unreadable_repo_falls_back_to_the_items_and_says_so() {
         proposal["evidence"]
             .as_str()
             .unwrap()
-            .ends_with("acme/vault cannot be read: the issue opens in acme/demo"),
+            .contains("acme/vault cannot be read: the issue opens in acme/demo"),
         "{proposal}"
     );
     assert_eq!(

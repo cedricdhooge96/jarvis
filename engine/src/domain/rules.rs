@@ -10559,9 +10559,10 @@ impl WorkerRead<'_> {
             },
             WorkerResult::Blocked(reason) => {
                 // Its FAIL may come later (the proposal's No, a blocker read that failed): the
-                // hand-over carries this turn's last message (spec §8.6).
+                // hand-over carries this turn's last message (spec §8.6), and the proposal
+                // shows the issue the Worker drafted in it (issue #151).
                 if let Some(worker) = item.worker.as_mut() {
-                    worker.last_message = Some(routing::kept_last(text).to_owned());
+                    worker.last_message = Some(routing::kept_blocked(text).to_owned());
                 }
                 return self.blocked(next, &reason, after_deny, hash, asked);
             }

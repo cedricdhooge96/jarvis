@@ -1785,6 +1785,46 @@ mod worker_blocked {
         assert!(worker_of(&next, ITEM).held);
     }
 
+    /// Issue #151: the issue a Yes opens in another repository is the Worker's own draft
+    /// (its title and its body, above its `BLOCKED:` line), never Jarvis's status note; the
+    /// card shows it before anything is filed.
+    #[test]
+    fn a_workers_issue_draft_is_what_the_yes_opens_in_the_other_repository() {
+        let (state, inbox) = running();
+        let message = "I wrote the issue.\n\nNew issue:\nTitle: GET /country answers 501\n\n## Cause\n\n`src/country.rs:42` returns `NotImplemented`.\n\nBLOCKED: #15 waits for GET /country | repo: acme/api";
+        let checking = blocked_on(&state, &inbox, message).state.unwrap();
+        let found = result(
+            START,
+            WorkOutcome::Blockers {
+                item: item_id(ITEM),
+                source: BlockerSource::Worker("#15 waits for GET /country".to_owned()),
+                open: Ok(Vec::new()),
+                open_in: Some(RepoName::new("acme/api").unwrap()),
+                unreadable: None,
+            },
+        );
+        let asked = apply_at(&checking, &inbox, &found).unwrap();
+        let qid = asked.asked[0].clone();
+        let asked_state = asked.state.unwrap();
+        let Question::Confirm { evidence, .. } = &asked_state.questions[&qid] else {
+            panic!("{:?}", asked_state.questions[&qid]);
+        };
+        assert!(
+            evidence.contains("Issue to open: GET /country answers 501"),
+            "{evidence}"
+        );
+
+        let (_, yes) = answered(&asked_state, &inbox, &qid, "Yes", false);
+
+        let Some(Work::Hold(order)) = yes.work.first() else {
+            panic!("{:?}", yes.work);
+        };
+        let new = order.new_issue.as_ref().unwrap();
+        assert_eq!(new.title, "GET /country answers 501");
+        assert!(new.body.starts_with("## Cause\n\n`src/country.rs:42`"));
+        assert!(new.body.contains("Found by the Worker on acme/demo#15."));
+    }
+
     /// A Worker's blocker that did not read: the proposal is not asked; the line goes
     /// as a No does (Sonnet: the escalation).
     #[test]

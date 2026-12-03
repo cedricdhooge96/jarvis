@@ -230,8 +230,9 @@ pub struct Worker {
     #[ts(skip)]
     pub conflict: Option<ConflictWay>,
     /// Engine-only: the HUD never reads it. The last message of the turn that ended on
-    /// `BLOCKED:` (its last 4 KiB, spec §8.6), kept for the FAIL its On Hold proposal's No or
-    /// its blocker read decides later: the hand-over note carries it. None for any other end.
+    /// `BLOCKED:` (its last 16 KiB, spec §8.6; the hand-over note carries its last 4 KiB), kept
+    /// for the FAIL its On Hold proposal's No or its blocker read decides later, and for the
+    /// issue the Worker drafted in it (issue #151). None for any other end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub last_message: Option<String>,
