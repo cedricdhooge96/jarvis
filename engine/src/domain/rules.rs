@@ -240,6 +240,9 @@ pub(crate) struct WorkContext<'a> {
     pub machines: &'a [Machine],
     /// The clones that failed and wait for Try again (P5-R39); empty in the rules' own tests.
     pub failed_clones: &'a [crate::domain::dispatch::FailedClone],
+    /// The Items whose session the engine read idle (issues #102, #132): they take no agent place
+    /// whatever their Worker's stored state says. Empty in the rules' own tests.
+    pub idle_sessions: &'a [ItemId],
 }
 
 impl<'a> WorkContext<'a> {
@@ -252,6 +255,7 @@ impl<'a> WorkContext<'a> {
             clones: self.clones,
             whole: self.workspace,
             failed: self.failed_clones,
+            idle: self.idle_sessions,
         }
     }
 }
@@ -344,6 +348,7 @@ pub(crate) fn in_context_on<R>(
         workspace: None,
         machines,
         failed_clones: &[],
+        idle_sessions: &[],
     })
 }
 
@@ -365,6 +370,7 @@ pub(crate) fn in_context_windowed<R>(
         workspace: None,
         machines: &machines,
         failed_clones: &[],
+        idle_sessions: &[],
     })
 }
 
@@ -387,6 +393,7 @@ pub(crate) fn in_context_full<R>(
         workspace: None,
         machines: &machines,
         failed_clones: &[],
+        idle_sessions: &[],
     })
 }
 

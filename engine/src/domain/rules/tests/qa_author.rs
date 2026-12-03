@@ -38,6 +38,7 @@ fn apply_with(
             workspace: None,
             machines: &[],
             failed_clones: &[],
+            idle_sessions: &[],
         },
     )
 }
@@ -318,6 +319,7 @@ fn take_with(
             workspace: None,
             machines: &[],
             failed_clones: &[],
+            idle_sessions: &[],
         },
         BoardCommit::Landed,
     );
@@ -352,6 +354,7 @@ fn take_guarded_with(
             workspace: None,
             machines: &[],
             failed_clones: &[],
+            idle_sessions: &[],
         },
         BoardCommit::Landed,
     );
@@ -429,6 +432,7 @@ fn under_the_write_guard_a_qa_line_asks_no_author() {
             workspace: None,
             machines: &[],
             failed_clones: &[],
+            idle_sessions: &[],
         },
     )
     .unwrap();

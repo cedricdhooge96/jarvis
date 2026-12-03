@@ -24,7 +24,8 @@
 //! (`HostSettings.agents_at_once`, [`Held::Machine`]; issue #35: the one limit, a batch has none
 //! of its own), counted on the whole workspace, never per
 //! view ([`Places`]: the machines, their clones and the whole state). Sessions count (a Worker, the
-//! planner, the design Agent, the Research and the Brainstorm session) while `working`; a one-shot call does not, and a machine
+//! planner, the design Agent, the Research and the Brainstorm session) while `working` and not read idle
+//! (issue #132: [`Places::idle`], the agents poll's read, the HUD's rule); a one-shot call does not, and a machine
 //! that went down frees no place until its agents are known gone. [`place`] picks the machine: the
 //! Item's own (`Item::machine`: its last Worker's, or its start card's choice), else the first up
 //! and free one. The start writes it on the Worker when it is sent (`Worker.host`, D7), so every
@@ -856,6 +857,10 @@ pub(crate) struct Places<'a> {
     pub whole: Option<&'a HudState>,
     /// The clones that failed and wait for Try again (P5-R39: the actor's `CloneState::Failed`).
     pub failed: &'a [FailedClone],
+    /// The Items whose session the engine read idle (issues #102, #132): a turn that ended or was
+    /// cut at the usage limit leaves its Worker `working` in the store, but no agent runs, so it
+    /// takes no place.
+    pub idle: &'a [ItemId],
 }
 
 /// A clone Jarvis made that failed, by repository and machine, with git's reason: it waits for
@@ -878,6 +883,7 @@ impl Places<'_> {
         clones: &[],
         whole: None,
         failed: &[],
+        idle: &[],
     };
 
     /// The machines that hold a clone of `repo`, in `tie`'s order (D10): every listed one in
@@ -920,26 +926,32 @@ impl Places<'_> {
         })
     }
 
-    /// Every Item of `view` and, from the whole state, every Item outside it.
-    fn every_item<'s>(&'s self, view: &'s HudState) -> impl Iterator<Item = &'s Item> + 's {
+    /// Every Item of `view` and, from the whole state, every Item outside it, with its id.
+    fn every_item<'s>(
+        &'s self,
+        view: &'s HudState,
+    ) -> impl Iterator<Item = (&'s ItemId, &'s Item)> + 's {
         let outside = self.whole.into_iter().flat_map(move |whole| {
             whole
                 .items
                 .iter()
                 .filter(move |(id, _)| !view.items.contains_key(*id))
-                .map(|(_, item)| item)
         });
-        view.items.values().chain(outside)
+        view.items.iter().chain(outside)
     }
 
     /// The sessions that run on machine `name` now, counted on the whole workspace: each Item
-    /// whose Worker or Agent is `working` there (a start in flight included). One that is
-    /// `blocked` waits on the user and frees its place; a machine that went down frees none
+    /// whose Worker or Agent is `working` there (a start in flight included) and whose session
+    /// the engine did not read idle (issue #132: the HUD's "agents <running> of <limit>" counts
+    /// the same way). A turn that ended or was cut at the usage limit leaves the session alive
+    /// and the Worker `working` in the store, but no agent runs, so it keeps no place. One that
+    /// is `blocked` waits on the user and frees its place; a machine that went down frees none
     /// until its agents are known gone. A one-shot call (a rating, a review) is no session.
     #[must_use]
     pub(crate) fn agents_on(&self, view: &HudState, name: &HostName) -> usize {
         self.every_item(view)
-            .filter(|item| works(item) && self.machine_of(item).as_ref() == Some(name))
+            .filter(|(id, item)| works(item) && !self.idle.contains(id))
+            .filter(|(_, item)| self.machine_of(item).as_ref() == Some(name))
             .count()
     }
 }
@@ -2139,6 +2151,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         assert_eq!(places.agents_on(&state, &desktop()), 1);
         let dispatching = placed(&state, &inbox(), places);
@@ -2519,6 +2532,7 @@ mod tests {
                 clones: &clones,
                 whole: None,
                 failed: &[],
+                idle: &[],
             },
         )
     }
@@ -2583,6 +2597,7 @@ mod tests {
                     clones: &clones,
                     whole: None,
                     failed: &[],
+                    idle: &[],
                 },
             },
         )
@@ -3525,6 +3540,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
 
         assert_eq!(places.agents_on(&state, &desktop()), 1);
@@ -3535,6 +3551,74 @@ mod tests {
             .map(|start| (start.item.clone(), start.host.clone()))
             .collect();
         assert_eq!(on, vec![(item_id("acme-demo-2"), Some(desktop()))]);
+    }
+
+    /// Issue #132: three Items whose Worker is `working` in the store but whose session the
+    /// engine read idle (a turn that ended or was cut at the usage limit) take no place, so
+    /// the held Item starts. Desktop has three agents at once, the same rule the HUD's
+    /// "agents <running> of <limit>" reads.
+    #[test]
+    fn working_workers_whose_sessions_are_idle_take_no_place() {
+        let state = batch_of(vec![
+            ("acme-demo-1", working_on(todo(1), &desktop())),
+            ("acme-demo-2", working_on(todo(2), &desktop())),
+            ("acme-demo-3", working_on(todo(3), &desktop())),
+            ("acme-demo-4", todo(4)),
+        ]);
+        let (machines, clones) = (machines(3), clones());
+        let busy = Places {
+            machines: &machines[..1],
+            clones: &clones,
+            whole: None,
+            failed: &[],
+            idle: &[],
+        };
+        assert_eq!(busy.agents_on(&state, &desktop()), 3);
+        assert_eq!(
+            placed(&state, &inbox(), busy).held,
+            vec![(item_id("acme-demo-4"), Held::Machine(desktop()))],
+            "no session is read idle: the three agents hold the places"
+        );
+
+        let idle = [
+            item_id("acme-demo-1"),
+            item_id("acme-demo-2"),
+            item_id("acme-demo-3"),
+        ];
+        let stalled = Places {
+            idle: &idle,
+            ..busy
+        };
+        assert_eq!(stalled.agents_on(&state, &desktop()), 0);
+        let dispatching = placed(&state, &inbox(), stalled);
+        assert_eq!(
+            dispatching
+                .start
+                .iter()
+                .map(|start| start.item.clone())
+                .collect::<Vec<_>>(),
+            vec![item_id("acme-demo-4")],
+            "the idle sessions free their places"
+        );
+    }
+
+    /// Issue #132: one idle session frees one place, not the others.
+    #[test]
+    fn one_idle_session_frees_one_place() {
+        let state = batch_of(vec![
+            ("acme-demo-1", working_on(todo(1), &desktop())),
+            ("acme-demo-2", working_on(todo(2), &desktop())),
+        ]);
+        let (machines, clones) = (machines(2), clones());
+        let idle = [item_id("acme-demo-1")];
+        let places = Places {
+            machines: &machines[..1],
+            clones: &clones,
+            whole: None,
+            failed: &[],
+            idle: &idle,
+        };
+        assert_eq!(places.agents_on(&state, &desktop()), 1);
     }
 
     /// Review Focus 5: Desktop runs two agents at once, counted on the whole workspace: an
@@ -3557,6 +3641,7 @@ mod tests {
             clones: &clones,
             whole: Some(&whole),
             failed: &[],
+            idle: &[],
         };
         assert_eq!(
             places.agents_on(&state, &desktop()),
@@ -3639,6 +3724,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         assert_eq!(
             hosts_of(&placed(&state, &inbox(), places)),
@@ -3658,6 +3744,7 @@ mod tests {
             clones: &[],
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let waits = placed(&state, &inbox(), places);
         assert_eq!(waits.start, Vec::new());
@@ -3681,6 +3768,7 @@ mod tests {
                 clones: &clones[..1],
                 whole: None,
                 failed: &[],
+                idle: &[],
             },
         );
         assert_eq!(
@@ -3710,6 +3798,7 @@ mod tests {
             clones: &[],
             whole: None,
             failed: &failed,
+            idle: &[],
         };
 
         let work = super::clone_waits(&mut state, &inbox(), &BTreeSet::new(), &places);
@@ -3736,6 +3825,7 @@ mod tests {
             &BTreeSet::new(),
             &Places {
                 failed: &[],
+                idle: &[],
                 ..places
             },
         );
@@ -3760,6 +3850,7 @@ mod tests {
             clones: &[],
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let parked = BTreeSet::from([item_id("acme-demo-1")]);
 
@@ -3792,6 +3883,7 @@ mod tests {
             clones: &[],
             whole: None,
             failed: &[],
+            idle: &[],
         };
 
         let work = super::clone_waits(&mut state, &inbox(), &BTreeSet::new(), &places);
@@ -3810,6 +3902,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let order = tied(inbox(), &["Laptop", "Desktop"]);
         assert_eq!(
@@ -3829,6 +3922,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let dispatching = placed(&state, &tied(inbox(), &["Laptop"]), places);
         assert_eq!(hosts_of(&dispatching), vec![Some(laptop())]);
@@ -3868,6 +3962,7 @@ mod tests {
             clones: &clones[..1],
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let order = tied(inbox(), &["Laptop", "Desktop"]);
         assert_eq!(
@@ -3887,6 +3982,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let gone = placed(&state, &tied(inbox(), &["Ubuntu"]), places);
         assert_eq!(gone.start, Vec::new());
@@ -3947,6 +4043,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         assert_eq!(
             Held::NoTiedMachine.wait(&places),
@@ -4026,6 +4123,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let repo = RepoName::new("acme/demo").unwrap();
         assert_eq!(
@@ -4083,6 +4181,7 @@ mod tests {
             clones: &clones[..1],
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let dispatching = placed(&state, &inbox(), places);
         assert_eq!(dispatching.start, Vec::new());
@@ -4113,6 +4212,7 @@ mod tests {
             clones: &both,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let on: Vec<_> = placed(&state, &inbox(), places)
             .start
@@ -4140,6 +4240,7 @@ mod tests {
             clones: &clones[..1],
             whole: None,
             failed: &[],
+            idle: &[],
         };
         assert_eq!(placed(&state, &inbox(), places).start.len(), 1);
     }
@@ -4167,6 +4268,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let line = "Machines are signed in to GitHub as @reviewer-a and @reviewer-b: sign them in to one account";
         let held = Held::Accounts(line.to_owned());
@@ -4206,6 +4308,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         assert_eq!(placed(&state, &inbox(), places).start.len(), 2);
     }
@@ -4233,6 +4336,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let dispatching = placed(&state, &inbox(), places);
         assert_eq!(
@@ -4274,6 +4378,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         assert_eq!(places.agents_on(&state, &desktop()), 1);
         let dispatching = placed(
@@ -4320,6 +4425,7 @@ mod tests {
                     clones: &clones,
                     whole: None,
                     failed: &[],
+                    idle: &[],
                 },
             },
         )
@@ -4371,6 +4477,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         assert_eq!(places.agents_on(&state, &desktop()), 1, "still counted");
         let dispatching = placed(&state, &inbox(), places);
@@ -4445,6 +4552,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let held = placed(&state, &inbox(), places);
         assert_eq!(held.start, Vec::new());
@@ -4488,6 +4596,7 @@ mod tests {
             clones: &clones,
             whole: None,
             failed: &[],
+            idle: &[],
         };
         let room = |places: &Places<'_>| {
             crate::domain::commands::restart_room(

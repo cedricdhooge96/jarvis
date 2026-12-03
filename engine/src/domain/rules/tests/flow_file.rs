@@ -117,6 +117,7 @@ fn answer(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, answer: &str) -
             workspace: None,
             machines: &[],
             failed_clones: &[],
+            idle_sessions: &[],
         },
         BoardCommit::Landed,
     );
@@ -1691,6 +1692,7 @@ fn answered_at(
             workspace: None,
             machines: &[],
             failed_clones: &[],
+            idle_sessions: &[],
         },
         BoardCommit::Landed,
     );

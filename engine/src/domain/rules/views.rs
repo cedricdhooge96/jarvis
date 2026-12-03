@@ -478,6 +478,7 @@ fn seen_from<'a>(
         workspace: Some(whole),
         machines: ctx.machines,
         failed_clones: ctx.failed_clones,
+        idle_sessions: ctx.idle_sessions,
     }
 }
 

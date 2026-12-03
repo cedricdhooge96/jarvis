@@ -100,6 +100,7 @@ use super::{
 use crate::domain::CloneCandidate;
 use crate::domain::HudState;
 use crate::domain::Machine;
+use crate::domain::SessionActivity;
 use crate::domain::allow_list::SessionPermissions;
 use crate::domain::batch_view::{Focus, foci, focus_of, issues_elsewhere, loose_refs, view};
 use crate::domain::clean_up::IgnoredAtChecks;
@@ -2214,7 +2215,14 @@ impl Actor {
                 if self.live.sessions == sessions {
                     return Ok(());
                 }
+                let before = self.idle_sessions();
                 self.live.sessions = sessions;
+                // Issue #132: an idle session takes no agent place, so a session that turned
+                // idle (or busy) changes which starts have a free place: each task settles
+                // again and dispatches.
+                if self.idle_sessions() != before {
+                    self.batches.tell_each(Vec::new(), &self.store);
+                }
             }
             EngineMessage::HostsAwaited { batch, hosts } => {
                 // A stale batch's set, sent before its task was aborted, is not the live one's.
@@ -3315,6 +3323,7 @@ impl Actor {
         let clones = self.clones();
         let machines = self.machines();
         let failed = self.failed_clones();
+        let idle = self.idle_sessions();
         rules(&WorkContext {
             wake: Wake { now: &now },
             clones: &clones,
@@ -3324,7 +3333,19 @@ impl Actor {
             workspace: None,
             machines: &machines,
             failed_clones: &failed,
+            idle_sessions: &idle,
         })
+    }
+
+    /// The Items whose agent session the poll last read idle (issues #102, #132): the dispatch
+    /// counts no agent place for them.
+    fn idle_sessions(&self) -> Vec<ItemId> {
+        self.live
+            .sessions
+            .iter()
+            .filter(|(_, activity)| **activity == SessionActivity::Idle)
+            .map(|(item, _)| item.clone())
+            .collect()
     }
 
     /// The clones that failed and wait for Try again (P5-R39): what the dispatch holds their

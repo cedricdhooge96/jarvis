@@ -863,6 +863,83 @@ fn a_machine_limit_holds_a_start_until_hosts_set_raises_it() {
     assert_ne!(item(&freed, &waiting[0])["next"], line.as_str());
 }
 
+/// Issue #132: the local machine runs one agent at once. Its first Worker's session goes idle
+/// (a turn cut at the usage limit: the row says `idle`, the Worker stays `working` in the store),
+/// so it takes no place and the held Item starts, with no `hosts.set` and no new answer: the
+/// agents poll's read of the idle session settles the batch again. The HUD counts the same way.
+#[test]
+fn an_idle_session_frees_its_place_and_the_held_item_starts() {
+    let site = Site::new();
+    let fake = fake();
+    // The first Worker's turn outlasts the test, so only its row's `idle` frees the place.
+    site.worker_as(
+        "gh-17",
+        Some(&json!({"turns": [{"delayMs": 600_000, "text": "READY: abc1234"}]})),
+    );
+    let (mut engine, settled) = settled_with(&site, &fake, 4);
+    engine.set_local_agents(1, "hosts-1");
+    let local = engine.current()["hosts"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let line = format!("waits for a free agent place on {local}");
+
+    let id = "1793534400004-answer-g";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "answer", "question": GATE, "questionAskedAt": question(&settled, GATE)["askedAt"],
+        "answer": "Start", "attachments": [],
+        "at": "2026-11-01T12:06:00.000Z", "doneAt": null, "note": null}}));
+    let held = engine.until(|frame| {
+        frame["state"]["items"]
+            .as_object()
+            .is_some_and(|items| items.values().any(|item| item["next"] == line.as_str()))
+    });
+    let waiting: Vec<String> = held["state"]["items"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, item)| item["next"] == line.as_str())
+        .map(|(id, _)| id.clone())
+        .collect();
+    let running = engine.until(|frame| {
+        frame["state"]["items"].as_object().is_some_and(|items| {
+            items.values().any(|item| {
+                item["worker"]["id"].is_string() && item["worker"]["state"] == "working"
+            })
+        })
+    });
+    let first = running["state"]["items"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find_map(|item| item["worker"]["id"].as_str())
+        .unwrap()
+        .to_owned();
+
+    testkit::workers::update_rows(site.claude_config(), |rows| {
+        for row in rows.iter_mut().filter(|row| row["id"] == first.as_str()) {
+            row["status"] = json!("idle");
+        }
+    })
+    .unwrap();
+
+    // The agents poll reads every 15 s.
+    let deadline = std::time::Instant::now() + Duration::from_secs(45);
+    let freed = loop {
+        let now = engine.current();
+        if item(&now, &waiting[0])["worker"]["state"] == "working" {
+            break now;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "an idle session still holds the place: {}",
+            item(&now, &waiting[0])
+        );
+        thread::sleep(Duration::from_millis(200));
+    };
+    assert_ne!(item(&freed, &waiting[0])["next"], line.as_str());
+}
+
 /// Review I2 of Task 7a: after a restart, an Item whose Worker runs on `box` has its later steps
 /// wait for `box`'s scan; none moves to the first machine with the clone meanwhile. The skip's
 /// stop waits while `box` is down and runs on `box` once it is back.
