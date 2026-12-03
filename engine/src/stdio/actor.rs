@@ -110,7 +110,7 @@ use crate::domain::held_call::Grant;
 use crate::domain::issue_draft;
 use crate::domain::own_step;
 use crate::domain::park::parked;
-use crate::domain::planner::{self, StartPlan};
+use crate::domain::planner::{self, StartPlan, WorkPlan};
 use crate::domain::probe::{PrKey, followed_prs};
 use crate::domain::prompt::{self, PromptStep};
 use crate::domain::qa::{self, TunnelKey, tunnels_wanted};
@@ -1091,7 +1091,7 @@ fn fresh_order(
             .plan
             .as_ref()
             .filter(|plan| plan.is_approved())
-            .map(|plan| plan.text.clone()),
+            .map(WorkPlan::with_note),
         tier: own_step::fresh_tier(
             &own,
             tier_of(it, &bounds_of(inbox, &it.repo)),
@@ -1131,7 +1131,7 @@ fn review_order(
             .plan
             .as_ref()
             .filter(|plan| plan.is_approved())
-            .map(|plan| plan.text.clone()),
+            .map(WorkPlan::with_note),
         step: flow
             .settings(BuiltInStep::Review)
             .cloned()
@@ -1168,6 +1168,11 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
         sha,
         round: qa::round_of(state, item),
         prior: qa::prior_of(state, store.inbox(), item),
+        note: it
+            .plan
+            .as_ref()
+            .filter(|plan| plan.is_approved())
+            .and_then(|plan| plan.note.clone()),
         step: flow::of_item(state, store.inbox(), it)
             .settings(BuiltInStep::Qa)
             .cloned()
@@ -4975,6 +4980,51 @@ mod tests {
         assert_eq!(order.planner, Some(cell("c3/high")));
         // Another round: none.
         assert_eq!(super::plan_review_order(&store, &id, 1), None);
+    }
+
+    /// Issue #87: the user's note on Approve reaches the reviewer with the approved plan, and
+    /// the QA author on its own.
+    #[test]
+    fn the_review_and_qa_orders_carry_the_users_note_on_approve() {
+        use crate::domain::Worker;
+        use crate::domain::WorkerState;
+        use crate::domain::carry::examples::{item, rated};
+        use crate::domain::planner::{PlanApprover, USER_NOTE, WorkPlan};
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let mut entry = rated(
+            item("acme/demo", 7, "todo"),
+            "sonnet/high",
+            "standard",
+            None,
+        );
+        let note = "Cap the reports at ten a minute.";
+        entry.plan = Some(WorkPlan {
+            approved: Some(PlanApprover::User),
+            reviewing: None,
+            note: Some(note.to_owned()),
+            ..WorkPlan::written("1. Add the button.".to_owned(), None)
+        });
+        entry.worker = Some(Worker {
+            id: Some("fake-7".to_owned()),
+            session_id: Some("session-7".to_owned()),
+            ..Worker::new(WorkerState::Working, None)
+        });
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-demo-7": entry}}))
+            .unwrap();
+        let id = ItemId::new("acme-demo-7").unwrap();
+
+        let review = super::review_order(&store, &id, "3f9a2c1".to_owned(), None).unwrap();
+        let qa = super::qa_order(&store, &id, "n/a".to_owned(), "3f9a2c1".to_owned()).unwrap();
+
+        assert_eq!(
+            review.plan.as_deref(),
+            Some(format!("1. Add the button.\n\n{USER_NOTE}{note}").as_str())
+        );
+        assert_eq!(qa.note.as_deref(), Some(note));
     }
 
     /// Task 9 (review minor): a start the plan's rule holds that reaches the actor anyway (a

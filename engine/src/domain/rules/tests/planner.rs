@@ -305,6 +305,7 @@ fn plan_done_stores_the_plan_and_asks_its_review() {
             resume_working: false,
             resume_landed_at: None,
             revising: None,
+            note: None,
             planner_ran_on: Some(crate::domain::examples::cell("c3/high")),
         })
     );
@@ -365,6 +366,7 @@ fn a_rewritten_plan_keeps_its_rounds() {
         resume_working: false,
         resume_landed_at: None,
         revising: None,
+        note: None,
         planner_ran_on: None,
     });
 
@@ -391,6 +393,7 @@ fn a_rewritten_plan_keeps_its_rounds() {
             resume_working: false,
             resume_landed_at: None,
             revising: None,
+            note: None,
             planner_ran_on: Some(crate::domain::examples::cell("c3/high")),
         })
     );

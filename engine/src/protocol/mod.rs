@@ -50,7 +50,8 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (33: issue #96, `UsageRules.holdNewAbove`, the new-work rule: above it of the five hours an
+/// (34: issue #87, a `planAnswer` Approve's `text`: the user's note on the plan; 33 was
+/// issue #96, `UsageRules.holdNewAbove`, the new-work rule: above it of the five hours an
 /// Item that never started waits; 32 was issue #102, `ItemView.session`, whether an Item's agent
 /// session runs a turn now; 31 was
 /// issue #92, the Plan card's detail `claims`, each claim with its mark; 30 was issue #89,
@@ -58,7 +59,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2670,6 +2671,11 @@ mod tests {
         (
             33,
             "9eac68e20e20e1aa0233122aa04c6f51171fc221c768e49ef50cfa3754867691",
+        ),
+        // Issue #87: a `planAnswer` Approve's `text`, the user's note on the plan.
+        (
+            34,
+            "e1e6d66ba59660a3469b18adc22f278e9fafd645bf8642947195298b5a7ca0d7",
         ),
     ];
 

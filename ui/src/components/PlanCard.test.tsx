@@ -143,12 +143,12 @@ test("the_six_fields_show_as_board_5_2", () => {
     ["Excel format.", "Scheduled exports."],
     ["The file has the rows that the filter shows.", "A comma in a field is quoted.", "A list with 0 rows gives a file with headers only."],
   ]);
-  // The footer's words and its fold; the buttons: Approve, Change…, Stop.
+  // The footer's words and its fold; the buttons: Approve, Note… (issue #87), Change…, Stop.
   expect(within(card).getByText("Reviewer: doubts, 1 point · 96 words")).toBeTruthy();
   expect(button(card, "+ Detail").getAttribute("aria-expanded")).toBe("false");
-  const actions = [...card.querySelectorAll("button")].filter((each) => ["Approve", "Change…", "Stop"].includes(each.textContent ?? ""));
-  expect(actions.map((each) => each.textContent)).toEqual(["Approve", "Change…", "Stop"]);
-  expect([getComputedStyle(actions[0]!).backgroundColor, getComputedStyle(actions[1]!).color, getComputedStyle(actions[2]!).color]).toEqual(["rgb(79, 216, 255)", VIOLET, "rgb(255, 90, 102)"]);
+  const actions = [...card.querySelectorAll("button")].filter((each) => ["Approve", "Note…", "Change…", "Stop"].includes(each.textContent ?? ""));
+  expect(actions.map((each) => each.textContent)).toEqual(["Approve", "Note…", "Change…", "Stop"]);
+  expect(actions.map((each, at) => (at === 0 ? getComputedStyle(each).backgroundColor : getComputedStyle(each).color))).toEqual(["rgb(79, 216, 255)", VIOLET, VIOLET, "rgb(255, 90, 102)"]);
 });
 
 test("a_decide_chip_press_changes_the_pick_and_approve_sends_it", async () => {
@@ -206,6 +206,36 @@ test("change_needs_text: Change… opens the field, Send waits for words, then g
 
   await waitFor(() => expect(docs).toHaveLength(1));
   expect(docs[0]).toMatchObject({ kind: "planAnswer", question: DOUBT_ID, verdict: "change", text: "Put it beside the filter", picks: [0] });
+});
+
+test("a note: Note… opens the field, says it starts no new plan round, and Approve sends it with the picks (issue #87)", async () => {
+  const { card, docs } = renderCard(planQuestion(DOUBT_ID));
+
+  await userEvent.click(button(card, "Note…"));
+
+  const field = within(card).getByRole("textbox", { name: "Note" });
+  expect(document.activeElement).toBe(field);
+  expect(within(card).queryByRole("button", { name: "Note…" })).toBeNull();
+  expect(card.textContent).toContain("A note does not start a new plan round. To change the approach, use Change….");
+  // Spaces are no note: Approve stays a plain Approve.
+  await userEvent.type(field, "   ");
+  expect(button(card, "Approve")).toBeTruthy();
+  await userEvent.type(field, "Cap the reports at ten a minute");
+  await userEvent.click(button(card, "Approve with note"));
+
+  await waitFor(() => expect(docs).toHaveLength(1));
+  expect(docs[0]).toMatchObject({ kind: "planAnswer", question: DOUBT_ID, verdict: "approve", text: "Cap the reports at ten a minute", picks: [0] });
+});
+
+test("a note typed and then a Stop sends no note", async () => {
+  const { card, docs } = renderCard(planQuestion(DOUBT_ID));
+  await userEvent.click(button(card, "Note…"));
+  await userEvent.type(within(card).getByRole("textbox", { name: "Note" }), "Cap the reports");
+
+  await act(async () => fireEvent.click(button(card, "Stop")));
+
+  await waitFor(() => expect(docs).toHaveLength(1));
+  expect(docs[0]).toMatchObject({ verdict: "stop", text: null });
 });
 
 test("Stop sends a stop", async () => {

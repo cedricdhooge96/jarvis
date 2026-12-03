@@ -31,6 +31,12 @@ const NO_FLOWS: Flows = {};
 /** Under the chips (Decision D5). */
 const KEPT = "Approve keeps the ticked answers.";
 
+/** Under the note's field (issue #87): what a note is not. */
+const NOTE_IS_NO_CHANGE = "A note does not start a new plan round. To change the approach, use Change….";
+
+/** The key the note's draft is kept under, beside the Change draft of the same card. */
+const noteKey = (id: string) => `${id}#note`;
+
 function Detail({ sections }: { sections: readonly PlanDetailSection[] }) {
   return (
     <>
@@ -50,8 +56,9 @@ function Detail({ sections }: { sections: readonly PlanDetailSection[] }) {
  * step ticks, in its order (Feature's six: Outcome, Approach, Changes, Not doing, Done when as lists, You decide as a
  * chip for each answer, the default ticked; Quick fix's Done when first); the reviewer's strip (a doubt
  * in gold, or why no review came); the foot with the reviewer's verdict, the word count and "+ Detail", which
- * unfolds board 5.3's sections in the card and folds the five fields away; then Approve, Change… and Stop.
- * Approve sends the ticked answers as a `planAnswer` doc, and so does Stop; Change… opens a field in the card and
+ * unfolds board 5.3's sections in the card and folds the five fields away; then Approve, Note…, Change… and Stop.
+ * Approve sends the ticked answers as a `planAnswer` doc, and so does Stop; Note… (issue #87, not on a board) opens a
+ * field whose words go with Approve ("Approve with note") and start no new plan round; Change… opens a field in the card and
  * becomes Send, which goes to the planner once it has words. Any device may answer it (a plan answer is not one the
  * engine refuses a remote client). A closed card keeps its fields, shows the picks that were taken and says the answer.
  */
@@ -63,6 +70,7 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
     onNotice,
     onAnswered() {
       drafts.clear(question.id);
+      drafts.clear(noteKey(question.id));
       onAnswered();
     },
   });
@@ -82,10 +90,22 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
       field.current?.focus();
     }
   }, [isChanging]);
+  // Issue #87: a note goes with Approve; a note the user began shows its field again.
+  const note = drafts.get(noteKey(question.id)) ?? "";
+  const [isNoting, setNoting] = useState(note !== "");
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const focusesNote = useRef(false);
+  useEffect(() => {
+    if (isNoting && focusesNote.current) {
+      focusesNote.current = false;
+      noteField.current?.focus();
+    }
+  }, [isNoting]);
+  const hasNote = isNoting && note.trim() !== "";
   const picks = picksFor(question.card, isOpen ? memory.planPicks(question.id) : (question.picks ?? null));
 
-  const answer = (verdict: PlanVerdictOfUser, what: string) =>
-    void reply(what, () => inboxPlanAnswer(question, { verdict, picks, ...(verdict === "change" ? { text: draft } : {}) }, now()));
+  const textOf = (verdict: PlanVerdictOfUser) => (verdict === "change" ? { text: draft } : verdict === "approve" && hasNote ? { text: note } : {});
+  const answer = (verdict: PlanVerdictOfUser, what: string) => void reply(what, () => inboxPlanAnswer(question, { verdict, picks, ...textOf(verdict) }, now()));
   const hasDetail = view.detail.length > 0;
   const fold = hasDetail ? (
     <Card.Fold expanded={isDetailOpen} controls={detailId} onToggle={() => setDetailOpen((open) => !open)}>
@@ -161,6 +181,23 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
         </span>
         {!isDetailOpen ? fold : null}
       </Card.Foot>
+      {isOpen && isNoting ? (
+        <>
+          <TextArea
+            ref={noteField}
+            label="Note"
+            look="field"
+            typing="prose"
+            rows={2}
+            placeholder="A short addition the agent follows with the plan"
+            value={note}
+            disabled={isLocked}
+            data-action="note-text"
+            onChange={(event) => drafts.set(noteKey(question.id), event.target.value)}
+          />
+          <Card.Evidence>{NOTE_IS_NO_CHANGE}</Card.Evidence>
+        </>
+      ) : null}
       {isOpen && isChanging ? (
         <TextArea
           ref={field}
@@ -177,9 +214,29 @@ export function PlanCard({ question, item, flows = NO_FLOWS, isEntering, drafts,
       ) : null}
       {isOpen ? (
         <Card.Actions data-part="plan-actions">
-          <Button variant="primary" data-action="plan-approve" data-question={question.id} disabled={isLocked} onClick={() => answer("approve", "Approve")}>
-            Approve
+          <Button
+            variant="primary"
+            data-action="plan-approve"
+            data-question={question.id}
+            disabled={isLocked}
+            onClick={() => answer("approve", hasNote ? "Approve with note" : "Approve")}
+          >
+            {hasNote ? "Approve with note" : "Approve"}
           </Button>
+          {isNoting ? null : (
+            <Button
+              variant="plan"
+              data-action="plan-note-open"
+              data-question={question.id}
+              disabled={isLocked}
+              onClick={() => {
+                focusesNote.current = true;
+                setNoting(true);
+              }}
+            >
+              Note…
+            </Button>
+          )}
           {isChanging ? (
             <Button variant="plan" data-action="plan-change" data-question={question.id} disabled={isLocked || draft.trim() === ""} onClick={() => answer("change", "Change")}>
               Send
