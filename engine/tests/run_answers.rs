@@ -941,6 +941,118 @@ fn an_idle_session_frees_its_place_and_the_held_item_starts() {
     assert_ne!(item(&freed, &waiting[0])["next"], line.as_str());
 }
 
+/// Issue #132 (the comment after #145): an engine restarted with a stored `working` Worker whose
+/// session no longer exists, and one held Item; the local machine runs one agent at once.
+///
+/// gh-17's first turn ends with no result line, so it is resumed once; the resume's turn runs
+/// (read busy) and outlasts the test. Then the engine stops and the session goes with it: no
+/// process and no row, its transcript's last text the one already acted on. After the restart
+/// the agents poll reads the session gone twice in a row, so it takes no place and the held Item
+/// starts; and the Item whose session is gone does not stay `working` on it with no agent.
+#[test]
+fn after_a_restart_a_working_worker_with_no_session_frees_its_place() {
+    let site = Site::new();
+    let fake = fake();
+    site.worker_as(
+        "gh-17",
+        Some(&json!({
+            "turns": [{"delayMs": 200, "text": "Looking at the audit schema."}],
+            "onResume": [{"delayMs": 600_000, "text": "READY: abc1234"}],
+        })),
+    );
+    let (mut engine, settled) = settled_with(&site, &fake, 4);
+    engine.set_local_agents(1, "hosts-1");
+    let local = engine.current()["hosts"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let line = format!("waits for a free agent place on {local}");
+
+    let id = "1793534400004-answer-g";
+    engine.send(&json!({"type": "inbox.add", "req": id, "id": id, "doc": {
+        "kind": "answer", "question": GATE, "questionAskedAt": question(&settled, GATE)["askedAt"],
+        "answer": "Start", "attachments": [],
+        "at": "2026-11-01T12:06:00.000Z", "doneAt": null, "note": null}}));
+    let held = engine.until(|frame| {
+        frame["state"]["items"]
+            .as_object()
+            .is_some_and(|items| items.values().any(|item| item["next"] == line.as_str()))
+    });
+    let waiting: Vec<String> = held["state"]["items"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, item)| item["next"] == line.as_str())
+        .map(|(id, _)| id.clone())
+        .collect();
+    let gone = "acme-demo-17";
+    assert!(!waiting.iter().any(|id| id == gone), "gh-17 started first");
+
+    // The resume once landed and its turn was read busy (the store's engine-only mark).
+    let path = site.path("data/store.json");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let session = loop {
+        let stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let worker = &stored["hud"]["items"][gone]["worker"];
+        if worker["state"] == "working" && worker["resumeTurn"]["working"] == true {
+            break worker["sessionId"].as_str().unwrap().to_owned();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the resume's turn was not read busy: {worker}"
+        );
+        thread::sleep(Duration::from_millis(200));
+    };
+
+    // The engine stops; the session goes with it: no process, no row. Its transcript stays.
+    engine.kill();
+    let config = site.claude_config().to_path_buf();
+    testkit::workers::update_rows(&config, |rows| {
+        for row in rows.iter() {
+            if row["sessionId"] == session.as_str()
+                && let Some(pid) = row["pid"].as_u64()
+            {
+                testkit::workers::kill(u32::try_from(pid).unwrap());
+            }
+        }
+        rows.retain(|row| row["sessionId"] != session.as_str());
+    })
+    .unwrap();
+
+    let mut engine = Engine::spawn(&site, &fake);
+    let restarted = engine.hello();
+    assert_eq!(item(&restarted, gone)["worker"]["state"], "working");
+
+    // The agents poll reads every 15 s; a gone session frees its place at its second read.
+    let started = std::cell::Cell::new(false);
+    let moved_on = std::cell::Cell::new(false);
+    let seen = |frame: &Value| {
+        started.set(started.get() || item(frame, &waiting[0])["worker"]["state"] == "working");
+        let worker = &item(frame, gone)["worker"];
+        moved_on.set(
+            moved_on.get()
+                || worker["state"] != "working"
+                || worker["sessionId"] != session.as_str(),
+        );
+        started.get() && moved_on.get()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    while !(started.get() && moved_on.get()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "held started: {}, the gone session's Item moved on: {}: {}",
+            started.get(),
+            moved_on.get(),
+            item(&engine.current(), gone)
+        );
+        let now = engine.current();
+        if seen(&now) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// Review I2 of Task 7a: after a restart, an Item whose Worker runs on `box` has its later steps
 /// wait for `box`'s scan; none moves to the first machine with the clone meanwhile. The skip's
 /// stop waits while `box` is down and runs on `box` once it is back.
