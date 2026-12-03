@@ -1,8 +1,9 @@
 //! The QA author's call (spec §4, Manual QA; Plan 2B Task 7): for a Worker's `QA: <url> @
 //! <sha>` line, one `claude -p` on Sonnet in the Worker's worktree on its host, with the
 //! issue read again from GitHub (Ruling 2B-P9), the change's diff stat and files (the
-//! engine's two fixed `git` reads) and the round and prior answer the actor read from the
-//! store, all on stdin. The prompt, schema, argv and the parse are `domain::qa`'s; this
+//! engine's two fixed `git` reads), the round and the earlier round the actor read from the
+//! store, and after an earlier round the diff since its commit (two more fixed reads, issue #95),
+//! all on stdin. The prompt, schema, argv and the parse are `domain::qa`'s; this
 //! module makes the calls and sends what they came to, as one [`WorkOutcome::Qa`].
 //!
 //! A refused answer (a call that failed, an object `parse_qa` refuses) runs once more with
@@ -19,8 +20,8 @@ use super::queue::Rater;
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, git_read, run_print};
 use crate::domain::flow::StepSettings;
 use crate::domain::qa::{
-    QA_COST_CAP_STOP, QA_TIMEOUT, QaAnswer, QaInput, QaOutcome, diffstat_argv, files_argv,
-    parse_qa, qa_call, qa_prompt,
+    EarlierRound, QA_COST_CAP_STOP, QA_TIMEOUT, QaAnswer, QaInput, QaOutcome, diffstat_argv,
+    files_argv, parse_qa, qa_call, qa_prompt, since_diffstat_argv, since_files_argv,
 };
 use crate::domain::routing::Bounds;
 use crate::domain::worker::{WorkerName, worktree_of};
@@ -40,7 +41,7 @@ const HOST_LOSSES: usize = 3;
 const NOT_READ: &str = "(not read)";
 
 /// One QA author's call, as the actor builds it from the store ([`Work::Qa`] with the
-/// Item's round and prior answer).
+/// Item's round and its earlier round).
 ///
 /// [`Work::Qa`]: crate::domain::Work::Qa
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,8 +66,9 @@ pub struct QaOrder {
     pub sha: String,
     /// The round (`qa::round_of`).
     pub round: u32,
-    /// The earlier round's answer (`qa::prior_of`).
-    pub prior: String,
+    /// The Item's newest earlier QA round, its plan with each verdict and note
+    /// (`qa::earlier_of`, issue #95); none in round 1.
+    pub earlier: Option<EarlierRound>,
     /// The user's note on Approve of the Item's approved work plan (issue #87).
     pub note: Option<String>,
     /// The Worker's report on its change, its PR text with the limits it found (issue #81).
@@ -162,8 +164,7 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                     }
                 };
             let worktree = worktree_of(&clone, &order.name);
-            let diffstat = diffstat_of(&client, &worktree, &order.sha).await;
-            let files = files_of(&client, &worktree, &order.sha).await;
+            let diff = diff_of(&client, &worktree, order).await;
             // The facts and a second try's refusal are fenced data: a fence id new per try.
             let fence = match fence_id() {
                 Ok(fence) => fence,
@@ -176,12 +177,14 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                 url: &order.url,
                 sha: &order.sha,
                 round: order.round,
-                prior: &order.prior,
+                earlier: order.earlier.as_ref(),
+                since_diffstat: &diff.since_diffstat,
+                since_files: &diff.since_files,
                 facts,
                 note: order.note.as_deref(),
                 report: order.report.as_deref(),
-                diffstat: &diffstat,
-                files: &files,
+                diffstat: &diff.diffstat,
+                files: &diff.files,
                 refused: refused.as_deref(),
                 fence: &fence,
                 step: &order.step,
@@ -206,7 +209,7 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                     tracing::info!(item = %order.item, cost_usd = result.cost_usd, "the QA author stopped at its cost cap");
                     return (QaOutcome::Failed(QA_COST_CAP_STOP.to_owned()), seen);
                 }
-                Ok(result) => match answer_of(&order.item, result) {
+                Ok(result) => match answer_of(&order.item, result, order.earlier.as_ref()) {
                     Ok(answer) => return (answer.into(), seen),
                     Err(reason) => break reason,
                 },
@@ -236,7 +239,11 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
 
 /// The author's answer in `result`, logged with its cost as a rating's is; or why there is
 /// none: `is_error`, no `structured_output`, or the object `parse_qa` refuses.
-fn answer_of(item: &ItemId, result: AgentResult) -> Result<QaAnswer, String> {
+fn answer_of(
+    item: &ItemId,
+    result: AgentResult,
+    earlier: Option<&EarlierRound>,
+) -> Result<QaAnswer, String> {
     // Outside the macro: `tracing` has a `Value` of its own.
     let usage = result.usage.clone().unwrap_or(Value::Null);
     tracing::info!(
@@ -255,13 +262,49 @@ fn answer_of(item: &ItemId, result: AgentResult) -> Result<QaAnswer, String> {
     let object = result
         .structured
         .ok_or_else(|| "the result has no structured_output".to_owned())?;
-    parse_qa(&object).map_err(|refusal| refusal.to_string())
+    parse_qa(&object, earlier).map_err(|refusal| refusal.to_string())
 }
 
-/// The change's size, `git diff origin/HEAD...<sha> --stat`'s summary line, or
-/// [`NOT_READ`].
-async fn diffstat_of(client: &crate::host::HostClient, worktree: &Path, sha: &str) -> String {
-    let Some(argv) = diffstat_argv(sha) else {
+/// The engine's fixed `git` reads of the change for one try: its size and files against the
+/// default branch, and after an earlier round its size and files since that round's commit
+/// (issue #95); each [`NOT_READ`] when it did not read.
+struct Diff {
+    diffstat: String,
+    files: String,
+    since_diffstat: String,
+    since_files: String,
+}
+
+/// The [`Diff`] of `order`'s commit, read in `worktree`.
+async fn diff_of(client: &crate::host::HostClient, worktree: &Path, order: &QaOrder) -> Diff {
+    let (since_diffstat, since_files) = match &order.earlier {
+        Some(earlier) => (
+            summary_of(
+                client,
+                worktree,
+                since_diffstat_argv(&earlier.sha, &order.sha),
+            )
+            .await,
+            files_of(client, worktree, since_files_argv(&earlier.sha, &order.sha)).await,
+        ),
+        None => (NOT_READ.to_owned(), NOT_READ.to_owned()),
+    };
+    Diff {
+        diffstat: summary_of(client, worktree, diffstat_argv(&order.sha)).await,
+        files: files_of(client, worktree, files_argv(&order.sha)).await,
+        since_diffstat,
+        since_files,
+    }
+}
+
+/// A `git diff --stat`'s summary line (the change's size, or the size since the earlier
+/// round), or [`NOT_READ`]; none for `argv` is not read.
+async fn summary_of(
+    client: &crate::host::HostClient,
+    worktree: &Path,
+    argv: Option<Vec<String>>,
+) -> String {
+    let Some(argv) = argv else {
         return NOT_READ.to_owned();
     };
     git_read(client, worktree, argv)
@@ -275,10 +318,14 @@ async fn diffstat_of(client: &crate::host::HostClient, worktree: &Path, sha: &st
         .unwrap_or_else(|| NOT_READ.to_owned())
 }
 
-/// The changed files, `git diff origin/HEAD...<sha> --name-only` joined by ", ", or
-/// [`NOT_READ`].
-async fn files_of(client: &crate::host::HostClient, worktree: &Path, sha: &str) -> String {
-    let Some(argv) = files_argv(sha) else {
+/// The files a `git diff --name-only` lists (the changed files, or those changed since the
+/// earlier round) joined by ", ", or [`NOT_READ`]; none for `argv` is not read.
+async fn files_of(
+    client: &crate::host::HostClient,
+    worktree: &Path,
+    argv: Option<Vec<String>>,
+) -> String {
+    let Some(argv) = argv else {
         return NOT_READ.to_owned();
     };
     git_read(client, worktree, argv)

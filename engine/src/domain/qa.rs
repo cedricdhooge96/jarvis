@@ -7,6 +7,12 @@
 //! report (its PR text, issue #81), all fenced as data. Each test names its data, which the
 //! engine makes the test's first step.
 //!
+//! A round after a fix (issue #95) tests the change since the last round: the author also reads
+//! the earlier round's plan with each test's verdict and note ([`EarlierRound`], data in the same
+//! fence) and the diff from that round's commit to this one. It keeps each earlier PASS the fix
+//! cannot change (`result: pass`, which the engine marks with the round and commit it passed in,
+//! `QaTest.kept`) and gives each test it asks one reason (`why`).
+//!
 //! The author returns `{question, evidence, login, tests}` or `{none}`; the engine adds the
 //! Question's `kind`, `item`, `round`, `env`, `askedAt` and id when it commits the plan
 //! (Ruling 2B-P5), so no id is reserved across a 15-minute call.
@@ -28,7 +34,7 @@ use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::{Item, has_live_worker};
 use super::prompt::{self, Frame, PromptStep};
-use super::question::{QaEnv, QaFacts, QaState, QaTest, QaVerdict, Question};
+use super::question::{QaEnv, QaFacts, QaKept, QaState, QaTest, QaVerdict, Question};
 use super::relay::{QaLine, qa_lines, queued_qa_answers, relayed_nothing};
 use super::routing::{self, Bounds, FenceId, RoutedRole, role_tier};
 use super::template::TemplateError;
@@ -69,8 +75,98 @@ pub(crate) const NO_URL: &str = "n/a";
 /// The most tests a plan holds.
 const MAX_TESTS: usize = 8;
 
-/// The prior answer of a first round.
-const NO_PRIOR: &str = "none";
+/// What one test of an earlier round came to (issue #95): the tester's line for it, or none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EarlierVerdict {
+    /// `QA<k> PASS`, with the tester's note if any.
+    Pass(Option<String>),
+    /// `QA<k> FAIL: <note>`.
+    Fail(String),
+    /// `QA<k> NOT TESTABLE: <reason>`: no pass, never kept.
+    NotTestable(String),
+    /// The answer named no line for it, or no answer was relayed.
+    NotRun,
+}
+
+/// One test of an earlier round: the test as its card asked it, and what it came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierTest {
+    /// The test as the card held it.
+    pub test: QaTest,
+    /// The tester's verdict and note.
+    pub verdict: EarlierVerdict,
+}
+
+/// The Item's newest QA round before the one the author plans (issue #95): its round, the
+/// commit it tested, and each test with its verdict and note ([`earlier_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierRound {
+    /// Its round, from 1.
+    pub round: u32,
+    /// The commit it tested (its card's `env.sha`).
+    pub sha: String,
+    /// Its tests, in the card's order.
+    pub tests: Vec<EarlierTest>,
+}
+
+impl EarlierRound {
+    /// Where the PASS of test `id` was given: the round and commit it was first kept from when
+    /// this round kept it too, else this round's. None when this round gave `id` no PASS.
+    ///
+    /// A kept PASS the tester left as it was and one they ran again read the same (`QA<k>
+    /// PASS`), so a kept test's origin carries on.
+    #[must_use]
+    pub fn pass_of(&self, id: &str) -> Option<QaKept> {
+        self.tests
+            .iter()
+            .find(|earlier| earlier.test.id == id)
+            .filter(|earlier| matches!(earlier.verdict, EarlierVerdict::Pass(_)))
+            .map(|earlier| {
+                earlier.test.kept.clone().unwrap_or_else(|| QaKept {
+                    round: self.round,
+                    sha: self.sha.clone(),
+                })
+            })
+    }
+
+    /// The round as the author reads it, data in its fence: a lead line, then one JSON line
+    /// per test (its plan, `verdict` `pass`, `fail`, `not testable` or `not run`, the tester's
+    /// `note`, and a PASS's `passed` round and commit).
+    fn data(&self) -> String {
+        let mut lines = vec![format!(
+            "{EARLIER_ROUND}{} on commit {}, one JSON line per test with the tester's verdict and \
+             note:",
+            self.round, self.sha
+        )];
+        lines.extend(self.tests.iter().map(|earlier| {
+            let (verdict, note) = match &earlier.verdict {
+                EarlierVerdict::Pass(note) => ("pass", note.as_deref()),
+                EarlierVerdict::Fail(note) => ("fail", Some(note.as_str())),
+                EarlierVerdict::NotTestable(reason) => ("not testable", Some(reason.as_str())),
+                EarlierVerdict::NotRun => ("not run", None),
+            };
+            let test = &earlier.test;
+            let mut line = json!({
+                "id": test.id,
+                "criterion": test.criterion,
+                "role": test.role,
+                "title": test.title,
+                "steps": test.steps,
+                "expected": test.expected,
+                "verdict": verdict,
+                "note": note,
+            });
+            if let Some(kept) = self.pass_of(&test.id) {
+                line["passed"] = json!({ "round": kept.round, "sha": kept.sha });
+            }
+            line.to_string()
+        }));
+        lines.join("\n")
+    }
+}
+
+/// The words that lead the earlier round in the author's data fence (issue #95).
+pub(crate) const EARLIER_ROUND: &str = "The earlier QA round ";
 
 /// What the author's prompt is filled with.
 #[derive(Debug, Clone, Copy)]
@@ -87,8 +183,13 @@ pub(crate) struct QaInput<'a> {
     pub sha: &'a str,
     /// The round of testing, from 1 ([`round_of`]).
     pub round: u32,
-    /// The earlier round's answer, all its lines, or `none` ([`prior_of`]).
-    pub prior: &'a str,
+    /// The Item's newest earlier QA round, its plan with each verdict and note ([`earlier_of`],
+    /// issue #95); none in round 1. Data in the fence `fence`, after the report.
+    pub earlier: Option<&'a EarlierRound>,
+    /// `git diff <earlier sha> <sha> --stat`'s summary line, or `(not read)`; unused in round 1.
+    pub since_diffstat: &'a str,
+    /// `git diff <earlier sha> <sha> --name-only`, or `(not read)`; unused in round 1.
+    pub since_files: &'a str,
     /// The issue as the engine read it, one JSON line (a request Item: its text as one JSON
     /// string); the prompt holds it in the fence `fence`.
     pub facts: &'a str,
@@ -118,7 +219,8 @@ pub(crate) const WORKER_REPORT: &str = "The Worker's report on its change (its P
 
 /// The issue's facts, then the user's note on Approve of the work plan when there is one
 /// (issue #87, [`planner::USER_NOTE`]), then the Worker's report when there is one (issue #81,
-/// [`WORKER_REPORT`]): one block of data in the try's fence.
+/// [`WORKER_REPORT`]), then the earlier QA round when there is one (issue #95,
+/// [`EARLIER_ROUND`]): one block of data in the try's fence.
 ///
 /// [`planner::USER_NOTE`]: super::planner::USER_NOTE
 fn facts_with_note(input: &QaInput<'_>) -> String {
@@ -133,7 +235,28 @@ fn facts_with_note(input: &QaInput<'_>) -> String {
     {
         text = format!("{text}\n\n{WORKER_REPORT}{report}");
     }
+    if let Some(earlier) = input.earlier {
+        text = format!("{text}\n\n{}", earlier.data());
+    }
     text
+}
+
+/// The prompt's `{since}` sentence (issue #95): round 1 says there is no earlier round; a later
+/// round names the earlier round's commit and the diff from it to this one.
+fn since_sentence(input: &QaInput<'_>) -> String {
+    match input.earlier {
+        None => "There is no earlier round.".to_owned(),
+        Some(earlier) => format!(
+            "The earlier round was round {} on {}. The change since it, from {} to {}: `{}`. \
+             Files: {}.",
+            earlier.round,
+            earlier.sha,
+            earlier.sha,
+            input.sha,
+            input.since_diffstat,
+            input.since_files
+        ),
+    }
 }
 
 /// The author's plan, before the engine makes it a `qa` Question ([`qa_question`]).
@@ -214,6 +337,10 @@ pub enum QaRefusal {
     /// `none` beside tests.
     #[error("the answer holds both none and tests")]
     BothNoneAndTests,
+    /// A test kept with `result: pass` that the earlier round gave no PASS (issue #95): the
+    /// test's id.
+    #[error("{0} keeps a pass the earlier round did not give")]
+    NoEarlierPass(String),
 }
 
 /// Who a [`QaRefusal::MissingField`] of the plan's own fields names.
@@ -232,7 +359,7 @@ pub(crate) fn qa_prompt(input: &QaInput<'_>) -> Result<String, TemplateError> {
         .with("url", input.url)
         .with("sha", input.sha)
         .with("round", input.round.to_string())
-        .with("prior", input.prior)
+        .with("since", since_sentence(input))
         .with(
             "facts",
             format!(
@@ -287,6 +414,7 @@ pub fn qa_schema() -> String {
             "steps": { "type": "array", "items": string },
             "expected": string,
             "result": { "type": ["string", "null"] },
+            "why": { "type": ["string", "null"] },
         },
     });
     json!({
@@ -331,9 +459,16 @@ pub(crate) fn qa_call(bounds: &Bounds) -> AgentCall {
 /// `login` read as `""`. The "at most 3 tests with one criterion" rule stays the prompt's
 /// (M5): the engine cannot count criteria.
 ///
+/// After an `earlier` round (issue #95) a `"pass"` keeps only a PASS that round gave its id,
+/// marked with the round and commit it passed in (`QaTest.kept`), and every other test needs its
+/// `why`. In round 1 there is no PASS to keep.
+///
 /// # Errors
 /// The [`QaRefusal`] the retry quotes.
-pub(crate) fn parse_qa(value: &Value) -> Result<QaAnswer, QaRefusal> {
+pub(crate) fn parse_qa(
+    value: &Value,
+    earlier: Option<&EarlierRound>,
+) -> Result<QaAnswer, QaRefusal> {
     let object = value.as_object().ok_or(QaRefusal::NotAnObject)?;
     let tests = object.get("tests").filter(|tests| !tests.is_null());
     if let Some(none) = object.get("none").filter(|none| !none.is_null()) {
@@ -364,7 +499,7 @@ pub(crate) fn parse_qa(value: &Value) -> Result<QaAnswer, QaRefusal> {
         tests: tests
             .iter()
             .enumerate()
-            .map(|(k, test)| test_of(k + 1, test))
+            .map(|(k, test)| test_of(k + 1, test, earlier))
             .collect::<Result<_, _>>()?,
     }))
 }
@@ -378,7 +513,8 @@ const NO_DATA: &str = "none";
 /// One test of the plan; `k` counts from 1, naming a test with no id. Its `data` (what it needs
 /// and how to make it, issue #81) is its first step, `Data: <data>`, unless it is `none` or
 /// the author's first step already says it; a test with no data, or a blank one, is refused.
-fn test_of(k: usize, value: &Value) -> Result<QaTest, QaRefusal> {
+/// A kept PASS and a test's `why` are read against the `earlier` round ([`parse_qa`]).
+fn test_of(k: usize, value: &Value, earlier: Option<&EarlierRound>) -> Result<QaTest, QaRefusal> {
     let unnamed = format!("test {k}");
     let object = value
         .as_object()
@@ -413,6 +549,26 @@ fn test_of(k: usize, value: &Value) -> Result<QaTest, QaRefusal> {
         Some(_) => return Err(QaRefusal::BadResult),
         None => return Err(QaRefusal::MissingField(id, "result")),
     };
+    let kept = match result {
+        Some(_) => Some(
+            earlier
+                .and_then(|earlier| earlier.pass_of(&id))
+                .ok_or_else(|| QaRefusal::NoEarlierPass(id.clone()))?,
+        ),
+        None => None,
+    };
+    let why = match (earlier, &kept) {
+        (Some(_), None) => Some(
+            object
+                .get("why")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|why| !why.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| QaRefusal::MissingField(id.clone(), "why"))?,
+        ),
+        _ => None,
+    };
     Ok(QaTest {
         criterion: text_of(object, &id, "criterion")?,
         role: text_of(object, &id, "role")?,
@@ -420,6 +576,8 @@ fn test_of(k: usize, value: &Value) -> Result<QaTest, QaRefusal> {
         steps,
         expected: text_of(object, &id, "expected")?,
         result,
+        kept,
+        why,
         automated: None,
         id,
     })
@@ -715,22 +873,51 @@ pub(crate) fn round_of(state: &HudState, item: &ItemId) -> u32 {
         .saturating_add(1)
 }
 
-/// The earlier round's answer, all its lines: the answer relayed to the newest of the Item's
-/// `qa` Questions, else `none`. That is the last answer to it Jarvis took, but a clarify, a
-/// [`SUPERSEDED`] one and one whose note relayed nothing (`relay::relayed_nothing`: no QA
-/// result, or taken while no Run was live), which may come after the relayed one (taken
-/// while that one waited for the Worker's tail).
+/// The Item's newest `qa` round as the next author reads it (issue #95): its round, its
+/// commit, and each test with the verdict and note of the answer relayed to it
+/// ([`relayed_answer`]: never a clarify, a [`SUPERSEDED`] answer or one that relayed nothing,
+/// which may come after the relayed one). A test the answer names no line for, or a round no
+/// answer was relayed to, is [`EarlierVerdict::NotRun`]. None in round 1.
 #[must_use]
-pub(crate) fn prior_of(
+pub(crate) fn earlier_of(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     item: &ItemId,
-) -> String {
-    qa_questions(state, item)
-        .max_by_key(|(_, q)| q.asked_at())
-        .and_then(|(id, newest)| relayed_answer(inbox, id, newest))
-        .unwrap_or(NO_PRIOR)
-        .to_owned()
+) -> Option<EarlierRound> {
+    let (id, newest) = qa_questions(state, item).max_by_key(|(_, q)| q.asked_at())?;
+    let Question::Qa {
+        env, round, tests, ..
+    } = newest
+    else {
+        return None;
+    };
+    let lines = relayed_answer(inbox, id, newest)
+        .and_then(|answer| qa_lines(answer).ok())
+        .unwrap_or_default();
+    let verdict_of = |id: &str| {
+        lines
+            .iter()
+            .find_map(|line| match line {
+                QaLine::Pass(of, note) if of == id => Some(EarlierVerdict::Pass(note.clone())),
+                QaLine::Fail(of, note) if of == id => Some(EarlierVerdict::Fail(note.clone())),
+                QaLine::NotTestable(of, reason) if of == id => {
+                    Some(EarlierVerdict::NotTestable(reason.clone()))
+                }
+                _ => None,
+            })
+            .unwrap_or(EarlierVerdict::NotRun)
+    };
+    Some(EarlierRound {
+        round: *round,
+        sha: env.sha.clone(),
+        tests: tests
+            .iter()
+            .map(|test| EarlierTest {
+                verdict: verdict_of(&test.id),
+                test: test.clone(),
+            })
+            .collect(),
+    })
 }
 
 /// Where Item `item`'s manual QA stands (Ruling 2-R22, the MERGE? card's fourth line): none
@@ -796,6 +983,34 @@ pub(crate) fn diffstat_argv(sha: &str) -> Option<Vec<String>> {
     diff_argv(sha, "--stat")
 }
 
+/// `git diff <from> <to> <flag>`: the change since an earlier QA round's commit (issue #95);
+/// none when either is no commit.
+fn since_argv(from: &str, to: &str, flag: &str) -> Option<Vec<String>> {
+    (is_sha(from) && is_sha(to)).then(|| {
+        vec![
+            "git".to_owned(),
+            "diff".to_owned(),
+            from.to_owned(),
+            to.to_owned(),
+            flag.to_owned(),
+        ]
+    })
+}
+
+/// The engine's fixed read of the change since the earlier QA round (issue #95): `git diff
+/// <from> <to> --stat`, run in the worktree; none for a commit outside `[0-9a-f]{7,40}`.
+#[must_use]
+pub(crate) fn since_diffstat_argv(from: &str, to: &str) -> Option<Vec<String>> {
+    since_argv(from, to, "--stat")
+}
+
+/// The files changed since the earlier QA round (issue #95): `git diff <from> <to>
+/// --name-only`, run in the worktree; none for a commit outside `[0-9a-f]{7,40}`.
+#[must_use]
+pub(crate) fn since_files_argv(from: &str, to: &str) -> Option<Vec<String>> {
+    since_argv(from, to, "--name-only")
+}
+
 /// The engine's fixed read of the changed files: `git diff origin/HEAD...<sha>
 /// --name-only`, run in the worktree; none for a `sha` outside `[0-9a-f]{7,40}`.
 #[must_use]
@@ -811,8 +1026,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        QaAnswer, QaInput, QaPlan, QaRefusal, TunnelKey, diffstat_argv, facts_of, files_argv,
-        parse_qa, prior_of, qa_call, qa_prompt, qa_question, qa_schema, round_of, tunnel_failed_on,
+        EarlierRound, EarlierTest, EarlierVerdict, QaAnswer, QaInput, QaPlan, QaRefusal, TunnelKey,
+        diffstat_argv, earlier_of, facts_of, files_argv, qa_call, qa_prompt, qa_question,
+        qa_schema, round_of, since_diffstat_argv, since_files_argv, tunnel_failed_on,
         tunnels_wanted,
     };
     use crate::domain::HudState;
@@ -821,8 +1037,13 @@ mod tests {
     use crate::domain::host::{HostConfig, HostKind, HostList, HostName, HostSettings};
     use crate::domain::ids::{InboxId, ItemId, QuestionId};
     use crate::domain::inbox::InboxDoc;
-    use crate::domain::question::{QaFacts, QaState, QaTest, QaVerdict, Question};
+    use crate::domain::question::{QaFacts, QaKept, QaState, QaTest, QaVerdict, Question};
     use crate::domain::template::names;
+
+    /// A round 1 parse: no earlier round.
+    fn parse_qa(value: &Value) -> Result<QaAnswer, QaRefusal> {
+        super::parse_qa(value, None)
+    }
 
     /// The data fence of these tests' prompts.
     static FENCE: std::sync::LazyLock<crate::domain::routing::FenceId> =
@@ -840,7 +1061,9 @@ mod tests {
             url,
             sha: "4f2c1ab",
             round: 1,
-            prior: "none",
+            earlier: None,
+            since_diffstat: "(not read)",
+            since_files: "(not read)",
             facts: r#"{"title":"Migrate the {old} table"}"#,
             note: None,
             report: None,
@@ -1376,7 +1599,7 @@ mod tests {
     #[test]
     fn the_prompts_names_are_the_inputs_values() {
         let expected: BTreeSet<String> =
-            "n repo worktree url sha round prior facts diffstat files editable"
+            "n repo worktree url sha round since facts diffstat files editable"
                 .split(' ')
                 .map(str::to_owned)
                 .collect();
@@ -1391,7 +1614,8 @@ mod tests {
             "http://127.0.0.1:4110/migrations",
             "/w/gh-20",
             "4f2c1ab",
-            "Round 1. Earlier results: none.",
+            "Round 1. ",
+            "Files: src/a.rs. There is no earlier round.",
             r#"{"title":"Migrate the {old} table"}"#,
             "The change: ` src/a.rs | 2 +-`. Files: src/a.rs.",
         ] {
@@ -1404,9 +1628,7 @@ mod tests {
 
     #[test]
     fn parse_takes_a_plan_and_a_none() {
-        let mut kept = test_of("QA2");
-        kept["result"] = json!("pass");
-        let parsed = parse_qa(&plan_of(&[test_of("QA1"), kept])).unwrap();
+        let parsed = parse_qa(&plan_of(&[test_of("QA1"), test_of("QA2")])).unwrap();
         assert_eq!(
             parsed,
             QaAnswer::Plan(QaPlan {
@@ -1422,7 +1644,9 @@ mod tests {
                         title: "The list shows the new column".to_owned(),
                         steps: vec!["Open /runs.".to_owned(), "Look at the header.".to_owned()],
                         expected: "A Status column after Name.".to_owned(),
-                        result: (id == "QA2").then_some(QaVerdict::Pass),
+                        result: None,
+                        kept: None,
+                        why: None,
                         automated: None,
                     })
                     .collect(),
@@ -1490,7 +1714,7 @@ mod tests {
     }
 
     #[test]
-    fn prior_skips_a_later_answer_that_relayed_nothing() {
+    fn the_earlier_round_skips_a_later_answer_that_relayed_nothing() {
         let asked = "2026-11-05T10:00:00Z";
         let later = "2026-11-05T10:20:00Z";
         let mut state = HudState::default();
@@ -1549,7 +1773,7 @@ mod tests {
                 .map(|(id, doc)| (InboxId::new(id).unwrap(), doc))
                 .collect();
             assert_eq!(
-                prior_of(&state, &inbox, &item("acme-demo-20")),
+                verdicts(earlier_of(&state, &inbox, &item("acme-demo-20"))),
                 relayed,
                 "{label}"
             );
@@ -1588,7 +1812,7 @@ mod tests {
     }
 
     #[test]
-    fn round_is_one_plus_the_items_qa_questions_and_prior_is_the_last_answer() {
+    fn round_is_one_plus_the_items_qa_questions_and_the_earlier_round_is_the_last_answered() {
         let mut state = HudState::default();
         let q = |item_id: &str, round: u32, when: &str| {
             qa_question(&item(item_id), plan(), "n/a", "4f2c1ab", round, &at(when))
@@ -1667,9 +1891,19 @@ mod tests {
         .into_iter()
         .map(|(id, doc)| (InboxId::new(id).unwrap(), doc))
         .collect();
-        assert_eq!(prior_of(&state, &inbox, &item("acme-demo-20")), relayed);
-        assert_eq!(prior_of(&state, &inbox, &item("acme-demo-17")), "none");
-        assert_eq!(prior_of(&state, &inbox, &item("acme-demo-5")), "none");
+        // The plan has QA1 only: a line of a test it does not hold is no verdict.
+        assert_eq!(
+            verdicts(earlier_of(&state, &inbox, &item("acme-demo-20"))),
+            "QA1 PASS"
+        );
+        let earlier = earlier_of(&state, &inbox, &item("acme-demo-20")).unwrap();
+        assert_eq!((earlier.round, earlier.sha.as_str()), (2, "4f2c1ab"));
+        assert_eq!(
+            verdicts(earlier_of(&state, &inbox, &item("acme-demo-17"))),
+            "QA1 not run"
+        );
+        assert_eq!(earlier_of(&state, &inbox, &item("acme-demo-5")), None);
+        let _ = relayed;
     }
 
     /// Item acme-demo-20 with two `qa` Questions (rounds 1 and 2), and the inbox `answers`
@@ -1770,6 +2004,234 @@ mod tests {
     fn an_item_with_no_plan_has_no_qa_facts() {
         let (state, inbox) = two_rounds(&["QA1 PASS"]);
         assert_eq!(facts_of(&state, &inbox, &item("acme-demo-5")), None);
+    }
+
+    /// An earlier round's verdicts as answer lines (`not run` for a test with none); `none`
+    /// for no round.
+    fn verdicts(earlier: Option<EarlierRound>) -> String {
+        let Some(earlier) = earlier else {
+            return "none".to_owned();
+        };
+        earlier
+            .tests
+            .iter()
+            .map(|earlier| {
+                let id = &earlier.test.id;
+                match &earlier.verdict {
+                    EarlierVerdict::Pass(None) => format!("{id} PASS"),
+                    EarlierVerdict::Pass(Some(note)) => format!("{id} PASS: {note}"),
+                    EarlierVerdict::Fail(note) => format!("{id} FAIL: {note}"),
+                    EarlierVerdict::NotTestable(reason) => format!("{id} NOT TESTABLE: {reason}"),
+                    EarlierVerdict::NotRun => format!("{id} not run"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Round 1 of Item acme-demo-20 on commit 4f2c1ab: QA1 passed with a note, QA2 failed,
+    /// QA3 was not testable, QA4 had no line.
+    fn round_1() -> EarlierRound {
+        let test = |id: &str| QaTest {
+            id: id.to_owned(),
+            criterion: "A1".to_owned(),
+            role: "admin".to_owned(),
+            title: format!("{id} holds"),
+            steps: vec!["Open /runs.".to_owned()],
+            expected: "It shows.".to_owned(),
+            result: None,
+            kept: None,
+            why: None,
+            automated: None,
+        };
+        EarlierRound {
+            round: 1,
+            sha: "4f2c1ab".to_owned(),
+            tests: vec![
+                EarlierTest {
+                    test: test("QA1"),
+                    verdict: EarlierVerdict::Pass(Some("fast".to_owned())),
+                },
+                EarlierTest {
+                    test: test("QA2"),
+                    verdict: EarlierVerdict::Fail("no column".to_owned()),
+                },
+                EarlierTest {
+                    test: test("QA3"),
+                    verdict: EarlierVerdict::NotTestable("no seed".to_owned()),
+                },
+                EarlierTest {
+                    test: test("QA4"),
+                    verdict: EarlierVerdict::NotRun,
+                },
+            ],
+        }
+    }
+
+    /// Issue #95: round 2's prompt holds round 1's plan, each test's verdict and note (data in
+    /// the try's fence, after the facts), and the diff since round 1's commit.
+    #[test]
+    fn round_2_reads_the_earlier_plan_its_verdicts_and_the_diff_since_it() {
+        let worktree = Path::new("/w/gh-20");
+        let earlier = round_1();
+        let prompt = qa_prompt(&QaInput {
+            round: 2,
+            sha: "5a6b7c8",
+            earlier: Some(&earlier),
+            since_diffstat: "1 file changed, 2 insertions(+)",
+            since_files: "src/list.ts",
+            ..input("n/a", worktree)
+        })
+        .unwrap();
+        assert!(
+            prompt.contains(
+                "The earlier round was round 1 on 4f2c1ab. The change since it, from 4f2c1ab to \
+                 5a6b7c8: `1 file changed, 2 insertions(+)`. Files: src/list.ts."
+            ),
+            "{prompt}"
+        );
+        let fenced = crate::domain::routing::fenced(
+            "0123456789abcdef",
+            &format!(
+                "{}\n\n{}",
+                r#"{"title":"Migrate the {old} table"}"#,
+                earlier.data()
+            ),
+        );
+        assert!(prompt.contains(&fenced), "{prompt}");
+        let data = earlier.data();
+        let lines: Vec<Value> = data
+            .lines()
+            .skip(1)
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(data.starts_with(
+            "The earlier QA round 1 on commit 4f2c1ab, one JSON line per test with the tester's \
+             verdict and note:"
+        ));
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| (
+                    line["id"].clone(),
+                    line["verdict"].clone(),
+                    line["note"].clone()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (json!("QA1"), json!("pass"), json!("fast")),
+                (json!("QA2"), json!("fail"), json!("no column")),
+                (json!("QA3"), json!("not testable"), json!("no seed")),
+                (json!("QA4"), json!("not run"), Value::Null),
+            ]
+        );
+        assert_eq!(lines[0]["passed"], json!({"round": 1, "sha": "4f2c1ab"}));
+        assert_eq!(lines[0]["title"], "QA1 holds");
+        assert!(lines[1].get("passed").is_none());
+    }
+
+    /// Issue #95: after round 1, a kept PASS is the one round 1 gave, marked with its round and
+    /// commit; each test asked (again) gives its reason; a kept FAIL, NOT TESTABLE or unrun test
+    /// is refused, as is a test with no `why`.
+    #[test]
+    fn a_kept_pass_shows_its_round_and_commit_and_each_test_asked_again_says_why() {
+        let earlier = round_1();
+        let parse = |value: &Value| super::parse_qa(value, Some(&earlier));
+        let mut kept = test_of("QA1");
+        kept["result"] = json!("pass");
+        let mut again = test_of("QA2");
+        again["why"] = json!("The fix changed the list's header, which QA2 reads.");
+        let QaAnswer::Plan(plan) = parse(&plan_of(&[kept.clone(), again.clone()])).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(plan.tests[0].result, Some(QaVerdict::Pass));
+        assert_eq!(
+            plan.tests[0].kept,
+            Some(QaKept {
+                round: 1,
+                sha: "4f2c1ab".to_owned()
+            })
+        );
+        assert_eq!(plan.tests[0].why, None);
+        assert_eq!(plan.tests[1].kept, None);
+        assert_eq!(
+            plan.tests[1].why.as_deref(),
+            Some("The fix changed the list's header, which QA2 reads.")
+        );
+
+        for id in ["QA2", "QA3", "QA4", "QA9"] {
+            let mut not_a_pass = test_of(id);
+            not_a_pass["result"] = json!("pass");
+            assert_eq!(
+                parse(&plan_of(&[not_a_pass])).unwrap_err(),
+                QaRefusal::NoEarlierPass(id.to_owned()),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            QaRefusal::NoEarlierPass("QA2".to_owned()).to_string(),
+            "QA2 keeps a pass the earlier round did not give"
+        );
+        let mut blank = test_of("QA2");
+        blank["why"] = json!(" ");
+        for no_why in [test_of("QA2"), blank] {
+            assert_eq!(
+                parse(&plan_of(&[no_why])).unwrap_err().to_string(),
+                "QA2 has no why"
+            );
+        }
+        // Round 1 keeps nothing, and a why there is not stored.
+        assert_eq!(
+            parse_qa(&plan_of(&[kept])).unwrap_err(),
+            QaRefusal::NoEarlierPass("QA1".to_owned())
+        );
+        let QaAnswer::Plan(plan) = parse_qa(&plan_of(&[again])).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(plan.tests[0].why, None);
+    }
+
+    /// Issue #95: a PASS kept in round 2 keeps round 1's round and commit in round 3.
+    #[test]
+    fn a_pass_kept_twice_keeps_the_round_it_first_passed_in() {
+        let mut round_2 = round_1();
+        round_2.round = 2;
+        round_2.sha = "5a6b7c8".to_owned();
+        round_2.tests[0].test.kept = Some(QaKept {
+            round: 1,
+            sha: "4f2c1ab".to_owned(),
+        });
+        round_2.tests[1].verdict = EarlierVerdict::Pass(None);
+        assert_eq!(
+            round_2.pass_of("QA1"),
+            Some(QaKept {
+                round: 1,
+                sha: "4f2c1ab".to_owned()
+            })
+        );
+        assert_eq!(
+            round_2.pass_of("QA2"),
+            Some(QaKept {
+                round: 2,
+                sha: "5a6b7c8".to_owned()
+            })
+        );
+        assert_eq!(round_2.pass_of("QA3"), None);
+    }
+
+    /// Issue #95: the change since the earlier round is two more fixed `git` reads.
+    #[test]
+    fn the_since_argvs_name_both_commits_and_refuse_a_bad_one() {
+        assert_eq!(
+            since_diffstat_argv("4f2c1ab", "5a6b7c8").unwrap(),
+            ["git", "diff", "4f2c1ab", "5a6b7c8", "--stat"]
+        );
+        assert_eq!(
+            since_files_argv("4f2c1ab", "5a6b7c8").unwrap(),
+            ["git", "diff", "4f2c1ab", "5a6b7c8", "--name-only"]
+        );
+        assert_eq!(since_diffstat_argv("-4f2c1ab", "5a6b7c8"), None);
+        assert_eq!(since_files_argv("4f2c1ab", "--output=x"), None);
     }
 
     #[test]

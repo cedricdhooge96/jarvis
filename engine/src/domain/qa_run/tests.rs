@@ -41,6 +41,8 @@ fn test(k: u32) -> QaTest {
         steps: vec![format!("Open /runs/{k}."), "Press Export.".to_owned()],
         expected: format!("Criterion {k} shows."),
         result: None,
+        kept: None,
+        why: None,
         automated: None,
     }
 }

@@ -4545,7 +4545,7 @@ fn a_hand_answer_sent_while_the_run_runs_wins() {
 }
 
 #[test]
-fn a_fail_answer_starts_round_2_with_the_prior_answer_in_the_prompt() {
+fn a_fail_answer_starts_round_2_with_the_earlier_round_in_the_prompt() {
     let site = Site::new();
     let dev = DevServer::new(&site);
     dev.on_every_serve();
@@ -4561,7 +4561,7 @@ fn a_fail_answer_starts_round_2_with_the_prior_answer_in_the_prompt() {
     let second = calls[1]["stdin"].as_str().unwrap();
     assert!(second.contains("Round 2"), "{second}");
     assert!(
-        second.contains("QA2 FAIL: the failed row names no column"),
+        second.contains(r#""note":"the failed row names no column""#),
         "{second}"
     );
     let relay = &resumes_of(&site, "gh-17")[2];
@@ -4579,6 +4579,41 @@ fn a_fail_answer_starts_round_2_with_the_prior_answer_in_the_prompt() {
         .expect("a round 2 plan");
     assert_eq!(round_2["env"]["sha"], "5a6b7c8");
     assert_eq!(item(&again, "acme-demo-17")["next"], WAITS_FOR_YOUR_QA);
+
+    // Issue #95: round 2 reads round 1's plan with its verdicts and the diff since round 1's
+    // commit; it keeps QA1's pass with round 1 and its commit, and asks QA2 again with why.
+    let round_1_sha = qa_questions(&again, "acme-demo-17")
+        .into_iter()
+        .map(|(_, q)| q)
+        .find(|q| q["round"] == 1)
+        .expect("the round 1 plan")["env"]["sha"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        second.contains(&format!(
+            "The earlier round was round 1 on {round_1_sha}. The change since it, from \
+             {round_1_sha} to 5a6b7c8:"
+        )),
+        "{second}"
+    );
+    assert!(
+        second.contains(&format!(
+            "The earlier QA round 1 on commit {round_1_sha}, one JSON line per test"
+        )),
+        "{second}"
+    );
+    assert!(second.contains(r#""verdict":"fail""#), "{second}");
+    let tests = round_2["tests"].as_array().unwrap();
+    assert_eq!(tests[0]["result"], "pass");
+    assert_eq!(
+        tests[0]["kept"],
+        json!({"round": 1, "sha": round_1_sha.as_str()})
+    );
+    assert!(tests[0].get("why").is_none(), "{round_2}");
+    assert!(tests[1]["result"].is_null());
+    assert!(tests[1].get("kept").is_none(), "{round_2}");
+    assert!(tests[1]["why"].as_str().is_some_and(|why| !why.is_empty()));
 }
 
 // Plan 2C Task 6 (D23): the Agents' dispatch, on the fakes' agents sets: the fake GitHub's
