@@ -624,6 +624,9 @@ pub const MAX_ESCALATIONS: u8 = 2;
 
 /// The most bytes of the old Worker's last message a hand-over carries: 4 KiB.
 const LAST_MAX: usize = 4096;
+/// The most bytes of a `BLOCKED:` turn's message the Item keeps: 16 KiB (issue #151: the issue
+/// the Worker drafted above the line, which a proposal's Yes opens).
+const BLOCKED_MAX: usize = 16 * 1024;
 /// The most bytes of a FAIL's reason a hand-over carries: 1 KiB.
 const REASON_MAX: usize = 1024;
 /// The most bytes of each of the three `git` reads a hand-over carries: 4 KiB.
@@ -644,6 +647,15 @@ fn cut_last(text: &str, max: usize) -> &str {
 #[must_use]
 pub fn kept_last(text: &str) -> &str {
     cut_last(text, LAST_MAX)
+}
+
+/// The part of the message of a turn that ended on `BLOCKED:` the Item keeps: its last 16 KiB,
+/// cut on a character boundary. It holds the issue the Worker drafted above the line
+/// (`hold::issue_draft`) and, cut again to 4 KiB, is the hand-over note's last message
+/// ([`handover_note`]).
+#[must_use]
+pub fn kept_blocked(text: &str) -> &str {
+    cut_last(text, BLOCKED_MAX)
 }
 
 /// The first `max` bytes of `text`, cut on a character boundary: a reason's lead, a `git`

@@ -4,6 +4,12 @@
 //! [`HoldMove`], and `rules` writes its line at commit time. Whether a repository's cards
 //! move at all is its Setup's (`ResolvedSetup::moves_cards`), the hold word its board words'.
 //!
+//! A Worker that names another repository (` | repo: `) drafts the issue its blocker needs
+//! above its `BLOCKED:` line (a `New issue:` line, a `Title:` line, the body: [`issue_draft`],
+//! issue #151). The proposal's card shows that issue under `Issue to open:` and its Yes opens
+//! exactly that text; a Worker with no draft gets Jarvis's note of the reason ([`status_note`])
+//! on the card, so the user sees what is filed before it is filed.
+//!
 //! Known gap: the lines are written with the board's commit, so a Run stopped while it moves
 //! cards leaves the cards it already moved without a history line.
 
@@ -464,6 +470,9 @@ pub struct Proposed {
     pub source: BlockerSource,
     /// The comment Yes posts.
     pub draft: Option<String>,
+    /// The text of the issue Yes opens in `open_in`, read back from the card's evidence
+    /// (issue #151); none for a proposal asked before the card showed it.
+    pub issue: Option<IssueText>,
 }
 
 /// How a blocker of an Item in `item_repo` is written: `#<m>` in the Item's own repository,
@@ -558,8 +567,8 @@ pub(crate) fn proposal(
             DEPENDS_ON_EVIDENCE.to_owned(),
             format!("On Hold until {waits} {close}: this issue depends on {it}."),
         ),
-        BlockerSource::Worker(reason) => (
-            match (&blockers.unreadable, &blockers.open_in) {
+        BlockerSource::Worker(reason) => {
+            let mut evidence = match (&blockers.unreadable, &blockers.open_in) {
                 (Some(named), Some(repo)) => format!(
                     "{WORKER_EVIDENCE}{reason}\n{named} cannot be read: the issue opens in {repo}"
                 ),
@@ -567,9 +576,14 @@ pub(crate) fn proposal(
                     "{WORKER_EVIDENCE}{reason}\n{named} cannot be read: its issues are left out"
                 ),
                 (None, _) => format!("{WORKER_EVIDENCE}{reason}"),
-            },
-            format!("On Hold until {waits} {close}: {reason}"),
-        ),
+            };
+            // Issue #151: the card shows the issue Yes opens, before anything is filed.
+            if blockers.open_in.is_some() && keys.is_empty() {
+                let issue = issue_text(item, reason);
+                evidence = format!("{evidence}{ISSUE_EVIDENCE}{}\n{}", issue.title, issue.body);
+            }
+            (evidence, format!("On Hold until {waits} {close}: {reason}"))
+        }
     };
     Question::yes_no(
         item_id,
@@ -626,6 +640,7 @@ pub(crate) fn proposed(question: &Question, item_repo: &RepoName) -> Option<Prop
         open_in,
         source,
         draft: draft.clone(),
+        issue: issue_of(evidence),
     })
 }
 
@@ -643,7 +658,67 @@ fn issue_ref(text: &str, item_repo: &RepoName) -> Option<IssueKey> {
     })
 }
 
-/// The most characters of the reason a new issue's title carries.
+/// The title and body of an issue a blocker needs ([`issue_text`], [`issue_draft`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueText {
+    /// Its title: one line, the issue's own.
+    pub title: String,
+    /// Its body, without Jarvis's footer.
+    pub body: String,
+}
+
+/// The line that opens the issue a Worker drafts above its `BLOCKED:` line (issue #151); its
+/// next line is `Title: <title>`, the lines after it are the body.
+pub(crate) const ISSUE_MARK: &str = "New issue:";
+
+/// What leads a title in a `Title:` line of [`ISSUE_MARK`]'s block.
+const TITLE_MARK: &str = "Title:";
+
+/// The most characters of a drafted issue's title: GitHub's own limit.
+const TITLE_MAX: usize = 256;
+
+/// What leads the issue a proposal's Yes opens in its card's `evidence`: its title on the
+/// same line, its body on the lines after.
+const ISSUE_EVIDENCE: &str = "\nIssue to open: ";
+
+/// The issue a Worker drafted in `message` (its last message, ending on `BLOCKED:`): the
+/// block after the last [`ISSUE_MARK`] line, up to that end line. None without a block, with
+/// no `Title:` line right after the mark, or with no body.
+#[must_use]
+pub(crate) fn issue_draft(message: &str) -> Option<IssueText> {
+    let lines: Vec<&str> = message.lines().collect();
+    let last = lines.iter().rposition(|line| !line.trim().is_empty())?;
+    let end = if lines[last].trim().starts_with("BLOCKED:") {
+        last
+    } else {
+        lines.len()
+    };
+    let at = lines[..end]
+        .iter()
+        .rposition(|line| line.trim() == ISSUE_MARK)?;
+    let mut rest = lines[at + 1..end]
+        .iter()
+        .copied()
+        .skip_while(|line| line.trim().is_empty());
+    let title = rest.next()?.trim().strip_prefix(TITLE_MARK)?.trim();
+    let body = rest.collect::<Vec<_>>().join("\n").trim().to_owned();
+    (!title.is_empty() && !body.is_empty()).then(|| IssueText {
+        title: at_a_word(title, TITLE_MAX),
+        body,
+    })
+}
+
+/// The issue [`ISSUE_EVIDENCE`] leads in a proposal's `evidence`, read back.
+fn issue_of(evidence: &str) -> Option<IssueText> {
+    let (_, issue) = evidence.split_once(ISSUE_EVIDENCE)?;
+    let (title, body) = issue.split_once('\n')?;
+    Some(IssueText {
+        title: title.to_owned(),
+        body: body.trim().to_owned(),
+    })
+}
+
+/// The most characters of the reason a status note's title carries.
 const TITLE_CHARS: usize = 80;
 
 /// `text` when it has at most `max` characters; else its first `max` cut back to the last
@@ -662,11 +737,20 @@ fn at_a_word(text: &str, max: usize) -> String {
     )
 }
 
-/// The blocking issue a proposal's Yes opens in `repo` for Item `item` (2C-U12): titled
-/// "Blocks <owner/name>#<n>: <the reason's first sentence, cut at a word to at most 80 characters, with …>", its body
-/// the reason and "Found by the Worker on <owner/name>#<n>.".
-#[must_use]
-fn new_issue(item: &Item, reason: &str, repo: &RepoName) -> NewIssue {
+/// The issue a proposal for `item`'s Worker's `BLOCKED: <reason>` shows and its Yes opens:
+/// the Worker's own draft (issue #151, [`issue_draft`] of the message its Worker kept), else,
+/// for a Worker that wrote none, Jarvis's note of the reason ([`status_note`]).
+fn issue_text(item: &Item, reason: &str) -> IssueText {
+    item.worker
+        .as_ref()
+        .and_then(|worker| issue_draft(worker.last_message.as_deref()?))
+        .unwrap_or_else(|| status_note(item, reason))
+}
+
+/// Jarvis's own note of why `item` is blocked, for a Worker that drafted no issue: titled
+/// "Blocks <owner/name>#<n>: <the reason's first sentence, cut at a word to at most 80
+/// characters, with …>", its body the reason.
+fn status_note(item: &Item, reason: &str) -> IssueText {
     let sentence = reason
         .split_inclusive(". ")
         .next()
@@ -674,11 +758,23 @@ fn new_issue(item: &Item, reason: &str, repo: &RepoName) -> NewIssue {
         .trim()
         .trim_end_matches('.');
     let short = at_a_word(sentence, TITLE_CHARS);
+    IssueText {
+        title: format!("Blocks {}#{}: {short}", item.repo, item.n),
+        body: reason.to_owned(),
+    }
+}
+
+/// The blocking issue a proposal's Yes opens in `repo` for Item `item` (2C-U12): the text
+/// `issue` the card showed (an old proposal's: none, then [`status_note`] of `reason`), and
+/// "Found by the Worker on <owner/name>#<n>.".
+#[must_use]
+fn new_issue(item: &Item, reason: &str, repo: &RepoName, issue: Option<&IssueText>) -> NewIssue {
+    let IssueText { title, body } = issue.cloned().unwrap_or_else(|| status_note(item, reason));
     NewIssue {
         repo: repo.clone(),
-        title: format!("Blocks {}#{}: {short}", item.repo, item.n),
+        title,
         body: format!(
-            "{reason}\n\nFound by the Worker on {}#{}.\n\n{HOLD_MARKER}",
+            "{body}\n\nFound by the Worker on {}#{}.\n\n{HOLD_MARKER}",
             item.repo, item.n
         ),
     }
@@ -1317,7 +1413,14 @@ fn halves_left(id: &ItemId, item: &Item, key: IssueKey, yes: &HoldYes) -> HoldAg
             }
             // Never a second issue on a guess.
             None if landed(&[not_opened_again(repo)]) => {}
-            None => new = Some(new_issue(item, yes.asked.source.reason(), repo)),
+            None => {
+                new = Some(new_issue(
+                    item,
+                    yes.asked.source.reason(),
+                    repo,
+                    yes.asked.issue.as_ref(),
+                ));
+            }
         }
     }
     let card = !yes.moved(item);
@@ -1368,7 +1471,7 @@ pub(crate) fn hold_order(id: &ItemId, item: &Item, key: IssueKey, asked: &Propos
         .open_in
         .as_ref()
         .filter(|_| asked.blockers.is_empty())
-        .map(|repo| new_issue(item, asked.source.reason(), repo));
+        .map(|repo| new_issue(item, asked.source.reason(), repo, asked.issue.as_ref()));
     HoldOrder {
         item: id.clone(),
         key,
@@ -1891,6 +1994,7 @@ mod tests {
                 &item,
                 "The auth service returns 500 on login. It began after the deploy.",
                 &repo,
+                None,
             );
 
             assert_eq!(
@@ -1902,6 +2006,45 @@ mod tests {
             assert_eq!(new.repo, repo);
         }
 
+        /// Issue #151: the Worker's draft is the block after its last `New issue:` line, up
+        /// to its `BLOCKED:` line.
+        #[test]
+        fn a_workers_issue_draft_is_the_block_above_its_blocked_line() {
+            let message = "Notes.\n\nNew issue:\n\nTitle: GET /country answers 501\n\n## Cause\n\nIt returns 501.\n\n## Fix\n\nBuild it.\n\nBLOCKED: #5 waits for acme/api#3 | repo: acme/api\n";
+
+            let draft = super::super::issue_draft(message).unwrap();
+
+            assert_eq!(draft.title, "GET /country answers 501");
+            assert_eq!(
+                draft.body,
+                "## Cause\n\nIt returns 501.\n\n## Fix\n\nBuild it."
+            );
+        }
+
+        #[test]
+        fn a_block_with_no_title_or_no_body_is_no_draft() {
+            let draft = |text: &str| super::super::issue_draft(text);
+            assert_eq!(draft("BLOCKED: waits"), None);
+            assert_eq!(draft("New issue:\nno title line\nBLOCKED: waits"), None);
+            assert_eq!(
+                draft("New issue:\nTitle: only a title\nBLOCKED: waits"),
+                None
+            );
+            assert_eq!(draft("New issue:\nTitle: \nbody\nBLOCKED: waits"), None);
+        }
+
+        /// A long title is cut at a word, as the status note's is, at GitHub's limit.
+        #[test]
+        fn a_drafts_title_is_cut_at_githubs_limit() {
+            let long = "word ".repeat(80);
+            let message = format!("New issue:\nTitle: {long}\nbody\nBLOCKED: waits");
+
+            let draft = super::super::issue_draft(&message).unwrap();
+
+            assert!(draft.title.chars().count() <= 257, "{}", draft.title);
+            assert!(draft.title.ends_with("word…"), "{}", draft.title);
+        }
+
         #[test]
         fn a_long_reasons_title_is_cut_at_a_word_with_an_ellipsis() {
             let item = examples::item("acme/demo", 19, "todo");
@@ -1909,7 +2052,7 @@ mod tests {
             // The real try's reason: one long sentence, cut mid-word at 80 characters.
             let reason = "acme/geo has not built GET /country (it answers 501, and its README says how a caller names the visitor is not decided yet)";
 
-            let new = super::super::new_issue(&item, reason, &repo);
+            let new = super::super::new_issue(&item, reason, &repo, None);
 
             assert_eq!(
                 new.title,
@@ -2108,12 +2251,20 @@ mod tests {
                 panic!("{asked:?}");
             };
             assert!(
-                evidence.ends_with("\nacme/api cannot be read: the issue opens in acme/demo"),
+                evidence.contains("\nacme/api cannot be read: the issue opens in acme/demo"),
                 "{evidence}"
             );
             let read = proposed(&asked, &repo("acme/demo")).unwrap();
             assert_eq!(read.source, blockers.source);
             assert_eq!(read.open_in, Some(repo("acme/demo")));
+            // A Worker with no draft: the card shows Jarvis's note, which Yes opens.
+            assert_eq!(
+                read.issue,
+                Some(super::super::IssueText {
+                    title: "Blocks acme/demo#11: the auth service returns 500".to_owned(),
+                    body: "the auth service returns 500".to_owned(),
+                })
+            );
         }
 
         /// A repository whose named issues did not read beside an open one found: the
@@ -2170,6 +2321,7 @@ mod tests {
                     open_in: None,
                     source: BlockerSource::DependsOn,
                     draft: Some("Waits on #5.".to_owned()),
+                    issue: None,
                 },
                 since: 1_000,
                 guarded,
