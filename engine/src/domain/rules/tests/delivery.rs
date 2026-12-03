@@ -1920,6 +1920,108 @@ fn a_resume_read_busy_is_not_blocked() {
     );
 }
 
+/// The poll's read of acme-demo-15's Worker whose session is gone (no row in the agents list),
+/// its transcript's last text `last_text`.
+fn gone(last_text: &str) -> WorkResult {
+    worker_result(
+        ITEM,
+        WorkerEvent::Row {
+            row: None,
+            tail: Some(TranscriptTail {
+                found: true,
+                last_text: Some(last_text.to_owned()),
+                ended: true,
+                pending: None,
+            }),
+            needs: None,
+        },
+    )
+}
+
+/// Issue #132: a resume whose turn ran (read busy), then whose session is gone with no new text
+/// (the restart or the usage limit ended it), leaves no `working` Worker with no agent: it is
+/// resumed once, as any session gone with no result line is.
+#[test]
+fn a_session_gone_after_its_resume_ran_is_resumed_once() {
+    let (landed, inbox) = message_landed();
+    let busy = polled(row_of("working", Some("busy"), None), "", None);
+    let working = apply_at(&landed, &inbox, &busy).unwrap().state.unwrap();
+
+    let patch = applied_at(
+        &working,
+        &inbox,
+        &gone("QUESTION: Which schema?"),
+        "2026-11-01T12:05:00.000Z",
+    )
+    .expect("a gone session moves the Item");
+
+    let resume = resume_of(&patch);
+    assert!(
+        matches!(resume, Some(Work::Resume { text, .. }) if text == crate::domain::worker::CONTINUE),
+        "{:?}",
+        patch.work
+    );
+    let next = patch.state.unwrap();
+    assert!(worker_of(&next, ITEM).resumed);
+    assert!(
+        lines(&next).contains(&"resumed gh-15".to_owned()),
+        "{:?}",
+        lines(&next)
+    );
+}
+
+/// Issue #132: the same gone session after its resume once: the Worker failed twice, and the
+/// Item leaves `working` (blocked, or its escalation's fresh session).
+#[test]
+fn a_session_gone_again_after_the_resume_once_fails_twice() {
+    let (landed, inbox) = message_landed();
+    let busy = polled(row_of("working", Some("busy"), None), "", None);
+    let working = apply_at(&landed, &inbox, &busy).unwrap().state.unwrap();
+    let mut resumed = working.clone();
+    let worker = resumed
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.resumed = true;
+
+    let patch = applied_at(
+        &resumed,
+        &inbox,
+        &gone("QUESTION: Which schema?"),
+        "2026-11-01T12:05:00.000Z",
+    )
+    .expect("a gone session moves the Item");
+
+    let next = patch.state.unwrap();
+    assert!(
+        lines(&next)
+            .iter()
+            .any(|line| line.starts_with("worker failed twice")),
+        "{:?}",
+        lines(&next)
+    );
+}
+
+/// Issue #132: a gone session whose resume is pending (held until the usage reset) is left to
+/// that resume, and one whose resume landed but never ran waits for the resume's bound.
+#[test]
+fn a_gone_session_with_a_resume_pending_or_not_yet_run_waits() {
+    let (landed, inbox) = message_landed();
+    assert_eq!(
+        applied_at(
+            &landed,
+            &inbox,
+            &gone("QUESTION: Which schema?"),
+            "2026-11-01T12:01:00.000Z"
+        ),
+        None,
+        "inside the resume's bound it waits"
+    );
+}
+
 // Ported to the agents at once (user-flow P3 Task 1, Ruling R3): a reached Max starts made
 // "no room"; every slot taken does now.
 

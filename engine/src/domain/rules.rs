@@ -89,6 +89,12 @@
 //! sessions and the job ids (P2 Task 10) each Worker and Agent had, and each Board commit sends [`Work::PurgeLog`] for those
 //! whose worktree was cleaned up 14 days before; [`WorkOutcome::LogPurged`] writes what came of it.
 //!
+//! A Worker's session that is gone (no row in the agents list, issue #132) is read as an ended
+//! turn: its transcript's new end goes through the result rules, a transcript not found or one
+//! that ends on the text already acted on with nothing in flight takes the resume once (then
+//! "worker failed twice"), and a resume that landed but never ran blocks after its bound. A
+//! resume still pending (one the usage limit holds until the reset) is left to that resume.
+//!
 //! Spec §3, Start step 1 and "Ordering": a result carries data, never a state. It is
 //! applied against the state as it is when the result arrives, and the result of a Run
 //! that is not the live one (another id, or a Run stopped since) commits nothing.
@@ -9628,6 +9634,10 @@ struct RowRead<'a> {
 ///   its tail, or reads ended over the text acted on (issue #143), never read busy, for
 ///   [`ResumeTurn::NO_TURN_MS`] never ran: the Item is
 ///   `blocked` ([`WorkerRead::no_new_turn`], the P2 try 2).
+/// - **Gone** (no row) over the text acted on, with no resume or restart in flight and no
+///   resume waiting for its bound: an end with no result line, so the resume once, then "worker
+///   failed twice" ([`WorkerRead::gone_with_no_new_turn`], issue #132): never `working` for ever
+///   with no agent.
 /// - **Working**: a `blocked` Worker works again (the user answered in the terminal):
 ///   `working`, `next` cleared, its open wait Question gone (a dismissed one too).
 ///
@@ -9731,6 +9741,9 @@ fn worker_row(
         // A booting session's, which frees no `blocked` Worker: only a busy row does.
         Turn::Settled => None,
     };
+    // Issue #132: a session gone with no new end, which no rule above moves, is never left
+    // `working` with no agent.
+    let patch = patch.or_else(|| read.gone_with_no_new_turn(row, tail, over_old_text));
     if runs {
         Some(read.resume_runs(patch))
     } else {
@@ -11650,6 +11663,41 @@ impl WorkerRead<'_> {
         }
         let work = self.no_result(item, text, row);
         Some(self.ended_patch(next, hash, Vec::new(), work.into_iter().collect()))
+    }
+
+    /// The Worker's session is gone (`row` none: no row in the agents list) and its transcript
+    /// (`tail`, found) ends on the text already acted on (`over_old_text`), with nothing in
+    /// flight: no resume or restart pending, and no resume that landed but has not run yet
+    /// (that one is [`ResumeTurn::never_ran`]'s bound). Issue #132: a resume's turn that ran,
+    /// then was cut by a restart or the usage limit before it wrote a new text, left the Item
+    /// `working` for ever with no agent. It is read as an end with no result line
+    /// ([`Self::no_result_end`]): the resume once, and a second time the Worker failed twice
+    /// (blocked, then its escalation). None in any other case, or when the Worker is not
+    /// `working`.
+    fn gone_with_no_new_turn(
+        &self,
+        row: Option<&AgentRow>,
+        tail: Option<&TranscriptTail>,
+        over_old_text: bool,
+    ) -> Option<Patch> {
+        let worker = self.worker;
+        let waits_for_its_resume = worker
+            .resume_turn
+            .as_ref()
+            .is_some_and(|turn| !turn.working);
+        if row.is_some()
+            || !over_old_text
+            || worker.state != WorkerState::Working
+            || worker.pending.is_some()
+            || waits_for_its_resume
+        {
+            return None;
+        }
+        let text = tail
+            .filter(|tail| tail.found)
+            .and_then(|tail| tail.last_text.as_deref())?;
+        let patch = self.no_result_end(self.state.clone(), text, TextHash::of_text(text), row)?;
+        Some(self.delivered(patch, row, tail))
     }
 
     /// A turn that ended with no result line (`text` its last text, `row` its row): the

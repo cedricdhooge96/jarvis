@@ -24,6 +24,10 @@
 //! waiting on "permission prompt" the row goes as it is, and the rules ask a card for a call
 //! Jarvis cannot read (Ruling R32).
 //!
+//! The agents poll's memory of the sessions ([`SessionReads`], issues #102, #132): a followed
+//! Worker with no row in its host's list is gone and reads idle; a session read idle or gone at
+//! two polls in a row is stalled, takes no agent place and stops its try's clock.
+//!
 //! What the prompt says is `domain::worker::start_prompt`'s, what each answer means is
 //! `domain::agents`' and `domain::worker`'s; this module does the I/O only.
 
@@ -2224,19 +2228,14 @@ pub(super) async fn poll(
     let mut unread = UnreadReads::new();
     // Each host's connection its last reconcile went through.
     let mut reconciled: BTreeMap<HostName, Connection> = BTreeMap::new();
-    // The sessions last told to the actor.
-    let mut told: BTreeMap<ItemId, SessionActivity> = BTreeMap::new();
-    // The Items whose session read idle at the last poll, and the ones told stalled (issue #132).
-    let mut idle_last: BTreeSet<ItemId> = BTreeSet::new();
-    let mut stalled: BTreeSet<ItemId> = BTreeSet::new();
+    // The sessions last told to the actor, and which stand idle or gone (issue #132).
+    let mut reads = SessionReads::default();
     loop {
-        if followed.borrow().is_empty() && !told.is_empty() {
-            told.clear();
-            idle_last.clear();
-            stalled.clear();
-            if !sessions.sessions_read(told.clone(), stalled.clone()).await {
-                return;
-            }
+        if followed.borrow().is_empty()
+            && reads.forget()
+            && !sessions.sessions_read(reads.told(), reads.stalled()).await
+        {
+            return;
         }
         if followed
             .wait_for(|workers| !workers.is_empty())
@@ -2298,6 +2297,7 @@ pub(super) async fn poll(
             };
             let config = hosts.claude_config(host);
             let place = (&client, clone.as_path(), config.as_deref());
+            // A Worker with no row here is gone: its session reads idle (issue #132).
             for worker in &workers {
                 let row = followed_row(&rows, worker.id.as_deref(), Some(&worker.session_id));
                 read.insert(worker.item.clone(), session_activity(row));
@@ -2337,40 +2337,92 @@ pub(super) async fn poll(
                 }
             }
         }
-        // The sessions read idle at this poll and at the one before: only they take no agent
-        // place (issue #132). An ended turn is acted on at the poll that reads it, and a
-        // session may still be booting, so one read of idle frees nothing.
+        if reads.polled(&workers, read)
+            && !sessions.sessions_read(reads.told(), reads.stalled()).await
+        {
+            return;
+        }
+    }
+}
+
+/// The agents poll's memory of the followed Workers' sessions (issues #102, #132): what it last
+/// told the actor, which sessions read idle at the last poll, and which it told stalled. A
+/// session reads idle when its turn does not run ([`session_activity`]), and so does a session
+/// that is gone: a followed Worker with no row in its host's agents list (the session ended at
+/// the usage limit, or a restart ended it). Only a session read idle or gone at two polls in a
+/// row is stalled, and a stalled session takes no agent place (`dispatch::Places`) and stops
+/// its try's clock (issue #136): an ended turn is acted on at the poll that reads it, and a
+/// session may still be booting, so one read frees nothing. A Worker whose host did not read
+/// keeps its last read, so one missed list changes no place; one never read (after a restart,
+/// before its host answers) is not known, and counts by its stored state.
+#[derive(Debug, Default)]
+struct SessionReads {
+    /// The sessions last told to the actor.
+    told: BTreeMap<ItemId, SessionActivity>,
+    /// The Items whose session read idle or gone at the last poll.
+    idle_last: BTreeSet<ItemId>,
+    /// The Items told stalled.
+    stalled: BTreeSet<ItemId>,
+}
+
+impl SessionReads {
+    /// What to tell the actor: each followed Worker's session as last read.
+    fn told(&self) -> BTreeMap<ItemId, SessionActivity> {
+        self.told.clone()
+    }
+
+    /// The Items whose session stands idle or gone: they take no agent place.
+    fn stalled(&self) -> BTreeSet<ItemId> {
+        self.stalled.clone()
+    }
+
+    /// No Worker is followed any more: everything is forgotten. Whether the actor must be told
+    /// (it was told something).
+    fn forget(&mut self) -> bool {
+        if self.told.is_empty() {
+            return false;
+        }
+        *self = Self::default();
+        true
+    }
+
+    /// A poll read `read` of `workers`, the followed Workers (a Worker of a host that read is
+    /// in it, idle when its row is gone). Whether the actor must be told.
+    fn polled(
+        &mut self,
+        workers: &[FollowedWorker],
+        mut read: BTreeMap<ItemId, SessionActivity>,
+    ) -> bool {
         let mut idle_now: BTreeSet<ItemId> = read
             .iter()
             .filter(|(_, activity)| **activity == SessionActivity::Idle)
             .map(|(item, _)| item.clone())
             .collect();
-        let mut now_stalled: BTreeSet<ItemId> =
-            idle_now.intersection(&idle_last).cloned().collect();
+        let mut stalled: BTreeSet<ItemId> =
+            idle_now.intersection(&self.idle_last).cloned().collect();
         // A followed Worker whose host did not read this time keeps its last read: one missed
         // list does not flip an idle session back to the stored state, nor change its place.
-        for worker in &workers {
+        for worker in workers {
             if read.contains_key(&worker.item) {
                 continue;
             }
-            if let Some(last) = told.get(&worker.item) {
+            if let Some(last) = self.told.get(&worker.item) {
                 read.insert(worker.item.clone(), *last);
                 if *last == SessionActivity::Idle {
                     idle_now.insert(worker.item.clone());
                 }
-                if stalled.contains(&worker.item) {
-                    now_stalled.insert(worker.item.clone());
+                if self.stalled.contains(&worker.item) {
+                    stalled.insert(worker.item.clone());
                 }
             }
         }
-        idle_last = idle_now;
-        if read != told || now_stalled != stalled {
-            told = read;
-            stalled = now_stalled;
-            if !sessions.sessions_read(told.clone(), stalled.clone()).await {
-                return;
-            }
+        self.idle_last = idle_now;
+        if read == self.told && stalled == self.stalled {
+            return false;
         }
+        self.told = read;
+        self.stalled = stalled;
+        true
     }
 }
 
@@ -3108,6 +3160,110 @@ mod tests {
             !super::gives_up(&mut unread, key("a1")),
             "a read that named it starts again"
         );
+    }
+
+    /// The followed Worker of Item `item`, its session `s-<item>`.
+    fn followed_worker(item: &str) -> crate::domain::worker::FollowedWorker {
+        crate::domain::worker::FollowedWorker {
+            item: crate::domain::ItemId::new(item).unwrap(),
+            repo: crate::domain::RepoName::new("acme/demo").unwrap(),
+            host: crate::domain::HostName::new("local").unwrap(),
+            id: Some(format!("job-{item}")),
+            session_id: format!("s-{item}"),
+            over_at: None,
+        }
+    }
+
+    /// One poll's read: each Worker of a host that read, by its row in that host's list
+    /// (`None`: no row, the session is gone).
+    fn read_of(
+        rows: &[(&str, Option<crate::domain::agents::AgentRow>)],
+    ) -> std::collections::BTreeMap<crate::domain::ItemId, crate::domain::SessionActivity> {
+        rows.iter()
+            .map(|(item, row)| {
+                (
+                    crate::domain::ItemId::new(*item).unwrap(),
+                    crate::domain::agents::session_activity(row.as_ref()),
+                )
+            })
+            .collect()
+    }
+
+    fn items(names: &[&str]) -> std::collections::BTreeSet<crate::domain::ItemId> {
+        names
+            .iter()
+            .map(|name| crate::domain::ItemId::new(*name).unwrap())
+            .collect()
+    }
+
+    /// Issue #132: a followed Worker whose session is gone (no row in its host's list) is
+    /// stalled at the second read in a row, as an idle one is: it takes no agent place, and its
+    /// try's clock stops. One read frees nothing.
+    #[test]
+    fn a_session_gone_at_two_reads_in_a_row_is_stalled() {
+        let workers = [followed_worker("acme-demo-1")];
+        let mut reads = super::SessionReads::default();
+
+        assert!(reads.polled(&workers, read_of(&[("acme-demo-1", None)])));
+        assert_eq!(reads.stalled(), items(&[]), "one read frees nothing");
+        assert_eq!(
+            reads
+                .told()
+                .get(&crate::domain::ItemId::new("acme-demo-1").unwrap()),
+            Some(&crate::domain::SessionActivity::Idle)
+        );
+
+        assert!(reads.polled(&workers, read_of(&[("acme-demo-1", None)])));
+        assert_eq!(reads.stalled(), items(&["acme-demo-1"]));
+        assert!(
+            !reads.polled(&workers, read_of(&[("acme-demo-1", None)])),
+            "nothing new to tell"
+        );
+    }
+
+    /// The comment after #145: an engine restarted with a stored `working` Worker whose session
+    /// is gone. Its memory starts empty; the first two polls whose host reads find no row, and
+    /// the Worker is stalled at the second.
+    #[test]
+    fn after_a_restart_a_gone_session_is_stalled_at_its_second_read() {
+        let workers = [
+            followed_worker("acme-demo-1"),
+            followed_worker("acme-demo-2"),
+        ];
+        let mut reads = super::SessionReads::default();
+        // Its host has not answered yet: nothing is known, nothing is told.
+        assert!(!reads.polled(&workers, read_of(&[])));
+        assert_eq!(reads.stalled(), items(&[]));
+
+        let busy = row_of("working", "busy");
+        let read = || read_of(&[("acme-demo-1", None), ("acme-demo-2", Some(busy.clone()))]);
+        assert!(reads.polled(&workers, read()));
+        assert!(reads.polled(&workers, read()));
+        assert_eq!(reads.stalled(), items(&["acme-demo-1"]));
+    }
+
+    /// A gone session whose host then does not read keeps its last read and stays stalled; a
+    /// row that shows again (a resume landed) takes the place back at once.
+    #[test]
+    fn a_stalled_gone_session_stays_so_through_a_missed_list_and_wakes_on_a_busy_row() {
+        let workers = [followed_worker("acme-demo-1")];
+        let mut reads = super::SessionReads::default();
+        reads.polled(&workers, read_of(&[("acme-demo-1", None)]));
+        reads.polled(&workers, read_of(&[("acme-demo-1", None)]));
+
+        assert!(
+            !reads.polled(&workers, read_of(&[])),
+            "a missed list changes nothing"
+        );
+        assert_eq!(reads.stalled(), items(&["acme-demo-1"]));
+
+        assert!(reads.polled(
+            &workers,
+            read_of(&[("acme-demo-1", Some(row_of("working", "busy")))])
+        ));
+        assert_eq!(reads.stalled(), items(&[]));
+        assert!(reads.forget());
+        assert!(!reads.forget(), "nothing left to tell");
     }
 
     /// Final review I3: a `working`/`idle` row with no transcript is waited for up to the
