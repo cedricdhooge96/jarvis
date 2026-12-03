@@ -26,6 +26,9 @@
 //! [`pr_text_asked`]); its answer ([`pr_text_waits`], [`retitled`]) publishes again, or, on an
 //! open PR whose check on its text is red, edits the PR ([`edited_line`]). The opened PR gets the
 //! user as assignee and joins its issue's project ([`assigned_line`], [`added_to_project`]).
+//! Issue #115: the Worker has no `gh` login, so it changes its open PR's title or body by the
+//! PR text of its last message; a new one ([`edited_pr_text`]) edits the PR beside the turn's
+//! own work (`rules`' `Work::EditPr`).
 //!
 //! A result that is not code (issue #90): a branch with no commit beyond the default branch is
 //! not pushed (`PushOutcome::NoCommits`). When the Worker's message holds its report
@@ -56,15 +59,16 @@ use regex::regex;
 
 use super::HudState;
 use super::flow::{LinkedPr, ResolvedFlow};
+use super::follow;
 use super::ids::{FlowId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
-use super::item::Item;
+use super::item::{Class, Item};
 use super::pr_template::{self, Addition, Outline};
 use super::question::{Question, YesNo};
 use super::relay::{QaLine, qa_lines, relayed_nothing};
 use super::repo_setup::Reviewers;
 use super::review::REVIEW_NOTES;
-use super::worker::{WorkerName, sha12};
+use super::worker::{self, WorkerName, sha12};
 
 /// How long one `git push` may run before its process group is killed.
 pub const PUSH_TIMEOUT: Duration = Duration::from_mins(2);
@@ -719,6 +723,52 @@ pub fn pr_text_waits(item: &Item) -> Option<Option<&str>> {
         .strip_prefix(PR_TEXT_ASKED)
         .and_then(|rest| rest.split_once(':'))
         .map(|(sha, _)| Some(sha))
+}
+
+/// The new PR text of `item`'s Worker, whose turn ended on `turn`, that edits its open PR (issue
+/// #115): the Worker has no `gh` login, so it changes its PR's title or body by the PR text of
+/// its last message ([`worker::pr_text_of_turn`], above its `Reply` and `Dispute` blocks).
+/// None when the Item has no open PR of its own: none, no head branch, a fork's, one Jarvis
+/// did not open (`follow::is_own`: a person's PR keeps the person's text), or an Item that is
+/// not in review (merged, closed, blocked). None too when a
+/// `pr-text:` message waits ([`pr_text_waits`]: its own answer edits the PR), when the text
+/// names no title, or when its title and body are the PR text kept already: a text the Worker
+/// only repeats edits nothing, unless GitHub refused the PR's last edit ([`edit_refused_last`]):
+/// then the same text is sent again.
+#[must_use]
+pub fn edited_pr_text(item: &Item, turn: &str) -> Option<String> {
+    let pr = item.pr.as_ref()?;
+    let in_review = matches!(item.class, Class::InReview | Class::CherryPick);
+    if pr.fork
+        || pr.head_ref.is_none()
+        || !in_review
+        || !follow::is_own(item, None)
+        || pr_text_waits(item).is_some()
+    {
+        return None;
+    }
+    let text = worker::pr_text_of_turn(turn);
+    let new = pr_text(Some(&text));
+    let kept = item
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.pr_text.as_deref());
+    let changed = kept.is_none_or(|kept| pr_text(Some(kept)) != new);
+    (new.0.is_some() && (changed || edit_refused_last(item, pr.number))).then_some(text)
+}
+
+/// Whether the newest edit line of PR #`number` in `item`'s history is a refusal
+/// ([`could_not_edit`]), not [`edited_line`] or [`would_edit`] (issue #115): the kept PR text
+/// never reached the PR, so the same text edits it again.
+#[must_use]
+pub fn edit_refused_last(item: &Item, number: u32) -> bool {
+    let refused = could_not_edit(number, "");
+    let leads = [edited_line(number, ""), would_edit(number), refused.clone()];
+    item.history
+        .values()
+        .rev()
+        .find(|line| leads.iter().any(|lead| line.starts_with(lead.as_str())))
+        .is_some_and(|line| line.starts_with(&refused))
 }
 
 /// The PR text after the Worker's answer `reply` to a `pr-text:` message (issue #32): the

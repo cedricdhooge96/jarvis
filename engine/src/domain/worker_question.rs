@@ -26,6 +26,11 @@
 //!   read commands ("Is #12 merged?", "Does src/a.rs exist?") is sent back to the Worker one
 //!   time ([`read_it_message`], the history line [`sent_back_line`]) before a card opens;
 //!   asked again right after ([`sent_back_last`]), it asks the user.
+//! - **A question about writing the PR** ([`asks_a_pr_write`], issue #115): the Worker has no
+//!   `gh` login (the session lock), so "I cannot run gh pr edit: how should the body get onto
+//!   the PR?" goes back to it one time ([`pr_write_message`], the line
+//!   [`pr_write_sent_back_line`]): Jarvis writes the PR from the PR text of its last message
+//!   (`publish::edited_pr_text`). Asked again right after, it asks the user.
 
 use super::ids::{ItemId, Timestamp};
 use super::item::Item;
@@ -317,7 +322,7 @@ pub(crate) fn sent_back_line(question: &str) -> String {
 }
 
 /// Whether `item`'s newest question or end line is a question sent back to read
-/// ([`sent_back_line`]), not a Question asked (`asked: `) or a commit (`ready at `,
+/// ([`sent_back_line`]) or about writing the PR ([`pr_write_sent_back_line`]), not a Question asked (`asked: `) or a commit (`ready at `,
 /// `fixed at `): the Worker asks again right after, so its question goes to the user.
 #[must_use]
 pub(crate) fn sent_back_last(item: &Item) -> bool {
@@ -325,11 +330,17 @@ pub(crate) fn sent_back_last(item: &Item) -> bool {
         .values()
         .rev()
         .find(|line| {
-            [SENT_BACK, "asked: ", "ready at ", "fixed at "]
-                .iter()
-                .any(|lead| line.starts_with(lead))
+            [
+                SENT_BACK,
+                PR_WRITE_SENT_BACK,
+                "asked: ",
+                "ready at ",
+                "fixed at ",
+            ]
+            .iter()
+            .any(|lead| line.starts_with(lead))
         })
-        .is_some_and(|line| line.starts_with(SENT_BACK))
+        .is_some_and(|line| line.starts_with(SENT_BACK) || line.starts_with(PR_WRITE_SENT_BACK))
 }
 
 /// The `read:` message that sends a question about a fact back to the Worker (issue #79).
@@ -343,6 +354,60 @@ pub(crate) fn read_it_message(question: &str) -> String {
          decision that the user must make, and add ' | checked: <what you read and what it \
          showed>' before ' | recommended:'."
     )
+}
+
+/// The words that name the GitHub CLI or GitHub itself (issue #115).
+const GITHUB_WORDS: [&str; 2] = ["gh", "github"];
+
+/// The words that name a part of a PR Jarvis writes (issue #115).
+const PR_PARTS: [&str; 3] = ["body", "title", "description"];
+
+/// The `gh pr` commands that write the PR's title and body (issue #115).
+const PR_WRITES: [&str; 2] = ["edit", "create"];
+
+/// Whether `question` asks how to write the Worker's PR on GitHub (issue #115): it names
+/// `gh pr edit` or `gh pr create` ("I cannot run gh pr edit"), or it names `gh` or GitHub, the PR ("PR" or "pull
+/// request") and a part of it ([`PR_PARTS`]), in any case. The Worker has no `gh` login by
+/// design (the session lock): Jarvis writes the PR from the PR text of its last message, so
+/// the question goes back to it ([`pr_write_message`]). A question about the PR's words with
+/// no `gh` or GitHub in it ("Should the PR title name the issue?") asks for a decision.
+#[must_use]
+pub(crate) fn asks_a_pr_write(question: &str) -> bool {
+    let lower = question.to_lowercase();
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |set: &[&str]| words.iter().any(|word| set.contains(word));
+    let runs_gh_pr = words
+        .windows(3)
+        .any(|run| run[..2] == ["gh", "pr"] && PR_WRITES.contains(&run[2]));
+    let names_the_pr = has(&["pr"]) || lower.contains("pull request");
+    runs_gh_pr || (has(&GITHUB_WORDS) && names_the_pr && has(&PR_PARTS))
+}
+
+/// The lead of the history line of a question about writing the PR sent back to the Worker
+/// (issue #115).
+const PR_WRITE_SENT_BACK: &str = "question sent back: Jarvis writes the PR: ";
+
+/// The history line of the question `question` about writing the PR, sent back to the Worker.
+#[must_use]
+pub(crate) fn pr_write_sent_back_line(question: &str) -> String {
+    format!("{PR_WRITE_SENT_BACK}{question}")
+}
+
+/// The `pr-edit:` message that sends a question about writing the PR back to the Worker (issue
+/// #115): Jarvis writes the PR from the PR text of its last message.
+#[must_use]
+pub(crate) fn pr_write_message() -> String {
+    "pr-edit: You have no GitHub login, by design, and you need none: Jarvis writes the PR for \
+     you. Put the PR text in your last message, not in a file: a line 'Title: <the PR title>', \
+     then the whole PR body, above your 'Reply' and 'Dispute' blocks and your last line. When \
+     your PR is open, Jarvis edits its title and body to that text after your turn; before it \
+     is open, Jarvis opens it with that text. Then go on with your work, and end with your last \
+     line as before."
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -696,6 +761,41 @@ mod tests {
             ("", false),
         ] {
             assert_eq!(asks_a_fact(question), fact, "{question}");
+        }
+    }
+
+    #[test]
+    fn these_questions_ask_how_to_write_the_pr_and_these_ask_something_else() {
+        for (question, write) in [
+            // Issue #115's question, word for word, and its kind.
+            (
+                "gh is not signed in on this machine, so I cannot run gh pr edit. How should the \
+                 body get onto the PR?",
+                true,
+            ),
+            ("I cannot run `gh pr edit`. What now?", true),
+            (
+                "gh has no login here. How do I update the PR description?",
+                true,
+            ),
+            (
+                "GitHub refuses my token: how do I change the pull request title?",
+                true,
+            ),
+            ("Should I run gh pr create or wait for Jarvis?", true),
+            // A decision about the PR's words, or no PR at all.
+            ("Should the PR title name the issue number?", false),
+            ("gh is not signed in. How do I read issue #12?", false),
+            ("Which body text do you want for the release notes?", false),
+            // A thread's answer is a `Reply` block, not a PR write.
+            (
+                "I cannot run gh pr comment. How do I answer T1 on the PR?",
+                false,
+            ),
+            ("gh is signed out: what text goes into the PR?", false),
+            ("", false),
+        ] {
+            assert_eq!(asks_a_pr_write(question), write, "{question}");
         }
     }
 }
