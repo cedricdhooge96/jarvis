@@ -995,7 +995,8 @@ describe("prMoveOf", () => {
     const plan = prMoveOf(prItem({ gates: [null, null, null, null] }, { next: "waits for the QA plan", worker: { state: "blocked" } }));
 
     expect([working.owner, working.text, working.subject, working.chip]).toEqual(["jarvis", "Jarvis works on the PR", "Jarvis", "JARVIS"]);
-    expect([plan.owner, plan.text, plan.chip]).toEqual(["jarvis", "Jarvis works on the PR", "JARVIS"]);
+    // Issue #30: the move names what Jarvis does, as the cell's WORKING · QA PLAN does.
+    expect([plan.owner, plan.text, plan.chip]).toEqual(["jarvis", "Jarvis writes the QA plan", "JARVIS"]);
   });
 
   test.each(["left out at the gate", "waits for the gate's Yes"])("a PR a gate holds says so, over its gates: %s", (next) => {

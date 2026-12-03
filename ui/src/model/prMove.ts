@@ -127,7 +127,7 @@ function stateWait(item: Pick<Item, "class" | "worker" | "next" | "pr" | "step">
     return null;
   }
   // While Jarvis runs the checks on a fix round's commit (user-flow P1 Task 13), pushes it or answers its threads
-  // (Ruling R47): its move, though the Worker is blocked.
+  // (Ruling R47), or writes the QA plan (issue #30): its move, though the Worker is blocked.
   const acting = jarvisActText(item);
   if (acting !== null) {
     return { owner: "jarvis", who: null, text: acting };
@@ -146,8 +146,6 @@ function stateWait(item: Pick<Item, "class" | "worker" | "next" | "pr" | "step">
       return { owner: "you", who: null, text: "You test the fix: QA pending" };
     case linesJson.prIsADraft:
       return { owner: "you", who: null, text: "The PR is a draft" };
-    case linesJson.waitsForTheQaPlan:
-      return JARVIS_WORKS;
     default:
       return { owner: isWorking ? "jarvis" : "you", who: null, text: item.next };
   }

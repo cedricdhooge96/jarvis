@@ -42,8 +42,8 @@ export type CellWord =
   | "RESUME"
   | "UNKNOWN";
 
-/** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15), whose move a PR waits on (R8), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
-export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "REVIEWER" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
+/** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15; QA PLAN, issue #30), whose move a PR waits on (R8), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
+export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN" | "REVIEWER" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
 
 /** Who a cell's state asks to act (board 0.2): you, Jarvis, nobody yet, a problem, done; `none` counts nowhere. */
 export type CellGroup = "needs-you" | "working" | "waits" | "problem" | "done" | "none";
@@ -141,7 +141,8 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
  * has not shown (D7); (4) Jarvis acts, whatever the Worker's state
  * (its turn ended): WORKING · CHECKS while it runs the checks (user-flow P1 Task 13), WORKING · PUBLISH while it pushes
  * and opens the PR, WORKING · FIXING while it pushes a PR's fix round and answers its threads (Ruling R47; board 0.1
- * names no publish word, so PUBLISH is the HUD's), all by `jarvisActs`; then a done or skipped Item with no working
+ * names no publish word, so PUBLISH is the HUD's), WORKING · QA PLAN while the QA author writes the tests before the QA
+ * card (issue #30: never BLOCKED), all by `jarvisActs`; then a done or skipped Item with no working
  * Worker reads its class, MERGED or SKIPPED (issue #114: its stopped Worker is no block); (5) a blocked or failed Worker, or a blocked
  * Item, that the engine holds, HELD with its reason (issue #30), else a blocked or failed Worker, BLOCKED; (6) a
  * working Worker, STARTING before its start lands, IDLE while the engine read its session and it runs no turn (issue
