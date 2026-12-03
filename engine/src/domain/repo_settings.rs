@@ -116,6 +116,18 @@ impl RaterEffort {
             Self::Xhigh => Effort::Xhigh,
         }
     }
+
+    /// The rater's effort of the routing's `effort`; `max`, which the rater has not, reads
+    /// as `xhigh`.
+    #[must_use]
+    pub fn of_effort(effort: Effort) -> Self {
+        match effort {
+            Effort::Low => Self::Low,
+            Effort::Medium => Self::Medium,
+            Effort::High => Self::High,
+            Effort::Xhigh | Effort::Max => Self::Xhigh,
+        }
+    }
 }
 
 /// What the rater's call may reach (spec §3, the access ladder).

@@ -673,7 +673,8 @@ fn went_down_lines(state: &mut HudState, live: &Live) {
 /// Each Item's step strip (user-flow P2, board 5.14): `step_strip::strip` of the Item under its
 /// flow and each step's verdict (`flow::item_verdicts`, P4 Task 3), whether an open Question of
 /// it waits on the user, and, while it has a Worker, that Worker's Tier in the provider's words
-/// (`step_strip::worker_tier`: an Agent's its role's cell) and its host.
+/// (`step_strip::session_tier`: an Agent's its role's cell; on the Review step the Claude
+/// reviewer's, issue #107) and its host.
 fn strips(snapshot: &Snapshot) -> BTreeMap<ItemId, StepStrip> {
     let state = &snapshot.state;
     state
@@ -681,14 +682,14 @@ fn strips(snapshot: &Snapshot) -> BTreeMap<ItemId, StepStrip> {
         .iter()
         .map(|(id, item)| {
             let worker = item.worker.as_ref();
-            let tier = step_strip::worker_tier(item, &snapshot.inbox)
+            let (flow, verdicts) =
+                crate::domain::flow::item_verdicts(state, &snapshot.inbox, Some(id), item);
+            let tier = step_strip::session_tier(item, &flow, &snapshot.inbox)
                 .map(|tier| CliAgent::Claude.tier_text(tier));
             let host = worker
                 .and_then(|worker| worker.host.as_ref())
                 .map(HostName::as_str);
             let waits = step_strip::waits_on_you(state, &snapshot.inbox, id);
-            let (flow, verdicts) =
-                crate::domain::flow::item_verdicts(state, &snapshot.inbox, Some(id), item);
             let strip = step_strip::strip(item, (&flow, &verdicts), waits, tier.as_deref(), host);
             (id.clone(), strip)
         })

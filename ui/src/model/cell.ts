@@ -82,6 +82,9 @@ const KNOWN_CLASSES: ReadonlySet<string> = new Set(Object.keys(CLASSES));
 
 const KNOWN_WORKER_STATES: ReadonlySet<string> = new Set(Object.keys(WORKER_STATES));
 
+/** Whether an Item of `itemClass` ended (merged or skipped): a stopped Worker on it is no block (issue #114). */
+const isEnded = (itemClass: Class): itemClass is "done" | "skipped" => itemClass === "done" || itemClass === "skipped";
+
 /** Whether the HUD knows `itemClass`: an Item of a class it does not know shows UNKNOWN. */
 export function isKnownClass(itemClass: string): boolean {
   return KNOWN_CLASSES.has(itemClass);
@@ -138,7 +141,8 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
  * has not shown (D7); (4) Jarvis acts, whatever the Worker's state
  * (its turn ended): WORKING · CHECKS while it runs the checks (user-flow P1 Task 13), WORKING · PUBLISH while it pushes
  * and opens the PR, WORKING · FIXING while it pushes a PR's fix round and answers its threads (Ruling R47; board 0.1
- * names no publish word, so PUBLISH is the HUD's), all by `jarvisActs`; (5) a blocked or failed Worker, or a blocked
+ * names no publish word, so PUBLISH is the HUD's), all by `jarvisActs`; then a done or skipped Item with no working
+ * Worker reads its class, MERGED or SKIPPED (issue #114: its stopped Worker is no block); (5) a blocked or failed Worker, or a blocked
  * Item, that the engine holds, HELD with its reason (issue #30), else a blocked or failed Worker, BLOCKED; (6) a
  * working Worker, STARTING before its start lands, IDLE while the engine read its session and it runs no turn (issue
  * #102: its turn ended or was cut at the usage limit, the session alive), else WORKING with R10's word, but HELD ·
@@ -163,6 +167,11 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
   }
   if (acts !== null) {
     return { word: "WORKING", sub: acts, badge };
+  }
+  // Issue #114: the merge or the skip stops a live Worker, which the engine then marks failed. The Item ended, so
+  // nothing is blocked: its word is MERGED or SKIPPED, whether its worktree was kept or removed.
+  if (isEnded(item.class) && worker?.state !== "working") {
+    return plain(CLASS_WORDS[item.class]);
   }
   // Issue #102: a step the usage hold or the pause holds runs nothing and waits without the user: HELD with the hold's
   // reason, never WORKING nor BLOCKED. That is a Review whose Worker's turn ended (`blocked`), and a Worker that

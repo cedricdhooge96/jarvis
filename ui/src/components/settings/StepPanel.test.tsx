@@ -157,7 +157,7 @@ const lines = () => [...group().querySelectorAll<HTMLElement>("[data-reviewer]")
 test("step 9 lists its reviewers with their sources, and the default has no Reset", async () => {
   await openFlows();
   await select("review");
-  expect(lines()).toEqual([["Claude · another model · fresh session", "Default"]]);
+  expect(lines()).toEqual([["Claude · the highest model · fresh session", "Default"]]);
   expect(group().querySelector("[data-pr-bot=off]")).toBeTruthy();
   expect(within(row("Review")).queryByRole("button", { name: /Reset/ })).toBeNull();
 });

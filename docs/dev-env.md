@@ -997,8 +997,8 @@ every rating, in `probe.json` and in the Claude reviewer's `review/`.
 - #31's `BLOCKED:` (its On Hold proposal answered No) asks the window card for its escalation,
   then a fresh gh-31 starts on opus/high: no `--resume`, its prompt ending with the hand-over
   note, "retried on opus/high: blocked: …", and its `PR:`.
-- #32's `BLOCKED:` at the default ceiling asks the ceiling card "#32 stopped at opus/high: ….
-  Try once on fable/high?"; Leave it blocked starts nothing.
+- #32's `BLOCKED:` at the default ceiling stops it, `blocked` "… (stopped at opus/high)", with
+  no card past the ceiling (issue #108), and nothing starts.
 - Every `--bg` start's `--settings` holds the advisor off and its own effort; every `-p` call's
   env holds the advisor off and no effort variable.
 

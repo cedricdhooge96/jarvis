@@ -148,7 +148,7 @@ const RULE_LABELS: { readonly [K in RepoSettingKey]: string } = {
 export const RULE_HELP: { readonly [K in RepoSettingKey]: string } = {
   workerFloor: "The weakest model and effort a Worker of this repository starts on. Jarvis picks each Item's model and effort from its rating and raises it to this floor at each start. Example: haiku, medium.",
   workerCeiling:
-    "The strongest model and effort a Worker or an agent of this repository runs on. Jarvis lowers a start to it, and an escalation goes past it only when you answer Try once on its card. Example: opus, high.",
+    "The strongest model and effort any session of this repository runs on: a Worker, an agent, a reviewer or a one-shot call. Jarvis lowers each to it, and nothing goes past it. Example: opus, high.",
 };
 
 /** A setting's caption. */

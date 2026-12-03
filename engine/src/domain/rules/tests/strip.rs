@@ -7,7 +7,7 @@ use crate::domain::item::Pr;
 use crate::domain::pr_facts::examples::read_of_case;
 use crate::domain::pr_facts::{PrFacts, PrRead};
 use crate::domain::rating::PlanNeed;
-use crate::domain::step_strip::{Mark, StepStrip, strip, waits_on_you};
+use crate::domain::step_strip::{Mark, StepStrip, Waits, strip, waits_on_you};
 use crate::domain::worker::Role;
 
 const ITEM: &str = "acme-demo-15";
@@ -223,4 +223,60 @@ fn a_second_merged_read_keeps_the_clean_up() {
         .as_ref()
         .map_or(item_of(&cleaning).step, |next| item_of(next).step);
     assert_eq!(step, Some(FlowStep::CleanUp));
+}
+
+/// Issue #107: on the Review step the strip's box names the session that runs it, the Claude
+/// reviewer, on its model and effort: with no setting the ceiling's, within the bounds.
+#[test]
+fn the_review_steps_box_names_the_claude_reviewer_and_its_cell() {
+    let (state, mut inbox) = running();
+    crate::domain::setup_card::examples::review_by(
+        &mut inbox,
+        &[crate::domain::review::ReviewerSpec::Claude {
+            class: None,
+            effort: None,
+        }],
+    );
+    let mut state = flows_set_before_the_start(&state, &inbox);
+    let it = state.items.get_mut(&item_id(ITEM)).unwrap();
+    it.step = Some(FlowStep::Review);
+    it.worker.as_mut().unwrap().state = WorkerState::Done;
+    let session = |state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>| {
+        let item = item_of(state);
+        let (flow, verdicts) =
+            crate::domain::flow::item_verdicts(state, inbox, Some(&item_id(ITEM)), item);
+        let tier = crate::domain::step_strip::session_tier(item, &flow, inbox)
+            .map(|tier| crate::domain::cli_agent::CliAgent::Claude.tier_text(tier));
+        let strip = strip(
+            item,
+            (&flow, &verdicts),
+            Waits::Nothing,
+            tier.as_deref(),
+            None,
+        );
+        let current = strip.current.unwrap();
+        (current.agent, current.model)
+    };
+
+    assert_eq!(
+        session(&state, &inbox),
+        (
+            Some(crate::domain::step_strip::CLAUDE_REVIEWER.to_owned()),
+            Some("opus/high".to_owned())
+        ),
+        "the default ceiling"
+    );
+
+    inbox.insert(
+        id("1793534400901-settings-c"),
+        serde_json::from_value(json!({"kind": "repoSettings", "repo": "acme/demo",
+            "workerFloor": "c1/medium", "workerCeiling": "c2/medium",
+            "at": "2026-11-01T12:30:00.000Z", "doneAt": "2026-11-01T12:30:00.000Z", "note": null}))
+        .unwrap(),
+    );
+    assert_eq!(
+        session(&state, &inbox).1,
+        Some("sonnet/medium".to_owned()),
+        "within a lowered ceiling"
+    );
 }

@@ -116,8 +116,8 @@ use super::claim::{self, Assigned, BesideOthers};
 use super::clean_up::{self, CleanUp, IgnoredAtChecks, IgnoredRead};
 use super::cli_agent::CliAgent;
 use super::commands::{
-    ITEM_SKIPPED, ask_ceiling, ceiling_card, escalate, held_line, may_escalate, of_a_skipped_item,
-    pending_work, queue_ended, restart, restart_room, stop_live, take_command, waits_for_its_plan,
+    ITEM_SKIPPED, escalate, held_line, may_escalate, of_a_skipped_item, pending_work, queue_ended,
+    restart, restart_room, stop_live, take_command, waits_for_its_plan,
 };
 use super::design_check::{self, CheckOutcome, DesignVerdict};
 use super::dispatch::{
@@ -1092,7 +1092,8 @@ pub enum Work {
         ai: Option<AiReviewer>,
     },
     /// Edit the title and body of Item `item`'s open PR (`key`, its head branch `head`) after
-    /// its Worker wrote its PR text again for a red check on it (issue #32): the poll's task
+    /// its Worker wrote its PR text again for a red check on it (issue #32), or wrote new PR
+    /// text in a commit's end on its open PR (issue #115): the poll's task
     /// reads the PR's node id (`PullRequestOfHead`, a read) and sends `UpdatePullRequest`
     /// (held under the write guard), then [`WorkOutcome::PrEdited`]. No code changes, no push.
     EditPr {
@@ -5732,10 +5733,12 @@ fn send_fix(
         .and_then(|worker| worker.last_message.clone());
     if let Some(session_id) = session {
         // The fix round's try starts its clock again (spec §8.9), and the Item shows the cell
-        // the resumed session runs on, not the next start's.
+        // the resumed session runs on, not the next start's: the cell it ran on, within the
+        // bounds now (issue #108, `worker::resumed_tier_of`).
+        let bounds = super::repo_settings::bounds_of(inbox, &item.repo);
         if let Some(route) = item.route.as_mut() {
             route.fix_resumed(now);
-            item.tier = Some(route.ran_on());
+            item.tier = Some(routing::limit(route.ran_on(), &bounds));
         }
         let worker = item.worker.as_mut()?;
         let failed = worker.state == WorkerState::Failed;
@@ -6204,8 +6207,8 @@ fn blockers_read(
 /// Any other asks the route ([`Route::failed`]): one ESCALATE step under the ceiling is the
 /// escalation (`commands::escalate` under `restart_room`, the Item's open `qa` Questions
 /// dropped); at the ceiling, or once the Item's two escalations are spent, the Item is
-/// `blocked` "<reason> (stopped at <cell>)" and the ceiling card asks the step past it (none
-/// past `c4/max`). Its work, the card asked and its routing line, on a patch with no state.
+/// `blocked` "<reason> (stopped at <cell>)", with no card past the ceiling (issue #108). Its
+/// work and its routing line, on a patch with no state.
 pub(super) fn blocked_end(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -6252,7 +6255,7 @@ pub(super) fn blocked_end(
             None => Some(route.failed(trigger, reason, &last, &bounds)),
         },
     };
-    let offered = match step {
+    match step {
         Some(FailStep::Escalate(_)) => {
             // The Worker that failed frees its own place and its escalation takes it back on
             // the same machine in this commit (the dispatch counts after it): no agents at once
@@ -6266,7 +6269,8 @@ pub(super) fn blocked_end(
             }
             return patch;
         }
-        Some(FailStep::Card { next: offered }) => {
+        // Issue #108: at the ceiling the Item stops, with no card past it.
+        Some(FailStep::Stopped) => {
             let at = item.route.as_ref().map(Route::ran_on);
             let line = at.map_or_else(
                 || reason.to_owned(),
@@ -6275,7 +6279,6 @@ pub(super) fn blocked_end(
             set_worker_state(item, WorkerState::Failed);
             item.class = Class::Blocked;
             item.next = Some(line);
-            offered
         }
         None => {
             if let Some(route) = item.route.as_mut() {
@@ -6284,23 +6287,7 @@ pub(super) fn blocked_end(
             set_worker_state(item, WorkerState::Failed);
             item.class = Class::Blocked;
             item.next = Some(reason.to_owned());
-            None
         }
-    };
-    let card = offered.and_then(|offered| {
-        ceiling_card(
-            id,
-            item,
-            reason,
-            (offered, state.workspace.usage.as_ref()),
-            UsageRules::of_inbox(inbox),
-            now,
-        )
-    });
-    if let Some((qid, line)) = card.and_then(|card| ask_ceiling(state, inbox, next, id, card, now))
-    {
-        patch.asked.push(qid);
-        patch.events.push(line);
     }
     patch
 }
@@ -7606,8 +7593,9 @@ impl OpenWrites<'_> {
 
 /// What a [`Work::EditPr`] of Item `id`'s PR (`key`) with `title` came to (issue #32): the line
 /// [`publish::edited_line`], [`publish::would_edit`] under the guard, or
-/// [`publish::could_not_edit`] (never a block: the PR waits on the user), `next` `""`, and the
-/// PR read again. None when the Item no longer follows that PR.
+/// [`publish::could_not_edit`] (never a block: the PR waits on the user), `next` `""` when it
+/// was [`EDITS_THE_PR`] (issue #115: an edit beside the checks leaves theirs), and the PR read
+/// again. None when the Item no longer follows that PR.
 fn pr_edited(
     state: &HudState,
     id: &ItemId,
@@ -7630,7 +7618,10 @@ fn pr_edited(
             Err(reason) => publish::could_not_edit(key.number, reason),
         },
     );
-    item.next = Some(String::new());
+    // Issue #115: an edit beside a turn's checks leaves their `next` as it is.
+    if item.next.as_deref() == Some(EDITS_THE_PR) {
+        item.next = Some(String::new());
+    }
     Some(Patch {
         state: Some(next),
         work: vec![Work::read_pr(id, key.repo.clone(), key.number)],
@@ -7849,7 +7840,7 @@ fn checks_ran(
 /// [`checks::HELD_BY_THE_GUARD`] instead, so the checks no longer run. A fail past them is
 /// [`blocked_end`]'s, by the route's escalation state (trigger [`Trigger::RoundLimit`], the
 /// reason "checks still fail: <what>"): an escalation when the Item has one left and the
-/// ceiling allows it (its new session gets its own rounds), the ceiling card, or the block,
+/// ceiling allows it (its new session gets its own rounds), or the block,
 /// which `retry` runs the checks again on. At most one escalation for the same failing checks
 /// (Ruling R29, `checks::escalated_for_checks`): past the escalated session's rounds, the
 /// block.
@@ -7921,7 +7912,7 @@ fn checks_failed(
             ..Patch::default()
         });
     }
-    // The checks' one escalation (or its ceiling card, or the block when none is left): the
+    // The checks' one escalation (or the block at the ceiling or when none is left): the
     // session it starts counts its own rounds, and the next spent rounds block.
     item.add_line(now, checks::escalated_line(what));
     let mut patch = blocked_end(
@@ -8021,6 +8012,49 @@ fn send_back_fact(
     }
     let work = resume_for_checks(id, item, worker_question::read_it_message(question), now)?;
     item.add_line(now, worker_question::sent_back_line(question));
+    Some(work)
+}
+
+/// The new PR text of a commit's end `result` (`READY:`, `QA:` or `FIXED:`; the turn's last
+/// text `text`) that edits `item`'s open PR (issue #115, [`publish::edited_pr_text`]).
+fn new_pr_text(item: &Item, result: &WorkerResult, text: &str) -> Option<String> {
+    matches!(
+        result,
+        WorkerResult::Ready { .. } | WorkerResult::Qa { .. } | WorkerResult::Fixed { .. }
+    )
+    .then(|| publish::edited_pr_text(item, text))
+    .flatten()
+}
+
+/// A Worker's question (its `line`) sent back to it with no card: one about a fact it can read
+/// ([`send_back_fact`], issue #79), else one about writing its PR ([`send_back_pr_write`],
+/// issue #115: Jarvis writes it).
+fn send_back(
+    id: &ItemId,
+    item: &mut Item,
+    line: &worker_question::QuestionLine,
+    now: &Timestamp,
+) -> Option<Vec<Work>> {
+    let question = &line.text;
+    send_back_fact(id, item, question, now).or_else(|| send_back_pr_write(id, item, question, now))
+}
+
+/// A Worker's `question` about writing its PR (issue #115,
+/// [`worker_question::asks_a_pr_write`]) sent back to `item`'s (`id`'s) Worker with a `pr-edit:`
+/// message, the line [`worker_question::pr_write_sent_back_line`] written: no card. None (the
+/// card asks) for any other question, for one asked right after a send-back, and for a Worker
+/// with no session.
+fn send_back_pr_write(
+    id: &ItemId,
+    item: &mut Item,
+    question: &str,
+    now: &Timestamp,
+) -> Option<Vec<Work>> {
+    if !worker_question::asks_a_pr_write(question) || worker_question::sent_back_last(item) {
+        return None;
+    }
+    let work = resume_for_checks(id, item, worker_question::pr_write_message(), now)?;
+    item.add_line(now, worker_question::pr_write_sent_back_line(question));
     Some(work)
 }
 
@@ -8412,8 +8446,8 @@ fn review_failed(
         now,
         ctx.write_guard,
     );
-    // Only an escalation that starts (or that the guard holds) writes its line: a block or the
-    // ceiling card leaves the Item `blocked`.
+    // Only an escalation that starts (or that the guard holds) writes its line: a block (at the
+    // ceiling too) leaves the Item `blocked`.
     if let Some(item) = next
         .items
         .get_mut(id)
@@ -10258,14 +10292,13 @@ impl WorkerRead<'_> {
         let after_deny = self.worker.delivered
             && matches!(result, WorkerResult::Blocked(_))
             && relay::denied_last(self.state, self.inbox, self.id);
-        let mut disputed = None;
+        // Issue #115: the new PR text of a commit's end edits the open PR beside its work.
+        let (mut disputed, edited) = (None, new_pr_text(item, &result, text));
         match result {
-            // Issue #62: a `choice` of the Worker's options, or of Yes and No, else free text.
-            // Issue #79: a question about a fact the Worker can read goes back to it once.
-            WorkerResult::Question(line)
-                if let Some(resume) = send_back_fact(self.id, item, &line.text, now) =>
-            {
-                work.extend(resume);
+            // Issue #62: a `choice` of the Worker's options, or of Yes and No, else free text,
+            // unless the Worker can answer it itself (issues #79 and #115: [`send_back`]).
+            WorkerResult::Question(line) if let Some(r) = send_back(self.id, item, &line, now) => {
+                work.extend(r);
             }
             WorkerResult::Question(line) => {
                 let question = line.asked(self.id, &self.name, now);
@@ -10353,6 +10386,7 @@ impl WorkerRead<'_> {
         if let Some(end) = disputed {
             asked.extend(self.ask_disputes(&mut next, end));
         }
+        work.extend(self.edit_with(&mut next, edited));
         Some(self.ended_patch(next, hash, asked, work))
     }
 
@@ -10985,6 +11019,24 @@ impl WorkerRead<'_> {
     /// without the PR's head branch.
     fn edit_pr(&self, item: &mut Item) -> Option<Work> {
         set_worker_state(item, WorkerState::Done);
+        let work = self.edit_pr_work(item)?;
+        item.next = Some(EDITS_THE_PR.to_owned());
+        Some(work)
+    }
+
+    /// The Item's open PR edited to its Worker's new PR text `text` (issue #115,
+    /// [`new_pr_text`]), kept as its PR text in `next`: one [`Work::EditPr`] beside the turn's own
+    /// work. None without new text.
+    fn edit_with(&self, next: &mut HudState, text: Option<String>) -> Option<Work> {
+        let item = next.items.get_mut(self.id)?;
+        keep_pr_text(item, text?);
+        self.edit_pr_work(item)
+    }
+
+    /// The [`Work::EditPr`] of `item`'s open PR with the title and body the PR would open with
+    /// (`open_pr_work`'s), and no change to the Item: issue #115's edit runs beside the turn's
+    /// own work. None without the PR's head branch.
+    fn edit_pr_work(&self, item: &Item) -> Option<Work> {
         let pr = item.pr.as_ref()?;
         let (number, head) = (pr.number, pr.head_ref.clone()?);
         let Work::OpenPr {
@@ -10993,7 +11045,6 @@ impl WorkerRead<'_> {
         else {
             return None;
         };
-        item.next = Some(EDITS_THE_PR.to_owned());
         Some(Work::EditPr {
             item: self.id.clone(),
             key: PrKey {
@@ -11078,8 +11129,8 @@ impl WorkerRead<'_> {
 
     /// The try ran past twice its budget (spec §8.6, §8.9): FAIL `over time` through
     /// [`blocked_end`] (no nudge mid-turn: the start prompt named the budget), its live row
-    /// stopped (an escalation's stop hands out its new session; the ceiling card's and a block
-    /// stop it alone). The reason names the budget; there is no last message but it.
+    /// stopped (an escalation's stop hands out its new session; a block, at the ceiling too,
+    /// stops it alone). The reason names the budget; there is no last message but it.
     fn stopped_over_time(&self) -> Option<Patch> {
         let route = self.state.items.get(self.id)?.route.as_ref()?;
         let minutes = routing::try_budget(route.ran_on().class).as_secs() / 60;

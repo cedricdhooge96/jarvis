@@ -424,7 +424,7 @@ test.describe("at 1440 × 900", () => {
     await openSettings(page, "repositories");
     await openModels(page);
     await expect(dialogOf(page).locator("[role=radiogroup][data-setting=workerCeiling] [role=radio]")).toHaveText([/^(✓ )?haiku, medium$/, /^(✓ )?sonnet, medium$/, /^(✓ )?sonnet, high$/, /^(✓ )?opus, medium$/, /^(✓ )?opus, high$/, /^(✓ )?fable, high$/]);
-    await expect(hintOf(page, "workerCeiling")).toContainText("No Worker runs above this without your Yes on its card.");
+    await expect(hintOf(page, "workerCeiling")).toContainText("No session runs above this. Raise it here to go higher.");
     await shootScreenfuls(page, "desktop/repositories-routing");
     await shootRouting(page, "desktop/");
   });

@@ -275,7 +275,7 @@ pub(super) async fn fill_start(
         fence: &fence,
     };
     let mut prompt = start_prompt(facts, &place, &order.kind, tier)?;
-    // A new session after a FAIL, a `retry`'s step or the ceiling card's Yes (spec §8.6): the
+    // A new session after a FAIL or a `retry`'s step (spec §8.6): the
     // route's pending start, whatever kind this start is (a start taken back and made again
     // as a first start keeps it), hands the old Worker's work over.
     if let Some(pending) = handover_of(item) {

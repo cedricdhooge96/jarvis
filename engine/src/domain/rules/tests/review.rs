@@ -839,7 +839,7 @@ fn a_held_review_runs_before_the_push_once_the_guard_is_off() {
 }
 
 /// Fix round 1 (Minor 6): a Setup with no `review` row runs the built-in default, one Claude
-/// reviewer on another model.
+/// reviewer on the highest model.
 #[test]
 fn the_default_setup_runs_the_claude_reviewer() {
     let (state, mut inbox) = running();

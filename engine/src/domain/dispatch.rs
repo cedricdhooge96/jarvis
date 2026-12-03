@@ -597,7 +597,7 @@ pub(crate) struct WindowCheck<'a> {
 /// The cell a `kind` start of `item` would run on under `bounds` (spec §8.4 to §8.6), as the
 /// start's commit will make it (`worker::routes_committed`): an Agent's role cell (one step up
 /// once its own Worker escalated); the route's pending start (an escalation, a `retry`'s step,
-/// the ceiling card's grant); a fix round's new session on its PR's branch the fix cell; a
+/// an older store's grant, within the bounds); a fix round's new session on its PR's branch the fix cell; a
 /// cherry-pick its own `c2/medium`; else the route's next start, or the rated cell clamped and
 /// never above `c3/high`. None for an Item with no rating and no route.
 #[must_use]
@@ -643,7 +643,7 @@ pub(crate) fn start_cell(item: &Item, kind: &StartKind, bounds: &Bounds) -> Opti
 /// [`routing::started_unread`]'s; else what holds it: the hold rule ([`Held::Usage`], no card,
 /// whatever a card answered), the card's No until the reset ([`Held::Window`]), the probe first
 /// ([`Held::ReadsTheWindow`]), or the Usage card ([`Held::WindowCard`]). A start the Usage
-/// card's Yes (or the ceiling card's, which passes both) passed goes past the ask rule.
+/// card's Yes passed goes past the ask rule.
 ///
 /// # Errors
 ///

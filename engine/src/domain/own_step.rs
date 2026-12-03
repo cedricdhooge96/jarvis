@@ -212,13 +212,13 @@ pub fn fix_rounds_of(own: &OwnStep) -> usize {
 }
 
 /// The cell a fresh agent of `own` runs on: the step's model clamped to `bounds`, else the
-/// Item's Tier (already within them), else [`FRESH_DEFAULT`].
+/// Item's Tier, else [`FRESH_DEFAULT`], each within `bounds` (issue #108).
 #[must_use]
 pub fn fresh_tier(own: &OwnStep, item_tier: Option<Tier>, bounds: &Bounds) -> Tier {
     match own.settings.model {
         // The step's cell, within the repository's floor and ceiling (review M7).
         Some(ModelChoice::Cell { step }) => super::routing::clamp(step.tier(), bounds).0,
-        _ => item_tier.unwrap_or(FRESH_DEFAULT),
+        _ => super::routing::limit(item_tier.unwrap_or(FRESH_DEFAULT), bounds),
     }
 }
 

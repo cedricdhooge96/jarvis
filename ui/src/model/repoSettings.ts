@@ -157,7 +157,7 @@ export function c4Risk(label: string): string {
 }
 
 /** The line under the ceiling (spec §8.5): only the user's word passes it. */
-export const CEILING_LINE = "No Worker runs above this without your Yes on its card.";
+export const CEILING_LINE = "No session runs above this. Raise it here to go higher.";
 
 /**
  * The lines a model setting's row shows under its choice for `value` (spec §8.5): the ceiling's line, and the

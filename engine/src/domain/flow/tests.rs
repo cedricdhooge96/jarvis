@@ -120,7 +120,7 @@ fn the_five_built_in_flows_match_fixtures_flows_json() {
     for step in [S::Questions, S::Approaches, S::ShortDesign] {
         assert_eq!(decides(&brainstorm, step), Decides::AskMe);
     }
-    // The defaults are today's: one Claude reviewer on another model, blocking on Critical and
+    // The defaults are today's: one Claude reviewer on the highest model, blocking on Critical and
     // Important findings for two rounds; squash; the rater on c2 at high, facts.
     assert_eq!(
         serde_json::to_value(&feature.steps[&S::Review].options).unwrap(),

@@ -2724,7 +2724,10 @@ fn claim_67_an_automated_qa_run_drives_a_headless_chromium_through_npx() {
         fence: &FenceId::from_bytes([6, 7, 6, 7, 6, 7, 6, 7]),
     })
     .unwrap();
-    let argv = CliAgent::Claude.argv(&run_call(&folder_text));
+    let argv = CliAgent::Claude.argv(&run_call(
+        &folder_text,
+        &jarvis_engine::domain::repo_settings::RepoSettings::defaults().bounds(),
+    ));
     fact("67", "argv", format!("{:?}", &argv[1..]));
     let call_args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
 

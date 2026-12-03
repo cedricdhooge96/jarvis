@@ -1936,8 +1936,9 @@ fn stop_the_agent_closes_an_own_failure_card() {
 }
 
 /// An Item on its route's last cell under the default ceiling (`c3/high`), after-implement
-/// holding a Lint with no fix round: its first fail asks the ceiling card.
-fn at_the_ceiling_card() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
+/// holding a Lint with no fix round, after its first fail: blocked, with no card past the
+/// ceiling (issue #108).
+fn at_the_ceiling() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (mut state, inbox) = running_with(&json!([own(
         "o1",
         "afterImplement",
@@ -1959,34 +1960,27 @@ fn at_the_ceiling_card() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) 
         .state
         .unwrap();
     let failed = apply_at(&running, &inbox, &own_ran("o1", SHA, lint_failed())).unwrap();
-    let [qid] = failed.asked.as_slice() else {
-        panic!("the ceiling card: {:?} {:?}", failed.asked, failed.work)
-    };
-    assert!(qid.as_str().starts_with("ceiling-"), "{qid:?}");
-    (failed.state.clone().unwrap(), inbox, qid.clone())
+    assert!(
+        failed.asked.is_empty(),
+        "no card: {:?} {:?}",
+        failed.asked,
+        failed.work
+    );
+    (failed.state.clone().unwrap(), inbox)
 }
 
-/// After the ceiling card of an own step's escalation, the Item is blocked and its record is no
-/// longer Fixing (no session fixes it): the block reads as a built-in step's ceiling block does,
-/// the Worker's own failure, step 7's If it fails. A Try once's session that ends on a commit
-/// runs the step again.
+/// Issue #108: at the ceiling an own step's escalation has nothing above it, so the step's own
+/// If it fails takes the Item, as with no escalation left: blocked on the own step, its record
+/// no longer Fixing, and no built-in step's If it fails reads the block.
 #[test]
-fn the_ceiling_card_of_an_own_step_leaves_a_block_step_7_reads() {
-    let (blocked, inbox, qid) = at_the_ceiling_card();
+fn an_own_steps_fail_at_the_ceiling_takes_its_own_if_it_fails() {
+    let (blocked, _) = at_the_ceiling();
 
-    assert_eq!(item_of(&blocked).class, Class::Blocked);
+    let item = item_of(&blocked);
+    assert_eq!(item.class, Class::Blocked);
     assert_ne!(phase_of(&blocked, "o1"), Some(OwnPhase::Fixing));
-    assert_eq!(
-        crate::domain::rules::if_fails::failed_step(item_of(&blocked)),
-        Some(BuiltInStep::Implement)
-    );
-    // Try once: the session lands, ends on a commit and the step runs there again.
-    let (doc_id, doc) = answer_to(&blocked, &qid, "Try once on fable/high");
-    let tried = taken_patch(&blocked, &inbox, &doc_id, &doc);
-    let landed = apply_at(&tried.state.unwrap(), &inbox, &started(ITEM, false))
-        .unwrap()
-        .state
-        .unwrap();
-    let again = apply_at(&resumed(landed), &inbox, &ended(&format!("READY: {FIXED}"))).unwrap();
-    assert_eq!(again.work, [own_command("o1", FIXED)]);
+    assert!(crate::domain::rules::own_steps::blocked_on_an_own_step(
+        item
+    ));
+    assert_eq!(crate::domain::rules::if_fails::failed_step(item), None);
 }

@@ -6,7 +6,8 @@
 //! turn ends on
 //! (`READY:`, `QA:`, `FIXED:` with its replies and its disputes, issue #31, `QUESTION:`,
 //! `BLOCKED:`), and the report of a result that is not code above a `READY:`
-//! ([`NoCodeReport`], issue #90).
+//! ([`NoCodeReport`], issue #90). Issue #115: the PR text of a turn ([`pr_text_of_turn`]), a
+//! `FIXED:` end's too, which edits an open PR (`publish::edited_pr_text`).
 //!
 //! Pure: the Run's I/O (`work/workers.rs`) runs the argv this module gives through the Item's
 //! host's helper, with every prompt and text on stdin, never in argv. An id or sessionId read
@@ -188,17 +189,20 @@ pub(crate) fn tier_of(item: &Item, bounds: &Bounds) -> Option<Tier> {
 /// The Tier `item`'s Worker resumes on under `bounds` (a relay's copy, a gone row's copy, spec
 /// §8.6: a resume keeps its session's Tier): an Agent's as [`tier_of`] gives it; the Item's own
 /// Worker's the cell its session ran on ([`Route::ran_on`]), never the next start's cell, which
-/// the settings move while it is ended; with no route [`tier_of`]'s.
+/// the settings move while it is ended; with no route [`tier_of`]'s. Each within `bounds`
+/// (issue #108, `routing::limit`): a session that ran above a ceiling lowered since resumes on
+/// the ceiling, never above it (this replaces the ruling of 2026-11-15 that resumed it as is).
 #[must_use]
 pub(crate) fn resumed_tier_of(item: &Item, bounds: &Bounds) -> Option<Tier> {
     let agent = item
         .worker
         .as_ref()
         .is_some_and(|worker| worker.role.is_some());
-    match item.route.as_ref() {
+    let tier = match item.route.as_ref() {
         Some(route) if !agent => Some(route.ran_on()),
         _ => tier_of(item, bounds),
-    }
+    };
+    tier.map(|tier| routing::limit(tier, bounds))
 }
 
 /// The cell an Item with `route` and no live Worker shows: while `worker`, the Item's own
@@ -829,6 +833,30 @@ fn blocks_of(lines: &[&str], word: &str) -> Vec<(ThreadKey, String)> {
         .filter_map(|(key, text)| Some((key?, text.join("\n").trim().to_owned())))
         .filter(|(_, text)| !text.is_empty())
         .collect()
+}
+
+/// The PR text of a Worker's ended turn whose last text is `last_text` (issue #115): the lines
+/// above its last line, up to its first `Reply <key>:` or `Dispute <key>:` block line, trimmed.
+/// A `FIXED:` end carries its PR text there too.
+#[must_use]
+pub(crate) fn pr_text_of_turn(last_text: &str) -> String {
+    let lines: Vec<&str> = last_text.lines().collect();
+    let Some(last) = lines.iter().rposition(|line| !line.trim().is_empty()) else {
+        return String::new();
+    };
+    let above = &lines[..last];
+    let end = above
+        .iter()
+        .position(|line| {
+            [REPLY, DISPUTE].into_iter().any(|lead| {
+                line.trim()
+                    .strip_prefix(lead)
+                    .and_then(|rest| rest.split_once(':'))
+                    .is_some_and(|(key, _)| ThreadKey::new(key.trim()).is_some())
+            })
+        })
+        .unwrap_or(above.len());
+    above[..end].join("\n").trim().to_owned()
 }
 
 /// The first 12 characters of a commit SHA, as the lines name it.
@@ -1903,8 +1931,7 @@ pub enum StartKind {
     #[default]
     #[serde(alias = "noSkill")]
     First,
-    /// A new session of the Item's Worker after a FAIL, a `retry`'s step or the ceiling card's
-    /// Yes (spec §8.6), on its route's pending cell: its fill adds the route's hand-over note
+    /// A new session of the Item's Worker after a FAIL or a `retry`'s step (spec §8.6), on its route's pending cell: its fill adds the route's hand-over note
     /// ([`handover_of`]), so a start taken back and made again as a first start keeps it.
     Escalation {
         /// Why the earlier Worker stopped.
@@ -2102,6 +2129,8 @@ mod tests {
     });
 
     use std::path::{Path, PathBuf};
+
+    use super::pr_text_of_turn;
 
     use crate::domain::repo_settings::{ConflictWay, RepoSettings};
     use crate::domain::worker_question::QuestionLine;
@@ -4093,10 +4122,11 @@ mod tests {
     }
 
     /// Task 6b (spec §8.4): an Agent starts on its role's cell, `c3/medium` for the cause and
-    /// design Agents, under the ceiling (a ceiling below the cell wins), never on the rating's
-    /// nor the floor's; the Item's own Worker on its route's cell once it started.
+    /// design Agents, never on the rating's; within the bounds, class and effort each (issue
+    /// #108: a floor above the cell raises it, a ceiling below lowers it); the Item's own Worker
+    /// on its route's cell once it started.
     #[test]
-    fn an_agent_starts_on_its_role_cell_clamped_to_the_ceiling() {
+    fn an_agent_starts_on_its_role_cell_within_the_bounds() {
         use crate::domain::routing::{Bounds, LadderStep, Route};
         let bounds = |floor, ceiling| Bounds::capped(floor, ceiling);
         let mut entry = rated(ItemNumber::Int(7), "fix/7");
@@ -4105,8 +4135,8 @@ mod tests {
             entry.worker = Some(Worker::agent(role));
             for (floor, ceiling, expected) in [
                 (LadderStep::C1Medium, LadderStep::C3High, "c3/medium"),
-                (LadderStep::C3High, LadderStep::C4High, "c3/medium"),
-                (LadderStep::C1Medium, LadderStep::C2High, "c2/high"),
+                (LadderStep::C3High, LadderStep::C4High, "c3/high"),
+                (LadderStep::C1Medium, LadderStep::C2High, "c2/medium"),
                 (LadderStep::C1Medium, LadderStep::C1Medium, "c1/medium"),
             ] {
                 assert_eq!(
@@ -4562,5 +4592,21 @@ mod tests {
         )
         .unwrap();
         assert!(prompt.ends_with(&format!("{automatic}\n")), "{prompt}");
+    }
+
+    #[test]
+    fn the_pr_text_of_a_fixed_turn_stops_at_its_first_block() {
+        let text =
+            "Title: fix: sort\n\nIt sorts.\nReply T1:\nSorted.\nDispute R2:\nNo.\nFIXED: 3f9a2c1";
+
+        assert_eq!(pr_text_of_turn(text), "Title: fix: sort\n\nIt sorts.");
+    }
+
+    #[test]
+    fn the_pr_text_of_a_turn_with_no_block_is_all_above_its_last_line() {
+        assert_eq!(
+            pr_text_of_turn("Title: feat: a\n\nBody.\n\nREADY: 3f9a2c1\n"),
+            "Title: feat: a\n\nBody."
+        );
     }
 }

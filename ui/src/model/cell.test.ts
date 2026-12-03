@@ -292,6 +292,14 @@ describe("cellState: one case per state of board 0.1", () => {
     expect(cellState({ ...item, worker: { ...ON_HOST, state: "failed" } }, NO_FACTS)).toEqual(state("BLOCKED"));
   });
 
+  // Issue #114: the merge (or the skip) stops a live Worker, which the engine marks failed; the Item ended, so its
+  // cell is MERGED (or SKIPPED), never BLOCKED, whether its worktree was kept or removed.
+  test("an ended Item's stopped Worker shows the Item's class", () => {
+    expect(cellState({ ...item, class: "done", worker: { ...ON_HOST, state: "failed" } }, NO_FACTS)).toEqual(state("MERGED"));
+    expect(cellState({ ...item, class: "skipped", worker: { ...ON_HOST, state: "failed" } }, NO_FACTS)).toEqual(state("SKIPPED"));
+    expect(cellState({ ...item, class: "done", worker: { ...ON_HOST, state: "blocked" } }, NO_FACTS)).toEqual(state("MERGED"));
+  });
+
   test("a done Worker shows its class", () => {
     expect(cellState({ ...item, class: "done", worker: { ...ON_HOST, state: "done" } }, NO_FACTS)).toEqual(state("MERGED"));
   });

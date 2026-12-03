@@ -37,8 +37,8 @@ describe("where the reviewer CLIs are found (the probe's `reviewers`, helper 6)"
 
 describe("a reviewer's line", () => {
   const tools: ReviewerTools = { known: true, on: { codex: ["WSL Ubuntu"], gemini: [] } };
-  test("Claude: another model, or the model and effort it names; always a fresh session", () => {
-    expect(reviewerLine(CLAUDE, CLASSES, tools).words).toBe("Claude · another model · fresh session");
+  test("Claude: the highest model (issue #107), or the model and effort it names; always a fresh session", () => {
+    expect(reviewerLine(CLAUDE, CLASSES, tools).words).toBe("Claude · the highest model · fresh session");
     expect(reviewerLine({ kind: "claude", class: "c3", effort: "high" }, CLASSES, tools).words).toBe("Claude · opus · high · fresh session");
   });
   test("a command: the preset's words, and where it is found", () => {
@@ -66,7 +66,7 @@ describe("what + Add reviewer offers", () => {
     expect(prBotIsOff([CLAUDE, COPILOT])).toBe(false);
     expect(Object.keys(addOptions({ known: false, on: { codex: [], gemini: [] } }))).toEqual(["claude", "presets"]);
   });
-  test("Claude is offered in the board's order: haiku, sonnet, opus, fable, then another model (D2, L3 B)", () => {
+  test("Claude is offered in the board's order: haiku, sonnet, opus, fable, then the highest model (D2, L3 B)", () => {
     expect(addOptions({ known: false, on: { codex: [], gemini: [] } }).claude.map((each) => each.class)).toEqual(["c1", "c2", "c3", "c4", null]);
   });
 });

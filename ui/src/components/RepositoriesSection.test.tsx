@@ -93,7 +93,7 @@ test("the_floor_and_ceiling_rows_show_their_steps_by_label", async () => {
   expect(optionsOf("acme/demo", "workerFloor")).toEqual(steps);
   expect(optionsOf("acme/demo", "workerCeiling")).toEqual([...steps, "fable, high"]);
   expect(checked("acme/demo", "workerCeiling")).toBe("opus, high");
-  expect(hintOf("acme/demo", "Highest model")).toContain("No Worker runs above this without your Yes on its card.");
+  expect(hintOf("acme/demo", "Highest model")).toContain("No session runs above this. Raise it here to go higher.");
 });
 
 test("the_ceiling_row_states_the_c4_billing_risk", async () => {

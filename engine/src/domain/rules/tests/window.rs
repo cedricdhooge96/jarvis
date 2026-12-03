@@ -764,47 +764,6 @@ fn a_c4_retry_above_the_ask_rule_asks_the_window_card() {
     )));
 }
 
-/// Spec §8.6, call 27: when the ceiling card and the window would both ask, one card asks:
-/// the ceiling card, its evidence adding the window's line; its Yes passes both.
-#[test]
-fn the_ceiling_and_the_window_ask_one_card() {
-    let (state, inbox) = running_on_the_cell("c3/high");
-    let state = with_reading(state, Some(10), Some(85), NOW);
-    let (third, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), TEXT, None));
-
-    assert_eq!(
-        third
-            .asked
-            .iter()
-            .map(QuestionId::as_str)
-            .collect::<Vec<_>>(),
-        ["ceiling-acme-demo-15-1"]
-    );
-    let carded = third.state.unwrap();
-    let Question::Choice { evidence, .. } =
-        &carded.questions[&QuestionId::new("ceiling-acme-demo-15-1").unwrap()]
-    else {
-        panic!("a choice")
-    };
-    assert_eq!(
-        evidence,
-        "A fable call can bill usage credits without asking, on plans where fable usage does. \
-         The week is at 85 %."
-    );
-    let qid = QuestionId::new("ceiling-acme-demo-15-1").unwrap();
-
-    let (yes, _) = answered(
-        &carded,
-        &inbox,
-        &qid,
-        "Try once on fable/high",
-        &WindowFacts::default(),
-    );
-
-    assert_eq!(starts(&yes), ["acme-demo-15"], "{:?}", yes.work);
-    assert!(window_cards(&yes).is_empty(), "{:?}", yes.asked);
-}
-
 /// Spec §8.7, call 26: the rating call that ran on `c3` in place of `c4` writes its routing
 /// line, and nothing else.
 #[test]

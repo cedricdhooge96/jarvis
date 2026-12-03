@@ -144,6 +144,8 @@ mod plan_review;
 /// Task 9: the Worker gets the plan; no Worker of an Item planned first starts without one.
 mod plan_start;
 mod planner;
+/// Issue #115: the Worker changes its open PR's text through Jarvis.
+mod pr_body;
 mod pr_reads;
 /// P1 Task 10: the engine pushes the branch and opens the PR.
 mod publish;

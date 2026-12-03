@@ -75,9 +75,10 @@ fn a_try_is_stopped_at_twice_its_budget() {
     );
 }
 
-/// At the ceiling an over-time try asks the ceiling card and its live row is stopped alone.
+/// At the ceiling an over-time try stops: its live row is stopped alone, and no card offers a
+/// step past the ceiling (issue #108).
 #[test]
-fn an_over_time_try_at_the_ceiling_is_stopped_and_asks_the_card() {
+fn an_over_time_try_at_the_ceiling_is_stopped_with_no_card() {
     let (state, inbox) = running_on_the_cell("c3/high");
 
     let over = applied_at(&state, &inbox, &working_row(), &later(181)).unwrap();
@@ -95,7 +96,7 @@ fn an_over_time_try_at_the_ceiling_is_stopped_and_asks_the_card() {
             .iter()
             .map(QuestionId::as_str)
             .collect::<Vec<_>>(),
-        ["ceiling-acme-demo-15-1"]
+        Vec::<&str>::new()
     );
     let next = over.state.unwrap();
     assert_eq!(next.items[&item_id(ITEM)].class, Class::Blocked);

@@ -3808,9 +3808,10 @@ fn blocked_escalates_one_class_up_at_high_in_a_fresh_session() {
 
 /// Task 6c (spec §8.6): the escalated session blocks again for the same reason (answered No
 /// before: no proposal again); `c3/high` is the default ceiling, so nothing starts and the
-/// Item is `blocked` "<reason> (stopped at opus/high)" with the ceiling card.
+/// Item is `blocked` "<reason> (stopped at opus/high)", with no card past the ceiling (issue
+/// #108).
 #[test]
-fn a_second_blocked_at_the_ceiling_asks_the_ceiling_card() {
+fn a_second_blocked_at_the_ceiling_stops_with_no_card() {
     let site = Site::new();
     let fake = fake();
     // `fixtures/claude/workers/gh-5.json`: every turn ends `BLOCKED: <reason>`.
@@ -3823,23 +3824,16 @@ fn a_second_blocked_at_the_ceiling_asks_the_ceiling_card() {
 
     no_to_the_proposal(&mut engine, "acme-demo-17");
     let blocked = engine.until(|frame| {
-        item(frame, "acme-demo-17")["class"] == "blocked"
-            && frame["state"]["questions"]["ceiling-acme-demo-17-1"].is_object()
+        item(frame, "acme-demo-17")["next"]
+            == "the migration conflicts with #4 (stopped at opus/high)"
     });
 
-    let it = item(&blocked, "acme-demo-17");
-    assert_eq!(
-        it["next"],
-        "the migration conflicts with #4 (stopped at opus/high)"
-    );
-    let card = &blocked["state"]["questions"]["ceiling-acme-demo-17-1"];
-    assert_eq!(
-        card["question"],
-        "#17 stopped on opus/high: the migration conflicts with #4. Try once on fable/high?"
-    );
-    assert_eq!(
-        card["options"],
-        json!(["Leave it blocked", "Try once on fable/high"])
+    assert_eq!(item(&blocked, "acme-demo-17")["class"], "blocked");
+    let questions = blocked["state"]["questions"].as_object().unwrap();
+    assert!(
+        !questions.keys().any(|key| key.starts_with("ceiling-")),
+        "{:?}",
+        questions.keys()
     );
     assert_eq!(bg_of(&site, "gh-17").len(), 2);
 }
