@@ -190,6 +190,30 @@ pub fn qa_run_schema() -> String {
     .to_string()
 }
 
+/// What the run can do, in one sentence for the QA author's prompt (issue #139): the commands
+/// [`ToolPolicy::automated_qa`] lets its `Bash` run, read from that rule, so the plan the author
+/// writes and the run that drives it cannot drift apart.
+#[must_use]
+pub(crate) fn run_limits() -> String {
+    let policy = ToolPolicy::automated_qa("/");
+    let commands: Vec<String> = policy
+        .bash_commands()
+        .iter()
+        .map(|command| format!("`{command}`"))
+        .collect();
+    let commands = match commands.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => "no command".to_owned(),
+    };
+    format!(
+        "Run automated QA may drive this plan in a headless browser at that URL. It runs \
+         {commands} only (the browser and its script) and reads and writes only its own work \
+         folder: it runs no other command (a package manager, a test runner, a build) and reads \
+         no file of the worktree."
+    )
+}
+
 /// The run's call: the QA author's cell ([`RoutedRole::QaAuthor`]) within the repository's
 /// `bounds` (issue #108), its answer in
 /// [`qa_run_schema`], with [`QA_RUN_BUDGET`] and [`ToolPolicy::automated_qa`] on the work folder

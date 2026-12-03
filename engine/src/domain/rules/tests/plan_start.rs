@@ -34,6 +34,7 @@ fn work_plan(approved: bool) -> WorkPlan {
         approved: approved.then_some(PlanApprover::User),
         shortened: false,
         tools_sent_back: false,
+        size_sent_back: false,
         decisions: Vec::new(),
         resume_working: false,
         resume_landed_at: None,

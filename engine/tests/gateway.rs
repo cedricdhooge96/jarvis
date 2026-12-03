@@ -1500,13 +1500,19 @@ fn a_bind_failure_shows_in_gateway_error_and_the_engine_runs_on() {
 fn with_no_web_root_turning_the_gateway_on_shows_no_web_root() {
     let mut engine = Engine::spawn(None);
     engine.hello();
-    let port = free_port();
+    // Held, not listening, for the whole test: a port `free_port` hands back can be bound by
+    // another test's engine before the connect below, which then reaches that engine. Bound
+    // here, no one else can listen on it, and an engine that tried would say "cannot listen".
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let port = held.local_addr().unwrap().port();
 
     engine.call(json!({"type": "gateway.set", "enabled": true, "port": port}));
 
     let snapshot = engine.snapshot_where(|snapshot| snapshot["gateway"]["error"].is_string());
     assert_eq!(snapshot["gateway"]["error"], "no web root");
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    drop(held);
 }
 
 /// Before the shell's `hello` a socket gets no snapshot and its requests do not reach the

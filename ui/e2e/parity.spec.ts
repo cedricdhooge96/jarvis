@@ -1383,7 +1383,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       expect(running).toBe(0);
       await expect(page.getByTestId("core")).toHaveText("17NEED YOU");
       await expect(page.getByTestId("countdown")).toHaveCount(0);
-      await expect(page.locator("[data-part=counts]")).toHaveText("17 need you · 3 working · 17 waiting · 3 blocked · 2 done today");
+      await expect(page.locator("[data-part=counts]")).toHaveText("17 need you · 3 working · 17 waiting · 3 blocked · 2 done today · updated 10:00");
       // Issue #102: the agents that run against the machines' agents at once (#21's session is idle).
       await expect(page.locator("[data-part=usage]")).toHaveText("5h 64% · 7d 38% · agents 3 of 3");
       await expect(page.locator("[data-part=agent]")).toHaveCount(0);

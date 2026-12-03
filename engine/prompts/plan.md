@@ -53,7 +53,9 @@ fewer** together. The project's rules name the card fields, their order and the 
 this Item's flow, and they win over this shape. Write the card fields in Simplified Technical
 English (short sentences, one idea in each, the active voice). Write `none` in a field you
 cannot fill. A card over the limit comes back to you once to shorten. The detail is for the
-Worker and the reviewer, and has no word limit.
+Worker and the reviewer. The whole plan, card and detail, is at most 32 KiB (32,768 bytes); keep
+it under 24 KiB so a revision still fits. A plan over 32 KiB comes back to you once to shorten,
+then blocks the Item.
 
 ```
 ## Outcome
