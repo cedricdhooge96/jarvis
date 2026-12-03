@@ -35,6 +35,7 @@ use super::board::{IssueKey, Nodes, PullRequestState};
 use super::fix_round;
 use super::ids::{RepoName, Timestamp};
 use super::item::{GateWord, PrWait, WaitOwner};
+use super::repo_setup::Reviewers;
 
 /// The comment author associations that give write access to the repository.
 const WRITERS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
@@ -1535,18 +1536,45 @@ fn wait(owner: WaitOwner, who: Option<&str>, text: impl Into<String>) -> PrWait 
 #[cfg(test)]
 #[must_use]
 pub(crate) fn hud_of(facts: &PrFacts) -> PrHud {
-    hud_of_with(facts, true)
+    hud_of_with(
+        facts,
+        &PrBasis {
+            follow: true,
+            reviewers: Reviewers::Codeowners,
+        },
+    )
 }
+
+/// The user's merge on a repository whose branch rules ask no review.
+const NO_REVIEW_REQUIRED: &str = "You decide the merge: the repository requires no review";
+
+/// `BLOCKED` with no review asked of anyone: a branch rule that is not a review holds the merge.
+const BRANCH_RULE_HOLDS: &str = "GitHub holds the merge: a branch rule other than a review";
+
+/// GitHub requires a review and the Setup's Reviewers is None: where to change it.
+const REVIEW_REQUIRED_NONE_NAMED: &str = "GitHub requires a review and the Setup's Reviewers is None: name one in Settings › Repositories › Setup, or approve it yourself";
 
 /// Why a fix or a resolve is the user's while the flow's step 12 is switched off (P4 Task 3,
 /// Ruling R3): Jarvis sends none.
 pub(crate) const FOLLOW_IS_OFF: &str = "Follow CI and reviews is switched off";
 
-/// [`hud_of`], `follow` whether the Item's step 12 runs: while it does not, the fixes and the
-/// agreed threads Jarvis would see to are the user's move (P4 Task 3, fix round 2), so the PR
-/// waits on the user, not on Jarvis.
+/// What the HUD's view of a PR reads beside the PR's facts.
+#[derive(Debug, Clone)]
+pub(crate) struct PrBasis {
+    /// Whether the Item's step 12 runs: while it does not, the fixes and the agreed threads
+    /// Jarvis would see to are the user's move (P4 Task 3, fix round 2), so the PR waits on the
+    /// user, not on Jarvis.
+    pub follow: bool,
+    /// The repository's Setup row `reviewers`: with `None`, a review GitHub requires is a
+    /// reviewer nobody names, and the words say where to change it (issue #141).
+    pub reviewers: Reviewers,
+}
+
+/// [`hud_of`] with its `basis`.
 #[must_use]
-pub(crate) fn hud_of_with(facts: &PrFacts, follow: bool) -> PrHud {
+pub(crate) fn hud_of_with(facts: &PrFacts, basis: &PrBasis) -> PrHud {
+    let PrBasis { follow, reviewers } = basis;
+    let follow = *follow;
     let is_conflict =
         facts.mergeable == Mergeable::Conflicting || facts.merge_state == MergeStateStatus::Dirty;
     let is_running = facts.checks.pending > 0 || facts.checks_truncated;
@@ -1595,20 +1623,20 @@ pub(crate) fn hud_of_with(facts: &PrFacts, follow: bool) -> PrHud {
 
     PrHud {
         gates: [g1, g2, g3],
-        wait: move_of(facts, (&fixes, follow), g2, g3),
+        wait: move_of(facts, (&fixes, follow), (g2, g3), reviewers),
     }
 }
 
 /// Whose move, first match: Jarvis fixes; Jarvis resolves the agreed threads; another opener
 /// answers a replied thread; the user resolves its own replied thread (the engine's reply
-/// answered it, and no one else may agree); the reviewer approves; the user names a reviewer or decides a merge without
+/// answered it, and no one else may agree); the reviewer approves; the user names a reviewer (with the Setup's Reviewers `None`, the words say where to change it; with no review rule and no request, no reviewer is missing and the merge is the user's, issue #141) or decides a merge without
 /// the reviews; the checks run; else the user decides the merge (the MERGE? card asks: no merge
 /// starts without the user's "Merge now", Ruling 2-R27).
 fn move_of(
     facts: &PrFacts,
     (fixes, follow): (&[String], bool),
-    g2: GateWord,
-    g3: GateWord,
+    (g2, g3): (GateWord, GateWord),
+    reviewers: &Reviewers,
 ) -> PrWait {
     fn first(list: &[String]) -> Option<&str> {
         list.first().map(String::as_str)
@@ -1681,11 +1709,7 @@ fn move_of(
             ),
         )
     } else if g3 == GateWord::Wait && facts.review.is_none() && !facts.approved_on_head.is_empty() {
-        wait(
-            WaitOwner::You,
-            None,
-            "You decide the merge: the repository requires no review",
-        )
+        wait(WaitOwner::You, None, NO_REVIEW_REQUIRED)
     } else if let (GateWord::Wait, Some(reviewer)) = (g3, first(&facts.requested)) {
         wait(
             WaitOwner::Reviewer,
@@ -1698,6 +1722,8 @@ fn move_of(
             None,
             "A second reviewer approves the head",
         )
+    } else if let (GateWord::Wait, Some(unasked)) = (g3, unasked_review(facts, g2, reviewers)) {
+        unasked
     } else if g3 == GateWord::Wait {
         wait(WaitOwner::You, None, "You name a reviewer")
     } else if g2 == GateWord::Run {
@@ -1706,6 +1732,29 @@ fn move_of(
         wait(WaitOwner::Ci, None, "Checks have not started")
     } else {
         wait(WaitOwner::You, None, "You decide the merge")
+    }
+}
+
+/// The wait of a PR that no approval, no request and no reviewer of a thread stands behind
+/// (issue #141), or none while a reviewer can be named. No review rule on the repository: no
+/// reviewer is missing, so the checks, GitHub's other rules or the user's merge are the move.
+/// A review GitHub requires while the Setup's Reviewers is `None`: the words say where to change
+/// it.
+fn unasked_review(facts: &PrFacts, g2: GateWord, reviewers: &Reviewers) -> Option<PrWait> {
+    if facts.review.is_none() && facts.awaiting.is_empty() {
+        Some(if g2 == GateWord::Run {
+            wait(WaitOwner::Ci, None, "Checks are running")
+        } else if g2 == GateWord::Na {
+            wait(WaitOwner::Ci, None, "Checks have not started")
+        } else if facts.merge_state == MergeStateStatus::Blocked {
+            wait(WaitOwner::You, None, BRANCH_RULE_HOLDS)
+        } else {
+            wait(WaitOwner::You, None, NO_REVIEW_REQUIRED)
+        })
+    } else if *reviewers == Reviewers::None {
+        Some(wait(WaitOwner::You, None, REVIEW_REQUIRED_NONE_NAMED))
+    } else {
+        None
     }
 }
 
@@ -1893,6 +1942,85 @@ mod tests {
         assert_eq!(
             (facts.changed_files, facts.additions, facts.deletions),
             (5, 182, 12)
+        );
+    }
+
+    /// Issue #141: "no review and no request" on a repository whose branch rules ask no review
+    /// (`reviewDecision: null`): nobody is asked and nobody approved, so no reviewer is missing.
+    /// The merge is the user's ("You are the only check"): the MERGE? card asks it.
+    fn no_review_rule(edit: impl FnOnce(&mut Value)) -> PrFacts {
+        let mut case = case("no review and no request");
+        case["pr"]["reviewDecision"] = Value::Null;
+        edit(&mut case["pr"]);
+        open(&case)
+    }
+
+    #[test]
+    fn a_repository_that_asks_no_review_never_waits_on_naming_a_reviewer() {
+        let facts = no_review_rule(|_| {});
+        assert_eq!(facts.review, None);
+
+        assert_eq!(
+            hud_of(&facts).wait,
+            wait(
+                WaitOwner::You,
+                None,
+                "You decide the merge: the repository requires no review"
+            )
+        );
+    }
+
+    #[test]
+    fn a_repository_that_asks_no_review_waits_on_its_checks_first() {
+        let mut facts = no_review_rule(|_| {});
+        facts.checks.pending = 1;
+        facts.checks.pass = 1;
+        facts.gates[1] = false;
+
+        assert_eq!(
+            hud_of(&facts).wait,
+            wait(WaitOwner::Ci, None, "Checks are running")
+        );
+    }
+
+    /// Branch rules hold the merge (`BLOCKED`) with no review asked of anyone: the user's move,
+    /// and the words name GitHub's rules, not a reviewer.
+    #[test]
+    fn a_blocked_merge_with_no_review_rule_names_the_branch_rules() {
+        let facts = no_review_rule(|pr| pr["mergeStateStatus"] = json!("BLOCKED"));
+
+        assert_eq!(
+            hud_of(&facts).wait,
+            wait(
+                WaitOwner::You,
+                None,
+                "GitHub holds the merge: a branch rule other than a review"
+            )
+        );
+    }
+
+    /// Issue #141: GitHub asks a review, the Setup's Reviewers is None, so Jarvis names nobody:
+    /// the words say where to change it.
+    #[test]
+    fn a_required_review_with_reviewers_none_says_where_to_name_one() {
+        let facts = open(&case("no review and no request"));
+        assert_eq!(facts.review, Some(ReviewDecision::ReviewRequired));
+        let basis = |reviewers| PrBasis {
+            follow: true,
+            reviewers,
+        };
+
+        assert_eq!(
+            hud_of_with(&facts, &basis(Reviewers::None)).wait,
+            wait(
+                WaitOwner::You,
+                None,
+                "GitHub requires a review and the Setup's Reviewers is None: name one in Settings › Repositories › Setup, or approve it yourself"
+            )
+        );
+        assert_eq!(
+            hud_of_with(&facts, &basis(Reviewers::Codeowners)).wait,
+            wait(WaitOwner::You, None, "You name a reviewer")
         );
     }
 

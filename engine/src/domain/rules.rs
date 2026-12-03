@@ -156,7 +156,7 @@ use super::plan_card;
 use super::plan_files;
 use super::plan_review;
 use super::planner::{self, StartPlan, WorkPlan};
-use super::pr_facts::{MergeMethod, PrFacts, PrRead, hud_of_with};
+use super::pr_facts::{MergeMethod, PrBasis, PrFacts, PrRead, hud_of_with};
 use super::pr_merge::{self, BranchDeletion, MergeAsk, MergeOrder, MergeOutcome};
 use super::pr_template;
 use super::probe::{
@@ -3470,8 +3470,7 @@ fn pr_read(
     if let PrRead::Merged { closes, .. } = read {
         return merged_read(state, inbox, id, number, closes, ctx);
     }
-    // Step 12 off (Ruling R3): the PR's fixes are the user's move, not Jarvis's.
-    let follow = jarvis_follows(state, inbox, id, read);
+    let basis = pr_basis(state, inbox, (id, &was.repo), read);
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
     let mut work = Vec::new();
@@ -3486,16 +3485,16 @@ fn pr_read(
         // A block of the Run's stands (Ruling 3B-P11): its PR's facts are written, its `next`
         // is why it is blocked, and no step is taken.
         PrRead::Open(facts) if item.class == Class::Blocked => {
-            pr_facts_read(item, (facts, follow));
+            pr_facts_read(item, (facts, &basis));
         }
         // A restart in a fix round's replies (P1 Task 11): the read says which landed.
         PrRead::Open(facts) if item.next.as_deref() == Some(fix_round::ANSWERS_CHECKING) => {
-            pr_facts_read(item, (facts, follow));
+            pr_facts_read(item, (facts, &basis));
             work = answers_checked(id, item, facts, now);
         }
         PrRead::Open(facts) => {
             let no_checks_seen = pr_merge::no_checks_read_before(was.pr.as_ref(), facts);
-            opened_read(item, (facts, follow), now);
+            opened_read(item, (facts, &basis), now);
             let ci_did_not_start = zero_checks_read_twice(item, facts, no_checks_seen, now);
             let read = FollowedRead {
                 number,
@@ -3562,6 +3561,21 @@ fn closed(
     item.class = Class::Skipped;
     item.next = Some(String::new());
     skip_clean_up(state, id, item, ctx)
+}
+
+/// What the HUD's view of Item `id`'s PR on `repo` reads beside its facts: whether Jarvis fixes
+/// ([`jarvis_follows`], the PR's fixes are the user's move with step 12 off) and the Setup's
+/// reviewers (with none, a review GitHub requires has no one to name, issue #141).
+fn pr_basis(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, repo): (&ItemId, &str),
+    read: &PrRead,
+) -> PrBasis {
+    PrBasis {
+        follow: jarvis_follows(state, inbox, id, read),
+        reviewers: setup_of(state, inbox, repo).reviewers.value,
+    }
 }
 
 /// Whether Jarvis fixes Item `id`'s PR on this `read` (`pr_read`): not with step 12 off (Ruling
@@ -6041,11 +6055,11 @@ fn escalated_round(item: &mut Item, limit: &str, last: &str, inbox: &BTreeMap<In
 
 /// What an open PR's `facts` write on its `item`: `pr.review` (GitHub's word as a string at
 /// this boundary), G1 to G3 and `pr.wait` as [`hud_of_with`] gives them (the wait the user's
-/// while step 12 is off, `follow` false), G4 `na` for an Item with
+/// while step 12 is off, `basis.follow` false), G4 `na` for an Item with
 /// no design (else as it stood: Task 11 writes it), `pr.head` and `pr.fork`; `next`
 /// [`follow::PR_IS_A_DRAFT`] while a draft, cleared once it is not.
-fn opened_read(item: &mut Item, (facts, follow): (&PrFacts, bool), now: &Timestamp) {
-    pr_facts_read(item, (facts, follow));
+fn opened_read(item: &mut Item, (facts, basis): (&PrFacts, &PrBasis), now: &Timestamp) {
+    pr_facts_read(item, (facts, basis));
     // The PR the publish opened is read: the follow's step (P1 Task 10).
     if item.step == Some(FlowStep::Publish) {
         enter_step(item, Some(FlowStep::Follow), now);
@@ -6083,8 +6097,8 @@ fn merge_step(
 /// What an open PR's `facts` write on `item`'s `pr`, its `next` untouched ([`opened_read`]):
 /// also its head branch, and a fork's name, which an escalation in a fix round starts on
 /// (3B-U3).
-fn pr_facts_read(item: &mut Item, (facts, follow): (&PrFacts, bool)) {
-    let hud = hud_of_with(facts, follow);
+fn pr_facts_read(item: &mut Item, (facts, basis): (&PrFacts, &PrBasis)) {
+    let hud = hud_of_with(facts, basis);
     let designed = item
         .rating
         .as_ref()
