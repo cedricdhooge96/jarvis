@@ -113,6 +113,9 @@ mod delivery;
 
 mod qa_author;
 
+/// Issue #77: per change, manual QA or none, and the user's override.
+mod qa_need;
+
 /// Issue #84: the QA readiness check and Restart the QA server.
 mod qa_ready;
 

@@ -50,7 +50,8 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (39: issue #85, the QA plan's mode: the Setup row `previewServer` and the QA card's `serve`;
+/// (40: issue #77, the QA card's `qaDecision`: whether the change needs manual QA and why; 39
+/// was issue #85, the QA plan's mode: the Setup row `previewServer` and the QA card's `serve`;
 /// 38 was issue #83, the QA server's port and environment values: the Setup rows `serverEnv`
 /// and `qaPort`; 37 was issue #84, the QA readiness check: the Setup row `qaReady`, the QA card's `ready` and
 /// the commands `checkQaServer` and `restartQaServer`; 36 was issue #95, a QA test's `kept` (a
@@ -66,7 +67,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 40;
+pub const PROTOCOL_VERSION: u32 = 41;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -244,6 +245,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.labels.clear();
     item.assigned_to_others.clear();
     item.changed_paths = None;
+    item.qa_decision = None;
     item.left_blocked = false;
     item.route = None;
     item.plan = None;
@@ -2711,10 +2713,15 @@ mod tests {
             39,
             "18f01cb883ebb9254a5d62ee6da37f17539b8e5c6510e3c552b284dc3e7096f5",
         ),
-        // Issue #114: the `settings` doc's `keepWorktrees`.
+        // Issue #77: the QA card's `qaDecision`.
         (
             40,
-            "512008aeca094305d8b36632a61be2bb576e3154aeeed4f6a9ffef27d37fc75c",
+            "719a9dcc77d3a5882b146fd14307193aadaa87f0cb6c94a4a25438e1c8e1ff00",
+        ),
+        // Issue #114: the `settings` doc's `keepWorktrees`.
+        (
+            41,
+            "cd5a8c90e9206df98080ad0879b5ebe6425367c0034cb9bf225e9552e40836a4",
         ),
     ];
 

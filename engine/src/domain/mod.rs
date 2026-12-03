@@ -74,6 +74,7 @@ pub(crate) mod probe;
 pub mod prompt;
 pub mod publish;
 pub mod qa;
+pub mod qa_need;
 pub mod qa_port;
 pub mod qa_preview;
 pub mod qa_ready;
