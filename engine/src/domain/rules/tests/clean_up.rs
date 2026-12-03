@@ -165,6 +165,39 @@ fn a_merge_cleans_up_after_the_stop() {
     assert_eq!(patch.work, vec![clean(false)], "{:?}", patch.work);
 }
 
+/// Issue #114: with "Keep worktrees after merge" on (a taken `settings` doc), the merge stops
+/// the Worker and cleans up nothing: no card, the worktree kept with its line, the Item done.
+#[test]
+fn keep_worktrees_after_merge_asks_nothing_and_keeps_the_worktree() {
+    let (state, mut inbox) = in_review();
+    inbox.insert(
+        id("1793353500000-settings-k"),
+        serde_json::from_value(json!({
+            "kind": "settings",
+            "keepWorktrees": true,
+            "at": NOW,
+            "doneAt": NOW,
+            "note": null
+        }))
+        .unwrap(),
+    );
+
+    let patch = apply_at(&state, &inbox, &merged_of(31)).unwrap();
+
+    assert!(clean_ups(&patch).is_empty(), "{:?}", patch.work);
+    assert_eq!(stop_of(&patch), (JOB, None), "{:?}", patch.work);
+    assert!(patch.asked.is_empty(), "{:?}", patch.asked);
+    let next = patch.state.unwrap();
+    let it = &next.items[&item_id(ITEM)];
+    assert_eq!(it.class, Class::Done);
+    assert_eq!(it.step, None);
+    assert!(
+        lines(&next).contains(&"kept the worktree of gh-15".to_owned()),
+        "{:?}",
+        lines(&next)
+    );
+}
+
 /// Fix round 1, minor 2: a Worker still starting at the merge (live, no job id) is not
 /// cleaned up, and its line says why.
 #[test]
@@ -322,6 +355,8 @@ fn keep_keeps() {
     let next = patch.state.unwrap();
     assert!(lines(&next).contains(&"kept the worktree of gh-15".to_owned()));
     assert_eq!(next.items[&item_id(ITEM)].step, None);
+    // Issue #114: the Item stays done after Keep (the HUD reads MERGED, never BLOCKED).
+    assert_eq!(next.items[&item_id(ITEM)].class, Class::Done);
     assert!(patch.inbox[&doc_id].done_at().is_some());
 }
 

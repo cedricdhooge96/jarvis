@@ -269,6 +269,13 @@ rateAskAbove?: number,
  */
 questionsAtOnce?: number, 
 /**
+ * Keep worktrees after merge (issue #114): on, a merge stops the Item's Worker and
+ * keeps each of its worktrees (the line `kept the worktree of <name>`), asking no
+ * clean-up card; absent or false: the merge cleans up ([`keeps_worktrees`]). Part of the
+ * same whole layer.
+ */
+keepWorktrees?: boolean, 
+/**
  * When the HUD wrote it.
  */
 at: Timestamp, 

@@ -297,6 +297,25 @@ pub(crate) fn questions_at_once(inbox: &BTreeMap<InboxId, InboxDoc>) -> u16 {
         .unwrap_or(QUESTIONS_AT_ONCE)
 }
 
+/// Whether a merge keeps the Item's worktrees (issue #114, "Keep worktrees after merge"): the
+/// newest taken `settings` doc's `keepWorktrees` (the doc a whole layer, as for
+/// [`rate_ask_above`]), else off.
+#[must_use]
+pub(crate) fn keeps_worktrees(inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
+    inbox
+        .iter()
+        .filter(|(_, doc)| doc.done_at().is_some())
+        .filter_map(|(id, doc)| match doc {
+            InboxDoc::Settings { keep_worktrees, .. } => {
+                Some((doc.taking_order(id), *keep_worktrees))
+            }
+            _ => None,
+        })
+        .max_by(|(left, _), (right, _)| left.cmp(right))
+        .and_then(|(_, keep)| keep)
+        .unwrap_or(false)
+}
+
 impl UsageRules {
     /// A threshold outside [`USAGE_PERCENT`], if one is.
     fn percent_out_of_range(self) -> Option<u8> {
@@ -542,6 +561,13 @@ pub enum InboxDoc {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         questions_at_once: Option<u16>,
+        /// Keep worktrees after merge (issue #114): on, a merge stops the Item's Worker and
+        /// keeps each of its worktrees (the line `kept the worktree of <name>`), asking no
+        /// clean-up card; absent or false: the merge cleans up ([`keeps_worktrees`]). Part of the
+        /// same whole layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        keep_worktrees: Option<bool>,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.
@@ -1257,7 +1283,7 @@ mod rules {
 
     use super::{
         CommandType, InboxDoc, InboxDocError, QUESTIONS_AT_ONCE, RATE_ASK_ABOVE, inbox_names_asset,
-        questions_at_once, rate_ask_above,
+        keeps_worktrees, questions_at_once, rate_ask_above,
     };
     use crate::domain::{AssetId, InboxId, QuestionId, Timestamp};
     use serde_json::{Value, json};
@@ -1572,6 +1598,31 @@ mod rules {
             taken(Value::Null, "2026-11-20T11:00:00.000Z"),
         );
         assert_eq!(questions_at_once(&inbox), QUESTIONS_AT_ONCE);
+    }
+
+    /// Issue #114: "Keep worktrees after merge" is off until the newest taken `settings` doc
+    /// turns it on; a newer doc that names none turns it off again (the doc is a whole layer).
+    #[test]
+    fn keep_worktrees_is_off_until_the_newest_doc_turns_it_on() {
+        let taken = |keep: Value, at: &str| {
+            let mut entry = json!({"kind": "settings", "at": at, "doneAt": at, "note": null});
+            if !keep.is_null() {
+                entry["keepWorktrees"] = keep;
+            }
+            serde_json::from_value::<InboxDoc>(entry).unwrap()
+        };
+        let mut inbox = BTreeMap::new();
+        assert!(!keeps_worktrees(&inbox));
+        inbox.insert(
+            InboxId::new("1793353500000-settings-a").unwrap(),
+            taken(json!(true), "2026-11-20T10:00:00.000Z"),
+        );
+        assert!(keeps_worktrees(&inbox));
+        inbox.insert(
+            InboxId::new("1793353600000-settings-b").unwrap(),
+            taken(Value::Null, "2026-11-20T11:00:00.000Z"),
+        );
+        assert!(!keeps_worktrees(&inbox));
     }
 
     fn command(extra: &Value) -> InboxDoc {

@@ -4,7 +4,7 @@ import type { UsageRules } from "../../protocol/generated/UsageRules";
 import { applySteps } from "./apply";
 import { stage, EMPTY_DRAFT, refusal } from "./draft";
 import { unsendable } from "./rows";
-import { agentsKey, holdRows, QUESTIONS_KEY, questionsAtOnceOf, RATE_ASK_KEY, rateAskAboveOf, ruleAtKey, ruleOnKey, usageMeters, usageRulesOf } from "./limits";
+import { agentsKey, holdRows, KEEP_WORKTREES_KEY, keepWorktreesOf, QUESTIONS_KEY, questionsAtOnceOf, RATE_ASK_KEY, rateAskAboveOf, ruleAtKey, ruleOnKey, usageMeters, usageRulesOf } from "./limits";
 import { settingsOf } from "./settings";
 import { hostOf, itemOf, settingsDoc, viewOf } from "./test-support";
 
@@ -148,6 +148,40 @@ describe("the rating Questions at once (issue #13)", () => {
     expect(refusal(questions, "20")).toBeNull();
     expect(refusal(questions, "0")).toBe("A whole number from 1 to 20.");
     expect(refusal(questions, "21")).toBe("A whole number from 1 to 20.");
+  });
+});
+
+describe("keep worktrees after merge (issue #114)", () => {
+  test("it is off unless the newest settings doc turns it on: the doc is a whole layer", () => {
+    expect(keepWorktreesOf([])).toBe(false);
+    const older = settingsDoc({ keepWorktrees: true }, "2026-11-10T08:00:00.000Z", "a");
+    expect(keepWorktreesOf([older])).toBe(true);
+    const newer = settingsDoc({ rateAskAbove: 25 }, "2026-11-10T09:00:00.000Z", "b");
+    expect(keepWorktreesOf([newer, older])).toBe(false);
+  });
+
+  test("a desktop sets it; a remote tab has none (the settings doc is the desktop's, §10 rule 7)", () => {
+    const of = (role: "desktop" | "remote") => settingsOf(viewOf({ role, inbox: [settingsDoc({ keepWorktrees: true })] })).find((each) => each.key === KEEP_WORKTREES_KEY);
+    expect([of("desktop")?.live, of("desktop")?.source, of("desktop")?.label]).toEqual([true, "set", "Keep worktrees after merge"]);
+    expect(of("remote")).toBeUndefined();
+  });
+
+  test("Apply writes it with the values that hold, left out when off, and another change keeps it", () => {
+    const view = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, questionsAtOnce: 2 })] });
+    const keep = settingsOf(view).find((each) => each.key === KEEP_WORKTREES_KEY)!;
+    const doc = (fields: object) => ({ kind: "settings", ...fields, at: new Date(NOW).toISOString(), doneAt: null, note: null });
+    expect(applySteps(view, stage(EMPTY_DRAFT, keep, true), NOW)).toEqual([
+      { keys: [KEEP_WORKTREES_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 70, holdAbove: 95, holdNewAbove: 80 }, questionsAtOnce: 2, keepWorktrees: true }) } },
+    ]);
+    const on = viewOf({ inbox: [settingsDoc({ usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 }, keepWorktrees: true })] });
+    const questions = settingsOf(on).find((each) => each.key === QUESTIONS_KEY)!;
+    expect(applySteps(on, stage(EMPTY_DRAFT, questions, "6"), NOW)).toEqual([
+      { keys: [QUESTIONS_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 }, questionsAtOnce: 6, keepWorktrees: true }) } },
+    ]);
+    const off = settingsOf(on).find((each) => each.key === KEEP_WORKTREES_KEY)!;
+    expect(applySteps(on, stage(EMPTY_DRAFT, off, false), NOW)).toEqual([
+      { keys: [KEEP_WORKTREES_KEY], send: { kind: "doc", doc: doc({ usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 } }) } },
+    ]);
   });
 });
 

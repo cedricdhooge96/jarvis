@@ -70,7 +70,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 42;
+pub const PROTOCOL_VERSION: u32 = 43;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2730,6 +2730,11 @@ mod tests {
         (
             42,
             "d53de98638c2b3187a1647238b1f4f3615c222e8fe26aa4413a850e75bcbda1c",
+        ),
+        // Issue #114: the `settings` doc's `keepWorktrees`.
+        (
+            43,
+            "68489cdab3c6479b1c210e36f42f46795e28e0327d34fd10a0b791b73f585775",
         ),
     ];
 
