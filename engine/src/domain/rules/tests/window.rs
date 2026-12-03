@@ -1102,6 +1102,28 @@ fn near_the_limit_a_new_item_does_not_start() {
     );
 }
 
+/// Issue #96: the Usage card's Yes makes a route on an Item that never started; it is still new
+/// work, so near the five-hour limit it waits.
+#[test]
+fn near_the_limit_a_usage_cards_yes_does_not_start_new_work() {
+    let (state, inbox) = past_gate_at("c1/medium", 81);
+    let asked = settled(&state, &inbox, &WindowFacts::default());
+    assert_eq!(
+        window_cards(&asked),
+        ["usage-acme-demo-15-1", "usage-acme-demo-16-1"]
+    );
+    let carded = with_reading(asked.state.unwrap(), Some(85), Some(81), NOW);
+    let qid = QuestionId::new("usage-acme-demo-15-1").unwrap();
+
+    let (yes, _) = answered(&carded, &inbox, &qid, "Yes", &WindowFacts::default());
+
+    assert_eq!(starts(&yes), [] as [&str; 0], "{:?}", yes.work);
+    assert_eq!(
+        next_of(yes.state.as_ref().unwrap(), "acme-demo-15"),
+        Some("usage above 80 % of five hours: new Items wait")
+    );
+}
+
 /// Issue #96: near the five-hour limit the budget that stays goes to the work already started:
 /// the `retry` of an Item whose Worker ran (its escalation's start failed) still starts.
 #[test]

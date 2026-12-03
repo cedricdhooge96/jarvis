@@ -1040,6 +1040,14 @@ impl Route {
         self.window_held_until.as_ref()
     }
 
+    /// Whether a session of the Item's Worker ever landed on this route ([`Route::start_landed`],
+    /// or an escalation counted, for a route stored before `ranOn`). A route the Usage card's
+    /// answer made before any start has none (issue #96).
+    #[must_use]
+    pub fn ran(&self) -> bool {
+        self.ran_on.is_some() || self.escalations > 0
+    }
+
     /// Whether the window card's Yes (or the ceiling card's, which passes both) lets the next
     /// start through whatever the window rule says.
     #[must_use]

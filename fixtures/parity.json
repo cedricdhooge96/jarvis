@@ -2136,7 +2136,8 @@
       "kind": "settings",
       "usageRules": {
         "askAbove": null,
-        "holdAbove": 95
+        "holdAbove": 95,
+        "holdNewAbove": 80
       },
       "at": "2026-10-30T09:10:00.000Z",
       "doneAt": "2026-10-30T09:10:00.000Z",

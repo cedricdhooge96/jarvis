@@ -1,8 +1,8 @@
 /**
  * Settings' Limits and usage (board 5.16, user-flow P3 Task 17, D10, D16): agents at once per machine (each host's
  * `HostSettings.agentsAtOnce`, sent whole in one `hosts.set`, desktop only: §10 rule 7), the two usage meters of the
- * agent tool's plan (`workspace.usage`), the two usage rules (`settings.usageRules`, a `settings` doc: "Ask me before a
- * start when the week is above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
+ * agent tool's plan (`workspace.usage`), the three usage rules (`settings.usageRules`, a `settings` doc: "Ask me before a
+ * start when the week is above 80 %", issue #96's "Start no new Item when the five hours are above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
  * off), the rate card's threshold (`settings.rateAskAbove`, spec §5.4: "Rate these N Items?" above it, 10 by default),
  * the rating Questions at once (`settings.questionsAtOnce`, issue #13: a batch holds at most this many open rating
  * Questions, its ratings in flight counted with them, before it rates more; 4 by default), and "What holds work now" (the snapshot's `holds`). Every value waits for Apply (spec S2). Pure: no React, no
@@ -244,7 +244,7 @@ export function limitsRefusal(key: SettingKey, value: SettingValue): string | nu
 
 /**
  * Apply's limits steps: one `hosts.set` with the whole list, each staged machine's agents at once over the snapshot's
- * (`configsOf`), then one `settings` doc with both rules, the rate card's threshold and the rating Questions at once,
+ * (`configsOf`), then one `settings` doc with the three rules, the rate card's threshold and the rating Questions at once,
  * the staged parts over what holds (`usageRulesOf`, `rateAskAboveOf`, `questionsAtOnceOf`). A key whose
  * machine went away is never sent; a remote tab sends no `hosts.set` (it has no such key).
  */

@@ -433,3 +433,27 @@ fn a_retry_held_for_room_does_not_say_started_again() {
         item.lines_since(None).collect::<Vec<_>>()
     );
 }
+
+/// Issue #96: near the five-hour limit an Item whose plan was approved is work on its way: its
+/// Worker starts, while an Item that never started waits.
+#[test]
+fn near_the_limit_the_worker_after_an_approved_plan_starts() {
+    let (state, inbox) = past_gate();
+    let mut state = with_reading(state, Some(85), Some(10), NOW);
+    planned(&mut state, Some(work_plan(true)));
+    let settled = result(START, WorkOutcome::Settled);
+
+    let patch =
+        crate::domain::rules::in_context_windowed(&now(), false, &WindowFacts::default(), |ctx| {
+            apply(&state, &inbox, &settled, ctx)
+        })
+        .unwrap();
+
+    assert_eq!(dispatches(&patch), [ITEM], "{:?}", patch.work);
+    assert_eq!(
+        patch.state.unwrap().items[&item_id("acme-demo-16")]
+            .next
+            .as_deref(),
+        Some("usage above 80 % of five hours: new Items wait")
+    );
+}

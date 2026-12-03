@@ -698,11 +698,16 @@ pub(crate) fn window_room(
     }
 }
 
-/// Whether `item` never started (issue #96): no session (a Worker or an Agent such as its
-/// planner) ran for it, it has no route, no plan and no PR. The new-work rule holds only such an
-/// Item; an escalation, a retry, a Worker after its approved plan go on.
+/// Whether `item` never started (issue #96): it keeps no session (a Worker or an Agent such as
+/// its planner), no session of its Worker ever landed on its route ([`routing::Route::ran`]: a
+/// route the Usage card's answer made does not count), and it has no work plan and no PR. The
+/// new-work rule holds only such an Item; an escalation, a retry and the Worker after its plan
+/// go on.
 fn never_started(item: &Item) -> bool {
-    item.worker.is_none() && item.route.is_none() && item.plan.is_none() && item.pr.is_none()
+    item.worker.is_none()
+        && !item.route.as_ref().is_some_and(routing::Route::ran)
+        && item.plan.is_none()
+        && item.pr.is_none()
 }
 
 /// When the window card's No holds an Item to when the reading names no reset: one
