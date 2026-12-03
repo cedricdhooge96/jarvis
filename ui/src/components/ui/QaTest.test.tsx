@@ -98,6 +98,12 @@ test("QaTest has a third verdict, Not testable, and shows a note under any verdi
   const button = within(open as HTMLElement).getByRole("button", { name: "Not testable" });
   expect(button.getAttribute("aria-pressed")).toBe("true");
   expect(getComputedStyle(button).backgroundColor).toBe("rgb(143, 166, 186)");
+  // Pass and Fail side by side as on board 5.12; Not testable takes the whole row under them, so its words never break.
+  const pass = within(open as HTMLElement).getByRole("button", { name: "Pass" }).getBoundingClientRect();
+  const fail = within(open as HTMLElement).getByRole("button", { name: "Fail" }).getBoundingClientRect();
+  expect(pass.top).toBe(fail.top);
+  expect(button.getBoundingClientRect().top).toBeGreaterThan(pass.bottom);
+  expect(Math.round(button.getBoundingClientRect().width)).toBe(Math.round(fail.right - pass.left));
   expect(result?.textContent).toBe("QA4No rowsNot testableUnit tests only.");
 });
 

@@ -75,8 +75,8 @@ const verdictButton = recipe({
       "pass-on": `border-success bg-success text-fg-on-fill ${PRESSED.filled}`,
       fail: `border-danger bg-surface-field text-danger ${PRESSED.danger}`,
       "fail-on": `border-danger bg-danger text-fg-on-fill ${PRESSED.filled}`,
-      untestable: `border-fg-muted bg-surface-field text-fg-muted ${PRESSED.muted}`,
-      "untestable-on": `border-fg-muted bg-fg-muted text-fg-on-fill ${PRESSED.filled}`,
+      untestable: `col-span-2 border-fg-muted bg-surface-field text-fg-muted ${PRESSED.muted}`,
+      "untestable-on": `col-span-2 border-fg-muted bg-fg-muted text-fg-on-fill ${PRESSED.filled}`,
     },
   },
   defaults: { look: "pass" },
@@ -297,9 +297,9 @@ function QaTestResult({ testId, title, meta, steps, expected, verdict, note }: Q
   );
 }
 
-/** `.qa-big`: Pass, Fail and Not testable side by side. */
+/** `.qa-big`: Pass and Fail side by side, as board 5.12 draws them; Not testable (issue #82) on the whole row under them, so its two words never break on a phone. */
 function QaTestVerdicts({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-3 gap-2.5">{children}</div>;
+  return <div className="grid grid-cols-2 gap-2.5">{children}</div>;
 }
 
 export type QaTestVerdictProps = Omit<ComponentProps<"button">, "className" | "style" | "type" | "children" | "aria-pressed"> & {
