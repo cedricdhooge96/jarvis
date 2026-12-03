@@ -82,7 +82,7 @@ fn the_frame_keeps_every_placeholder() {
         (PromptStep::Review, "repo data editable n"),
         (
             PromptStep::Qa,
-            "n repo worktree sha url facts diffstat files editable round prior",
+            "n repo worktree sha url facts diffstat files editable round since",
         ),
         (PromptStep::Research, "n repo clone facts issue editable"),
         (

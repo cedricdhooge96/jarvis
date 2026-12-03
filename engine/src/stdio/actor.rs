@@ -1150,7 +1150,7 @@ fn review_order(
 
 /// The [`QaOrder`] of Item `item`'s `QA: <url> @ <sha>` line: its repository, its Worker's
 /// name, the issue to read again (a request-born Item's text instead), and the round and
-/// prior answer as the store holds them (`qa::round_of`, `qa::prior_of`).
+/// earlier round as the store holds them (`qa::round_of`, `qa::earlier_of`).
 fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<QaOrder> {
     let state = store.state();
     let it = state.items.get(item)?;
@@ -1172,7 +1172,7 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
         url,
         sha,
         round: qa::round_of(state, item),
-        prior: qa::prior_of(state, store.inbox(), item),
+        earlier: qa::earlier_of(state, store.inbox(), item),
         note: it
             .plan
             .as_ref()
@@ -1261,7 +1261,7 @@ fn qa_run_order(
         url: env.url.clone(),
         sha: env.sha.clone(),
         login: env.login.clone(),
-        tests: tests.clone(),
+        tests: crate::domain::qa_run::tests_to_run(tests),
         bounds: bounds_of(store.inbox(), &it.repo),
         host: it.machine().cloned(),
     })

@@ -89,6 +89,8 @@ fn test(k: u32) -> QaTest {
         steps: vec!["Open /migrations".to_owned()],
         expected: "it shows".to_owned(),
         result: None,
+        kept: None,
+        why: None,
         automated: None,
     }
 }

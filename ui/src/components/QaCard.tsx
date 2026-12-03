@@ -3,7 +3,7 @@ import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
 import { inboxAnswer, inboxCommand } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
-import { lacksReason, qaAnswer, qaCheckDue, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
+import { lacksReason, qaAnswer, qaCheckDue, qaKeptWords, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
@@ -40,6 +40,10 @@ export type QaCardProps = QuestionCardProps & { card: Plan };
  * state line says it runs, came back or failed. Once it came back each test shows its automated result (`QaTest.Automated`:
  * the verdict, the evidence and the screenshot's thumbnail, which opens the image viewer) and its mark is pre-filled
  * (`qaMarkOf`); the user confirms or changes them and sends as by hand.
+ *
+ * Issue #95: a round after a fix keeps the earlier passes. A kept test is pre-filled Pass and its row says where it passed
+ * (`qaKeptWords`); a press opens it, so the tester can run it again and change its mark. A test the round asks again says
+ * why, in the open test (`QaTest.Why`).
  */
 export function QaCard({ question, card, item, hosts, role, isEntering, memory, answering, writable, send, now, onAnswered, onNotice }: QaCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
@@ -178,10 +182,11 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               key={test.id}
               testId={test.id}
               title={test.title}
-              meta={[test.criterion, test.role].filter(Boolean).join(" · ")}
+              meta={[test.criterion, test.role, qaKeptWords(test, marks)].filter(Boolean).join(" · ")}
               steps={test.steps}
               expected={test.expected}
             >
+              {test.why ? <QaTest.Why>{test.why}</QaTest.Why> : null}
               {automatedOf(test)}
               <QaTest.Verdicts>
                 {(["pass", "fail", "untestable"] as const).map((verdict) => (
@@ -238,6 +243,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               testId={test.id}
               title={test.title}
               verdict={mark?.verdict ?? null}
+              kept={qaKeptWords(test, marks)}
               // The automated run's own evidence shows once, in its result under the row.
               note={mark?.note.trim() && mark.note.trim() !== test.automated?.evidence ? mark.note.trim() : null}
               id={`qa-${testKey(test.id)}`}
