@@ -9,6 +9,7 @@
         "criterion": "The handlers keep their answers",
         "role": "developer",
         "title": "The test suite passes in the worktree",
+        "data": "none",
         "steps": ["Run `npm test` in the worktree"],
         "expected": "Every test passes",
         "result": null

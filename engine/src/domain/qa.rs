@@ -3,6 +3,10 @@
 //! round and the prior answer, the call it asks (`qa_call`) and the fixed `git` argvs. The
 //! call itself is `work/qa.rs`'.
 //!
+//! The author reads the issue, the user's note on Approve of the work plan and the Worker's
+//! report (its PR text, issue #81), all fenced as data. Each test names its data, which the
+//! engine makes the test's first step.
+//!
 //! The author returns `{question, evidence, login, tests}` or `{none}`; the engine adds the
 //! Question's `kind`, `item`, `round`, `env`, `askedAt` and id when it commits the plan
 //! (Ruling 2B-P5), so no id is reserved across a 15-minute call.
@@ -91,6 +95,10 @@ pub(crate) struct QaInput<'a> {
     /// The user's note on Approve of the Item's work plan (issue #87), which binds as the
     /// plan does; data in the fence `fence`, after the facts.
     pub note: Option<&'a str>,
+    /// The Worker's report on its change (issue #81): the last message above its newest
+    /// `READY:` or `QA:` line, its PR text (`Worker::pr_text`), with the limits it found. Data
+    /// in the fence `fence`, after the facts and the note.
+    pub report: Option<&'a str>,
     /// `git diff origin/HEAD...<sha> --stat`, or `(not read)`.
     pub diffstat: &'a str,
     /// `git diff origin/HEAD...<sha> --name-only`, or `(not read)`.
@@ -105,15 +113,27 @@ pub(crate) struct QaInput<'a> {
     pub step: &'a StepSettings,
 }
 
+/// The line that leads the Worker's report in the author's data fence (issue #81).
+pub(crate) const WORKER_REPORT: &str = "The Worker's report on its change (its PR text):\n";
+
 /// The issue's facts, then the user's note on Approve of the work plan when there is one
-/// (issue #87, [`planner::USER_NOTE`]): one block of data in the try's fence.
+/// (issue #87, [`planner::USER_NOTE`]), then the Worker's report when there is one (issue #81,
+/// [`WORKER_REPORT`]): one block of data in the try's fence.
 ///
 /// [`planner::USER_NOTE`]: super::planner::USER_NOTE
 fn facts_with_note(input: &QaInput<'_>) -> String {
-    match input.note {
-        Some(note) => format!("{}\n\n{}{note}", input.facts, super::planner::USER_NOTE),
-        None => input.facts.to_owned(),
+    let mut text = input.facts.to_owned();
+    if let Some(note) = input.note {
+        text = format!("{text}\n\n{}{note}", super::planner::USER_NOTE);
     }
+    if let Some(report) = input
+        .report
+        .map(str::trim)
+        .filter(|report| !report.is_empty())
+    {
+        text = format!("{text}\n\n{WORKER_REPORT}{report}");
+    }
+    text
 }
 
 /// The author's plan, before the engine makes it a `qa` Question ([`qa_question`]).
@@ -263,6 +283,7 @@ pub fn qa_schema() -> String {
             "criterion": string,
             "role": string,
             "title": string,
+            "data": string,
             "steps": { "type": "array", "items": string },
             "expected": string,
             "result": { "type": ["string", "null"] },
@@ -348,14 +369,28 @@ pub(crate) fn parse_qa(value: &Value) -> Result<QaAnswer, QaRefusal> {
     }))
 }
 
-/// One test of the plan; `k` counts from 1, naming a test with no id.
+/// The lead of the step a test's data makes, first in its steps (issue #81).
+const DATA_STEP: &str = "Data: ";
+
+/// The `data` of a test that needs none: it adds no step.
+const NO_DATA: &str = "none";
+
+/// One test of the plan; `k` counts from 1, naming a test with no id. Its `data` (what it needs
+/// and how to make it, issue #81) is its first step, `Data: <data>`, unless it is `none` or
+/// the author's first step already says it; a test with no data, or a blank one, is refused.
 fn test_of(k: usize, value: &Value) -> Result<QaTest, QaRefusal> {
     let unnamed = format!("test {k}");
     let object = value
         .as_object()
         .ok_or_else(|| QaRefusal::MissingField(unnamed.clone(), "fields"))?;
     let id = text_of(object, &unnamed, "id")?;
-    let steps = object
+    let data = object
+        .get("data")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|data| !data.is_empty())
+        .ok_or_else(|| QaRefusal::MissingField(id.clone(), "data"))?;
+    let mut steps: Vec<String> = object
         .get("steps")
         .and_then(Value::as_array)
         .and_then(|steps| {
@@ -365,6 +400,13 @@ fn test_of(k: usize, value: &Value) -> Result<QaTest, QaRefusal> {
                 .collect::<Option<Vec<_>>>()
         })
         .ok_or_else(|| QaRefusal::MissingField(id.clone(), "steps"))?;
+    if !data.eq_ignore_ascii_case(NO_DATA)
+        && !steps
+            .first()
+            .is_some_and(|step| step.starts_with(DATA_STEP))
+    {
+        steps.insert(0, format!("{DATA_STEP}{data}"));
+    }
     let result = match object.get("result") {
         Some(Value::Null) => None,
         Some(Value::String(word)) if word == "pass" => Some(QaVerdict::Pass),
@@ -801,6 +843,7 @@ mod tests {
             prior: "none",
             facts: r#"{"title":"Migrate the {old} table"}"#,
             note: None,
+            report: None,
             diffstat: " src/a.rs | 2 +-",
             files: "src/a.rs",
             refused: None,
@@ -859,6 +902,38 @@ mod tests {
         assert!(!without.contains(crate::domain::planner::USER_NOTE));
     }
 
+    /// Issue #81: the Worker's report is data in the try's fence, after the facts and the note,
+    /// led by the line that names it; a blank report is none.
+    #[test]
+    fn the_workers_report_is_fenced_after_the_facts_and_the_note() {
+        let worktree = Path::new("/clones/demo/.claude/worktrees/gh-20");
+        let note = "Cap the reports at ten a minute.";
+        let report =
+            "Title: Add the export\n\nThe Export menu item does not exist: it cannot work.";
+        let prompt = qa_prompt(&QaInput {
+            note: Some(note),
+            report: Some(report),
+            ..input("n/a", worktree)
+        })
+        .unwrap();
+        let fenced = crate::domain::routing::fenced(
+            "0123456789abcdef",
+            &format!(
+                "{}\n\n{}{note}\n\n{}{report}",
+                r#"{"title":"Migrate the {old} table"}"#,
+                crate::domain::planner::USER_NOTE,
+                super::WORKER_REPORT
+            ),
+        );
+        assert!(prompt.contains(&fenced), "{prompt}");
+        let blank = qa_prompt(&QaInput {
+            report: Some("  \n"),
+            ..input("n/a", worktree)
+        })
+        .unwrap();
+        assert!(!blank.contains(super::WORKER_REPORT), "{blank}");
+    }
+
     /// The final wave's T7: on the second try the first try's refusal (which can quote the
     /// author's own words) is data in a fence of its own, and a task line ends the prompt.
     #[test]
@@ -891,10 +966,50 @@ mod tests {
             "criterion": "A1",
             "role": "admin",
             "title": "The list shows the new column",
+            "data": "none",
             "steps": ["Open /runs.", "Look at the header."],
             "expected": "A Status column after Name.",
             "result": null,
         })
+    }
+
+    /// Issue #81: each test names its data. The engine puts it on the card as the test's first
+    /// step, `Data: <data>`; `none` adds no step; a test with no data, or a blank one, is
+    /// refused with the reason the retry quotes.
+    #[test]
+    fn each_test_names_its_data_as_its_first_step() {
+        let mut seeded = test_of("QA1");
+        seeded["data"] = json!("Two runs, one failed: run `npm run seed:runs` in /w/gh-20.");
+        let QaAnswer::Plan(plan) = parse_qa(&plan_of(&[seeded, test_of("QA2")])).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            plan.tests[0].steps,
+            [
+                "Data: Two runs, one failed: run `npm run seed:runs` in /w/gh-20.",
+                "Open /runs.",
+                "Look at the header."
+            ]
+        );
+        assert_eq!(plan.tests[1].steps, ["Open /runs.", "Look at the header."]);
+
+        let mut no_data = test_of("QA3");
+        no_data.as_object_mut().unwrap().remove("data");
+        assert_eq!(
+            parse_qa(&plan_of(&[no_data])).unwrap_err().to_string(),
+            "QA3 has no data"
+        );
+        let mut blank = test_of("QA4");
+        blank["data"] = json!(" ");
+        assert_eq!(
+            parse_qa(&plan_of(&[blank])).unwrap_err().to_string(),
+            "QA4 has no data"
+        );
+        let one_test: Value = serde_json::from_str(&qa_schema()).unwrap();
+        assert_eq!(
+            one_test["properties"]["tests"]["items"]["properties"]["data"]["type"],
+            "string"
+        );
     }
 
     fn plan_of(tests: &[Value]) -> Value {

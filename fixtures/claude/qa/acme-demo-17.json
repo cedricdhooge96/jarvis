@@ -9,6 +9,7 @@
         "criterion": "Every write adds an audit entry",
         "role": "admin",
         "title": "A saved change shows in the audit list",
+        "data": "none",
         "steps": ["Open /audit", "Save any record in another tab", "Reload /audit"],
         "expected": "The newest entry names the saved record and the admin",
         "result": null
@@ -18,6 +19,7 @@
         "criterion": "The audit list is ordered newest first",
         "role": "admin",
         "title": "The newest entry is on top",
+        "data": "none",
         "steps": ["Open /audit", "Read the first two entries' times"],
         "expected": "The first entry is the newer of the two",
         "result": null
