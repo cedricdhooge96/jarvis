@@ -1084,14 +1084,15 @@ for (const viewport of PARITY_VIEWPORTS) {
         await page.getByTestId(`hex-${plan.item}`).click();
         const card = page.getByTestId(`question-${plan.id}`);
         let grew = await showCard(page, plan.id);
-        // Board 5.2: the head, the size at its end, the six fields in order, the chips, the footer, the three buttons.
+        // Board 5.2: the head, the size at its end, the six fields in order, the chips, the footer, the buttons (Note…
+        // is issue #87's, not on the board).
         await expect(card.locator("> div").first()).toContainText(plan.head, { ignoreCase: true });
         await expect(card.locator("> div").first()).toContainText(plan.facts, { ignoreCase: true });
         await expect(card.getByText(/^(Outcome|Approach|Changes|Not doing|Done when|You decide)$/i)).toHaveCount(6);
         await expect(card.getByRole("radio")).toHaveText(plan.chips);
         await expect(card.getByText("Approve keeps the ticked answers.")).toBeVisible();
         await expect(card.getByText(plan.footer)).toBeVisible();
-        await expect(card.locator("[data-part=plan-actions] button")).toHaveText(["Approve", "Change…", "Stop"]);
+        await expect(card.locator("[data-part=plan-actions] button")).toHaveText(["Approve", "Note…", "Change…", "Stop"]);
         // Board 5.9 and D13 U1 B: a doubt is gold, and so is "no review", which says why; D1 (L2 B, P3 Task 17): "no
         // review" has a dashed edge on the dark fill, the doubt a solid one on the gold tint.
         const strip = card.locator("[data-part=strip]");

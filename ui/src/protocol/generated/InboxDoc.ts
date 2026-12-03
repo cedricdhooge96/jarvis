@@ -144,7 +144,9 @@ questionAskedAt: Timestamp,
  */
 verdict: PlanVerdictOfUser, 
 /**
- * What to change, to the planner; a Change needs it.
+ * A Change's: what to change, to the planner; a Change needs it. An Approve's: the
+ * user's note (issue #87, at most 4 KiB), kept with the plan for the Worker, the
+ * reviewer and the QA author; it starts no new plan round.
  */
 text: string | null, 
 /**

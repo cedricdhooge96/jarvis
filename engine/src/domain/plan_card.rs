@@ -486,6 +486,12 @@ pub struct PlanDecision {
 /// past a point's answers. The card is asked again.
 pub(crate) const PICKS_DO_NOT_FIT: &str = "the picks do not fit the card";
 
+/// The most bytes of the user's note on Approve (issue #87), as a step's "Your instructions".
+pub(crate) const MAX_NOTE: usize = 4 * 1024;
+
+/// The note of an Approve whose note is over [`MAX_NOTE`]. The card is asked again.
+pub(crate) const NOTE_TOO_LONG: &str = "the note is over 4 KiB: shorten it, or use Change";
+
 /// The decisions an Approve with `picks` takes on `card`: one per "You decide" point, in its
 /// order, each the answer at its pick.
 ///

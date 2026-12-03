@@ -4462,6 +4462,7 @@ mod tests {
             resume_working: false,
             resume_landed_at: None,
             revising: None,
+            note: None,
             planner_ran_on: None,
             runs_after: Vec::new(),
         });
@@ -4572,6 +4573,7 @@ mod tests {
             resume_working: false,
             resume_landed_at: None,
             revising: None,
+            note: None,
             planner_ran_on: None,
             runs_after: Vec::new(),
         });

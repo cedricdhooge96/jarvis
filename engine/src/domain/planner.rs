@@ -165,6 +165,11 @@ pub struct WorkPlan {
     /// them under `## Your decisions` ([`WorkPlan::staged_text`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<PlanDecision>,
+    /// The user's note on Approve (issue #87): a short addition to the plan that starts no new
+    /// plan round. The staged plan file holds it under `## Your decisions` ([`USER_NOTE`]),
+    /// and the reviewer and the QA author read it with the plan ([`WorkPlan::with_note`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Whether the planner's row was read `working` since a resume was delivered to it (a
     /// revise, a message): only then is its ended turn a new one ([`acts_again`],
     /// [`new_turn_seen`]). A plan written again starts without it.
@@ -211,6 +216,7 @@ impl WorkPlan {
             resume_working: false,
             resume_landed_at: None,
             revising: None,
+            note: None,
             planner_ran_on: None,
             runs_after: Vec::new(),
         }
@@ -235,7 +241,8 @@ impl WorkPlan {
     /// The file the Item's Worker reads, staged on the host: the claims it measures first when
     /// the plan holds an assumed one (issue #92, `plan_claims::measure_first_text`), the planner's
     /// text, then `## Your decisions` with one line `<question>: <answer>` per decision (a line
-    /// that says so when the card had no point).
+    /// that says so when the card had no point), and the user's note on Approve last
+    /// ([`USER_NOTE`], issue #87).
     #[must_use]
     pub(crate) fn staged_text(&self) -> String {
         let mut text = plan_claims::measure_first_text(&plan_claims::assumed_in(&self.text))
@@ -249,12 +256,29 @@ impl WorkPlan {
         for decision in &self.decisions {
             let _ = writeln!(text, "{}: {}", decision.question, decision.answer);
         }
+        if let Some(note) = &self.note {
+            let _ = writeln!(text, "{USER_NOTE}{note}");
+        }
         text
+    }
+
+    /// The plan as the reviewer and the QA author read it (issue #87): the planner's text,
+    /// then the user's note on Approve, when there is one, under [`USER_NOTE`].
+    #[must_use]
+    pub(crate) fn with_note(&self) -> String {
+        match &self.note {
+            Some(note) => format!("{}\n\n{USER_NOTE}{note}", self.text.trim_end()),
+            None => self.text.clone(),
+        }
     }
 }
 
 /// The heading of the user's decisions in the staged plan file.
 pub(crate) const YOUR_DECISIONS: &str = "## Your decisions";
+
+/// The lead of the line under [`YOUR_DECISIONS`] that holds the user's note on Approve (issue
+/// #87), the note after it.
+pub(crate) const USER_NOTE: &str = "The user's note on Approve, which binds as the plan does: ";
 
 /// The line under [`YOUR_DECISIONS`] when the card had no "You decide" point.
 pub(crate) const NO_DECISIONS: &str = "None: the plan had no open point.";
@@ -1192,6 +1216,7 @@ mod tests {
                 resume_working: false,
                 resume_landed_at: None,
                 revising: None,
+                note: None,
                 planner_ran_on: None,
                 runs_after: Vec::new(),
             }

@@ -226,8 +226,13 @@ describe("what the user picks", () => {
     expect(() => inboxPlanAnswer(DOUBT, { verdict: "change", picks: [0], text: "  " })).toThrow("a change to a plan says what to change");
     expect(() => inboxPlanAnswer(DOUBT, { verdict: "change", picks: [0] })).toThrow("a change to a plan says what to change");
     expect(inboxPlanAnswer(DOUBT, { verdict: "change", picks: [0], text: " Put it beside the filter " }).text).toBe("Put it beside the filter");
-    // A stop and an approve carry no text.
+    // A stop carries no text.
     expect(inboxPlanAnswer(DOUBT, { verdict: "stop", picks: [0], text: "ignored" }).text).toBeNull();
+  });
+
+  test("an approve carries the user's note, trimmed, and a blank note is none (issue #87)", () => {
+    expect(inboxPlanAnswer(DOUBT, { verdict: "approve", picks: [0], text: " Cap the reports " }).text).toBe("Cap the reports");
+    expect(inboxPlanAnswer(DOUBT, { verdict: "approve", picks: [0], text: "   " }).text).toBeNull();
   });
 
   test("a pick list that does not fit the card's points is refused", () => {

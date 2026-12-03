@@ -8,13 +8,14 @@ use super::plan_review::{
 };
 use super::*;
 use crate::domain::plan_card::{
-    NOT_GIVEN, PICKS_DO_NOT_FIT, PlanCard, PlanDecision, PlanReview, PlanShape,
+    MAX_NOTE, NOT_GIVEN, NOTE_TOO_LONG, PICKS_DO_NOT_FIT, PlanCard, PlanDecision, PlanReview,
+    PlanShape,
 };
 use crate::domain::plan_review::{
     APPROVED_BY_YOU, CHANGED_BY_YOU, PlanVerdict, REFUSED_BY_YOU, REVIEWER_APPROVES, Verdict,
-    shortened,
+    approved_with_note, shortened,
 };
-use crate::domain::planner::{PLAN_REFUSED, PlanApprover, approved_plan};
+use crate::domain::planner::{PLAN_REFUSED, PlanApprover, USER_NOTE, approved_plan};
 use crate::domain::rating::PlanNeed;
 use crate::domain::routing::PlanOutcome;
 use crate::domain::worker::Role;
@@ -412,6 +413,72 @@ fn approve_starts_the_worker_with_the_decisions() {
         crate::domain::plan_card::open_cards(&next, &patch.inbox, &item_id(ITEM)),
         Vec::<QuestionId>::new()
     );
+}
+
+/// Issue #87: Approve with a note approves the plan and starts the Item's own Worker at once,
+/// with no new planner call; the plan keeps the note, its staged file holds it under `## Your
+/// decisions`, and the approval's history line shows it.
+#[test]
+fn approve_with_a_note_starts_the_worker_with_the_note_and_no_planner_call() {
+    let (state, inbox, qid) = shaped_card();
+    let note = "Cap the reports at ten a minute.";
+    let (doc_id, doc) = plan_answer_to(&state, &qid, "approve", Some(note), &[1]);
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert_eq!(note_of_any(&patch.inbox[&doc_id]), None);
+    assert_eq!(starts_of_item(&patch), [&StartKind::First]);
+    // No new planner call: nothing goes back to the planner or to the plan reviewer.
+    assert!(
+        !patch.work.iter().any(|work| matches!(
+            work,
+            Work::Resume { .. } | Work::Stop { .. } | Work::ReviewPlan { .. }
+        )),
+        "{:?}",
+        patch.work
+    );
+    let next = patch.state.unwrap();
+    let plan = plan_of(&next);
+    assert_eq!(plan.note.as_deref(), Some(note));
+    let staged = approved_plan(&next.items[&item_id(ITEM)])
+        .unwrap()
+        .staged_text();
+    assert!(
+        staged.ends_with(&format!(
+            "## Your decisions\n\nPage size?: 50\n{USER_NOTE}{note}\n"
+        )),
+        "{staged}"
+    );
+    assert_eq!(lines_of(&next, ITEM, &approved_with_note(note)), 1);
+}
+
+/// Issue #87: a note of spaces only is no note: the approval is a plain Approve.
+#[test]
+fn approve_with_a_blank_note_keeps_no_note() {
+    let (state, inbox, qid) = shaped_card();
+    let (doc_id, doc) = plan_answer_to(&state, &qid, "approve", Some("  \n "), &[0]);
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    let next = patch.state.unwrap();
+    assert_eq!(plan_of(&next).note, None);
+    assert_eq!(lines_of(&next, ITEM, APPROVED_BY_YOU), 1);
+}
+
+/// Issue #87: a note over [`MAX_NOTE`] is refused with a note and the card asked again;
+/// nothing starts.
+#[test]
+fn approve_with_a_note_over_the_limit_asks_the_card_again() {
+    let (state, inbox, qid) = shaped_card();
+    let long = "a".repeat(MAX_NOTE + 1);
+    let (doc_id, doc) = plan_answer_to(&state, &qid, "approve", Some(&long), &[0]);
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert_eq!(note_of_any(&patch.inbox[&doc_id]), Some(NOTE_TOO_LONG));
+    assert_eq!(patch.asked.len(), 1);
+    assert!(starts_of_item(&patch).is_empty(), "{:?}", patch.work);
+    assert_eq!(plan_of(&patch.state.unwrap()).approved, None);
 }
 
 /// Task 1's carried minor: picks that do not fit the card (not one per point, or past a

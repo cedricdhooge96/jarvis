@@ -429,7 +429,9 @@ pub enum InboxDoc {
         question_asked_at: Timestamp,
         /// Approve, Change or Stop.
         verdict: PlanVerdictOfUser,
-        /// What to change, to the planner; a Change needs it.
+        /// A Change's: what to change, to the planner; a Change needs it. An Approve's: the
+        /// user's note (issue #87, at most 4 KiB), kept with the plan for the Worker, the
+        /// reviewer and the QA author; it starts no new plan round.
         text: Option<String>,
         /// One pick per "You decide" point of the card, in its order: the index of the answer
         /// picked. Approve applies them.
