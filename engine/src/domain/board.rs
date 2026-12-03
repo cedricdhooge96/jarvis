@@ -1358,6 +1358,7 @@ pub(super) fn item_of(row: &Row) -> Item {
             head_repo: None,
             design_head: None,
             design_rows: None,
+            design_against: None,
             design_copy: None,
             rounds: Vec::new(),
             open_round: None,

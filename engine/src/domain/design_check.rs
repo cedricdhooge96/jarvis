@@ -11,6 +11,12 @@
 //! design given by URL is fetched once into the same folder when it is readable; else the
 //! check is skipped ([`NO_LOCAL_COPY`], G4 `na`).
 //!
+//! The engine cannot read an artifact, so a saved page is the design as it was when the Agent
+//! drew it, never the live artifact (issue #138). A verdict says which copy it read
+//! ([`Compared`]: the history line, and the note at the end of the Worker's design fix), and
+//! the file is read again at each check: a newer page saved over it is what the next check
+//! compares with.
+//!
 //! The PR's screenshots are private, and `dontAsk` matches no `gh api` download rule (claim
 //! F2), so the engine downloads them before the call: the PR body's image links
 //! ([`image_links`], at most [`MAX_SHOTS`]), each from its [`ShotSource`], into the Item's
@@ -87,6 +93,78 @@ pub enum DesignVerdict {
     Pass,
     /// The differences, as the Markdown table the check returned.
     Differs(String),
+}
+
+/// Where a design check's local copy came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyOrigin {
+    /// The page the design Agent saved when it drew the design ([`proposal_file`]): the engine
+    /// cannot read an artifact (claim F), so this is the design as it was then, never the live
+    /// artifact (issue #138).
+    Saved,
+    /// The design's URL, fetched by the engine ([`fetched_file`]).
+    Fetched,
+}
+
+/// The local copy of the design an Item's check is to read (`DesignCheckOrder::copy`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyFile {
+    /// Its file name in the Item's [`copies_folder`].
+    pub name: String,
+    /// Where it came from.
+    pub origin: CopyOrigin,
+}
+
+/// The local copy one check read (issue #138): its path on the clone's host, and where it came
+/// from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compared {
+    /// The copy's path on the host.
+    pub path: String,
+    /// Where it came from.
+    pub origin: CopyOrigin,
+}
+
+impl Compared {
+    /// The copy `copy` at `path` on the host.
+    #[must_use]
+    pub(crate) fn of(path: &Path, copy: &CopyFile) -> Self {
+        Self {
+            path: path.display().to_string(),
+            origin: copy.origin,
+        }
+    }
+
+    /// The copy in words, as the history line and the Worker's design fix name it.
+    #[must_use]
+    pub(crate) fn words(&self) -> String {
+        match self.origin {
+            CopyOrigin::Saved => format!(
+                "the page saved when the design was drawn, not the live artifact: {}",
+                self.path
+            ),
+            CopyOrigin::Fetched => {
+                format!("the design's page as the engine fetched it: {}", self.path)
+            }
+        }
+    }
+
+    /// The history line of a check that came to a verdict on this copy.
+    #[must_use]
+    pub(crate) fn line(&self) -> String {
+        format!("design check: compared with {}", self.words())
+    }
+
+    /// The text a design fix ends with: which copy the table is against, and that the next
+    /// check reads the file again.
+    #[must_use]
+    pub(crate) fn fix_note(&self) -> String {
+        format!(
+            "The check compared the PR with {}. It reads that file again at each check: a newer \
+             page saved over it is what the next check compares with.",
+            self.words()
+        )
+    }
 }
 
 /// What one design check came to.

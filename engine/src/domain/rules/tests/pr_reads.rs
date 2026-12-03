@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::ai_reviewer::AiReviewer;
-use crate::domain::design_check::{CheckOutcome, DesignVerdict};
+use crate::domain::design_check::{CheckOutcome, Compared, CopyOrigin, DesignVerdict};
 use crate::domain::follow::{
     BOARD_READS_DONE, MERGE_FOLLOW_UP_WAITS, MERGED, MERGED_SHOWN, PR_CLOSED, PR_CLOSED_ISSUE_DONE,
     PR_IS_A_DRAFT, fix_round_ended,
@@ -3171,6 +3171,7 @@ fn checked_of(head: &str, outcome: CheckOutcome) -> WorkResult {
             number: 31,
             head: head.to_owned(),
             fetched: None,
+            compared: None,
             outcome,
         },
     )
@@ -3372,6 +3373,101 @@ fn differs_sends_the_rows_as_a_design_fix() {
     );
 }
 
+/// Issue #138: the saved page the design Agent drew, the copy a check usually reads.
+fn saved_copy() -> Compared {
+    Compared {
+        path: "/stage/design-acme-demo-15/2.html".to_owned(),
+        origin: CopyOrigin::Saved,
+    }
+}
+
+/// A check of `head` that read `compared` and came to `outcome`.
+fn checked_against(head: &str, compared: Compared, outcome: CheckOutcome) -> WorkResult {
+    result(
+        START,
+        WorkOutcome::DesignChecked {
+            item: item_id("acme-demo-15"),
+            number: 31,
+            head: head.to_owned(),
+            fetched: None,
+            compared: Some(compared),
+            outcome,
+        },
+    )
+}
+
+const SAVED_WORDS: &str = "the page saved when the design was drawn, not the live artifact: /stage/design-acme-demo-15/2.html";
+
+/// Issue #138: a design check that came to a verdict says which copy it read, so a person who
+/// sees "differs" can tell an old copy from the live design.
+#[test]
+fn a_verdict_names_the_copy_it_compared_with() {
+    let (state, inbox) = designed();
+    let ready = open_case("ready to merge");
+    let asked = read_into(&state, &inbox, &ready).state.unwrap();
+
+    let passed = apply_at(
+        &asked,
+        &inbox,
+        &checked_against(
+            &ready.head_oid,
+            saved_copy(),
+            CheckOutcome::Verdict(DesignVerdict::Pass),
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+
+    assert!(
+        lines_of(&passed, "acme-demo-15")
+            .contains(&format!("design check: compared with {SAVED_WORDS}"))
+    );
+}
+
+/// Issue #138: the design fix the Worker gets names the copy too, and says the next check
+/// reads the file again, so the Worker can tell the person the copy is old.
+#[test]
+fn the_design_fix_names_the_copy_the_check_read() {
+    let (state, inbox) = designed();
+    let ready = open_case("ready to merge");
+    let asked = read_into(&state, &inbox, &ready).state.unwrap();
+    let rows = "| element | design | PR |\n|---|---|---|\n| Save | right | left |";
+    let differs = apply_at(
+        &asked,
+        &inbox,
+        &checked_against(
+            &ready.head_oid,
+            saved_copy(),
+            CheckOutcome::Verdict(DesignVerdict::Differs(rows.to_owned())),
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+
+    let fixed = read_into(&differs, &inbox, &ready);
+
+    let Some(Work::Stop {
+        then: Some(then), ..
+    }) = fixed.work.first()
+    else {
+        panic!("{:?}", fixed.work);
+    };
+    let Work::Resume { text, .. } = then.as_ref() else {
+        panic!("{then:?}");
+    };
+    assert_eq!(
+        text,
+        &format!(
+            "fix: design differences on PR #31 at {}:\n{rows}\n\nThe check compared the PR with \
+             {SAVED_WORDS}. It reads that file again at each check: a newer page saved over \
+             it is what the next check compares with.",
+            ready.head
+        )
+    );
+}
+
 #[test]
 fn no_copy_skips_with_g4_na_and_a_fetched_copy_is_kept() {
     let (state, inbox) = designed();
@@ -3399,6 +3495,7 @@ fn no_copy_skips_with_g4_na_and_a_fetched_copy_is_kept() {
             number: 31,
             head: ready.head_oid.clone(),
             fetched: Some("existing.png".to_owned()),
+            compared: None,
             outcome: CheckOutcome::Verdict(DesignVerdict::Pass),
         },
     );
@@ -3525,6 +3622,40 @@ fn a_resumed_board_asks_again_a_check_the_engine_died_in() {
     let next = resumed.state.unwrap();
     assert_eq!(item_of(&next).pr.as_ref().unwrap().design_head, None);
     let read = read_into(&next, &inbox, &ready);
+    assert_eq!(checks(&read.work), vec![ready.head_oid.as_str()]);
+}
+
+/// Issue #138: an Item stopped on "design still differs after two fixes" may be stopped
+/// by a copy that is old. `retry` checks the same head again, so a newer page saved over
+/// the copy is read, instead of a third round on the same table.
+#[test]
+fn retry_after_the_design_stopped_still_differing_checks_the_head_again() {
+    let (asked, inbox, ready) = asked_check();
+    let rows = "| element | design | PR |\n|---|---|---|\n| Save | right | left |";
+    let mut stopped = apply_at(
+        &asked,
+        &inbox,
+        &checked_of(
+            &ready.head_oid,
+            CheckOutcome::Verdict(DesignVerdict::Differs(rows.to_owned())),
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    stopped
+        .items
+        .get_mut(&item_id("acme-demo-15"))
+        .unwrap()
+        .next = Some(crate::domain::follow::DESIGN_STILL_DIFFERS.to_owned());
+    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
+
+    let retried = taken_patch(&stopped, &inbox, &doc_id, &retry);
+
+    assert!(reads_pr_31(&retried.work), "{:?}", retried.work);
+    let again = retried.state.unwrap();
+    assert_eq!(item_of(&again).pr.as_ref().unwrap().design_head, None);
+    let read = read_into(&again, &inbox, &ready);
     assert_eq!(checks(&read.work), vec![ready.head_oid.as_str()]);
 }
 

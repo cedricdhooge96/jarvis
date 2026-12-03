@@ -23,9 +23,9 @@ use super::queue::Rater;
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, run_print};
 use super::workers::copies_folder_on;
 use crate::domain::design_check::{
-    CHECK_COST_CAP_STOP, CHECK_TIMEOUT, CheckInput, CheckOutcome, DesignVerdict, MAX_SHOT_BYTES,
-    ShotLine, ShotSource, check_call, copies_folder, fetched_file, image_links, is_fetchable,
-    parse, prompt, shot_file, shot_source, shots_folder, shots_text,
+    CHECK_COST_CAP_STOP, CHECK_TIMEOUT, CheckInput, CheckOutcome, Compared, CopyFile, CopyOrigin,
+    DesignVerdict, MAX_SHOT_BYTES, ShotLine, ShotSource, check_call, copies_folder, fetched_file,
+    image_links, is_fetchable, parse, prompt, shot_file, shot_source, shots_folder, shots_text,
 };
 use crate::domain::routing::{self, Bounds};
 use crate::domain::{AgentResult, CallKind, HostName, ItemId, RepoName, WorkOutcome};
@@ -66,7 +66,7 @@ pub struct DesignCheckOrder {
     pub design: String,
     /// The file name of the design's local copy in the Item's copies folder, when the store
     /// knows one: the picked proposal's, or one fetched before.
-    pub copy: Option<String>,
+    pub copy: Option<CopyFile>,
     /// The head's full oid.
     pub head: String,
     /// The repository's floor and ceiling (`repo_settings::bounds_of`): the call runs within
@@ -84,7 +84,7 @@ pub(super) async fn check(
     rater: Arc<Rater>,
     order: DesignCheckOrder,
 ) -> (WorkOutcome, Option<WorkOutcome>) {
-    let (fetched, outcome, agent) = run(&rater, &order).await;
+    let (fetched, compared, outcome, agent) = run(&rater, &order).await;
     match &outcome {
         CheckOutcome::Failed(reason) => {
             tracing::info!(item = %order.item, reason, "the design check failed");
@@ -100,6 +100,7 @@ pub(super) async fn check(
             number: order.number,
             head: order.head,
             fetched,
+            compared,
             outcome,
         },
         agent,
@@ -112,7 +113,12 @@ pub(super) async fn check(
 async fn run(
     rater: &Rater,
     order: &DesignCheckOrder,
-) -> (Option<String>, CheckOutcome, Option<WorkOutcome>) {
+) -> (
+    Option<String>,
+    Option<Compared>,
+    CheckOutcome,
+    Option<WorkOutcome>,
+) {
     let mut refused: Option<String> = None;
     let mut seen = None;
     let mut fetched = None;
@@ -134,28 +140,22 @@ async fn run(
                         if hosts.changed().await {
                             continue;
                         }
-                        return (fetched, failed("the hosts stopped"), seen);
+                        return (fetched, None, failed("the hosts stopped"), seen);
                     }
                     RatingHost::Unfit { reason, .. } => {
-                        return (fetched, CheckOutcome::Failed(reason), seen);
+                        return (fetched, None, CheckOutcome::Failed(reason), seen);
                     }
-                    RatingHost::NoClone => return (fetched, no_clone(order), seen),
+                    RatingHost::NoClone => return (fetched, None, no_clone(order), seen),
                 };
             let folder = match copies_folder_on(&client, &order.item).await {
                 Ok(folder) => folder,
-                Err(reason) => return (fetched, CheckOutcome::Failed(reason), seen),
+                Err(reason) => return (fetched, None, CheckOutcome::Failed(reason), seen),
             };
-            let name = match order.copy.clone().or_else(|| fetched.clone()) {
-                Some(name) => name,
-                None => match fetch_copy(rater, &client, order).await {
-                    Some(name) => {
-                        fetched = Some(name.clone());
-                        name
-                    }
-                    None => return (None, CheckOutcome::NoCopy, seen),
-                },
+            let Some(copy) = local_copy(rater, &client, order, &mut fetched).await else {
+                return (None, None, CheckOutcome::NoCopy, seen);
             };
-            let design = crate::domain::path_on(&folder, &name);
+            let design = crate::domain::path_on(&folder, &copy.name);
+            let compared = Compared::of(&design, &copy);
             let shots = match &shots {
                 Some(shots) => shots.clone(),
                 None => shots
@@ -164,7 +164,7 @@ async fn run(
             };
             let prompt = match check_prompt(order, &design, &shots, refused.as_deref()) {
                 Ok(prompt) => prompt,
-                Err(reason) => return (fetched, CheckOutcome::Failed(reason), seen),
+                Err(reason) => return (fetched, None, CheckOutcome::Failed(reason), seen),
             };
             let call = PrintCall {
                 cwd: clone,
@@ -176,24 +176,14 @@ async fn run(
             };
             let (read, agent) = run_print(&client, &call).await;
             seen = agent.or(seen);
-            match read {
-                // Paid, so never tried again, as a rating's stop.
-                Ok(result) if result.stopped_at_cost_cap() => {
-                    tracing::info!(item = %order.item, cost_usd = result.cost_usd, "the design check stopped at its cost cap");
-                    return (fetched, failed(CHECK_COST_CAP_STOP), seen);
+            match judge(&order.item, read) {
+                Judged::Verdict(verdict) => {
+                    let outcome = CheckOutcome::Verdict(verdict);
+                    return (fetched, Some(compared), outcome, seen);
                 }
-                Ok(result) => match verdict_of(&order.item, result) {
-                    Ok(verdict) => return (fetched, CheckOutcome::Verdict(verdict), seen),
-                    Err(reason) => break reason,
-                },
-                Err(PrintFailure::Refused(reason)) => break reason,
-                Err(PrintFailure::TimedOut) => {
-                    break format!(
-                        "the design check ran past its {} timeout",
-                        duration_words(CHECK_TIMEOUT)
-                    );
-                }
-                Err(PrintFailure::HostLost) => {
+                Judged::Stopped(reason) => return (fetched, None, failed(&reason), seen),
+                Judged::Failed(reason) => break reason,
+                Judged::HostLost => {
                     losses += 1;
                     if losses == HOST_LOSSES {
                         break format!(
@@ -209,9 +199,65 @@ async fn run(
     }
     (
         fetched,
+        None,
         CheckOutcome::Failed(refused.unwrap_or_default()),
         seen,
     )
+}
+
+/// What one call of the check came to, before the tries are counted.
+enum Judged {
+    /// A verdict.
+    Verdict(DesignVerdict),
+    /// Stopped for good: paid, so never tried again (the cost cap, as a rating's stop).
+    Stopped(String),
+    /// This try failed: why.
+    Failed(String),
+    /// The helper went during the call: no try.
+    HostLost,
+}
+
+/// What the call `read` came to.
+fn judge(item: &ItemId, read: Result<AgentResult, PrintFailure>) -> Judged {
+    match read {
+        Ok(result) if result.stopped_at_cost_cap() => {
+            tracing::info!(%item, cost_usd = result.cost_usd, "the design check stopped at its cost cap");
+            Judged::Stopped(CHECK_COST_CAP_STOP.to_owned())
+        }
+        Ok(result) => match verdict_of(item, result) {
+            Ok(verdict) => Judged::Verdict(verdict),
+            Err(reason) => Judged::Failed(reason),
+        },
+        Err(PrintFailure::Refused(reason)) => Judged::Failed(reason),
+        Err(PrintFailure::TimedOut) => Judged::Failed(format!(
+            "the design check ran past its {} timeout",
+            duration_words(CHECK_TIMEOUT)
+        )),
+        Err(PrintFailure::HostLost) => Judged::HostLost,
+    }
+}
+
+/// The local copy `order` names, else the one fetched before (`fetched`), else the design's URL
+/// fetched now (its file name goes into `fetched`); none when there is none to read.
+async fn local_copy(
+    rater: &Rater,
+    client: &HostClient,
+    order: &DesignCheckOrder,
+    fetched: &mut Option<String>,
+) -> Option<CopyFile> {
+    let fetched_copy = |name: String| CopyFile {
+        name,
+        origin: CopyOrigin::Fetched,
+    };
+    if let Some(copy) = order.copy.clone() {
+        return Some(copy);
+    }
+    if let Some(name) = fetched.clone() {
+        return Some(fetched_copy(name));
+    }
+    let name = fetch_copy(rater, client, order).await?;
+    *fetched = Some(name.clone());
+    Some(fetched_copy(name))
 }
 
 /// The check's prompt for `order`, the local copy `design` and the `{shots}` text, with the
@@ -402,6 +448,7 @@ impl Checking {
             number: self.number,
             head: self.head,
             fetched: None,
+            compared: None,
             outcome: failed("the design check stopped"),
         }
     }
