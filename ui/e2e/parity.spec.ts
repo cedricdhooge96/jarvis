@@ -1307,6 +1307,27 @@ for (const viewport of PARITY_VIEWPORTS) {
       );
       expect(lines.slice(-4)).toEqual(HISTORY_98);
     });
+
+    // Issue #135: a line of an earlier day reads "Wed 23:42" and one of today "10:19"; the words of both start at one x.
+    test("the history of #98 keeps its words in one column when a line of an earlier day is above", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const dayMs = 24 * 3600 * 1000;
+      const now = Date.parse(readFixture(FIXTURE).now);
+      await devHook(page, "apply", { items: { "acme-demo-98": { history: { [String(now - 2 * dayMs)]: "QA plan: 7 tests, round 1", [String(now - 20 * dayMs)]: "automated QA asked" } } } });
+      await page.getByTestId("hex-acme-demo-98").click();
+      const panel = page.locator("[data-part=tldr]");
+      const toggle = panel.locator("[data-action=toggle-history]");
+      if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+        await toggle.click();
+      }
+      const rows = panel.locator("ol[aria-label=History] li");
+      const times = await rows.locator("time").allTextContents();
+      expect(times.some((time) => /^[A-Za-z]{3} \d\d:\d\d$/.test(time))).toBe(true);
+      expect(times.some((time) => /^\d\d:\d\d$/.test(time))).toBe(true);
+      const lefts = await rows.locator("[data-part=words]").evaluateAll((words) => words.map((word) => Math.round(word.getBoundingClientRect().left * 10) / 10));
+      expect(new Set(lefts).size, `the words start at ${lefts.join(", ")}`).toBe(1);
+      await panel.locator("ol[aria-label=History]").screenshot({ path: fileURLToPath(new URL(`../test-results/parity/${viewport.name}/history-98-mixed-days.png`, import.meta.url)) });
+    });
   });
 }
 
