@@ -107,9 +107,11 @@ pub enum CommandPreset {
 pub enum ReviewerSpec {
     /// A fresh Claude session.
     Claude {
-        /// Its model class; none: the highest model's (the ceiling's, issue #107).
+        // Issue #107: none runs on the ceiling's class (`claude_tier`); the doc below stays as
+        // protocol 32's bindings hold it.
+        /// Its model class; none: another model than the Worker's.
         class: Option<ModelClass>,
-        /// Its effort; none: the highest model's effort (issue #107).
+        /// Its effort; none: the class's usual effort.
         effort: Option<Effort>,
     },
     /// A CLI that reads a prompt and prints findings.

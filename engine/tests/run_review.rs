@@ -414,8 +414,8 @@ async fn a_fake_reviewer_finding_comes_back() {
     );
 }
 
-/// The Claude reviewer: one `claude -p` on another model than the Worker's (`c2/high` → the
-/// third class at `high`), read-only (`--tools Read,Grep,Glob`), its answer in the schema, its
+/// The Claude reviewer: one `claude -p` with no class or effort set, so on the ceiling's
+/// (issue #107: the defaults' `c3/high`), read-only (`--tools Read,Grep,Glob`), its answer in the schema, its
 /// budget, in the worktree, under the session lock.
 #[tokio::test]
 async fn the_claude_reviewer_runs_read_only_with_the_lock() {
