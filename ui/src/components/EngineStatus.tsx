@@ -57,7 +57,7 @@ export function EngineStatus({ engine, shell, lastData = null, reload }: EngineS
   }
 
   return (
-    <Banner as="div" tone={BANNER_TONES[engine.state]} place="hud" data-testid="engine-status" data-state={engine.state}>
+    <Banner as="div" tone={BANNER_TONES[engine.state]} place="hud" data-testid="engine-status" data-state={engine.state} {...(pageOutOfDate ? { role: "alert" } : {})}>
       <Banner.Row>
         <p className="font-mono text-sm/[inherit] tracking-wider uppercase">{engineHeadline(engine.state, role)}</p>
         {lastDataWords ? <p data-part="last-data">{lastDataWords}</p> : null}

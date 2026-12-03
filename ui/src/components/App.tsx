@@ -36,7 +36,7 @@ import { boardErrorText, pausedText, questionAlertText, shownBanner } from "../m
 import { liveNotice } from "../model/machines";
 import { failedClonesOf } from "../model/ties";
 import { openChanges } from "../model/remoteChanges";
-import { phoneMayLine, roleOf, type Role } from "../model/role";
+import { hudStateOf, phoneMayLine, roleOf, type Role } from "../model/role";
 import { clonesOnOf, firstLaunchOf, mayContinueOf } from "../model/firstLaunch";
 import { settingsViewOf, type SettingsView } from "../model/settings/view";
 import { agentsAtWork, boardErrorOf, isPaused } from "../model/workspace";
@@ -527,6 +527,7 @@ function Hud({ view, store, clock, motion, player, shell, alert, assets, onForge
         data-hud=""
         data-view="main"
         data-state={model.reactorState}
+        data-hud-state={hudStateOf(engine.state)}
         data-question={hasOpenQuestion ? "open" : undefined}
         data-usage={model.usage ? "on" : undefined}
         onClickCapture={unlockOnFirstGesture}

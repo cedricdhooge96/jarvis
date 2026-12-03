@@ -83,6 +83,8 @@ test("a remote tab older than its engine says the page is out of date, and Reloa
   const banner = screen.getByTestId("engine-status");
   expect(banner.textContent).toContain("Page out of date");
   expect(banner.textContent).toContain("reload it");
+  // A script driving the page reads the overlay's words from an alert, not from the picture.
+  expect(screen.getByRole("alert").textContent).toContain("reload it");
 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reload" })));
   expect(reloads).toBe(1);

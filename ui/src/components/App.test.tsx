@@ -191,6 +191,15 @@ describe("offline", () => {
     expect(clockTime(arrived)).not.toBe(clockTime(new Date(app.clock.now()).toISOString()));
   });
 
+  test("an out-of-date remote page says so on its root, for a script", async () => {
+    const app = mountApp({ fixture: seeded() });
+    await screen.findByTestId("core");
+    expect(document.querySelector("[data-hud]")?.hasAttribute("data-hud-state")).toBe(false);
+    act(() => app.transport.emitStatus({ state: "out-of-date", message: "This page is older than Jarvis on the desktop: reload it.", stderrTail: [] }));
+    await screen.findByTestId("engine-status");
+    expect(document.querySelector("[data-hud]")?.getAttribute("data-hud-state")).toBe("out-of-date");
+  });
+
   // The workspace is always on: a closed batch is no reason to read online while the engine is down.
   test("a workspace whose batch is closed reads offline while the engine is down", async () => {
     mountApp({ fixture: "stopped", status: { ...STOPPED_ENGINE, stderrTail: [] } });
