@@ -59,9 +59,10 @@ use regex::regex;
 
 use super::HudState;
 use super::flow::{LinkedPr, ResolvedFlow};
+use super::follow;
 use super::ids::{FlowId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
-use super::item::Item;
+use super::item::{Class, Item};
 use super::pr_template::{self, Addition, Outline};
 use super::question::{Question, YesNo};
 use super::relay::{QaLine, qa_lines, relayed_nothing};
@@ -727,14 +728,22 @@ pub fn pr_text_waits(item: &Item) -> Option<Option<&str>> {
 /// The new PR text of `item`'s Worker, whose turn ended on `turn`, that edits its open PR (issue
 /// #115): the Worker has no `gh` login, so it changes its PR's title or body by the PR text of
 /// its last message ([`worker::pr_text_of_turn`], above its `Reply` and `Dispute` blocks).
-/// None when the Item has no open PR of its own (none, no head branch, or a fork's), when a
+/// None when the Item has no open PR of its own: none, no head branch, a fork's, one Jarvis
+/// did not open (`follow::is_own`: a person's PR keeps the person's text), or an Item that is
+/// not in review (merged, closed, blocked). None too when a
 /// `pr-text:` message waits ([`pr_text_waits`]: its own answer edits the PR), when the text
 /// names no title, or when its title and body are the PR text kept already: a text the Worker
 /// only repeats edits nothing.
 #[must_use]
 pub fn edited_pr_text(item: &Item, turn: &str) -> Option<String> {
     let pr = item.pr.as_ref()?;
-    if pr.fork || pr.head_ref.is_none() || pr_text_waits(item).is_some() {
+    let in_review = matches!(item.class, Class::InReview | Class::CherryPick);
+    if pr.fork
+        || pr.head_ref.is_none()
+        || !in_review
+        || !follow::is_own(item, None)
+        || pr_text_waits(item).is_some()
+    {
         return None;
     }
     let text = worker::pr_text_of_turn(turn);

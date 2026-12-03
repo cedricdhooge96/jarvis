@@ -1092,7 +1092,8 @@ pub enum Work {
         ai: Option<AiReviewer>,
     },
     /// Edit the title and body of Item `item`'s open PR (`key`, its head branch `head`) after
-    /// its Worker wrote its PR text again for a red check on it (issue #32): the poll's task
+    /// its Worker wrote its PR text again for a red check on it (issue #32), or wrote new PR
+    /// text in a commit's end on its open PR (issue #115): the poll's task
     /// reads the PR's node id (`PullRequestOfHead`, a read) and sends `UpdatePullRequest`
     /// (held under the write guard), then [`WorkOutcome::PrEdited`]. No code changes, no push.
     EditPr {

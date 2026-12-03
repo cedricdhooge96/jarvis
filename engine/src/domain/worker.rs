@@ -6,7 +6,8 @@
 //! turn ends on
 //! (`READY:`, `QA:`, `FIXED:` with its replies and its disputes, issue #31, `QUESTION:`,
 //! `BLOCKED:`), and the report of a result that is not code above a `READY:`
-//! ([`NoCodeReport`], issue #90).
+//! ([`NoCodeReport`], issue #90). Issue #115: the PR text of a turn ([`pr_text_of_turn`]), a
+//! `FIXED:` end's too, which edits an open PR (`publish::edited_pr_text`).
 //!
 //! Pure: the Run's I/O (`work/workers.rs`) runs the argv this module gives through the Item's
 //! host's helper, with every prompt and text on stdin, never in argv. An id or sessionId read

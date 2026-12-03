@@ -360,10 +360,13 @@ pub(crate) fn read_it_message(question: &str) -> String {
 const GITHUB_WORDS: [&str; 2] = ["gh", "github"];
 
 /// The words that name a part of a PR Jarvis writes (issue #115).
-const PR_PARTS: [&str; 4] = ["body", "title", "description", "text"];
+const PR_PARTS: [&str; 3] = ["body", "title", "description"];
 
-/// Whether `question` asks how to write the Worker's PR on GitHub (issue #115): it runs a `gh pr`
-/// command ("I cannot run gh pr edit"), or it names `gh` or GitHub, the PR ("PR" or "pull
+/// The `gh pr` commands that write the PR's title and body (issue #115).
+const PR_WRITES: [&str; 2] = ["edit", "create"];
+
+/// Whether `question` asks how to write the Worker's PR on GitHub (issue #115): it names
+/// `gh pr edit` or `gh pr create` ("I cannot run gh pr edit"), or it names `gh` or GitHub, the PR ("PR" or "pull
 /// request") and a part of it ([`PR_PARTS`]), in any case. The Worker has no `gh` login by
 /// design (the session lock): Jarvis writes the PR from the PR text of its last message, so
 /// the question goes back to it ([`pr_write_message`]). A question about the PR's words with
@@ -377,7 +380,9 @@ pub(crate) fn asks_a_pr_write(question: &str) -> bool {
         .filter(|word| !word.is_empty())
         .collect();
     let has = |set: &[&str]| words.iter().any(|word| set.contains(word));
-    let runs_gh_pr = words.windows(2).any(|pair| pair == ["gh", "pr"]);
+    let runs_gh_pr = words
+        .windows(3)
+        .any(|run| run[..2] == ["gh", "pr"] && PR_WRITES.contains(&run[2]));
     let names_the_pr = has(&["pr"]) || lower.contains("pull request");
     runs_gh_pr || (has(&GITHUB_WORDS) && names_the_pr && has(&PR_PARTS))
 }
@@ -782,6 +787,12 @@ mod tests {
             ("Should the PR title name the issue number?", false),
             ("gh is not signed in. How do I read issue #12?", false),
             ("Which body text do you want for the release notes?", false),
+            // A thread's answer is a `Reply` block, not a PR write.
+            (
+                "I cannot run gh pr comment. How do I answer T1 on the PR?",
+                false,
+            ),
+            ("gh is signed out: what text goes into the PR?", false),
             ("", false),
         ] {
             assert_eq!(asks_a_pr_write(question), write, "{question}");

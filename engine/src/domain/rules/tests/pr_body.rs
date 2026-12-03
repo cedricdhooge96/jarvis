@@ -20,10 +20,19 @@ fn item_of(state: &HudState) -> &Item {
     &state.items[&item_id(ITEM)]
 }
 
-/// acme-demo-15 on PR #31 with a review round sent to its Worker, whose turn now runs.
+/// acme-demo-15 on PR #31, which Jarvis opened, with a review round sent to its Worker, whose
+/// turn now runs.
 fn in_a_round() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
-    round_sent(&open_case("a person's open thread"))
+    let (mut state, inbox) = round_sent(&open_case("a person's open thread"));
+    state.items.get_mut(&item_id(ITEM)).unwrap().add_line(
+        &Timestamp::new("2026-11-01T09:00:00.000Z").unwrap(),
+        "PR #31 opened: https://github.com/acme/demo/pull/31".to_owned(),
+    );
+    (state, inbox)
 }
+
+const NEW_TEXT_FIXED: &str =
+    "Title: fix: sort the list\n\nIt sorts.\nReply T1:\nSorted.\nFIXED: 3f9a2c1";
 
 fn turn_ended(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, text: &str) -> Patch {
     apply_at(state, inbox, &polled(ended_row(), text, None)).unwrap()
@@ -208,5 +217,77 @@ fn the_same_question_right_after_the_send_back_asks_the_user() {
         again.state.unwrap().questions.len(),
         sent.questions.len() + 1,
         "a card this time"
+    );
+}
+
+#[test]
+fn a_pr_jarvis_did_not_open_keeps_its_text() {
+    let (state, inbox) = round_sent(&open_case("a person's open thread"));
+
+    let ended = turn_ended(&state, &inbox, NEW_TEXT_FIXED);
+
+    assert_eq!(edit_of(&ended.work), None, "{:?}", ended.work);
+}
+
+#[test]
+fn an_item_no_longer_in_review_edits_nothing() {
+    let (mut state, inbox) = in_a_round();
+    state.items.get_mut(&item_id(ITEM)).unwrap().class = Class::Done;
+
+    let ended = turn_ended(&state, &inbox, NEW_TEXT_FIXED);
+
+    assert!(edit_of(&ended.work).is_none(), "{:?}", ended.work);
+}
+
+#[test]
+fn while_paused_the_edit_and_the_push_both_wait() {
+    let (mut state, inbox) = in_a_round();
+    state.workspace.paused = Some(crate::domain::workspace::Paused {
+        at: now(),
+        held: Vec::new(),
+        before: BTreeMap::new(),
+    });
+
+    let ended = turn_ended(&state, &inbox, NEW_TEXT_FIXED);
+
+    let next = ended.state.unwrap();
+    let held = &next.workspace.paused.as_ref().unwrap().held;
+    assert!(
+        held.iter().any(|work| matches!(work, Work::Push { .. }))
+            && held.iter().any(|work| matches!(work, Work::EditPr { .. })),
+        "{held:?}"
+    );
+}
+
+/// Issue #115's sequence: the Worker asks how to get the body onto the PR, the question goes
+/// back to it, and its `FIXED:` with the new PR text edits the PR beside the round's push.
+#[test]
+fn the_issues_question_then_the_new_text_edits_the_pr() {
+    let (state, inbox) = in_a_round();
+    let mut sent = turn_ended(&state, &inbox, &format!("QUESTION: {GH_QUESTION}"))
+        .state
+        .unwrap();
+    let worker = sent
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.pending = None;
+
+    let ended = turn_ended(&sent, &inbox, NEW_TEXT_FIXED);
+
+    assert_eq!(
+        edit_of(&ended.work),
+        Some(("fix: sort the list", "It sorts.\n\nCloses #15"))
+    );
+    assert!(
+        ended
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Push { sha, .. } if sha == SHA)),
+        "{:?}",
+        ended.work
     );
 }
