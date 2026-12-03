@@ -37,6 +37,17 @@ pub enum QaVerdict {
     Fail,
 }
 
+/// Where a kept PASS was given (issue #95): the QA round and the commit its tester passed it
+/// on. A later round keeps it with its first round and commit while no fix since can change it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QaKept {
+    /// The round the test passed in, from 1.
+    pub round: u32,
+    /// The commit it passed on.
+    pub sha: String,
+}
+
 /// One hand test of a `qa` question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -55,6 +66,16 @@ pub struct QaTest {
     pub expected: String,
     /// The verdict kept from an earlier round; `null` while untested.
     pub result: Option<QaVerdict>,
+    /// A kept PASS's round and commit (issue #95): the engine sets it on a test whose `result`
+    /// is the PASS an earlier round gave. Absent on a test to run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kept: Option<QaKept>,
+    /// Why a later round asks this test (again) (issue #95): the QA author's one sentence, what
+    /// in the change since the earlier round it checks. Absent in round 1 and on a kept PASS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub why: Option<String>,
     /// What the automated QA run found for this test (issue #67): the card pre-fills it, and the
     /// user confirms or changes it. Absent until a run came back.
     #[serde(default, skip_serializing_if = "Option::is_none")]

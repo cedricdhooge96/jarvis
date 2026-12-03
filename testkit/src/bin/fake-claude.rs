@@ -666,7 +666,9 @@ fn logged_calls(
 /// fields over the default}, none?: "<sentence>", delayMs?}`. The default plan: `question`
 /// "Test <repo>#<n>: 2 tests", an `evidence` line, `login` null and two tests `QA1` and
 /// `QA2`, each with every field (`id`, `criterion`, `role`, `title`, `steps`, `expected`,
-/// `result` null). The modes:
+/// `result` null). After an earlier round (issue #95: the prompt's earlier round names each
+/// test's verdict) it answers as an author keeps and asks: each test the earlier round passed
+/// is kept (`result` `pass`), every other test gets a `why`. The modes:
 ///
 /// - `ok` (also with no file): the plan;
 /// - `none`: `{"none": <the fixture's sentence, else a default one>}`;
@@ -718,6 +720,7 @@ mod qa {
             std::thread::sleep(Duration::from_millis(delay));
         }
         print_prelude(args, rate_limit_event(&fixture).as_ref());
+        keep_and_ask(&mut plan, prompt);
         let answered = match mode {
             "ok" => Ok(print_plan(&plan)),
             "bad" => {
@@ -753,6 +756,36 @@ mod qa {
             )?;
         }
         answered
+    }
+
+    /// Issue #95: after an earlier round (a JSON line of the prompt's earlier round names a test's
+    /// `verdict`), each test of `plan` that round passed is kept with `result` `pass`, and every
+    /// other test without a `why` gets one. Round 1 changes nothing.
+    fn keep_and_ask(plan: &mut Value, prompt: &str) {
+        let earlier: Vec<Value> = prompt
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line.get("verdict").is_some())
+            .collect();
+        if earlier.is_empty() {
+            return;
+        }
+        let passed = |id: &Value| {
+            earlier
+                .iter()
+                .any(|line| line["id"] == *id && line["verdict"] == "pass")
+        };
+        let Some(tests) = plan.get_mut("tests").and_then(Value::as_array_mut) else {
+            return;
+        };
+        for test in tests {
+            if passed(&test["id"]) {
+                test["result"] = json!("pass");
+                test["why"] = Value::Null;
+            } else if test.get("why").is_none_or(Value::is_null) {
+                test["why"] = json!("The change since the earlier round can change it.");
+            }
+        }
     }
 
     /// The valid plan of `<repo>#<n>`: two tests.

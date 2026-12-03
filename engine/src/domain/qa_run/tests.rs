@@ -41,6 +41,8 @@ fn test(k: u32) -> QaTest {
         steps: vec![format!("Open /runs/{k}."), "Press Export.".to_owned()],
         expected: format!("Criterion {k} shows."),
         result: None,
+        kept: None,
+        why: None,
         automated: None,
     }
 }
@@ -598,4 +600,27 @@ fn the_call_is_the_qa_authors_cell_with_npx_node_and_the_folder_only() {
     );
     let schema: Value = serde_json::from_str(&qa_run_schema()).unwrap();
     assert_eq!(schema["additionalProperties"], false);
+}
+
+/// Issue #95: a run on a round 2 card drives the tests the round asks, not the PASSes it kept;
+/// when it kept every test, the run drives them all, as the user pressed Run.
+#[test]
+fn a_run_leaves_out_the_kept_passes_unless_every_test_is_kept() {
+    let kept = |k: u32| QaTest {
+        result: Some(crate::domain::question::QaVerdict::Pass),
+        kept: Some(crate::domain::question::QaKept {
+            round: 1,
+            sha: "4f2c1ab".to_owned(),
+        }),
+        ..test(k)
+    };
+    let ids = |tests: Vec<QaTest>| tests.into_iter().map(|test| test.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(super::tests_to_run(&[kept(1), test(2), kept(3)])),
+        ["QA2"]
+    );
+    assert_eq!(
+        ids(super::tests_to_run(&[kept(1), kept(2)])),
+        ["QA1", "QA2"]
+    );
 }

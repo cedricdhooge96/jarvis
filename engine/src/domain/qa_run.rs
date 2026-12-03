@@ -52,6 +52,23 @@ pub const QA_RUN_COST_CAP_STOP: &str = "the run stopped at its cost cap";
 /// The largest screenshot the engine reads back: the helper's file cap.
 pub const MAX_SHOT_BYTES: u64 = 256 * 1024;
 
+/// The tests an automated run drives (issue #95): the card's tests but the PASSes a later round
+/// kept (`QaTest.kept`), which no change since that round can alter; every test when the round
+/// kept them all, as the user asked for a run.
+#[must_use]
+pub(crate) fn tests_to_run(tests: &[QaTest]) -> Vec<QaTest> {
+    let asked: Vec<QaTest> = tests
+        .iter()
+        .filter(|test| test.kept.is_none())
+        .cloned()
+        .collect();
+    if asked.is_empty() {
+        tests.to_vec()
+    } else {
+        asked
+    }
+}
+
 /// The history line of a press: the run is asked.
 pub(crate) const RUN_ASKED: &str = "automated QA asked";
 

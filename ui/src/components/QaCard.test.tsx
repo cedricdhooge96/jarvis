@@ -74,6 +74,49 @@ test("opens the first untested QA test, and sends the marks once a test fails", 
   expect(answers(app)[0]).toMatchObject({ question: ID, answer: "QA1 PASS\nQA2 FAIL: All 240 runs." });
 });
 
+/**
+ * Issue #95: a round 2 after a fix. QA1 is a kept pass from round 1 on 4f2c1ab, QA2 is asked again with its reason, and
+ * the rest are kept too: the card opens QA2 with why, and the tester can open QA1 and run it again.
+ */
+test("a round 2 card shows each kept pass with its round and commit, says why a test is asked again, and runs a kept test again", async () => {
+  const sample = SAMPLES.qa as Extract<Question, { kind: "qa" }>;
+  const kept = { result: "pass" as const, kept: { round: 1, sha: "4f2c1ab9d0e1" } };
+  const round2 = {
+    ...sample,
+    round: 2,
+    env: { ...sample.env, sha: "5a6b7c8" },
+    askedAt: SAMPLES.batch.lastWake,
+    tests: sample.tests.map((test) =>
+      test.id === "QA2" ? { ...test, why: "The fix changed which rows Export writes." } : { ...test, ...kept },
+    ),
+  } as Question;
+  const app = mountApp({ fixture: seedWith({ questions: { [ID]: round2 } }) });
+  await screen.findByTestId(`question-${ID}`);
+
+  // The kept tests are marked Pass already; QA2 opens, with its reason above its verdicts.
+  expect(openTest().textContent).toContain("QA2");
+  const why = openTest().querySelector("[data-part=qa-why]");
+  expect(why?.textContent).toBe("Why this testThe fix changed which rows Export writes.");
+  expect(card().textContent).toContain("4 of 5 tested4 pass");
+  const first = within(card()).getByRole("button", { name: /^QA1/ });
+  expect(first.querySelector("[data-part=qa-kept]")?.textContent).toBe("Kept from round 1 · 4f2c1ab");
+  expect(first.lastElementChild?.textContent).toBe("Pass");
+
+  // Run QA1 again: it opens with its kept pass pressed and its round in its meta line; a Fail replaces the pass.
+  await act(async () => fireEvent.click(first));
+  expect(openTest().textContent).toContain("QA1");
+  expect(openTest().textContent).toContain("A1 · admin · Kept from round 1 · 4f2c1ab");
+  expect(openTest().querySelector("[data-part=qa-why]")).toBeNull();
+  expect(mark("Pass").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => fireEvent.click(mark("Fail")));
+  await userEvent.type(within(openTest()).getByRole("textbox", { name: "What went wrong in QA1" }), "Export moved.");
+  expect(openTest().textContent).not.toContain("Kept from round");
+  await act(async () => fireEvent.click(sendResults()));
+
+  await waitFor(() => expect(answers(app)).toHaveLength(1));
+  expect(answers(app)[0]).toMatchObject({ question: ID, answer: "QA1 FAIL: Export moved.\nQA3 PASS\nQA4 PASS\nQA5 PASS" });
+});
+
 test("keeps Send results off until every QA test is marked or one fails", async () => {
   const app = mountApp({ fixture: WITH_QA });
   await screen.findByTestId(`question-${ID}`);
