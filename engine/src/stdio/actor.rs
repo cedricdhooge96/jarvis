@@ -2302,13 +2302,17 @@ impl Actor {
                 let facts = self.live.hosts.entry(event.host().clone()).or_default();
                 let before = facts.clone();
                 facts.apply(*event);
-                if *facts == before {
-                    return Ok(());
-                }
+                let changed = *facts != before;
                 let moved = before.state.takes_starts() != facts.state.takes_starts();
-                if scanned {
+                if scanned && changed {
                     self.read_found_clones();
-                    self.clones_scanned(&host);
+                }
+                // Any scan, not only one that changed: git writes a clone's folder long before
+                // it ends, so a scan while it ran may list it already (issue #74), and the scan
+                // after it landed then changes nothing. That scan still lands it.
+                let landed = scanned && self.clones_scanned(&host);
+                if !changed && !landed {
+                    return Ok(());
                 }
                 // A machine that came up or went down changes where a start may go (P3 Task 7):
                 // each task settles again, and its dispatch reads the machines anew.
@@ -4261,17 +4265,32 @@ impl Actor {
     /// A scan of `host` landed: each clone Jarvis made there that it finds leaves `cloning`, its
     /// repository's Setup is read again when it waits for a read (`setup_card::clone_landed`:
     /// a read that failed for want of a clone is no reason to wait for ever), and every task
-    /// settles again, so an Item that waited for the clone starts.
-    fn clones_scanned(&mut self, host: &HostName) {
-        let found = self.hosts.tokens().clones_on(host);
+    /// settles again, so an Item that waited for the clone starts. `true` when a clone landed.
+    ///
+    /// It reads the scan the snapshot shows (`live.hosts`), not the host's slot, which a newer
+    /// scan may hold before its event: the clone leaves `cloning` for `found`, never `missing`.
+    fn clones_scanned(&mut self, host: &HostName) -> bool {
+        let found: BTreeSet<RepoName> = self
+            .live
+            .hosts
+            .get(host)
+            .map(|facts| {
+                facts
+                    .scan
+                    .clones
+                    .iter()
+                    .map(|clone| clone.repo.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let landed: Vec<(RepoName, HostName)> = self
             .clones_landed
             .iter()
-            .filter(|(repo, on)| on == host && found.contains_key(repo))
+            .filter(|(repo, on)| on == host && found.contains(repo))
             .cloned()
             .collect();
         if landed.is_empty() {
-            return;
+            return false;
         }
         let mut work = Vec::new();
         for key in landed {
@@ -4290,6 +4309,7 @@ impl Actor {
             }
         }
         self.batches.tell_each(work, &self.store);
+        true
     }
 
     /// `repo.clone` (Try again, D11): refused for a name that is no repository or one not
