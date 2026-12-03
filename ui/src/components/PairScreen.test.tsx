@@ -183,6 +183,7 @@ describe("the pair screen", () => {
     expect(screen.queryByText("the HUD")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.getByRole("alert").textContent).toBe(PAGE_OUT_OF_DATE_TEXT);
+    expect(document.querySelector("[data-hud-state]")?.getAttribute("data-hud-state")).toBe("out-of-date");
     await userEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(pairing.reloads.count).toBe(1);
     expect(pairing.typed).toEqual([]);
