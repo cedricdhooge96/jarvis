@@ -33,7 +33,7 @@ use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
     clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down,
     plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, serve_work,
-    setup, setup_work, start, start_worker, stop, tunnel, window_work, workers, write_trust,
+    setup, setup_work, shots, start, start_worker, stop, tunnel, window_work, workers, write_trust,
 };
 use crate::domain::hold::NewIssue;
 use crate::domain::qa::TunnelKey;
@@ -257,6 +257,7 @@ pub(super) async fn run(
     let mut pushes: JoinSet<WorkOutcome> = JoinSet::new();
     let mut pushing: HashMap<task::Id, ItemId> = HashMap::new();
     let mut fetching: HashMap<task::Id, ItemId> = HashMap::new();
+    let mut shooting: HashMap<task::Id, shots::ShotsOrder> = HashMap::new();
     loop {
         let on = trust_hosts.clone();
         trusts.spawn(Vec::new(), |repo| {
@@ -416,6 +417,13 @@ pub(super) async fn run(
                             .clone();
                         let task = own_runs.spawn(review::ask_fresh_agent(rater.hosts.clone(), reading, *order));
                         running_own.insert(task.id(), key);
+                    }
+                }
+                // Issue #131: one push of a PR's screenshots per order in flight.
+                Some(WorkCommand::PushShots(order)) => {
+                    if !shooting.values().any(|running| *running == *order) {
+                        let task = pushes.spawn(shots::push_shots(rater.hosts.clone(), (*order).clone()));
+                        shooting.insert(task.id(), *order);
                     }
                 }
                 Some(WorkCommand::FetchBase(order)) => {
@@ -923,6 +931,15 @@ pub(super) async fn run(
                 } else if fetching.remove(&id).is_some() {
                     let Some(outcome) = outcome else { continue };
                     outcome
+                } else if let Some(order) = shooting.remove(&id) {
+                    outcome.unwrap_or_else(|| WorkOutcome::ShotsPushed {
+                        item: order.item,
+                        key: order.key,
+                        head: order.head,
+                        title: order.title,
+                        body: order.body,
+                        outcome: crate::domain::shots::ShotsOutcome::NotRun("the push stopped".to_owned()),
+                    })
                 } else {
                     continue;
                 };

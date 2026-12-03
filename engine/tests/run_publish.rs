@@ -27,8 +27,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use jarvis_engine::domain::BranchDeletion;
+use jarvis_engine::domain::PrKey;
 use jarvis_engine::domain::publish::RemoteBranch;
 use jarvis_engine::domain::publish::{PrOpening, PushOutcome, push_argv};
+use jarvis_engine::domain::shots::ShotsOutcome;
 use jarvis_engine::domain::worker::WorkerName;
 use jarvis_engine::domain::{
     HostConfig, HostKind, HostName, HostSettings, ItemId, RepoName, WorkOutcome,
@@ -38,6 +40,7 @@ use jarvis_engine::work::publish::{
     FetchOrder, OpenOrder, PushOrder, delete_head, edit, fetch_base, open_pr, place, push,
     read_branch, request,
 };
+use jarvis_engine::work::shots::{ShotsOrder, push_shots};
 use serde_json::Value;
 use tempfile::TempDir;
 use testkit::github::FakeGithub;
@@ -1223,4 +1226,127 @@ async fn the_pr_is_placed_and_its_text_is_edited() {
             .is_err()
     );
     assert_eq!(applied(&fake, "UpdatePullRequest").len(), 1);
+}
+
+// Issue #131: a PR's screenshots go to the orphan branch `assets/pr-<n>`.
+
+/// The push of the screenshots `body` names from gh-17's worktree, as PR #40's.
+async fn push_shots_of(site: &Site, body: &str, write_guard: bool) -> ShotsOutcome {
+    let hosts = site.hosts().await;
+    let order = ShotsOrder {
+        item: ItemId::new("acme-demo-17").unwrap(),
+        repo: RepoName::new("acme/demo").unwrap(),
+        name: WorkerName::new("gh-17").unwrap(),
+        host: None,
+        key: PrKey {
+            repo: RepoName::new("acme/demo").unwrap(),
+            number: 40,
+            item: ItemId::new("acme-demo-17").unwrap(),
+        },
+        head: OWN.to_owned(),
+        title: "Sort the list".to_owned(),
+        body: body.to_owned(),
+        write_guard,
+    };
+    let outcome = tokio::time::timeout(WAIT, push_shots(hosts.tokens(), order))
+        .await
+        .expect("the push ends");
+    let WorkOutcome::ShotsPushed { outcome, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    outcome
+}
+
+/// The worktree's shots folder with `after.png`, ignored as the Worker frame asks: its bytes.
+fn saved_shot(site: &Site) -> Vec<u8> {
+    let folder = site.worktree().join(".jarvis/shots");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(".gitignore"), "*\n").unwrap();
+    let png = b"\x89PNG\r\n\x1a\nnot really".to_vec();
+    fs::write(folder.join("after.png"), &png).unwrap();
+    png
+}
+
+/// The bare repository's branches under `assets/`.
+fn assets_branches(site: &Site) -> String {
+    git(&site.bare(), &["for-each-ref", "refs/heads/assets"])
+        .trim()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_named_screenshots_go_to_an_orphan_assets_branch() {
+    let site = Site::new();
+    let png = saved_shot(&site);
+    let head = site.head();
+
+    let outcome = push_shots_of(
+        &site,
+        "![After](shot:after.png) ![Before](shot:before.png)",
+        false,
+    )
+    .await;
+
+    let ShotsOutcome::Pushed { files, version } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        files,
+        vec!["after.png".to_owned()],
+        "before.png is not there"
+    );
+    let tree = git(&site.bare(), &["rev-parse", "assets/pr-40^{tree}"]);
+    assert_eq!(version, tree.trim()[..12]);
+    assert_eq!(
+        git(
+            &site.bare(),
+            &["ls-tree", "-r", "--name-only", "assets/pr-40"]
+        )
+        .trim(),
+        "pr-40/after.png"
+    );
+    let parents = git(&site.bare(), &["log", "--format=%P", "assets/pr-40"]);
+    assert_eq!(parents.trim(), "", "a root commit");
+    let shown = std::process::Command::new("git")
+        .args(["cat-file", "blob", "assets/pr-40:pr-40/after.png"])
+        .current_dir(site.bare())
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(shown, png);
+    // The worktree is as it was: no commit, nothing staged or untracked to commit.
+    assert_eq!(site.head(), head);
+    assert_eq!(git(&site.worktree(), &["status", "--porcelain"]).trim(), "");
+
+    // A second upload replaces the branch: a new version.
+    fs::write(site.worktree().join(".jarvis/shots/after.png"), b"new").unwrap();
+    let again = push_shots_of(&site, "![After](shot:after.png)", false).await;
+    let ShotsOutcome::Pushed { version: next, .. } = again else {
+        panic!("{again:?}");
+    };
+    assert_ne!(next, version);
+}
+
+#[tokio::test]
+async fn no_screenshot_in_the_folder_pushes_nothing_and_says_why() {
+    let site = Site::new();
+
+    let outcome = push_shots_of(&site, "![After](shot:after.png)", false).await;
+
+    assert_eq!(
+        outcome,
+        ShotsOutcome::NotRun("none of them is in .jarvis/shots".to_owned())
+    );
+    assert_eq!(assets_branches(&site), "");
+}
+
+#[tokio::test]
+async fn under_the_guard_no_screenshot_is_pushed() {
+    let site = Site::new();
+    saved_shot(&site);
+
+    let outcome = push_shots_of(&site, "![After](shot:after.png)", true).await;
+
+    assert_eq!(outcome, ShotsOutcome::Guarded);
+    assert_eq!(assets_branches(&site), "");
 }

@@ -2841,6 +2841,22 @@ mod tests {
         assert!(text.contains("git cannot push from this session"), "{text}");
     }
 
+    /// Issue #131: the Worker saves its screenshots in the uncommitted shots folder and names
+    /// each with a `shot:` marker; Jarvis uploads them. The old rule against a worktree shot went.
+    #[test]
+    fn the_prompt_names_the_shots_folder_and_the_marker() {
+        let text = conflict_prompt(ConflictWay::Merge);
+        assert!(text.contains(crate::domain::shots::SHOTS_DIR), "{text}");
+        assert!(
+            text.contains("![Before](shot:before-sidebar.png)"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("a screenshot in your worktree or in /tmp"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn a_request_items_prompt_names_the_request_and_adds_the_paragraph() {
         let frame = PromptStep::Implement.frame_text();

@@ -156,6 +156,8 @@ mod pr_reads;
 mod publish;
 mod routes;
 mod setup;
+/// Issue #131: a PR's screenshots, pushed to `assets/pr-<n>` and put in its body.
+mod shots;
 /// Issue #37: the split of the user's part of a blocked Item into a sub-issue.
 mod split;
 /// User-flow P2 Task 2: the one step record and the step strip.
