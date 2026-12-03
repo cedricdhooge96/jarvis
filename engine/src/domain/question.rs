@@ -618,6 +618,12 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         serve: Option<super::qa_preview::QaServe>,
+        /// The decision on the change's QA and its reason (issue #77, `qa_need`), such as
+        /// `Full QA: a UI file changed: <path>`; absent when the QA author's plan decided. The
+        /// card offers Skip QA beside it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        qa_decision: Option<String>,
         /// When it was asked.
         asked_at: Timestamp,
     },

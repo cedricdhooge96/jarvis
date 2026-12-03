@@ -678,3 +678,34 @@ describe("the QA plan's mode (issue #85)", () => {
     expect(card().querySelector('[data-part="qa-serve"]')).toBeNull();
   });
 });
+
+describe("the QA decision (issue #77)", () => {
+  const FULL = { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake, qaDecision: "Full QA: a UI file changed: src/pages/SignIn.tsx" } as Question;
+
+  test("the card shows the decision and its reason", async () => {
+    mountApp({ fixture: seedWith({ questions: { [ID]: FULL } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(card().querySelector('[data-part="qa-decision"]')?.textContent).toBe("Full QA: a UI file changed: src/pages/SignIn.tsx");
+  });
+
+  test("a card the QA author decided shows no decision and no Skip QA", async () => {
+    mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(card().querySelector('[data-part="qa-decision"]')).toBeNull();
+    expect(within(card()).queryByRole("button", { name: "Skip QA" })).toBeNull();
+  });
+
+  test("Skip QA answers the card with Skip QA, no test marked", async () => {
+    const app = mountApp({ fixture: seedWith({ questions: { [ID]: FULL } }) });
+    await screen.findByTestId(`question-${ID}`);
+    const skip = within(card()).getByRole("button", { name: "Skip QA" });
+    expect(skip.id).toBe(`qa-skip-${ID}`);
+
+    await act(async () => fireEvent.click(skip));
+
+    await waitFor(() => expect(answers(app)).toHaveLength(1));
+    expect(answers(app)[0]).toMatchObject({ question: ID, answer: "Skip QA" });
+  });
+});

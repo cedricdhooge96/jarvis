@@ -60,6 +60,10 @@
 //! a step that failed after its fix rounds and its escalation (a pass over each work result's
 //! commit, in `views`).
 //!
+//! The QA decision (issue #77, `qa_need`): `checks_go_on` judges at step 10 whether the change
+//! needs manual QA before any QA work; [`qa_decision`] asks the decision card (a router in
+//! `held_out`) and goes on from its answer.
+//!
 //! Own steps (user-flow P4 Task 5, D13, [`own_steps`]): each of the five points enters its own
 //! steps before the built-in step after it: the agent's commit before the Checks
 //! (`to_checks`), the end of `checks_go_on` before the first publish, the follow's merge or
@@ -171,6 +175,7 @@ use super::probe::{
 };
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
+use super::qa_need;
 use super::qa_port;
 use super::qa_preview;
 use super::qa_ready;
@@ -7056,7 +7061,17 @@ fn checks_go_on(
     {
         skipped_once(item, BuiltInStep::Qa, why, now);
     }
-    if !cherry_pick && !checks::qa_at(item, sha) && qa.skipped().is_none() {
+    // Issue #77: whether the change needs manual QA, judged before any QA work (the serve, the
+    // fixed port's wait, the author): no manual QA waits for the user's decision card.
+    let gate = if !cherry_pick && !checks::qa_at(item, sha) && qa.skipped().is_none() {
+        qa_need::gate(item, sha, now)
+    } else {
+        qa_need::Gate::Skips
+    };
+    if gate == qa_need::Gate::Waits {
+        return Vec::new();
+    }
+    if gate == qa_need::Gate::Runs {
         let port = item.worker.as_ref().and_then(|worker| worker.port);
         let skipped = match port {
             Some(port) => {
@@ -9193,7 +9208,11 @@ fn qa_landed(
     match outcome {
         QaOutcome::Plan(plan) => {
             let tests = plan.tests.len();
-            let question = qa::qa_question(id, plan.clone(), url, sha, round, now);
+            let mut question = qa::qa_question(id, plan.clone(), url, sha, round, now);
+            // Issue #77: the card shows the decision on the change's QA and its reason.
+            if let Question::Qa { qa_decision, .. } = &mut question {
+                *qa_decision = qa_need::card_line(item, sha);
+            }
             let qid = ask(&mut next, &state.questions, inbox, id.as_str(), question)?;
             let item = next.items.get_mut(id)?;
             item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
@@ -10532,7 +10551,7 @@ impl WorkerRead<'_> {
                     .filter(|_| row.is_some_and(AgentRow::is_live)),
                 session_id,
                 text: match (&qa, &at_qa) {
-                    (Some(relay), _) => relay::qa_answer_text(&relay.lines),
+                    (Some(relay), _) => relay::qa_relay_text(relay),
                     (None, Some((url, sha))) if at_card => relay::qa_wait_text(url, sha),
                     _ => String::new(),
                 },
@@ -14177,6 +14196,7 @@ pub mod file_card;
 pub(crate) mod if_fails;
 pub(crate) mod own_steps;
 pub(crate) mod pause;
+pub(crate) mod qa_decision;
 pub(crate) mod splits;
 #[cfg(test)]
 mod tests;
