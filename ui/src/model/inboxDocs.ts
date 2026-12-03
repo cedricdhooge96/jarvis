@@ -111,7 +111,8 @@ export function inboxApproval(
  * The inbox doc of the user's answer to a Plan card (board 5.2): `approve` (the Worker starts with the plan and the
  * `picks`), `change` (`text` goes to the planner, who writes the plan again) or `stop`. One pick per "You decide"
  * point, in the card's order, each the index of an answer of that point. A `change` says what to change, as the
- * engine requires; an `approve` or a `stop` carries no text.
+ * engine requires; an `approve` may carry the user's note (issue #87: it goes to the agent with the plan and starts no
+ * new plan round); a `stop` carries no text.
  */
 export function inboxPlanAnswer(
   doc: PlanQuestion,
@@ -125,7 +126,7 @@ export function inboxPlanAnswer(
   if (picks.length !== points.length || points.some((point, at) => !Number.isInteger(picks[at]) || picks[at]! < 0 || picks[at]! >= point.answers.length)) {
     throw new RangeError(`a plan answer picks one answer for each of the ${points.length} points`);
   }
-  const said = verdict === "change" ? (text ?? "").trim() : "";
+  const said = verdict === "stop" ? "" : (text ?? "").trim();
   if (verdict === "change" && said === "") {
     throw new TypeError("a change to a plan says what to change");
   }

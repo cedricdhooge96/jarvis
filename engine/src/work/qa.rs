@@ -67,6 +67,8 @@ pub struct QaOrder {
     pub round: u32,
     /// The earlier round's answer (`qa::prior_of`).
     pub prior: String,
+    /// The user's note on Approve of the Item's approved work plan (issue #87).
+    pub note: Option<String>,
     /// Step 10's settings: its full prompt and "Your instructions" (D15).
     pub step: StepSettings,
     /// The repository's floor and ceiling (`repo_settings::bounds_of`): the call runs within
@@ -174,6 +176,7 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                 round: order.round,
                 prior: &order.prior,
                 facts,
+                note: order.note.as_deref(),
                 diffstat: &diffstat,
                 files: &files,
                 refused: refused.as_deref(),

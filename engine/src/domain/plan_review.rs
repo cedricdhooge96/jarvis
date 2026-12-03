@@ -89,6 +89,12 @@ pub(crate) const REVIEWER_APPROVES: &str = "the reviewer approves the plan";
 /// The history line of the user's Approve on the Plan card.
 pub(crate) const APPROVED_BY_YOU: &str = "plan approved by you";
 
+/// The history line of the user's Approve with a note on the Plan card (issue #87): the
+/// [`APPROVED_BY_YOU`] line, then the note.
+pub(crate) fn approved_with_note(note: &str) -> String {
+    format!("{APPROVED_BY_YOU}, with a note: {note}")
+}
+
 /// The history line of the reviewer's `approve` on a step 5 set to Automatic (D8): the plan is
 /// approved with each point's default, and no card is asked.
 pub(crate) const APPROVED_AUTOMATIC: &str = "plan approved by the reviewer: step 5 is Automatic";

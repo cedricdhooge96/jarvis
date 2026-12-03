@@ -4462,6 +4462,7 @@ mod tests {
             resume_working: false,
             resume_landed_at: None,
             revising: None,
+            note: None,
             planner_ran_on: None,
         });
         let setup = setup();
@@ -4571,6 +4572,7 @@ mod tests {
             resume_working: false,
             resume_landed_at: None,
             revising: None,
+            note: None,
             planner_ran_on: None,
         });
         let setup = setup();

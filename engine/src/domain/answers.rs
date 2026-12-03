@@ -648,7 +648,11 @@ fn take_report(
 /// - Approve: its picks taken as the user's decisions (`plan_card::decisions`; picks that do
 ///   not fit the card are taken with [`plan_card::PICKS_DO_NOT_FIT`] and the card asked again),
 ///   the plan approved by the user, the line [`plan_review::APPROVED_BY_YOU`]: the commit's
-///   dispatch starts the Item's Worker with the plan and the decisions staged.
+///   dispatch starts the Item's Worker with the plan and the decisions staged. Its `text` is
+///   the user's note (issue #87): kept on the plan, staged with the decisions, named in the
+///   line ([`plan_review::approved_with_note`]); no new plan round. A note over
+///   [`plan_card::MAX_NOTE`] is taken with [`plan_card::NOTE_TOO_LONG`] and the card asked
+///   again.
 /// - Change: the rounds and the shorten round start again and the text goes to the planner
 ///   ([`to_the_planner`]), taken with [`relay::sent_to`] the planner: it writes a new plan,
 ///   and a new card follows. No limit: each is the user's act. While the planner works it is
@@ -725,6 +729,14 @@ pub(crate) fn take_plan_answer(
                 Ok(decisions) => decisions,
                 Err(note) => return again(note),
             };
+            // Issue #87: Approve's text is the user's note, which starts no new plan round.
+            let user_note = text
+                .as_deref()
+                .map(str::trim)
+                .filter(|note| !note.is_empty());
+            if user_note.is_some_and(|note| note.len() > plan_card::MAX_NOTE) {
+                return again(plan_card::NOTE_TOO_LONG);
+            }
             let line = routing::RoutingEvent::Plan {
                 item: item_id.clone(),
                 round: plan.rounds,
@@ -734,13 +746,20 @@ pub(crate) fn take_plan_answer(
             let plan = it.plan.as_mut()?;
             plan.approved = Some(PlanApprover::User);
             plan.decisions = decisions;
+            plan.note = user_note.map(str::to_owned);
             // The card's own wait goes; any other `next` (a hold, the planner's block) stays
             // for `startable_once_approved` to read.
             if it.next.as_deref() == Some(WAITS_FOR_ANSWER) {
                 it.next = None;
             }
             planner::startable_once_approved(item_id, it, &state.questions, inbox);
-            it.add_line(now, plan_review::APPROVED_BY_YOU.to_owned());
+            it.add_line(
+                now,
+                user_note.map_or_else(
+                    || plan_review::APPROVED_BY_YOU.to_owned(),
+                    plan_review::approved_with_note,
+                ),
+            );
             Some(Taking::Taken(Patch {
                 state: Some(next),
                 inbox: taken(id, doc, now, None),

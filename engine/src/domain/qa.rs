@@ -88,6 +88,9 @@ pub(crate) struct QaInput<'a> {
     /// The issue as the engine read it, one JSON line (a request Item: its text as one JSON
     /// string); the prompt holds it in the fence `fence`.
     pub facts: &'a str,
+    /// The user's note on Approve of the Item's work plan (issue #87), which binds as the
+    /// plan does; data in the fence `fence`, after the facts.
+    pub note: Option<&'a str>,
     /// `git diff origin/HEAD...<sha> --stat`, or `(not read)`.
     pub diffstat: &'a str,
     /// `git diff origin/HEAD...<sha> --name-only`, or `(not read)`.
@@ -100,6 +103,17 @@ pub(crate) struct QaInput<'a> {
     pub fence: &'a FenceId,
     /// Step 10's settings: its full prompt and "Your instructions" (D15).
     pub step: &'a StepSettings,
+}
+
+/// The issue's facts, then the user's note on Approve of the work plan when there is one
+/// (issue #87, [`planner::USER_NOTE`]): one block of data in the try's fence.
+///
+/// [`planner::USER_NOTE`]: super::planner::USER_NOTE
+fn facts_with_note(input: &QaInput<'_>) -> String {
+    match input.note {
+        Some(note) => format!("{}\n\n{}{note}", input.facts, super::planner::USER_NOTE),
+        None => input.facts.to_owned(),
+    }
 }
 
 /// The author's plan, before the engine makes it a `qa` Question ([`qa_question`]).
@@ -204,7 +218,7 @@ pub(crate) fn qa_prompt(input: &QaInput<'_>) -> Result<String, TemplateError> {
             format!(
                 "{}\n{}",
                 routing::DATA_SENTENCE,
-                routing::fenced(input.fence.as_str(), input.facts)
+                routing::fenced(input.fence.as_str(), &facts_with_note(input))
             ),
         )
         .with("diffstat", input.diffstat)
@@ -786,6 +800,7 @@ mod tests {
             round: 1,
             prior: "none",
             facts: r#"{"title":"Migrate the {old} table"}"#,
+            note: None,
             diffstat: " src/a.rs | 2 +-",
             files: "src/a.rs",
             refused: None,
@@ -818,6 +833,30 @@ mod tests {
             )),
             "{prompt}"
         );
+    }
+
+    /// Issue #87: the user's note on Approve is data in the try's fence, after the facts, with
+    /// the line that says it binds as the plan does.
+    #[test]
+    fn the_users_note_on_approve_is_fenced_after_the_facts() {
+        let worktree = Path::new("/clones/demo/.claude/worktrees/gh-20");
+        let note = "Cap the reports at ten a minute.";
+        let prompt = qa_prompt(&QaInput {
+            note: Some(note),
+            ..input("n/a", worktree)
+        })
+        .unwrap();
+        let fenced = crate::domain::routing::fenced(
+            "0123456789abcdef",
+            &format!(
+                "{}\n\n{}{note}",
+                r#"{"title":"Migrate the {old} table"}"#,
+                crate::domain::planner::USER_NOTE
+            ),
+        );
+        assert!(prompt.contains(&fenced), "{prompt}");
+        let without = qa_prompt(&input("n/a", worktree)).unwrap();
+        assert!(!without.contains(crate::domain::planner::USER_NOTE));
     }
 
     /// The final wave's T7: on the second try the first try's refusal (which can quote the
