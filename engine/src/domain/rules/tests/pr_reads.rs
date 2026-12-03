@@ -6380,7 +6380,8 @@ fn a_resumed_fix_runs_within_a_lowered_ceiling() {
     );
 }
 
-/// The try clock starts again at a fix sent by resume (spec §8.9).
+/// The try clock starts again at a fix sent by resume (spec §8.9): from zero, stopped until
+/// the resume lands (issue #136: a resume waiting to land does not count).
 #[test]
 fn a_fix_resume_restarts_the_try_clock() {
     let (state, inbox) = in_review_rated_c3_high();
@@ -6391,7 +6392,7 @@ fn a_fix_resume_restarts_the_try_clock() {
     let next = patch.state.unwrap();
     assert_eq!(
         serde_json::to_value(item_of(&next).route.as_ref().unwrap().try_clock()).unwrap(),
-        json!({"workingMs": 0, "since": now()})
+        json!({"workingMs": 0, "since": null})
     );
 }
 

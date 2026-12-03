@@ -545,7 +545,7 @@ fn dispatch_foci(
             },
             &seen_from(ctx, &ports, &next),
         );
-        let own = routed(&before, &docs, own, ctx.wake.now);
+        let own = routed(&before, &docs, own, ctx);
         let Patch {
             state: after,
             inbox: taken_docs,

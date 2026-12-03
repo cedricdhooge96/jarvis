@@ -7,7 +7,10 @@
 //! (`READY:`, `QA:`, `FIXED:` with its replies and its disputes, issue #31, `QUESTION:`,
 //! `BLOCKED:`), and the report of a result that is not code above a `READY:`
 //! ([`NoCodeReport`], issue #90). Issue #115: the PR text of a turn ([`pr_text_of_turn`]), a
-//! `FIXED:` end's too, which edits an open PR (`publish::edited_pr_text`).
+//! `FIXED:` end's too, which edits an open PR (`publish::edited_pr_text`). Issue #136: the
+//! try's clock follows the Item's own session (`routes_committed`): it stops while no session
+//! runs (a wait on the user, a resume that waits to land, the usage limit's pause) or the agents
+//! poll reads it idle or gone, and each run again begins a new segment.
 //!
 //! Pure: the Run's I/O (`work/workers.rs`) runs the argv this module gives through the Item's
 //! host's helper, with every prompt and text on stdin, never in argv. An id or sessionId read
@@ -273,14 +276,12 @@ pub(crate) fn routes_committed(
     before: &HudState,
     after: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
+    idle: &[ItemId],
     now: &Timestamp,
 ) -> bool {
     let mut bounds: BTreeMap<String, Bounds> = BTreeMap::new();
     let mut changed = false;
     for (id, item) in &mut after.items {
-        // The try's clock runs only while the Item's own Worker works (spec §8.9): it stops
-        // while the Worker waits on the user, and runs again when it works.
-        changed |= clock_follows(before.items.get(id), item, now);
         // A start in flight this commit made: none before, or another one (a start that
         // replaced the start in flight, its Worker or its route new).
         let started = starts_its_worker(item)
@@ -330,35 +331,47 @@ pub(crate) fn routes_committed(
         }
         changed |= was != (item.tier, item.route.clone());
     }
+    // The try's clock runs only while the Item's own session runs (spec §8.9, issue #136),
+    // judged after the starts and the landings this commit made.
+    for (id, item) in &mut after.items {
+        changed |= clock_follows(before.items.get(id), item, idle.contains(id), now);
+    }
     changed
 }
 
-/// The try's clock of `item` (as `was` before the commit) at `now`: stopped when its own
-/// Worker left `working` (a wait on the user, an ended turn), run again when it came back.
+/// Whether `item`'s own Worker's session runs (issue #136): `working`, landed (it has its job
+/// id), and no resume or restart waiting to land (a relay, the usage limit's resume held until
+/// the reset). None when the Item has no own Worker (an Agent's step, none yet).
+fn session_runs(item: &Item) -> Option<bool> {
+    let worker = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.role.is_none())?;
+    Some(worker.state == WorkerState::Working && worker.id.is_some() && worker.pending.is_none())
+}
+
+/// The try's clock of `item` (as `was` before the commit) at `now` follows its session (spec
+/// §8.9, issue #136): it stops when the session stops running ([`session_runs`]: a wait on the
+/// user, an ended turn, a resume that waits to land, the usage limit's pause) and while the
+/// agents poll reads it idle or gone (`session_idle`, issue #132's read, whatever the stored
+/// state says); it runs again, as a new segment, when the session runs again or is read busy.
 /// Whether it changed.
-fn clock_follows(was: Option<&Item>, item: &mut Item, now: &Timestamp) -> bool {
-    let own_state = |item: &Item| {
-        item.worker
-            .as_ref()
-            .filter(|worker| worker.role.is_none())
-            .map(|worker| worker.state)
-    };
-    let (Some(before), Some(after)) = (was.and_then(own_state), own_state(item)) else {
+fn clock_follows(was: Option<&Item>, item: &mut Item, session_idle: bool, now: &Timestamp) -> bool {
+    let Some(runs) = session_runs(item) else {
         return false;
     };
+    let moved = was.and_then(session_runs).is_some_and(|ran| ran != runs);
     let Some(route) = item.route.as_mut() else {
         return false;
     };
     let clock = route.try_clock().clone();
-    // It stops on any way out of `working` (a wait on the user, an ended turn, a failure) and
-    // runs again on any way back (an answer, a message or a QA result resumed it).
-    match (
-        before == WorkerState::Working,
-        after == WorkerState::Working,
-    ) {
-        (true, false) => route.clock_paused(now),
-        (false, true) => route.clock_resumed(now),
-        _ => {}
+    let woke = route.clock_stopped_idle();
+    if session_idle {
+        route.clock_read_idle(now);
+    } else if runs && (moved || woke) {
+        route.clock_new_segment(now);
+    } else if !runs && (moved || woke) {
+        route.clock_paused(now);
     }
     *route.try_clock() != clock
 }
