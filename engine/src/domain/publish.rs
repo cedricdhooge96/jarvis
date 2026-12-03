@@ -1653,7 +1653,7 @@ mod tests {
         assert!(fitted.ends_with("Made with care."));
     }
 
-    /// Issue #130: the repository's PR skill puts its own sections (Summary, How to test, How this
+    /// Issue #130: the repository's PR rules put its own sections (Summary, How to test, How this
     /// was tested) in front of the template's headings; the fit keeps them, the QA results and
     /// the notes end "How this was tested", and the body shows no Jarvis heading.
     #[test]

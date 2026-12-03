@@ -18,7 +18,7 @@
 //!   `---` directly above it, when the template has one there);
 //! - the fit of a body to the outline ([`fit`]): the agent's sections in the template's order;
 //!   the sections the body has in front of the template's first heading stay as written (issue
-//!   #130: a repository's PR skill puts its own Summary and How to test there, and nothing of
+//!   #130: a repository's PR rules put its own Summary and How to test there, and nothing of
 //!   the template can sit before them), except the two headings Jarvis writes itself; a heading
 //!   the template does not have, after its first heading, made a bold line inside the section
 //!   above it; Jarvis's additions (the QA results, the review notes) at the end of the section
@@ -667,7 +667,7 @@ mod tests {
         assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
     }
 
-    /// A template whose first heading is not the summary: the repository's PR skill puts its own
+    /// A template whose first heading is not the summary: the repository's PR rules put its own
     /// sections in front of it.
     const CHECKLIST: &str = "## Checklist\n\n- [ ] Tests pass\n\n## Test plan\n\n## Notes";
 
