@@ -35,7 +35,12 @@ describe("the MERGE? card (board 6.1)", () => {
     expect([card.size, card.note]).toEqual(["5 files · +182 −12 · squash", null]);
     expect([card.prUrl, card.diffUrl]).toEqual(["https://github.com/acme/demo/pull/120", "https://github.com/acme/demo/pull/120/files"]);
     // R2: the button reads Merge and sends the wire's option, `Merge now`.
-    expect([card.merge, card.wait]).toEqual(["Merge now", "Wait"]);
+    expect(card.answers).toEqual([
+      { text: "Merge now", label: "Merge", recommended: true },
+      { text: "Wait", label: "Wait", recommended: false },
+    ]);
+    // The plain MERGE? asks nothing more than its card says.
+    expect(card.ask).toBeNull();
   });
 
   test("the variant with no reviewers", () => {
@@ -100,5 +105,39 @@ describe("the MERGE? card (board 6.1)", () => {
 
     expect(mergeCard(plain, item)).toBeNull();
     expect(mergeCard(questions["acme-demo-104-1"] as StoredQuestion, items["acme-demo-104"])).toBeNull();
+  });
+
+  // Issue #134: the question about a merge shows in the merge card, whatever its words.
+  test("a merge without an approval shows its question and its own options, Wait recommended", () => {
+    const { question, item } = withFacts({ approvedBy: ["reviewer-a"] });
+    const ask = {
+      ...question,
+      question: "Merge #120 without the approval of reviewer-b?",
+      recommended: "Wait for their approval",
+      options: ["Wait for their approval", "Merge now without them"],
+    } as StoredQuestion;
+    const card = mergeCard(ask, item)!;
+
+    expect(card.ask).toBe("Merge #120 without the approval of reviewer-b?");
+    expect(card.answers).toEqual([
+      { text: "Wait for their approval", label: "Wait for their approval", recommended: true },
+      { text: "Merge now without them", label: "Merge now without them", recommended: false },
+    ]);
+    expect(card.rows[2]).toEqual({ mark: "ok", label: "Review", value: "approved by reviewer-a" });
+  });
+
+  test("a PR that needs no review keeps its own question and a plain Merge now", () => {
+    const { question, item } = withFacts({ approvedBy: ["reviewer-a"] });
+    const ask = {
+      ...question,
+      question: "#120 needs no review here. Merge it with reviewer-a' approval?",
+      recommended: "Wait for a review",
+      options: ["Wait for a review", "Merge now"],
+    } as StoredQuestion;
+    const card = mergeCard(ask, item)!;
+
+    expect(card.ask).toBe("#120 needs no review here. Merge it with reviewer-a' approval?");
+    expect(card.answers.map(({ label }) => label)).toEqual(["Wait for a review", "Merge"]);
+    expect(card.answers.map(({ text }) => text)).toEqual(["Wait for a review", "Merge now"]);
   });
 });

@@ -17,7 +17,7 @@ const isSafe = (url: string) => /^https:\/\//.test(url);
 /**
  * The MERGE? card (board 6.1): its head (`MERGE? · #206 · PR #120`, the repository on the right, R17), the Item's
  * title, the four check rows, the size of the change, the PR's links, the only-check note, and Merge and Wait.
- * Merge sends the first option, `Merge now` (R2); Wait the second. No free answer and no "I need to clarify" (R20).
+ * One button per option, in the Question's order, the recommended one primary: `Merge now` reads Merge (R2) and sends the wire's word; a merge without an approval shows its own question and options (issue #134). No free answer and no "I need to clarify" (R20).
  * Both buttons lock while a reply is on its way or the HUD cannot write. Closed, the card keeps its rows and says the
  * answer taken. Asked again (the head moved), it says first why the earlier answer was not taken, as any card does.
  */
@@ -32,6 +32,7 @@ export function MergeCard({ question, card, isEntering, answering, writable, sen
     <Card kind="merge" entering={isEntering} waits={isOpen} data-testid={`question-${question.id}`}>
       <Card.Head label={card.head} time={card.repo} />
       <Card.Title>{card.title}</Card.Title>
+      {card.ask ? <Card.Note>{card.ask}</Card.Note> : null}
       {question.refusedBefore ? <Card.Note>{refusalText(question.refusedBefore)}</Card.Note> : null}
       <CheckRows rows={card.rows} ground="merge" />
       <Card.Size>{card.size}</Card.Size>
@@ -48,12 +49,11 @@ export function MergeCard({ question, card, isEntering, answering, writable, sen
       {card.note ? <Card.Note tone="attention">{card.note}</Card.Note> : null}
       {isOpen ? (
         <Card.Actions>
-          <Button variant="primary" {...hooks(0)} disabled={isLocked} onClick={() => answer(card.merge)}>
-            Merge
-          </Button>
-          <Button variant="dim" {...hooks(1)} disabled={isLocked} onClick={() => answer(card.wait)}>
-            Wait
-          </Button>
+          {card.answers.map((each, option) => (
+            <Button key={each.text} variant={each.recommended ? "primary" : "dim"} {...hooks(option)} disabled={isLocked} onClick={() => answer(each.text)}>
+              {each.label}
+            </Button>
+          ))}
         </Card.Actions>
       ) : question.answer ? (
         <Card.Note>{`You answered: ${question.answer}`}</Card.Note>

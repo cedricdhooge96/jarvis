@@ -166,7 +166,7 @@ use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
 use super::qa_ready;
 use super::qa_run;
-use super::question::{Question, YesNo};
+use super::question::{MergeFacts, Question, YesNo};
 use super::rating::{Decided, Design, Rating, TextHash, derived_tier, rating_entry};
 use super::relay::{self, Approval};
 use super::repo_asks::{
@@ -4817,15 +4817,15 @@ fn merge_asked(
     let question = match ask {
         MergeAsk::MissingApprovals(who) => pr_merge::missing_approvals_choice(
             id,
-            number,
             who,
-            &facts.approved_on_head,
-            &facts.head,
+            approval_facts(number, facts, merge_method, ask, &next, inbox, id),
             now,
         ),
-        MergeAsk::NoReview => {
-            pr_merge::no_review_choice(id, number, &facts.approved_on_head, &facts.head, now)
-        }
+        MergeAsk::NoReview => pr_merge::no_review_choice(
+            id,
+            approval_facts(number, facts, merge_method, ask, &next, inbox, id),
+            now,
+        ),
         MergeAsk::CherryPick => {
             let item = next.items.get(id)?;
             let branch = pr_merge::cherry_pick_branch_of(item).unwrap_or_default();
@@ -4851,6 +4851,23 @@ fn merge_asked(
         asked
     };
     Some((next, Vec::new(), vec![asked]))
+}
+
+/// The MERGE? card's facts a merge ask about an approval carries (issue #134), so the HUD shows
+/// it in the merge card. The method is the repository's single one; where it leaves a choice
+/// (the merge will block on [`pr_merge::no_method`]) the Setup's `wanted` stands in.
+fn approval_facts(
+    number: u32,
+    facts: &PrFacts,
+    wanted: MergeMethod,
+    ask: &MergeAsk,
+    next: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+) -> MergeFacts {
+    let method = pr_merge::method_of(wanted, facts.merge_methods).unwrap_or(wanted);
+    let qa = qa::facts_of(next, inbox, id);
+    pr_merge::merge_facts(number, facts, method, ask, qa)
 }
 
 /// The card move of Item `id` to its Setup's done Status after its PR merged (Task 13):
