@@ -291,3 +291,51 @@ fn the_issues_question_then_the_new_text_edits_the_pr() {
         ended.work
     );
 }
+
+/// An edit GitHub refused is not dropped: the same PR text in the next end sends it again.
+#[test]
+fn a_refused_edit_is_sent_again_with_the_same_text() {
+    let (state, inbox) = in_a_round();
+    let mut ended = turn_ended(&state, &inbox, NEW_TEXT_FIXED).state.unwrap();
+    ended
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .pending = None;
+    let refused = apply_at(
+        &ended,
+        &inbox,
+        &result(
+            START,
+            WorkOutcome::PrEdited {
+                item: item_id(ITEM),
+                key: PrKey {
+                    repo: RepoName::new("acme/demo").unwrap(),
+                    number: 31,
+                    item: item_id(ITEM),
+                },
+                title: "fix: sort the list".to_owned(),
+                outcome: Err("HTTP 502".to_owned()),
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+
+    let again = turn_ended(
+        &refused,
+        &inbox,
+        "Title: fix: sort the list\n\nIt sorts.\nREADY: 4b5c6d7",
+    );
+
+    assert_eq!(
+        edit_of(&again.work),
+        Some(("fix: sort the list", "It sorts.\n\nCloses #15")),
+        "{:?}",
+        again.work
+    );
+}

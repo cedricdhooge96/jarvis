@@ -733,7 +733,8 @@ pub fn pr_text_waits(item: &Item) -> Option<Option<&str>> {
 /// not in review (merged, closed, blocked). None too when a
 /// `pr-text:` message waits ([`pr_text_waits`]: its own answer edits the PR), when the text
 /// names no title, or when its title and body are the PR text kept already: a text the Worker
-/// only repeats edits nothing.
+/// only repeats edits nothing, unless GitHub refused the PR's last edit ([`edit_refused_last`]):
+/// then the same text is sent again.
 #[must_use]
 pub fn edited_pr_text(item: &Item, turn: &str) -> Option<String> {
     let pr = item.pr.as_ref()?;
@@ -752,7 +753,22 @@ pub fn edited_pr_text(item: &Item, turn: &str) -> Option<String> {
         .worker
         .as_ref()
         .and_then(|worker| worker.pr_text.as_deref());
-    (new.0.is_some() && kept.is_none_or(|kept| pr_text(Some(kept)) != new)).then_some(text)
+    let changed = kept.is_none_or(|kept| pr_text(Some(kept)) != new);
+    (new.0.is_some() && (changed || edit_refused_last(item, pr.number))).then_some(text)
+}
+
+/// Whether the newest edit line of PR #`number` in `item`'s history is a refusal
+/// ([`could_not_edit`]), not [`edited_line`] or [`would_edit`] (issue #115): the kept PR text
+/// never reached the PR, so the same text edits it again.
+#[must_use]
+pub fn edit_refused_last(item: &Item, number: u32) -> bool {
+    let refused = could_not_edit(number, "");
+    let leads = [edited_line(number, ""), would_edit(number), refused.clone()];
+    item.history
+        .values()
+        .rev()
+        .find(|line| leads.iter().any(|lead| line.starts_with(lead.as_str())))
+        .is_some_and(|line| line.starts_with(&refused))
 }
 
 /// The PR text after the Worker's answer `reply` to a `pr-text:` message (issue #32): the
