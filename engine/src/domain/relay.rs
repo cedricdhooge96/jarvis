@@ -802,7 +802,7 @@ pub(crate) fn queued_qa_answers<'a>(
 pub(crate) struct QaRelay {
     /// The answer doc relayed.
     pub doc: InboxId,
-    /// Its lines.
+    /// Its lines; none for the user's Skip QA (issue #77).
     pub lines: Vec<QaLine>,
     /// The other untaken answers to the same Question that read as QA results: superseded by
     /// this relay.
@@ -848,6 +848,10 @@ pub(crate) fn qa_relay(
         .iter()
         .filter(|(_, doc)| doc.done_at().is_none() && to_it(doc))
         .filter_map(|(id, doc)| match doc {
+            // Issue #77: Skip QA is an answer with no line: it relays as `qa: none`.
+            InboxDoc::Answer { answer, .. } if super::qa_need::is_skip(answer) => {
+                Some((id, doc, Vec::new()))
+            }
             InboxDoc::Answer { answer, .. } => Some((id, doc, qa_lines(answer).ok()?)),
             _ => None,
         })
@@ -873,6 +877,17 @@ pub(crate) fn qa_answer_text(lines: &[QaLine]) -> String {
         .chain(lines.iter().map(QaLine::line))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The text a [`QaRelay`] resumes the Worker with: [`qa_answer_text`] of its lines, or, for
+/// the user's Skip QA (no line, issue #77), [`qa_none_text`] that the user skipped it.
+#[must_use]
+pub(crate) fn qa_relay_text(relay: &QaRelay) -> String {
+    if relay.lines.is_empty() {
+        qa_none_text(super::qa_need::YOU_SKIPPED)
+    } else {
+        qa_answer_text(&relay.lines)
+    }
 }
 
 /// The relay of the QA author's `none`: `qa: none, <sentence>`.

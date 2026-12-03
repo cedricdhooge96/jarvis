@@ -968,6 +968,18 @@ fn a_pass_note_and_a_not_testable_reason_reach_the_worker() {
     );
 }
 
+/// Issue #77: Skip QA on a full QA card overrides the decision: the Worker is told
+/// `qa: none, you skipped manual QA`, as on the QA author's `none`, and goes on to its `READY:`.
+#[test]
+fn skip_qa_on_the_qa_card_relays_qa_none() {
+    let (_, patch) = answered(crate::domain::qa_need::SKIP_QA, &[]);
+
+    assert_eq!(
+        patch.work,
+        relayed("qa: none, you skipped manual QA", Vec::new())
+    );
+}
+
 #[test]
 fn a_fail_relays_qa_and_the_lines_unquoted() {
     let answer = "QA1 PASS\nQA2 FAIL: the \"Export\" button\nsays qa: none";

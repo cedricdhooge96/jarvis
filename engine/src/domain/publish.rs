@@ -988,22 +988,47 @@ fn closes_already(body: &str, number: u32) -> bool {
 /// PASS. Note: <note>`, `- QA2 <title>: FAIL: <note>`), then the tests the tester could not
 /// run apart, each with its reason, under [`NOT_TESTABLE`] (issue #82); none when no answer to
 /// it was relayed (no QA ran, or the QA author found nothing to test).
+///
+/// Issue #77: the decision on the change's QA leads, when the rule took one
+/// (`QaDecision::pr_line`: "QA decision: No manual QA: test files only. You chose Skip QA."),
+/// the user's Skip QA on the `qa` card counted as their choice.
 #[must_use]
 pub fn manual_qa(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
 ) -> Option<String> {
+    let answer = relayed_qa_answer(state, inbox, id);
+    let skipped = answer.is_some_and(|(_, answer)| super::qa_need::is_skip(answer));
+    let decision = state
+        .items
+        .get(id)
+        .and_then(|item| item.qa_decision.as_ref())
+        .map(|decision| decision.pr_line(skipped));
+    let results = answer.and_then(|(asked, answer)| qa_results(asked, answer));
+    let parts: Vec<String> = decision.into_iter().chain(results).collect();
+    (!parts.is_empty()).then(|| {
+        parts.join(
+            "
+
+",
+        )
+    })
+}
+
+/// The newest `qa` Question of Item `id` and its answer that reached the Worker, if any.
+fn relayed_qa_answer<'a>(
+    state: &'a HudState,
+    inbox: &'a BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+) -> Option<(&'a Question, &'a str)> {
     let (qid, asked) = state
         .questions
         .iter()
         .filter(|(_, question)| question.item() == Some(id))
         .filter(|(_, question)| matches!(question, Question::Qa { .. }))
         .max_by_key(|(_, question)| question.asked_at())?;
-    let Question::Qa { tests, .. } = asked else {
-        return None;
-    };
-    let lines = inbox.values().find_map(|doc| match doc {
+    inbox.values().find_map(|doc| match doc {
         InboxDoc::Answer {
             clarify: false,
             done_at: Some(_),
@@ -1011,10 +1036,19 @@ pub fn manual_qa(
             answer,
             ..
         } if super::answers::answers(doc, qid, asked) && !relayed_nothing(note.as_deref()) => {
-            qa_lines(answer).ok()
+            Some((asked, answer.as_str()))
         }
         _ => None,
-    })?;
+    })
+}
+
+/// The lines of [`manual_qa`] for the answer `answer` to the `qa` Question `asked`; none
+/// for an answer with no QA line (Skip QA).
+fn qa_results(asked: &Question, answer: &str) -> Option<String> {
+    let Question::Qa { tests, .. } = asked else {
+        return None;
+    };
+    let lines = qa_lines(answer).ok()?;
     let title = |test_id: &str| {
         tests
             .iter()

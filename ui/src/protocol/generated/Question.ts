@@ -309,6 +309,12 @@ ready?: QaReady,
  */
 serve?: QaServe, 
 /**
+ * The decision on the change's QA and its reason (issue #77, `qa_need`), such as
+ * `Full QA: a UI file changed: <path>`; absent when the QA author's plan decided. The
+ * card offers Skip QA beside it.
+ */
+qaDecision?: string, 
+/**
  * When it was asked.
  */
 askedAt: Timestamp, } | { "kind": "start", 
