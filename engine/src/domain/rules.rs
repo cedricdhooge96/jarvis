@@ -3388,7 +3388,13 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
 /// follow-up is Task 13's); [`PrRead::Closed`] `blocked` [`follow::PR_CLOSED`], the Worker
 /// kept, or `done` when the board read the issue done before ([`follow::board_read_done`]);
 /// an `Open` read then is `done` too, its line [`follow::pr_stays_open`] (the issue closed
-/// by hand). An `Open` read then takes the follow's step ([`followed`], Task 9).
+/// by hand). An `Open` read then takes the follow's step ([`followed`], Task 9); a second read of
+/// its head with zero checks writes its line, and asks the CI card where CI did not start
+/// ([`zero_checks_read_twice`], [`ci_card_asked`], issue #152).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per PR read, each a call or the lines it writes"
+)]
 fn pr_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -3468,16 +3474,23 @@ fn pr_read(
         PrRead::Open(facts) => {
             let no_checks_seen = pr_merge::no_checks_read_before(was.pr.as_ref(), facts);
             opened_read(item, (facts, follow), now);
-            // Two reads of this head with zero checks: no CI runs on it (Ruling R47's bound).
-            if no_checks_seen && pr_merge::ran_no_checks(facts) {
-                item.add_once(now, pr_merge::no_checks_line(&facts.head), None);
-            }
+            let ci_did_not_start = zero_checks_read_twice(item, facts, no_checks_seen, now);
             let read = FollowedRead {
                 number,
                 facts,
-                no_checks_seen,
+                // Where CI should run, zero checks never asks MERGE? "No checks ran.".
+                no_checks_seen: no_checks_seen && facts.ci_workflows.is_empty(),
             };
-            let (mut followed, work, asked) = followed(next, inbox, id, &read, ctx)?;
+            let (mut followed, work, mut asked) = followed(next, inbox, id, &read, ctx)?;
+            if ci_did_not_start {
+                asked.extend(ci_card_asked(
+                    &mut followed,
+                    inbox,
+                    id,
+                    (number, facts),
+                    now,
+                ));
+            }
             merge_step(&mut followed, inbox, id, (&facts.head, &work), now);
             // A read that changed only an open MERGE? card's facts is a commit too.
             if work.is_empty()
@@ -4680,6 +4693,48 @@ fn no_login_once(next: &mut HudState, id: &ItemId, began_at: Option<u64>, now: &
     if let Some(item) = next.items.get_mut(id).filter(|_| !written) {
         item.add_line(now, follow::NO_LOGIN.to_owned());
     }
+}
+
+/// The line of a second read of `facts`' head with zero checks (`no_checks_seen`, Ruling R47's
+/// bound), written once on `item`: no CI runs on it ([`pr_merge::no_checks_line`]), unless the
+/// head's workflows run on a push to a PR: then CI did not start (issue #152,
+/// [`pr_merge::ci_did_not_start_line`]). Whether CI did not start.
+fn zero_checks_read_twice(
+    item: &mut Item,
+    facts: &PrFacts,
+    no_checks_seen: bool,
+    now: &Timestamp,
+) -> bool {
+    if !no_checks_seen || !pr_merge::ran_no_checks(facts) {
+        return false;
+    }
+    if facts.ci_workflows.is_empty() {
+        item.add_once(now, pr_merge::no_checks_line(&facts.head), None);
+        return false;
+    }
+    let line = pr_merge::ci_did_not_start_line(&facts.head, &facts.ci_workflows);
+    item.add_once(now, line, None);
+    true
+}
+
+/// The CI card of Item `id` on PR #`number` at `facts`' head (issue #152,
+/// [`pr_merge::ci_card`]), asked on `next` once per head and never past a gate that holds the
+/// Item: its id, to notify.
+fn ci_card_asked(
+    next: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    (number, facts): (u32, &PrFacts),
+    now: &Timestamp,
+) -> Option<QuestionId> {
+    if start_card::held_by_the_gate(next, inbox, id).is_some()
+        || pr_merge::ci_card_asked(next, inbox, id, &facts.head)
+    {
+        return None;
+    }
+    let (card, question) = pr_merge::ci_card(id, (number, &facts.head), &facts.ci_workflows, now)?;
+    next.questions.insert(card.clone(), question);
+    Some(card)
 }
 
 /// One open read of an Item's PR #`number` that [`followed`] takes a step on: its `facts`, and
