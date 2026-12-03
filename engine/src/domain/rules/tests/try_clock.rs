@@ -1,6 +1,9 @@
 //! Task 6e (spec §8.6, §8.9): a Worker try's wall-clock budget: its clock runs only while the
 //! Worker works, starts again at a new session, and at twice the budget the try is stopped and
-//! fails `over time`.
+//! fails `over time`. Issue #136: the clock counts only while the session runs (not a
+//! usage-limit pause, a resume that waits to land, nor a session read idle), a resume is a new
+//! segment never stopped at once, and a `retry` after an over-time stop at the ceiling goes on
+//! on the same cell.
 
 use super::*;
 use crate::domain::routing::{self, Trigger};
@@ -70,7 +73,11 @@ fn a_try_is_stopped_at_twice_its_budget() {
         (Trigger::OverTime, cell("c3/high"))
     );
     assert_eq!(
-        lines_of(&next, ITEM, "gh-15: ran past twice its 40-minute budget"),
+        lines_of(
+            &next,
+            ITEM,
+            "gh-15: ran past twice its 40-minute budget: ran 81 of 40 min"
+        ),
         1
     );
 }
@@ -118,7 +125,7 @@ fn waiting_on_the_user_stops_the_try_clock() {
         .state = WorkerState::Blocked;
     let mut paused = waiting.clone();
     let docs = BTreeMap::new();
-    crate::domain::worker::routes_committed(&state, &mut paused, &docs, &later(30));
+    crate::domain::worker::routes_committed(&state, &mut paused, &docs, &[], &later(30));
     let mut works = paused.clone();
     works
         .items
@@ -129,7 +136,7 @@ fn waiting_on_the_user_stops_the_try_clock() {
         .unwrap()
         .state = WorkerState::Working;
     let mut resumed = works.clone();
-    crate::domain::worker::routes_committed(&paused, &mut resumed, &docs, &later(200));
+    crate::domain::worker::routes_committed(&paused, &mut resumed, &docs, &[], &later(200));
     let clock = || {
         resumed.items[&item_id(ITEM)]
             .route
@@ -148,10 +155,17 @@ fn waiting_on_the_user_stops_the_try_clock() {
         routing::over_budget(&clock(), class, &later(251)),
         routing::BudgetStep::Stop
     );
-    assert!(
-        applied_at(&resumed, &inbox, &working_row(), &later(251))
-            .is_some_and(|patch| !patch.work.is_empty()),
-        "stopped at 81 working minutes"
+    let stopped = applied_at(&resumed, &inbox, &working_row(), &later(251)).unwrap();
+    assert!(!stopped.work.is_empty(), "stopped at 81 working minutes");
+    // Issue #136: the line names the time that counted, and the part since the resume.
+    assert_eq!(
+        lines_of(
+            &stopped.state.unwrap(),
+            ITEM,
+            "gh-15: ran past twice its 40-minute budget: ran 81 of 40 min, of which 51 min since \
+             the resume"
+        ),
+        1
     );
 }
 
@@ -213,7 +227,7 @@ fn an_ended_turn_stops_the_clock_until_it_works_again() {
     worker(&mut ended);
     let mut stopped = ended.clone();
     let docs = BTreeMap::new();
-    crate::domain::worker::routes_committed(&state, &mut stopped, &docs, &later(10));
+    crate::domain::worker::routes_committed(&state, &mut stopped, &docs, &[], &later(10));
     let mut again = stopped.clone();
     again
         .items
@@ -224,7 +238,7 @@ fn an_ended_turn_stops_the_clock_until_it_works_again() {
         .unwrap()
         .state = WorkerState::Working;
     let mut resumed = again.clone();
-    crate::domain::worker::routes_committed(&stopped, &mut resumed, &docs, &later(300));
+    crate::domain::worker::routes_committed(&stopped, &mut resumed, &docs, &[], &later(300));
 
     assert!(
         applied_at(&resumed, &inbox, &working_row(), &later(301))
@@ -448,4 +462,198 @@ fn an_agents_try_writes_its_line() {
         panic!()
     };
     assert_eq!((started, *tier), (&later(1), cell("c3/medium")));
+}
+
+/// `result` applied at `at` while the agents poll reads the sessions of `idle` idle (issue
+/// #132's read).
+fn applied_idle(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    result: &WorkResult,
+    at: &Timestamp,
+    idle: &[ItemId],
+) -> Option<Patch> {
+    crate::domain::rules::in_context_idle(at, idle, |ctx| apply(state, inbox, result, ctx))
+}
+
+/// `state` with gh-15's try clock as a store kept it: `minutes` counted, stopped.
+fn with_stored_clock(mut state: HudState, minutes: u64) -> HudState {
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    let mut route = serde_json::to_value(item.route.as_ref().unwrap()).unwrap();
+    route["tryClock"] = json!({"workingMs": minutes * 60_000, "since": null});
+    item.route = Some(serde_json::from_value(route).unwrap());
+    state
+}
+
+/// Issue #136: a Worker cut by the usage limit at 30 minutes waits 11 hours for the reset; the
+/// wait does not count. Its resume lands at 690 and a working row at 700 stops nothing (40
+/// working minutes of 80).
+#[test]
+fn a_usage_limit_pause_does_not_count() {
+    let (state, inbox) = running();
+    let state = with_reading(state, Some(100), Some(40), NOW);
+    let limit = polled(
+        ended_row(),
+        "The account reached its usage limit.\nBLOCKED: usage limit",
+        None,
+    );
+    let waiting = applied_at(&state, &inbox, &limit, &later(30))
+        .unwrap()
+        .state
+        .unwrap();
+    assert!(
+        worker_of(&waiting, ITEM).pending.is_some(),
+        "its resume waits for the reset"
+    );
+    let mut landed = waiting.clone();
+    landed
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .pending = None;
+    let mut resumed = landed.clone();
+    crate::domain::worker::routes_committed(&waiting, &mut resumed, &inbox, &[], &later(690));
+
+    assert!(
+        applied_at(&resumed, &inbox, &working_row(), &later(700))
+            .is_none_or(|patch| patch.work.is_empty()),
+        "40 working minutes"
+    );
+}
+
+/// Issue #136: a session the agents poll read idle (issue #132's read) stops the clock while it
+/// stands idle, whatever the Worker's stored state says; read busy again, the clock runs.
+#[test]
+fn an_idle_session_does_not_count() {
+    let (state, inbox) = running();
+    let idle = [item_id(ITEM)];
+    let settle = result(START, WorkOutcome::Settled);
+    let paused = applied_idle(&state, &inbox, &settle, &later(20), &idle)
+        .and_then(|patch| patch.state)
+        .expect("the idle read stops the clock");
+    let woke = applied_idle(&paused, &inbox, &settle, &later(600), &[])
+        .and_then(|patch| patch.state)
+        .expect("the busy read runs it again");
+
+    assert!(
+        applied_at(&woke, &inbox, &working_row(), &later(610))
+            .is_none_or(|patch| patch.work.is_empty()),
+        "30 working minutes"
+    );
+    assert!(
+        applied_at(&woke, &inbox, &working_row(), &later(661))
+            .is_some_and(|patch| !patch.work.is_empty()),
+        "81 working minutes"
+    );
+}
+
+/// Issue #136: a try whose clock already passed twice its budget when its resume lands is not
+/// stopped at once: its new segment has its first minutes, then the line names the time that
+/// counted.
+#[test]
+fn a_resumed_try_is_not_stopped_at_once() {
+    let (state, inbox) = running();
+    let mut stored = with_stored_clock(state, 700);
+    stored
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .pending = Some(PendingWork::Resume {
+        stop: None,
+        session_id: "session-acme-demo-15".to_owned(),
+        text: "continue".to_owned(),
+        since: None,
+        rule: None,
+        docs: Vec::new(),
+    });
+    // Its resume lands at 800.
+    let mut resumed = stored.clone();
+    resumed
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .pending = None;
+    crate::domain::worker::routes_committed(&stored, &mut resumed, &inbox, &[], &later(800));
+
+    assert!(
+        applied_at(&resumed, &inbox, &working_row(), &later(801))
+            .is_none_or(|patch| patch.work.is_empty()),
+        "a minute into its new segment"
+    );
+    let over = applied_at(&resumed, &inbox, &working_row(), &later(811)).unwrap();
+    assert!(!over.work.is_empty(), "{:?}", over.work);
+    assert_eq!(
+        lines_of(
+            &over.state.unwrap(),
+            ITEM,
+            "gh-15: ran past twice its 40-minute budget: ran 711 of 40 min, of which 11 min \
+             since the resume"
+        ),
+        1
+    );
+}
+
+/// Issue #136: a RETRY after an over-time stop at the ceiling goes on on the same cell (a fresh
+/// session there), with no "nothing above" refusal.
+#[test]
+fn a_retry_after_over_time_at_the_ceiling_goes_on_on_the_same_model() {
+    let (state, inbox) = running_on_the_cell("c3/high");
+    let stopped = applied_at(&state, &inbox, &working_row(), &later(181))
+        .unwrap()
+        .state
+        .unwrap();
+    let (doc_id, retry) = command("retry", Some(ITEM));
+
+    let patch = taken_patch(&stopped, &inbox, &doc_id, &retry);
+
+    assert_eq!(note_of_any(&patch.inbox[&doc_id]), None);
+    assert!(!patch.work.is_empty(), "{:?}", patch.work);
+    let next = patch.state.unwrap();
+    let pending = next.items[&item_id(ITEM)]
+        .route
+        .as_ref()
+        .unwrap()
+        .pending()
+        .unwrap();
+    assert_eq!(pending.target(), cell("c3/high"));
+}
+
+/// Issue #136: a store from before the fix kept the clock running through a usage-limit pause
+/// (its resume held until the reset). The landing of that resume begins a new segment: the
+/// pause's 11 hours are dropped, and the try has its budget again.
+#[test]
+fn a_clock_a_store_kept_running_through_a_pause_drops_the_pause_at_the_resume() {
+    let (state, inbox) = running();
+    let mut held = state.clone();
+    held.items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .pending = Some(PendingWork::Resume {
+        stop: None,
+        session_id: "session-acme-demo-15".to_owned(),
+        text: "continue".to_owned(),
+        since: None,
+        rule: None,
+        docs: Vec::new(),
+    });
+    let mut landed = state.clone();
+    crate::domain::worker::routes_committed(&held, &mut landed, &inbox, &[], &later(690));
+
+    assert!(
+        applied_at(&landed, &inbox, &working_row(), &later(760))
+            .is_none_or(|patch| patch.work.is_empty()),
+        "70 minutes since the resume"
+    );
 }

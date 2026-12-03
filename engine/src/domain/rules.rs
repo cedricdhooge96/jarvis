@@ -353,6 +353,27 @@ pub(crate) fn in_context_on<R>(
     })
 }
 
+/// [`in_context`] while the agents poll reads the sessions of `idle` idle (issues #132, #136).
+#[cfg(test)]
+pub(crate) fn in_context_idle<R>(
+    now: &Timestamp,
+    idle: &[ItemId],
+    rules: impl FnOnce(&WorkContext<'_>) -> R,
+) -> R {
+    let (machines, clones) = test_places(&[]);
+    rules(&WorkContext {
+        wake: Wake { now },
+        clones: &clones,
+        write_guard: false,
+        ports: &PortFacts::default(),
+        windows: None,
+        workspace: None,
+        machines: &machines,
+        failed_clones: &[],
+        idle_sessions: idle,
+    })
+}
+
 /// [`in_context_guarded`] with the usage window rule on, its probe's memory `windows`.
 #[cfg(test)]
 pub(crate) fn in_context_windowed<R>(
@@ -2361,7 +2382,7 @@ pub(crate) fn take_in_view(
     match take_doc(state, inbox, id, doc, ctx, board)? {
         // The Board commit dispatches, on the state it lands on.
         Taking::Taken(patch) if board.holds(state) => {
-            Some(Taking::Taken(routed(state, inbox, patch, now)))
+            Some(Taking::Taken(routed(state, inbox, patch, ctx)))
         }
         Taking::Taken(patch) => {
             let patch = if setup_card::a_task_reads(state) {
@@ -2370,7 +2391,7 @@ pub(crate) fn take_in_view(
                 patch
             };
             let patch = dispatched(state, inbox, patch, ctx);
-            Some(Taking::Taken(routed(state, inbox, patch, now)))
+            Some(Taking::Taken(routed(state, inbox, patch, ctx)))
         }
         other => Some(other),
     }
@@ -2388,21 +2409,22 @@ fn message_starts_a_worker(item: &Item) -> bool {
             .is_some_and(|worker| worker.pending.is_none() && granted_and_ended(worker))
 }
 
-/// `patch` with the routes its starts commit and the Tiers its settings show
-/// ([`worker::routes_committed`]), judged on the state and the inbox as `patch` leaves them
-/// against `state`, the state before it. Every commit of [`take`] and [`apply`] ends with it,
+/// `patch` with the routes its starts commit, the Tiers its settings show and the try clocks
+/// the sessions read idle in `ctx` stop ([`worker::routes_committed`], issue #136), judged on
+/// the state and the inbox as `patch` leaves them against `state`, the state before it. Every commit of [`take`] and [`apply`] ends with it,
 /// after the dispatch.
 fn routed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     mut patch: Patch,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
 ) -> Patch {
+    let now = ctx.wake.now;
     let docs = with_patch_docs(inbox, &patch);
     let mut next = patch.state.as_ref().unwrap_or(state).clone();
     // The tries this commit ended first: a start it made writes the next try's kind.
     let (ended, tried) = worker::tries_ended(state, &mut next, &docs, now);
-    if worker::routes_committed(state, &mut next, &docs, now) || tried {
+    if worker::routes_committed(state, &mut next, &docs, ctx.idle_sessions, now) || tried {
         patch.state = Some(next);
     }
     patch.events.extend(ended);
@@ -3226,7 +3248,7 @@ pub(crate) fn apply_in_view(
     // A result can free a slot or a condition (a rating landed, a Worker that ended, an
     // unpark the Run settled on).
     let patch = dispatched(state, inbox, patch, ctx);
-    let patch = routed(state, inbox, patch, now);
+    let patch = routed(state, inbox, patch, ctx);
     let patch = session_logs(state, patch, at_board, ctx);
     (patch != Patch::default()).then_some(patch)
 }
@@ -5785,7 +5807,7 @@ fn send_fix(
         // bounds now (issue #108, `worker::resumed_tier_of`).
         let bounds = super::repo_settings::bounds_of(inbox, &item.repo);
         if let Some(route) = item.route.as_mut() {
-            route.fix_resumed(now);
+            route.fix_resumed();
             item.tier = Some(routing::limit(route.ran_on(), &bounds));
         }
         let worker = item.worker.as_mut()?;
@@ -8015,7 +8037,8 @@ fn fix_turn_landed(item: &mut Item, now: &Timestamp) {
 
 /// `item`'s (`id`'s) Worker's session resumed with `text` (its row stopped first, as a
 /// delivery's), kept in `worker.pending`: the Worker `working` with `delivered`, its try's
-/// clock started again (spec §8.9), `next` `""`. None when the Worker has no session.
+/// clock started again from zero (spec §8.9), stopped until the resume lands (issue #136),
+/// `next` `""`. None when the Worker has no session.
 fn resume_for_checks(
     id: &ItemId,
     item: &mut Item,
@@ -8024,7 +8047,7 @@ fn resume_for_checks(
 ) -> Option<Vec<Work>> {
     let session_id = item.worker.as_ref()?.session_id.clone()?;
     if let Some(route) = item.route.as_mut() {
-        route.fix_resumed(now);
+        route.fix_resumed();
     }
     let worker = item.worker.as_mut()?;
     worker.pending = Some(PendingWork::Resume {
@@ -11194,14 +11217,17 @@ impl WorkerRead<'_> {
     /// The try ran past twice its budget (spec §8.6, §8.9): FAIL `over time` through
     /// [`blocked_end`] (no nudge mid-turn: the start prompt named the budget), its live row
     /// stopped (an escalation's stop hands out its new session; a block, at the ceiling too,
-    /// stops it alone). The reason names the budget; there is no last message but it.
+    /// stops it alone). The reason names the budget; there is no last message but it. Its
+    /// line also names the time that counted (`routing::time_counted`, issue #136).
     fn stopped_over_time(&self) -> Option<Patch> {
         let route = self.state.items.get(self.id)?.route.as_ref()?;
-        let minutes = routing::try_budget(route.ran_on().class).as_secs() / 60;
-        let reason = format!("ran past twice its {minutes}-minute budget");
+        let class = route.ran_on().class;
+        let reason = routing::over_time_reason(class);
+        // Issue #136: the line names the time that counted, and the part since the resume.
+        let counted = routing::time_counted(route.try_clock(), class, self.now);
         let mut next = self.state.clone();
         let item = next.items.get_mut(self.id)?;
-        item.add_line(self.now, format!("{}: {reason}", self.name));
+        item.add_line(self.now, format!("{}: {reason}: {counted}", self.name));
         let ended = blocked_end(
             self.state,
             self.inbox,
