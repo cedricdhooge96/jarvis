@@ -8,7 +8,10 @@
 //! raises the ceiling in the settings). The Agents and the one-shot calls take their role's cell
 //! ([`role_tier`]); a fix round runs lower ([`fix_round`]). The user's usage rules (D16) read the
 //! account's usage windows before a start: above one every start asks the Usage card, above the
-//! other starts wait ([`window`]); a try has a wall-clock budget ([`try_budget`], [`over_budget`]).
+//! other starts wait ([`window`]); a try has a wall-clock budget ([`try_budget`], [`over_budget`])
+//! that counts only while its session runs, a resume beginning a new segment that is never stopped
+//! at once ([`RESUMED_GRACE`], issue #136); a `retry` after an over-time stop at the ceiling goes
+//! on on the same cell ([`Route::retried`]).
 //!
 //! Vendor-neutral: no rule here names a model or a flag. `cli_agent::CliAgent` turns a class and
 //! an effort into a provider's words; a text that names a cell takes its label as an argument.
@@ -772,8 +775,9 @@ impl PendingEscalation {
     }
 }
 
-/// A try's wall-clock: the time its Worker spent `working`, paused while it waits on the user
-/// (spec §8.9).
+/// A try's wall-clock: the time its session ran, in segments (spec §8.9, issue #136): stopped
+/// while its Worker waits on the user, a resume waits to land (the usage limit's reset too) or
+/// the agents poll reads its session idle or gone; each run again begins a new segment.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TryClock {
@@ -783,6 +787,10 @@ pub struct TryClock {
     /// When the running segment began; none while paused.
     #[serde(default)]
     since: Option<Timestamp>,
+    /// Stopped because the agents poll read the session idle or gone (issue #136): the busy
+    /// read runs it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    idle: bool,
 }
 
 /// The milliseconds from `from` to `to`; none backwards.
@@ -796,6 +804,7 @@ impl TryClock {
         Self {
             working_ms: 0,
             since: Some(now.clone()),
+            idle: false,
         }
     }
 
@@ -815,13 +824,26 @@ impl TryClock {
 
     /// The working time at `now`.
     fn working(&self, now: &Timestamp) -> Duration {
-        let running = self
-            .since
+        Duration::from_millis(self.working_ms.saturating_add(self.segment_ms(now)))
+    }
+
+    /// The running segment's time at `now`; zero while stopped.
+    fn segment_ms(&self, now: &Timestamp) -> u64 {
+        self.since
             .as_ref()
-            .map_or(0, |since| millis_between(since, now));
-        Duration::from_millis(self.working_ms.saturating_add(running))
+            .map_or(0, |since| millis_between(since, now))
+    }
+
+    /// Whether the clock runs a segment that a resume began (issue #136): a segment before it
+    /// counted.
+    fn resumed(&self) -> bool {
+        self.since.is_some() && self.working_ms > 0
     }
 }
+
+/// How long a resumed segment runs before its try may be stopped over time (issue #136): a
+/// resume is never stopped at once for the time before it.
+pub const RESUMED_GRACE: Duration = Duration::from_mins(10);
 
 /// An Item's route (spec §8.6, engine-only `item.route`): the rated cell, the cell its Worker
 /// runs on, the escalations counted, the cell the ceiling card's Yes started, the card's offer
@@ -1094,7 +1116,8 @@ impl Route {
 
     /// A `retry` from the HUD (spec §8.6): one ESCALATE step, not counted and whatever the
     /// count, within the bounds; at the ceiling [`FailStep::Stopped`] (issue #108: a retry
-    /// never goes past it). While an escalation or a `retry`'s step waits, the retry is that
+    /// never goes past it), unless the last FAIL was over time ([`is_over_time`], issue #136):
+    /// then a fresh session on the cell it ran on. While an escalation or a `retry`'s step waits, the retry is that
     /// start; an older store's held grant is dropped.
     pub fn retried(&mut self, reason: &str, last: &str, bounds: &Bounds) -> FailStep {
         if let Some(pending) = self
@@ -1108,7 +1131,14 @@ impl Route {
             // The dropped grant's Yes passed the window for that start only.
             self.window_passed = false;
         }
-        let step = step_up(self.ran_on(), bounds);
+        let step = match step_up(self.ran_on(), bounds) {
+            // Issue #136: a try stopped over time with nothing above it within the bounds goes
+            // on on the cell it ran on (a fresh session there); any other FAIL stays stopped.
+            FailStep::Stopped if self.failed_for.as_deref().is_some_and(is_over_time) => {
+                FailStep::Escalate(limit(self.ran_on(), bounds))
+            }
+            step => step,
+        };
         self.keep(step, PendingKind::Retry, Trigger::Retry, reason, last);
         step
     }
@@ -1327,10 +1357,11 @@ impl Route {
         self.try_clock = TryClock::started(now);
     }
 
-    /// A fix sent by resume at `now`: the session keeps its cell; its clock starts again (spec
-    /// §8.9).
-    pub fn fix_resumed(&mut self, now: &Timestamp) {
-        self.try_clock = TryClock::started(now);
+    /// A fix sent by resume: the session keeps its cell; its clock starts again from zero (spec
+    /// §8.9), stopped until the resume lands (issue #136: `worker::routes_committed` runs it
+    /// then).
+    pub fn fix_resumed(&mut self) {
+        self.try_clock = TryClock::default();
     }
 
     /// The session landed at `now` (spec §8.9): the try's clock runs from there, and so does
@@ -1381,11 +1412,33 @@ impl Route {
     /// The Worker waits on the user from `now`: the try's clock stops.
     pub fn clock_paused(&mut self, now: &Timestamp) {
         self.try_clock.pause(now);
+        self.try_clock.idle = false;
     }
 
     /// The Worker works again from `now`: the try's clock runs.
     pub fn clock_resumed(&mut self, now: &Timestamp) {
         self.try_clock.resume(now);
+    }
+
+    /// The session runs again from `now` (issue #136): a new segment begins. A segment the
+    /// clock held open while no session ran (a store from before, which counted a pause) is
+    /// dropped, so a resume is never stopped for the time before it.
+    pub fn clock_new_segment(&mut self, now: &Timestamp) {
+        self.try_clock.idle = false;
+        self.try_clock.since = Some(now.clone());
+    }
+
+    /// The agents poll read the session idle or gone at `now` (issue #132's read): the clock
+    /// stops, marked so the busy read runs it again ([`Route::clock_stopped_idle`]).
+    pub fn clock_read_idle(&mut self, now: &Timestamp) {
+        self.try_clock.pause(now);
+        self.try_clock.idle = true;
+    }
+
+    /// Whether the clock stands stopped on an idle read ([`Route::clock_read_idle`]).
+    #[must_use]
+    pub fn clock_stopped_idle(&self) -> bool {
+        self.try_clock.idle
     }
 }
 
@@ -1792,21 +1845,64 @@ pub enum BudgetStep {
 #[must_use]
 pub fn over_at(clock: &TryClock, class: ModelClass) -> Option<Timestamp> {
     let since = clock.since.as_ref()?;
-    let budget = u64::try_from(try_budget(class).saturating_mul(2).as_millis()).unwrap_or(u64::MAX);
-    let left = i64::try_from(budget.saturating_sub(clock.working_ms)).unwrap_or(i64::MAX);
+    let budget = millis_of(try_budget(class).saturating_mul(2));
+    let left = budget
+        .saturating_sub(clock.working_ms)
+        .max(millis_of(RESUMED_GRACE));
     Some(Timestamp::from_epoch_millis(
-        since.epoch_millis().saturating_add(left),
+        since
+            .epoch_millis()
+            .saturating_add(i64::try_from(left).unwrap_or(i64::MAX)),
     ))
 }
 
+/// `duration` in whole milliseconds, saturated.
+fn millis_of(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Whether a try on `class` whose clock is `clock` is stopped at `now`: at twice its budget (no
-/// nudge mid-turn; the start prompt names the budget).
+/// nudge mid-turn; the start prompt names the budget), counted only while the clock runs, and
+/// never in a segment's first [`RESUMED_GRACE`] (issue #136: a resume is not stopped at once
+/// for the time before it).
 #[must_use]
 pub fn over_budget(clock: &TryClock, class: ModelClass, now: &Timestamp) -> BudgetStep {
-    if clock.working(now) >= try_budget(class).saturating_mul(2) {
+    let running = clock.since.is_some();
+    if running
+        && clock.working(now) >= try_budget(class).saturating_mul(2)
+        && clock.segment_ms(now) >= millis_of(RESUMED_GRACE)
+    {
         BudgetStep::Stop
     } else {
         BudgetStep::Within
+    }
+}
+
+/// The FAIL reason of a try on `class` stopped at twice its budget: "ran past twice its <n>-minute
+/// budget".
+#[must_use]
+pub fn over_time_reason(class: ModelClass) -> String {
+    let minutes = try_budget(class).as_secs() / 60;
+    format!("ran past twice its {minutes}-minute budget")
+}
+
+/// Whether `reason` is an over-time FAIL's ([`over_time_reason`]), a store's too.
+#[must_use]
+pub fn is_over_time(reason: &str) -> bool {
+    reason.starts_with("ran past twice its ") && reason.ends_with("-minute budget")
+}
+
+/// The time a try on `class` whose clock is `clock` counted at `now` (issue #136): "ran <n> of
+/// <budget> min", and ", of which <m> min since the resume" in a segment a resume began.
+#[must_use]
+pub fn time_counted(clock: &TryClock, class: ModelClass, now: &Timestamp) -> String {
+    let budget = try_budget(class).as_secs() / 60;
+    let ran = clock.working(now).as_secs() / 60;
+    if clock.resumed() {
+        let since = clock.segment_ms(now) / 60_000;
+        format!("ran {ran} of {budget} min, of which {since} min since the resume")
+    } else {
+        format!("ran {ran} of {budget} min")
     }
 }
 

@@ -153,6 +153,11 @@ const REMOTE_HEADLINES: Record<Exclude<EngineState, "ready">, string> = {
   "out-of-date": "Page out of date",
 };
 
+/** What a script driving the page reads on its root (`data-hud-state`): `out-of-date` while the page is older than its engine, else nothing. */
+export function hudStateOf(state: EngineState): "out-of-date" | undefined {
+  return state === "out-of-date" ? "out-of-date" : undefined;
+}
+
 /** When a remote tab's last data came (board 7.6: "Last data 10:00."): its latest snapshot's time; none before any came. */
 export function lastDataLine(at: number | null): string | null {
   return at === null ? null : `Last data ${clockTime(new Date(at).toISOString())}.`;

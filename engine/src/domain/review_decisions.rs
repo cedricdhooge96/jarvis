@@ -7,8 +7,12 @@
 //!
 //! - `D<k>`, the [`Decision`]s of [`of_item`], in this order: the answers to the rating's
 //!   Questions, the plan approval and each "You decide" point of the approved Work plan (as
-//!   defaults when the plan reviewer approved it, D8), and the user's own answers to the
-//!   findings that the Worker disputed (`dispute::ReviewerNote`);
+//!   defaults when the plan reviewer approved it, D8), the user's own answers to the
+//!   findings that the Worker disputed (`dispute::ReviewerNote`), the user's taken "Message the
+//!   agent" docs of the Item (issue #140, in the inbox's order), and the section "Where this
+//!   differs from the approved plan" of the agent's kept PR text (`Worker.pr_text`,
+//!   `publish::differs_from_plan`, issue #140), the record of the scope changes the user
+//!   approved, its lines indented under its key;
 //! - `W<k>`, each finding that the user dropped (`dispute::Waiver`), in the Item's order, with a
 //!   note when the code at its place changed since the ruling. A Skip this step on the Review's
 //!   failure card (issue #140) is such a ruling too: each blocking finding of the failed run
@@ -41,6 +45,7 @@ use super::fix_round;
 use super::ids::{InboxId, ItemId};
 use super::inbox::InboxDoc;
 use super::planner::{PlanApprover, WorkPlan};
+use super::publish;
 use super::question::Question;
 use super::repo_asks::taken_answer_doc;
 use super::review::{Finding, MAX_FINDING_CHARS};
@@ -65,6 +70,12 @@ pub enum Source {
     PlanDefault,
     /// The user's own answer to a finding that the Worker disputed.
     Answer,
+    /// The user's "Message the agent" words to the Item's agent (issue #140).
+    Message,
+    /// The section of the agent's PR text that records where the change differs from the
+    /// approved plan (issue #140, `publish::differs_from_plan`): the scope changes the user
+    /// approved.
+    PlanDifferences,
 }
 
 /// One decision on the Item: a question and its answer.
@@ -73,9 +84,10 @@ pub struct Decision {
     /// Where it comes from.
     pub source: Source,
     /// The question (a disputed finding's summary, for [`Source::Answer`]; empty for
-    /// [`Source::PlanApproval`]).
+    /// [`Source::PlanApproval`], [`Source::Message`] and [`Source::PlanDifferences`]).
     pub question: String,
-    /// The answer.
+    /// The answer (the user's words, for [`Source::Message`]; the section's lines, one per
+    /// line, for [`Source::PlanDifferences`]).
     pub answer: String,
 }
 
@@ -95,7 +107,39 @@ pub fn of_item(
         decisions.extend(plan_decisions(plan));
     }
     decisions.extend(item.disputes.answers.iter().map(answer_decision));
+    decisions.extend(messages(inbox, id));
+    decisions.extend(
+        item.worker
+            .as_ref()
+            .and_then(|worker| worker.pr_text.as_deref())
+            .and_then(publish::differs_from_plan)
+            .map(|lines| Decision {
+                source: Source::PlanDifferences,
+                question: String::new(),
+                answer: lines.join("\n"),
+            }),
+    );
     decisions
+}
+
+/// The user's taken "Message the agent" docs to Item `id`, in the inbox's order (issue #140).
+fn messages<'a>(
+    inbox: &'a BTreeMap<InboxId, InboxDoc>,
+    id: &'a ItemId,
+) -> impl Iterator<Item = Decision> + 'a {
+    inbox.values().filter_map(move |doc| match doc {
+        InboxDoc::Message {
+            item,
+            text,
+            done_at: Some(_),
+            ..
+        } if item == id && !text.trim().is_empty() => Some(Decision {
+            source: Source::Message,
+            question: String::new(),
+            answer: text.trim().to_owned(),
+        }),
+        _ => None,
+    })
 }
 
 /// The taken answers to Item `id`'s rating Questions, in the rating's order: a `choice` of the
@@ -170,6 +214,9 @@ fn answer_decision(note: &ReviewerNote) -> Decision {
     }
 }
 
+/// How much of the PR text's section [`Source::PlanDifferences`] the reviewers read.
+const MAX_SECTION_CHARS: usize = 4_000;
+
 /// `text` on one line, cut to [`MAX_FINDING_CHARS`].
 fn one_line(text: &str) -> String {
     fix_round::cut(&text.replace('\n', " "), MAX_FINDING_CHARS)
@@ -205,6 +252,19 @@ pub fn reviewer_data(decisions: &[Decision], waivers: &[Waiver]) -> String {
             ),
             Source::Answer => {
                 format!("The agent disputed the finding: {question} The user answered: {answer}")
+            }
+            Source::Message => format!("The user wrote to the agent: {answer}"),
+            Source::PlanDifferences => {
+                let section: Vec<String> = fix_round::cut(&decision.answer, MAX_SECTION_CHARS)
+                    .lines()
+                    .map(|line| format!("  {line}"))
+                    .collect();
+                format!(
+                    "The agent's PR text records where the change differs from the approved \
+                     plan, as the user approved it (\"{}\"):\n{}",
+                    publish::DIFFERS_FROM_PLAN,
+                    section.join("\n")
+                )
             }
         };
         let _ = writeln!(text, "- [D{}] {line}", k + 1);

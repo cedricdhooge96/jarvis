@@ -8,8 +8,9 @@
 //! user's checkout) and changes nothing, and ends its last message with the plan and a last line [`PLAN_DONE`]. The
 //! plan is written in the Plan card's shape of the Item's flow (`plan_card::PlanShape`: step
 //! 5's fields, their order and the word limit, P4 Task 9), which the prompt names
-//! ([`plan_shape_text`]); a card over its limit gets one shorten round ([`PLAN_SHORTEN`])
-//! before the plan reviewer (Task 8) checks it. Step 5's "Who approves" (D8) says who approves
+//! ([`plan_shape_text`]); a card over its limit gets one shorten round ([`PLAN_SHORTEN`]),
+//! and a whole plan over 32 KiB one size round ([`size_text`], issue #147; every revision
+//! repeats [`SIZE_RULE`]), before the plan reviewer (Task 8) checks it. Step 5's "Who approves" (D8) says who approves
 //! it: the user on its Plan card (Ask me), or the reviewer's `approve` (Automatic; a doubt, no
 //! review or "Plan first" still asks the card). No Worker starts before that approval (Review
 //! Focus 5), and it starts with the plan and the decisions staged ([`WorkPlan::staged_text`]).
@@ -40,8 +41,69 @@ pub(crate) const PLAN_DONE: &str = "PLAN: done";
 /// The most a plan may hold (spec §4): 32 KiB.
 pub(crate) const MAX_PLAN_BYTES: usize = 32 * 1024;
 
-/// Why a plan over [`MAX_PLAN_BYTES`] is refused.
-pub(crate) const PLAN_TOO_LARGE: &str = "the plan is over 32 KiB";
+/// Why a plan of `bytes` over [`MAX_PLAN_BYTES`] is refused (issue #147): its real size and
+/// the limit, `the plan is 33.7 KiB, the limit is 32 KiB` (the size rounded up to a tenth).
+#[must_use]
+pub(crate) fn too_large(bytes: usize) -> String {
+    format!(
+        "the plan is {} KiB, the limit is {} KiB",
+        kib_tenths(bytes),
+        MAX_PLAN_BYTES / 1024
+    )
+}
+
+/// `bytes` in KiB with one decimal, rounded up: `33.7` for 34,442 bytes.
+fn kib_tenths(bytes: usize) -> String {
+    let tenths = (bytes * 10).div_ceil(1024);
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// The plan's size rule as the planner reads it with every revision (issue #147): the reviewer's
+/// `revise`, the user's Change and the size round repeat it, so a round never pushes a plan over.
+pub(crate) const SIZE_RULE: &str = "The whole plan, card and detail, is at most 32 KiB (32,768 bytes); keep it under 24 KiB so a revision still fits. A plan over 32 KiB comes back to you once to shorten, then blocks the Item.";
+
+/// The size round's text for a plan of `bytes` (issue #147): its size, the limit, what to
+/// keep, then how to end. One round per plan ([`WorkPlan::size_sent_back`]), before the
+/// reviewer; a plan still over the limit after it blocks the Item with [`too_large`].
+#[must_use]
+pub(crate) fn size_text(bytes: usize) -> String {
+    format!(
+        "Your plan is {} KiB ({bytes} bytes). The limit of the whole plan is {} KiB ({MAX_PLAN_BYTES} bytes): aim for 24 KiB. Shorten the detail; keep the card fields and every step.\nWrite the plan again, whole, and end with the line {PLAN_DONE}, or BLOCKED: <reason>.",
+        kib_tenths(bytes),
+        MAX_PLAN_BYTES / 1024
+    )
+}
+
+/// The History line of a size round (issue #147): `plan of 33.7 KiB, over 32 KiB: the planner
+/// shortens it`.
+#[must_use]
+pub(crate) fn size_sent_back(bytes: usize) -> String {
+    format!(
+        "plan of {} KiB, over {} KiB: the planner shortens it",
+        kib_tenths(bytes),
+        MAX_PLAN_BYTES / 1024
+    )
+}
+
+/// A planner's ended turn that ends on [`PLAN_DONE`] but holds no plan the engine keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NoPlan {
+    /// No text above the line ([`PLAN_EMPTY`]).
+    Empty,
+    /// A plan over [`MAX_PLAN_BYTES`] (issue #147): its text, which the size round sends back.
+    TooLarge(String),
+}
+
+impl NoPlan {
+    /// The reason the Item blocks with, after `no plan: `.
+    #[must_use]
+    pub(crate) fn reason(&self) -> String {
+        match self {
+            Self::Empty => PLAN_EMPTY.to_owned(),
+            Self::TooLarge(text) => too_large(text.len()),
+        }
+    }
+}
 
 /// Why a plan with no text above its [`PLAN_DONE`] line is refused.
 pub(crate) const PLAN_EMPTY: &str = "the plan is empty";
@@ -139,6 +201,10 @@ pub enum PlanApprover {
 /// rating, so a restart resumes at the same step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each round flag is its own stored fact, read by its serde default from older stores"
+)]
 pub struct WorkPlan {
     /// The plan: the planner's text above its `PLAN: done` line, at most 32 KiB.
     pub text: String,
@@ -161,6 +227,12 @@ pub struct WorkPlan {
     /// Change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tools_sent_back: bool,
+    /// Whether the planner had its one round for a plan over [`MAX_PLAN_BYTES`] (issue #147,
+    /// [`size_text`]): kept across the reviewer's `revise` rounds, cleared by the user's Change.
+    /// While it is set and no plan under the limit came back, `text` is the plan over it,
+    /// never reviewed nor approved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub size_sent_back: bool,
     /// The user's decisions on Approve, one per "You decide" point: the staged plan file lists
     /// them under `## Your decisions` ([`WorkPlan::staged_text`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -212,6 +284,7 @@ impl WorkPlan {
             approved: None,
             shortened: was.is_some_and(|was| was.shortened),
             tools_sent_back: was.is_some_and(|was| was.tools_sent_back),
+            size_sent_back: was.is_some_and(|was| was.size_sent_back),
             decisions: Vec::new(),
             resume_working: false,
             resume_landed_at: None,
@@ -547,18 +620,48 @@ pub(crate) fn blocked_by_its_planner_alone(
                 || next.starts_with(NO_PLAN)
                 || next.starts_with(FAILED_TWICE)
         });
-    let open_question = questions.iter().any(|(qid, question)| {
-        question.item() == Some(id)
-            && !super::plan_card::is_plan_card(question)
-            && (!planner.window_held || !routing::is_window_card(qid, question))
-            && !inbox
-                .values()
-                .any(|doc| doc.done_at().is_some() && super::answers::answers(doc, qid, question))
+    let open_question = other_open_question(id, questions, inbox, |qid, question| {
+        planner.window_held && routing::is_window_card(qid, question)
     });
     item.class == super::item::Class::Blocked
         && planners_line
         && item.class_before_hold.is_none()
         && !open_question
+}
+
+/// Whether Item `id` has an open Question other than its Plan cards and those `aside` keeps
+/// out (`questions` and `inbox` read before the commit; a Question a taken doc answers is not
+/// open).
+fn other_open_question(
+    id: &ItemId,
+    questions: &BTreeMap<QuestionId, Question>,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    aside: impl Fn(&QuestionId, &Question) -> bool,
+) -> bool {
+    questions.iter().any(|(qid, question)| {
+        question.item() == Some(id)
+            && !super::plan_card::is_plan_card(question)
+            && !aside(qid, question)
+            && !inbox
+                .values()
+                .any(|doc| doc.done_at().is_some() && super::answers::answers(doc, qid, question))
+    })
+}
+
+/// Whether the plan its planner just wrote frees Item `id` (`item`, before the commit; issue
+/// #148): the Item is `blocked`, not On Hold, with no other open Question. Its planner was
+/// resumed on the block (a message, or a revision), and its plan ends what blocked it: the
+/// Item is startable again (`todo`), so its plan's approval starts the Worker as on any plan.
+#[must_use]
+pub(crate) fn freed_by_its_plan(
+    id: &ItemId,
+    item: &Item,
+    questions: &BTreeMap<QuestionId, Question>,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> bool {
+    item.class == super::item::Class::Blocked
+        && item.class_before_hold.is_none()
+        && !other_open_question(id, questions, inbox, |_, _| false)
 }
 
 /// An Item `id` whose plan the user just approved on its Plan card,
@@ -579,9 +682,10 @@ pub(crate) fn startable_once_approved(
 
 /// The plan of a planner's ended turn (`last_text`): the text above a last non-empty line
 /// [`PLAN_DONE`], trimmed; none when the last line is another. A plan over [`MAX_PLAN_BYTES`]
-/// is `Err(`[`PLAN_TOO_LARGE`]`)`, and one with no text above the line `Err(`[`PLAN_EMPTY`]`)`.
+/// is `Err(`[`NoPlan::TooLarge`]`)` with its text, and one with no text above the line
+/// `Err(`[`NoPlan::Empty`]`)`.
 #[must_use]
-pub(crate) fn parse(last_text: &str) -> Option<Result<String, String>> {
+pub(crate) fn parse(last_text: &str) -> Option<Result<String, NoPlan>> {
     let body = last_text.trim_end();
     let (above, last) = body.rsplit_once('\n').unwrap_or(("", body));
     if last.trim() != PLAN_DONE {
@@ -589,9 +693,9 @@ pub(crate) fn parse(last_text: &str) -> Option<Result<String, String>> {
     }
     let plan = above.trim();
     Some(if plan.is_empty() {
-        Err(PLAN_EMPTY.to_owned())
+        Err(NoPlan::Empty)
     } else if plan.len() > MAX_PLAN_BYTES {
-        Err(PLAN_TOO_LARGE.to_owned())
+        Err(NoPlan::TooLarge(plan.to_owned()))
     } else {
         Ok(plan.to_owned())
     })
@@ -908,8 +1012,8 @@ mod tests {
     use std::sync::LazyLock;
 
     use super::{
-        MAX_PLAN_BYTES, PLAN_EMPTY, PLAN_TOO_LARGE, PlannerInput, TASK_LEAD, WorkPlan, no_plan,
-        parse, plan_written, planner_prompt,
+        MAX_PLAN_BYTES, NoPlan, PlannerInput, TASK_LEAD, WorkPlan, no_plan, parse, plan_written,
+        planner_prompt,
     };
     use crate::domain::flow::StepSettings;
     use crate::domain::item::ItemNumber;
@@ -1164,7 +1268,7 @@ mod tests {
             "not the last line"
         );
         assert_eq!(parse("BLOCKED: no list"), None);
-        assert_eq!(parse("PLAN: done"), Some(Err(PLAN_EMPTY.to_owned())));
+        assert_eq!(parse("PLAN: done"), Some(Err(NoPlan::Empty)));
     }
 
     #[test]
@@ -1176,9 +1280,26 @@ mod tests {
         );
         assert_eq!(
             parse(&format!("{at_most}y\nPLAN: done")),
-            Some(Err(PLAN_TOO_LARGE.to_owned()))
+            Some(Err(NoPlan::TooLarge(format!("{at_most}y"))))
         );
-        assert_eq!(no_plan(PLAN_TOO_LARGE), "no plan: the plan is over 32 KiB");
+    }
+
+    /// Issue #147: the blocked reason gives the plan's real size and the limit.
+    #[test]
+    fn a_plan_too_large_names_its_size_and_the_limit() {
+        let plan = NoPlan::TooLarge("x".repeat(34_442));
+        assert_eq!(
+            no_plan(&plan.reason()),
+            "no plan: the plan is 33.7 KiB, the limit is 32 KiB"
+        );
+    }
+
+    /// Issue #147: the planner's prompt names the whole plan's limit in bytes.
+    #[test]
+    fn the_planners_prompt_names_the_plans_size_limit() {
+        let text = crate::domain::prompt::PromptStep::Plan.built_in_text();
+        assert!(text.contains("32 KiB"), "{text}");
+        assert!(!text.contains("has no word limit."), "{text}");
     }
 
     #[test]
@@ -1200,6 +1321,7 @@ mod tests {
             reviewing: None,
             shortened: true,
             tools_sent_back: false,
+            size_sent_back: false,
             resume_working: false,
             ..first
         };
@@ -1212,6 +1334,7 @@ mod tests {
                 approved: None,
                 shortened: true,
                 tools_sent_back: false,
+                size_sent_back: false,
                 decisions: Vec::new(),
                 resume_working: false,
                 resume_landed_at: None,
