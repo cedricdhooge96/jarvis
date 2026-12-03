@@ -993,9 +993,11 @@ fn a_fix_rounds_new_session_runs_on_the_fix_cell_and_ends_a_grant() {
     assert_eq!((route.current(), route.granted()), (t("c2/high"), None));
     assert!(!route.window_passed());
     assert_eq!(route.try_clock().working(&after(10)), Duration::ZERO);
-    // A fix resume keeps its session's cell and restarts the clock.
-    route.fix_resumed(&after(30));
+    // A fix resume keeps its session's cell and restarts the clock, stopped until it lands.
+    route.fix_resumed();
     assert_eq!(route.current(), t("c2/high"));
+    assert_eq!(route.try_clock().working(&after(31)), Duration::ZERO);
+    route.clock_new_segment(&after(30));
     assert_eq!(
         route.try_clock().working(&after(31)),
         Duration::from_mins(1)
@@ -1219,6 +1221,88 @@ fn waiting_on_the_user_stops_the_try_clock() {
     assert_eq!(
         route.try_clock().working(&after(101)),
         Duration::from_mins(1)
+    );
+}
+
+/// Issue #136: a resume starts a new segment. A try whose earlier segments passed twice its
+/// budget (a clock a store kept through a pause) is not stopped in its new segment's first
+/// [`RESUMED_GRACE`]; a stopped clock stops nothing.
+#[test]
+fn a_resumed_segment_is_never_stopped_at_once() {
+    let mut clock = TryClock::started(&at(NOW));
+    clock.pause(&after(700));
+    clock.resume(&after(800));
+
+    assert_eq!(
+        over_budget(&clock, ModelClass::C3, &after(801)),
+        BudgetStep::Within
+    );
+    assert_eq!(
+        over_budget(&clock, ModelClass::C3, &after(809)),
+        BudgetStep::Within
+    );
+    assert_eq!(
+        over_budget(&clock, ModelClass::C3, &after(810)),
+        BudgetStep::Stop
+    );
+    assert_eq!(over_at(&clock, ModelClass::C3), Some(after(810)));
+    clock.pause(&after(820));
+    assert_eq!(
+        over_budget(&clock, ModelClass::C3, &after(900)),
+        BudgetStep::Within,
+        "a stopped clock stops nothing"
+    );
+}
+
+/// Issue #136: the over-time words name the time that counted, and the part since the resume
+/// once the try was resumed.
+#[test]
+fn the_over_time_words_name_the_time_that_counted() {
+    assert_eq!(
+        over_time_reason(ModelClass::C3),
+        "ran past twice its 90-minute budget"
+    );
+    assert!(is_over_time(&over_time_reason(ModelClass::C1)));
+    assert!(!is_over_time("blocked: the schema is unclear"));
+    let mut clock = TryClock::started(&at(NOW));
+    assert_eq!(
+        time_counted(&clock, ModelClass::C3, &after(181)),
+        "ran 181 of 90 min"
+    );
+    clock.pause(&after(170));
+    clock.resume(&after(830));
+    assert_eq!(
+        time_counted(&clock, ModelClass::C3, &after(842)),
+        "ran 182 of 90 min, of which 12 min since the resume"
+    );
+}
+
+/// Issue #136: a `retry` after an over-time FAIL at the ceiling goes on on the cell it ran on
+/// (a fresh session there), not the refusal; any other FAIL at the ceiling is still stopped.
+#[test]
+fn a_retry_after_over_time_at_the_ceiling_goes_on_on_the_same_cell() {
+    let b = defaults();
+    let mut route = route_on("c3/high", 0);
+    route.start_made(&b, &at(NOW));
+    route.start_landed();
+    let reason = over_time_reason(ModelClass::C3);
+    assert_eq!(
+        route.failed(Trigger::OverTime, &reason, "", &b),
+        FailStep::Stopped
+    );
+
+    assert_eq!(
+        route.retried(&reason, "", &b),
+        FailStep::Escalate(t("c3/high"))
+    );
+
+    let mut blocked = route_on("c3/high", 0);
+    blocked.start_made(&b, &at(NOW));
+    blocked.start_landed();
+    blocked.failed(Trigger::Blocked, "the schema is unclear", "", &b);
+    assert_eq!(
+        blocked.retried("the schema is unclear", "", &b),
+        FailStep::Stopped
     );
 }
 

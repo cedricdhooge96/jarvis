@@ -156,6 +156,20 @@ impl ToolPolicy {
         }
     }
 
+    /// The commands this policy's `Bash` may run, in its rule's order: each `Bash(<command>:*)`
+    /// it allows (issue #139: the QA author is told the automated run's from this, so the two
+    /// cannot drift). None when the rule allows no `Bash` command by name.
+    #[must_use]
+    pub fn bash_commands(&self) -> Vec<&str> {
+        match &self.rule {
+            ToolRule::Allow(rules) => rules
+                .iter()
+                .filter_map(|rule| rule.strip_prefix("Bash(")?.strip_suffix(":*)"))
+                .collect(),
+            ToolRule::None | ToolRule::Disallow(_) => Vec::new(),
+        }
+    }
+
     /// No tool at all (`--tools ""`), no `gh` login: the test set's judge ([C3]).
     #[must_use]
     pub fn no_tools() -> Self {
@@ -1876,6 +1890,21 @@ mod tests {
         assert!(argv.iter().all(|arg| !arg.contains('\n')), "{argv:?}");
         let at = argv.iter().position(|arg| arg == "--json-schema").unwrap();
         assert_eq!(argv[at + 1], schema);
+    }
+
+    /// Issue #139: the commands a policy's `Bash` may run, read from its rule, so the QA author
+    /// is told the automated run's limits from the same rule that holds the run.
+    #[test]
+    fn the_automated_qa_runs_bash_only_for_npx_and_node_and_a_read_only_call_for_none() {
+        assert_eq!(
+            ToolPolicy::automated_qa("/w/qa-run-x").bash_commands(),
+            ["npx", "node"]
+        );
+        assert_eq!(ToolPolicy::read_only().bash_commands(), [] as [&str; 0]);
+        assert_eq!(
+            ToolPolicy::github_reads().bash_commands(),
+            ["gh issue view", "gh pr view", "gh pr diff"]
+        );
     }
 
     fn host_tools(gh: &str) -> HostTools {

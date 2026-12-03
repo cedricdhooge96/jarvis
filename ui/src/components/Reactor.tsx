@@ -4,6 +4,7 @@ import { clockTime } from "../model/time";
 import type { AgentsLine, LineCounts } from "../model/agents";
 import type { GroupCounts } from "../model/items";
 import type { ReactorState, ViewModel } from "../model/hud";
+import { updatedText } from "../model/updated";
 import { AgentsCount, UsageLine, hasUsageLine } from "./UsageLine";
 
 const NO_GROUPS: GroupCounts = { "needs-you": 0, working: 0, waits: 0, problem: 0, done: 0 };
@@ -56,6 +57,7 @@ export function Reactor({ reactorState, groups, line, agents, doneToday, usage: 
   const booting = reactorState === "booting";
   const shown = booting ? NO_GROUPS : groups;
   const arcs = reactorArcs(shown);
+  const updated = booting ? null : updatedText(lastData);
   const counts = countsOf(booting ? NO_LINE : line, booting ? 0 : doneToday);
   const usage = (key: "5h" | "7d") => readout?.windows.find((window) => window.key === key);
   const fiveHour = usage("5h");
@@ -142,6 +144,15 @@ export function Reactor({ reactorState, groups, line, agents, doneToday, usage: 
             <span className="whitespace-nowrap">{text}</span>
           </Fragment>
         ))}
+        {/* On no design board: the time of the last snapshot, so a frozen page shows (issue #153). */}
+        {updated === null ? null : (
+          <Fragment>
+            {" · "}
+            <span className="whitespace-nowrap" data-part="updated">
+              {updated}
+            </span>
+          </Fragment>
+        )}
       </p>
       {!booting && hasUsageLine(readout) ? (
         // D10: `5h 64% · 7d 38%`, then issue #102's `agents 1 of 2`. A phone shows it in the folded hive's head instead (board 7.6, `Hive`).

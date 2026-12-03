@@ -28,7 +28,9 @@
 //! user as assignee and joins its issue's project ([`assigned_line`], [`added_to_project`]).
 //! Issue #115: the Worker has no `gh` login, so it changes its open PR's title or body by the
 //! PR text of its last message; a new one ([`edited_pr_text`]) edits the PR beside the turn's
-//! own work (`rules`' `Work::EditPr`).
+//! own work (`rules`' `Work::EditPr`). Its section [`DIFFERS_FROM_PLAN`] ([`differs_from_plan`])
+//! is what the Review step's reviewers read as the scope changes the user approved (issue #140,
+//! `review_decisions`).
 //!
 //! A result that is not code (issue #90): a branch with no commit beyond the default branch is
 //! not pushed (`PushOutcome::NoCommits`). When the Worker's message holds its report
@@ -609,6 +611,35 @@ pub fn pr_text(text: Option<&str>) -> (Option<String>, String) {
         ),
         None => (None, text.to_owned()),
     }
+}
+
+/// The heading of the agent's PR text section that records where the change differs from the
+/// approved Work plan (issue #140): the reviewers read it as scope changes the user approved
+/// ([`differs_from_plan`]).
+pub const DIFFERS_FROM_PLAN: &str = "Where this differs from the approved plan";
+
+/// The lines of the section [`DIFFERS_FROM_PLAN`] of the agent's PR `text` (issue #140): a
+/// heading of any level with those words (case aside), up to the next heading, its blank lines
+/// left out; none without that heading or with an empty section.
+#[must_use]
+pub fn differs_from_plan(text: &str) -> Option<Vec<String>> {
+    let heading = |line: &str| line.trim_start().starts_with('#');
+    let mut lines = text.lines();
+    lines.find(|line| {
+        heading(line)
+            && line
+                .trim()
+                .trim_start_matches('#')
+                .trim()
+                .trim_end_matches(':')
+                .eq_ignore_ascii_case(DIFFERS_FROM_PLAN)
+    })?;
+    let section: Vec<String> = lines
+        .take_while(|line| !heading(line))
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.trim_end().to_owned())
+        .collect();
+    (!section.is_empty()).then_some(section)
 }
 
 /// The conventional-commit type of a PR of flow `flow` (issue #32): `feat` for Feature, `fix`
@@ -1442,6 +1473,25 @@ mod tests {
     }
 
     /// Issue #32: a `pr-text:` message waits on its commit until a `READY:` end.
+    #[test]
+    fn the_pr_text_section_that_differs_from_the_plan_reads_up_to_the_next_heading() {
+        let text = "Title: Sort\n\nIt sorts.\n\n### Where this differs from the approved plan:\n\
+                    - src/b.rs: renamed too.\n\n  - and its test.\n## Testing\nRan it.";
+
+        assert_eq!(
+            differs_from_plan(text),
+            Some(vec![
+                "- src/b.rs: renamed too.".to_owned(),
+                "  - and its test.".to_owned()
+            ])
+        );
+        assert_eq!(differs_from_plan("Title: Sort\n\nIt sorts."), None);
+        assert_eq!(
+            differs_from_plan("## Where this differs from the approved plan\n\n## Testing"),
+            None
+        );
+    }
+
     #[test]
     fn a_pr_text_message_waits_until_the_next_ready() {
         let mut item: Item =

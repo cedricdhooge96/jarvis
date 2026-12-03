@@ -14,6 +14,7 @@ import {
   bytesOf,
   FRESH_SOCKET_MS,
   RECONNECT_WAITS_MS,
+  RELOADED_KEY,
   REPLY_WAIT_MS,
   SUSPECT_AFTER_HIDDEN_MS,
   takeFragment,
@@ -77,7 +78,23 @@ class FakeSocket {
 const SHORT_WAKE: Wake = { kind: "shown", hiddenMs: 0 };
 
 /** The page around the transport: its sockets, its storage and its wake events. */
-function fakePage(stored: string | null = TOKEN, storage: "ok" | "blocked" = "ok", fragment = "") {
+function fakePage(
+  stored: string | null = TOKEN,
+  storage: "ok" | "blocked" = "ok",
+  fragment = "",
+  /** The tab's session: `marked` (the default) is a page the self-reload already ran for, so a 4400 shows the overlay. */
+  session: "unmarked" | "marked" | "blocked" = "marked",
+) {
+  /** How many times the transport reloaded the page. */
+  const reloads = { count: 0 };
+  const marks = new Map<string, string>();
+  if (session === "marked") {
+    marks.set(RELOADED_KEY, "1");
+  }
+  const sessionStore: TokenStorage | null =
+    session === "blocked"
+      ? null
+      : { getItem: (key) => marks.get(key) ?? null, setItem: (key, value) => void marks.set(key, value), removeItem: (key) => void marks.delete(key) };
   const sockets: FakeSocket[] = [];
   /** How many times the transport read the address's fragment. */
   const fragmentReads = { count: 0 };
@@ -111,6 +128,8 @@ function fakePage(stored: string | null = TOKEN, storage: "ok" | "blocked" = "ok
       };
     },
     storage: tokens,
+    session: sessionStore,
+    reload: () => void (reloads.count += 1),
     takeFragment() {
       fragmentReads.count += 1;
       return fragment;
@@ -124,6 +143,8 @@ function fakePage(stored: string | null = TOKEN, storage: "ok" | "blocked" = "ok
     transport,
     sockets,
     kept,
+    marks,
+    reloads,
     fragmentReads,
     /** The gateway refuses the tab's join (`4403 not by itself`): the QR path shows. */
     refuseJoin() {
@@ -633,12 +654,64 @@ describe("wakeEvents", () => {
   });
 });
 
+describe("4400 reloads the page by itself, once", () => {
+  test("the first 4400 marks the tab and reloads, with no overlay", () => {
+    const page = fakePage(TOKEN, "ok", "", "unmarked");
+    const seen = frames(page.transport);
+    page.socket.open();
+    page.socket.close(4400, "reload");
+    expect(page.reloads.count).toBe(1);
+    expect(page.marks.get(RELOADED_KEY)).toBe("1");
+    expect(seen.some((relay) => relay.frame.kind === "engine" && relay.frame.state === "out-of-date")).toBe(false);
+    page.wake();
+    expect(page.sockets).toHaveLength(1);
+  });
+
+  test("a 4400 after the self-reload shows the overlay and does not reload again", () => {
+    const page = fakePage(TOKEN, "ok", "", "marked");
+    const seen = frames(page.transport);
+    page.socket.open();
+    page.socket.close(4400, "reload");
+    expect(page.reloads.count).toBe(0);
+    expect(seen.at(-1)?.frame).toMatchObject({ kind: "engine", state: "out-of-date" });
+  });
+
+  test("a healthy connection after the reload clears the mark, so a later update reloads again", () => {
+    const page = fakePage(TOKEN, "ok", "", "marked");
+    frames(page.transport);
+    page.socket.open();
+    page.socket.push(snapshot(1));
+    expect(page.marks.has(RELOADED_KEY)).toBe(false);
+    page.socket.close(4400, "reload");
+    expect(page.reloads.count).toBe(1);
+  });
+
+  test("with no session storage the overlay shows and the page never reloads", () => {
+    const page = fakePage(TOKEN, "ok", "", "blocked");
+    const seen = frames(page.transport);
+    page.socket.open();
+    page.socket.close(4400, "reload");
+    expect(page.reloads.count).toBe(0);
+    expect(seen.at(-1)?.frame).toMatchObject({ kind: "engine", state: "out-of-date" });
+  });
+
+  test("a pair screen waits for the reload too, and shows out of date only after it", () => {
+    const first = fakePage(null, "ok", "", "unmarked");
+    frames(first.transport);
+    first.refuseJoin();
+    first.transport.pair("7K3MQR9X");
+    first.socket.open();
+    first.socket.close(4400, "reload");
+    expect(first.reloads.count).toBe(1);
+    expect(first.transport.pairingView()).not.toEqual({ kind: "out-of-date" });
+  });
+});
+
 describe("close codes", () => {
   test("4400: the page is out of date, pending sends end, and nothing reconnects", async () => {
     const page = fakePage();
     const store = createStore(page.transport);
     page.socket.open();
-    page.socket.push(snapshot(2));
     const pending = store.send(withdraw);
 
     page.socket.close(4400, "reload");

@@ -2237,6 +2237,70 @@ fn a_clone_that_fails_after_a_scan_found_its_folder_leaves_no_clone_behind() {
     assert!(code.join("other").join("README.md").is_file());
 }
 
+/// A scan while git ran (a Rescan, or a scan the engine asked for earlier and that a busy machine
+/// ran late) lists the clone's folder before the clone ends; the scan after the clone landed
+/// then finds nothing new. That scan still ends `cloning`: the clone shows `found`.
+#[cfg(unix)]
+#[test]
+fn a_clone_a_scan_found_before_it_ended_is_found_by_the_scan_after_it() {
+    let site = CloneSite::new();
+    let marks = site.0.path().join("marks");
+    fs::create_dir_all(&marks).unwrap();
+    let bin = held_git(site.0.path(), &marks);
+    let dir = TempDir::new().unwrap();
+    let mut engine = Engine::spawn_with(
+        dir.path(),
+        &[],
+        &[
+            ("PATH", &format!("{}:/usr/bin:/bin", bin.display())),
+            (
+                "GIT_CONFIG_GLOBAL",
+                site.0.path().join("gitconfig").to_str().unwrap(),
+            ),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("CLAUDE_CONFIG_DIR", site.claude().to_str().unwrap()),
+        ],
+    );
+    let (hello, _) = engine.hello();
+    let code = engine.home.path().join("code");
+    let mut local = local_host(&hello);
+    local["settings"]["cloneRoots"] = json!([code]);
+    committed(&mut engine, &hosts_set("s", &[local]));
+    let doc = json!({"kind": "repoSetup", "repo": "acme/demo",
+        "rows": {"machines": {"kind": "order", "machines": [this_machine()]}},
+        "at": "2026-11-28T10:00:00.000Z", "doneAt": null, "note": null});
+    committed(
+        &mut engine,
+        &json!({"type": "inbox.add", "req": "d", "id": "1795860000000-repoSetup-c", "doc": doc}),
+    );
+
+    // The clone is whole and has not ended: a scan now lists it.
+    let deadline = Instant::now() + READ_TIMEOUT;
+    while !marks.join("started").exists() {
+        assert!(Instant::now() < deadline, "the clone did not start");
+        thread::sleep(Duration::from_millis(20));
+    }
+    engine.send(&json!({"type": "host.rescan", "req": "r", "name": this_machine()}));
+    let (_, reply) = engine.until_reply();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let lists_demo = |snapshot: &Value| {
+        snapshot["hosts"][0]["clones"]
+            .as_array()
+            .is_some_and(|clones| clones.iter().any(|clone| clone["repo"] == "acme/demo"))
+    };
+    let state = |snapshot: &Value| snapshot["repos"][0]["clones"][0]["state"]["kind"].clone();
+    let listed = newest_until(&mut engine, lists_demo, "no scan listed the clone");
+    assert_eq!(state(&listed), "cloning", "{listed}");
+
+    // The clone ends; the scan after it finds what the one before found, and lands it.
+    fs::write(marks.join("go"), "").unwrap();
+    newest_until(
+        &mut engine,
+        |snapshot| state(snapshot) == "found",
+        "the clone stayed cloning",
+    );
+}
+
 /// The newest snapshot, read again (a `hello`) until `holds` is true of it, within
 /// [`READ_TIMEOUT`]: a fact can land in a snapshot the writer sends before a reply, so no one
 /// snapshot is waited for.
@@ -2262,7 +2326,9 @@ fn newest_until(engine: &mut Engine, holds: impl Fn(&Value) -> bool, what: &str)
 /// A folder in `site` with a `git` that runs the real one, but for the first clone of
 /// acme/other: that one writes the clone's `.git/config` with its `origin`, as git does before
 /// it fetches, touches `<marks>/started`, waits for `<marks>/go` (at most 30 s) and fails,
-/// leaving its folder behind. A clone after `go` is the real git's.
+/// leaving its folder behind. A clone after `go` is the real git's. A clone of acme/demo is the
+/// real git's, held at its end: made whole, it touches `<marks>/started`, waits for `<marks>/go`
+/// (at most 30 s) and ends `0`.
 #[cfg(unix)]
 fn held_git(site: &Path, marks: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
@@ -2286,6 +2352,13 @@ case " $* " in
             echo "fatal: the held clone failed" >&2
             exit 128
         fi
+        ;;
+    */demo)
+        /usr/bin/git "$@" || exit $?
+        : > "$marks/started"
+        i=0
+        while [ ! -e "$marks/go" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+        exit 0
         ;;
     esac
     ;;

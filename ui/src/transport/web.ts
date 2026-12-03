@@ -64,6 +64,9 @@ export const ASSET_READS_AT_ONCE = 3;
  */
 export const FRESH_SOCKET_MS = 1_000;
 
+/** The tab's `sessionStorage` mark that the page reloaded itself for a `4400`: set before the reload, cleared by the first healthy answer. */
+export const RELOADED_KEY = "jarvisHud.reloadedFor4400";
+
 /** The socket's close codes the HUD acts on (the plan's socket contract). */
 const CLOSE_PROTOCOL = 4400;
 const CLOSE_TOKEN = 4401;
@@ -109,6 +112,10 @@ export type WebEnvironment = {
   connect(url: string, handlers: SocketHandlers): SocketHandle;
   /** The page's `localStorage`, or null where reading it throws. */
   storage: TokenStorage | null;
+  /** The tab's `sessionStorage` (the self-reload's mark), or null where reading it throws: then a `4400` never reloads. */
+  session: TokenStorage | null;
+  /** Reloads the page (`location.reload`). */
+  reload(): void;
   /** Calls `listener` when the page may have a network again (`wakeEvents`); returns the unsubscribe. */
   onWake(listener: (wake: Wake) => void): () => void;
   /** The address's fragment (`#pair=<code>` from the QR code, D5), read once and taken out of the address bar (`takeFragment`). */
@@ -245,6 +252,14 @@ function pageStorage(): TokenStorage | null {
   }
 }
 
+function tabStorage(): TokenStorage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The address's fragment, taken out of the address bar at once (`history.replaceState`, the page and its state kept):
  * the QR code's one-time code (D5) stays in no bookmark, no shared link and no later reload. The HUD has no fragment of
@@ -267,6 +282,8 @@ export function browserEnvironment(): WebEnvironment {
     url: webSocketUrl(window.location),
     connect: browserSocket,
     storage: pageStorage(),
+    session: tabStorage(),
+    reload: () => window.location.reload(),
     onWake: wakeEvents(document, window),
     takeFragment: () => takeFragment(window.location, window.history),
   };
@@ -686,7 +703,32 @@ export class WebTransport implements Transport, PairingPort {
     if (!connection.answered) {
       connection.answered = true;
       this.#attempt = 0;
+      // The page and the engine speak one protocol: the self-reload (if any) helped, so a later update may reload again.
+      try {
+        this.#environment.session?.removeItem(RELOADED_KEY);
+      } catch {
+        // Blocked storage: no mark was kept either.
+      }
     }
+  }
+
+  /**
+   * A `4400`: the new build is on the same URL, so the page reloads itself once. The mark is set before the reload
+   * and cleared by the first healthy answer; a `4400` with the mark still there (the reload did not help) or with no
+   * storage to keep it (it would loop) returns false, and the overlay shows instead.
+   */
+  #reloadsItself(): boolean {
+    const { session } = this.#environment;
+    try {
+      if (session === null || session.getItem(RELOADED_KEY) !== null) {
+        return false;
+      }
+      session.setItem(RELOADED_KEY, "1");
+    } catch {
+      return false;
+    }
+    this.#environment.reload();
+    return true;
   }
 
   /** A frame of the HUD came on this socket: what waited for a link goes on. */
@@ -708,6 +750,11 @@ export class WebTransport implements Transport, PairingPort {
     this.#drop(connection);
     if (code === CLOSE_PROTOCOL) {
       this.#outOfDate = true;
+      if (this.#reloadsItself()) {
+        // No overlay: the page is on its way to the new build. Nothing reconnects meanwhile.
+        this.#endWaiting();
+        return;
+      }
       if (this.#pairing.kind !== "linked") {
         // The pair screen stands in for the HUD and its engine banner, so it says it, with Reload.
         this.#setPairing({ kind: "out-of-date" });
