@@ -135,6 +135,12 @@ pub enum CommandType {
     /// Run the Item's open QA card's tests in a browser (issue #67, `automated_qa`): its results
     /// come back pre-filled on the card, which still waits for the user's answer.
     RunAutomatedQa,
+    /// Check that the QA server of the Item's open QA card is ready (issue #84, `qa_ready`): the
+    /// HUD sends it each time the user opens the card.
+    CheckQaServer,
+    /// Ask the Item's Worker, which waits at its open QA card, to restart its QA server (or
+    /// make a new saved session) (issue #84, `qa_ready::take_restart`).
+    RestartQaServer,
 }
 
 /// What a `request` doc carries.
@@ -1070,7 +1076,9 @@ impl InboxDoc {
                     CommandType::StopAgent
                     | CommandType::Retry
                     | CommandType::Skip
-                    | CommandType::RunAutomatedQa,
+                    | CommandType::RunAutomatedQa
+                    | CommandType::CheckQaServer
+                    | CommandType::RestartQaServer,
                 item: None,
                 ..
             } => Err(InboxDocError::CommandItem("this command names an Item")),
@@ -1095,19 +1103,12 @@ impl InboxDoc {
                 flow,
                 ..
             } if item.is_none() || flow.is_none() => Err(InboxDocError::FlowOfCommand),
+            // Only `changeFlow` names a flow, and only `plan` says `on`.
             Self::Command {
-                command:
-                    CommandType::Retry
-                    | CommandType::Skip
-                    | CommandType::Pause
-                    | CommandType::Resume
-                    | CommandType::SetupPassed
-                    | CommandType::StopAgent
-                    | CommandType::RunAutomatedQa
-                    | CommandType::Plan,
+                command,
                 flow: Some(_),
                 ..
-            } => Err(InboxDocError::FlowOfCommand),
+            } if *command != CommandType::ChangeFlow => Err(InboxDocError::FlowOfCommand),
             Self::RepoSetup { rows, .. } => {
                 rows.refusal().map_or(Ok(()), |refusal| Err(refusal.into()))
             }
@@ -1117,18 +1118,10 @@ impl InboxDoc {
                 ..
             } => Err(InboxDocError::PlanWithoutOn),
             Self::Command {
-                command:
-                    CommandType::Retry
-                    | CommandType::Skip
-                    | CommandType::Pause
-                    | CommandType::Resume
-                    | CommandType::SetupPassed
-                    | CommandType::StopAgent
-                    | CommandType::RunAutomatedQa
-                    | CommandType::ChangeFlow,
+                command,
                 on: Some(_),
                 ..
-            } => Err(InboxDocError::OnWithoutPlan),
+            } if *command != CommandType::Plan => Err(InboxDocError::OnWithoutPlan),
             Self::PlanAnswer {
                 verdict: PlanVerdictOfUser::Change,
                 text,

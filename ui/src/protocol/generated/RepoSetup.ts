@@ -6,6 +6,7 @@ import type { DevServer } from "./DevServer";
 import type { MachineTie } from "./MachineTie";
 import type { Part } from "./Part";
 import type { PermissionMode } from "./PermissionMode";
+import type { QaReadyCheck } from "./QaReadyCheck";
 import type { Reviewers } from "./Reviewers";
 import type { SetupRow } from "./SetupRow";
 
@@ -58,6 +59,11 @@ prTextChecks?: Array<string> | null,
  * such as `{type}/{issue}-{slug}`. Absent when the layer does not set it.
  */
 branchPattern?: string | null, 
+/**
+ * The QA readiness check (issue #84, `qa_ready`): the request that must work before the
+ * QA card says the server is ready. Absent when the layer does not set it.
+ */
+qaReady?: QaReadyCheck | null, 
 /**
  * Who reviews the PR.
  */

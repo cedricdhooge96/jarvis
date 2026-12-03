@@ -8,6 +8,7 @@ import type { ItemId } from "./ItemId";
 import type { MergeFacts } from "./MergeFacts";
 import type { PlanCard } from "./PlanCard";
 import type { QaEnv } from "./QaEnv";
+import type { QaReady } from "./QaReady";
 import type { QaRun } from "./QaRun";
 import type { QaTest } from "./QaTest";
 import type { SetupCard } from "./SetupCard";
@@ -295,6 +296,11 @@ tests: Array<QaTest>,
  * The automated QA run, once the user pressed Run automated QA (issue #67).
  */
 automated?: QaRun, 
+/**
+ * Whether the QA server is ready (issue #84, `qa_ready`): its readiness check, while
+ * the repository's Setup names one and the card has an address.
+ */
+ready?: QaReady, 
 /**
  * When it was asked.
  */

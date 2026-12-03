@@ -32,8 +32,8 @@ use super::queue::{BigRepos, Rater, Waiter, Waiting};
 use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
     clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down,
-    plan_review, poll, publish, purge_logs, qa, qa_run, resume, review, serve_work, setup,
-    setup_work, start, start_worker, stop, tunnel, window_work, workers, write_trust,
+    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, serve_work,
+    setup, setup_work, start, start_worker, stop, tunnel, window_work, workers, write_trust,
 };
 use crate::domain::hold::NewIssue;
 use crate::domain::qa::TunnelKey;
@@ -198,6 +198,9 @@ pub(super) async fn run(
     let mut reviews: JoinSet<(WorkOutcome, Vec<WorkOutcome>)> = JoinSet::new();
     let mut reviewing: HashMap<task::Id, plan_review::Reviewing> = HashMap::new();
     let mut cleans: JoinSet<WorkOutcome> = JoinSet::new();
+    // The QA readiness checks (issue #84): a read each, one per card and ask.
+    let mut ready_checks: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut checking_ready: HashMap<task::Id, (ItemId, QuestionId, Timestamp)> = HashMap::new();
     let mut cleaning: HashMap<task::Id, (ItemId, WorkerName)> = HashMap::new();
     // A purge that did not land is sent again at the next Board commit: its record stays.
     let mut purges: JoinSet<WorkOutcome> = JoinSet::new();
@@ -298,6 +301,13 @@ pub(super) async fn run(
                 Some(WorkCommand::Resume(order)) => {
                     let item = order.item.clone();
                     starting.insert(starts.spawn(resume(rater.hosts.clone(), *order)).id(), item);
+                }
+                Some(WorkCommand::QaReady(order)) => {
+                    let key = (order.item.clone(), order.question.clone(), order.at.clone());
+                    if !checking_ready.values().any(|running| *running == key) {
+                        let task = ready_checks.spawn(qa_ready::check(rater.hosts.clone(), *order));
+                        checking_ready.insert(task.id(), key);
+                    }
                 }
                 Some(WorkCommand::CleanUp(order)) => {
                     let names = (order.item.clone(), order.name.clone());
@@ -921,6 +931,28 @@ pub(super) async fn run(
                 }
                 if let Some(item) = pushed_item {
                     push_sent.sent(item, link.sent());
+                }
+            },
+            Some(joined) = ready_checks.join_next_with_id(), if !ready_checks.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a QA readiness check ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, question, at)) = checking_ready.remove(&id) else { continue };
+                // A check that panicked read nothing: the card says so, never "checking" for ever.
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaReadyChecked {
+                    item,
+                    question,
+                    at,
+                    read: crate::domain::qa_ready::QaReadyRead::NoAnswer(
+                        "the check stopped".to_owned(),
+                    ),
+                });
+                if !link.send(outcome).await {
+                    return;
                 }
             },
             Some(joined) = cleans.join_next_with_id(), if !cleans.is_empty() => {

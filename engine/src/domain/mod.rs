@@ -72,6 +72,7 @@ pub(crate) mod probe;
 pub mod prompt;
 pub mod publish;
 pub mod qa;
+pub mod qa_ready;
 pub mod qa_run;
 mod question;
 #[doc(hidden)]

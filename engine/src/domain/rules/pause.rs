@@ -112,6 +112,8 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::CleanUp { .. }
         | Work::FetchBase { .. } => true,
         Work::Relay { .. }
+        // Issue #84: the QA readiness check is a read.
+        | Work::CheckQaReady { .. }
         // User-flow P5: a clone and the trust at a connect the user made pass (D11, D12).
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }

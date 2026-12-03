@@ -70,6 +70,7 @@ use super::board::StatusWords;
 use super::host::{HostName, Machine};
 use super::ids::{InboxId, RepoName, Timestamp};
 use super::inbox::{InboxDoc, newest_of_each_repository};
+use super::qa_ready::QaReadyCheck;
 use super::rating::CopilotRule;
 use super::review::{ReviewSetup, ReviewerSpec};
 
@@ -611,6 +612,11 @@ pub struct RepoSetup {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub branch_pattern: Option<String>,
+    /// The QA readiness check (issue #84, `qa_ready`): the request that must work before the
+    /// QA card says the server is ready. Absent when the layer does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub qa_ready: Option<QaReadyCheck>,
     /// Who reviews the PR.
     pub reviewers: Option<Reviewers>,
     /// The board: its Status words and the project fields a rating reads.
@@ -666,6 +672,9 @@ pub enum SetupRefusal {
     /// A branch name pattern that is none (issue #89, `branch_name::pattern_refusal`).
     #[error("the branch name pattern {0}")]
     BranchPattern(String),
+    /// A QA readiness check that is none (issue #84, `QaReadyCheck::refusal`).
+    #[error("the QA readiness check: {0}")]
+    QaReady(String),
     /// A dev server's start timeout outside [`START_TIMEOUT_SECS`] (issue #9), the whole
     /// repository's or the Part's at the folder `part`.
     #[error(
@@ -918,11 +927,13 @@ pub const COMMANDS_AT_THE_DESKTOP: &str =
 /// permission mode and the allow list; §10 rule 7, Rulings R2, R14). The Review step's
 /// reviewers are a flow's now, which `flow::changes_what_runs` keeps at the desktop (D17). The
 /// Tie (`machines`, user-flow P5) is where it runs.
-const MACHINE_ROWS: [SetupRow; 8] = [
+const MACHINE_ROWS: [SetupRow; 9] = [
     SetupRow::Install,
     SetupRow::Checks,
     SetupRow::Parts,
     SetupRow::DevServer,
+    // Issue #84: it names a file Jarvis reads and sends, and a step the Worker is asked to run.
+    SetupRow::QaReady,
     SetupRow::FilesToCopy,
     SetupRow::PermissionMode,
     SetupRow::AllowList,
@@ -951,6 +962,7 @@ impl RepoSetup {
             SetupRow::PermissionMode => self.permission_mode != other.permission_mode,
             SetupRow::AllowList => self.allow_list != other.allow_list,
             SetupRow::Machines => self.machines != other.machines,
+            SetupRow::QaReady => self.qa_ready != other.qa_ready,
             SetupRow::PrTemplate
             | SetupRow::PrTitlePattern
             | SetupRow::PrTextChecks
@@ -1012,6 +1024,12 @@ impl RepoSetup {
                     .as_deref()
                     .and_then(super::branch_name::pattern_refusal)
                     .map(SetupRefusal::BranchPattern)
+            })
+            .or_else(|| {
+                self.qa_ready
+                    .as_ref()
+                    .and_then(QaReadyCheck::refusal)
+                    .map(SetupRefusal::QaReady)
             })
             .or_else(|| self.command_refusal())
     }
@@ -1080,6 +1098,7 @@ impl RepoSetup {
             SetupRow::PrTitlePattern => self.pr_title_pattern.is_some(),
             SetupRow::PrTextChecks => self.pr_text_checks.is_some(),
             SetupRow::BranchPattern => self.branch_pattern.is_some(),
+            SetupRow::QaReady => self.qa_ready.is_some(),
             SetupRow::Reviewers => self.reviewers.is_some(),
             SetupRow::Board => self.board.is_some(),
             SetupRow::PermissionMode => self.permission_mode.is_some(),
@@ -1103,6 +1122,7 @@ pub enum SetupRow {
     PrTitlePattern,
     PrTextChecks,
     BranchPattern,
+    QaReady,
     Reviewers,
     Board,
     PermissionMode,
@@ -1124,6 +1144,7 @@ impl SetupRow {
             Self::PrTitlePattern => "prTitlePattern",
             Self::PrTextChecks => "prTextChecks",
             Self::BranchPattern => "branchPattern",
+            Self::QaReady => "qaReady",
             Self::Reviewers => "reviewers",
             Self::Board => "board",
             Self::PermissionMode => "permissionMode",
@@ -1146,6 +1167,7 @@ impl SetupRow {
             Self::PrTitlePattern => "PR title pattern",
             Self::PrTextChecks => "Checks on PR text",
             Self::BranchPattern => "Branch name pattern",
+            Self::QaReady => "QA readiness check",
             Self::Reviewers => "Reviewers",
             Self::Board => "Board words",
             Self::PermissionMode => "Mode",
@@ -1165,6 +1187,7 @@ impl SetupRow {
                 | Self::PrTemplate
                 | Self::PrTitlePattern
                 | Self::BranchPattern
+                | Self::QaReady
                 | Self::Board
         )
     }
@@ -1284,6 +1307,7 @@ pub struct ResolvedSetup {
     pub pr_title_pattern: Shown<Option<String>>,
     pub pr_text_checks: Shown<Vec<String>>,
     pub branch_pattern: Shown<Option<String>>,
+    pub qa_ready: Shown<Option<QaReadyCheck>>,
     pub reviewers: Shown<Reviewers>,
     pub board: Shown<Option<Board>>,
     pub permission_mode: Shown<PermissionMode>,
@@ -1317,6 +1341,7 @@ impl ResolvedSetup {
             pr_title_pattern: default_row(None),
             pr_text_checks: default_row(Vec::new()),
             branch_pattern: default_row(None),
+            qa_ready: default_row(None),
             reviewers: default_row(Reviewers::Codeowners),
             board: default_row(None),
             permission_mode: default_row(PermissionMode::SafeAuto),
@@ -1363,6 +1388,7 @@ impl ResolvedSetup {
         over!(optional pr_title_pattern, PrTitlePattern);
         over!(pr_text_checks, PrTextChecks);
         over!(optional branch_pattern, BranchPattern);
+        over!(optional qa_ready, QaReady);
         over!(reviewers, Reviewers);
         over!(optional board, Board);
         over!(permission_mode, PermissionMode);

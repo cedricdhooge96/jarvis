@@ -31,6 +31,14 @@
       "pr-title-lint"
     ],
     "branchPattern": "{type}/{issue}-{slug}",
+    "qaReady": {
+      "path": "/api/me",
+      "status": 200,
+      "session": {
+        "file": ".auth/admin.json",
+        "renew": "npm run auth:save"
+      }
+    },
     "reviewers": {
       "kind": "logins",
       "logins": [

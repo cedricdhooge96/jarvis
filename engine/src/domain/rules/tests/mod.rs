@@ -111,6 +111,9 @@ mod delivery;
 
 mod qa_author;
 
+/// Issue #84: the QA readiness check and Restart the QA server.
+mod qa_ready;
+
 /// User-flow P4 Task 7: the Research flow and its REPORT card (the hand-off's successor).
 mod research;
 

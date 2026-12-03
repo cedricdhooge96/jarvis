@@ -380,7 +380,7 @@ pub struct RanTest {
 
 /// The newest `qa` Question of Item `item` while it is open: no answer was relayed to it
 /// (`qa::is_open`) and none waits, queued, for the Worker.
-fn open_card<'a>(
+pub(crate) fn open_card<'a>(
     state: &'a HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     item: &ItemId,

@@ -158,6 +158,7 @@ impl RatingQueue {
             | WorkCommand::Relay(_)
             | WorkCommand::Qa(_)
             | WorkCommand::QaRun(_)
+            | WorkCommand::QaReady(_)
             | WorkCommand::Checks(_)
             | WorkCommand::Review(_)
             | WorkCommand::OwnCommand(_)
@@ -214,6 +215,7 @@ impl RatingQueue {
                 | Work::Relay { .. }
                 | Work::Qa { .. }
                 | Work::RunQa { .. }
+                | Work::CheckQaReady { .. }
                 | Work::Serve { .. }
                 | Work::ReadReport { .. }
                 | Work::FindIssues { .. }
