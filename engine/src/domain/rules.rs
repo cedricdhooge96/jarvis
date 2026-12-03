@@ -10410,7 +10410,8 @@ impl WorkerRead<'_> {
     /// text's hash is stored whatever it leads to, so the same tail (a copy's first tail
     /// holds the original's entries) is never acted on twice. An Agent's turn is read by its
     /// role's rule, before and instead of a Worker's result line (Ruling 2C-P7): its `QA:`,
-    /// `PR:` or `QUESTION:` is no result.
+    /// `PR:` or `QUESTION:` is no result. A Worker's turn the agent tool cut at the usage limit
+    /// is [`Self::cut_at_the_limit`]'s (issue #128).
     fn ended(&self, text: &str, row: Option<&AgentRow>) -> Option<Patch> {
         let hash = TextHash::of_text(text);
         // The text acted on last is not acted on again, but a planner's after a resume
@@ -10423,6 +10424,9 @@ impl WorkerRead<'_> {
         }
         match self.worker.role {
             Some(_) => self.agent_ended(text, hash, row),
+            None if usage_hold::cut_at_the_limit(text) => {
+                self.cut_at_the_limit(self.state.clone(), text, hash)
+            }
             None => self.worker_ended(text, hash, row),
         }
     }
@@ -11300,6 +11304,22 @@ impl WorkerRead<'_> {
             sha,
             (self.guarded, self.now),
         )
+    }
+
+    /// Issue #128: a turn the agent tool cut at the usage limit (its last text `text`, hashed
+    /// `hash`, the tool's own message: no reply and no result line), into `next`: read as the
+    /// Worker's `BLOCKED: usage limit` (issue #78, [`Self::blocked`]), so a delivered fix round
+    /// or message is resumed after the reset, never dropped as a reply.
+    fn cut_at_the_limit(&self, mut next: HudState, text: &str, hash: TextHash) -> Option<Patch> {
+        if let Some(worker) = next
+            .items
+            .get_mut(self.id)
+            .and_then(|item| item.worker.as_mut())
+        {
+            worker.delivered = false;
+        }
+        let reason = format!("{}: {}", usage_hold::LIMIT_REPORT, last_line(text));
+        self.blocked(next, &reason, false, hash, Vec::new())
     }
 
     /// The turn after a relay or a delivery (`worker.delivered`), its last text `text`

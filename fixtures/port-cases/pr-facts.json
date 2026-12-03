@@ -3856,6 +3856,9 @@
         ],
         "humanReviews": 1,
         "requested": [],
+        "waitsOnlyFor": [
+          "reviewer-a"
+        ],
         "unresolved": [],
         "answered": [
           "reviewer-a"
@@ -4054,6 +4057,10 @@
         ],
         "humanReviews": 1,
         "requested": [],
+        "waitsOnlyFor": [
+          "reviewer-a",
+          "reviewer-b"
+        ],
         "unresolved": [],
         "answered": [
           "reviewer-a",

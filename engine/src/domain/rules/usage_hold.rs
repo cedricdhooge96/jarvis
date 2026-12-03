@@ -226,6 +226,20 @@ pub(crate) fn reports_the_limit(reason: &str) -> bool {
         .is_some_and(|lead| lead.eq_ignore_ascii_case(LIMIT_REPORT))
 }
 
+/// Whether a turn's last `text` is the agent tool's own message for a turn it cut at the
+/// usage limit (issue #128: "You've hit your 5-hour limit · resets 3pm"; an older tool says
+/// "… usage limit reached …"), not the Worker's words: one short line that names a limit it
+/// hit or reached. The Worker never wrote its `BLOCKED: usage limit`, so the engine reads it so.
+#[must_use]
+pub(crate) fn cut_at_the_limit(text: &str) -> bool {
+    let text = text.trim();
+    if text.contains('\n') || text.len() > 200 {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    lower.contains("limit") && (lower.contains("hit your") || lower.contains("limit reached"))
+}
+
 /// The text a Worker that reported the usage limit is resumed with after the reset.
 pub(crate) const LIMIT_RESET_TEXT: &str = "usage limit reset: the account's usage limit is \
      reset. Continue your work where you stopped, and end with your last line as before.";
@@ -320,7 +334,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{held_for_usage, one_shot_call};
+    use super::{cut_at_the_limit, held_for_usage, one_shot_call};
     use crate::domain::board::IssueKey;
     use crate::domain::carry::examples::{item, state};
     use crate::domain::examples::{at, item_id};
@@ -550,6 +564,19 @@ mod tests {
         assert!(reports_the_limit("usage limit"));
         assert!(reports_the_limit(" Usage limit reached, resets 3pm"));
         assert!(!reports_the_limit("the usage of the API is limited"));
+    }
+
+    /// Issue #128: the agent tool's own message for a turn cut at the limit, never a Worker's
+    /// reply that mentions a limit.
+    #[test]
+    fn a_turn_cut_at_the_limit_is_the_tools_one_line() {
+        assert!(cut_at_the_limit("You've hit your 5-hour limit"));
+        assert!(cut_at_the_limit(" You've hit your limit · resets 3pm\n"));
+        assert!(cut_at_the_limit("Claude AI usage limit reached|1764770400"));
+        assert!(!cut_at_the_limit("Raised the rate limit of the export."));
+        assert!(!cut_at_the_limit(
+            "Fixed the test.\nYou've hit your 5-hour limit in the fixture text."
+        ));
     }
 
     /// A `settings` doc taken at `NOW` with the hold rule at `hold`, its ask rule off.
