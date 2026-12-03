@@ -13,7 +13,8 @@
 //!   with no new round); an apply or an own answer resumes the Worker's session with the
 //!   rulings' `fix: review at` message, which is no review round either.
 //! - The Review step reads the waivers where it runs (`review_ran`'s [`read_waivers`]) and the
-//!   own answers once (they make the next run a fresh one: `review_work`).
+//!   own answers (an unread one makes the next run a fresh one: `review_work`); every run reads
+//!   both as the user's decisions (issue #80, `review_decisions`).
 
 use std::collections::BTreeMap;
 
@@ -171,20 +172,22 @@ pub(crate) fn answered(
 }
 
 /// The waivers in force on `item` at the reviewed commit `sha`, after a run that read them
-/// (`read`; none: a known result or a run that read none), each lapsed one a line; and the
-/// user's own answers gone once reviewers ran (`ran`): the run read them.
+/// (`read`; none: a known result or a run that read none), each newly changed one a line; and
+/// the user's own answers marked read once reviewers ran (`ran`): they stay, as decisions.
 pub(super) fn read_waivers(
     item: &mut Item,
     sha: &str,
     (read, ran): (Option<Vec<dispute::Waiver>>, bool),
     now: &Timestamp,
 ) -> Vec<dispute::Waiver> {
-    let (in_force, lapsed) = item.disputes.read_at(sha, read);
-    for finding in &lapsed {
-        item.add_line(now, dispute::lapsed_line(finding));
+    let (in_force, changed) = item.disputes.read_at(sha, read);
+    for finding in &changed {
+        item.add_line(now, dispute::changed_line(finding));
     }
     if ran {
-        item.disputes.answers.clear();
+        for note in &mut item.disputes.answers {
+            note.read = true;
+        }
     }
     in_force
 }

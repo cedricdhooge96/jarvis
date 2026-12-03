@@ -23,8 +23,9 @@
 //! is no try: the same try runs again once the host is back, at most [`HOST_LOSSES`] times. A
 //! run with `known` findings runs nothing and sends them (an end at the same commit). After the
 //! diff, the run reads where each finding the user dropped stands at the commit (issue #31: one
-//! `git diff -U0` per waiver from its commit, `dispute::moved`), the reviewers read the waivers
-//! that hold and the user's own answers, and the outcome carries the waivers that hold. The rules
+//! `git diff -U0` per waiver from its commit, `dispute::moved`; a change at its place marks it
+//! changed, issue #80), the reviewers read every waiver and the user's other decisions, each
+//! with its key (`review_decisions::reviewer_data`), and the outcome carries the waivers. The rules
 //! are the domain's (`domain::review`, `rules`); this module sends one
 //! [`WorkOutcome::Reviewed`].
 //!
@@ -45,7 +46,7 @@ use super::workers::session_lock;
 use crate::domain::HostTools;
 use crate::domain::checks::same_commit;
 use crate::domain::cli_agent::SessionLock;
-use crate::domain::dispute::{ReviewerNote, Waiver, moved, reviewer_data};
+use crate::domain::dispute::{Waiver, moved};
 use crate::domain::flow::StepSettings;
 use crate::domain::own_step::{
     FRESH_TIMEOUT, FreshInput, FreshVerdict, fresh_call, fresh_prompt, parse_fresh,
@@ -55,6 +56,7 @@ use crate::domain::review::{
     ReviewerSpec, claude_tier, command_argv, diff_pathspec, left_out_note, left_out_pathspec,
     parse_findings, parse_structured, review_call, review_prompt,
 };
+use crate::domain::review_decisions::{Decision, reviewer_data};
 use crate::domain::routing::{self, Bounds, Tier, UsageReading};
 use crate::domain::worker::{WorkerName, worktree_of};
 use crate::domain::{AgentResult, HostName, ItemId, OwnStepId, RepoName, WorkOutcome};
@@ -106,8 +108,10 @@ pub struct ReviewOrder {
     pub known: Option<ReviewResult>,
     /// The findings the user dropped (issue #31): the run reads where each stands at `sha`.
     pub waivers: Vec<Waiver>,
-    /// The user's own answers to disputed findings, which the reviewers read.
-    pub answers: Vec<ReviewerNote>,
+    /// The user's other decisions on the Item (issue #80, `review_decisions::of_item`): the
+    /// answers to its rating Questions, the plan approval and its points, the user's own
+    /// answers to disputed findings. The reviewers read them with the waivers.
+    pub decisions: Vec<Decision>,
     /// The machine the Item's work runs on (`Item::machine`, P3 Task 7); none: the first
     /// machine that holds the clone.
     pub host: Option<HostName>,
@@ -238,7 +242,7 @@ async fn run(
             return (none_ran(order, &reason), None);
         }
     };
-    change.rulings = reviewer_data(&waivers, &order.answers);
+    change.rulings = reviewer_data(&order.decisions, &waivers);
     let mut reviewers = Vec::new();
     for reviewer in &order.reviewers {
         let name = reviewer.name();
@@ -263,10 +267,10 @@ async fn run(
 /// The most of one waiver's `git diff -U0` read.
 const MAX_WAIVER_DIFF_BYTES: usize = 1024 * 1024;
 
-/// Where each of `order`'s waivers stands at its commit (issue #31): one at that commit holds
-/// as it is; another holds, at its line moved, while `git diff -U0 <its commit> <sha> -- <its
-/// file>` changes nothing at its place (`dispute::moved`). A diff that does not read lapses it
-/// (the finding blocks again). [`Lost`] when the host went.
+/// Where each of `order`'s waivers stands at its commit (issue #31), each kept, in order (issue
+/// #80): one at that commit, or already changed, as it is; another at its line moved while `git
+/// diff -U0 <its commit> <sha> -- <its file>` changes nothing at its place (`dispute::moved`),
+/// else marked changed, as when the diff does not read. [`Lost`] when the host went.
 async fn waivers_at(
     ready: &Ready,
     worktree: &Path,
@@ -274,7 +278,7 @@ async fn waivers_at(
 ) -> Result<Vec<Waiver>, Lost> {
     let mut held = Vec::new();
     for waiver in &order.waivers {
-        if same_commit(&waiver.sha, &order.sha) {
+        if waiver.changed || same_commit(&waiver.sha, &order.sha) {
             held.push(waiver.clone());
             continue;
         }
@@ -293,14 +297,17 @@ async fn waivers_at(
             &waiver.finding.path,
         ];
         match read(ready, worktree, &words, MAX_WAIVER_DIFF_BYTES).await? {
-            Ok(diff) => match moved(&diff, waiver.finding.line) {
-                Some(line) => held.push(waiver.moved_to(&order.sha, line)),
-                None => {
+            Ok(diff) => {
+                if let Some(line) = moved(&diff, waiver.finding.line) {
+                    held.push(waiver.moved_to(&order.sha, line));
+                } else {
                     tracing::info!(item = %order.item, place = %waiver.finding.place(), "the code at a dropped finding's place changed");
+                    held.push(waiver.changed());
                 }
-            },
+            }
             Err(reason) => {
-                tracing::warn!(item = %order.item, reason, "a dropped finding's place did not read: it counts again");
+                tracing::warn!(item = %order.item, reason, "a dropped finding's place did not read: the reviewers read it as changed");
+                held.push(waiver.changed());
             }
         }
     }
@@ -361,7 +368,8 @@ struct Change {
     base: String,
     diff: String,
     left_out: String,
-    /// The user's rulings the reviewers read (`dispute::reviewer_data`); empty with none.
+    /// The user's decisions the reviewers read (`review_decisions::reviewer_data`); empty with
+    /// none.
     rulings: String,
 }
 

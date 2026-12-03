@@ -2,6 +2,8 @@ You review a change to the repository {repo} before Jarvis publishes it. Read on
 
 {data}
 
+The data may list the user's decisions on this Item, each with a key (D1, W1). A point that a decision settles is no finding, after any commit: do not report it. Report it only when this change altered a fact the decision rests on, and then end the finding's text with 'Reopens <key>: <the fact that changed>.'. If you still want the user to see a decided point, end the finding's text with 'Decided <key>.': it does not block.
+
 Your answer is one block, and nothing after it: one line per finding, 'FINDING <Critical|Important|Minor> <path>:<line> — <what is wrong, and why>', then the line 'END FINDINGS'. With no finding, the block is the line 'END FINDINGS' alone. When this call asks for a JSON answer, give the same findings in it instead.
 
 Review the change for GitHub issue #{n} in {repo}.

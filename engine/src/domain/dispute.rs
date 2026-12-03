@@ -8,14 +8,17 @@
 //! dispute card at once (the `choice` `dispute-<item>-<k>` with its [`DisputeFacts`]), and the
 //! Item waits on the cards. The user answers each one:
 //!
-//! - [`DROP`]: a [`Waiver`] on the Item, kept at the reviewed commit. Each review run reads the
-//!   waivers that still hold ([`moved`]: the code at the finding's place did not change since;
-//!   the finding's line moves with the lines above it), the reviewer prompt names them, and a
-//!   finding at a waived place ([`waives`]: the same file, its line within [`WINDOW`]) does not
-//!   block. A change at that place lapses the waiver, and the finding blocks again.
+//! - [`DROP`]: a [`Waiver`] on the Item, kept at the reviewed commit, for the whole Item (issue
+//!   #80). Each review run reads where each waiver stands ([`moved`]: the finding's line moves
+//!   with the lines above it; a change at its place marks it [`Waiver::changed`]), the reviewer
+//!   prompt names each one with its key (`review_decisions::reviewer_data`), and a finding that
+//!   names it (`Decided W<k>`) or sits at the place of one whose code did not change
+//!   ([`waives`]: the same file, its line within [`WINDOW`]) does not block. Only a finding that
+//!   reopens it (`Reopens W<k>: <the fact that changed>`) ends it, and that finding blocks.
 //! - [`APPLY`]: the finding goes back to the Worker with the ruling.
 //! - Any other text: the user's answer goes to the Worker and to the next review run (a
-//!   [`ReviewerNote`]), which then runs the reviewers afresh, never the known findings.
+//!   [`ReviewerNote`]), which then runs the reviewers afresh, never the known findings; every
+//!   later run reads it too, as one of the user's decisions (issue #80).
 //!
 //! Once every card of the end is answered ([`Disputes::settle`]): with only drops the Item goes
 //! on to the Checks and the Review at the end's commit (the same commit gets its known findings
@@ -23,9 +26,8 @@
 //! message of the rulings ([`ruled_text`]). Neither counts as a review round.
 //!
 //! Pure: the rules that ask the cards and take their answers are `rules`'; `work::review` reads
-//! where each waiver stands (`git diff -U0`) and fills the prompt ([`reviewer_data`]).
-
-use std::fmt::Write as _;
+//! where each waiver stands (`git diff -U0`) and fills the prompt
+//! (`review_decisions::reviewer_data`).
 
 use serde::{Deserialize, Serialize};
 
@@ -46,9 +48,9 @@ pub const DROP: &str = "Worker is right: drop this finding";
 pub const APPLY: &str = "Reviewer is right: apply it";
 
 /// What [`DROP`] does, as an example.
-pub const DROP_NOTE: &str = "The finding no longer blocks at this place, and the Item goes on. \
-                             For example: the review passes at this commit. A later change \
-                             at this place makes it block again.";
+pub const DROP_NOTE: &str = "The finding no longer blocks on this Item, and the Item goes on. \
+                             For example: the review passes at this commit and after the next \
+                             ones. Only a change to the facts it rests on makes it block again.";
 
 /// What [`APPLY`] does, as an example.
 pub const APPLY_NOTE: &str = "The worker gets the finding back with your ruling and fixes it. \
@@ -157,8 +159,8 @@ pub struct DisputedEnd {
     pub disputes: Vec<Dispute>,
 }
 
-/// A finding the user dropped: it no longer blocks while the code at its place stays as it was
-/// at `sha`.
+/// A finding the user dropped: it no longer blocks on the Item (issue #80), until a reviewer
+/// reopens it for a fact the change altered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Waiver {
@@ -168,6 +170,10 @@ pub struct Waiver {
     pub reason: String,
     /// The commit its place is read at (12 characters).
     pub sha: String,
+    /// Whether the code at its place changed since the ruling (or a read of it failed): the
+    /// reviewers read so, and its place no longer waives a finding by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed: bool,
 }
 
 impl Waiver {
@@ -194,6 +200,16 @@ impl Waiver {
             },
             reason: self.reason.clone(),
             sha: sha12(sha).to_owned(),
+            changed: self.changed,
+        }
+    }
+
+    /// The waiver whose place changed since the ruling: kept as it was, marked.
+    #[must_use]
+    pub fn changed(&self) -> Self {
+        Self {
+            changed: true,
+            ..self.clone()
         }
     }
 }
@@ -208,10 +224,14 @@ pub struct ReviewerNote {
     pub reason: String,
     /// The user's answer.
     pub answer: String,
+    /// Whether a review run read it: only an unread one makes the next run a fresh one; every
+    /// run reads it as a decision (issue #80).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
 }
 
 /// What an Item keeps of its review disputes (engine-only): the open end's disputes, the
-/// findings the user dropped, and the user's answers the next review run reads.
+/// findings the user dropped, and the user's answers, which every review run reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Disputes {
@@ -221,7 +241,7 @@ pub struct Disputes {
     /// The dropped findings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waivers: Vec<Waiver>,
-    /// The user's own answers for the next review run.
+    /// The user's own answers to disputed findings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<ReviewerNote>,
 }
@@ -284,6 +304,7 @@ impl Disputes {
                         finding: dispute.finding,
                         reason: dispute.reason,
                         sha: sha12(&end.reviewed).to_owned(),
+                        changed: false,
                     });
                 }
                 Some(Ruling::Answer { ref text }) => {
@@ -291,6 +312,7 @@ impl Disputes {
                         finding: dispute.finding.clone(),
                         reason: dispute.reason.clone(),
                         answer: text.clone(),
+                        read: false,
                     });
                     to_worker.push(dispute);
                 }
@@ -308,18 +330,21 @@ impl Disputes {
     }
 
     /// The waivers in force at `sha` after a review run read them (`read`, each moved to its
-    /// line at `sha`; none when the run read none: a known result, a stopped run), and the
-    /// findings of the waivers it found lapsed. With a read, the waivers are the read's; without
-    /// one, they stay, and only those at `sha` are in force.
+    /// line at `sha` or marked changed; none when the run read none: a known result, a stopped
+    /// run), and the findings of the waivers the read found newly changed. With a read, the
+    /// waivers are the read's (it keeps each one, in order); without one, they stay. In force:
+    /// the ones at `sha` whose code did not change, whose place still waives a finding.
     pub fn read_at(&mut self, sha: &str, read: Option<Vec<Waiver>>) -> (Vec<Waiver>, Vec<Finding>) {
-        let mut lapsed = Vec::new();
+        let mut changed = Vec::new();
         if let Some(read) = read {
-            for before in &self.waivers {
-                if !read.iter().any(|held| {
-                    held.finding.path == before.finding.path
-                        && held.finding.text == before.finding.text
-                }) {
-                    lapsed.push(before.finding.clone());
+            for after in read.iter().filter(|after| after.changed) {
+                let was_changed = self.waivers.iter().any(|before| {
+                    before.changed
+                        && before.finding.path == after.finding.path
+                        && before.finding.text == after.finding.text
+                });
+                if !was_changed {
+                    changed.push(after.finding.clone());
                 }
             }
             self.waivers = read;
@@ -327,10 +352,26 @@ impl Disputes {
         let in_force = self
             .waivers
             .iter()
-            .filter(|waiver| super::checks::same_commit(&waiver.sha, sha))
+            .filter(|waiver| !waiver.changed && super::checks::same_commit(&waiver.sha, sha))
             .cloned()
             .collect();
-        (in_force, lapsed)
+        (in_force, changed)
+    }
+
+    /// Ends the waivers at `indexes` (0-based, a reviewer reopened each): each one ended, in
+    /// order.
+    pub fn reopen(&mut self, indexes: &[usize]) -> Vec<Waiver> {
+        let ended: Vec<Waiver> = indexes
+            .iter()
+            .filter_map(|index| self.waivers.get(*index).cloned())
+            .collect();
+        let mut index = 0;
+        self.waivers.retain(|_| {
+            let keep = !indexes.contains(&index);
+            index += 1;
+            keep
+        });
+        ended
     }
 }
 
@@ -501,12 +542,12 @@ pub fn waived_line(n: usize, sha: &str) -> String {
     )
 }
 
-/// The history line of a waiver that lapsed: "the code at <place> changed: the dropped finding
-/// counts again".
+/// The history line of a waiver whose place changed: "the code at <place> changed: the
+/// reviewer checks your dropped finding again". It still holds (issue #80).
 #[must_use]
-pub fn lapsed_line(finding: &Finding) -> String {
+pub fn changed_line(finding: &Finding) -> String {
     format!(
-        "the code at {} changed: the dropped finding counts again",
+        "the code at {} changed: the reviewer checks your dropped finding again",
         finding.place()
     )
 }
@@ -542,40 +583,6 @@ pub fn ruled_text(sha: &str, disputes: &[Dispute]) -> String {
     follow::with_data(head, &lines)
 }
 
-/// What the reviewer reads of the dropped findings `waivers` and the user's `answers`, above
-/// the diff; empty with neither.
-#[must_use]
-pub fn reviewer_data(waivers: &[Waiver], answers: &[ReviewerNote]) -> String {
-    let mut text = String::new();
-    if !waivers.is_empty() {
-        text.push_str(
-            "The administrator dropped these findings: report none of them again while the code \
-             at its place is as it is.\n",
-        );
-        for waiver in waivers {
-            let _ = writeln!(
-                text,
-                "- {} (the agent's reason: {})",
-                waiver.finding.summary(),
-                fix_round::cut(&waiver.reason.replace('\n', " "), MAX_FINDING_CHARS)
-            );
-        }
-    }
-    if !answers.is_empty() {
-        text.push_str("The administrator answered findings the agent disputed:\n");
-        for note in answers {
-            let _ = writeln!(
-                text,
-                "- {} (the agent's reason: {}) The administrator: {}",
-                note.finding.summary(),
-                fix_round::cut(&note.reason.replace('\n', " "), MAX_FINDING_CHARS),
-                note.answer.replace('\n', " ")
-            );
-        }
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,6 +602,7 @@ mod tests {
             finding: finding(line),
             reason: "v1.4.0 is tagged".to_owned(),
             sha: "3f9a2c1".to_owned(),
+            changed: false,
         }
     }
 
@@ -742,13 +750,8 @@ mod tests {
         );
         assert!(!text.contains("[R1]"), "{text}");
         assert_eq!(disputes.answers.len(), 1);
+        assert!(!disputes.answers[0].read);
         assert_eq!(disputes.waivers.len(), 1);
-        let data = reviewer_data(&disputes.waivers, &disputes.answers);
-        assert!(
-            data.contains("The administrator: Put it in 1.5.0."),
-            "{data}"
-        );
-        assert!(data.contains("dropped these findings"), "{data}");
     }
 
     #[test]
@@ -758,24 +761,39 @@ mod tests {
         assert!(disputes.end.is_some());
     }
 
+    /// Issue #80: a read keeps each waiver; one whose place changed is marked, named once, and
+    /// no longer in force by its place.
     #[test]
-    fn a_read_replaces_the_waivers_and_names_the_lapsed() {
+    fn a_read_keeps_a_changed_waiver_and_names_it_once() {
         let mut disputes = Disputes {
             waivers: vec![waiver(12)],
             ..Disputes::default()
         };
-        let (in_force, lapsed) = disputes.read_at("4b5c6d7", Some(Vec::new()));
+        let (in_force, changed) = disputes.read_at("4b5c6d7", Some(vec![waiver(12).changed()]));
         assert_eq!(in_force, Vec::new());
-        assert_eq!(lapsed, vec![finding(12)]);
-        assert_eq!(disputes.waivers, Vec::new());
+        assert_eq!(changed, vec![finding(12)]);
+        assert_eq!(disputes.waivers, vec![waiver(12).changed()]);
+
+        let (_, again) = disputes.read_at("4b5c6d7", Some(vec![waiver(12).changed()]));
+        assert_eq!(again, Vec::new());
 
         let mut disputes = Disputes {
             waivers: vec![waiver(12)],
             ..Disputes::default()
         };
         // No read (a known result at the same commit): the waivers at that commit hold.
-        let (in_force, lapsed) = disputes.read_at("3f9a2c1", None);
+        let (in_force, changed) = disputes.read_at("3f9a2c1", None);
         assert_eq!(in_force, vec![waiver(12)]);
-        assert_eq!(lapsed, Vec::new());
+        assert_eq!(changed, Vec::new());
+    }
+
+    #[test]
+    fn a_reopen_ends_only_the_named_waivers() {
+        let mut disputes = Disputes {
+            waivers: vec![waiver(12), waiver(40), waiver(80)],
+            ..Disputes::default()
+        };
+        assert_eq!(disputes.reopen(&[1]), vec![waiver(40)]);
+        assert_eq!(disputes.waivers, vec![waiver(12), waiver(80)]);
     }
 }

@@ -571,9 +571,10 @@ pub(crate) struct ReviewInput<'a> {
     pub diff: &'a str,
     /// [`left_out_note`]'s text for those files; empty when none changed.
     pub left_out: &'a str,
-    /// The user's rulings on findings the agent disputed (issue #31,
-    /// `dispute::reviewer_data`): the dropped ones that still hold, the user's own answers;
-    /// empty with none.
+    /// The user's decisions on the Item, each with its key (issues #31 and #80,
+    /// `review_decisions::reviewer_data`): the answers to its rating Questions, the plan
+    /// approval and its points, the user's own answers and the dropped findings; empty with
+    /// none.
     pub rulings: &'a str,
     /// Step 9's settings: its full prompt replaces the built-in editable text, and its "Your
     /// instructions" go under their heading (D15).

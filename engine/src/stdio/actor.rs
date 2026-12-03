@@ -120,6 +120,7 @@ use crate::domain::repo_settings::{bounds_of, raises_a_bound, with_desktop_value
 use crate::domain::repo_setup::{newest_setup_docs, setup_of, ties_without};
 use crate::domain::request::lost_add_work_reads;
 use crate::domain::review::{self, ReviewResult};
+use crate::domain::review_decisions;
 use crate::domain::rules::{
     self, Begin, BoardCommit, NotResumed, Patch, Taking, Wake, Work, WorkContext, WorkOutcome,
     WorkResult,
@@ -1049,9 +1050,10 @@ fn own_review_order(
     };
     let mut order = review_order(store, item, sha, None)?;
     order.reviewers = review.runs();
-    // A review own step has its own findings: no dispute of the Review step's reaches it.
+    // A review own step has its own findings: no dispute of the Review step's reaches it, and
+    // its rules judge no decision key (issue #80), so it reads none.
     order.waivers = Vec::new();
-    order.answers = Vec::new();
+    order.decisions = Vec::new();
     Some(OwnReviewOrder {
         step,
         review: order,
@@ -1106,7 +1108,8 @@ fn fresh_order(
 /// Worker's name (the worktree), the reviewers its Setup's `review` row runs (the PR bots
 /// aside), the repository's bounds (the Claude reviewer runs within them, issue #107), the issue's title and
 /// "Done when" (`review::done_when_of` of the rating's summary), the approved Work plan, the
-/// repository's instructions, and the `known` result of an end at the same commit.
+/// repository's instructions, the `known` result of an end at the same commit, and the user's
+/// decisions and dropped findings (issues #31 and #80).
 fn review_order(
     store: &Store,
     item: &ItemId,
@@ -1138,7 +1141,7 @@ fn review_order(
             .unwrap_or_else(|| prompt::shipped(PromptStep::Review)),
         known,
         waivers: it.disputes.waivers.clone(),
-        answers: it.disputes.answers.clone(),
+        decisions: review_decisions::of_item(state, inbox, item),
         repo,
     })
 }

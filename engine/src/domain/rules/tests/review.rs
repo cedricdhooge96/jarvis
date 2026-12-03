@@ -1002,10 +1002,10 @@ fn an_own_answer_goes_to_the_worker_and_to_a_fresh_review() {
         &reviewed(SHA, by_claude(Vec::new())),
     )
     .unwrap();
-    assert_eq!(
-        item_of(passed.state.as_ref().unwrap()).disputes.answers,
-        Vec::new()
-    );
+    // Issue #80: the answer stays, read, as one of the user's decisions.
+    let answers = &item_of(passed.state.as_ref().unwrap()).disputes.answers;
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].read);
 }
 
 /// Issue #31: "Reviewer is right: apply it" sends the finding back with the ruling, and counts
@@ -1064,37 +1064,178 @@ fn a_clarify_is_refused_and_an_unknown_key_is_a_line() {
     );
 }
 
-/// Issue #31: a dropped finding whose place changed counts again: the run's read lapses it, a
-/// line says so, and the finding blocks (a review round).
+/// Issue #80 (it replaced issue #31's lapse): a dropped finding whose place changed stays on
+/// the Item, marked, with a line; an untagged finding there blocks (its place no longer waives
+/// it by itself), and a finding that names the ruling does not.
 #[test]
-fn a_lapsed_waiver_blocks_again() {
-    let (asking, inbox, card) = disputing();
-    let (doc_id, drop) = answer_to(&asking, &card, "Worker is right: drop this finding");
-    let mut dropped = taken_patch(&asking, &inbox, &doc_id, &drop).state.unwrap();
-    let item = dropped.items.get_mut(&item_id(ITEM)).unwrap();
-    assert_eq!(item.disputes.waivers.len(), 1);
-    item.next = Some(review::running(FIXED_SHA));
-    let lapsed = super::result(
+fn a_changed_waiver_holds_but_its_place_no_longer_waives() {
+    let (dropped, inbox, read) = dropped_then_new_commit();
+    let changed: Vec<_> = read
+        .iter()
+        .map(crate::domain::dispute::Waiver::changed)
+        .collect();
+    let outcome = |findings| {
+        super::result(
+            START,
+            WorkOutcome::Reviewed {
+                item: item_id(ITEM),
+                sha: FIXED_SHA.to_owned(),
+                result: by_claude(findings),
+                waivers: Some(changed.clone()),
+            },
+        )
+    };
+
+    let blocked = apply_at(&dropped, &inbox, &outcome(vec![critical()])).unwrap();
+
+    let next = blocked.state.unwrap();
+    assert_eq!(
+        lines_of(
+            &next,
+            ITEM,
+            "the code at src/a.rs:12 changed: the reviewer checks your dropped finding again"
+        ),
+        1
+    );
+    assert_eq!(lines_of(&next, ITEM, "review round 2 sent"), 1);
+    assert_eq!(item_of(&next).disputes.waivers, changed);
+
+    let decided = Finding::new(
+        Severity::Critical,
+        "src/a.rs",
+        12,
+        "the lock leaks. Decided W1.",
+    );
+    let passed = apply_at(&dropped, &inbox, &outcome(vec![decided])).unwrap();
+    assert_eq!(
+        lines_of(passed.state.as_ref().unwrap(), ITEM, "review round 2 sent"),
+        0
+    );
+}
+
+/// Issue #80: a finding that reopens a dropped one for a fact the change altered ends the
+/// ruling and blocks, even at the waiver's own place.
+#[test]
+fn a_reopen_ends_the_ruling_and_blocks() {
+    let (dropped, inbox, read) = dropped_then_new_commit();
+    let reopened = Finding::new(
+        Severity::Critical,
+        "src/a.rs",
+        12,
+        "Reopens W1: the commit removed `drop(guard)`. The lock leaks.",
+    );
+    let outcome = super::result(
         START,
         WorkOutcome::Reviewed {
             item: item_id(ITEM),
             sha: FIXED_SHA.to_owned(),
-            result: by_claude(vec![critical()]),
-            waivers: Some(Vec::new()),
+            result: by_claude(vec![reopened]),
+            waivers: Some(read),
         },
     );
 
-    let patch = apply_at(&dropped, &inbox, &lapsed).unwrap();
+    let patch = apply_at(&dropped, &inbox, &outcome).unwrap();
 
     let next = patch.state.unwrap();
     assert_eq!(
         lines_of(
             &next,
             ITEM,
-            "the code at src/a.rs:12 changed: the dropped finding counts again"
+            "the reviewer reopens your dropped finding at src/a.rs:12: the commit removed \
+             `drop(guard)`. The lock leaks."
         ),
         1
     );
     assert_eq!(lines_of(&next, ITEM, "review round 2 sent"), 1);
     assert_eq!(item_of(&next).disputes.waivers, Vec::new());
+}
+
+/// Issue #80: the state whose user dropped R1 (found at [`SHA`]), its review now running at
+/// the Worker's next commit [`FIXED_SHA`], and that run's read of the waiver (the code at its
+/// place as it was, so it moved to [`FIXED_SHA`]).
+fn dropped_then_new_commit() -> (
+    HudState,
+    BTreeMap<InboxId, InboxDoc>,
+    Vec<crate::domain::dispute::Waiver>,
+) {
+    let (asking, inbox, card) = disputing();
+    let (doc_id, drop) = answer_to(&asking, &card, "Worker is right: drop this finding");
+    let mut dropped = taken_patch(&asking, &inbox, &doc_id, &drop).state.unwrap();
+    let item = dropped.items.get_mut(&item_id(ITEM)).unwrap();
+    item.next = Some(review::running(FIXED_SHA));
+    let read = item
+        .disputes
+        .waivers
+        .iter()
+        .map(|waiver| waiver.moved_to(FIXED_SHA, waiver.finding.line))
+        .collect();
+    (dropped, inbox, read)
+}
+
+/// Issue #80: a dropped finding does not come back after a new commit that does not change its
+/// subject. The reviewer raises it again at another line of the file and names the ruling: it
+/// does not block, and the review passes.
+#[test]
+fn a_dropped_finding_does_not_come_back_after_a_new_commit() {
+    let (dropped, inbox, read) = dropped_then_new_commit();
+    let again = Finding::new(
+        Severity::Critical,
+        "src/a.rs",
+        30,
+        "the lock leaks. Decided W1.",
+    );
+    let outcome = super::result(
+        START,
+        WorkOutcome::Reviewed {
+            item: item_id(ITEM),
+            sha: FIXED_SHA.to_owned(),
+            result: by_claude(vec![again]),
+            waivers: Some(read),
+        },
+    );
+
+    let patch = apply_at(&dropped, &inbox, &outcome).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 2 sent"), 0);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 4b5c6d7 (claude)"),
+        1
+    );
+    assert_eq!(
+        lines_of(&next, ITEM, "review holds to your decision W1: src/a.rs:30"),
+        1
+    );
+    assert_eq!(item_of(&next).disputes.waivers.len(), 1);
+}
+
+/// Issue #80: a risk that the approved plan decided is not a blocking finding: the reviewer
+/// reads the user's decisions, and its finding that names one does not block.
+#[test]
+fn a_risk_the_plan_decided_is_not_a_blocking_finding() {
+    let (mut state, inbox) = reviewing(&[claude()]);
+    state.items.get_mut(&item_id(ITEM)).unwrap().plan = Some(
+        serde_json::from_value(json!({
+            "text": "## Outcome\nIt deploys.",
+            "approved": "user",
+            "decisions": [{"question": "Who confirms the production value?",
+                           "answer": "A person, before the merge"}]
+        }))
+        .unwrap(),
+    );
+    let risk = Finding::new(
+        Severity::Important,
+        "deploy.ts",
+        8,
+        "Nothing checks the production value before the merge. Decided D2.",
+    );
+
+    let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![risk]))).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, "review round 1 sent"), 0);
+    assert_eq!(
+        lines_of(&next, ITEM, "review passed at 3f9a2c1 (claude)"),
+        1
+    );
 }

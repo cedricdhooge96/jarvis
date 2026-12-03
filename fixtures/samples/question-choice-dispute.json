@@ -9,7 +9,7 @@
     "Reviewer is right: apply it"
   ],
   "notes": [
-    "The finding no longer blocks at this place, and the Item goes on. For example: the review passes at this commit. A later change at this place makes it block again.",
+    "The finding no longer blocks on this Item, and the Item goes on. For example: the review passes at this commit and after the next ones. Only a change to the facts it rests on makes it block again.",
     "The worker gets the finding back with your ruling and fixes it. For example: it changes the code at this place, then the checks and the review run again."
   ],
   "draft": null,
