@@ -50,8 +50,10 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (40: issue #77, the QA card's `qaDecision`: whether the change needs manual QA and why; 39
-/// was issue #85, the QA plan's mode: the Setup row `previewServer` and the QA card's `serve`;
+/// (41: issue #130, the Setup row `prFooter`, the line a PR body ends with in place of the
+/// template's footer; 40 was issue #77, the QA card's `qaDecision`: whether the change needs
+/// manual QA and why; 39 was issue #85, the QA plan's mode: the Setup row `previewServer` and
+/// the QA card's `serve`;
 /// 38 was issue #83, the QA server's port and environment values: the Setup rows `serverEnv`
 /// and `qaPort`; 37 was issue #84, the QA readiness check: the Setup row `qaReady`, the QA card's `ready` and
 /// the commands `checkQaServer` and `restartQaServer`; 36 was issue #95, a QA test's `kept` (a
@@ -67,7 +69,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 40;
+pub const PROTOCOL_VERSION: u32 = 41;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2717,6 +2719,11 @@ mod tests {
         (
             40,
             "719a9dcc77d3a5882b146fd14307193aadaa87f0cb6c94a4a25438e1c8e1ff00",
+        ),
+        // Issue #130: the Setup row `prFooter`, the line a PR body ends with.
+        (
+            41,
+            "96776fbf0ef9a61896ebe7ec63572998ee6bdad4b2e2ff8250f0f4283b4594c8",
         ),
     ];
 
