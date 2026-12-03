@@ -1,7 +1,9 @@
 //! A repository's Setup (user-flow spec §5.3, §7, §10 rule 1): how Jarvis works in one
 //! repository, one row per value: install, checks, parts, dev server, files to copy, PR
-//! template, reviewers, the board (its words and fields), and since user-flow P2 the
-//! permission mode and the allow list. The step-shaped rows (merge method, merge ask, when to
+//! template, reviewers, the board (its words and fields), since user-flow P2 the
+//! permission mode and the allow list, and since issue #84 the QA readiness check
+//! (`qaReady`, [`QaReadyCheck`], a machine row: it names a file Jarvis reads). The
+//! step-shaped rows (merge method, merge ask, when to
 //! plan, the cherry-pick rule, the design check, the hand-off rule, the user's own instructions
 //! and the Review step) moved into their steps in user-flow P4 (`flow`; the store's schema 9
 //! migration moved each stored value). A stored `copilot` row (schema 6 and before) reads as a
@@ -2526,6 +2528,32 @@ mod tests {
                 .unwrap()
                 .get("branchPattern"),
             None
+        );
+    }
+
+    /// Issue #84: the QA readiness check is a machine row, refused when its path or its
+    /// session file is not one, layered like any row, and may be cleared.
+    #[test]
+    fn the_qa_readiness_row_is_a_machine_row_with_its_own_refusal() {
+        let rows = |value: Value| serde_json::from_value::<RepoSetup>(value).unwrap();
+        let set = rows(json!({"qaReady": {"path": "/api/me", "status": 200,
+            "session": {"file": ".auth/admin.json"}}}));
+        assert_eq!(set.refusal(), None);
+        assert!(matches!(
+            rows(json!({"qaReady": {"path": "/api/me", "status": 200,
+                "session": {"file": "../admin.json"}}}))
+            .refusal(),
+            Some(SetupRefusal::QaReady(_))
+        ));
+        assert_eq!(rows(json!({"cleared": ["qaReady"]})).refusal(), None);
+        assert!(MACHINE_ROWS.contains(&SetupRow::QaReady));
+        assert_eq!(ResolvedSetup::defaults().qa_ready.value, None);
+
+        let setup = ResolvedSetup::defaults().with(&set, &|_| SetupSource::SetHere);
+
+        assert_eq!(
+            setup.qa_ready.value.map(|check| check.path),
+            Some("/api/me".to_owned())
         );
     }
 

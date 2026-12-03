@@ -5,7 +5,7 @@ import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Item } from "../protocol/generated/Item";
 import type { Question } from "../protocol/generated/Question";
 import type { Request } from "../protocol/generated/Request";
-import { mountApp, OTHER_ITEM, pasteFiles, pasteNothing, SAMPLES, seedWith, unmountAll, type Mounted } from "./test-support";
+import { FIXED_NOW, mountApp, OTHER_ITEM, pasteFiles, pasteNothing, SAMPLES, seedWith, unmountAll, type Mounted } from "./test-support";
 
 afterEach(unmountAll);
 
@@ -520,5 +520,72 @@ describe("Run automated QA (issue #67)", () => {
       question: ID,
       answer: "QA1 FAIL: Cut on the right.\nQA2 FAIL: runs.csv held 42 rows; the filtered list showed 7.\nQA3 PASS\nQA4 PASS\nQA5 PASS",
     });
+  });
+});
+
+describe("the QA readiness check (issue #84)", () => {
+  const LONG_AGO = new Date(FIXED_NOW - 60 * 60_000).toISOString();
+  const JUST_NOW = new Date(FIXED_NOW - 5_000).toISOString();
+  const withReady = (ready: unknown) => seedWith({ questions: { [ID]: { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake, ready } as Question } });
+
+  function readyLine(): HTMLElement {
+    const line = card().querySelector<HTMLElement>('[data-part="qa-ready"]');
+    if (!line) {
+      throw new Error("no readiness line");
+    }
+    return line;
+  }
+
+  test("a card with no check shows no readiness line and sends no check", async () => {
+    const app = mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(card().querySelector('[data-part="qa-ready"]')).toBeNull();
+    expect(commands(app)).toEqual([]);
+  });
+
+  test("a server that answers 500 behind the sign-in shows not ready, with Restart the QA server", async () => {
+    const app = mountApp({ fixture: withReady({ kind: "notReady", at: LONG_AGO, reason: "500 on /api/me" }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(readyLine().textContent).toBe("QA server not ready · 500 on /api/me");
+    expect(readyLine().getAttribute("data-state")).toBe("notReady");
+    // Opening the card checks again: the last check is old.
+    await waitFor(() => expect(commands(app).map((doc) => doc.type)).toEqual(["checkQaServer"]));
+
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: "Restart the QA server" })));
+
+    await waitFor(() => expect(commands(app).map((doc) => doc.type)).toEqual(["checkQaServer", "restartQaServer"]));
+    expect(commands(app)[1]).toMatchObject({ item: "acme-demo-101" });
+    expect(answers(app)).toEqual([]);
+  });
+
+  test("an expired session says so with the step for a new one, not as a failed test", async () => {
+    mountApp({ fixture: withReady({ kind: "sessionExpired", at: LONG_AGO, file: ".auth/admin.json", renew: "npm run auth:save" }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(readyLine().textContent).toBe("QA session expired · .auth/admin.json · make a new one: npm run auth:save");
+    expect(within(card()).getByRole("button", { name: "Make a new session" })).toBeTruthy();
+    expect(card().textContent).toContain("0 of 5 tested");
+    expect(card().textContent).not.toMatch(/\d fail/);
+  });
+
+  test("while a check runs, the card does not check again and has no restart", async () => {
+    const app = mountApp({ fixture: withReady({ kind: "checking", at: JUST_NOW }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(readyLine().textContent).toBe("Checking the QA server");
+    expect(within(card()).queryByRole("button", { name: "Restart the QA server" })).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(commands(app)).toEqual([]);
+  });
+
+  test("a ready server says so and is not checked again within 30 s", async () => {
+    const app = mountApp({ fixture: withReady({ kind: "ready", at: JUST_NOW, status: 200 }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(readyLine().textContent).toBe("QA server ready");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(commands(app)).toEqual([]);
   });
 });

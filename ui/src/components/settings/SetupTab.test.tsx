@@ -81,7 +81,7 @@ test("the_setup_tab_has_no_moved_rows", async () => {
 
   // Board 3.12's Setup: install, checks, dev server, PR template, reviewers, board words (and parts, files to copy).
   const labels = [...pageOf("setup").querySelectorAll<HTMLElement>("[data-part=setup-rows] > [role=group] [data-part=label]")].map((label) => label.textContent);
-  expect(labels).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "Board words"]);
+  expect(labels).toEqual(["Install", "Checks", "Dev server", "Reviewers", "Parts", "Files to copy", "PR template", "PR title pattern", "Checks on PR text", "Branch name pattern", "QA readiness check", "Board words"]);
   for (const moved of ["Merge", "Plan", "Your instructions", "Cherry-pick", "Design check", "Hand-off", "Review · step 9", "Follow and merge"]) {
     expect(within(pageOf("setup")).queryByRole("group", { name: moved }), moved).toBeNull();
   }
@@ -163,6 +163,20 @@ test("the dev server's start timeout is its own field, and a port typed in keeps
 
   await waitFor(() => expect(setupDocs(app)).toHaveLength(1));
   expect(setupDocs(app)[0]!.rows.devServer).toEqual({ command: "pnpm dev", port: 8280, workerPorts: 8290, startTimeoutSecs: 300 });
+});
+
+test("the QA readiness check (issue #84) takes a path, a status and a saved session, and Apply sends them", async () => {
+  const app = await openSite();
+  const field = (name: string) => within(rowOf("QA readiness check")).getByRole("textbox", { name: `QA readiness check ${name}` });
+
+  await userEvent.type(field("path"), "/api/me");
+  await userEvent.type(field("status"), "200");
+  await userEvent.type(field("session file"), ".auth/admin.json");
+  await userEvent.type(field("step for a new session"), "npm run auth:save");
+  await userEvent.click(bar()!.querySelector<HTMLElement>("[data-action=apply-settings]")!);
+
+  await waitFor(() => expect(setupDocs(app)).toHaveLength(1));
+  expect(setupDocs(app)[0]!.rows.qaReady).toEqual({ path: "/api/me", status: 200, session: { file: ".auth/admin.json", renew: "npm run auth:save" } });
 });
 
 test("a check with a quote is refused before Apply, in the engine's words", async () => {

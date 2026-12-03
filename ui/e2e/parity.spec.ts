@@ -1451,6 +1451,8 @@ const SETUP_TAB_CHIPS = [
   ["Checks on PR text", "Default"],
   // Issue #89: the branch name pattern, after the PR text rows (not on board 3.11, as those are not).
   ["Branch name pattern", "Default"],
+  // Issue #84: the QA readiness check, after the branch name pattern (on no board).
+  ["QA readiness check", "Default"],
   ["Board words", "Default"],
 ];
 

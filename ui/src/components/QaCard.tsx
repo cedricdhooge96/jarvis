@@ -3,7 +3,7 @@ import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
 import { inboxAnswer, inboxCommand } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
-import { lacksReason, qaAnswer, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
+import { lacksReason, qaAnswer, qaCheckDue, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
@@ -19,6 +19,7 @@ import { Card } from "./ui/Card";
 import { FactList } from "./ui/FactList";
 import { Ink } from "./ui/Ink";
 import { Pane } from "./ui/Pane";
+import { writeDoc } from "./send";
 import { QaTest } from "./ui/QaTest";
 import { TextArea } from "./ui/TextArea";
 import { TextLink } from "./ui/TextLink";
@@ -102,6 +103,31 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
     }
   }
 
+  // Issue #84: opening the card checks its QA server again, once per open, when no check is in flight and the last
+  // result is old (`qaCheckDue`). The engine refuses a second check at once, so a race costs a note, not a request.
+  // `checkDue` turns true once per open (or once the HUD may write): the check it sends makes the card `checking`.
+  const itemId = question.item ?? null;
+  const checkDue = writable && itemId !== null && qaCheckDue(card.ready, now());
+  // The card this open already checked: a second run of the effect (Strict Mode, a re-render) sends nothing more.
+  const checkedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (checkDue && itemId !== null && checkedFor.current !== card.id) {
+      checkedFor.current = card.id;
+      // A failed check request shows nothing: the card keeps its last result, and the next open asks again.
+      void writeDoc(send, inboxCommand("checkQaServer", itemId, now()));
+    }
+    // A new `now` or `send` is no new open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.id, checkDue, itemId]);
+
+  /** Restart the QA server (issue #84): the Worker that waits at the card restarts it; the card stays open. */
+  function restartServer() {
+    if (question.item) {
+      const itemId = question.item;
+      void reply("Restart the QA server", () => inboxCommand("restartQaServer", itemId, now()), () => {});
+    }
+  }
+
   /** Run automated QA: the command on the card's Item; the card stays open, so nothing is answered. */
   function runAutomated() {
     if (question.item) {
@@ -144,6 +170,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
         </Button>
         {card.run.kind === "none" ? null : <QaTest.Run state={card.run.kind} {...(card.run.kind === "failed" ? { reason: card.run.reason } : {})} />}
       </div>
+      <ReadyLine card={card} disabled={isLocked || !question.item} onRestart={restartServer} />
       <QaTest>
         {progress.rows.map(({ test, mark }) =>
           test.id === progress.openId ? (
@@ -287,6 +314,29 @@ function PlanHead({ question, item, hosts, role, card }: PlanPartProps) {
       ) : null}
       {card.evidence ? <Card.Evidence>{card.evidence}</Card.Evidence> : null}
     </>
+  );
+}
+
+/**
+ * The QA server's readiness (issue #84): its line, and on a failure the button that has the waiting Worker restart it
+ * (on an expired session, make a new one). Nothing while the repository's Setup names no check.
+ */
+function ReadyLine({ card, disabled, onRestart }: { card: Plan; disabled: boolean; onRestart: () => void }) {
+  const ready = card.ready;
+  if (ready.kind === "none") {
+    return null;
+  }
+  const detail = ready.kind === "notReady" ? ready.reason : ready.kind === "sessionExpired" ? `${ready.file} · make a new one: ${ready.renew}` : "";
+  const failed = ready.kind === "notReady" || ready.kind === "sessionExpired";
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-part="qa-readiness">
+      <QaTest.Ready state={ready.kind} {...(detail ? { detail } : {})} />
+      {failed ? (
+        <Button id={`qa-restart-${card.id}`} data-action="qa-restart" data-question={card.id} disabled={disabled} onClick={onRestart}>
+          {ready.kind === "sessionExpired" ? "Make a new session" : "Restart the QA server"}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
