@@ -159,10 +159,7 @@ fn a_second_item_waits_for_the_fixed_port() {
         Some("waits for the QA port :3000 (#16 is in QA)")
     );
     assert_eq!(item.step, Some(FlowStep::Qa));
-    assert_eq!(
-        lines_of(&next, ITEM, "QA port :3000 is busy: waits at 3f9a2c1"),
-        1
-    );
+    assert_eq!(lines_of(&next, ITEM, "QA port :3000: waits at 3f9a2c1"), 1);
     assert_eq!(lines_of(&next, ITEM, "qa-serve sent at 3f9a2c1"), 0);
 }
 
@@ -260,5 +257,68 @@ fn the_holders_fix_after_a_qa_fail_hands_the_port_on() {
             .map(|(item, _)| item.as_str())
             .collect::<Vec<_>>(),
         [OTHER]
+    );
+}
+
+/// One Item at a time over the whole workspace: a holder in another view (here a loose Item,
+/// out of acme-demo-15's batch) holds the port too.
+#[test]
+fn a_holder_outside_the_batch_holds_the_port_too() {
+    let (state, inbox) = both_running(true);
+    let mut state = other_in_qa(state);
+    state.items.get_mut(&item_id(OTHER)).unwrap().batch = None;
+
+    let patch = through_the_checks(&state, &inbox);
+
+    assert_eq!(serves(&patch), []);
+    assert_eq!(
+        patch.state.unwrap().items[&item_id(ITEM)].next.as_deref(),
+        Some("waits for the QA port :3000 (#16 is in QA)")
+    );
+}
+
+/// While the workspace is paused the turn's `qa-serve:` is held, as every `qa-serve:` is, and
+/// goes at Resume.
+#[test]
+fn a_turn_while_paused_is_held() {
+    let (mut state, inbox) = waiting();
+    state.workspace.paused = Some(serde_json::from_value(json!({"at": NOW})).unwrap());
+    let (doc_id, stop) = command("stopAgent", Some(OTHER));
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &stop);
+
+    assert_eq!(serves(&patch), []);
+    let next = patch.state.unwrap();
+    let held = &next.workspace.paused.as_ref().unwrap().held;
+    let held_serves = serves(&Patch {
+        work: held.clone(),
+        ..Patch::default()
+    });
+    assert_eq!(held_serves.len(), 1, "{held:?}");
+}
+
+/// A fixed QA port that the dev server listens on (set in another layer) cannot serve the
+/// Item's commit: the QA serves on the Worker's own port, and the history says why, once.
+#[test]
+fn a_fixed_port_on_the_dev_servers_port_says_why_it_is_not_used() {
+    let (state, inbox) = both_running(false);
+    let mut rows = rows(false);
+    rows["qaPort"] = json!(4100);
+    let state = with_rows(&state, rows);
+
+    let patch = through_the_checks(&state, &inbox);
+
+    assert!(
+        serves(&patch)[0].1.contains("on port 4111"),
+        "{:?}",
+        patch.work
+    );
+    assert_eq!(
+        lines_of(
+            &patch.state.unwrap(),
+            ITEM,
+            "QA port :4100 is the dev server's own port: the QA serves on the Worker's port"
+        ),
+        1
     );
 }

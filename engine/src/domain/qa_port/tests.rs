@@ -151,3 +151,14 @@ fn the_fixed_port_is_no_worker_port() {
     assert!(!ports.contains(&3001), "{ports:?}");
     assert!(ports.contains(&3000) && ports.contains(&3002));
 }
+
+/// The HUD reads a waiting Item's `next` by its lead (`held.ts`'s `waitsForQaPort`).
+#[test]
+fn the_huds_lead_is_the_engines() {
+    let lines: Value =
+        serde_json::from_str(include_str!("../../../../fixtures/hud-lines.json")).unwrap();
+    assert_eq!(
+        lines["waitsForTheQaPort"],
+        json!(super::WAITS_FOR_THE_QA_PORT)
+    );
+}

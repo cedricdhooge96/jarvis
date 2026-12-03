@@ -500,6 +500,24 @@ describe("Jarvis publishes or answers (Ruling R47)", () => {
 });
 
 /*
+ * Issue #83: with a fixed QA port, an Item whose checks passed waits at QA for its turn on the port while another Item
+ * holds it. The engine hands it on by itself: HELD · QA PORT, never BLOCKED.
+ */
+describe("an Item that waits for the fixed QA port (issue #83)", () => {
+  const waiting = {
+    ...item,
+    worker: { ...ON_HOST, state: "blocked" },
+    step: "qa",
+    next: `${linesJson.waitsForTheQaPort}3000 (#16 is in QA)`,
+  } satisfies Pick<Item, "class" | "worker" | "pr" | "next" | "step">;
+
+  test("is HELD · QA PORT", () => {
+    expect(cellState(waiting, NO_FACTS)).toEqual(state("HELD", "QA PORT"));
+    expect(cellState({ ...waiting, next: `${linesJson.waitsForTheQaPort}3000` }, NO_FACTS)).toEqual(state("HELD", "QA PORT"));
+  });
+});
+
+/*
  * Issue #30 (the owner's comment of 2026-12-02): after the Worker's `QA:` line the engine keeps it `blocked` while the
  * QA author writes the tests (up to 15 minutes, again on each round after a Fail). Jarvis acts there, and the user's
  * QA card comes next: WORKING · QA PLAN, never BLOCKED. A dev server that did not start and a failed author are blocks.

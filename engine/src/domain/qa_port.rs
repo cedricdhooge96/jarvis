@@ -14,10 +14,11 @@
 //!   whole workspace (a remote machine's QA reaches the user's machine through a tunnel on the
 //!   same port). The fixed port is never a Worker's own port (`ResolvedSetup::worker_ports`).
 //!
-//! The queue is derived, never stored. An Item whose checks passed while another holds the port
-//! waits at the QA step: the line [`wait_line`] (its commit) and `next` [`waits_next`]. Each
-//! commit (`rules::dispatched`) hands a free port to the Item that waited longest
-//! ([`next_waiters`]); the `qa-serve:` message then goes as it would have at its pass. The port
+//! The queue is derived, never stored. With a fixed port, an Item whose checks passed waits at
+//! the QA step: the line [`wait_line`] (its commit) and `next` [`waits_next`]. Each commit
+//! (`rules::dispatched`, on every view, with the whole workspace's Items) hands a free port to
+//! the Item that waited longest ([`turns`]), the same commit when the port is free; the
+//! `qa-serve:` message then goes as it would have at its pass, through the pause's router. The port
 //! goes free at the holder's next `READY:` (after `qa: pass`, or after a QA fail's fix), or when
 //! the holder is blocked, stopped or ended.
 
@@ -49,11 +50,12 @@ const MAX_VALUE: usize = 2048;
 /// The lowest port a fixed QA port may be: a lower one needs the administrator.
 const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
 
-/// The lead of the history line of an Item that waits for the fixed QA port.
+/// The lead of the history line of an Item that waits for the fixed QA port:
+/// `QA port :3000: waits at <sha12>`.
 const WAIT_LEAD: &str = "QA port :";
 
 /// The middle of that line, before the commit.
-const WAIT_AT: &str = " is busy: waits at ";
+const WAIT_AT: &str = ": waits at ";
 
 /// The lead of the `next` of an Item that waits for the fixed QA port.
 pub(crate) const WAITS_FOR_THE_QA_PORT: &str = "waits for the QA port :";
@@ -171,6 +173,16 @@ pub fn fixed_port(setup: &ResolvedSetup) -> Option<u16> {
     (!own && port_refusal(port).is_none()).then_some(port)
 }
 
+/// The history line of an Item whose Setup's fixed QA port is not used ([`fixed_port`]): a dev
+/// server of another layer listens on it. None when the Setup's `qaPort` is used, or is none.
+#[must_use]
+pub(crate) fn unused_port_line(setup: &ResolvedSetup) -> Option<String> {
+    let port = setup.qa_port.value?;
+    fixed_port(setup).is_none().then(|| {
+        format!("QA port :{port} is the dev server's own port: the QA serves on the Worker's port")
+    })
+}
+
 /// The port the QA of a Worker on `worker_port` serves on: the fixed QA port, else its own.
 #[must_use]
 pub fn serve_port(setup: &ResolvedSetup, worker_port: u16) -> u16 {
@@ -186,33 +198,50 @@ pub(crate) fn holds_the_port(item: &Item) -> bool {
         && !matches!(item.class, Class::Blocked | Class::Done | Class::Skipped)
 }
 
-/// The Item other than `id` that holds the fixed QA port `port` in `state`: in its QA on a
-/// repository whose fixed QA port is `port`.
+/// Every Item of the workspace: the view's (as this commit leaves them), then those of
+/// `workspace` (the whole state before it, `WorkContext::workspace`) outside the view.
+fn whole<'a>(
+    view: &'a HudState,
+    workspace: Option<&'a HudState>,
+) -> impl Iterator<Item = (&'a ItemId, &'a Item)> {
+    let outside = workspace
+        .into_iter()
+        .flat_map(|whole| whole.items.iter())
+        .filter(|(id, _)| !view.items.contains_key(*id));
+    view.items.iter().chain(outside)
+}
+
+/// The Item other than `id` that holds the fixed QA port `port`, over the whole workspace
+/// ([`whole`]): in its QA on a repository whose fixed QA port is `port`.
 #[must_use]
 pub(crate) fn holder<'a>(
-    state: &'a HudState,
+    (view, workspace): (&'a HudState, Option<&'a HudState>),
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     port: u16,
 ) -> Option<&'a Item> {
-    state.items.iter().find_map(|(other, item)| {
+    whole(view, workspace).find_map(|(other, item)| {
         (other != id
             && holds_the_port(item)
-            && fixed_port(&setup_of(state, inbox, item.repo.as_str())) == Some(port))
+            && fixed_port(&setup_of(view, inbox, item.repo.as_str())) == Some(port))
         .then_some(item)
     })
 }
 
-/// The history line of an Item whose checks passed at `sha` while the QA port `port` is busy.
+/// The history line of an Item whose checks passed at `sha` with the fixed QA port `port`: it
+/// waits for its turn on the port, which the same commit gives it when the port is free.
 #[must_use]
 pub(crate) fn wait_line(port: u16, sha: &str) -> String {
     format!("{WAIT_LEAD}{port}{WAIT_AT}{}", sha12(sha))
 }
 
-/// The `next` of an Item that waits for the QA port `port`, which `holder` holds.
+/// The `next` of an Item that waits for the QA port `port`, with the Item that holds it.
 #[must_use]
-pub(crate) fn waits_next(port: u16, holder: &Item) -> String {
-    format!("{WAITS_FOR_THE_QA_PORT}{port} (#{} is in QA)", holder.n)
+pub(crate) fn waits_next(port: u16, holder: Option<&Item>) -> String {
+    match holder {
+        Some(holder) => format!("{WAITS_FOR_THE_QA_PORT}{port} (#{} is in QA)", holder.n),
+        None => format!("{WAITS_FOR_THE_QA_PORT}{port}"),
+    }
 }
 
 /// The port and commit `item` waits at, with the line's key (when it began to wait): its newest
@@ -242,26 +271,44 @@ pub(crate) fn waiting_at(item: &Item) -> Option<(u64, u16, String)> {
     Some((*at, port.parse().ok()?, sha.to_owned()))
 }
 
-/// The Items a commit hands a fixed QA port to, in `state`: for each port no Item holds, the one
-/// that has waited for it longest, with its port and commit.
+/// What one waiting Item of the view does at a commit ([`turns`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// The port is free and it waited longest: its `qa-serve:` goes now.
+    Serve,
+    /// It waits on: its `next` ([`waits_next`]).
+    Wait(String),
+}
+
+/// What each Item of `view` that waits for a fixed QA port does at a commit, with its port and
+/// commit: for each port, the Item of the whole workspace that waited longest serves once no
+/// Item holds the port ([`holder`]); every other one waits on, its `next` naming the holder.
+/// An Item of another view that waited longer gets the port at that view's dispatch.
 #[must_use]
-pub(crate) fn next_waiters(
-    state: &HudState,
+pub(crate) fn turns(
+    (view, workspace): (&HudState, Option<&HudState>),
     inbox: &BTreeMap<InboxId, InboxDoc>,
-) -> Vec<(ItemId, u16, String)> {
-    let mut first: BTreeMap<u16, (u64, ItemId, String)> = BTreeMap::new();
-    for (id, item) in &state.items {
-        let Some((at, port, sha)) = waiting_at(item) else {
-            continue;
-        };
-        if first.get(&port).is_none_or(|(since, _, _)| at < *since) {
-            first.insert(port, (at, id.clone(), sha));
+) -> Vec<(ItemId, u16, String, Turn)> {
+    let mut first: BTreeMap<u16, (u64, &ItemId)> = BTreeMap::new();
+    for (id, item) in whole(view, workspace) {
+        if let Some((at, port, _)) = waiting_at(item)
+            && first.get(&port).is_none_or(|(since, _)| at < *since)
+        {
+            first.insert(port, (at, id));
         }
     }
-    first
-        .into_iter()
-        .filter(|(port, (_, id, _))| holder(state, inbox, id, *port).is_none())
-        .map(|(port, (_, id, sha))| (id, port, sha))
+    view.items
+        .iter()
+        .filter_map(|(id, item)| {
+            let (_, port, sha) = waiting_at(item)?;
+            let held = holder((view, workspace), inbox, id, port);
+            let turn = if held.is_none() && first.get(&port).is_some_and(|(_, at)| *at == id) {
+                Turn::Serve
+            } else {
+                Turn::Wait(waits_next(port, held))
+            };
+            Some((id.clone(), port, sha, turn))
+        })
         .collect()
 }
 

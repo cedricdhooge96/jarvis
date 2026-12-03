@@ -2830,10 +2830,10 @@ fn dispatched(
         next = started;
         patch.work.extend(work);
     }
-    // Issue #83: a fixed QA port no Item holds goes to the Item that waited longest for it.
-    patch.work.extend(qa_port_handed_on(
+    // Issue #83: each Item that waits for a fixed QA port gets its turn, or waits on.
+    patch.work.extend(qa_port_turns(
         &mut next,
-        docs,
+        (docs, ctx.workspace),
         (ctx.write_guard, ctx.wake.now),
     ));
     // An open start card's live facts (each row's `startsNow`, its machine, the usage note)
@@ -6774,16 +6774,17 @@ fn checks_go_on(
         let port = item.worker.as_ref().and_then(|worker| worker.port);
         let skipped = match port {
             Some(port) => {
-                // Issue #83: the QA serves on the fixed QA port when the Setup names one, one
-                // Item at a time; the others wait at the QA step (`qa_port`).
+                // Issue #83: with a fixed QA port the Item waits for its turn on it, which this
+                // commit's dispatch gives it at once when the port is free over the whole
+                // workspace (`qa_port_turns`).
                 let setup = setup_of(state, inbox, item.repo.as_str());
-                let port = qa_port::serve_port(&setup, port);
-                if qa_port::fixed_port(&setup) == Some(port)
-                    && let Some(holder) = qa_port::holder(state, inbox, id, port)
-                {
+                if let Some(line) = qa_port::unused_port_line(&setup) {
+                    item.add_once(now, line, None);
+                }
+                if let Some(fixed) = qa_port::fixed_port(&setup) {
                     enter_step(item, Some(FlowStep::Qa), now);
-                    item.next = Some(qa_port::waits_next(port, holder));
-                    item.add_line(now, qa_port::wait_line(port, sha));
+                    item.next = Some(qa_port::waits_next(fixed, None));
+                    item.add_line(now, qa_port::wait_line(fixed, sha));
                     return Vec::new();
                 }
                 match qa_serve(
@@ -7951,16 +7952,17 @@ fn qa_serve(
     Some(work)
 }
 
-/// Issue #83: each fixed QA port no Item holds in `next`, handed to the Item that waited longest
-/// for it (`qa_port::next_waiters`): its `qa-serve:` goes as it would have at its checks' pass
-/// ([`qa_serve`]), inside its QA step, so the pause lets it pass as it lets that one.
-fn qa_port_handed_on(
+/// Issue #83: each Item of the view `next` that waits for a fixed QA port (`qa_port::turns`,
+/// over the whole `workspace`): the one whose turn it is gets its `qa-serve:` ([`qa_serve`] on
+/// the fixed port, which the pause's router holds as it holds every `qa-serve:`); each other one
+/// waits on, its `next` naming the Item that holds the port.
+fn qa_port_turns(
     next: &mut HudState,
-    docs: &BTreeMap<InboxId, InboxDoc>,
+    (docs, workspace): (&BTreeMap<InboxId, InboxDoc>, Option<&HudState>),
     (guarded, now): (bool, &Timestamp),
 ) -> Vec<Work> {
     let mut work = Vec::new();
-    for (id, port, sha) in qa_port::next_waiters(next, docs) {
+    for (id, port, sha, turn) in qa_port::turns((next, workspace), docs) {
         let Some(repo) = next.items.get(&id).map(|item| item.repo.clone()) else {
             continue;
         };
@@ -7968,18 +7970,27 @@ fn qa_port_handed_on(
         let Some(item) = next.items.get_mut(&id) else {
             continue;
         };
-        match qa_serve(
-            &id,
-            item,
-            &sha,
-            (port, &setup.server_env.value),
-            (guarded, now),
-        ) {
-            Some(served) => work.extend(served),
-            None => item.add_line(
-                now,
-                format!("{}the Worker has no session", checks::QA_SKIPPED),
-            ),
+        match turn {
+            qa_port::Turn::Wait(waits) => {
+                if item.next.as_deref() != Some(waits.as_str()) {
+                    item.next = Some(waits);
+                }
+            }
+            qa_port::Turn::Serve => {
+                match qa_serve(
+                    &id,
+                    item,
+                    &sha,
+                    (port, &setup.server_env.value),
+                    (guarded, now),
+                ) {
+                    Some(served) => work.extend(served),
+                    None => item.add_line(
+                        now,
+                        format!("{}the Worker has no session", checks::QA_SKIPPED),
+                    ),
+                }
+            }
         }
     }
     work
