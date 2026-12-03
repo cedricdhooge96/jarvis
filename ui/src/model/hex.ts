@@ -201,13 +201,16 @@ export type RankContext = {
 };
 
 /**
- * Whether a cell waits on the user beyond its asks: a blocked or failed Worker, or changes requested with no Worker.
- * A WORKING cell waits on nobody: while Jarvis runs the checks, publishes or answers its Worker is blocked (user-flow
- * P1 Task 13, Ruling R47).
+ * The words whose cell waits on nobody, whatever its Worker's state: WORKING while Jarvis runs the checks, publishes or
+ * answers (its Worker blocked, user-flow P1 Task 13, Ruling R47); HELD while the engine holds it (issue #30); MERGED and
+ * SKIPPED, whose Worker the merge or the skip stopped (issue #114). Each ranks by its class (issue #133).
  */
+const WAITS_ON_NOBODY: ReadonlySet<CellWord> = new Set<CellWord>(["WORKING", "HELD", "MERGED", "SKIPPED"]);
+
+/** Whether a cell waits on the user beyond its asks: a blocked or failed Worker, or changes requested with no Worker. */
 function waitsOnUser(hex: Hex): boolean {
   const hasChangesRequested = String(hex.review).toUpperCase() === "CHANGES_REQUESTED";
-  if (hex.label === "WORKING") {
+  if (WAITS_ON_NOBODY.has(hex.label)) {
     return false;
   }
   return (
