@@ -47,6 +47,10 @@
       }
     ],
     "qaPort": 3000,
+    "previewServer": {
+      "build": "npm run build",
+      "start": "npm run start"
+    },
     "reviewers": {
       "kind": "logins",
       "logins": [

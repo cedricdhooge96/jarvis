@@ -84,6 +84,9 @@ pub struct QaOrder {
     pub host: Option<HostName>,
     /// The QA server's environment values with its port (issue #83, `qa_port::filled`).
     pub server_env: Vec<String>,
+    /// What the author reads about the Setup's production preview (issue #85,
+    /// `qa_preview::author_sentence`).
+    pub preview: String,
 }
 
 /// Runs the QA author for `order` (see the module's doc): one [`WorkOutcome::Qa`], and the
@@ -193,6 +196,7 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                 fence: &fence,
                 step: &order.step,
                 server_env: &order.server_env,
+                preview: &order.preview,
             }) {
                 Ok(prompt) => prompt,
                 Err(error) => return (QaOutcome::Failed(error.to_string()), seen),

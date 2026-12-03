@@ -34,6 +34,7 @@ use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::{Item, has_live_worker};
 use super::prompt::{self, Frame, PromptStep};
+use super::qa_preview::QaServe;
 use super::question::{QaEnv, QaFacts, QaKept, QaState, QaTest, QaVerdict, Question};
 use super::relay::{QaLine, qa_lines, queued_qa_answers, relayed_nothing};
 use super::routing::{self, Bounds, FenceId, RoutedRole, role_tier};
@@ -261,6 +262,9 @@ pub(crate) struct QaInput<'a> {
     /// The QA server's environment values (issue #83, `qa_port::filled`), each `NAME=value`
     /// with the server's port; data in the fence `fence`, after the Worker's report.
     pub server_env: &'a [String],
+    /// What the author reads about the Setup's production preview (issue #85,
+    /// `qa_preview::author_sentence`): the prompt's `{preview}`.
+    pub preview: &'a str,
 }
 
 /// The line that leads the QA server's environment values in the author's data fence (issue
@@ -336,6 +340,8 @@ pub struct QaPlan {
     pub login: String,
     /// The tests, at most 8.
     pub tests: Vec<QaTest>,
+    /// How the plan is served (issue #85, `qa_preview::parse_serve`); none: the dev server.
+    pub serve: Option<QaServe>,
 }
 
 /// What the QA author answered.
@@ -403,6 +409,9 @@ pub enum QaRefusal {
     /// `none` beside tests.
     #[error("the answer holds both none and tests")]
     BothNoneAndTests,
+    /// A `serve` that is none (issue #85, `qa_preview::parse_serve`): why.
+    #[error("the plan: {0}")]
+    BadServe(String),
     /// A test kept with `result: pass` that the earlier round gave no PASS (issue #95): the
     /// test's id.
     #[error("{0} keeps a pass the earlier round did not give")]
@@ -436,7 +445,8 @@ pub(crate) fn qa_prompt(input: &QaInput<'_>) -> Result<String, TemplateError> {
         )
         .with("diffstat", input.diffstat)
         .with("files", input.files)
-        .with("run_limits", super::qa_run::run_limits());
+        .with("run_limits", super::qa_run::run_limits())
+        .with("preview", input.preview);
     let mut prompt = prompt::compose(PromptStep::Qa, input.step, &frame)?;
     // A second try (final wave T7): the refusal in a fence of its own, the task line last.
     if let Some(reason) = input.refused {
@@ -491,6 +501,7 @@ pub fn qa_schema() -> String {
             "evidence": string,
             "login": { "type": ["string", "null"] },
             "tests": { "type": "array", "items": one_test },
+            "serve": super::qa_preview::serve_schema(),
             "none": string,
         },
         "additionalProperties": false,
@@ -559,7 +570,9 @@ pub(crate) fn parse_qa(
         Some(Value::String(login)) => login.clone(),
         _ => return Err(QaRefusal::MissingField(THE_PLAN.to_owned(), "login")),
     };
+    let serve = super::qa_preview::parse_serve(object.get("serve")).map_err(QaRefusal::BadServe)?;
     Ok(QaAnswer::Plan(QaPlan {
+        serve,
         question: text_of(object, THE_PLAN, "question")?,
         evidence: text_of(object, THE_PLAN, "evidence")?,
         login,
@@ -689,6 +702,7 @@ pub(crate) fn qa_question(
         tests: plan.tests,
         automated: None,
         ready: None,
+        serve: plan.serve,
         asked_at: now.clone(),
     }
 }
@@ -1147,6 +1161,7 @@ mod tests {
             fence: &FENCE,
             step: &QA_STEP,
             server_env: &[],
+            preview: "",
         }
     }
 
@@ -1714,7 +1729,7 @@ mod tests {
     #[test]
     fn the_prompts_names_are_the_inputs_values() {
         let expected: BTreeSet<String> =
-            "n repo worktree url sha round since facts diffstat files run_limits editable"
+            "n repo worktree url sha round since facts diffstat files run_limits preview editable"
                 .split(' ')
                 .map(str::to_owned)
                 .collect();
@@ -1741,6 +1756,57 @@ mod tests {
         }
     }
 
+    /// Issue #85: the author chooses how the plan is served, and the card carries it.
+    #[test]
+    fn the_plan_carries_the_authors_serve_and_a_bad_one_is_refused() {
+        use crate::domain::qa_preview::{QaServe, QaServeMode};
+
+        let mut value = plan_of(&[test_of("QA1")]);
+        value["serve"] = json!({"mode": "preview", "instances": 2,
+            "why": "The rate limit runs only in a production build."});
+        let QaAnswer::Plan(plan) = parse_qa(&value).unwrap() else {
+            panic!("a plan");
+        };
+        let serve = QaServe {
+            mode: QaServeMode::Preview,
+            instances: 2,
+            why: "The rate limit runs only in a production build.".to_owned(),
+            state: None,
+        };
+        assert_eq!(plan.serve, Some(serve.clone()));
+        let Question::Qa { serve: on_card, .. } =
+            qa_question(&item("acme-demo-20"), plan, "u", "4f2c1ab", 1, &at(ASKED))
+        else {
+            unreachable!()
+        };
+        assert_eq!(on_card, Some(serve));
+
+        value["serve"] = json!({"mode": "staging", "why": "x"});
+        assert_eq!(
+            parse_qa(&value).unwrap_err().to_string(),
+            "the plan: its serve mode is dev or preview"
+        );
+        let schema: Value = serde_json::from_str(&qa_schema()).unwrap();
+        assert!(schema["properties"]["serve"].is_object());
+    }
+
+    /// Issue #85: the author reads whether the Setup has a production preview.
+    #[test]
+    fn the_author_reads_the_setups_production_preview() {
+        let worktree = Path::new("/w/gh-20");
+        let prompt = qa_prompt(&QaInput {
+            preview: "The repository's Setup has a production preview: it builds with `npm run \
+                      build` and starts with `npm run start`.",
+            ..input("http://127.0.0.1:4110/migrations", worktree)
+        })
+        .unwrap();
+        assert!(
+            prompt.contains("it builds with `npm run build` and starts with `npm run start`."),
+            "{prompt}"
+        );
+        assert!(prompt.contains("\"serve\""), "{prompt}");
+    }
+
     #[test]
     fn parse_takes_a_plan_and_a_none() {
         let parsed = parse_qa(&plan_of(&[test_of("QA1"), test_of("QA2")])).unwrap();
@@ -1765,6 +1831,7 @@ mod tests {
                         automated: None,
                     })
                     .collect(),
+                serve: None,
             })
         );
         assert_eq!(

@@ -94,7 +94,7 @@ export const NO_TESTS_LINE = "Agents write the change without tests. The review 
 const BOARD_ROWS = ["install", "checks", "parts", "devServer", "prTemplate", "reviewers", "board"] as const;
 
 /** The rows the board does not draw, in the wire's order: shown only when their source is not the default. */
-const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "serverEnv", "qaPort"] as const;
+const OTHER_ROWS = ["filesToCopy", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "serverEnv", "qaPort", "previewServer"] as const;
 
 type Shown = (typeof BOARD_ROWS)[number] | (typeof OTHER_ROWS)[number] | "permissionMode" | "allowList" | "machines";
 
@@ -114,6 +114,7 @@ const LABELS: Record<Shown, string> = {
   qaReady: "QA readiness check",
   serverEnv: "Server environment values",
   qaPort: "QA needs a fixed port",
+  previewServer: "Production preview",
   permissionMode: "Mode",
   allowList: "Allowed commands",
   machines: "Machines",
@@ -272,6 +273,13 @@ const WORDS: Record<Shown, (value: unknown) => Words> = {
     return lines.includes(null) ? UNKNOWN : lines.length === 0 ? null : lines.join(", ");
   },
   qaPort: (value) => (value === null ? null : typeof value === "number" ? `:${value}` : UNKNOWN),
+  // Issue #85: the production preview's build, then its start.
+  previewServer: (value) => {
+    if (value === null) {
+      return null;
+    }
+    return typeof value === "object" && "build" in value && "start" in value && isText(value.build) && isText(value.start) ? `${value.build}, then ${value.start}` : UNKNOWN;
+  },
   prTextChecks: (value) => {
     const list = texts(value);
     return list === null ? UNKNOWN : list.length === 0 ? null : list.join(", ");

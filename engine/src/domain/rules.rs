@@ -172,6 +172,7 @@ use super::probe::{
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
 use super::qa_port;
+use super::qa_preview;
 use super::qa_ready;
 use super::qa_run;
 use super::question::{MergeFacts, Question, YesNo};
@@ -3067,7 +3068,15 @@ pub(crate) fn apply_in_view(
             sha,
             round,
             outcome,
-        } => qa_landed(state, inbox, item, url, sha, *round, outcome, now),
+        } => qa_landed(
+            state,
+            inbox,
+            item,
+            (url, sha),
+            *round,
+            outcome,
+            (ctx.write_guard, now),
+        ),
         WorkOutcome::QaRan {
             item,
             question,
@@ -9168,19 +9177,14 @@ fn waits_for_the_plan(item: &Item) -> bool {
 ///   `delivered`, `next` `""`, the line "QA: none, <sentence>".
 /// - `Failed(reason)`: the Worker stays `blocked`; `next` and one history line
 ///   "QA author failed: <reason>", which `retry` runs the author again on (Ruling 2B-U2).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the outcome's own fields, unpacked once by `apply`"
-)]
 fn qa_landed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
-    url: &str,
-    sha: &str,
+    (url, sha): (&str, &str),
     round: u32,
     outcome: &QaOutcome,
-    now: &Timestamp,
+    (guarded, now): (bool, &Timestamp),
 ) -> Option<Patch> {
     let item = state.items.get(id)?;
     if !waits_for_the_plan(item)
@@ -9196,19 +9200,27 @@ fn qa_landed(
             let tests = plan.tests.len();
             let question = qa::qa_question(id, plan.clone(), url, sha, round, now);
             let qid = ask(&mut next, &state.questions, inbox, id.as_str(), question)?;
-            // Issue #84: the QA server's readiness check, before the card says it is ready.
-            patch
-                .work
-                .extend(qa_ready::first_check(&mut next, inbox, id, &qid, now));
-            patch.asked.push(qid);
             let item = next.items.get_mut(id)?;
             item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
             item.add_line(now, format!("QA plan: {tests} tests, round {round}"));
-            // Issue #86: a message that waited for the card goes now, at its open card: the
-            // tail read delivers it (`WorkerRead::delivered`).
-            if !relay::queued(state, inbox, id).is_empty() {
-                patch.work.push(Work::Tail { item: id.clone() });
+            // Issue #85: a plan that needs a production preview (or more instances) is served
+            // first, at its open card; the readiness check then runs after that serve.
+            if let Some(served) =
+                qa_preview::after_plan(&mut next, inbox, (id, &qid), (guarded, now))
+            {
+                patch.work.extend(served);
+            } else {
+                // Issue #84: the QA server's readiness check, before the card says it is ready.
+                patch
+                    .work
+                    .extend(qa_ready::first_check(&mut next, inbox, id, &qid, now));
+                // Issue #86: a message that waited for the card goes now, at its open card:
+                // the tail read delivers it (`WorkerRead::delivered`).
+                if !relay::queued(state, inbox, id).is_empty() {
+                    patch.work.push(Work::Tail { item: id.clone() });
+                }
             }
+            patch.asked.push(qid);
         }
         QaOutcome::None(sentence) => {
             let item = next.items.get_mut(id)?;
@@ -12030,6 +12042,8 @@ impl WorkerRead<'_> {
     /// ([`WorkerRead::replied_at_qa`]): [`Self::ended_patch`], and, after a restart of its QA
     /// server (issue #84), the card's readiness checked again.
     fn ended_at_card(&self, mut next: HudState, hash: TextHash) -> Patch {
+        // Issue #85: a serve of the plan's mode ends with this turn.
+        qa_preview::served(&mut next, self.inbox, self.id, self.now);
         let work = qa_ready::after_restart(&mut next, self.inbox, self.id, self.now);
         self.ended_patch(next, hash, Vec::new(), work.into_iter().collect())
     }

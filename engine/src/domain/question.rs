@@ -612,6 +612,12 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         ready: Option<super::qa_ready::QaReady>,
+        /// How the plan is served (issue #85, `qa_preview`): the QA author's mode (dev or
+        /// production preview), its instances and why, and the serve's state; absent when the
+        /// author named none (the dev server, as before).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        serve: Option<super::qa_preview::QaServe>,
         /// When it was asked.
         asked_at: Timestamp,
     },

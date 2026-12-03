@@ -1,5 +1,5 @@
 {
-  "about": "The repository Setup's built-in defaults (user-flow spec \u00a75.3, \u00a77): the value each row has when no My defaults, no confirmed proposal and no repoSetup doc sets it. The step-shaped rows moved into their steps in user-flow P4 (fixtures/flows.json). The machines row (user-flow P5) is all machines, today's order. No branch name pattern (issue #89): each Item's branch is worktree-gh-<n>. No PR footer line (issue #130): the PR template's footer stays. No QA readiness check (issue #84): the QA card checks nothing. No server environment values and no fixed QA port (issue #83): the QA serves on the Worker's own port. The engine's ResolvedSetup::defaults test reads this file; the HUD reads it too.",
+  "about": "The repository Setup's built-in defaults (user-flow spec \u00a75.3, \u00a77): the value each row has when no My defaults, no confirmed proposal and no repoSetup doc sets it. The step-shaped rows moved into their steps in user-flow P4 (fixtures/flows.json). The machines row (user-flow P5) is all machines, today's order. No branch name pattern (issue #89): each Item's branch is worktree-gh-<n>. No PR footer line (issue #130): the PR template's footer stays. No QA readiness check (issue #84): the QA card checks nothing. No server environment values and no fixed QA port (issue #83): the QA serves on the Worker's own port. No production preview (issue #85): a QA plan in mode preview says the Setup has none. The engine's ResolvedSetup::defaults test reads this file; the HUD reads it too.",
   "defaults": {
     "install": null,
     "checks": [],
@@ -14,6 +14,7 @@
     "qaReady": null,
     "serverEnv": [],
     "qaPort": null,
+    "previewServer": null,
     "reviewers": {
       "kind": "codeowners"
     },

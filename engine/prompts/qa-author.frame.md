@@ -17,13 +17,15 @@ Rules:
 - With no server (`n/a`), a command-line test names the full command and the folder to run it in (such as {worktree}). Never a command that starts a second dev server for the project or stops the one at {url}.
 - No test is possible (the change has nothing a person can see, run or check): answer `{"none": "<one sentence why>"}` and nothing else. When the URL is `n/a` there is no server: plan the tests a person runs without one, in the worktree {worktree} (read the diff, run a command, open a file), each with its steps and expected result.
 - Round {round}. After an earlier round, test the change since that round, not the whole change again. Plan two groups. Keep each earlier PASS that the change since that round cannot change: the same `id`, its text as it was, `"result": "pass"` and `"why": null`. Ask again each earlier test that the change since that round can change, each earlier FAIL, and each earlier NOT TESTABLE whose reason no longer holds, with `"result": null` and in `why` one sentence: which part of the change since that round it checks, or that it failed. A new test that the fix needs also has its `why`. A change of only text (a message, a label) can change only the tests that show that text. An earlier NOT TESTABLE is no PASS, nor is a test the tester did not run (`not run`): never keep either. When the change since that round is `(not read)`, keep nothing: ask every test again. In round 1 every test has `"result": null` and `"why": null`.
+- Choose how the plan is served, in `serve`. The mode `dev` is the dev server at the URL above. The mode `preview` is a production build of the same commit, served on the same port: choose it when a behaviour a test checks exists only in a production build (a rate limit, a cache, a header, a redirect or a check that the production server alone runs, a minified bundle, a service worker). Name more than one instance (at most 4) only when a test needs them, such as a limit that the instances share; the URL above is the first instance. Give one sentence why. {preview}
 
-Answer with one JSON object: `{"question": …, "evidence": …, "login": <string or null>, "tests": [...]}`, or `{"none": "<one sentence why>"}`. Its fields:
+Answer with one JSON object: `{"question": …, "evidence": …, "login": <string or null>, "serve": {…}, "tests": [...]}`, or `{"none": "<one sentence why>"}`. Its fields:
 
 {
 "question": "<Test <what the change does, in 3 to 6 words>: <N> tests>",
 "evidence": "<one sentence: the issue's criteria the plan covers, or why it should be split>",
 "login": "<role and account, or null>",
+"serve": { "mode": "<dev or preview>", "instances": 1, "why": "<one sentence>" },
 "tests": [
 { "id": "QA1", "criterion": "<A1, Edge, Layout>", "role": "<role>", "title": "<one line, what passes>", "data": "<what it needs and how to make it, or none>", "steps": ["<step>", "<step>"], "expected": "<one sentence>", "result": null, "why": "<after an earlier round: why this test runs; else null>" }
 ]

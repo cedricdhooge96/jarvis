@@ -324,11 +324,11 @@ function setupCard(askedAt) {
 
 /**
  * A Setup layer that sets no row: each row null (`RepoSetup`), but the Tie (`machines`, user-flow P5) and the PR text
- * rows (`prTitlePattern`, `prTextChecks`, issue #32; `prFooter`, issue #130), the branch name pattern (`branchPattern`, issue #89), the QA
- * readiness check (`qaReady`, issue #84) and the QA server rows (`serverEnv`, `qaPort`, issue #83), which a layer leaves
+ * rows (`prTitlePattern`, `prTextChecks`, issue #32; `prFooter`, issue #130), the branch name pattern (`branchPattern`, issue #89) and the QA
+ * readiness check (`qaReady`, issue #84) and the QA server rows (`serverEnv`, `qaPort`, issue #83) and the production preview (`previewServer`, issue #85), which a layer leaves
  * out when it does not set them.
  */
-const LEFT_OUT_ROWS = new Set(["machines", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "serverEnv", "qaPort"]);
+const LEFT_OUT_ROWS = new Set(["machines", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "serverEnv", "qaPort", "previewServer"]);
 const NO_ROWS = Object.fromEntries(
     Object.keys(readJson("./repo-setup.json").defaults)
         .filter((row) => !LEFT_OUT_ROWS.has(row))

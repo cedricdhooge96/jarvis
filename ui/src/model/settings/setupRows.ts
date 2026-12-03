@@ -40,7 +40,7 @@ import type { SettingsView } from "./view";
  * the allow list (the Permissions tab), shown since user-flow P2 Task 13, then the Tie (the Machines tab, user-flow P5
  * Task 9): every row an Apply writes back, so the Tie is never reset to All by the Apply of another row (P5-R5).
  */
-export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "serverEnv", "qaPort", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
+export const SETUP_ROWS = ["install", "checks", "devServer", "reviewers", "parts", "filesToCopy", "prTemplate", "prTitlePattern", "prTextChecks", "prFooter", "branchPattern", "qaReady", "serverEnv", "qaPort", "previewServer", "board", "permissionMode", "allowList", "machines"] as const satisfies readonly SetupRow[];
 
 /** Each row's caption, in the board's words. */
 export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
@@ -58,6 +58,7 @@ export const SETUP_LABELS: Readonly<Record<SetupRow, string>> = {
   qaReady: "QA readiness check",
   serverEnv: "Server environment values",
   qaPort: "QA needs a fixed port",
+  previewServer: "Production preview",
   board: "Board words",
   permissionMode: "Mode",
   allowList: "Allowed commands",
@@ -95,6 +96,8 @@ export const SETUP_HELP: Readonly<Record<SetupRow, string>> = {
     "Environment values each Worker's dev server runs with, one NAME=value per line; {port} is that server's port. They win over a copied .env file, so an auth base URL names the Worker's own address, and the QA author reads them too. Example: BASE_URL=http://localhost:{port}.",
   qaPort:
     "A port the QA always serves on, for a sign-in whose identity service allows one local address only. Jarvis then serves one Item at a time on it: the others wait at QA until the Item before them ends its QA. Example: 3000, with the dev server on another port.",
+  previewServer:
+    "The commands that build and serve a production build, for a QA plan that needs behaviour only a production build has, such as a rate limit or a cache. The QA author chooses it per plan; the Worker then builds its commit and serves it on the QA port. Example: build pnpm build, start pnpm start.",
   board:
     "The Status words Jarvis moves an Item's project card to (in progress at the claim, in review once its PR is open, on hold, done) and the project fields the rating reads, such as Size. With no board Jarvis moves no card. Example: In Progress, In Review, On Hold, Done.",
   permissionMode:
@@ -121,6 +124,7 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
   qaReady: ["setup", "qa", "ready", "readiness", "session", "sign in", "health"],
   serverEnv: ["setup", "environment", "env", "variables", "port", "base url", "sign in", "auth"],
   qaPort: ["setup", "qa", "port", "fixed", "sign in", "auth", "callback"],
+  previewServer: ["setup", "qa", "production", "preview", "build", "start", "rate limit"],
   board: ["setup", "board", "status", "words", "fields"],
   permissionMode: ["permissions", "mode", "safe auto", "ask"],
   allowList: ["permissions", "allow", "always", "commands"],
@@ -131,7 +135,7 @@ const KEYWORDS: Readonly<Record<SetupRow, readonly string[]>> = {
  * The rows that name what Jarvis runs on the machine (Rulings R5, R16) or lets run without a card (Ruling R2: the
  * permission mode and the allow list, spec §10 rule 7): only the desktop changes them. The engine's `MACHINE_ROWS`.
  */
-export const COMMAND_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer", "qaReady", "serverEnv", "qaPort", "filesToCopy", "permissionMode", "allowList"]);
+export const COMMAND_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer", "qaReady", "serverEnv", "qaPort", "previewServer", "filesToCopy", "permissionMode", "allowList"]);
 
 /**
  * The rows only the desktop changes (the engine's `MACHINE_ROWS`): the command rows, and the Tie (user-flow P5, D10:
@@ -149,7 +153,7 @@ export const EMPTY_ORDER = linesJson.emptyOrder;
 export const TIE_AT_THE_DESKTOP = linesJson.tieAtTheDesktop;
 
 /** The rows whose value may be none (`SetupRow::may_be_cleared`): an emptied one is cleared. */
-export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "prFooter", "branchPattern", "qaReady", "qaPort", "board"]);
+export const CLEARABLE_ROWS: ReadonlySet<SetupRow> = new Set(["install", "devServer", "prTemplate", "prTitlePattern", "prFooter", "branchPattern", "qaReady", "qaPort", "previewServer", "board"]);
 
 /** None, staged: the row cleared at this layer (in the doc's `cleared`). */
 export const NONE = "null";
@@ -566,6 +570,8 @@ export function setupWire(row: SetupRow, value: unknown): Wire {
       return serverEnvWire(value);
     case "qaPort":
       return qaPortWire(value);
+    case "previewServer":
+      return previewServerWire(value);
     case "reviewers":
       return reviewersWire(value);
     case "board":
@@ -681,6 +687,25 @@ function qaPortWire(value: unknown): Wire {
   const text = typeof value === "number" ? String(value) : isText(value) ? value.trim() : "";
   const port = /^\d+$/u.test(text) ? Number(text) : Number.NaN;
   return port >= 1024 && port <= 65535 ? ok(port) : no("the QA port is a whole number from 1024 to 65535");
+}
+
+/**
+ * The production preview (issue #85), or none when both commands are blank: its build command and its start command,
+ * each a command (the engine's `RepoSetup::command_refusal`).
+ */
+function previewServerWire(value: unknown): Wire {
+  const preview = isRecord(value) ? value : {};
+  const build = isText(preview["build"]) ? preview["build"] : "";
+  const start = isText(preview["start"]) ? preview["start"] : "";
+  if (blank(value) || (build.trim() === "" && start.trim() === "")) {
+    return ok(null);
+  }
+  const built = commandWire(build, "the production preview's build");
+  if (!built.ok) {
+    return built;
+  }
+  const started = commandWire(start, "the production preview's start");
+  return started.ok ? ok({ build: built.value, start: started.value }) : started;
 }
 
 /** The placeholders a branch name pattern may hold (the engine's `branch_name`). */
@@ -936,6 +961,7 @@ export const EMPTY_SETUP: RepoSetup = {
   qaReady: null,
   serverEnv: null,
   qaPort: null,
+  previewServer: null,
   reviewers: null,
   board: null,
   permissionMode: null,
@@ -959,7 +985,7 @@ export function storedRunnerRefusal(view: SettingsView, repo: string, staged: re
 }
 
 /** The rows that hold a command (`RepoSetup::command_refusal`'s): the install, the checks, the parts, the dev server. */
-const COMMAND_HOLDING_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer"]);
+const COMMAND_HOLDING_ROWS: ReadonlySet<SetupRow> = new Set(["install", "checks", "parts", "devServer", "previewServer"]);
 
 /**
  * Why a command row's value as it holds now needs a fix, in the engine's words, or null (issue #11): a command stored

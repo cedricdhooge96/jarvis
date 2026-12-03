@@ -50,8 +50,9 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (39: issue #130, the Setup row `prFooter`, the line a PR body ends with in place of the
-/// template's footer; 38 was issue #83, the QA server's port and environment values: the Setup rows `serverEnv`
+/// (40: issue #130, the Setup row `prFooter`, the line a PR body ends with in place of the
+/// template's footer; 39 was issue #85, the QA plan's mode: the Setup row `previewServer` and the QA card's `serve`;
+/// 38 was issue #83, the QA server's port and environment values: the Setup rows `serverEnv`
 /// and `qaPort`; 37 was issue #84, the QA readiness check: the Setup row `qaReady`, the QA card's `ready` and
 /// the commands `checkQaServer` and `restartQaServer`; 36 was issue #95, a QA test's `kept` (a
 /// kept PASS's round and commit) and `why` (why a later round asks it); 35 was issue #94, the
@@ -66,7 +67,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2706,10 +2707,15 @@ mod tests {
             38,
             "8c86995583c92a49a8352a626892472f04b43588f8f78dc876cf6239f3a025c6",
         ),
-        // Issue #130: the Setup row `prFooter`, the line a PR body ends with.
+        // Issue #85: the Setup row `previewServer` and the QA card's `serve`.
         (
             39,
-            "8aff3bc9f4f2fcb2d39f2c6d4c7e3da3f8a5ded122cb9ddc50bce5985b637348",
+            "18f01cb883ebb9254a5d62ee6da37f17539b8e5c6510e3c552b284dc3e7096f5",
+        ),
+        // Issue #130: the Setup row `prFooter`, the line a PR body ends with.
+        (
+            40,
+            "e6ee76f509e0573d396aa0410354af5c829af1246f0558f70344c4006720de76",
         ),
     ];
 

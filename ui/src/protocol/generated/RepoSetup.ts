@@ -6,6 +6,7 @@ import type { DevServer } from "./DevServer";
 import type { MachineTie } from "./MachineTie";
 import type { Part } from "./Part";
 import type { PermissionMode } from "./PermissionMode";
+import type { PreviewServer } from "./PreviewServer";
 import type { QaReadyCheck } from "./QaReadyCheck";
 import type { Reviewers } from "./Reviewers";
 import type { ServerEnvValue } from "./ServerEnvValue";
@@ -81,6 +82,11 @@ serverEnv?: Array<ServerEnvValue> | null,
  * port. Absent when the layer does not set it.
  */
 qaPort?: number | null, 
+/**
+ * The production preview (issue #85, `qa_preview`): how a Worker serves a production
+ * build for a QA plan that needs one. Absent when the layer does not set it.
+ */
+previewServer?: PreviewServer | null, 
 /**
  * Who reviews the PR.
  */

@@ -6,7 +6,9 @@
 //! since issue #84 the QA readiness check (`qaReady`, [`QaReadyCheck`], a machine row: it
 //! names a file Jarvis reads), and since issue #83 the server environment values
 //! (`serverEnv`, [`ServerEnvValue`]) and the fixed QA port (`qaPort`), both machine rows
-//! (`qa_port`; the fixed port is never a Worker port). The
+//! (`qa_port`; the fixed port is never a Worker port), and since issue #85 the production
+//! preview (`previewServer`, [`PreviewServer`], a machine row: its build and start commands,
+//! which serve a QA plan that needs a production build, `qa_preview`). The
 //! step-shaped rows (merge method, merge ask, when to
 //! plan, the cherry-pick rule, the design check, the hand-off rule, the user's own instructions
 //! and the Review step) moved into their steps in user-flow P4 (`flow`; the store's schema 9
@@ -77,6 +79,7 @@ use super::host::{HostName, Machine};
 use super::ids::{InboxId, RepoName, Timestamp};
 use super::inbox::{InboxDoc, newest_of_each_repository};
 use super::qa_port::{ServerEnvValue, env_refusal, port_refusal};
+use super::qa_preview::PreviewServer;
 use super::qa_ready::QaReadyCheck;
 use super::rating::CopilotRule;
 use super::review::{ReviewSetup, ReviewerSpec};
@@ -640,6 +643,11 @@ pub struct RepoSetup {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub qa_port: Option<u16>,
+    /// The production preview (issue #85, `qa_preview`): how a Worker serves a production
+    /// build for a QA plan that needs one. Absent when the layer does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub preview_server: Option<PreviewServer>,
     /// Who reviews the PR.
     pub reviewers: Option<Reviewers>,
     /// The board: its Status words and the project fields a rating reads.
@@ -960,7 +968,7 @@ pub const COMMANDS_AT_THE_DESKTOP: &str =
 /// permission mode and the allow list; §10 rule 7, Rulings R2, R14). The Review step's
 /// reviewers are a flow's now, which `flow::changes_what_runs` keeps at the desktop (D17). The
 /// Tie (`machines`, user-flow P5) is where it runs.
-const MACHINE_ROWS: [SetupRow; 11] = [
+const MACHINE_ROWS: [SetupRow; 12] = [
     SetupRow::Install,
     SetupRow::Checks,
     SetupRow::Parts,
@@ -970,6 +978,8 @@ const MACHINE_ROWS: [SetupRow; 11] = [
     // Issue #83: what a Worker's server runs with, and the port its QA serves on.
     SetupRow::ServerEnv,
     SetupRow::QaPort,
+    // Issue #85: the commands a Worker runs to serve a production build.
+    SetupRow::PreviewServer,
     SetupRow::FilesToCopy,
     SetupRow::PermissionMode,
     SetupRow::AllowList,
@@ -1001,6 +1011,7 @@ impl RepoSetup {
             SetupRow::QaReady => self.qa_ready != other.qa_ready,
             SetupRow::ServerEnv => self.server_env != other.server_env,
             SetupRow::QaPort => self.qa_port != other.qa_port,
+            SetupRow::PreviewServer => self.preview_server != other.preview_server,
             SetupRow::PrTemplate
             | SetupRow::PrTitlePattern
             | SetupRow::PrTextChecks
@@ -1149,6 +1160,13 @@ impl RepoSetup {
             .or_else(|| checks("check", self.checks.as_deref().unwrap_or_default()))
             .or_else(|| server("the dev server", self.dev_server.as_ref()))
             .or_else(|| {
+                self.preview_server.as_ref().and_then(|preview| {
+                    named("the production preview's build".to_owned(), &preview.build).or_else(
+                        || named("the production preview's start".to_owned(), &preview.start),
+                    )
+                })
+            })
+            .or_else(|| {
                 self.parts
                     .iter()
                     .flatten()
@@ -1177,6 +1195,7 @@ impl RepoSetup {
             SetupRow::QaReady => self.qa_ready.is_some(),
             SetupRow::ServerEnv => self.server_env.is_some(),
             SetupRow::QaPort => self.qa_port.is_some(),
+            SetupRow::PreviewServer => self.preview_server.is_some(),
             SetupRow::Reviewers => self.reviewers.is_some(),
             SetupRow::Board => self.board.is_some(),
             SetupRow::PermissionMode => self.permission_mode.is_some(),
@@ -1204,6 +1223,7 @@ pub enum SetupRow {
     QaReady,
     ServerEnv,
     QaPort,
+    PreviewServer,
     Reviewers,
     Board,
     PermissionMode,
@@ -1229,6 +1249,7 @@ impl SetupRow {
             Self::QaReady => "qaReady",
             Self::ServerEnv => "serverEnv",
             Self::QaPort => "qaPort",
+            Self::PreviewServer => "previewServer",
             Self::Reviewers => "reviewers",
             Self::Board => "board",
             Self::PermissionMode => "permissionMode",
@@ -1255,6 +1276,7 @@ impl SetupRow {
             Self::QaReady => "QA readiness check",
             Self::ServerEnv => "Server environment values",
             Self::QaPort => "QA needs a fixed port",
+            Self::PreviewServer => "Production preview",
             Self::Reviewers => "Reviewers",
             Self::Board => "Board words",
             Self::PermissionMode => "Mode",
@@ -1277,6 +1299,7 @@ impl SetupRow {
                 | Self::BranchPattern
                 | Self::QaReady
                 | Self::QaPort
+                | Self::PreviewServer
                 | Self::Board
         )
     }
@@ -1400,6 +1423,7 @@ pub struct ResolvedSetup {
     pub qa_ready: Shown<Option<QaReadyCheck>>,
     pub server_env: Shown<Vec<ServerEnvValue>>,
     pub qa_port: Shown<Option<u16>>,
+    pub preview_server: Shown<Option<PreviewServer>>,
     pub reviewers: Shown<Reviewers>,
     pub board: Shown<Option<Board>>,
     pub permission_mode: Shown<PermissionMode>,
@@ -1437,6 +1461,7 @@ impl ResolvedSetup {
             qa_ready: default_row(None),
             server_env: default_row(Vec::new()),
             qa_port: default_row(None),
+            preview_server: default_row(None),
             reviewers: default_row(Reviewers::Codeowners),
             board: default_row(None),
             permission_mode: default_row(PermissionMode::SafeAuto),
@@ -1487,6 +1512,7 @@ impl ResolvedSetup {
         over!(optional qa_ready, QaReady);
         over!(server_env, ServerEnv);
         over!(optional qa_port, QaPort);
+        over!(optional preview_server, PreviewServer);
         over!(reviewers, Reviewers);
         over!(optional board, Board);
         over!(permission_mode, PermissionMode);

@@ -80,6 +80,12 @@
         "kind": "default"
       }
     },
+    "previewServer": {
+      "value": null,
+      "source": {
+        "kind": "default"
+      }
+    },
     "reviewers": {
       "value": {
         "kind": "codeowners"

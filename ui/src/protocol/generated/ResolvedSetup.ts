@@ -6,6 +6,7 @@ import type { DevServer } from "./DevServer";
 import type { MachineTie } from "./MachineTie";
 import type { Part } from "./Part";
 import type { PermissionMode } from "./PermissionMode";
+import type { PreviewServer } from "./PreviewServer";
 import type { QaReadyCheck } from "./QaReadyCheck";
 import type { Reviewers } from "./Reviewers";
 import type { ServerEnvValue } from "./ServerEnvValue";
@@ -14,4 +15,4 @@ import type { Shown } from "./Shown";
 /**
  * A repository's Setup as the rules read it: each row's value and its source.
  */
-export type ResolvedSetup = { install: Shown<Command | null>, checks: Shown<Array<Command>>, parts: Shown<Array<Part>>, devServer: Shown<DevServer | null>, filesToCopy: Shown<Array<string>>, prTemplate: Shown<string | null>, prTitlePattern: Shown<string | null>, prTextChecks: Shown<Array<string>>, prFooter: Shown<string | null>, branchPattern: Shown<string | null>, qaReady: Shown<QaReadyCheck | null>, serverEnv: Shown<Array<ServerEnvValue>>, qaPort: Shown<number | null>, reviewers: Shown<Reviewers>, board: Shown<Board | null>, permissionMode: Shown<PermissionMode>, allowList: Shown<Array<AllowEntry>>, machines: Shown<MachineTie>, };
+export type ResolvedSetup = { install: Shown<Command | null>, checks: Shown<Array<Command>>, parts: Shown<Array<Part>>, devServer: Shown<DevServer | null>, filesToCopy: Shown<Array<string>>, prTemplate: Shown<string | null>, prTitlePattern: Shown<string | null>, prTextChecks: Shown<Array<string>>, prFooter: Shown<string | null>, branchPattern: Shown<string | null>, qaReady: Shown<QaReadyCheck | null>, serverEnv: Shown<Array<ServerEnvValue>>, qaPort: Shown<number | null>, previewServer: Shown<PreviewServer | null>, reviewers: Shown<Reviewers>, board: Shown<Board | null>, permissionMode: Shown<PermissionMode>, allowList: Shown<Array<AllowEntry>>, machines: Shown<MachineTie>, };
