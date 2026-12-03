@@ -2284,13 +2284,20 @@ fn missing_approvals_ask_once_per_head() {
     assert!(merge_of(&patch.work).is_none(), "no merge");
     let next = patch.state.unwrap();
     let Question::Choice {
-        question, options, ..
+        question,
+        options,
+        merge,
+        ..
     } = &next.questions[&asked]
     else {
         panic!()
     };
     assert_eq!(question, "Merge #31 without the approval of reviewer-b?");
     assert_eq!(options[1], "Merge now without them");
+    // Issue #134: the question carries the MERGE? card's facts, so the HUD shows it in that card.
+    let merge = merge.as_ref().expect("a merge question carries its facts");
+    assert_eq!((merge.pr, merge.head.as_str()), (31, waits.head.as_str()));
+    assert_eq!(merge.approved_by, waits.approved_on_head);
     assert_eq!(apply_at(&next, &inbox, &read), None, "once per head");
 }
 
@@ -2507,10 +2514,15 @@ fn review_null_with_an_approval_asks_never_merges() {
 
     assert!(merge_of(&patch.work).is_none());
     assert_eq!(patch.asked.len(), 1);
-    let Question::Choice { question, .. } = &patch.state.unwrap().questions[&patch.asked[0]] else {
+    let Question::Choice {
+        question, merge, ..
+    } = &patch.state.unwrap().questions[&patch.asked[0]]
+    else {
         panic!()
     };
     assert!(question.ends_with("needs no review here. Merge it with reviewer-a' approval?"));
+    // Issue #134: it shows in the MERGE? card, so it carries the card's facts.
+    assert_eq!(merge.as_ref().map(|facts| facts.pr), Some(31));
 }
 
 #[test]

@@ -168,3 +168,45 @@ test("the card is named by the Item's title", () => {
 
   expect(screen.getByRole("article", { name: "Retry failed exports" })).toBeTruthy();
 });
+
+/** Issue #134: the parity MERGE? Question of #206, asked as the engine asks a merge with a missing approval. */
+function withoutApproval() {
+  const { question, item } = parityCard(ID);
+  return {
+    question: {
+      ...question,
+      id: "merge-acme-demo-206-f1f1f1f1f1f1",
+      question: "Merge #120 without the approval of reviewer-b?",
+      recommended: "Wait for their approval",
+      options: ["Wait for their approval", "Merge now without them"],
+    } as StoredQuestion,
+    item,
+  };
+}
+
+test("a merge question without an approval shows in the merge card, with its question and its own options", async () => {
+  const { question, item } = withoutApproval();
+  const { card, docs } = renderCard({ question, item });
+
+  expect(card.textContent).toContain("MERGE? · #206 · PR #120");
+  expect(within(card).getByText("Merge #120 without the approval of reviewer-b?")).toBeTruthy();
+  expect(within(card).getAllByRole("listitem")).toHaveLength(4);
+  const buttons = within(card).getAllByRole("button");
+  expect(buttons.map((button) => [button.textContent, button.dataset["option"]])).toEqual([
+    ["Wait for their approval", "0"],
+    ["Merge now without them", "1"],
+  ]);
+
+  await act(async () => fireEvent.click(buttons[1] as HTMLElement));
+  await waitFor(() => expect(docs).toHaveLength(1));
+  expect(docs[0]).toMatchObject({ kind: "answer", question: question.id, answer: "Merge now without them" });
+});
+
+test("the recommended answer wears the primary button, whatever its place", () => {
+  const plainButtons = within(renderCard(parityCard(ID)).card).getAllByRole("button");
+  const [plainPrimary, plainDim] = [plainButtons[0]?.className, plainButtons[1]?.className];
+  unmountAll();
+
+  const [first, second] = within(renderCard(withoutApproval()).card).getAllByRole("button");
+  expect([first?.className, second?.className]).toEqual([plainPrimary, plainDim]);
+});

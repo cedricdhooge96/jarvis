@@ -30,11 +30,20 @@ export type MergeCard = {
   prUrl: string;
   /** The PR's files: `prUrl` + "/files". */
   diffUrl: string;
-  /** The answer the Merge button sends: the first option, `Merge now` (R2). */
-  merge: string;
-  /** The answer the Wait button sends: the second option. */
-  wait: string;
+  /**
+   * The question the card asks when it is not the plain "Merge #120?" (issue #134: a merge without an approval, a PR that
+   * needs no review); null for the plain one, which its head already says.
+   */
+  ask: string | null;
+  /** The card's answers, one button each, in the Question's order. */
+  answers: MergeAnswer[];
 };
+
+/** One button of the card: the text it sends, the label it shows and whether the engine recommends it. */
+export type MergeAnswer = { text: string; label: string; recommended: boolean };
+
+/** The wire's option that merges at the head; its button reads `Merge` (R2). */
+const MERGE_NOW = "Merge now";
 
 /** "a", "a and b", "a, b and c". */
 function listed(names: readonly string[]): string {
@@ -94,7 +103,20 @@ function rowsOf(facts: MergeFacts): CheckRow[] {
   ];
 }
 
-/** Null for a Question with no `merge` block: it stays a plain card. */
+/** The card's answers: each option as a button, `Merge now` reading `Merge` (R2), any other option in its own words. */
+function answersOf(question: Extract<StoredQuestion, { kind: "choice" }>): MergeAnswer[] {
+  return question.options.map((text) => ({
+    text,
+    label: text === MERGE_NOW ? "Merge" : text,
+    // A card with no recommendation (an older engine's) keeps its first answer primary, as the Merge button always was.
+    recommended: text === (question.recommended ?? question.options[0]),
+  }));
+}
+
+/**
+ * Null for a Question with no `merge` block: it stays a plain card. A merge question carries the block whatever it asks
+ * (issue #134), so "Merge #31 without the approval of X?" shows in this card, with its own options.
+ */
 export function mergeCard(question: StoredQuestion, item: StoredItem | undefined): MergeCard | null {
   // The same rule as the cell's word (`askKind`), so the card and the cell cannot drift.
   if (askKind(question) !== "merge" || question.kind !== "choice" || !question.merge) {
@@ -111,7 +133,7 @@ export function mergeCard(question: StoredQuestion, item: StoredItem | undefined
     note: facts.onlyCheck ? "You are the only check." : null,
     prUrl: facts.url,
     diffUrl: `${facts.url}/files`,
-    merge: question.options[0] ?? "",
-    wait: question.options[1] ?? "",
+    ask: question.question === `Merge #${facts.pr}?` ? null : question.question,
+    answers: answersOf(question),
   };
 }
