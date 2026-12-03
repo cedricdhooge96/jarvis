@@ -114,7 +114,7 @@ export function PairGate({ pairing, reload, host = window.location.hostname, chi
       );
     case "out-of-date":
       return (
-        <PairFrame>
+        <PairFrame hudState="out-of-date">
           <Pane as="div">
             <Pane.Note tone="danger" role="alert">
               {PAGE_OUT_OF_DATE_TEXT}
@@ -129,10 +129,10 @@ export function PairGate({ pairing, reload, host = window.location.hostname, chi
 }
 
 /** The pair screen's page: the name and its heading over its one pane. */
-function PairFrame({ children }: { children: ReactNode }) {
+function PairFrame({ children, hudState }: { children: ReactNode; hudState?: string }) {
   const titleId = useId();
   return (
-    <main className="mx-auto flex h-full max-w-md flex-col justify-center gap-4 overflow-y-auto px-4 py-6" aria-labelledby={titleId} data-view="pair">
+    <main className="mx-auto flex h-full max-w-md flex-col justify-center gap-4 overflow-y-auto px-4 py-6" aria-labelledby={titleId} data-view="pair" data-hud-state={hudState}>
       {/* Board 7.5's phone bar: the name, and "pair" at the line's end. */}
       <div className="flex items-baseline justify-between gap-4">
         <Wordmark />

@@ -255,10 +255,15 @@ impl Engine {
 
 impl Drop for Engine {
     /// The runner is the actor's too: the results it holds must go with the test, or a
-    /// failed test's actor waits on its own queue and the runtime never shuts down.
+    /// failed test's actor waits on its own queue and the runtime never shuts down. The
+    /// executor's results too: they hold the same queue, and a failed test left the job to hang
+    /// until CI's 45-minute cut.
     fn drop(&mut self) {
         if let Ok(mut handed) = self.runner.handed.lock() {
             handed.clear();
+        }
+        if let Ok(mut executor) = self.runner.executor.lock() {
+            executor.take();
         }
     }
 }

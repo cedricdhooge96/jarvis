@@ -42,8 +42,9 @@ function hud(): HTMLElement {
   return root;
 }
 
+/** The counts line's counts, without its closing "updated hh:mm" (issue #153). */
 function counts(): string {
-  return document.querySelector("[data-part=counts]")?.textContent ?? "";
+  return (document.querySelector("[data-part=counts]")?.textContent ?? "").replace(/ · updated \d\d:\d\d$/, "");
 }
 
 // The reactor reads no clock since the countdown went (user-flow P3 Task 11); the clock's tick still re-renders no Hive.
@@ -71,7 +72,7 @@ test("Reactor draws the group arcs and the plan windows", async () => {
 test("each count keeps its number and word on one line: a narrow line breaks between them", async () => {
   mountApp({ fixture: seeded({ items: GROUPED_ITEMS, questions: { "acme-demo-101-1": SAMPLES.choice } }) });
   await screen.findByTestId("core");
-  const pairs = [...document.querySelectorAll<HTMLElement>("[data-part=counts] > span")];
+  const pairs = [...document.querySelectorAll<HTMLElement>("[data-part=counts] > span:not([data-part=updated])")];
   expect(pairs.map((pair) => pair.textContent?.replace(/^\d+ /, ""))).toEqual(["need you", "working", "waiting", "blocked", "done today"]);
   expect(pairs.map((pair) => getComputedStyle(pair).whiteSpace)).toEqual(Array(5).fill("nowrap"));
 });
@@ -255,4 +256,10 @@ test("keeps the tick ring and no usage line while Jarvis has written no snapshot
   expect(hud().dataset["usage"]).toBeUndefined();
   expect(document.querySelector("[data-part=usage]")).toBeNull();
   expect(dashOf("usage-5h").dash).toBe("0 2000");
+});
+
+test("the counts line ends with the time of the last snapshot, so a frozen page shows", async () => {
+  mountApp({ fixture: seeded({ items: { "acme-demo-101": SAMPLES.item } }) });
+  await screen.findByTestId("core");
+  expect(document.querySelector("[data-part=counts]")?.textContent).toMatch(/ · updated \d\d:\d\d$/);
 });
