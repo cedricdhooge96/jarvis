@@ -1,8 +1,9 @@
-//! Task 6c (spec §8.6): a Worker's FAIL, its held escalation and hand-over note, the ceiling
-//! card and its answers, `retry`'s step, an Agent's and a cherry-pick's own counts.
+//! Task 6c (spec §8.6): a Worker's FAIL, its held escalation and hand-over note, the stop at
+//! the ceiling (issue #108: no card past it; an older store's card is refused), `retry`'s step,
+//! an Agent's and a cherry-pick's own counts.
 
 use super::*;
-use crate::domain::item::{ItemNumber, PendingWork};
+use crate::domain::item::PendingWork;
 use crate::domain::question::Question;
 use crate::domain::routing::{CardAnswer, Route, RoutingEvent, Trigger};
 
@@ -36,6 +37,33 @@ fn third_fail() -> (Patch, BTreeMap<InboxId, InboxDoc>, Vec<HudState>) {
     (third, inbox, vec![one, two])
 }
 
+/// `state` (Item 15 blocked at its cell) with an older store's open ceiling card offering
+/// `c4/high`, as a store from before issue #108 holds it, and the card's id.
+fn stored_card(state: &HudState) -> (HudState, QuestionId) {
+    let mut state = state.clone();
+    let card: Question = serde_json::from_value(json!({
+        "kind": "choice",
+        "item": ITEM,
+        "question": "#15 stopped on opus/high: the migration conflicts. Try once on fable/high?",
+        "recommended": "Leave it blocked",
+        "evidence": "",
+        "options": ["Leave it blocked", "Try once on fable/high"],
+        "draft": null,
+        "askedAt": "2026-11-01T12:00:00.000Z"
+    }))
+    .unwrap();
+    let qid = qid("ceiling-acme-demo-15-1");
+    state.questions.insert(qid.clone(), card);
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    item.route.as_mut().unwrap().stored_offer(
+        cell("c4/high"),
+        Trigger::Blocked,
+        "the migration conflicts",
+        TEXT,
+    );
+    (state, qid)
+}
+
 /// The answer `text` to Item 15's open ceiling card `qid` in `state`, taken.
 fn answered(
     state: &HudState,
@@ -51,8 +79,9 @@ fn answered(
     (patch, inbox)
 }
 
+/// Issue #108: the third FAIL stops the Item at the ceiling, with no card past it.
 #[test]
-fn the_third_try_is_the_last_then_the_ceiling_card() {
+fn the_third_try_is_the_last_then_the_item_stops() {
     let (third, _, tries) = third_fail();
 
     assert_eq!(
@@ -70,95 +99,41 @@ fn the_third_try_is_the_last_then_the_ceiling_card() {
         "no third escalation: {:?}",
         third.work
     );
-    assert_eq!(
-        third
-            .asked
-            .iter()
-            .map(QuestionId::as_str)
-            .collect::<Vec<_>>(),
-        ["ceiling-acme-demo-15-1"]
-    );
+    assert!(third.asked.is_empty(), "no card: {:?}", third.asked);
     let next = third.state.unwrap();
     assert_eq!(
         next.items[&item_id(ITEM)].next.as_deref(),
         Some("the migration conflicts (stopped at opus/high)")
     );
-}
-
-/// The ceiling card past `c3/high` offers `c4/high` with the billing sentence as its
-/// evidence, exactly as the HUD's sample card (`question-choice-ceiling.json`) shows it.
-#[test]
-fn a_c4_step_card_states_the_billing_sentence() {
-    let sample: Question = serde_json::from_str(include_str!(
-        "../../../../../fixtures/samples/question-choice-ceiling.json"
-    ))
-    .unwrap();
-    let (mut state, _) = running_on_the_cell("c3/high");
-    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
-    item.n = ItemNumber::Int(101);
-
-    let card = crate::domain::commands::ceiling_card(
-        &item_id("acme-demo-101"),
-        item,
-        "the migration conflicts with #4",
-        (cell("c4/high"), None),
-        crate::domain::inbox::UsageRules::default(),
-        &at("2026-11-12T10:30:00Z"),
-    )
-    .unwrap();
-
-    assert_eq!(card, sample);
-}
-
-#[test]
-fn a_request_items_card_names_req_k() {
-    let (mut state, _) = running_on_the_cell("c2/high");
-    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
-    item.n = ItemNumber::Text("req-1".to_owned());
-
-    let card = crate::domain::commands::ceiling_card(
-        &item_id(ITEM),
-        item,
-        "no tests run",
-        (cell("c3/high"), None),
-        crate::domain::inbox::UsageRules::default(),
-        &now(),
-    )
-    .unwrap();
-
-    let Question::Choice { question, .. } = card else {
-        panic!("a choice");
-    };
-    assert_eq!(
-        question,
-        "req-1 stopped on sonnet/high: no tests run. Try once on opus/high?"
+    assert!(
+        !next
+            .questions
+            .keys()
+            .any(|qid| qid.as_str().starts_with("ceiling-")),
+        "{:?}",
+        next.questions.keys()
     );
 }
 
+/// Issue #108: an older store's ceiling card's "Try once" is refused: nothing starts, the
+/// offer goes, the Item stays blocked, and the answer says to raise the ceiling instead.
 #[test]
-fn try_once_starts_past_the_ceiling_for_that_item_only() {
+fn an_older_cards_try_once_is_refused_and_starts_nothing() {
     let (third, inbox, _) = third_fail();
-    let card = third.asked[0].clone();
-    let asked = third.state.unwrap();
+    let (asked, card) = stored_card(&third.state.unwrap());
 
-    let (patch, inbox) = answered(&asked, &inbox, &card, "Try once on fable/high");
+    let (patch, _) = answered(&asked, &inbox, &card, "Try once on fable/high");
 
-    let (_, then) = stop_of(&patch);
-    assert!(
-        matches!(
-            then,
-            Some(Work::Dispatch {
-                kind: StartKind::Escalation { .. },
-                ..
-            })
-        ),
-        "{then:?}"
+    assert_eq!(patch.work, Vec::<Work>::new());
+    assert_eq!(
+        note_of_any(patch.inbox.values().next().unwrap()),
+        Some(crate::domain::answers::CEILING_REFUSED)
     );
     assert!(
         patch.events.iter().any(|line| matches!(
             line.event,
             RoutingEvent::Card {
-                answer: Some(CardAnswer::Yes),
+                answer: Some(CardAnswer::No),
                 ..
             }
         )),
@@ -166,179 +141,45 @@ fn try_once_starts_past_the_ceiling_for_that_item_only() {
         patch.events
     );
     let next = patch.state.unwrap();
-    assert_eq!(next.items[&item_id(ITEM)].tier, Some(cell("c4/high")));
+    assert_eq!(next.items[&item_id(ITEM)].class, Class::Blocked);
+    assert_eq!(next.items[&item_id(ITEM)].tier, Some(cell("c3/high")));
     assert_eq!(
-        next.items[&item_id("acme-demo-16")].tier,
-        asked.items[&item_id("acme-demo-16")].tier,
-        "the other Item keeps its cell"
-    );
-    // The card's answer is the routing's, never one of the new session's `{answers}`.
-    let facts = crate::domain::worker::start_facts(
-        &next,
-        &inbox,
-        &item_id(ITEM),
-        None,
-        &StartKind::Escalation {
-            reason: "the migration conflicts".to_owned(),
-        },
-    )
-    .unwrap();
-    assert!(
-        facts
-            .answers
-            .iter()
-            .all(|answer| !answer.answer.starts_with("Try once")),
-        "{:?}",
-        facts.answers
-    );
-    let ran = landed(&next, &inbox);
-    let route = route_of(&ran);
-    assert_eq!(
-        (route.granted(), route.escalations()),
-        (Some(cell("c4/high")), 2),
-        "granted, not counted"
-    );
-    assert_eq!(
-        lines_of(
-            &ran,
-            ITEM,
-            "retried on fable/high: blocked: the migration conflicts"
-        ),
-        1
+        (route_of(&next).offered(), route_of(&next).pending()),
+        (None, None)
     );
 }
 
-/// From the card past `c3/high`: each Yes, its session landed, then its FAIL.
-fn yes_then_fail(
-    state: &HudState,
-    inbox: &BTreeMap<InboxId, InboxDoc>,
-    card: &QuestionId,
-    option: &str,
-) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
-    let (yes, inbox) = answered(state, inbox, card, option);
-    let ran = landed(&yes.state.unwrap(), &inbox);
-    (failed_again(&ran, &inbox), inbox)
-}
-
+/// Issue #108: a `retry` at the ceiling starts nothing and says how to go higher.
 #[test]
-fn c4_high_failing_offers_xhigh_then_max_then_nothing() {
+fn retry_at_the_ceiling_notes_nothing_above() {
     let (third, inbox, _) = third_fail();
-    let mut card = third.asked[0].clone();
-    let mut state = third.state.unwrap();
-    let mut inbox = inbox;
-    let mut offers = Vec::new();
-    for option in ["Try once on fable/high", "Try once on fable/xhigh"] {
-        let (fail, next_inbox) = yes_then_fail(&state, &inbox, &card, option);
-        card = fail.asked[0].clone();
-        state = fail.state.unwrap();
-        inbox = next_inbox;
-        let Question::Choice { options, .. } = &state.questions[&card] else {
-            panic!("a choice");
-        };
-        offers.push(options[1].clone());
-    }
-    assert_eq!(offers, ["Try once on fable/xhigh", "Try once on fable/max"]);
-
-    let (last, _) = yes_then_fail(&state, &inbox, &card, "Try once on fable/max");
-
-    assert!(
-        last.asked.is_empty(),
-        "nothing past c4/max: {:?}",
-        last.asked
-    );
-    assert!(last.work.is_empty(), "{:?}", last.work);
-    assert_eq!(
-        last.state.unwrap().items[&item_id(ITEM)].next.as_deref(),
-        Some("the migration conflicts (stopped at fable/max)")
-    );
-}
-
-#[test]
-fn retry_at_c4_max_notes_nothing_above() {
-    let (mut state, inbox) = running_on_the_cell("c3/high");
-    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
-    let mut route = item.route.clone().unwrap();
-    route.offer(cell("c4/max"), Trigger::Blocked, "stuck", "");
-    route.grant();
-    route.start_made(
-        &crate::domain::repo_settings::RepoSettings::defaults().bounds(),
-        &now(),
-    );
-    route.start_landed();
-    item.tier = Some(route.current());
-    item.route = Some(route);
-    item.class = Class::Blocked;
-    item.next = Some("stuck (stopped at fable/max)".to_owned());
-    item.worker.as_mut().unwrap().state = WorkerState::Failed;
+    let state = third.state.unwrap();
     let (doc_id, retry) = command("retry", Some(ITEM));
 
     let patch = taken_patch(&state, &inbox, &doc_id, &retry);
 
     assert_eq!(
         note_of_any(&patch.inbox[&doc_id]),
-        Some("nothing above fable/max")
+        Some("nothing above opus/high within the highest model: raise it in Settings to go higher")
     );
     assert_eq!(patch.work, Vec::<Work>::new());
-    assert_eq!(patch.state, None, "the Item stays blocked with its line");
+    assert!(patch.asked.is_empty(), "{:?}", patch.asked);
 }
 
 #[test]
-fn leave_it_blocked_is_taken_and_retry_asks_again() {
-    let (state, inbox) = running_on_the_cell("c3/high");
-    let (blocked, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), TEXT, None));
-    let card = blocked.asked[0].clone();
-    let asked = blocked.state.unwrap();
+fn an_older_cards_leave_it_blocked_is_taken_with_no_note() {
+    let (third, inbox, _) = third_fail();
+    let (asked, card) = stored_card(&third.state.unwrap());
 
-    let (patch, inbox) = answered(&asked, &inbox, &card, "Leave it blocked");
+    let (patch, _) = answered(&asked, &inbox, &card, "Leave it blocked");
 
     assert!(patch.work.is_empty(), "{:?}", patch.work);
+    assert_eq!(note_of_any(patch.inbox.values().next().unwrap()), None);
     let left = patch.state.unwrap();
     assert_eq!(left.items[&item_id(ITEM)].class, Class::Blocked);
     assert_eq!(route_of(&left).offered(), None);
-    let (doc_id, retry) = command("retry", Some(ITEM));
-    let again = taken_patch(&left, &inbox, &doc_id, &retry);
-    assert_eq!(note_of_any(&again.inbox[&doc_id]), None);
-    assert_eq!(
-        again
-            .asked
-            .iter()
-            .map(QuestionId::as_str)
-            .collect::<Vec<_>>(),
-        ["ceiling-acme-demo-15-2"]
-    );
-    assert!(again.work.is_empty(), "{:?}", again.work);
-    // The card names the bare reason once (review I3), never its "(stopped at …)" line.
-    let asked_again = again.state.unwrap();
-    let second = qid("ceiling-acme-demo-15-2");
-    let Question::Choice { question, .. } = &asked_again.questions[&second] else {
-        panic!("a choice");
-    };
-    assert_eq!(
-        question,
-        "#15 stopped on opus/high: the migration conflicts. Try once on fable/high?"
-    );
-    // Its "Try once" hands the failed turn's last message over (review I2).
-    let mut inbox = inbox;
-    inbox.extend(again.inbox.clone());
-    let (yes, _) = answered(&asked_again, &inbox, &second, "Try once on fable/high");
-    let granted = yes.state.unwrap();
-    let pending = crate::domain::worker::handover_of(&granted.items[&item_id(ITEM)]).unwrap();
-    assert_eq!(
-        (pending.reason(), pending.last()),
-        ("the migration conflicts", TEXT)
-    );
-
-    // Other text is asked again under a new id.
-    let (other, _) = answered(&asked, &inbox, &card, "maybe later");
-    assert_eq!(
-        note_of_any(other.inbox.values().next().unwrap()),
-        Some("answer one of the options")
-    );
-    assert_eq!(other.asked.len(), 1);
 }
 
-/// A restart the engine died in hands the same start out again (`PendingWork::Restart`): its
-/// fill reads the same note from the route, and its landing spends it once.
 #[test]
 fn the_new_session_gets_the_handover_note_once_across_a_restart() {
     let (state, inbox) = running();
@@ -440,42 +281,6 @@ fn under_the_write_guard_an_escalation_is_a_would_start_line() {
     );
 }
 
-/// Review Focus 8: under the write guard the ceiling card's Yes is a "would start" line, the
-/// grant waiting on the route, logged as held.
-#[test]
-fn under_the_write_guard_the_ceiling_cards_yes_is_a_would_start_line() {
-    let (state, inbox) = running_on_the_cell("c3/high");
-    let (blocked, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), TEXT, None));
-    let card = blocked.asked[0].clone();
-    let asked = blocked.state.unwrap();
-    let (doc_id, yes) = answer_to(&asked, &card, "Try once on fable/high");
-
-    let patch = taken_guarded(&asked, &inbox, &doc_id, &yes);
-
-    assert_eq!(patch.work, Vec::<Work>::new());
-    let next = patch.state.unwrap();
-    assert_eq!(
-        next.items[&item_id(ITEM)].next.as_deref(),
-        Some("would start gh-15")
-    );
-    let pending = route_of(&next).pending().unwrap();
-    assert_eq!(
-        (pending.target(), pending.is_granted()),
-        (cell("c4/high"), true)
-    );
-    assert!(
-        patch.events.iter().any(|line| matches!(
-            line.event,
-            RoutingEvent::Held {
-                held: crate::domain::routing::HeldBy::Guard,
-                ..
-            }
-        )),
-        "{:?}",
-        patch.events
-    );
-}
-
 #[test]
 fn a_cherry_picks_blocked_before_its_pr_counts_on_its_own_route() {
     let (mut state, inbox) = running();
@@ -526,15 +331,13 @@ fn a_cherry_picks_blocked_before_its_pr_counts_on_its_own_route() {
     );
 }
 
-/// A card and the start it offers belong to the try that failed: once a message resumed that
-/// Worker and its session ended `PR:`, the route waits on nothing and a later "Try once" is
-/// `superseded`.
+/// An older store's card belongs to the try that failed: once a message resumed that Worker
+/// and its session ended `PR:`, the route waits on nothing and a later answer is `superseded`.
 #[test]
 fn a_pr_after_the_card_supersedes_its_try_once() {
     let (state, inbox) = running_on_the_cell("c3/high");
     let (blocked, inbox) = through_the_no(&state, &inbox, &polled(ended_row(), TEXT, None));
-    let card = blocked.asked[0].clone();
-    let mut resumed = blocked.state.unwrap();
+    let (mut resumed, card) = stored_card(&blocked.state.unwrap());
     let worker = resumed
         .items
         .get_mut(&item_id(ITEM))
@@ -622,8 +425,8 @@ fn settled(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> HudState {
 }
 
 /// Review I1: a ceiling lowered after the FAIL moves the route's next cell, never the cell the
-/// session ran on: `retry`'s card names `opus/high` and offers `fable/high`, never the cell
-/// that just failed.
+/// session ran on: `retry` names `opus/high`, and nothing is above it within the ceiling
+/// (issue #108).
 #[test]
 fn retry_after_a_lowered_ceiling_steps_from_the_cell_that_ran() {
     let (state, inbox) = running_on_the_cell("c3/high");
@@ -637,14 +440,11 @@ fn retry_after_a_lowered_ceiling_steps_from_the_cell_that_ran() {
 
     let patch = taken_patch(&lowered, &inbox, &doc_id, &retry);
 
-    let next = patch.state.unwrap();
-    let Question::Choice { question, .. } = &next.questions[&patch.asked[0]] else {
-        panic!("a choice");
-    };
     assert_eq!(
-        question,
-        "#15 stopped on opus/high: the migration conflicts. Try once on fable/high?"
+        note_of_any(&patch.inbox[&doc_id]),
+        Some("nothing above opus/high within the highest model: raise it in Settings to go higher")
     );
+    assert!(patch.asked.is_empty(), "{:?}", patch.asked);
 }
 
 /// Review I1: a ceiling raised after the FAIL lets `retry` step from the cell the session ran
@@ -691,36 +491,8 @@ fn retry_after_a_raised_ceiling_steps_from_the_cell_that_ran() {
     );
 }
 
-/// The card's question carries the reason as the note does: its first 1 KiB.
-#[test]
-fn the_cards_question_caps_the_reason_at_the_notes_cap() {
-    let (state, _) = running_on_the_cell("c3/high");
-    let long = "x".repeat(3000);
-
-    let card = crate::domain::commands::ceiling_card(
-        &item_id(ITEM),
-        &state.items[&item_id(ITEM)],
-        &long,
-        (cell("c4/high"), None),
-        crate::domain::inbox::UsageRules::default(),
-        &now(),
-    )
-    .unwrap();
-
-    let Question::Choice { question, .. } = card else {
-        panic!("a choice");
-    };
-    assert_eq!(
-        question,
-        format!(
-            "#15 stopped on opus/high: {}. Try once on fable/high?",
-            "x".repeat(1024)
-        )
-    );
-}
-
 /// Task 6c's re-review (debt a): after a FAIL, a Worker resumed in place that blocks right after
-/// the user's Deny blocks with no step, and a `retry` names that block's reason, never the
+/// the user's Deny blocks with no step, and a `retry` keeps that block's reason, never the
 /// FAIL's.
 #[test]
 fn a_deny_block_after_a_fail_names_its_own_reason_on_retry() {
@@ -754,13 +526,11 @@ fn a_deny_block_after_a_fail_names_its_own_reason_on_retry() {
 
     let patch = taken_patch(&next, &inbox, &doc_id, &retry);
 
-    let asked = patch.state.unwrap();
-    let Question::Choice { question, .. } = &asked.questions[&patch.asked[0]] else {
-        panic!("a choice");
-    };
+    assert!(patch.asked.is_empty(), "{:?}", patch.asked);
     assert_eq!(
-        question,
-        "#15 stopped on opus/high: the check needs left-pad. Try once on fable/high?"
+        route_of(&next).failed_for(),
+        Some("the check needs left-pad"),
+        "the block's own reason stays"
     );
 }
 
@@ -789,22 +559,18 @@ fn a_resumed_workers_next_result_drops_the_old_last_message() {
     assert_eq!(worker_of(&patch.state.unwrap(), ITEM).last_message, None);
 }
 
-/// Task 6d (spec §8.6): a fix for the session the ceiling card's "Try once" started never
+/// Task 6d (spec §8.6): a fix for the session an older store's ceiling card granted never
 /// resumes it: the old row is stopped and a new session starts on the PR's branch on the fix
 /// round's cell (`c1/medium`, the rated cell), the grant ended, so a "try once" never runs a
 /// second time through a fix.
 #[test]
 fn a_fix_for_a_granted_session_starts_a_new_session_on_the_fix_cell() {
-    let (third, inbox, _) = third_fail();
-    let card = third.asked[0].clone();
-    let (yes, inbox) = answered(
-        &third.state.unwrap(),
-        &inbox,
-        &card,
-        "Try once on fable/high",
+    let (granted, inbox) = granted_session();
+    assert_eq!(
+        route_of(&granted).granted(),
+        Some(cell("c3/high")),
+        "within the ceiling (issue #108)"
     );
-    let granted = landed(&yes.state.unwrap(), &inbox);
-    assert_eq!(route_of(&granted).granted(), Some(cell("c4/high")));
     let opened = ready_and_published(&granted, &inbox, 31);
     let thread = result(
         START,
@@ -859,20 +625,32 @@ fn a_fix_for_a_granted_session_starts_a_new_session_on_the_fix_cell() {
     );
 }
 
-/// The granted session (the ceiling card's "Try once" on `c4/high`), landed.
+/// The granted session of an older store (its ceiling card's "Try once" on `c4/high`, taken
+/// before issue #108), its start committed now and landed: within the ceiling, `c3/high`.
 fn granted_session() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
-    let (third, inbox) = {
-        let (third, inbox, _) = third_fail();
-        (third, inbox)
-    };
-    let card = third.asked[0].clone();
-    let (yes, inbox) = answered(
-        &third.state.unwrap(),
+    let (third, inbox, _) = third_fail();
+    let (mut state, _) = stored_card(&third.state.unwrap());
+    state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .route
+        .as_mut()
+        .unwrap()
+        .stored_grant();
+    let mut next = state.clone();
+    let it = next.items.get_mut(&item_id(ITEM)).unwrap();
+    crate::domain::commands::escalate(
+        &item_id(ITEM),
+        it,
+        "the migration conflicts",
+        None,
         &inbox,
-        &card,
-        "Try once on fable/high",
+        &now(),
+        crate::domain::flow::PlanRule::RatingAsks,
     );
-    (landed(&yes.state.unwrap(), &inbox), inbox)
+    crate::domain::worker::routes_committed(&state, &mut next, &inbox, &now());
+    (landed(&next, &inbox), inbox)
 }
 
 /// Review I1 of Task 6d (the user's rule: no Worker runs above the ceiling without a Yes on its
@@ -918,29 +696,6 @@ fn a_retry_after_the_granted_sessions_pr_closed_starts_on_the_clamped_cell() {
     );
     let next = patch.state.unwrap();
     assert_eq!(next.items[&item_id(ITEM)].tier, Some(cell("c3/high")));
-}
-
-/// Review I1 of Task 6d: the grant covers its own session's restart before that session ended
-/// (Task 3b's ruling): a start with nothing pending made while it runs stays on `c4/high`.
-#[test]
-fn the_granted_sessions_own_restart_mid_try_stays_on_the_grant() {
-    let (granted, inbox) = granted_session();
-    let mut next = granted.clone();
-    let it = next.items.get_mut(&item_id(ITEM)).unwrap();
-    crate::domain::commands::restart(
-        &item_id(ITEM),
-        it,
-        StartKind::First,
-        None,
-        &inbox,
-        &now(),
-        crate::domain::flow::PlanRule::RatingAsks,
-    );
-
-    crate::domain::worker::routes_committed(&granted, &mut next, &inbox, &now());
-
-    assert_eq!(next.items[&item_id(ITEM)].tier, Some(cell("c4/high")));
-    assert_eq!(route_of(&next).current(), cell("c4/high"));
 }
 
 /// A message `text` to Item 15, untaken.
@@ -998,22 +753,6 @@ fn granted_pr() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         .unwrap();
     pr.head_ref = Some("gh-15".to_owned());
     (opened, inbox)
-}
-
-/// The final wave's T5: the granted session's `PR:` ends the grant (`Route::moved_on`), so the
-/// next start's cell is the clamped one; but while that session's Worker is the Item's, the
-/// Item shows the cell it ran on, `c4/high`, not the next start's.
-#[test]
-fn the_granted_sessions_item_shows_the_cell_it_ran_on_after_its_pr() {
-    let (opened, _) = granted_pr();
-
-    let item = &opened.items[&item_id(ITEM)];
-    assert_eq!(
-        route_of(&opened).current(),
-        cell("c3/high"),
-        "the next start's"
-    );
-    assert_eq!(item.tier, Some(cell("c4/high")));
 }
 
 /// Review I2 of Task 6d (a message is no Yes on the card): a message to the ended granted

@@ -30,8 +30,7 @@ use super::design::OWN_DESIGN_VALUE;
 use super::ids::ItemId;
 use super::item::{GateWord, Gates, Item};
 use super::rating::Design;
-use super::repo_settings::RepoSettings;
-use super::routing::{RoutedRole, role_tier};
+use super::routing::{Bounds, RoutedRole, role_tier};
 use super::template::{TemplateError, fill};
 
 /// The check's prompt: `engine/prompts/design-check.md`, with 3A-U6's local copy and the
@@ -352,16 +351,12 @@ pub const CHECK_BUDGET: UsdCap = UsdCap { cents: 100 };
 pub const CHECK_COST_CAP_STOP: &str = "design check stopped at its cost cap";
 
 /// The check's call: the routing's cell for it ([`RoutedRole::DesignCheck`], `c3/medium`,
-/// spec §8.4; neither bound binds a one-shot call), a text answer (no schema), `Read` and the
+/// spec §8.4) within the repository's `bounds` (issue #108), a text answer (no schema), `Read` and the
 /// PR's two `gh` reads with the `gh` login kept ([`ToolPolicy::design_check`], claims F and
 /// F2), with [`CHECK_BUDGET`]. The prompt goes on stdin.
 #[must_use]
-pub(crate) fn check_call() -> AgentCall {
-    let tier = role_tier(
-        RoutedRole::DesignCheck,
-        &RepoSettings::defaults().bounds(),
-        None,
-    );
+pub(crate) fn check_call(bounds: &Bounds) -> AgentCall {
+    let tier = role_tier(RoutedRole::DesignCheck, bounds, None);
     AgentCall {
         class: tier.class,
         effort: Some(tier.effort),

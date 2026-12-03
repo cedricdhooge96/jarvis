@@ -1531,7 +1531,7 @@ mod worker_blocked {
     }
 
     /// An Opus Worker after the Sonnet's No reports the same reason: no proposal again,
-    /// the FAIL at once: at the ceiling (`c3/high`), blocked with the ceiling card.
+    /// the FAIL at once: at the ceiling (`c3/high`), blocked with no card (issue #108).
     #[test]
     fn a_reason_already_answered_no_skips_the_proposal() {
         let (state, inbox) = running();
@@ -1558,8 +1558,8 @@ mod worker_blocked {
                 .iter()
                 .map(QuestionId::as_str)
                 .collect::<Vec<_>>(),
-            ["ceiling-acme-demo-15-1"],
-            "no proposal: the ceiling card"
+            Vec::<&str>::new(),
+            "no proposal, and no card past the ceiling (issue #108)"
         );
         let next = patch.state.unwrap();
         let item = &next.items[&item_id(ITEM)];

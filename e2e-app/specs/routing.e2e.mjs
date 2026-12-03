@@ -26,7 +26,7 @@ import {
 // - #31 rates `c2/high` (few files, named, extend, no risk); its first Worker ends `BLOCKED:`, the
 //   escalation is a fresh session one class up at high (`c3/high`), whose `READY:` the engine
 //   publishes (user-flow P1 Task 10).
-// - #32 rates `c3/high` (`risk: guard`), the default ceiling: its `BLOCKED:` asks the ceiling card.
+// - #32 rates `c3/high` (`risk: guard`), the default ceiling: its `BLOCKED:` stops it, no card (issue #108).
 // - #33 rates `c3/medium` (many files): its start asks the window card.
 
 const REPO = "acme/demo";
@@ -34,10 +34,6 @@ const REPO = "acme/demo";
 /** The window card's lead and its evidence (`domain::routing::window_question`): the readings' reset is 2100-01-01. */
 const WEEK = "The week is at 85 %.";
 const RESETS = "resets 2100-01-01 00:00";
-
-/** The ceiling card's options (`domain::routing::ceiling_question`). */
-const LEAVE = "Leave it blocked";
-const TRY_ONCE = "Try once on fable/high";
 
 /** The hand-over note's last line (`domain::routing::HANDOVER_RULE`): an escalated prompt ends with it. */
 const HANDOVER_RULE = "Review these changes first. Keep what is right, discard what is not. You own the task now.";
@@ -53,7 +49,7 @@ function answered() {
   return new Set(Object.values(store().inbox).filter((doc) => doc.doneAt && doc.question).map((doc) => doc.question));
 }
 
-/** Waits for the one open Question of `item` whose id starts with `lead` (`usage-`, `ceiling-`); resolves with `[id, question]`. */
+/** Waits for the one open Question of `item` whose id starts with `lead` (`usage-`); resolves with `[id, question]`. */
 function waitForCard(lead, item, { timeout = WORKER_WAIT } = {}) {
   const open = () => {
     const taken = answered();
@@ -66,7 +62,7 @@ function waitForCard(lead, item, { timeout = WORKER_WAIT } = {}) {
 
 /**
  * Answers No to the On Hold proposal of `item`: a Worker's `BLOCKED:` is read for blockers first,
- * and only a No goes the failure's path (`rules::blocked_end`: the escalation, or the ceiling card).
+ * and only a No goes the failure's path (`rules::blocked_end`: the escalation, or the stop at the ceiling).
  */
 async function declineHold(item) {
   const [id] = await waitUntil(
@@ -109,7 +105,7 @@ function shownSetting(setting) {
   );
 }
 
-describe("the routing on the fakes: the start cells, an escalation, the ceiling card and the window card (rater plan Task 13)", () => {
+describe("the routing on the fakes: the start cells, an escalation, the stop at the ceiling and the window card (rater plan Task 13)", () => {
   it("starts acme/7 with 4 agents at once: the start card's rows name each Item's cell", async () => {
     await newBatch(iterationOf("acme/7"), { agentsAtOnce: 4 });
     const gate = await waitForGate();
@@ -191,7 +187,7 @@ describe("the routing on the fakes: the start cells, an escalation, the ceiling 
     expect(history("acme-demo-31")).toContain("retried on opus/high: blocked: the HTTP client hides the status code");
   });
 
-  it("#32 starts on opus/high once its window card is answered, blocks at the ceiling (its On Hold proposal answered No): the ceiling card; Leave it blocked starts nothing", async function () {
+  it("#32 starts on opus/high once its window card is answered, blocks at the ceiling (its On Hold proposal answered No): no card past the ceiling, nothing starts", async function () {
     this.timeout(300_000);
     const [window32] = await waitForCard("usage-", "acme-demo-32");
     await select("acme-demo-32");
@@ -201,22 +197,18 @@ describe("the routing on the fakes: the start cells, an escalation, the ceiling 
     expect([flag(flags, "--model"), flag(flags, "--effort")]).toEqual(["opus", "high"]);
 
     await declineHold("acme-demo-32");
-    const [id, card] = await waitForCard("ceiling-", "acme-demo-32");
-    expect(card.kind).toBe("choice");
-    expect(card.question).toBe(`#32 stopped on opus/high: the export job runs with no user to check. ${TRY_ONCE}?`);
-    expect(card.options).toEqual([LEAVE, TRY_ONCE]);
-    expect(card.recommended).toBe(LEAVE);
-    // One card when the window rule would ask too (a `c4` step at 85 % of the week): the top class's
-    // billing sentence, then the window's line (spec §8.6, Review Focus 8).
-    expect(card.evidence).toBe(`A fable call can bill usage credits without asking, on plans where fable usage does. ${WEEK}`);
-    expect((await answer(id, LEAVE)).note).toBeNull();
+    await waitForItem("acme-demo-32", (candidate) => candidate.next === "the export job runs with no user to check (stopped at opus/high)", {
+      timeout: WORKER_WAIT,
+      message: "acme-demo-32 stopped at the ceiling",
+    });
 
     // Nothing starts within two polls of the agents list.
     await new Promise((resolve) => setTimeout(resolve, 30_000));
     const item = store().hud.items["acme-demo-32"];
     expect(item.class).toBe("blocked");
     expect(bgStarts("gh-32")).toHaveLength(1);
-    expect(Object.keys(store().hud.questions ?? {}).filter((key) => key.startsWith("ceiling-acme-demo-32-") && !answered().has(key))).toEqual([]);
+    // Issue #108: no card offers a step past the ceiling.
+    expect(Object.keys(store().hud.questions ?? {}).filter((key) => key.startsWith("ceiling-acme-demo-32-"))).toEqual([]);
   });
 
   it("every --bg start pins its effort, turns the advisor off and carries the push lock in --settings; every -p call has the advisor off and no effort variable", () => {

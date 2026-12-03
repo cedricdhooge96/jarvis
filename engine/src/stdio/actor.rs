@@ -700,16 +700,23 @@ fn repos_in_use(state: &HudState) -> BTreeSet<RepoName> {
 }
 
 /// What each repository's ratings read of `store` (`work::RaterBook`): step 2 of each
-/// repository's flows (user-flow P4, D2), for the repositories with a taken `flows` doc, and My
-/// defaults' step 2 for the others.
+/// repository's flows (user-flow P4, D2), its rater within the repository's floor and ceiling
+/// (issue #108), for the repositories with a taken `flows` doc or a connected one, and My
+/// defaults' step 2 within My defaults' bounds for the others.
 fn rater_book(store: &Store) -> RaterBook {
     let (state, inbox) = (store.state(), store.inbox());
-    let other = RaterSetup::of_flow(&flow::flow_of(state, inbox, "", &FlowId::feature()));
-    let by_repo = flow_repos(store)
+    let other = RaterSetup::of_flow(
+        &flow::flow_of(state, inbox, "", &FlowId::feature()),
+        &bounds_of(inbox, ""),
+    );
+    let mut repos = flow_repos(store);
+    repos.extend(state.repos.keys().cloned());
+    let by_repo = repos
         .into_iter()
         .map(|repo| {
             let feature = flow::flow_of(state, inbox, repo.as_str(), &FlowId::feature());
-            (repo, RaterSetup::of_flow(&feature))
+            let setup = RaterSetup::of_flow(&feature, &bounds_of(inbox, repo.as_str()));
+            (repo, setup)
         })
         .collect();
     RaterBook { by_repo, other }
@@ -1116,7 +1123,7 @@ fn review_order(
         name: WorkerName::of_item(it)?,
         sha,
         reviewers: flow.review().runs(),
-        worker: tier_of(it, &bounds_of(inbox, &it.repo)),
+        bounds: bounds_of(inbox, &it.repo),
         n: it.n.to_string(),
         title: it.title.clone(),
         done_when: it.tldr.as_deref().and_then(review::done_when_of),
@@ -1165,6 +1172,7 @@ fn qa_order(store: &Store, item: &ItemId, url: String, sha: String) -> Option<Qa
             .settings(BuiltInStep::Qa)
             .cloned()
             .unwrap_or_else(|| prompt::shipped(PromptStep::Qa)),
+        bounds: bounds_of(store.inbox(), &it.repo),
     })
 }
 
@@ -1200,6 +1208,7 @@ fn qa_run_order(
         sha: env.sha.clone(),
         login: env.login.clone(),
         tests: tests.clone(),
+        bounds: bounds_of(store.inbox(), &it.repo),
         host: it.machine().cloned(),
     })
 }
@@ -1250,6 +1259,7 @@ fn plan_review_order(store: &Store, item: &ItemId, round: u8) -> Option<PlanRevi
             .unwrap_or_else(|| prompt::shipped(PromptStep::Plan)),
         planner_name: WorkerName::of_item_as(it, Some(Role::Plan))?,
         host: it.machine().cloned(),
+        bounds: bounds_of(store.inbox(), &it.repo),
         repo,
     })
 }
@@ -1304,6 +1314,7 @@ fn design_check_order(
         design,
         copy,
         head,
+        bounds: bounds_of(inbox, &it.repo),
     })
 }
 
@@ -3176,7 +3187,15 @@ impl Actor {
             return Vec::new();
         };
         // Step 2 of the flows holds the rater's model and prompt (user-flow P4, D2).
-        let sets_a_repository = matches!(doc, InboxDoc::Flows { .. } | InboxDoc::MyDefaults { .. });
+        // A `repoSettings` doc moves the floor or the ceiling the rater is held within (#108);
+        // a `repoSetup` doc may connect a repository.
+        let sets_a_repository = matches!(
+            doc,
+            InboxDoc::Flows { .. }
+                | InboxDoc::MyDefaults { .. }
+                | InboxDoc::RepoSettings { .. }
+                | InboxDoc::RepoSetup { .. }
+        );
         // Issue #10 follow-up: an Always the desktop's switch let through from a paired device.
         let always_by = match doc {
             InboxDoc::Approval {
@@ -4782,12 +4801,12 @@ mod tests {
         );
     }
 
-    /// The final wave's U3 (the user's ruling of 2026-11-15: a session above a later-lowered
-    /// ceiling is resumed as is): a later Run's resume copy of the kept ended Worker of an
-    /// `in-review` Item runs on the cell its session ran on, `opus/high`, after the ceiling was
-    /// lowered to `c2/high` and a new Run carried the Item, never on the rated cell clamped.
+    /// The final wave's U3, under issue #108 (it replaced the ruling of 2026-11-15 that resumed
+    /// a session above a later-lowered ceiling as is): a later Run's resume copy of the kept
+    /// ended Worker of an `in-review` Item that ran on `opus/high` runs within the ceiling
+    /// lowered to `c2/high` since, `sonnet/high`.
     #[test]
-    fn a_later_runs_resume_copy_runs_on_the_cell_its_session_ran_on() {
+    fn a_later_runs_resume_copy_runs_within_a_lowered_ceiling() {
         use std::collections::{BTreeMap, BTreeSet};
 
         use crate::domain::carry::examples::{hash, item, rated, state};
@@ -4873,7 +4892,7 @@ mod tests {
         let model = argv.iter().position(|word| word == "--model").unwrap();
         assert_eq!(
             argv[model..model + 4],
-            ["--model", "opus", "--effort", "high"]
+            ["--model", "sonnet", "--effort", "high"]
         );
     }
 

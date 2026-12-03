@@ -4147,7 +4147,7 @@ fn the_cherry_pick_worker_is_named_from_cherry_pick_of_and_runs_its_own_cell() {
 
 /// Task 6b (spec §8.4, §8.6): the cherry-pick Worker starts on `c2/medium` clamped, on a route
 /// of its own (rated `c2/medium`, nothing counted, no grant), whatever the Item's rating and
-/// earlier route: a `c4` grant of the Item's own Worker never reaches it.
+/// earlier route: an older store's grant of the Item's own Worker never reaches it.
 #[test]
 fn a_cherry_pick_starts_on_c2_medium_with_a_route_of_its_own() {
     let (mut state, inbox) = picking();
@@ -4155,11 +4155,11 @@ fn a_cherry_pick_starts_on_c2_medium_with_a_route_of_its_own() {
     let picked = state.items.get_mut(&item_id("acme-demo-15")).unwrap();
     picked.rating.as_mut().unwrap().tier = cell("c3/high");
     let mut granted = Route::new(cell("c3/high"), &bounds);
-    granted.offer(cell("c4/high"), Trigger::Blocked, "stuck", "");
-    granted.grant();
+    granted.stored_offer(cell("c4/high"), Trigger::Blocked, "stuck", "");
+    granted.stored_grant();
     granted.start_made(&bounds, &at(NOW));
     granted.start_landed();
-    assert_eq!(granted.granted(), Some(cell("c4/high")));
+    assert_eq!(granted.granted(), Some(cell("c3/high")));
     picked.route = Some(granted);
 
     let next = on_board(&state, &inbox, &merged_of(31, &[15]))
@@ -6267,10 +6267,10 @@ fn a_fix_round_starts_on_the_lower_of_rated_and_c2_high() {
     );
 }
 
-/// A fix sent by resume keeps the cell its session ran on, though a ceiling lowered since moved
-/// the Item's next start's cell.
+/// A fix sent by resume runs on the cell its session ran on, within a ceiling lowered since
+/// (issue #108: no session runs above the ceiling, a resumed one neither).
 #[test]
-fn a_resumed_fix_keeps_its_sessions_tier() {
+fn a_resumed_fix_runs_within_a_lowered_ceiling() {
     let (state, mut inbox) = in_review_rated_c3_high();
     let lowered: InboxDoc = serde_json::from_value(json!({"kind": "repoSettings",
         "repo": "acme/demo", "workerFloor": "c1/medium", "workerCeiling": "c2/high",
@@ -6297,15 +6297,15 @@ fn a_resumed_fix_keeps_its_sessions_tier() {
     let next = patch.state.unwrap();
     assert_eq!(
         item_of(&next).tier,
-        Some(cell("c3/high")),
-        "the live Worker's"
+        Some(cell("c2/high")),
+        "the live Worker's, within the ceiling"
     );
     assert_eq!(
         crate::domain::worker::resumed_tier_of(
             item_of(&next),
             &crate::domain::repo_settings::bounds_of(&inbox, "acme/demo")
         ),
-        Some(cell("c3/high"))
+        Some(cell("c2/high"))
     );
 }
 

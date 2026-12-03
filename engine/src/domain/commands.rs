@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 
 use super::HudState;
 use super::answers::NO_BATCH_IS_OPEN;
-use super::asked::ask;
 use super::board::{
     CloneCandidate, READS_THE_BOARD_AGAIN, blocked_by_the_board, blocked_for_no_clone,
 };
@@ -29,15 +28,15 @@ use super::cli_agent::CliAgent;
 use super::design_check;
 use super::dispatch::{
     Held, Places, WAITS_FOR_ANSWER, is_window_line, repo_hold, restart_place, start_kind,
-    start_port, trust_hold, who,
+    start_port, trust_hold,
 };
 use super::flow::{self, PlanRule, plan_rule_for};
 use super::flow_step::FlowStep;
 use super::follow::{self, PR_CLOSED};
 use super::guard;
-use super::hold::{self, HOLD_CHECKING, HoldAgain, PUTTING_ON_HOLD, answered, hold_again};
+use super::hold::{self, HOLD_CHECKING, HoldAgain, PUTTING_ON_HOLD, hold_again};
 use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
-use super::inbox::{CommandType, InboxDoc, UsageRules};
+use super::inbox::{CommandType, InboxDoc};
 use super::item::{self, Class, Item, PendingWork, Worker, WorkerState, has_live_worker};
 use super::plan_card;
 use super::plan_review;
@@ -52,10 +51,7 @@ use super::repo_settings::bounds_of;
 use super::repo_setup::{is_confirmed, setup_of};
 use super::research;
 use super::review;
-use super::routing::{
-    self, CardKind, FailStep, HeldBy, ModelClass, PendingEscalation, Route, RoutingEvent,
-    RoutingLine, Tier, UsageReading, WindowStep,
-};
+use super::routing::{self, FailStep, HeldBy, PendingEscalation, Route, RoutingEvent, RoutingLine};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, noted, pause, planner_busy, qa_asks,
     skip_clean_up, taken, to_the_planner, window_taken_back,
@@ -64,7 +60,6 @@ use super::start_card;
 use super::step_strip::enter_step;
 use super::umbrella;
 use super::worker::{Role, StartKind, WorkerName, handover_of};
-use super::workspace::Usage;
 
 /// The note (and the `invalid` reason) of a `changeFlow` command on an Item that started: its
 /// flow is fixed (P4).
@@ -444,84 +439,6 @@ pub(super) fn held_line(
     )
 }
 
-/// The ceiling card of `item` (id `id`, spec §8.6), its Worker stopped on its route's cell for
-/// `reason`, offering `next`, asked at `now` under the usage `rules` (D16): the cells in the provider's words, and the top
-/// class's billing sentence as its evidence when `next` is on it (§8.5). None without a route.
-#[must_use]
-pub(super) fn ceiling_card(
-    id: &ItemId,
-    item: &Item,
-    reason: &str,
-    (next, reading): (Tier, Option<&Usage>),
-    rules: UsageRules,
-    now: &Timestamp,
-) -> Option<Question> {
-    let current = item.route.as_ref()?.ran_on();
-    let agent = CliAgent::Claude;
-    let billing = (next.class == ModelClass::C4)
-        .then(|| routing::billing_sentence(agent.label(ModelClass::C4)));
-    // One card when the window rule would ask too (spec §8.6, call 27): its evidence adds the
-    // window's line, and its Yes passes both (`Route::grant`).
-    let reading = reading.map(|reading| UsageReading::of_agent(reading, now));
-    let window = match routing::window(rules, reading.as_ref(), now, true) {
-        WindowStep::Ask { percent } => Some(routing::week_sentence(percent)),
-        _ => None,
-    };
-    let evidence = match window {
-        Some(line) => Some(format!(
-            "{} {line}",
-            billing.unwrap_or_else(|| routing::CEILING_EVIDENCE.to_owned())
-        )),
-        None => billing,
-    };
-    Some(routing::ceiling_question(
-        id,
-        &who(item),
-        (&agent.tier_text(current), reason),
-        &agent.tier_text(next),
-        evidence,
-        now,
-    ))
-}
-
-/// Asks `question`, a ceiling card of Item `id`, into `next` (the state `state` becomes): the
-/// Item's open ceiling card goes first (one card at a time; an answered one stays, shown
-/// answered). Its id, and the routing line of the card asked.
-pub(super) fn ask_ceiling(
-    state: &HudState,
-    inbox: &BTreeMap<InboxId, InboxDoc>,
-    next: &mut HudState,
-    id: &ItemId,
-    question: Question,
-    now: &Timestamp,
-) -> Option<(QuestionId, RoutingLine)> {
-    next.questions.retain(|qid, asked| {
-        !(routing::is_ceiling_card(qid, asked)
-            && asked.item() == Some(id)
-            && !answered(qid, asked, inbox))
-    });
-    let tier = next
-        .items
-        .get(id)
-        .and_then(|item| item.route.as_ref())
-        .and_then(|route| route.offered().map(routing::PendingEscalation::target))?;
-    let qid = ask(
-        next,
-        &state.questions,
-        inbox,
-        &routing::ceiling_prefix(id),
-        question,
-    )?;
-    let line = RoutingEvent::Card {
-        item: id.clone(),
-        card: CardKind::Ceiling,
-        tier,
-        answer: None,
-    }
-    .at(now);
-    Some((qid, line))
-}
-
 /// Whether an escalation may start a new Worker for `item`: its PR, when it has one, takes a
 /// Worker's push now ([`follow::may_fix`]): its own, or another's under the current `otherPRs:
 /// follow`. With another value a `BLOCKED:` blocks the Item, and a `retry` starts nothing.
@@ -618,8 +535,8 @@ pub(super) fn stop_live(id: &ItemId, item: &mut Item) -> Option<Work> {
 ///   noted ([`research_read_again`]). An Agent (`worker.role`) is
 ///   started again as itself, one ESCALATE step from its role's cell on its own Worker's flag
 ///   (spec §8.6). An Item with a Worker (live or ended) takes one ESCALATE step of its route,
-///   not counted ([`retry_worker`]: the ceiling card at the ceiling, noted
-///   `routing::nothing_above` at `c4/max`), its `next` as the reason (the failures named), its
+///   not counted ([`retry_worker`]: at the ceiling noted `routing::nothing_above`, issue
+///   #108), its `next` as the reason (the failures named), its
 ///   Worker stopped first; one whose Worker is starting is taken with [`STARTING`]. An Item with no Worker but a rating
 ///   (a start that failed, Ruling T11a) is started again as the dispatch starts it
 ///   (`dispatch::start_kind`: its Agent first for a Research or Generate Item), on its own
@@ -1838,8 +1755,8 @@ fn retry_start(
 /// `retry`'s step), the retry is that start, its note with it. The reason is its `next` (the
 /// failures named), and what it hands over the waiting start's, or its card's, last message,
 /// else its Worker's last `BLOCKED:` turn. Under the ceiling: [`escalate`], the Item's open
-/// `qa` Questions and On Hold proposal dropped. At the ceiling: the ceiling card again (the
-/// Item as it is). At `c4/max`: noted [`routing::nothing_above`]. A Worker adopted with no
+/// `qa` Questions and On Hold proposal dropped. At the ceiling: noted
+/// [`routing::nothing_above`], the Item as it is (issue #108: no card past the ceiling). A Worker adopted with no
 /// rating has no route (call 29): nothing to retry.
 fn retry_worker(
     state: &HudState,
@@ -1919,27 +1836,8 @@ fn retry_worker(
                 ..Patch::default()
             })
         }
-        FailStep::Card {
-            next: Some(offered),
-        } => {
-            let question = ceiling_card(
-                item_id,
-                item,
-                &reason,
-                (offered, state.workspace.usage.as_ref()),
-                UsageRules::of_inbox(inbox),
-                now,
-            )
-            .ok_or(NOTHING_TO_RETRY)?;
-            let (qid, line) =
-                ask_ceiling(state, inbox, next, item_id, question, now).ok_or(NOTHING_TO_RETRY)?;
-            Ok(Patch {
-                asked: vec![qid],
-                events: vec![line],
-                ..Patch::default()
-            })
-        }
-        FailStep::Card { next: None } => Err(routing::nothing_above(
+        // Issue #108: no card offers a cell past the ceiling; the user raises it in Settings.
+        FailStep::Stopped => Err(routing::nothing_above(
             &CliAgent::Claude.tier_text(route.ran_on()),
         )),
     }
@@ -2251,7 +2149,7 @@ pub(super) fn step_again(
 }
 
 /// Item `id`'s Worker (in `next`, blocked after its one escalation) tried once more, as the
-/// user's `retry` tries it ([`retry_worker`]: the next ESCALATE step, or the ceiling card) but
+/// user's `retry` tries it ([`retry_worker`]: the next ESCALATE step within the ceiling) but
 /// on its copy of the flow: what If it fails' own Retry of step 7 sends (P4 Task 4, Ruling R8).
 /// None when nothing is left to try.
 pub(super) fn worker_again(

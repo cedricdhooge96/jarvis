@@ -69,7 +69,6 @@ fn every_signals() -> Vec<Signals> {
 struct Golden {
     table: Vec<TableCase>,
     escalate: Vec<StepCase>,
-    past_ceiling: Vec<StepCase>,
     clamp: Vec<ClampCase>,
     window: Vec<WindowCase>,
 }
@@ -428,10 +427,8 @@ fn an_off_ladder_cell_is_read_as_the_step_at_or_below_it() {
         ("c1/low", "c1/medium"),
         ("c1/high", "c1/medium"),
         ("c1/max", "c1/medium"),
-        ("c2/low", "c1/medium"),
         ("c2/xhigh", "c2/high"),
         ("c2/max", "c2/high"),
-        ("c3/low", "c2/high"),
         ("c3/xhigh", "c3/high"),
         ("c3/max", "c3/high"),
         ("c4/low", "c3/high"),
@@ -440,6 +437,15 @@ fn an_off_ladder_cell_is_read_as_the_step_at_or_below_it() {
         ("c4/max", "c4/high"),
     ] {
         assert_eq!(clamp(t(cell), &wide), (t(step), None), "{cell}");
+    }
+    // Issue #108: the floor's `medium` effort binds each class, so a `low` cell is raised in
+    // effort before it is read as a step: `c2/low` is `c2/medium`, not `c1/medium`.
+    for (cell, step) in [("c2/low", "c2/medium"), ("c3/low", "c3/medium")] {
+        assert_eq!(
+            clamp(t(cell), &wide),
+            (t(step), Some(Clamped::Floor)),
+            "{cell}"
+        );
     }
     assert_eq!(
         clamp(t("c3/low"), &bounds("c3/medium", "c3/high")),
@@ -479,10 +485,39 @@ fn escalate_goes_effort_first_on_c3_then_one_class_up_at_high() {
 }
 
 #[test]
-fn c4_high_escalates_to_none_and_the_card_offers_xhigh_then_max() {
+fn c4_high_escalates_to_none() {
     assert_eq!(escalate(t("c4/high")), None);
-    for case in golden().past_ceiling {
-        assert_eq!(past_ceiling(case.from), case.to, "{}", case.from);
+}
+
+/// Issue #108: the limit holds the class and the effort each within the bounds, so a cell of a
+/// lower class but a higher effort than the ceiling is above it too.
+#[test]
+fn the_limit_holds_the_class_and_the_effort_each() {
+    let medium = bounds("c1/medium", "c3/medium");
+    assert_eq!(limit(t("c2/high"), &medium), t("c2/medium"));
+    assert_eq!(limit(t("c4/max"), &medium), t("c3/medium"));
+    assert_eq!(
+        limit(t("c1/low"), &medium),
+        t("c1/medium"),
+        "the floor's effort"
+    );
+    assert!(!within(t("c2/high"), &medium));
+    assert!(within(t("c3/medium"), &medium));
+    assert_eq!(
+        clamp(t("c2/high"), &medium),
+        (t("c2/medium"), Some(Clamped::Ceiling))
+    );
+    assert_eq!(
+        clamp(t("c2/high"), &bounds("c3/medium", "c3/high")),
+        (t("c3/high"), Some(Clamped::Floor))
+    );
+    for b in every_bounds() {
+        for tier in Tier::all() {
+            assert!(
+                within(limit(tier, &b), &b) || b.floor() > b.ceiling(),
+                "{tier} {b:?}"
+            );
+        }
     }
 }
 
@@ -520,35 +555,34 @@ fn the_third_try_is_the_last_without_the_user() {
     assert_eq!(tries, [t("c1/medium"), t("c2/high"), t("c3/high")]);
     assert_eq!(route.escalations(), MAX_ESCALATIONS);
     assert_eq!(
-        route.offered().map(PendingEscalation::target),
-        Some(t("c4/high"))
+        route.offered(),
+        None,
+        "issue #108: no card past the ceiling"
     );
     assert_eq!(route.pending(), None);
 }
 
+/// Issue #108: at the ceiling a FAIL stops the Item, with no card and no offer past it.
 #[test]
-fn fail_at_the_ceiling_asks_the_card() {
-    // R1's c3/high under a c2/high ceiling starts at the ceiling; its first FAIL asks the card
-    // at once, offering the step past it unclamped.
+fn fail_at_the_ceiling_stops_with_no_card() {
+    // R1's c3/high under a c2/high ceiling starts at the ceiling; its first FAIL stops it.
     let b = bounds("c1/medium", "c2/high");
-    let route = Route::new(t("c3/high"), &b);
+    let mut route = Route::new(t("c3/high"), &b);
     assert_eq!(route.current(), t("c2/high"));
+    assert_eq!(fail(&route, &b), FailStep::Stopped);
     assert_eq!(
-        fail(&route, &b),
-        FailStep::Card {
-            next: Some(t("c3/high"))
-        }
+        route.failed(Trigger::Blocked, "stuck", "", &b),
+        FailStep::Stopped
     );
+    assert_eq!((route.offered(), route.pending()), (None, None));
     // Below the ceiling an escalation stops at it.
     let low = bounds("c1/medium", "c2/medium");
     let route = Route::new(t("c1/medium"), &low);
     assert_eq!(fail(&route, &low), FailStep::Escalate(t("c2/medium")));
-    // On the defaults, c3/high asks for c4/high.
+    // On the defaults, c3/high stops.
     assert_eq!(
         fail(&route_on("c3/high", 0), &defaults()),
-        FailStep::Card {
-            next: Some(t("c4/high"))
-        }
+        FailStep::Stopped
     );
 }
 
@@ -578,19 +612,13 @@ fn a_held_escalation_stays_under_a_ceiling_lowered_meanwhile() {
     assert_eq!(route.current(), t("c2/medium"));
 }
 
+/// Issue #108: an older store's ceiling card offer and grant read back, but its start is held
+/// within the bounds like any other, and a retry over it drops it.
 #[test]
-fn the_ceiling_cards_offer_waits_for_its_yes_across_a_restart() {
+fn an_older_stores_grant_starts_within_the_bounds() {
     let b = defaults();
     let mut route = route_on("c3/high", MAX_ESCALATIONS);
-    assert_eq!(
-        route.failed(Trigger::Stalled, "no result", "the tail", &b),
-        FailStep::Card {
-            next: Some(t("c4/high"))
-        }
-    );
-    // No start takes an offer without its Yes: `a_start_drops_an_open_offer`. Here the engine
-    // restarts while the card is open.
-    assert_eq!(route.pending(), None);
+    route.stored_offer(t("c4/high"), Trigger::Stalled, "no result", "the tail");
     let stored = serde_json::to_value(&route).unwrap();
     let mut route: Route = serde_json::from_value(stored).unwrap();
     let offer = route.offered().unwrap();
@@ -603,106 +631,37 @@ fn the_ceiling_cards_offer_waits_for_its_yes_across_a_restart() {
         ),
         (t("c4/high"), Trigger::Stalled, "no result", "the tail")
     );
-    assert_eq!(route.grant(), Some(t("c4/high")));
-    assert_eq!(route.offered(), None);
+    route.stored_grant();
+    assert!(route.pending().is_some_and(PendingEscalation::is_granted));
     assert_eq!(
-        route.granted(),
-        None,
-        "granted at the commit, not at the Yes"
+        route.next_start(&b).0,
+        t("c3/high"),
+        "never past the ceiling"
     );
-    assert!(route.window_passed(), "its Yes passes the window too");
     route.start_made(&b, &at(NOW));
-    let pending = route.start_landed().unwrap();
-    assert_eq!(pending.last(), "the tail");
-    assert_eq!(
-        (route.current(), route.granted(), route.escalations()),
-        (t("c4/high"), Some(t("c4/high")), MAX_ESCALATIONS)
-    );
-    assert!(!route.window_passed());
-}
-
-#[test]
-fn leave_it_blocked_drops_the_offer() {
-    let b = defaults();
+    route.start_landed();
+    assert_eq!(route.current(), t("c3/high"));
+    // The answer to the old card drops the offer; a start drops an open one.
     let mut route = route_on("c3/high", MAX_ESCALATIONS);
-    route.failed(Trigger::Blocked, "stuck", "", &b);
+    route.stored_offer(t("c4/high"), Trigger::Blocked, "stuck", "");
     route.decline();
     assert_eq!(route.offered(), None);
-    assert_eq!(route.grant(), None, "no Yes without an offer");
-    assert_eq!(route.pending(), None);
-    assert!(!route.window_passed());
-}
-
-#[test]
-fn a_retry_over_a_held_grant_drops_it() {
-    let b = defaults();
     let mut route = route_on("c3/high", MAX_ESCALATIONS);
-    route.failed(Trigger::Blocked, "stuck", "", &b);
-    route.grant();
-    // The grant's start was held (no room); the user retries instead.
-    assert_eq!(
-        route.retried("again", "", &b),
-        FailStep::Card {
-            next: Some(t("c4/high"))
-        }
-    );
-    assert_eq!(route.pending(), None, "the stale grant is gone");
-    assert!(!route.window_passed(), "the Yes was for the dropped start");
-    assert_eq!(
-        route.offered().map(PendingEscalation::target),
-        Some(t("c4/high"))
-    );
+    route.stored_offer(t("c4/high"), Trigger::Blocked, "stuck", "");
     route.start_made(&b, &at(NOW));
-    route.start_landed();
-    assert_eq!((route.current(), route.granted()), (t("c3/high"), None));
-    // The ceiling raised meanwhile: the retry escalates, and its start asks the window rule.
-    let mut route = route_on("c3/high", MAX_ESCALATIONS);
-    route.failed(Trigger::Blocked, "stuck", "", &b);
-    route.grant();
-    let raised = bounds("c1/medium", "c4/high");
-    assert_eq!(
-        route.retried("again", "", &raised),
-        FailStep::Escalate(t("c4/high"))
-    );
-    assert!(!route.window_passed(), "the Yes was for the dropped start");
-}
-
-#[test]
-fn a_failure_that_asks_the_card_drops_a_leftover_pending_start() {
-    let b = defaults();
-    let mut route = route_on("c2/high", 0);
-    route.failed(Trigger::Blocked, "stuck", "", &b);
-    assert!(route.pending().is_some());
-    route.escalations = MAX_ESCALATIONS;
-    assert_eq!(
-        route.failed(Trigger::Stalled, "again", "", &b),
-        FailStep::Card {
-            next: Some(t("c3/high"))
-        }
-    );
-    assert_eq!(
-        route.pending(),
-        None,
-        "a pending start and an offer never coexist"
-    );
-    assert!(route.offered().is_some());
-}
-
-#[test]
-fn a_start_drops_an_open_offer() {
-    let b = defaults();
-    let mut route = route_on("c3/high", MAX_ESCALATIONS);
-    route.failed(Trigger::Blocked, "stuck", "", &b);
-    assert!(route.offered().is_some());
-    route.start_made(&b, &at(NOW));
-    route.start_landed();
     assert_eq!(route.offered(), None, "the Item moved on from that card");
-    assert_eq!(route.grant(), None, "a later Yes starts nothing");
-    assert_eq!(route.pending(), None);
+    // A retry over a held grant drops it and stops at the ceiling.
+    let mut route = route_on("c3/high", MAX_ESCALATIONS);
+    route.stored_offer(t("c4/high"), Trigger::Blocked, "stuck", "");
+    route.stored_grant();
+    assert_eq!(route.retried("again", "", &b), FailStep::Stopped);
+    assert_eq!((route.pending(), route.offered()), (None, None));
+    assert!(!route.window_passed(), "the Yes was for the dropped start");
 }
 
+/// Issue #108: a retry steps within the bounds, past the count, and stops at the ceiling.
 #[test]
-fn a_retry_steps_past_the_count_and_at_the_ceiling_offers_the_card() {
+fn a_retry_steps_past_the_count_and_stops_at_the_ceiling() {
     let b = defaults();
     let mut route = route_on("c2/high", MAX_ESCALATIONS);
     assert_eq!(
@@ -717,12 +676,8 @@ fn a_retry_steps_past_the_count_and_at_the_ceiling_offers_the_card() {
         (t("c3/high"), MAX_ESCALATIONS),
         "not counted"
     );
-    assert_eq!(
-        route.retried("again", "", &b),
-        FailStep::Card {
-            next: Some(t("c4/high"))
-        }
-    );
+    assert_eq!(route.retried("again", "", &b), FailStep::Stopped);
+    assert_eq!(route.offered(), None);
     // A retry while an escalation is held is that held start.
     let mut held = route_on("c1/medium", 0);
     held.failed(Trigger::Blocked, "stuck", "", &b);
@@ -733,38 +688,20 @@ fn a_retry_steps_past_the_count_and_at_the_ceiling_offers_the_card() {
     held.start_made(&b, &at(NOW));
     held.start_landed();
     assert_eq!((held.current(), held.escalations()), (t("c2/high"), 1));
-    // At c4/max nothing is above: no card.
-    let mut top = route_on("c4/max", 0);
-    assert_eq!(top.retried("again", "", &b), FailStep::Card { next: None });
-    assert_eq!(top.offered(), None);
+    // The ceiling raised meanwhile: the retry escalates.
+    let mut route = route_on("c3/high", MAX_ESCALATIONS);
+    let raised = bounds("c1/medium", "c4/high");
+    assert_eq!(
+        route.retried("again", "", &raised),
+        FailStep::Escalate(t("c4/high"))
+    );
     assert_eq!(Trigger::Retry.to_string(), "retry");
 }
 
+/// Item 3d of the review: an Agent's one step is within the bounds (issue #108); its once is
+/// its own Worker's flag, so it needs no route.
 #[test]
-fn a_granted_try_climbs_xhigh_then_max_then_asks_no_card() {
-    let b = defaults();
-    let mut route = route_on("c3/high", 0);
-    let mut offered = Vec::new();
-    while let FailStep::Card { next: Some(next) } = route.failed(Trigger::Blocked, "stuck", "", &b)
-    {
-        offered.push(next);
-        assert_eq!(route.grant(), Some(next));
-        route.start_made(&b, &at(NOW));
-        route.start_landed();
-        assert_eq!(
-            (route.current(), route.granted(), route.escalations()),
-            (next, Some(next), 0),
-            "a grant is not counted"
-        );
-    }
-    assert_eq!(offered, [t("c4/high"), t("c4/xhigh"), t("c4/max")]);
-    assert_eq!(route.offered(), None);
-}
-
-/// Item 3d of the review: an Agent's one step is under the ceiling only, never the floor; its
-/// once is its own Worker's flag, so it needs no route.
-#[test]
-fn an_agents_one_step_stops_at_the_ceiling_and_never_takes_the_floor() {
+fn an_agents_one_step_stops_at_the_ceiling() {
     assert_eq!(
         agent_escalation(t("c3/medium"), &defaults()),
         Some(t("c3/high"))
@@ -778,9 +715,10 @@ fn an_agents_one_step_stops_at_the_ceiling_and_never_takes_the_floor() {
         agent_escalation(t("c2/medium"), &bounds("c1/medium", "c2/medium")),
         None
     );
+    // Issue #108: the floor binds the Agents too.
     assert_eq!(
-        agent_escalation(t("c1/medium"), &bounds("c3/high", "c3/high")),
-        Some(t("c2/high"))
+        agent_escalation(t("c3/medium"), &bounds("c3/high", "c3/high")),
+        Some(t("c3/high"))
     );
 }
 
@@ -836,15 +774,11 @@ fn a_new_run_keeps_the_rated_cell_and_the_prs_fix_escalation() {
     let b = defaults();
     let mut route = route_on("c3/high", 1);
     route.fix_escalated = Some(31);
-    route.failed(Trigger::Blocked, "stuck", "", &b);
-    route.grant();
-    route.start_made(&b, &at(NOW));
-    route.start_landed();
-    // The granted session runs (a FAIL of it would end the grant, review I1): an open offer.
-    route.offer(t("c4/xhigh"), Trigger::Blocked, "stuck", "");
+    // An older store's open offer.
+    route.stored_offer(t("c4/high"), Trigger::Blocked, "stuck", "");
     route.pass_window();
     route.hold_for_window(at("2026-11-13T00:00:00.000Z"));
-    assert!(route.granted().is_some() && route.offered().is_some());
+    assert!(route.offered().is_some());
     let next = route.new_run(&b);
     assert_eq!(
         next,
@@ -915,8 +849,8 @@ fn a_stored_route_reads_back_and_its_optional_fields_default() {
 }
 
 /// Fix round 1 of Task 6b: the route keeps the step's unclamped cell, so a cell a ceiling
-/// lowered comes back when the ceiling rises, at the next start or while no session runs; a
-/// granted cell stays as it is.
+/// lowered comes back when the ceiling rises, at the next start or while no session runs; an
+/// older store's granted cell follows the bounds too (issue #108).
 #[test]
 fn a_route_follows_the_bounds_from_its_unclamped_step() {
     let low = bounds("c1/medium", "c2/high");
@@ -939,16 +873,12 @@ fn a_route_follows_the_bounds_from_its_unclamped_step() {
         "the restart's clamp of the step"
     );
     let mut granted = Route::new(t("c3/high"), &defaults());
-    granted.offer(t("c4/high"), Trigger::Blocked, "r", "");
-    granted.grant();
+    granted.stored_offer(t("c4/high"), Trigger::Blocked, "r", "");
+    granted.stored_grant();
     granted.start_made(&low, &at(NOW));
     granted.start_landed();
     granted.follow_bounds(&low);
-    assert_eq!(
-        granted.current(),
-        t("c4/high"),
-        "the grant covers that session's restart"
-    );
+    assert_eq!(granted.current(), t("c2/high"), "never past the ceiling");
 }
 
 // Every role (spec §8.4).
@@ -969,8 +899,8 @@ fn every_role_starts_on_its_default_cell() {
 }
 
 #[test]
-fn the_reviewer_is_never_below_the_planners_class() {
-    let b = bounds("c1/medium", "c2/medium");
+fn the_reviewer_is_never_below_the_planners_class_within_the_ceiling() {
+    let b = bounds("c1/medium", "c4/high");
     for planner in Tier::all() {
         let reviewer = role_tier(RoutedRole::PlanReviewer, &b, Some(planner));
         assert!(reviewer.class >= planner.class, "{planner}");
@@ -979,7 +909,16 @@ fn the_reviewer_is_never_below_the_planners_class() {
         } else {
             "c3/high"
         };
-        assert_eq!(reviewer, t(expected), "{planner}: not under the ceiling");
+        assert_eq!(reviewer, t(expected), "{planner}");
+    }
+    // Issue #108: never above the ceiling.
+    let low = bounds("c1/medium", "c2/medium");
+    for planner in Tier::all() {
+        assert_eq!(
+            role_tier(RoutedRole::PlanReviewer, &low, Some(planner)),
+            t("c2/medium"),
+            "{planner}"
+        );
     }
 }
 
@@ -990,23 +929,24 @@ fn a_ceiling_below_an_agents_lower_bound_wins() {
         assert_eq!(role_tier(role, &low, None), t("c2/medium"), "{role:?}");
     }
     let lowest = bounds("c1/medium", "c1/medium");
-    // The one-shot calls are under no ceiling.
+    // Issue #108: the one-shot calls are under the ceiling too.
     assert_eq!(
         role_tier(RoutedRole::DesignCheck, &low, None),
-        t("c3/medium")
+        t("c2/medium")
     );
     assert_eq!(
         role_tier(RoutedRole::QaAuthor, &lowest, None),
-        t("c2/medium")
+        t("c1/medium")
     );
 }
 
+/// Issue #108: the floor binds every session, the Agents and the one-shot calls too.
 #[test]
-fn the_floor_binds_the_cherry_pick_route_and_never_an_agent() {
+fn the_floor_binds_the_cherry_pick_route_and_every_agent() {
     let high = bounds("c3/high", "c4/high");
-    assert_eq!(role_tier(RoutedRole::Cause, &high, None), t("c3/medium"));
-    assert_eq!(role_tier(RoutedRole::Design, &high, None), t("c3/medium"));
-    assert_eq!(role_tier(RoutedRole::QaAuthor, &high, None), t("c2/medium"));
+    assert_eq!(role_tier(RoutedRole::Cause, &high, None), t("c3/high"));
+    assert_eq!(role_tier(RoutedRole::Design, &high, None), t("c3/high"));
+    assert_eq!(role_tier(RoutedRole::QaAuthor, &high, None), t("c3/high"));
     assert_eq!(Route::cherry_pick(&high).current(), t("c3/high"));
     assert_eq!(
         Route::cherry_pick(&bounds("c1/medium", "c1/medium")).current(),
@@ -1039,11 +979,15 @@ fn the_fix_round_runs_on_the_lower_of_rated_and_c2_high() {
 fn a_fix_rounds_new_session_runs_on_the_fix_cell_and_ends_a_grant() {
     let b = defaults();
     let mut route = route_on("c3/high", 0);
-    route.failed(Trigger::Blocked, "stuck", "", &b);
-    route.grant();
+    route.stored_offer(t("c4/high"), Trigger::Blocked, "stuck", "");
+    route.stored_grant();
     route.start_made(&b, &at(NOW));
     route.start_landed();
-    assert_eq!(route.granted(), Some(t("c4/high")));
+    assert_eq!(
+        route.granted(),
+        Some(t("c3/high")),
+        "an older store's grant, within the ceiling"
+    );
     route.pass_window();
     assert_eq!(route.fix_round_started(&b, &after(10)), t("c2/high"));
     assert_eq!((route.current(), route.granted()), (t("c2/high"), None));
@@ -1463,7 +1407,8 @@ fn the_routing_words() {
         "stuck (stopped at opus/high)"
     );
     assert_eq!(LEAVE_IT_BLOCKED, "Leave it blocked");
-    assert_eq!(try_once("fable/high"), "Try once on fable/high");
+    assert!(is_leave_it_blocked(" leave it BLOCKED "));
+    assert!(!is_leave_it_blocked("Try once on fable/high"));
     assert_eq!(
         waits_for_the_window("2026-11-13 09:00"),
         "waits for the usage window (resets 2026-11-13 09:00)"
@@ -1473,7 +1418,10 @@ fn the_routing_words() {
         started_unread("probe failed"),
         "started without a usage reading: probe failed"
     );
-    assert_eq!(nothing_above("fable/max"), "nothing above fable/max");
+    assert_eq!(
+        nothing_above("opus/high"),
+        "nothing above opus/high within the highest model: raise it in Settings to go higher"
+    );
 }
 
 // The properties.
@@ -1532,13 +1480,8 @@ fn no_function_gives_an_excluded_cell() {
                     route.clone().failed(Trigger::Blocked, "r", "", &b),
                     route.clone().retried("r", "", &b),
                 ] {
-                    match step {
-                        FailStep::Escalate(next) => assert!(is_step(next), "{tier} {b:?}"),
-                        FailStep::Card { next: Some(next) } => assert!(
-                            is_step(next) || (tier == t("c4/high") && next == t("c4/xhigh")),
-                            "card {tier} {next}"
-                        ),
-                        FailStep::Card { next: None } => {}
+                    if let FailStep::Escalate(next) = step {
+                        assert!(is_step(next), "{tier} {b:?}");
                     }
                 }
                 let mut started = route.clone();
@@ -1625,48 +1568,26 @@ fn a_fix_rounds_fail_takes_its_prs_one_escalation() {
     assert_eq!(route.pending(), None);
 }
 
-/// The ceiling card's answers: an option in any case; "Leave it blocked"; else other.
-#[test]
-fn the_ceiling_cards_answers_read_its_options() {
-    let card = ceiling_question(
-        &item_id("acme-demo-15"),
-        "#15",
-        ("opus/high", "stuck"),
-        "fable/high",
-        None,
-        &at(NOW),
-    );
-    assert_eq!(
-        [
-            "try once on fable/high",
-            " Leave it blocked ",
-            "Try once on fable/max",
-        ]
-        .map(|answer| ceiling_answer(answer, &card)),
-        [
-            CeilingAnswer::TryOnce,
-            CeilingAnswer::Leave,
-            CeilingAnswer::Other
-        ]
-    );
-    let id = QuestionId::new("ceiling-acme-demo-15-1").unwrap();
-    assert!(is_ceiling_card(&id, &card));
+/// An older store's ceiling card: a `choice` of Item `item`.
+fn stored_ceiling_card(item: &str) -> Question {
+    serde_json::from_value(json!({
+        "kind": "choice",
+        "item": item,
+        "question": "#3 stopped on opus/high: stuck. Try once on fable/high?",
+        "recommended": "Leave it blocked",
+        "evidence": "",
+        "options": ["Leave it blocked", "Try once on fable/high"],
+        "draft": null,
+        "askedAt": NOW
+    }))
+    .unwrap()
 }
 
 /// Review I5: a card is `ceiling-<its item>-<k>` exactly: a rating Question of an Item whose
 /// owner is named `ceiling` (`ceiling-demo-3-1`) is no card.
 #[test]
 fn a_ceiling_card_is_its_items_prefix_and_a_number() {
-    let of = |item: &str| {
-        ceiling_question(
-            &item_id(item),
-            "#3",
-            ("opus/high", "stuck"),
-            "fable/high",
-            None,
-            &at(NOW),
-        )
-    };
+    let of = stored_ceiling_card;
     let id = |text: &str| QuestionId::new(text).unwrap();
     let owner_named_ceiling = of("ceiling-demo-3");
     assert!(!is_ceiling_card(
@@ -1782,41 +1703,6 @@ fn a_c4_rating_runs_on_c3_from_60_percent() {
     assert_eq!(call_for_window(call(ModelClass::C4), None).1, None);
 }
 
-/// Board 5.13: the ceiling card reads "<who> stopped on <model>: <reason>. Try once on <next>?",
-/// "Leave it blocked" recommended, and its evidence says no agent goes above the highest model
-/// without the user's Yes.
-#[test]
-fn the_ceiling_card_says_try_once_on_the_next_model() {
-    let card = ceiling_question(
-        &item_id("acme-demo-33"),
-        "#33",
-        ("opus", "the migration conflicts with #29"),
-        "fable",
-        None,
-        &at(NOW),
-    );
-    let Question::Choice {
-        question,
-        recommended,
-        evidence,
-        options,
-        ..
-    } = &card
-    else {
-        panic!("a choice: {card:?}");
-    };
-    assert_eq!(
-        question,
-        "#33 stopped on opus: the migration conflicts with #29. Try once on fable?"
-    );
-    assert_eq!(recommended.as_deref(), Some("Leave it blocked"));
-    assert_eq!(options, &["Leave it blocked", "Try once on fable"]);
-    assert_eq!(
-        evidence,
-        "No agent goes above the highest model without your Yes. \"Try once\" is for this Item only."
-    );
-}
-
 /// Board 5.13: the Usage card names the week (the ask rule reads the week only, D16), its
 /// percent with a space before the sign, the options "Yes" and "No, wait for the reset", and
 /// carries the window for the HUD's bar (`"7 days"` on the wire). A five-hour card an old store
@@ -1855,8 +1741,6 @@ fn the_window_card_names_the_week_and_carries_the_percent() {
     assert_eq!(window_of_card(&older), Some(WindowName::FiveHour));
 }
 
-const CEILING_EVIDENCE_BEFORE_BOARD_5_13: &str = "No Worker runs above the repository's ceiling without your Yes; Try once is for this Item only.";
-
 /// A card stored before board 5.13 keeps its meaning: the old words ("stopped at", "85%"), no
 /// `window` field, and the answers "Yes" and "No" still read, as the new "No, wait for the
 /// reset" does.
@@ -1891,24 +1775,9 @@ fn old_answers_still_count() {
             None
         ]
     );
-    let old_ceiling: Question = serde_json::from_value(json!({
-        "kind": "choice",
-        "item": "acme-demo-101",
-        "question": "#101 stopped at opus/high: stuck. Try once on fable/high?",
-        "recommended": "Leave it blocked",
-        "evidence": CEILING_EVIDENCE_BEFORE_BOARD_5_13,
-        "options": ["Leave it blocked", "Try once on fable/high"],
-        "draft": null,
-        "askedAt": "2026-11-12T10:30:00Z"
-    }))
-    .unwrap();
-    assert_eq!(
-        ["Try once on fable/high", "Leave it blocked", "Yes"]
-            .map(|answer| ceiling_answer(answer, &old_ceiling)),
-        [
-            CeilingAnswer::TryOnce,
-            CeilingAnswer::Leave,
-            CeilingAnswer::Other
-        ]
-    );
+    let old_ceiling = stored_ceiling_card("acme-demo-101");
+    assert!(is_ceiling_card(
+        &QuestionId::new("ceiling-acme-demo-101-1").unwrap(),
+        &old_ceiling
+    ));
 }

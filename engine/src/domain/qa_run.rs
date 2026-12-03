@@ -29,8 +29,7 @@ use super::inbox::{Attachment, InboxDoc};
 use super::qa::{NO_URL, is_open};
 use super::question::{QaRun, QaRunResult, QaRunVerdict, QaTest, Question};
 use super::relay::queued_qa_answers;
-use super::repo_settings::RepoSettings;
-use super::routing::{self, FenceId, RoutedRole, role_tier};
+use super::routing::{self, Bounds, FenceId, RoutedRole, role_tier};
 use super::rules::Work;
 use super::template::{TemplateError, fill};
 
@@ -174,16 +173,13 @@ pub fn qa_run_schema() -> String {
     .to_string()
 }
 
-/// The run's call: the QA author's cell ([`RoutedRole::QaAuthor`]), its answer in
+/// The run's call: the QA author's cell ([`RoutedRole::QaAuthor`]) within the repository's
+/// `bounds` (issue #108), its answer in
 /// [`qa_run_schema`], with [`QA_RUN_BUDGET`] and [`ToolPolicy::automated_qa`] on the work folder
 /// `folder`. The prompt goes on stdin.
 #[must_use]
-pub fn run_call(folder: &str) -> AgentCall {
-    let tier = role_tier(
-        RoutedRole::QaAuthor,
-        &RepoSettings::defaults().bounds(),
-        None,
-    );
+pub fn run_call(folder: &str, bounds: &Bounds) -> AgentCall {
+    let tier = role_tier(RoutedRole::QaAuthor, bounds, None);
     AgentCall {
         class: tier.class,
         effort: Some(tier.effort),

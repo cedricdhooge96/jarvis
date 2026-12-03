@@ -1157,14 +1157,18 @@ fn an_approve_never_frees_an_item_held_by_anything_but_its_planner() {
         // Even with its planner's block line: the open card holds it.
         item.next = Some("worker failed twice: I read the tests folder.".to_owned());
         item.worker.as_mut().unwrap().state = WorkerState::Failed;
-        let card = crate::domain::routing::ceiling_question(
-            &item_id(ITEM),
-            "#15",
-            ("sonnet/high", "blocked: the tests need a database"),
-            "opus/medium",
-            None,
-            &now(),
-        );
+        // An older store's ceiling card (issue #108 asks none any more).
+        let card: Question = serde_json::from_value(serde_json::json!({
+            "kind": "choice",
+            "item": ITEM,
+            "question": "#15 stopped on sonnet/high: blocked: the tests need a database. Try once on opus/medium?",
+            "recommended": "Leave it blocked",
+            "evidence": "",
+            "options": ["Leave it blocked", "Try once on opus/medium"],
+            "draft": null,
+            "askedAt": "2026-11-01T12:00:00.000Z"
+        }))
+        .unwrap();
         state.questions.insert(qid("ceiling-acme-demo-15-1"), card);
     });
     let (before, after) = (&was.items[&item_id(ITEM)], &next.items[&item_id(ITEM)]);

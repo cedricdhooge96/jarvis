@@ -9,7 +9,8 @@
 //!
 //! - the Setup's `review` row ([`ReviewSetup`]) and its default;
 //! - the reviewers' calls: the Claude reviewer's read-only `-p` ([`review_call`], on
-//!   [`other_model`] unless the row names a cell), a command reviewer's argv
+//!   [`claude_tier`]: the row's cell, else the repository's ceiling, always within its floor
+//!   and ceiling, issues #107 and #108), a command reviewer's argv
 //!   ([`command_argv`]: the codex and gemini presets, facts F3 and F4), and the prompt both read
 //!   on stdin ([`review_prompt`]: the frame `engine/prompts/review.frame.md` around step 9's
 //!   full prompt and "Your instructions", D15);
@@ -45,7 +46,7 @@ use super::flow::StepSettings;
 use super::follow;
 use super::item::Item;
 use super::prompt::{self, Frame, PromptStep};
-use super::routing::{self, Effort, FenceId, ModelClass, Tier};
+use super::routing::{self, Bounds, Effort, FenceId, ModelClass, Tier};
 use super::template::TemplateError;
 use super::worker::sha12;
 
@@ -488,30 +489,19 @@ pub fn merge(findings: Vec<(String, Finding)>) -> Vec<Finding> {
     merged
 }
 
-/// The Claude reviewer's cell when its row names none: "another model", one class above the
-/// Worker's tier class at `high`, or `c3/high` when the Worker is on `c4`.
+/// The Claude reviewer's cell (issues #107 and #108): its row's `class` and `effort`, each one
+/// the row leaves out the repository's ceiling's (the highest model, never the agent tool's
+/// default), the whole held within the repository's `bounds` ([`routing::limit`]).
 #[must_use]
-pub fn other_model(worker: Tier) -> Tier {
-    let class = match worker.class {
-        ModelClass::C1 => ModelClass::C2,
-        // The top class has none above it: the class below, as a `c4` Worker's plan reviewer.
-        ModelClass::C2 | ModelClass::C4 => ModelClass::C3,
-        ModelClass::C3 => ModelClass::C4,
-    };
-    Tier::new(class, Effort::High)
-}
-
-/// The Claude reviewer's cell: its row's `class` and `effort` when set (an effort not set is
-/// `high`), else [`other_model`] of the Worker's cell `worker` (`c3/high` when none is known),
-/// its effort the row's when set.
-#[must_use]
-pub fn claude_tier(
-    class: Option<ModelClass>,
-    effort: Option<Effort>,
-    worker: Option<Tier>,
-) -> Tier {
-    let other = other_model(worker.unwrap_or(Tier::new(ModelClass::C2, Effort::High)));
-    Tier::new(class.unwrap_or(other.class), effort.unwrap_or(other.effort))
+pub fn claude_tier(class: Option<ModelClass>, effort: Option<Effort>, bounds: &Bounds) -> Tier {
+    let ceiling = bounds.ceiling().tier();
+    routing::limit(
+        Tier::new(
+            class.unwrap_or(ceiling.class),
+            effort.unwrap_or(ceiling.effort),
+        ),
+        bounds,
+    )
 }
 
 /// The Claude reviewer's call on `tier`: the plan reviewer's shape, read-only
@@ -1473,41 +1463,38 @@ mod tests {
         assert_eq!(merged[0].severity, Severity::Critical);
     }
 
+    /// Issue #107 and #108: a reviewer with no setting runs on the highest model (the
+    /// repository's ceiling); a set one is held within the floor and the ceiling, each of its
+    /// class and its effort, never above them.
     #[test]
-    fn other_model_is_one_class_up_or_c3_from_c4() {
-        let cell = |class, effort| Tier::new(class, effort);
-        assert_eq!(
-            other_model(cell(ModelClass::C1, Effort::Medium)),
-            cell(ModelClass::C2, Effort::High)
+    fn a_reviewer_with_no_setting_runs_on_the_ceiling_and_never_above_it() {
+        let step = |class, effort| {
+            crate::domain::routing::LadderStep::try_from(Tier::new(class, effort)).unwrap()
+        };
+        let medium = Bounds::capped(
+            step(ModelClass::C1, Effort::Medium),
+            step(ModelClass::C2, Effort::Medium),
         );
         assert_eq!(
-            other_model(cell(ModelClass::C2, Effort::High)),
-            cell(ModelClass::C3, Effort::High)
+            claude_tier(None, None, &medium),
+            Tier::new(ModelClass::C2, Effort::Medium)
         );
         assert_eq!(
-            other_model(cell(ModelClass::C3, Effort::Medium)),
-            cell(ModelClass::C4, Effort::High)
+            claude_tier(Some(ModelClass::C4), Some(Effort::Max), &medium),
+            Tier::new(ModelClass::C2, Effort::Medium)
         );
         assert_eq!(
-            other_model(cell(ModelClass::C4, Effort::High)),
-            cell(ModelClass::C3, Effort::High)
+            claude_tier(Some(ModelClass::C1), None, &medium),
+            Tier::new(ModelClass::C1, Effort::Medium)
         );
-    }
-
-    #[test]
-    fn a_set_cell_wins_over_the_other_model() {
-        let worker = Some(Tier::new(ModelClass::C2, Effort::High));
-        assert_eq!(
-            claude_tier(Some(ModelClass::C4), Some(Effort::Max), worker),
-            Tier::new(ModelClass::C4, Effort::Max)
+        let defaults = Bounds::capped(
+            step(ModelClass::C1, Effort::Medium),
+            step(ModelClass::C3, Effort::High),
         );
         assert_eq!(
-            claude_tier(None, Some(Effort::Medium), worker),
-            Tier::new(ModelClass::C3, Effort::Medium)
-        );
-        assert_eq!(
-            claude_tier(None, None, None),
-            Tier::new(ModelClass::C3, Effort::High)
+            claude_tier(None, Some(Effort::Low), &defaults),
+            Tier::new(ModelClass::C3, Effort::Medium),
+            "the floor's effort binds too"
         );
     }
 

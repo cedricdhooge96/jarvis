@@ -29,7 +29,7 @@
 //! the session as a fix round (the step's fix rounds, default 3; on a PR a round of its own),
 //! and the session's end runs the step again when the Item reaches its point; past the rounds
 //! the Item's one escalation, as the Checks' (Ruling R13 of P4, [`escalation`]: a new session on
-//! a stronger model, or its ceiling card); then, or with no session (after the plan, after the
+//! a stronger model); then, at the ceiling, or with no session (after the plan, after the
 //! merge), for a run that could not run, and after If it fails' own Retry, the step's If it
 //! fails ([`if_fails`]): Stop blocks the Item (no `Push` or `OpenPr` follows; RETRY runs the
 //! step again, [`retry`]), Retry runs it once more by itself, Ask me asks the failure card
@@ -613,8 +613,8 @@ fn fail_work(failed: Failed) -> Vec<Work> {
 
 /// `patch` of a result on Item `id` (`next` its state) with the escalation its own step's fail
 /// asked for (Ruling R13 of P4): the route's one escalation of the Item (`rules::blocked_end`,
-/// the Checks' path: a new session on a stronger model, whose commit runs the step again), its
-/// ceiling card, or, with none left, the step's If it fails.
+/// the Checks' path: a new session on a stronger model, whose commit runs the step again), or,
+/// with none left or at the ceiling (issue #108: no card past it), the step's If it fails.
 fn escalation(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -651,7 +651,6 @@ fn escalation(
         .and_then(|item| own_step::step_of(&flow::of_item(state, inbox, item), &step).cloned());
     if let (Some(item), Some(own)) = (next.items.get_mut(id), own)
         && item.class == Class::Blocked
-        && ended.asked.is_empty()
     {
         // No escalation left: the step's If it fails.
         restore(item);
@@ -666,18 +665,6 @@ fn escalation(
             &reason,
             guard_now(ctx),
         )));
-    }
-    // The ceiling card asks and the Item is blocked: no session fixes the step now, so its
-    // record is no longer Fixing. As a built-in step's ceiling block is the Worker's own
-    // failure (step 7's If it fails reads it, and RETRY starts a session), the record waits to
-    // run again on the next commit of a session (a Try once's, or RETRY's).
-    if !ended.asked.is_empty()
-        && let Some(item) = next.items.get_mut(id)
-        && item.class == Class::Blocked
-        && let Some(run) = own_step::run_at_mut(item, point)
-        && run.phase == OwnPhase::Fixing
-    {
-        run.phase = OwnPhase::Again;
     }
     patch.work.extend(ended.work);
     patch.asked.extend(ended.asked);

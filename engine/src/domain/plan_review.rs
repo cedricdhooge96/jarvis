@@ -39,8 +39,7 @@ use super::plan_card::{self, PlanReview};
 use super::planner::{self, BaseData, PlanApprover};
 use super::prompt::{self, Frame, PromptStep};
 use super::question::Question;
-use super::repo_settings::RepoSettings;
-use super::routing::{self, FenceId, RoutedRole, Tier};
+use super::routing::{self, Bounds, FenceId, RoutedRole, Tier};
 use super::rules::Work;
 use super::worker::TakenAnswer;
 use super::{plan_claims, worker_tools};
@@ -136,17 +135,13 @@ pub(crate) const REVISION_AGAIN: &str =
     "retried from the HUD: the revision goes to the planner again";
 
 /// The reviewer's call (spec §4, §8.4): `c3/high`, or `c4/high` after a `planner` on `c4`
-/// ([`routing::role_tier`]; neither bound binds a one-shot call), read-only
+/// ([`routing::role_tier`]), within the repository's `bounds` (issue #108), read-only
 /// ([`ToolPolicy::read_only`]: `Read`, `Grep`, `Glob`), its answer in [`plan_review_schema`],
 /// with [`PLAN_REVIEW_BUDGET`]. The prompt goes on stdin. From 60 % of the week a `c4` call
 /// runs on `c3` (`routing::call_for_window`, the run side's).
 #[must_use]
-pub fn review_call(planner: Option<Tier>) -> AgentCall {
-    let tier = routing::role_tier(
-        RoutedRole::PlanReviewer,
-        &RepoSettings::defaults().bounds(),
-        planner,
-    );
+pub fn review_call(planner: Option<Tier>, bounds: &Bounds) -> AgentCall {
+    let tier = routing::role_tier(RoutedRole::PlanReviewer, bounds, planner);
     AgentCall {
         class: tier.class,
         effort: Some(tier.effort),
@@ -519,7 +514,13 @@ mod tests {
     use super::*;
     use crate::domain::cli_agent::CliAgent;
     use crate::domain::examples::at;
-    use crate::domain::routing::{Effort, ModelClass};
+    use crate::domain::repo_settings::RepoSettings;
+    use crate::domain::routing::{Effort, LadderStep, ModelClass};
+
+    /// The defaults' floor and ceiling: `c1/medium` to `c3/high`.
+    fn defaults() -> Bounds {
+        RepoSettings::defaults().bounds()
+    }
 
     fn fence() -> FenceId {
         FenceId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
@@ -544,7 +545,7 @@ mod tests {
     /// answer in the verdict's schema; its argv is `CliAgent`'s.
     #[test]
     fn the_review_call_is_c3_high_read_only_with_a_two_dollar_cap() {
-        let call = review_call(Some(Tier::new(ModelClass::C3, Effort::High)));
+        let call = review_call(Some(Tier::new(ModelClass::C3, Effort::High)), &defaults());
         assert_eq!(
             (call.class, call.effort),
             (ModelClass::C3, Some(Effort::High))
@@ -563,13 +564,15 @@ mod tests {
         );
         assert!(!schema.to_string().contains("$schema"));
         // No planner Tier known (a new Run's): `c3/high` all the same.
-        assert_eq!(review_call(None).class, ModelClass::C3);
+        assert_eq!(review_call(None, &defaults()).class, ModelClass::C3);
     }
 
-    /// Spec §8.4: never below the planner's class: after a planner on `c4`, `c4/high`.
+    /// Spec §8.4: never below the planner's class: after a planner on `c4`, `c4/high`, where
+    /// the ceiling lets it (issue #108: never above the ceiling).
     #[test]
     fn the_reviewer_follows_a_planner_on_c4_to_c4_high() {
-        let call = review_call(Some(Tier::new(ModelClass::C4, Effort::High)));
+        let top = Bounds::capped(LadderStep::C1Medium, LadderStep::C4High);
+        let call = review_call(Some(Tier::new(ModelClass::C4, Effort::High)), &top);
         assert_eq!(
             (call.class, call.effort),
             (ModelClass::C4, Some(Effort::High))

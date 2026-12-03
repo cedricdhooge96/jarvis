@@ -352,7 +352,8 @@ fn an_escalation_line_names_the_clamped_cell() {
 }
 
 /// Task 6b's re-review, `escalates_above`'s successor (spec §8.6): a floor raised since the
-/// Worker started lifts its escalation's cell at the start's commit.
+/// Worker started lifts its escalation's cell. Per dimension (issue #108): ESCALATE(c1/medium)
+/// is `c2/high`, and the `c3/medium` floor raises its class alone, to `c3/high`.
 #[test]
 fn a_floor_raised_since_the_start_lifts_the_escalations_cell() {
     let (state, mut inbox) = running_on("c1/medium", "c3/high");
@@ -368,22 +369,22 @@ fn a_floor_raised_since_the_start_lifts_the_escalations_cell() {
     let it = &next.items[&item_id("acme-demo-15")];
     assert_eq!(
         it.route.as_ref().unwrap().pending().unwrap().target(),
-        cell("c2/high"),
-        "ESCALATE(c1/medium)"
+        cell("c3/high"),
+        "ESCALATE(c1/medium), its class raised to the floor's"
     );
-    assert_eq!(it.tier, Some(cell("c3/medium")), "clamped up to the floor");
+    assert_eq!(it.tier, Some(cell("c3/high")), "within the bounds");
 }
 
-/// Task 6b's re-review: the ceiling card's Yes is for that one start, honoured though the
-/// ceiling was lowered before its commit (`routes_committed`).
+/// Issue #108 (it replaced Task 6b's re-review): an older store's grant never passes the
+/// ceiling: lowered before its commit (`routes_committed`), the start runs on the new ceiling.
 #[test]
-fn a_granted_start_keeps_its_cell_when_the_ceiling_is_lowered_before_its_commit() {
+fn an_older_stores_grant_starts_within_a_lowered_ceiling() {
     use crate::domain::routing::Route;
     let (mut state, mut inbox) = running_on("c3/high", "c3/high");
     let it = state.items.get_mut(&item_id("acme-demo-15")).unwrap();
     let route: &mut Route = it.route.as_mut().unwrap();
-    route.offer(cell("c4/high"), Trigger::Blocked, "stuck", "");
-    route.grant();
+    route.stored_offer(cell("c4/high"), Trigger::Blocked, "stuck", "");
+    route.stored_grant();
     it.class = Class::Blocked;
     it.worker.as_mut().unwrap().state = WorkerState::Failed;
     inbox.insert(
@@ -415,8 +416,8 @@ fn a_granted_start_keeps_its_cell_when_the_ceiling_is_lowered_before_its_commit(
     ));
     assert_eq!(
         next.items[&item_id("acme-demo-15")].tier,
-        Some(cell("c4/high")),
-        "the grant's start, past the lowered ceiling"
+        Some(cell("c2/high")),
+        "the grant's start, within the lowered ceiling"
     );
 }
 
@@ -520,10 +521,10 @@ fn a_settings_change_shows_the_clamp_on_an_unstarted_item_at_once() {
 }
 
 /// Task 6c (spec §8.6): a FAIL on the ceiling's cell starts nothing: the Item blocks "<reason>
-/// (stopped at <cell>)", its Worker `failed`, no start counted, and the ceiling card offers the
-/// step past it, its evidence the card's own line below the top class.
+/// (stopped at <cell>)", its Worker `failed`, no start counted, and no card offers a step past
+/// it (issue #108: no session runs above the ceiling).
 #[test]
-fn fail_at_the_ceiling_asks_the_card() {
+fn fail_at_the_ceiling_stops_with_no_card() {
     let (state, inbox) = running_on("c2/high", "c2/high");
     let text = "Cannot add it.\nBLOCKED: the migration conflicts with #4";
 
@@ -545,23 +546,7 @@ fn fail_at_the_ceiling_asks_the_card() {
         Some("the migration conflicts with #4 (stopped at sonnet/high)")
     );
     assert_eq!(worker_of(&next, "acme-demo-15").state, WorkerState::Failed);
-    let qid = qid("ceiling-acme-demo-15-1");
-    assert!(patch.asked.contains(&qid), "{:?}", patch.asked);
-    let Question::Choice {
-        question,
-        evidence,
-        options,
-        ..
-    } = &next.questions[&qid]
-    else {
-        panic!("a choice");
-    };
-    assert_eq!(
-        question,
-        "#15 stopped on sonnet/high: the migration conflicts with #4. Try once on opus/high?"
-    );
-    assert_eq!(options, &["Leave it blocked", "Try once on opus/high"]);
-    assert_eq!(evidence, crate::domain::routing::CEILING_EVIDENCE);
+    assert!(patch.asked.is_empty(), "{:?}", patch.asked);
 }
 
 /// Task 6b's re-review: a floor raised, then lowered, by a `repoSettings` doc moves an

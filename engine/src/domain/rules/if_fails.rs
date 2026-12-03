@@ -5,7 +5,7 @@
 //! - [`applied`] is the one place it acts: a pass over each work result's commit (`views`).
 //!   An Item the commit blocked in a step ([`failed_step`]: the Worker's own failure before the
 //!   PR, step 7; the Checks; the Review; the publish; the follow's round limits, step 12), with
-//!   no card of the commit on it (a ceiling card asks instead), takes its step's way
+//!   no card of the commit on it, takes its step's way
 //!   (`fix_round::if_fails`, read from the Item's copy of its flow): Stop leaves the block;
 //!   Retry runs the step once more by itself ([`again`]: the step as the user's RETRY runs it,
 //!   without reading the flow again), then the line [`retried_line`] and `Item.retriedSteps`,
@@ -196,8 +196,8 @@ pub(crate) fn applied(
 }
 
 /// Step `step` of Item `id` (blocked by it in `next`) run once more by itself, as the user's
-/// RETRY runs it but on the Item's copy of its flow: the Worker's escalation or ceiling card
-/// (step 7), the Checks, the Review, the publish, the PR read again (step 12). None when it
+/// RETRY runs it but on the Item's copy of its flow: the Worker's escalation within the
+/// ceiling (step 7), the Checks, the Review, the publish, the PR read again (step 12). None when it
 /// cannot run again (the write guard holds it, no session): the block stands.
 fn again(
     state: &HudState,

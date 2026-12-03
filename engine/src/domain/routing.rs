@@ -3,8 +3,9 @@
 //! A cell is a [`ModelClass`] and an [`Effort`] (a [`Tier`], one string `c2/high` on the wire).
 //! The rater returns five [`Signals`] and [`table`] derives the Worker's first cell from them; the
 //! repository's [`Bounds`] clamp it; a real failure goes one step up ([`escalate`], [`fail`]) at
-//! most twice ([`MAX_ESCALATIONS`]), and past the ceiling only by the user's word
-//! ([`past_ceiling`], the ceiling card). The Agents and the one-shot calls take their role's cell
+//! most twice ([`MAX_ESCALATIONS`]). Every cell of every session is within the floor and the
+//! ceiling ([`limit`], issue #108: class and effort each, no card or answer passes it; the user
+//! raises the ceiling in the settings). The Agents and the one-shot calls take their role's cell
 //! ([`role_tier`]); a fix round runs lower ([`fix_round`]). The user's usage rules (D16) read the
 //! account's usage windows before a start: above one every start asks the Usage card, above the
 //! other starts wait ([`window`]); a try has a wall-clock budget ([`try_budget`], [`over_budget`]).
@@ -513,19 +514,53 @@ pub enum Clamped {
     Ceiling,
 }
 
-/// `min(max(tier, floor), ceiling)` (spec §8.5), with what moved it: a floor above the cell
-/// raises it, a ceiling below lowers it, and a floor above the ceiling gives the ceiling (it
-/// guards the spend). None when the cell is unchanged. A cell off the ladder is first read as
-/// the step at or below it ([`LadderStep::at_or_below`]), which is no clamp: the result is
-/// always a step.
+/// The hard limit of every session Jarvis starts (issue #108): `tier` with its class and its
+/// effort each raised to the floor's, then lowered to the ceiling's. A cell is above the
+/// ceiling when its class or its effort is, so `c2/high` is above a `c3/medium` ceiling. A
+/// floor above the ceiling gives the ceiling's (it guards the spend). No card, setting or
+/// answer passes it: the user raises the ceiling in the settings.
+#[must_use]
+pub fn limit(tier: Tier, bounds: &Bounds) -> Tier {
+    lowered(raised(tier, bounds), bounds)
+}
+
+/// `tier` with its class and its effort each raised to the floor's.
+fn raised(tier: Tier, bounds: &Bounds) -> Tier {
+    let floor = bounds.floor.tier();
+    Tier::new(tier.class.max(floor.class), tier.effort.max(floor.effort))
+}
+
+/// `tier` with its class and its effort each lowered to the ceiling's.
+fn lowered(tier: Tier, bounds: &Bounds) -> Tier {
+    let ceiling = bounds.ceiling.tier();
+    Tier::new(
+        tier.class.min(ceiling.class),
+        tier.effort.min(ceiling.effort),
+    )
+}
+
+/// Whether `tier` is within `bounds` (issue #108): [`limit`] leaves it as it is.
+#[must_use]
+pub fn within(tier: Tier, bounds: &Bounds) -> bool {
+    limit(tier, bounds) == tier
+}
+
+/// `tier` within `bounds` ([`limit`], spec §8.5, issue #108), read as the ladder step at or
+/// below it, with what moved it: a floor above the cell raises it, a ceiling below lowers it,
+/// and a floor above the ceiling gives the ceiling (it guards the spend). None when the cell
+/// is its own step. A cell off the ladder read as the step at or below it
+/// ([`LadderStep::at_or_below`]) is no clamp: the result is always a step. The limit goes
+/// first, so `c3/low` under a `c3/medium` floor is `c3/medium`; the step at or below a limited
+/// cell stays within the bounds, as every bound is a step with `medium` or `high` effort.
 #[must_use]
 pub fn clamp(tier: Tier, bounds: &Bounds) -> (Tier, Option<Clamped>) {
     let step = LadderStep::at_or_below(tier).tier();
-    let raised = step.max(bounds.floor.tier());
-    let cell = raised.min(bounds.ceiling.tier());
+    let raised = raised(tier, bounds);
+    let limited = lowered(raised, bounds);
+    let cell = LadderStep::at_or_below(limited).tier();
     let clamped = if cell == step {
         None
-    } else if cell < raised {
+    } else if limited != raised {
         Some(Clamped::Ceiling)
     } else {
         Some(Clamped::Floor)
@@ -541,22 +576,6 @@ pub fn escalate(tier: Tier) -> Option<Tier> {
         return Some(Tier::new(ModelClass::C3, Effort::High));
     }
     tier.class.up().map(|class| Tier::new(class, Effort::High))
-}
-
-/// The step the ceiling card offers past `tier` (spec §8.6): [`escalate`]'s, unclamped, and on
-/// `c4` the efforts above: `c4/high`, then `c4/xhigh`, then `c4/max`, then none.
-#[must_use]
-pub fn past_ceiling(tier: Tier) -> Option<Tier> {
-    if tier.class != ModelClass::C4 {
-        return escalate(tier);
-    }
-    let effort = match tier.effort {
-        Effort::Low | Effort::Medium => Effort::High,
-        Effort::High => Effort::Xhigh,
-        Effort::Xhigh => Effort::Max,
-        Effort::Max => return None,
-    };
-    Some(Tier::new(ModelClass::C4, effort))
 }
 
 /// Why a Worker's try failed (spec §8.6).
@@ -647,14 +666,16 @@ enum PendingKind {
     /// A `retry`'s step: not counted.
     Retry,
     /// The ceiling card's offer, and after its Yes the start past the ceiling: not counted.
+    /// Read from an older store only (issue #108: no card passes the ceiling); it starts within
+    /// the bounds, as a `retry`'s step does.
     Granted,
     /// A PR's one fix escalation (spec §8.6): not counted in the Item's two.
     Fix,
 }
 
 /// A start the route waits to make on another cell, with what its hand-over note says: a FAIL's
-/// escalation or a `retry`'s step, whatever holds it (no room, a window card, the write guard),
-/// or the ceiling card's offer until its Yes.
+/// escalation or a `retry`'s step, whatever holds it (no room, a window card, the write guard);
+/// an older store's ceiling card offer until it is answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingEscalation {
@@ -706,7 +727,7 @@ impl PendingEscalation {
         &self.last
     }
 
-    /// Whether it starts past the ceiling on the ceiling card's Yes.
+    /// Whether it is an older store's ceiling card grant.
     #[cfg(test)]
     #[must_use]
     pub fn is_granted(&self) -> bool {
@@ -960,12 +981,7 @@ impl Route {
         self.step.unwrap_or(self.current)
     }
 
-    /// Whether the Worker runs on the ceiling card's grant: its cell is the granted one.
-    fn on_its_grant(&self) -> bool {
-        self.granted == Some(self.current)
-    }
-
-    /// Whether the session that ran last is the one the ceiling card's "Try once" granted (a
+    /// Whether the session that ran last is the one an older store's ceiling card granted (a
     /// cell past the ceiling, for one try): a fix for it starts a new session on the fix
     /// round's cell, never resumes it (spec §8.6).
     #[must_use]
@@ -973,33 +989,24 @@ impl Route {
         self.granted.is_some_and(|granted| granted == self.ran_on())
     }
 
-    /// The cell the route's next start would run on under `bounds` (spec §8.5), with what
-    /// clamped it and the cell before the clamp: a pending start's target (a grant's as it
-    /// is); else the granted cell as it is (that session's restart); else the step clamped.
+    /// The cell the route's next start would run on under `bounds` (spec §8.5, issue #108),
+    /// with what clamped it and the cell before the clamp: a pending start's target clamped
+    /// (an older store's grant too), else the step clamped.
     #[must_use]
     pub fn next_start(&self, bounds: &Bounds) -> (Tier, Option<Clamped>, Tier) {
-        match &self.pending {
-            Some(start) if start.kind == PendingKind::Granted => (start.target, None, start.target),
-            Some(start) => {
-                let (cell, by) = clamp(start.target, bounds);
-                (cell, by, start.target)
-            }
-            None if self.on_its_grant() => (self.current, None, self.current),
-            None => {
-                let (cell, by) = clamp(self.step(), bounds);
-                (cell, by, self.step())
-            }
-        }
+        let aim = self
+            .pending
+            .as_ref()
+            .map_or_else(|| self.step(), |start| start.target);
+        let (cell, by) = clamp(aim, bounds);
+        (cell, by, aim)
     }
 
     /// While the Item's own Worker runs no session (none, a start taken back or failed, a new
     /// Run's carry), its cell follows `bounds`: the step clamped with the settings now (spec
-    /// §8.5). The granted cell stays (the grant covers that session's restart); a live
-    /// Worker's caller never calls it.
+    /// §8.5); a live Worker's caller never calls it.
     pub fn follow_bounds(&mut self, bounds: &Bounds) {
-        if !self.on_its_grant() {
-            self.current = clamp(self.step(), bounds).0;
-        }
+        self.current = clamp(self.step(), bounds).0;
     }
 
     /// The escalations counted.
@@ -1008,14 +1015,8 @@ impl Route {
         self.escalations
     }
 
-    /// The cell the ceiling card's Yes started, while the Worker runs on it.
-    #[cfg(test)]
-    #[must_use]
-    pub fn granted(&self) -> Option<Tier> {
-        self.granted
-    }
-
-    /// What the open ceiling card offers, until its Yes or No.
+    /// What an older store's open ceiling card offers, until it is answered (issue #108: no
+    /// new card is asked, and an answer starts nothing).
     #[must_use]
     pub fn offered(&self) -> Option<&PendingEscalation> {
         self.offered.as_ref()
@@ -1040,7 +1041,7 @@ impl Route {
         self.window_held_until.as_ref()
     }
 
-    /// Whether the window card's Yes (or the ceiling card's, which passes both) lets the next
+    /// Whether the window card's Yes lets the next
     /// start through whatever the window rule says.
     #[must_use]
     pub fn window_passed(&self) -> bool {
@@ -1055,8 +1056,8 @@ impl Route {
 
     /// The Item's Worker failed (FAIL, spec §8.6): [`fail`]'s step, kept on the route until it is
     /// acted on, so a restart keeps the reason and the last message. An escalation waits in
-    /// `pending` (counted at its commit); the ceiling card's step waits in `offered` until the
-    /// user's Yes ([`Route::grant`]); with nothing past `c4/max` no card and no offer.
+    /// `pending` (counted at its commit); at the ceiling the Item stops, with no card and no
+    /// offer (issue #108).
     pub fn failed(
         &mut self,
         trigger: Trigger,
@@ -1072,16 +1073,16 @@ impl Route {
     }
 
     /// A `retry` from the HUD (spec §8.6): one ESCALATE step, not counted and whatever the
-    /// count, under the ceiling; at the ceiling the card's offer, and nothing past `c4/max`.
-    /// While an escalation or a `retry`'s step waits, the retry is that start; a held grant is
-    /// dropped (the Yes was for that start, and the card is asked again).
+    /// count, within the bounds; at the ceiling [`FailStep::Stopped`] (issue #108: a retry
+    /// never goes past it). While an escalation or a `retry`'s step waits, the retry is that
+    /// start; an older store's held grant is dropped.
     pub fn retried(&mut self, reason: &str, last: &str, bounds: &Bounds) -> FailStep {
         if let Some(pending) = self
             .pending
             .as_ref()
             .filter(|pending| pending.kind != PendingKind::Granted)
         {
-            return FailStep::Escalate(pending.target);
+            return FailStep::Escalate(limit(pending.target, bounds));
         }
         if self.pending.take().is_some() {
             // The dropped grant's Yes passed the window for that start only.
@@ -1092,8 +1093,8 @@ impl Route {
         step
     }
 
-    /// Keeps `step`: an escalation as the pending start of `kind`, a card's step as the offer. A
-    /// pending start and an offer never coexist.
+    /// Keeps `step`: an escalation as the pending start of `kind`; a stop drops any pending
+    /// start and any older store's offer.
     fn keep(
         &mut self,
         step: FailStep,
@@ -1107,19 +1108,18 @@ impl Route {
                 self.offered = None;
                 self.pending = Some(PendingEscalation::new(kind, target, trigger, reason, last));
             }
-            FailStep::Card { next } => {
+            FailStep::Stopped => {
                 self.pending = None;
-                match next {
-                    Some(target) => self.offer(target, trigger, reason, last),
-                    None => self.offered = None,
-                }
+                self.offered = None;
             }
         }
     }
 
-    /// The ceiling card offers `target` past the ceiling: kept with the FAIL's trigger, reason
-    /// and last message until the user's Yes ([`Route::grant`]) or No ([`Route::decline`]).
-    pub fn offer(&mut self, target: Tier, trigger: Trigger, reason: &str, last: &str) {
+    /// A test's older store: the open ceiling card offers `target`, as a store before issue
+    /// #108 kept it.
+    #[cfg(test)]
+    pub fn stored_offer(&mut self, target: Tier, trigger: Trigger, reason: &str, last: &str) {
+        self.pending = None;
         self.offered = Some(PendingEscalation::new(
             PendingKind::Granted,
             target,
@@ -1129,24 +1129,25 @@ impl Route {
         ));
     }
 
-    /// The ceiling card's Yes: its offer becomes the start the route waits to make (not
-    /// counted, past the ceiling, for this Item), and the window rule is passed for it ("its Yes
-    /// passes both"). `granted` is written when that start commits. None without an offer.
-    ///
-    /// The Yes is for that one start: it is honoured even if the ceiling is lowered before the
-    /// start commits, and it covers a restart of that same granted session with nothing pending
-    /// (the same try started again, after an engine relaunch). The session's end (its result,
-    /// its FAIL), a fix round or a new Run ends it; a `retry` before its start drops it.
-    pub fn grant(&mut self) -> Option<Tier> {
-        let offer = self.offered.take()?;
-        let target = offer.target;
-        self.pending = Some(offer);
-        self.window_passed = true;
-        Some(target)
+    /// A test's older store: the ceiling card's Yes before issue #108 made its offer the
+    /// pending start (no answer does now).
+    #[cfg(test)]
+    pub fn stored_grant(&mut self) {
+        if let Some(offer) = self.offered.take() {
+            self.pending = Some(offer);
+            self.window_passed = true;
+        }
     }
 
-    /// The ceiling card's "Leave it blocked": the offer goes; a later `retry` asks the card
-    /// again.
+    /// The cell an older store's granted session ran on.
+    #[cfg(test)]
+    #[must_use]
+    pub fn granted(&self) -> Option<Tier> {
+        self.granted
+    }
+
+    /// An answer to an older store's ceiling card, whatever it says (issue #108): the offer
+    /// goes and nothing starts.
     pub fn decline(&mut self) {
         self.offered = None;
     }
@@ -1175,22 +1176,15 @@ impl Route {
     }
 
     /// A start of the Item's own Worker (a first start, an escalation, a `retry`'s step, a
-    /// restart, the grant's) committed at `now` under the `bounds` of that moment (spec §8.5),
-    /// its `--bg` not run yet. The pending start's cell, else the step's (the unclamped cell,
-    /// never the cell an earlier clamp gave), is clamped to them and becomes the step; only
-    /// the ceiling card's grant starts past the ceiling. The window's hold and Yes are spent,
-    /// and the clock starts again. The offer is never started here: only [`Route::grant`] makes
-    /// it a start, and an offer still open goes (a later Yes on a card the Item moved on from
-    /// starts nothing).
+    /// restart) committed at `now` under the `bounds` of that moment (spec §8.5), its `--bg`
+    /// not run yet. The pending start's cell, else the step's (the unclamped cell, never the
+    /// cell an earlier clamp gave), is clamped to them and becomes the step: no start goes
+    /// past the bounds (issue #108, an older store's grant too). The window's hold and Yes are
+    /// spent, and the clock starts again. An older store's open offer goes.
     ///
     /// The pending start stays, with its hand-over note, until the start lands
     /// ([`Route::start_landed`]): a start taken back (a Stop, a dev server down), one that
     /// failed or was refused, keeps it for the Item's next start, which commits it again.
-    ///
-    /// The grant's start is honoured whatever the bounds now: the Yes was for that one start.
-    /// A start with nothing pending on the granted cell is a restart of that same session (the
-    /// same try started again, after an engine relaunch), so the grant covers it too; the
-    /// session's end (its result, its FAIL), a fix round or a new Run ends the grant.
     ///
     /// An Agent's start never calls it: an Agent runs on its role's cell ([`role_tier`]), its
     /// one step is [`agent_escalation`], and its once is a flag on its own Worker.
@@ -1199,29 +1193,22 @@ impl Route {
         self.window_passed = false;
         self.offered = None;
         self.try_clock = TryClock::started(now);
-        match &self.pending {
-            Some(start) if start.kind == PendingKind::Granted => {
-                self.current = start.target;
-                self.step = Some(start.target);
-            }
-            Some(start) => {
-                self.current = clamp(start.target, bounds).0;
-                self.step = Some(start.target);
-            }
-            None if self.on_its_grant() => {}
-            None => self.current = clamp(self.step(), bounds).0,
+        if let Some(start) = &self.pending {
+            self.step = Some(start.target);
         }
+        self.current = clamp(self.step(), bounds).0;
     }
 
     /// The start [`Route::start_made`] committed landed (its `--bg` ran, or the one rule
-    /// adopted its row): the pending start is spent, once. A counted one raises the count; the
-    /// grant's cell is then `granted`; any other ends a grant. Returns it, for its line.
+    /// adopted its row): the pending start is spent, once. A counted one raises the count; an
+    /// older store's grant marks the cell it ran on (within the bounds, issue #108) `granted`,
+    /// so that one try still runs once; any other ends a grant. Returns it, for its line.
     pub fn start_landed(&mut self) -> Option<PendingEscalation> {
         self.ran_on = Some(self.current);
         self.failed_for = None;
         let pending = self.pending.take()?;
         match pending.kind {
-            PendingKind::Granted => self.granted = Some(pending.target),
+            PendingKind::Granted => self.granted = Some(self.current),
             PendingKind::Counted => {
                 self.escalations = self.escalations.saturating_add(1);
                 self.granted = None;
@@ -1387,41 +1374,39 @@ impl Route {
 pub enum FailStep {
     /// A new session on this cell, with the hand-over note.
     Escalate(Tier),
-    /// The Item is blocked and the ceiling card offers `next`; none past `c4/max`: no card.
-    Card { next: Option<Tier> },
+    /// The Item is blocked at the cell it ran on: no step is left within the bounds, or its
+    /// two escalations are spent. No card offers a cell past the ceiling (issue #108): the
+    /// user raises the ceiling in the settings.
+    Stopped,
 }
 
-/// One ESCALATE step from `current` under the ceiling, else the ceiling card's step.
+/// One ESCALATE step from `current` within the bounds ([`limit`]), else the stop.
 fn step_up(current: Tier, bounds: &Bounds) -> FailStep {
-    match escalate(current).map(|up| up.min(bounds.ceiling.tier())) {
+    match escalate(current).map(|up| limit(up, bounds)) {
         Some(next) if next > current => FailStep::Escalate(next),
-        _ => FailStep::Card {
-            next: past_ceiling(current),
-        },
+        _ => FailStep::Stopped,
     }
 }
 
-/// FAIL (spec §8.6): `next = min(ESCALATE(current), ceiling)`; the ceiling card once the Item's
-/// two escalations are spent, or `next` is none or not above the current cell; else an
-/// escalation to `next`. [`Route::failed`] keeps the step on the route.
+/// FAIL (spec §8.6, issue #108): `next` is ESCALATE(current) within the bounds; the stop once
+/// the Item's two escalations are spent, or `next` is none or not above the current cell;
+/// else an escalation to `next`. [`Route::failed`] keeps the step on the route.
 #[must_use]
 pub fn fail(route: &Route, bounds: &Bounds) -> FailStep {
     if route.escalations >= MAX_ESCALATIONS {
-        return FailStep::Card {
-            next: past_ceiling(route.ran_on()),
-        };
+        return FailStep::Stopped;
     }
     step_up(route.ran_on(), bounds)
 }
 
 /// An Agent's one escalation step, a `retry`'s (spec §8.6; its `BLOCKED:` takes none, the
-/// user's ruling of 2026-11-15): one ESCALATE step from its cell, under the
-/// ceiling only (the floor binds Workers only); none when no cell above is under it. Its once
-/// is a flag on the Agent's own Worker: no Item's route moves.
+/// user's ruling of 2026-11-15): one ESCALATE step from its cell, within the bounds
+/// ([`limit`], issue #108); none when no cell above is within them. Its once is a flag on the
+/// Agent's own Worker: no Item's route moves.
 #[must_use]
 pub fn agent_escalation(tier: Tier, bounds: &Bounds) -> Option<Tier> {
     escalate(tier)
-        .map(|up| up.min(bounds.ceiling.tier()))
+        .map(|up| limit(up, bounds))
         .filter(|up| *up > tier)
 }
 
@@ -1460,14 +1445,14 @@ impl RoutedRole {
 
 /// The cell `role` runs on (spec §8.4): the planner `c3/high`; the plan reviewer `c3/high`, and
 /// `c4/high` after a `planner` on `c4` (never below the planner's class); the cause and design
-/// Agents `c3/medium`; the QA author `c2/medium`; the design check `c3/medium`. The ceiling binds
-/// the Agents (a ceiling below a role's cell wins), the floor none; the one-shot calls neither.
-/// The cherry-pick Worker has its own route ([`Route::cherry_pick`]), not a role's cell.
+/// Agents `c3/medium`; the QA author `c2/medium`; the design check `c3/medium`. Every one is
+/// within the repository's bounds ([`limit`], issue #108: the floor and the ceiling bind the
+/// Agents and the one-shot calls alike). The cherry-pick Worker has its own route
+/// ([`Route::cherry_pick`]), not a role's cell.
 #[must_use]
 pub fn role_tier(role: RoutedRole, bounds: &Bounds, planner: Option<Tier>) -> Tier {
-    let under_ceiling = |tier: Tier| tier.min(bounds.ceiling.tier());
-    match role {
-        RoutedRole::Planner => under_ceiling(Tier::new(ModelClass::C3, Effort::High)),
+    let cell = match role {
+        RoutedRole::Planner => Tier::new(ModelClass::C3, Effort::High),
         RoutedRole::PlanReviewer => match planner {
             Some(planner) if planner.class == ModelClass::C4 => {
                 Tier::new(ModelClass::C4, Effort::High)
@@ -1475,11 +1460,12 @@ pub fn role_tier(role: RoutedRole, bounds: &Bounds, planner: Option<Tier>) -> Ti
             _ => Tier::new(ModelClass::C3, Effort::High),
         },
         RoutedRole::Cause | RoutedRole::Design | RoutedRole::Brainstorm => {
-            under_ceiling(Tier::new(ModelClass::C3, Effort::Medium))
+            Tier::new(ModelClass::C3, Effort::Medium)
         }
         RoutedRole::QaAuthor => Tier::new(ModelClass::C2, Effort::Medium),
         RoutedRole::DesignCheck => Tier::new(ModelClass::C3, Effort::Medium),
-    }
+    };
+    limit(cell, bounds)
 }
 
 /// The cell of a fix round that starts a new session (spec §8.6, the de-escalation): the clamp
@@ -2045,17 +2031,14 @@ pub struct RoutingLine {
     pub event: RoutingEvent,
 }
 
-/// The ceiling card's recommended option.
+/// An older store's ceiling card's recommended option.
 pub const LEAVE_IT_BLOCKED: &str = "Leave it blocked";
 /// The `next` of a start that waits for its probe.
 pub const READS_THE_WINDOW: &str = "reads the usage window";
 
-/// The lead of a ceiling card's id, `ceiling-<item id>-<k>`: how the engine knows the card.
+/// The lead of a ceiling card's id, `ceiling-<item id>-<k>`: how the engine knows an older
+/// store's card (issue #108: no new one is asked).
 const CEILING_LEAD: &str = "ceiling-";
-
-/// A ceiling card's evidence when the step it offers is below the top class: why it asks.
-pub const CEILING_EVIDENCE: &str =
-    "No agent goes above the highest model without your Yes. \"Try once\" is for this Item only.";
 
 /// The window card's No (board 5.13): the Item waits for the window's reset. A card asked
 /// before that board offered "No".
@@ -2082,52 +2065,6 @@ pub fn is_ceiling_card(id: &QuestionId, question: &Question) -> bool {
     id.as_str()
         .strip_prefix(&format!("{}-", ceiling_prefix(item)))
         .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// The billing risk of the top class (spec §8.5), by its provider's `label`: "A <label> call
-/// can bill usage credits without asking, on plans where <label> usage does."
-#[must_use]
-pub fn billing_sentence(label: &str) -> String {
-    format!(
-        "A {label} call can bill usage credits without asking, on plans where {label} usage does."
-    )
-}
-
-/// The ceiling card (spec §8.6) of Item `item` (`who`: `#<n>`, or a request Item's `req-<k>`),
-/// whose Worker stopped on the cell `now_label` for `reason`, asked at `asked_at`: "<who>
-/// stopped on <`now_label`>: <reason>. Try once on <`next_label`>?" (board 5.13), [`LEAVE_IT_BLOCKED`]
-/// recommended. Its evidence is `billing` when the step it offers is on the top class (the
-/// HUD shows that sentence as it comes), else [`CEILING_EVIDENCE`].
-#[must_use]
-pub fn ceiling_question(
-    item: &ItemId,
-    who: &str,
-    (now_label, reason): (&str, &str),
-    next_label: &str,
-    billing: Option<String>,
-    asked_at: &Timestamp,
-) -> Question {
-    let try_once = try_once(next_label);
-    // The reason as the hand-over note carries it: its first 1 KiB.
-    let reason = cut_first(reason, REASON_MAX);
-    Question::Choice {
-        item: Some(item.clone()),
-        repo: None,
-        question: format!("{who} stopped on {now_label}: {reason}. {try_once}?"),
-        recommended: Some(LEAVE_IT_BLOCKED.to_owned()),
-        why: None,
-        evidence: billing.unwrap_or_else(|| CEILING_EVIDENCE.to_owned()),
-        options: vec![LEAVE_IT_BLOCKED.to_owned(), try_once],
-        notes: None,
-        draft: None,
-        merge: None,
-        clean_up: None,
-        setup: None,
-        round: None,
-        dispute: None,
-        link: None,
-        asked_at: asked_at.clone(),
-    }
 }
 
 /// The lead of a window card's id, `usage-<item id>-<k>`: how the engine knows the card.
@@ -2236,39 +2173,10 @@ pub(crate) fn window_answer(answer: &str) -> Option<YesNo> {
     }
 }
 
-/// What an answer to a ceiling card asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CeilingAnswer {
-    /// "Try once on …": the offered step, once, for this Item.
-    TryOnce,
-    /// "Leave it blocked".
-    Leave,
-    /// Neither: asked again.
-    Other,
-}
-
-/// What `answer` to the ceiling card `asked` asks: one of its two options, in any case.
+/// Whether `answer` to an older store's ceiling card is its [`LEAVE_IT_BLOCKED`], in any case.
 #[must_use]
-pub fn ceiling_answer(answer: &str, asked: &Question) -> CeilingAnswer {
-    let answer = answer.trim();
-    if answer.eq_ignore_ascii_case(LEAVE_IT_BLOCKED) {
-        return CeilingAnswer::Leave;
-    }
-    let tries = asked
-        .options()
-        .iter()
-        .any(|option| option != LEAVE_IT_BLOCKED && option.eq_ignore_ascii_case(answer));
-    if tries {
-        CeilingAnswer::TryOnce
-    } else {
-        CeilingAnswer::Other
-    }
-}
-
-/// The ceiling card's other option: "Try once on <label>".
-#[must_use]
-pub fn try_once(label: &str) -> String {
-    format!("Try once on {label}")
+pub fn is_leave_it_blocked(answer: &str) -> bool {
+    answer.trim().eq_ignore_ascii_case(LEAVE_IT_BLOCKED)
 }
 
 /// An escalation's history line: "retried on <label>: <trigger>: <reason>".
@@ -2277,7 +2185,7 @@ pub fn retried_on(label: &str, trigger: Trigger, reason: &str) -> String {
     format!("retried on {label}: {trigger}: {reason}")
 }
 
-/// A FAIL that asks the ceiling card: "<reason> (stopped at <label>)".
+/// A FAIL with no step left within the bounds (issue #108): "<reason> (stopped at <label>)".
 #[must_use]
 pub fn stopped_at(reason: &str, label: &str) -> String {
     format!("{reason} (stopped at {label})")
@@ -2296,10 +2204,11 @@ pub fn started_unread(reason: &str) -> String {
     format!("started without a usage reading: {reason}")
 }
 
-/// A `retry` at `c4/max`: "nothing above <label>".
+/// A `retry` with no step left within the bounds (issue #108): "nothing above <label> within
+/// the highest model: raise it in Settings to go higher".
 #[must_use]
 pub fn nothing_above(label: &str) -> String {
-    format!("nothing above {label}")
+    format!("nothing above {label} within the highest model: raise it in Settings to go higher")
 }
 
 /// The start prompt's budget line for a try on `class`: "You have about <n> minutes for this."
