@@ -16,7 +16,9 @@
 //! [`numstat_argv`]). "Not pushed" means uncommitted changes, files git does not track,
 //! ignored files the agent left (git never pushes one; the Setup's files to copy excepted,
 //! Ruling R31; with the lists of the last checks run, [`IgnoredAtChecks`], not what the engine's
-//! own commands wrote, Ruling R46), and commits past the PR's last pushed head.
+//! own commands wrote, Ruling R46), and commits past the PR's last pushed head. A file git does
+//! not track that a build tool writes again on every run (`next-env.d.ts`, `*.tsbuildinfo`,
+//! anything under `node_modules` or `.turbo`: [`is_generated`], issue #114) is not work.
 //!
 //! Every session row of a worktree goes (user-flow P2 Task 10): each job id its starts, resume
 //! copies and relay copies got ([`session_ids`], kept by `log_purge`) is stopped first (`claude
@@ -603,7 +605,9 @@ pub fn branch_was_gone(stderr: &str) -> bool {
 /// server wrote asks nothing; with none (no checks ran in that worktree, or its list was cut
 /// short) every ignored file counts. An ignored folder (`!! <folder>/`) never does (Ruling
 /// R44): it is install output or a build cache, which the engine's own install makes (D6); an
-/// ignored file the agent put inside one is missed.
+/// ignored file the agent put inside one is missed. An untracked or ignored file a build tool
+/// writes again on every run ([`is_generated`], issue #114) never counts either; tracked, its
+/// change does.
 #[must_use]
 pub fn judge(
     status: &str,
@@ -619,6 +623,7 @@ pub fn judge(
                 || agents.is_none_or(|agents| agents.iter().any(|path| path == path_of(line)))
         })
         .filter(|line| !copied_in(path_of(line), copied))
+        .filter(|line| !(is_new_to_git(line) && is_generated(path_of(line))))
         .map(str::to_owned)
         .collect();
     if files.is_empty() && ahead == Some(0) {
@@ -630,6 +635,39 @@ pub fn judge(
         numstat: None,
         worktree: String::new(),
     }
+}
+
+/// The file names a build tool writes again on every run (issue #114): Next.js's type file.
+const GENERATED_NAMES: [&str; 1] = ["next-env.d.ts"];
+
+/// The file name endings a build tool writes again on every run (issue #114): TypeScript's
+/// incremental build state.
+const GENERATED_ENDINGS: [&str; 1] = [".tsbuildinfo"];
+
+/// The folders whose every file a tool writes (issue #114): the install's packages and
+/// Turborepo's cache and logs.
+const GENERATED_FOLDERS: [&str; 2] = ["node_modules", ".turbo"];
+
+/// Whether a status `line` is a file git does not track: untracked (`??`) or ignored (`!!`).
+/// A tracked file's change is never judged generated.
+fn is_new_to_git(line: &str) -> bool {
+    line.starts_with("?? ") || line.starts_with("!! ")
+}
+
+/// Whether `path` (a status path, `/` between folders) is a file a build tool writes again on
+/// every run, so it holds nothing a person wrote (issue #114): its name is one of
+/// [`GENERATED_NAMES`] or ends with one of [`GENERATED_ENDINGS`] (and is more than the
+/// ending), or a folder on its way is one of [`GENERATED_FOLDERS`]. [`judge`] counts it only
+/// when git tracks it.
+#[must_use]
+pub fn is_generated(path: &str) -> bool {
+    let mut parts = path.trim_end_matches('/').rsplit('/');
+    let name = parts.next().unwrap_or_default();
+    GENERATED_NAMES.contains(&name)
+        || GENERATED_ENDINGS
+            .iter()
+            .any(|ending| name.len() > ending.len() && name.ends_with(ending))
+        || parts.any(|folder| GENERATED_FOLDERS.contains(&folder))
 }
 
 /// The most paths each list of [`IgnoredAtChecks`] keeps.
@@ -1295,6 +1333,38 @@ mod tests {
         assert!(matches!(
             judge("?? notes/a.md\n", Some(0), (&[], None)),
             CleanUp::NotPushed { .. }
+        ));
+    }
+
+    /// Issue #114: a file a build tool writes again on every run (`next-env.d.ts`,
+    /// `*.tsbuildinfo`, anything under `node_modules` or `.turbo`), untracked or ignored, asks
+    /// nothing; the same file tracked and changed still asks, and so does any other file.
+    #[test]
+    fn a_generated_file_asks_nothing() {
+        let status = "?? next-env.d.ts\n!! tsconfig.tsbuildinfo\n!! apps/web/next-env.d.ts\n\
+                      !! packages/ui/tsconfig.build.tsbuildinfo\n?? .turbo/turbo-build.log\n\
+                      ?? apps/web/node_modules/.cache/x.json\n";
+        assert_eq!(judge(status, Some(0), (&[], None)), CleanUp::Removed);
+        assert_eq!(
+            judge(
+                " M next-env.d.ts\n?? next-env.d.ts.bak\n?? notes.tsbuildinfo.md\n",
+                Some(0),
+                (&[], None)
+            ),
+            CleanUp::NotPushed {
+                files: vec![
+                    " M next-env.d.ts".to_owned(),
+                    "?? next-env.d.ts.bak".to_owned(),
+                    "?? notes.tsbuildinfo.md".to_owned(),
+                ],
+                commits: 0,
+                numstat: None,
+                worktree: String::new(),
+            }
+        );
+        assert!(matches!(
+            judge("?? next-env.d.ts\n", Some(1), (&[], None)),
+            CleanUp::NotPushed { commits: 1, .. }
         ));
     }
 
