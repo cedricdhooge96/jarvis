@@ -103,6 +103,7 @@ use crate::domain::Machine;
 use crate::domain::allow_list::SessionPermissions;
 use crate::domain::batch_view::{Focus, foci, focus_of, issues_elsewhere, loose_refs, view};
 use crate::domain::clean_up::IgnoredAtChecks;
+use crate::domain::design_check::{CopyFile, CopyOrigin};
 use crate::domain::dispatch::{PortFacts, WindowFacts, start_bound};
 use crate::domain::flow::{FlowId, OwnStep, OwnStepKind, PromptWhich, StepKey, plan_rule_for};
 use crate::domain::flow_step::BuiltInStep;
@@ -1348,7 +1349,16 @@ fn design_check_order(
         .pr
         .as_ref()
         .and_then(|pr| pr.design_copy.clone())
-        .or_else(|| design::picked_proposal(state, inbox, item).map(design_check::proposal_file));
+        .map(|name| CopyFile {
+            name,
+            origin: CopyOrigin::Fetched,
+        })
+        .or_else(|| {
+            design::picked_proposal(state, inbox, item).map(|k| CopyFile {
+                name: design_check::proposal_file(k),
+                origin: CopyOrigin::Saved,
+            })
+        });
     let issue = match &it.n {
         ItemNumber::Int(n) => it
             .url

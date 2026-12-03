@@ -119,7 +119,7 @@ use super::commands::{
     ITEM_SKIPPED, escalate, held_line, may_escalate, of_a_skipped_item, pending_work, queue_ended,
     restart, restart_room, stop_live, take_command, waits_for_its_plan,
 };
-use super::design_check::{self, CheckOutcome, DesignVerdict};
+use super::design_check::{self, CheckOutcome, Compared, DesignVerdict};
 use super::dispatch::{
     BOARD_READ_RETRY, DEV_SERVER_DOWN, DEV_SERVER_RETRY, DispatchFacts, Held, Places, PortFacts,
     REPO_ANSWERED_RETRY, WAITS_FOR_ANSWER, WAITS_FOR_PORT, WAITS_FOR_THE_BOARD,
@@ -2024,6 +2024,8 @@ pub enum WorkOutcome {
         /// The file name of a local copy the check fetched by URL (3A-U6), kept as
         /// `pr.designCopy`; none when it fetched none.
         fetched: Option<String>,
+        /// The local copy the check read (issue #138); none when it read none.
+        compared: Option<Compared>,
         /// The verdict, a skip for want of a local copy, or why it failed.
         outcome: CheckOutcome,
     },
@@ -5616,6 +5618,7 @@ fn design_check_asked(
     let pr = next.items.get_mut(&key.item)?.pr.as_mut()?;
     pr.design_head = Some(head.clone());
     pr.design_rows = None;
+    pr.design_against = None;
     if let Gates::Words(words) = &mut pr.gates {
         words[3] = GateWord::Run;
     }
@@ -5641,6 +5644,7 @@ fn design_checked(state: &HudState, checked: &WorkOutcome, now: &Timestamp) -> O
         number,
         head,
         fetched,
+        compared,
         outcome,
     } = checked
     else {
@@ -5670,12 +5674,21 @@ fn design_checked(state: &HudState, checked: &WorkOutcome, now: &Timestamp) -> O
         CheckOutcome::Verdict(DesignVerdict::Pass) => {
             set_g4(pr, GateWord::Ok);
             pr.design_rows = None;
+            pr.design_against = None;
+            if let Some(compared) = compared {
+                item.add_line(now, compared.line());
+            }
             item.add_line(now, design_check::passed(head));
             true
         }
         CheckOutcome::Verdict(DesignVerdict::Differs(rows)) => {
             set_g4(pr, GateWord::Differs);
             pr.design_rows = Some(rows.clone());
+            pr.design_against = compared.as_ref().map(Compared::fix_note);
+            // Issue #138: before the differs line, which `differences` must follow.
+            if let Some(compared) = compared {
+                item.add_line(now, compared.line());
+            }
             item.add_line(now, design_check::differs(head));
             // Issue #137: the differs line stays as the rules match it; this one says what.
             item.add_line(now, design_check::differences(rows));
@@ -5684,6 +5697,7 @@ fn design_checked(state: &HudState, checked: &WorkOutcome, now: &Timestamp) -> O
         CheckOutcome::NoCopy => {
             set_g4(pr, GateWord::Na);
             pr.design_rows = None;
+            pr.design_against = None;
             item.add_once(now, design_check::NO_LOCAL_COPY.to_owned(), None);
             true
         }

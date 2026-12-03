@@ -521,8 +521,9 @@ pub(crate) enum Fix {
     Checks(Vec<String>),
     /// Settle the conflict with the default branch (U6).
     Conflict,
-    /// Fix the design check's differences, its table's rows (U11). No person asked for it:
-    /// a bot round (3A-U3).
+    /// Fix the design check's differences, its table's rows (U11) and, when known, a note of
+    /// the copy of the design it is against (issue #138). No person asked for it: a bot round
+    /// (3A-U3).
     Design(String),
     /// Write the PR's text again (issue #32): the named red checks are the Setup's checks on
     /// the PR text (`prTextChecks`), which no commit fixes. A `pr-text:` message, never a
@@ -1450,7 +1451,11 @@ fn design_step(item: &Item, facts: &PrFacts, fixes: bool, rounds: Rounds) -> Opt
     if sent_at_head(item, FixKind::Design, &facts.head, rounds.guarded) {
         return None;
     }
-    let fix = Fix::Design(rows.clone());
+    // Issue #138: the table, then which copy of the design it is against.
+    let fix = Fix::Design(match pr.design_against.as_deref() {
+        Some(against) => format!("{rows}\n\n{against}"),
+        None => rows.clone(),
+    });
     if design_rounds(item) >= 2 {
         return Some(rounds.past_the_limit(fix, DESIGN_STILL_DIFFERS));
     }

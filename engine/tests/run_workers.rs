@@ -5584,6 +5584,14 @@ fn pr_31s_head_is_checked_and_passes_on_the_fake() {
         ),
         "the head checked, and the copy fetched once: {pr}"
     );
+    // Issue #138: the history says which copy the verdict is against.
+    let words = "design check: compared with the design's page as the engine fetched it: ";
+    let lines = history(&passed, "acme-demo-21");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with(words) && l.ends_with("/existing.json"))
+    );
     let checks = design_checks(&site);
     assert_eq!(checks.len(), 1, "one check per head");
     assert!(
