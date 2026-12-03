@@ -280,3 +280,20 @@ test("QaTest.Run says where the card's automated run stands, as a status in its 
   expect(failed?.classList.contains("text-danger")).toBe(true);
   expect(done?.textContent).toBe("Automated QA done · check each verdict, then send");
 });
+
+test("QaTest.Shut names where a kept pass was given under its title, and QaTest.Why says why an open test runs again (issue #95)", () => {
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="Export sits above the table" verdict="pass" note={null} kept="Kept from round 1 · 4f2c1ab" />
+      <QaTest.Open testId="QA2" title="runs.csv holds the visible rows" meta="A2 · admin" steps={["Press Export."]} expected="One row per run.">
+        <QaTest.Why>The fix changed which rows Export writes.</QaTest.Why>
+      </QaTest.Open>
+    </QaTest>,
+  );
+  const shut = screen.getByRole("button", { name: /^QA1/ });
+  expect(shut.textContent).toBe("QA1Export sits above the tableKept from round 1 · 4f2c1abPass");
+  expect(shut.querySelector("[data-part=qa-kept]")?.classList.contains("text-fg-muted")).toBe(true);
+  const why = document.querySelector("[data-part=qa-why]");
+  expect(why?.textContent).toBe("Why this testThe fix changed which rows Export writes.");
+  expect(why?.closest("[aria-current=step]")).not.toBeNull();
+});

@@ -1,4 +1,5 @@
 /* A Question as its card, and a QA card's marks. */
+import type { QaKept } from "../protocol/generated/QaKept";
 import type { QaRunResult } from "../protocol/generated/QaRunResult";
 import type { QaTest } from "../protocol/generated/QaTest";
 import type { QaVerdict } from "../protocol/generated/QaVerdict";
@@ -231,6 +232,12 @@ function permissionCard(doc: Extract<QuestionDoc, { kind: "permission" }>): Perm
   };
 }
 
+/** A test's `kept` field (issue #95) when its value is a kept pass's round and commit, else no field. */
+function keptField(value: unknown): { kept?: QaKept } {
+  const kept = value && typeof value === "object" ? (value as Partial<QaKept>) : null;
+  return kept && typeof kept.round === "number" && typeof kept.sha === "string" && kept.sha ? { kept: { round: kept.round, sha: kept.sha } } : {};
+}
+
 /** The tests of a `qa` question that carry an id and a title, at most 12; null when none does. */
 function qaTests(doc: Extract<QuestionDoc, { kind: "qa" }>): QaTest[] | null {
   const tests = (Array.isArray(doc.tests) ? doc.tests : [])
@@ -245,6 +252,8 @@ function qaTests(doc: Extract<QuestionDoc, { kind: "qa" }>): QaTest[] | null {
         steps: Array.isArray(test.steps) ? test.steps.filter((step) => typeof step === "string") : [],
         expected: typeof test.expected === "string" ? test.expected : "",
         result: QA_RESULTS.has(test.result) ? test.result : null,
+        ...keptField(test.kept),
+        ...(typeof test.why === "string" && test.why.trim() ? { why: test.why.trim() } : {}),
         ...(runResultOf(test.automated) ? { automated: runResultOf(test.automated) } : {}),
       }),
     );
@@ -351,6 +360,17 @@ export function lacksReason(mark: QaMark | null): boolean {
  */
 export function qaMarkOf(test: QaTest, marks: ReadonlyMap<string, QaMark>): QaMark | null {
   return marks.get(test.id) ?? automatedMarkOf(test) ?? (test.result ? { verdict: test.result, note: "" } : null);
+}
+
+/**
+ * Where a kept test's pass was given, "Kept from round 1 · 4f2c1ab" (issue #95), while that pass is still its mark: not
+ * once the user marked it on this card (they ran it again) or the automated run pre-filled it. Null for another test.
+ */
+export function qaKeptWords(test: QaTest, marks: ReadonlyMap<string, QaMark>): string | null {
+  if (!test.kept || test.result !== "pass" || marks.has(test.id) || automatedMarkOf(test)) {
+    return null;
+  }
+  return `Kept from round ${test.kept.round} · ${test.kept.sha.slice(0, 7)}`;
 }
 
 /** The mark the automated QA run pre-fills for `test`; none for a test it did not run or could not run. */

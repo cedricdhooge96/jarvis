@@ -20,6 +20,10 @@ import { PRESSED } from "./pressed";
  * Issue #67: a test the automated QA run came back on shows its result (`QaTest.Automated`: the verdict, the evidence
  * line and the screenshot's thumbnail) under its row, shut or open, and the card's run says where it stands
  * (`QaTest.Run`).
+ *
+ * Issue #95: a round after a fix keeps the earlier passes. A kept test's shut row says where it passed (`kept`, under its
+ * title, as a test's meta line); a press opens it, so the tester can run it again. An opened test the round asks again says
+ * why (`QaTest.Why`).
  */
 const qaTest = recipe({
   base: "grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-baseline gap-x-2.5 border px-3 py-2.5 text-fg",
@@ -85,6 +89,9 @@ const verdictButton = recipe({
 /** A test's title, which takes the room its line leaves. */
 const TITLE = "min-w-0 flex-auto";
 
+/** A test's meta line under its title: the criterion and the role, or where a kept pass was given. */
+const META = "block font-mono text-xs text-fg-muted";
+
 const WORDS: Record<QaMarkVerdict, string> = { pass: "Pass", fail: "Fail", untestable: "Not testable" };
 
 /** A test's note under its title: red on a fail, muted on a pass or a Not testable; its line breaks kept. */
@@ -120,12 +127,14 @@ export type QaTestShutProps = Omit<ComponentProps<"button">, "className" | "styl
   verdict: QaMarkVerdict | null;
   /** The test's note, under its title (issue #82: any verdict's). */
   note: string | null;
+  /** Where a kept pass was given, "Kept from round 1 · 4f2c1ab" (issue #95), under its title; none for another test. */
+  kept?: string | null;
   /** What sits under the row, outside its button: the automated run's result (`QaTest.Automated`). */
   children?: ReactNode;
 };
 
 /** A test shut to its line: its dot, id, title and state word; a press opens it. The automated run's result under it. */
-function QaTestShut({ testId, title, verdict, note, children, ...button }: QaTestShutProps) {
+function QaTestShut({ testId, title, verdict, note, kept = null, children, ...button }: QaTestShutProps) {
   return (
     <li className="flex flex-col">
       <button type="button" {...button} aria-expanded={false} className={qaTest({ shape: "shut", verdict: verdict ?? "none" })}>
@@ -133,6 +142,11 @@ function QaTestShut({ testId, title, verdict, note, children, ...button }: QaTes
         <span className={idLook()}>{testId}</span>
         <span className={TITLE}>
           {title}
+          {kept ? (
+            <span className={META} data-part="qa-kept">
+              {kept}
+            </span>
+          ) : null}
           {note && verdict ? <span className={`block text-xs ${noteLook({ verdict })}`}>{note}</span> : null}
         </span>
         <span className={word({ verdict: verdict ?? "none" })}>{verdict ? WORDS[verdict] : "Open"}</span>
@@ -232,7 +246,7 @@ function TestHead({ testId, title, meta, mark, children }: Pick<QaTestOpenProps,
       <span className={idLook()}>{testId}</span>
       <span className={TITLE}>
         <span className="block text-base/[inherit] font-semibold">{title}</span>
-        {meta ? <span className="block font-mono text-xs text-fg-muted">{meta}</span> : null}
+        {meta ? <span className={META}>{meta}</span> : null}
       </span>
       {children}
     </>
@@ -297,6 +311,16 @@ function QaTestResult({ testId, title, meta, steps, expected, verdict, note }: Q
   );
 }
 
+/** Why the round asks this test (again), the QA author's one sentence (issue #95): in the open test, above its verdicts. */
+function QaTestWhy({ children }: { children: ReactNode }) {
+  return (
+    <p className="m-0 text-sm/[inherit] [overflow-wrap:anywhere]" data-part="qa-why">
+      <span className="block font-mono text-xs tracking-widest text-fg-muted uppercase">Why this test</span>
+      {children}
+    </p>
+  );
+}
+
 /** `.qa-big`: Pass and Fail side by side, as board 5.12 draws them; Not testable (issue #82) on the whole row under them, so its two words never break on a phone. */
 function QaTestVerdicts({ children }: { children: ReactNode }) {
   return <div className="grid grid-cols-2 gap-2.5">{children}</div>;
@@ -326,6 +350,7 @@ export const QaTest = Object.assign(QaTestList, {
   Shut: QaTestShut,
   Open: QaTestOpen,
   Result: QaTestResult,
+  Why: QaTestWhy,
   Verdicts: QaTestVerdicts,
   Verdict: QaTestVerdict,
   Automated: QaTestAutomated,
