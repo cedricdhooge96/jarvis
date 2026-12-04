@@ -23,7 +23,8 @@ export function commandNote(item: ItemId, history: readonly HistoryEntry[], comm
 
 /**
  * Whether the Item panel offers "Stop the agent" (board 6.6, spec §5.5, issue #132): its agent session may run. A working
- * agent: the engine stops it and blocks the Item "stopped by you", with Retry (P3 Task 5); a blocked one the same. A
+ * agent: the engine stops it and blocks the Item "stopped by you", with Retry (P3 Task 5); a blocked agent waits already
+ * and has Retry and Skip (board 5.14), so it has no Stop. A
  * `done` agent (its turn ended; its PR or its design went on) leaves its session idle but alive: the engine stops the
  * session and leaves the Item as it is, until the Item ends (a merge or a skip stops it). Not while its start is in
  * flight (Task 17 M10, the engine's `startInFlight`): no agent runs yet to stop.
@@ -31,7 +32,6 @@ export function commandNote(item: ItemId, history: readonly HistoryEntry[], comm
 export function canStopAgent(item: Pick<StoredItem, "worker" | "startInFlight" | "class">): boolean {
   switch (item.worker?.state) {
     case "working":
-    case "blocked":
       return item.startInFlight !== true;
     case "done":
       return item.class !== "done" && item.class !== "skipped";

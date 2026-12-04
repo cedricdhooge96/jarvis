@@ -52,15 +52,17 @@ test("fromStore carries a command's note and when it was taken", () => {
 });
 
 describe("canStopAgent", () => {
-  // Issue #132: every Item whose session may still run offers it: a working or blocked agent, and a `done` one whose
+  // Issue #132: an Item whose session may still run offers it: a working agent, and a `done` one whose
   // turn ended and whose session stays idle but alive, until the Item ends.
   test("an Item with a live agent session offers Stop the agent", () => {
-    for (const state of ["working", "blocked", "done"] as const) {
+    for (const state of ["working", "done"] as const) {
       expect(canStopAgent({ worker: { state, port: null }, class: "in-review" }), state).toBe(true);
     }
   });
 
-  test("an Item with no session left offers none", () => {
+  // Board 5.14: a blocked agent waits already and has Retry and Skip, no Stop.
+  test("an Item with no session left, or a blocked agent, offers none", () => {
+    expect(canStopAgent({ worker: { state: "blocked", port: null }, class: "todo" })).toBe(false);
     expect(canStopAgent({ worker: { state: "failed", port: null }, class: "blocked" })).toBe(false);
     expect(canStopAgent({ worker: null, class: "todo" })).toBe(false);
     // The merge stops the session of an Item that ended.
