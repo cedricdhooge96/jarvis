@@ -127,8 +127,8 @@ use super::claim::{self, Assigned, BesideOthers};
 use super::clean_up::{self, CleanUp, IgnoredAtChecks, IgnoredRead};
 use super::cli_agent::CliAgent;
 use super::commands::{
-    ITEM_SKIPPED, escalate, held_line, may_escalate, of_a_skipped_item, pending_work, queue_ended,
-    restart, restart_room, stop_live, take_command, waits_for_its_plan,
+    ITEM_SKIPPED, escalate, held_line, idle_session_stop, may_escalate, of_a_skipped_item,
+    pending_work, queue_ended, restart, restart_room, stop_live, take_command, waits_for_its_plan,
 };
 use super::design_check::{self, CheckOutcome, Compared, DesignVerdict};
 use super::dispatch::{
@@ -4121,7 +4121,14 @@ fn after_merge_clean_up(
     }
     // Every worktree ended kept: the step ends, as after the card's Keep.
     enter_step(item, None, ctx.wake.now);
-    stop_live(id, item).into_iter().collect()
+    // A Worker whose turn ended (`done`) leaves its session idle and alive: the merge stops it
+    // too, or it would stay in the agents list for ever (issue #132).
+    let idle = if ctx.write_guard {
+        None
+    } else {
+        idle_session_stop(id, item)
+    };
+    stop_live(id, item).or(idle).into_iter().collect()
 }
 
 /// The clean up after Item `id`'s last merge (spec §5.6: its PR's, or its cherry-pick PR's),
@@ -5167,12 +5174,18 @@ fn merge_asked(
             approval_facts(number, facts, merge_method, ask, &next, inbox, id),
             now,
         ),
+        MergeAsk::CheckHeld(red) => pr_merge::check_held_choice(
+            id,
+            red,
+            approval_facts(number, facts, merge_method, ask, &next, inbox, id),
+            now,
+        ),
         MergeAsk::CherryPick => {
             let item = next.items.get(id)?;
             let branch = pr_merge::cherry_pick_branch_of(item).unwrap_or_default();
             pr_merge::cherry_pick_confirm(id, number, branch, &facts.head, now)
         }
-        MergeAsk::Confirm { .. } => {
+        MergeAsk::Confirm { .. } | MergeAsk::AfterConflictFix { .. } => {
             let method = pr_merge::method_of(merge_method, facts.merge_methods).ok()?;
             let qa = qa::facts_of(&next, inbox, id);
             pr_merge::confirm_choice(id, number, facts, method, ask, qa, now)

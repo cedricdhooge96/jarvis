@@ -406,7 +406,7 @@ fn under_the_write_guard_a_qa_retry_emits_no_serve() {
             note_of_any(&patch.inbox[&doc_id]),
             Some(crate::domain::guard::QA_HELD)
         );
-        assert_eq!(patch.state, None, "nothing changes");
+        only_the_retry_line(state, &patch, ITEM);
     }
 }
 
@@ -625,7 +625,7 @@ fn a_retry_at_a_qa_wait_is_refused() {
             Some("the Item waits for its QA")
         );
         assert_eq!(patch.work, Vec::<Work>::new());
-        assert_eq!(patch.state, None);
+        only_the_retry_line(state, &patch, ITEM);
     }
 }
 

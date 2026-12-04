@@ -332,7 +332,7 @@ export function ItemPanel({
           {commandNote}
         </Pane.Note>
       ) : null}
-      {isBlockedCell(hex) || working || composer ? (
+      {isBlockedCell(hex) || working || stoppable || composer ? (
         // Board 5.14 (Ruling R29): the commands in one row, compact so four stay one line at 1280 wide: Message the agent
         // (the composer's toggle, while the agent can be messaged), Retry and Skip (dim while the agent works, else on a red
         // cell), Stop the agent (red, while it works). The engine takes Retry (one step up, a fresh session) and Skip on a

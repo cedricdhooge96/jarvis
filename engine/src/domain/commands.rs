@@ -10,7 +10,10 @@
 //! (`rules::ask_me::retry_stopped`), and on an Item a step's fail blocked it grants the step and
 //! skips it when the new copy does (`rules::if_fails::skipped_on_retry`). If it fails' own Retry
 //! runs the step again through [`step_again`], [`worker_again`] (step 7) or [`follow_again`]
-//! (step 12), never through `retry`, so it keeps the copy.
+//! (step 12), never through `retry`, so it keeps the copy. Every user `retry` writes one history
+//! line, `retry: starting <item>` or `retry: <why nothing starts>` (issue #132, [`take_command`]).
+//! Stop the agent on an Item whose Worker is `done` stops its idle session and changes nothing
+//! else ([`idle_session_stop`]); a merge with the worktrees kept stops it too.
 //!
 //! Pure: each rule writes the Item's new Worker and hands the Run its [`Work`]: a
 //! [`Work::Stop`] of the Worker that ran, whose confirmed stop hands out the start that
@@ -563,7 +566,7 @@ pub(super) fn stop_live(id: &ItemId, item: &mut Item) -> Option<Work> {
     clippy::too_many_lines,
     reason = "one route per `retry` case, in the order the rules take them; each is a call"
 )]
-pub(crate) fn take_command(
+fn take_a_command(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &InboxId,
@@ -1153,6 +1156,65 @@ pub(crate) fn take_command(
     }))
 }
 
+/// What a `retry` or `skip` command doc `id` does ([`take_a_command`]), and, for a `retry`, the
+/// one history line that says what it did (issue #132): `retry: starting <item>` when it sends
+/// work, else `retry: <the note>` (the reason it starts nothing, which the HUD shows only until
+/// the Item moves on). An arm's own lines (`retried from the HUD: started again`) stay beside it.
+#[must_use]
+pub(crate) fn take_command(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &InboxId,
+    doc: &InboxDoc,
+    board: BoardCommit,
+    ctx: &WorkContext<'_>,
+) -> Option<Taking> {
+    let taking = take_a_command(state, inbox, id, doc, board, ctx)?;
+    let InboxDoc::Command {
+        command: CommandType::Retry,
+        item: Some(item_id),
+        ..
+    } = doc
+    else {
+        return Some(taking);
+    };
+    let Taking::Taken(mut patch) = taking else {
+        return Some(taking);
+    };
+    let line = match patch.inbox.get(id) {
+        Some(InboxDoc::Command {
+            note: Some(note), ..
+        }) => format!("{RETRY_LINE}: {note}"),
+        _ if !patch.work.is_empty() => format!("{RETRY_LINE}: starting {item_id}"),
+        _ => format!("{RETRY_LINE}: taken for {item_id}"),
+    };
+    let mut next = patch.state.take().unwrap_or_else(|| state.clone());
+    let before = state.items.get(item_id).map(|item| &item.history);
+    if let Some(item) = next.items.get_mut(item_id) {
+        // The retry's line goes before the lines its arm wrote: the rules that follow a retry
+        // read the newest line (`board::read_again_line`), and the arm's line stays the last.
+        let arms: Vec<u64> = item
+            .history
+            .keys()
+            .copied()
+            .filter(|at| before.is_none_or(|lines| !lines.contains_key(at)))
+            .collect();
+        let arms: Vec<String> = arms
+            .into_iter()
+            .filter_map(|at| item.history.remove(&at))
+            .collect();
+        item.add_line(ctx.wake.now, line);
+        for arm in arms {
+            item.add_line(ctx.wake.now, arm);
+        }
+    }
+    patch.state = Some(next);
+    Some(Taking::Taken(patch))
+}
+
+/// The start of a `retry`'s own history line (issue #132).
+const RETRY_LINE: &str = "retry";
+
 /// What Stop the agent (`stopAgent`, board 6.6) on Item `item_id` does at `now`: its Worker
 /// stops ([`stop_live`]: `failed`, its pending work dropped, a [`Work::Stop`] of its row, which
 /// the pause lets pass) and the Item is `blocked` with `next` [`pause::STOPPED_BY_YOU`] and the
@@ -1178,10 +1240,12 @@ fn stop_the_agent(
         .items
         .get(item_id)
         .and_then(|item| item.worker.as_ref())
-        .filter(|worker| worker.state.is_live())
     else {
         return only(pause::NO_AGENT_RUNS);
     };
+    if !worker.state.is_live() {
+        return stop_the_idle_session(state, (id, doc), item_id, now);
+    }
     let start_held = state.workspace.paused.as_ref().is_some_and(|paused| {
         paused
             .held
@@ -1259,6 +1323,55 @@ fn stop_the_agent(
         state: Some(next),
         inbox: notes,
         work,
+        ..Patch::default()
+    })
+}
+
+/// The history line of a stopped idle session ([`stop_the_idle_session`]).
+pub(crate) const STOPPED_THE_IDLE_SESSION: &str = "stopped the idle agent session";
+
+/// The stop of the session of `item`'s Worker that is not live but may still run: a Worker
+/// `done` (its turn ended, its PR or its design went on) leaves its session idle and alive
+/// (issue #132), and a `claude stop` of one that is gone is no failure. `Some` when the Worker is
+/// `done` and has a job id, whatever the Item's class; a `failed` Worker was stopped when it
+/// failed. The Item is not blocked: only the session ends, and a later fix round resumes it
+/// under its sessionId as before.
+pub(super) fn idle_session_stop(id: &ItemId, item: &Item) -> Option<Work> {
+    let worker = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.state == WorkerState::Done)?;
+    worker.id.clone().map(|job| Work::Stop {
+        item: id.clone(),
+        id: job,
+        then: None,
+    })
+}
+
+/// Stop the agent on an Item whose Worker is not live: when its session may still run
+/// ([`idle_session_stop`]) the session is stopped and one line says so; else
+/// [`pause::NO_AGENT_RUNS`].
+fn stop_the_idle_session(
+    state: &HudState,
+    (id, doc): (&InboxId, &InboxDoc),
+    item_id: &ItemId,
+    now: &Timestamp,
+) -> Taking {
+    let Some(stop) = state
+        .items
+        .get(item_id)
+        .and_then(|item| idle_session_stop(item_id, item))
+    else {
+        return noted(id, doc, now, Some(pause::NO_AGENT_RUNS));
+    };
+    let mut next = state.clone();
+    if let Some(item) = next.items.get_mut(item_id) {
+        item.add_line(now, STOPPED_THE_IDLE_SESSION.to_owned());
+    }
+    Taking::Taken(Patch {
+        state: Some(next),
+        inbox: taken(id, doc, now, None),
+        work: vec![stop],
         ..Patch::default()
     })
 }

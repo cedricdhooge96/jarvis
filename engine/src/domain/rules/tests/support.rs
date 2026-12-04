@@ -751,6 +751,21 @@ pub(super) fn through_the_no(
     (no, inbox)
 }
 
+/// Issue #132: a `retry` that starts nothing changes only its Item's history, by one line that
+/// says why (`retry: <the note>`): `patch`'s state is `before` plus that line.
+pub(super) fn only_the_retry_line(before: &HudState, patch: &Patch, item: &str) {
+    let mut next = patch.state.clone().expect("the retry's history line");
+    let history = &mut next.items.get_mut(&item_id(item)).unwrap().history;
+    let lines: Vec<u64> = history
+        .iter()
+        .filter(|(_, line)| line.starts_with("retry: "))
+        .map(|(at, _)| *at)
+        .collect();
+    assert_eq!(lines.len(), 1, "one retry line: {history:?}");
+    history.remove(&lines[0]);
+    assert_eq!(&next, before, "nothing else changes");
+}
+
 pub(super) fn note_of_any(doc: &InboxDoc) -> Option<&str> {
     match doc {
         InboxDoc::Answer { note, .. }
