@@ -2521,11 +2521,10 @@ fn routed(
     // The tries this commit ended first: a start it made writes the next try's kind.
     let (ended, tried) = worker::tries_ended(state, &mut next, &docs, now);
     let routed = worker::routes_committed(state, &mut next, &docs, ctx.idle_sessions, now);
-    // The record of what Jarvis makes goes in the commit that hands the work out, before the
-    // work runs (`log_purge::noted`): every commit ends here, so no start, resume or staged
-    // folder is handed out unrecorded.
+    // The record of what landed (`log_purge::noted`); what is about to be made is recorded as
+    // the work leaves `held_out` (`log_purge::made_by`).
     let logs = next.session_logs.clone();
-    log_purge::noted(state, &mut next, &patch.work, now);
+    log_purge::noted(state, &mut next, now);
     let recorded = next.session_logs != logs;
     if routed || tried || recorded {
         patch.state = Some(next);

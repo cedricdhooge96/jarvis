@@ -7,12 +7,14 @@
 //! start, a resume copy, a relay copy: user-flow P2 Task 10), whose rows the clean up stops and
 //! removes (`clean_up::session_ids`); since schema 12 (bounded resources, Task 2) also when the
 //! record was made (`made_at`), its keep (`kept_at`), the Item's own branch and each helper
-//! stage folder (`stages`). [`noted`] keeps it at every commit, and writes a name before the
-//! thing it names is made: a [`Work`] that starts, resumes or pins a worktree, or stages a
-//! folder, makes or refreshes the record in the commit that hands the work out, so a start that
-//! fails still leaves its name for the clean up and the sweep. At a commit that lands a result a
-//! session that landed is added, and the commit's [`clean_up::cleaned_up`] line of that same
-//! name starts the clock (a session that lands after it, or a new start, stops the clock: the
+//! stage folder (`stages`). [`made_by`] writes a name before the thing it names is made: it runs
+//! last in `rules::held_out`, so a [`Work`] that starts, resumes or pins a worktree, or stages a
+//! folder, makes or refreshes the record in the commit that hands the work out (never for work a
+//! pause, the usage hold or an Ask me card holds: that is named when it leaves them), and a
+//! start that fails still leaves its name for the clean up and the sweep. [`noted`] keeps the
+//! rest at each commit: a session that landed is added, and the commit's
+//! [`clean_up::cleaned_up`] line of that same name starts the clock (a session that lands after
+//! it, or a new start, stops the clock: the
 //! worktree lives again). The card's Keep writes a [`clean_up::kept`] line, which sets
 //! `kept_at` and starts no clock. Each record has its own clock (Ruling R41): an Agent's logs
 //! (`gh-<n>-plan`, `-cause`, `-design`) are purged 14 days after its own worktree's clean up,
@@ -139,30 +141,22 @@ pub fn would_purge(name: &WorkerName) -> String {
     format!("{WOULD_PURGE}{name}")
 }
 
-/// Keeps `next.session_logs`, the record of what Jarvis makes, on the commit `next` of `before`
-/// that hands out `work`.
+/// Keeps `next.session_logs`, the record of what Jarvis makes, on the commit `next` of `before`,
+/// for what landed: each session that landed on an Item's Worker (its `sessionId` new or
+/// changed) is added under the Worker's name, and stops that record's clock; so is each job id
+/// that landed (its `id` new or changed: a start, a resume copy, a relay copy, an adopted row),
+/// into the record's `ids`. Each new [`clean_up::cleaned_up`] line starts the clock of its
+/// name's record (with the Item's Worker's session, when the record had not seen it land: a
+/// store from before the record), and each new [`clean_up::kept`] line sets its `kept_at`.
+/// `now` is the commit's time: the `made_at` of a record this call makes.
 ///
-/// Before the thing is made: each [`Work`] that starts, resumes or pins a worktree makes or
-/// refreshes the record of its `(Item, name)`, and each that stages a folder adds the folder to
-/// that record's `stages` ([`made`]). The commit is written before the work runs, so a start
-/// that fails, or a restart that cuts it off, still leaves its name.
-///
-/// After it: each session that landed on an Item's Worker (its `sessionId` new or changed) is
-/// added under the Worker's name, and stops that record's clock; so is each job id that landed
-/// (its `id` new or changed: a start, a resume copy, a relay copy, an adopted row), into the
-/// record's `ids`. Each new [`clean_up::cleaned_up`] line starts the clock of its name's record
-/// (with the Item's Worker's session, when the record had not seen it land: a store from before
-/// the record), and each new [`clean_up::kept`] line sets its `kept_at`. `now` is the commit's
-/// time: a record's `made_at`.
+/// What Jarvis is about to make is [`made_by`]'s: the work that leaves the routers.
 ///
 /// No record goes here: the record is the only name of a leftover, so only its purge
 /// ([`purged`]) drops it, whether its Item is still in the state or not.
-pub(crate) fn noted(before: &HudState, next: &mut HudState, work: &[Work], now: &Timestamp) {
+pub(crate) fn noted(before: &HudState, next: &mut HudState, now: &Timestamp) {
     let now_ms = u64::try_from(now.epoch_millis()).unwrap_or_default();
     let mut logs = std::mem::take(&mut next.session_logs);
-    for work in work {
-        made(&mut logs, next, work, now_ms);
-    }
     for (id, item) in &next.items {
         let was = before.items.get(id);
         if let Some((name, session)) = session_of(item)
@@ -210,6 +204,31 @@ pub(crate) fn noted(before: &HudState, next: &mut HudState, work: &[Work], now: 
         }
     }
     next.session_logs = logs;
+}
+
+/// `patch` with the record of what its work makes, before the work runs: each [`Work`] of
+/// `patch` that starts, resumes or pins a worktree makes or refreshes the record of its
+/// `(Item, name)`, and each that stages a folder adds the folder to that record's `stages`
+/// ([`made`]). It runs last in `rules::held_out`, the one chain every commit's work passes, so
+/// only the work that goes out is named: a start the pause, the usage hold or an Ask me card
+/// holds is named when it leaves them. The commit is written before the work runs, so a start
+/// that fails, or a restart that cuts it off, still leaves its name. `state` is the state the
+/// commit is made on, the one `patch` leaves when it holds none.
+pub(crate) fn made_by(state: &HudState, patch: &mut Patch, now: &Timestamp) {
+    if patch.work.is_empty() {
+        return;
+    }
+    let now_ms = u64::try_from(now.epoch_millis()).unwrap_or_default();
+    let after = patch.state.as_ref().unwrap_or(state);
+    let mut logs = after.session_logs.clone();
+    for work in &patch.work {
+        made(&mut logs, after, work, now_ms);
+    }
+    if logs != after.session_logs {
+        let mut next = after.clone();
+        next.session_logs = logs;
+        patch.state = Some(next);
+    }
 }
 
 /// What `work` makes on a host, as the record names it: the worktree of the Worker or Agent it
@@ -496,11 +515,12 @@ mod tests {
     fn noted_after(before: &HudState, change: impl FnOnce(&mut HudState)) -> HudState {
         let mut next = before.clone();
         change(&mut next);
-        noted(before, &mut next, &[], &at(NOW));
+        noted(before, &mut next, &at(NOW));
         next
     }
 
-    /// `before` with the commit of `work` at [`NOW`]: its state after `change`, noted.
+    /// `before` after `change` and the commit of `work` at [`NOW`]: the record `made_by` writes
+    /// into the patch that hands `work` out.
     fn noted_with(
         before: &HudState,
         work: &[Work],
@@ -508,8 +528,13 @@ mod tests {
     ) -> HudState {
         let mut next = before.clone();
         change(&mut next);
-        noted(before, &mut next, work, &at(NOW));
-        next
+        let mut patch = Patch {
+            state: Some(next),
+            work: work.to_vec(),
+            ..Patch::default()
+        };
+        made_by(before, &mut patch, &at(NOW));
+        patch.state.unwrap()
     }
 
     /// The epoch ms of [`NOW`], what `made_at` holds for a record made at that commit.

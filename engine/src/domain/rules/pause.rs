@@ -329,6 +329,9 @@ pub(crate) fn held_out(
     );
     let mut patch = super::ask_me::asked_out(state, inbox, now, patch);
     draft_words(state, inbox, now, &mut patch);
+    // Last: the work that is left goes out, so it is the work the record names (the record of
+    // what Jarvis makes is written in the commit that hands it out, before it runs).
+    super::super::log_purge::made_by(state, &mut patch, now);
     patch
 }
 

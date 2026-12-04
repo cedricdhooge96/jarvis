@@ -627,7 +627,7 @@ fn planned_in_review() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         .unwrap();
     worker.role = Some(crate::domain::worker::Role::Plan);
     worker.session_id = Some("plan-session-15".to_owned());
-    crate::domain::log_purge::noted(&state, &mut planning, &[], &at(NOW));
+    crate::domain::log_purge::noted(&state, &mut planning, &at(NOW));
     let mut next = state;
     next.session_logs = planning.session_logs;
     assert!(
@@ -1163,7 +1163,7 @@ fn every_copy_of_every_worker_is_stopped_then_removed() {
         .unwrap()
         .id = None;
     let mut started = state;
-    crate::domain::log_purge::noted(&before, &mut started, &[], &at(NOW));
+    crate::domain::log_purge::noted(&before, &mut started, &at(NOW));
     for record in &mut started.session_logs {
         if record.name == "gh-15-plan" {
             record.ids = vec!["job-plan".to_owned()];
