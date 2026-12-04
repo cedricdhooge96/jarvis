@@ -344,22 +344,8 @@ fn alone(mut state: HudState) -> HudState {
     state
 }
 
-/// After an end, the record of an Item with no Worker of its own (Ruling R6) is cleaned up, and
-/// the batch may be removed.
-fn ends_clean(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) {
-    assert!(state.items[&item_id(ITEM)].worker.is_none());
-    let batch = state.items[&item_id(ITEM)].batch.clone().unwrap();
-
-    let patch = skipped(state, inbox, false);
-
-    assert_eq!(cleaned_names(&patch), ["gh-15"], "{:?}", patch.work);
-    let skipped = patch.state.unwrap();
-    assert!(batch_remove::refusal(&skipped, &batch).is_some());
-    let cleaned = removed(&skipped, inbox, &["gh-15"]);
-    no_leftovers(&cleaned);
-    assert_eq!(batch_remove::refusal(&cleaned, &batch), None);
-}
-
+/// Ruling R6, narrowed by R7: after a start `claude` refused as not trusted (no session can run
+/// in its worktree), the Item's end cleans up its own record, and the batch may be removed.
 #[test]
 fn an_untrusted_start_cleans_up_its_record() {
     let (state, inbox) = starting(None);
@@ -378,17 +364,81 @@ fn an_untrusted_start_cleans_up_its_record() {
     )
     .state
     .unwrap();
+    assert!(untrusted.items[&item_id(ITEM)].worker.is_none());
+    let batch = untrusted.items[&item_id(ITEM)].batch.clone().unwrap();
 
-    ends_clean(&untrusted, &inbox);
+    let patch = skipped(&untrusted, &inbox, false);
+
+    assert_eq!(cleaned_names(&patch), ["gh-15"], "{:?}", patch.work);
+    let cleaned = removed(&patch.state.unwrap(), &inbox, &["gh-15"]);
+    no_leftovers(&cleaned);
+    assert_eq!(batch_remove::refusal(&cleaned, &batch), None);
 }
 
+/// Ruling R7: a taken-back start's `--bg` may have run, so its end sends no clean up of its own
+/// worktree (the sweep reads the real rows); its record stays a leftover, and the batch's
+/// Remove is not refused for it (no session landed in it).
 #[test]
-fn a_taken_back_start_cleans_up_its_record() {
+fn a_taken_back_start_sends_no_clean_up() {
     let (state, inbox) = starting(None);
     let mut taken_back = alone(state);
     super::super::take_back_start(taken_back.items.get_mut(&item_id(ITEM)).unwrap());
+    let batch = taken_back.items[&item_id(ITEM)].batch.clone().unwrap();
 
-    ends_clean(&taken_back, &inbox);
+    let patch = skipped(&taken_back, &inbox, false);
+
+    assert!(clean_ups(&patch).is_empty(), "{:?}", patch.work);
+    let skipped = patch.state.unwrap();
+    assert_eq!(leftovers(&skipped), [(item_id(ITEM), named("gh-15"))]);
+    assert_eq!(batch_remove::refusal(&skipped, &batch), None);
+}
+
+/// The failed start of acme-demo-15's Worker or Agent.
+fn start_failed() -> WorkResult {
+    worker_result(
+        ITEM,
+        WorkerEvent::StartFailed {
+            reason: "the session's row did not show within 10 s".to_owned(),
+        },
+    )
+}
+
+/// Ruling R7: a failed start's `--bg` may have run (its row showed late, and the `retry`
+/// adopts it), so it sends no clean up, for the planner's pinned worktree as for the Worker's:
+/// the Item stays blocked with its line, its record stays, and a blocked Item has no
+/// leftover. Its later skip sends none either.
+#[test]
+fn a_failed_start_sends_no_clean_up_and_keeps_its_record() {
+    for (role, name) in [(Some(Role::Plan), "gh-15-plan"), (None, "gh-15")] {
+        let (state, inbox) = starting(role);
+
+        let patch = applied(&state, &inbox, &start_failed(), false);
+
+        assert!(clean_ups(&patch).is_empty(), "{name}: {:?}", patch.work);
+        let blocked = patch.state.unwrap();
+        let it = &blocked.items[&item_id(ITEM)];
+        assert_eq!(it.class, Class::Blocked, "{name}");
+        assert_eq!(
+            it.next.as_deref(),
+            Some("worker could not start: the session's row did not show within 10 s"),
+            "{name}"
+        );
+        assert!(
+            blocked
+                .session_logs
+                .iter()
+                .any(|record| record.item == item_id(ITEM)
+                    && record.name == name
+                    && record.cleaned_at.is_none()),
+            "{name}: {:?}",
+            blocked.session_logs
+        );
+        no_leftovers(&alone(blocked.clone()));
+        if role.is_none() {
+            let skip = skipped(&blocked, &inbox, false);
+            assert!(!cleaned_names(&skip).contains(&"gh-15"), "{:?}", skip.work);
+        }
+    }
 }
 
 /// Ruling R6: a clean up closes its record by itself, so a record whose Item left the state (a
@@ -573,4 +623,130 @@ fn a_retry_after_a_failed_clean_up_sends_the_clean_up_first() {
     assert!(!sent.items[&item_id(ITEM)].left_blocked);
     let gone = landed(&sent, &inbox, "gh-15", Ok(CleanUp::Removed));
     starts_afresh(&retried(&gone, &inbox), "removed");
+}
+
+/// A failed read of acme-demo-15's PR #31.
+fn failed_read() -> WorkResult {
+    result(
+        START,
+        WorkOutcome::PrRead {
+            item: item_id(ITEM),
+            number: 31,
+            read: Err("HTTP 502".to_owned()),
+        },
+    )
+}
+
+/// A failed PR read of an Item whose issue the board read done ends it, and cleans it up.
+#[test]
+fn a_failed_pr_read_that_ends_the_item_cleans_up() {
+    let (state, inbox) = closed_while_done();
+
+    let patch = applied(&state, &inbox, &failed_read(), false);
+
+    assert_eq!(stop_of(&patch).0, JOB, "{:?}", patch.work);
+    assert_eq!(cleaned_names(&patch), ["gh-15"], "{:?}", patch.work);
+    let done = patch.state.unwrap();
+    assert_eq!(done.items[&item_id(ITEM)].class, Class::Done);
+    no_leftovers(&removed(&done, &inbox, &["gh-15"]));
+}
+
+/// The issue closed by hand, its PR left open (`pr_stays_open`): the Item is done, and cleaned
+/// up.
+#[test]
+fn an_open_pr_whose_issue_is_done_cleans_up() {
+    let (state, inbox) = closed_while_done();
+    let read = super::pr_reads::open(super::pr_reads::open_case("a person's open thread"));
+
+    let patch = applied(&state, &inbox, &read, false);
+
+    assert_eq!(stop_of(&patch).0, JOB, "{:?}", patch.work);
+    assert_eq!(cleaned_names(&patch), ["gh-15"], "{:?}", patch.work);
+    let done = patch.state.unwrap();
+    let it = &done.items[&item_id(ITEM)];
+    assert_eq!(it.class, Class::Done);
+    assert!(
+        it.history
+            .values()
+            .any(|line| *line == crate::domain::follow::pr_stays_open(31))
+    );
+    no_leftovers(&removed(&done, &inbox, &["gh-15"]));
+}
+
+/// A cherry-pick PR left to the user (`cherryPickMerge: never`, or a No): the Item is done, and
+/// both its worktrees are cleaned up as after the merge that started it.
+#[test]
+fn a_cherry_pick_left_to_you_cleans_up() {
+    let (state, inbox) = cherry_picking();
+    let mut next = state.clone();
+
+    let work = in_agents_context(|ctx| {
+        let it = next.items.get_mut(&item_id(ITEM)).unwrap();
+        super::super::left_to_you((&state, &inbox), (&item_id(ITEM), it), 38, ctx)
+    });
+
+    let patch = Patch {
+        work,
+        ..Patch::default()
+    };
+    assert_eq!(stop_of(&patch).0, JOB, "{:?}", patch.work);
+    let mut names = cleaned_names(&patch);
+    names.sort_unstable();
+    assert_eq!(names, ["gh-15", "gh-15-cherry-pick"], "{:?}", patch.work);
+    assert_eq!(next.items[&item_id(ITEM)].class, Class::Done);
+    no_leftovers(&removed(&next, &inbox, &["gh-15-cherry-pick", "gh-15"]));
+}
+
+/// An umbrella's close that landed ends it: a worktree of an Agent it ran before it was read an
+/// umbrella is cleaned up. Its own record (no own Worker, no refused start) is the sweep's
+/// (Ruling R7).
+#[test]
+fn an_umbrella_close_cleans_up() {
+    let (mut state, inbox) = running();
+    let it = state.items.get_mut(&item_id(ITEM)).unwrap();
+    it.class = Class::Umbrella;
+    it.worker = None;
+    recorded(&mut state, "gh-15-plan");
+    let closed = result(
+        START,
+        WorkOutcome::IssueClosed {
+            item: item_id(ITEM),
+            number: 15,
+            outcome: Ok(crate::domain::WriteOutcome::Sent),
+        },
+    );
+
+    let patch = applied(&state, &inbox, &closed, false);
+
+    assert_eq!(cleaned_names(&patch), ["gh-15-plan"], "{:?}", patch.work);
+    let done = patch.state.unwrap();
+    assert_eq!(done.items[&item_id(ITEM)].class, Class::Done);
+    let cleaned = removed(&done, &inbox, &["gh-15-plan"]);
+    assert!(
+        leftovers(&cleaned)
+            .iter()
+            .all(|(item, name)| *item != item_id(ITEM) || name.as_str() != "gh-15-plan")
+    );
+}
+
+/// An Item that left the board's scope ends skipped, its live Worker stopped and its worktree
+/// cleaned up.
+#[test]
+fn an_item_gone_from_the_scope_cleans_up() {
+    let (state, inbox) = in_review();
+    let mut read = change(vec![row("acme/demo", 16)]);
+    read.gone = BTreeMap::from([(item_id(ITEM), GoneAs::LeftScope)]);
+
+    let patch = changed(&state, &inbox, read);
+
+    assert_eq!(stop_of(&patch).0, JOB, "{:?}", patch.work);
+    assert_eq!(cleaned_names(&patch), ["gh-15"], "{:?}", patch.work);
+    let skipped = patch.state.unwrap();
+    assert_eq!(skipped.items[&item_id(ITEM)].class, Class::Skipped);
+    let cleaned = removed(&skipped, &inbox, &["gh-15"]);
+    assert!(
+        !leftovers(&cleaned).contains(&(item_id(ITEM), named("gh-15"))),
+        "{:?}",
+        leftovers(&cleaned)
+    );
 }

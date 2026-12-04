@@ -692,8 +692,13 @@ fn an_item_that_left_the_scope_stops_its_worker_first() {
 
     let patch = changed(&state, &inbox, read);
 
+    // Bounded resources, Task 3: the end cleans up its worktree after the stop.
     let (id, then) = stop_of(&patch);
-    assert_eq!((id, then), ("fake-acme-demo-15", None));
+    assert_eq!(id, "fake-acme-demo-15");
+    assert!(
+        matches!(then, Some(Work::CleanUp { name, .. }) if name.as_str() == "gh-15"),
+        "{then:?}"
+    );
     let next = patch.state.unwrap();
     let item = &next.items[&item_id("acme-demo-15")];
     assert_eq!(

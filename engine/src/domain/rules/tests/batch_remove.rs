@@ -359,6 +359,53 @@ fn a_cleaned_up_worktree_lets_the_remove_go_and_keeps_its_record() {
     );
 }
 
+/// Ruling R7 (bounded resources): a record with no landed session of an Item that ended (a
+/// failed or taken-back start's, which the rules leave to the sweep) does not refuse the Remove;
+/// the record stays, and the sweep's `leftovers` still lists it. One of an Item that did not end
+/// still refuses it.
+#[test]
+fn a_record_without_a_landed_session_does_not_block_the_remove() {
+    let (mut state, inbox) = closed();
+    assert_eq!(state.items[&item_id("acme-demo-18")].class, Class::Done);
+    let record = |n: u32| SessionLogs {
+        item: item_id(&format!("acme-demo-{n}")),
+        repo: RepoName::new("acme/demo").unwrap(),
+        name: format!("gh-{n}"),
+        sessions: Vec::new(),
+        ids: Vec::new(),
+        cleaned_at: None,
+        host: None,
+        made_at: Some(1),
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
+    };
+    state.session_logs.push(record(18));
+
+    let (next, _, patch) = taken_into(&state, &inbox, REMOVE, &remove_doc());
+
+    assert_eq!(note_of(&patch.inbox[&id(REMOVE)]), None);
+    assert!(next.session_logs.contains(&record(18)), "the record stays");
+    assert!(
+        crate::domain::clean_up::leftovers(&next)
+            .contains(&(item_id("acme-demo-18"), WorkerName::new("gh-18").unwrap())),
+        "the sweep still sees it"
+    );
+
+    let not_ended = state.items[&item_id("acme-demo-17")].clone();
+    assert!(
+        !crate::domain::clean_up::ended(&not_ended),
+        "{:?}",
+        not_ended.class
+    );
+    state.session_logs.push(record(17));
+    let (_, _, refused) = taken_into(&state, &inbox, REMOVE, &remove_doc());
+    assert_eq!(
+        note_of(&refused.inbox[&id(REMOVE)]),
+        Some(format!("#17{KEEPS_A_WORKTREE_END}").as_str())
+    );
+}
+
 /// Only a closed batch is removed; a closed batch takes only a Remove.
 #[test]
 fn a_remove_of_a_batch_that_is_not_closed_is_refused() {

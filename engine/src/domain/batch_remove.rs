@@ -17,13 +17,16 @@
 //! never started) it is refused ([`refusal`], "#123 keeps a worktree: clean it up first") and
 //! nothing changes: without its Item the record would be dropped and the worktree left behind
 //! with no clean up. A record whose clean up landed keeps its own clock and outlives the Item,
-//! as `log_purge` says.
+//! as `log_purge` says. A record with no landed session of an Item that ended (a failed or
+//! taken-back start's, left to the sweep: Ruling R7 of bounded resources) does not refuse it:
+//! the record stays, and `clean_up::leftovers` lists it.
 //!
 //! Pure: no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::HudState;
+use super::clean_up;
 use super::dispatch::who;
 use super::ids::{BatchId, InboxId, ItemId, QuestionId};
 use super::inbox::InboxDoc;
@@ -62,13 +65,17 @@ pub(crate) fn refusal(state: &HudState, batch: &BatchId) -> Option<String> {
 }
 
 /// Whether Item `id` keeps a worktree: a live Worker, or a session record of it whose clean up
-/// never landed (its clock never started, `log_purge`).
+/// never landed (its clock never started, `log_purge`). A record with no landed session of an
+/// Item that ended (a failed or taken-back start's, which the rules leave to the sweep: Ruling
+/// R7 of bounded resources) does not hold the Remove: it stays, and `clean_up::leftovers` still
+/// lists it.
 fn keeps_a_worktree(state: &HudState, id: &ItemId, item: &Item) -> bool {
     has_live_worker(item)
-        || state
-            .session_logs
-            .iter()
-            .any(|record| record.item == *id && record.cleaned_at.is_none())
+        || state.session_logs.iter().any(|record| {
+            record.item == *id
+                && record.cleaned_at.is_none()
+                && !(record.sessions.is_empty() && clean_up::ended(item))
+        })
 }
 
 /// Whether `id` is one of batch `batch`'s own cards: `<batch>-<k>` or `<batch>-rate-<k>`. No

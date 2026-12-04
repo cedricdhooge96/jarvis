@@ -14,8 +14,12 @@
 //! after its stop) and of the Item's other worktrees (its Agents', a cherry-pick's first
 //! Worker's: P1 Task 16, at once): a merge, a skip (P3 Task 6), and since bounded resources
 //! Task 3 a merge only shown or ended on GitHub before the Yes, a cherry-pick PR's merge outside
-//! the follow-up, a PR closed while its issue reads done, and "Leave it blocked" (a failed
-//! start's worktree is left: it waits for a ruling). It writes what came of each ([`WorkOutcome::CleanedUp`], which also closes the
+//! the follow-up or one left to the user, a PR closed or read failed while its issue reads
+//! done, an open PR whose issue was closed by hand, an umbrella's close, an Item gone from the
+//! scope, and "Leave it blocked". A failed start sends none, and an Item with no own Worker
+//! cleans up its own worktree only after a start refused as not trusted ([`refused_untrusted`],
+//! Ruling R7): a failed or taken-back start's `--bg` may have run, so the sweep takes it. It
+//! writes what came of each ([`WorkOutcome::CleanedUp`], which also closes the
 //! record); the argvs, the lines, the card and the leftovers are `clean_up`'s.
 //!
 //! A repository's flow file (user-flow P4 Task 11, [`file_card`]): each Board commit sends
@@ -2320,6 +2324,25 @@ pub(crate) const COULD_NOT_START: &str = "worker could not start: ";
 /// The history line of an Item whose `--bg` said "Workspace not trusted".
 const NOT_TRUSTED_LINE: &str = "worker could not start: Workspace not trusted";
 
+/// Whether Item `item`'s last start ended refused as not trusted ([`WorkerEvent::Untrusted`]:
+/// `claude` ran no session), with no start failed or taken back since (its line, or
+/// `start_taken_back_at`): the one case where an end cleans up the Item's own worktree while it
+/// has no own Worker (Ruling R7, `clean_up::others_of`). A failed or taken-back start's `--bg`
+/// may have run; the sweep, which reads the real rows, takes those.
+pub(crate) fn refused_untrusted(item: &Item) -> bool {
+    item.start_taken_back_at.is_none()
+        && item
+            .history
+            .values()
+            .rev()
+            .find(|line| {
+                line.starts_with(COULD_NOT_START)
+                    || line.starts_with(STOP_TOOK_BACK)
+                    || line.starts_with(DEV_SERVER_DOWN)
+            })
+            .is_some_and(|line| line == NOT_TRUSTED_LINE)
+}
+
 /// A result of a batch's I/O, sent to the actor: the batch it belongs to and what it came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkResult {
@@ -3048,7 +3071,7 @@ pub(crate) fn apply_in_view(
             file_card::file_read(state, inbox, repo, read, now)
         }
         WorkOutcome::Probed { .. } => probed(state),
-        WorkOutcome::Changed(change) => Some(changed(state, inbox, change, wake, ctx.write_guard)),
+        WorkOutcome::Changed(change) => Some(changed(state, inbox, change, ctx)),
         WorkOutcome::RequestRead {
             request,
             outcome,
@@ -3352,7 +3375,7 @@ pub(crate) fn apply_in_view(
             item,
             number,
             outcome,
-        } => issue_closed(state, inbox, item, *number, outcome, now, ctx.write_guard),
+        } => issue_closed(state, inbox, item, *number, outcome, ctx),
         WorkOutcome::UmbrellaRead { item, children } => {
             umbrella_read(state, inbox, item, children, ctx)
         }
@@ -3587,7 +3610,8 @@ fn pr_read(
             }
             let mut work = Vec::new();
             if ends {
-                work.extend(stop_live(id, item));
+                // Bounded resources, Task 3: this end cleans up too, a live Worker stopped first.
+                work.extend(skip_clean_up(state, id, item, ctx));
                 item.class = Class::Done;
                 item.next = Some(String::new());
             } else if checking {
@@ -3611,7 +3635,7 @@ fn pr_read(
     match read {
         // The issue closed by hand, its PR left open: the Item is done, the PR not touched.
         PrRead::Open(_) if follow::board_read_done(item, began_at) => {
-            work.extend(stop_live(id, item));
+            work.extend(skip_clean_up(state, id, item, ctx));
             item.class = Class::Done;
             item.next = Some(String::new());
             item.add_line(now, follow::pr_stays_open(number));
@@ -4976,8 +5000,9 @@ fn followed(
             merge_asked(next, inbox, id, &asked, now)
         }
         Some(follow::Step::LeftToYou) => {
+            let before = next.clone();
             let item = next.items.get_mut(id)?;
-            let work = left_to_you(id, item, number, now);
+            let work = left_to_you((&before, inbox), (id, item), number, ctx);
             Some((next, work, Vec::new()))
         }
     }
@@ -5417,12 +5442,19 @@ fn close_asked(
 }
 
 /// The cherry-pick PR #`number` of Item `id` left to the user (`cherryPickMerge: never`, or
-/// a No under `ask`; 3A-U1): the line [`pr_merge::left_to_you`] once, Class `done`, a live
-/// Worker stopped.
-pub(super) fn left_to_you(id: &ItemId, item: &mut Item, number: u32, now: &Timestamp) -> Vec<Work> {
-    let work = stop_live(id, item).into_iter().collect();
+/// a No under `ask`; 3A-U1): the line [`pr_merge::left_to_you`] once, Class `done`, and its
+/// worktrees cleaned up as after the merge that started it ([`ended_merge_clean_up`], a live
+/// Worker stopped first; bounded resources, Task 3). `state` and `inbox` are the commit's
+/// before it.
+pub(super) fn left_to_you(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    (id, item): (&ItemId, &mut Item),
+    number: u32,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
     let line = pr_merge::left_to_you(number);
-    item.add_once(now, line, None);
+    item.add_once(ctx.wake.now, line, None);
+    let work = ended_merge_clean_up((state, inbox), id, item, ctx);
     item.class = Class::Done;
     item.next = Some(String::new());
     work
@@ -5716,14 +5748,14 @@ fn issue_closed(
     id: &ItemId,
     number: u32,
     outcome: &Result<WriteOutcome, String>,
-    now: &Timestamp,
-    guarded: bool,
+    ctx: &WorkContext<'_>,
 ) -> Option<Patch> {
+    let (now, guarded) = (ctx.wake.now, ctx.write_guard);
     // After the first `Sent` the class is `Done`: its close line (any line, in any Run and
     // mode: the Item's kind, not a once-guard) still says it was an umbrella.
     let item = state.items.get(id)?;
     if item.class == Class::Umbrella || umbrella::names_a_close(item, number) {
-        return umbrella_closed(state, inbox, id, number, outcome, now, guarded);
+        return umbrella_closed(state, inbox, id, number, outcome, ctx);
     }
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
@@ -5771,24 +5803,28 @@ fn closed_moves_done(
 /// the write guard (each the once-guard), or [`umbrella::could_not_close_umbrella`] once
 /// per reason, which `next` carries as a stop ([`umbrella::stopped`]: only a `retry` reads
 /// again). Nothing once it closed. A close that landed (or the guard held) moves its card to
-/// the done word with it (issue #42, [`closed_moves_done`]).
+/// the done word with it (issue #42, [`closed_moves_done`]). A close that landed ends the
+/// umbrella: its worktrees, if it had any before it was read an umbrella, are cleaned up
+/// ([`skip_clean_up`]; bounded resources, Task 3).
 fn umbrella_closed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     number: u32,
     outcome: &Result<WriteOutcome, String>,
-    now: &Timestamp,
-    guarded: bool,
+    ctx: &WorkContext<'_>,
 ) -> Option<Patch> {
+    let (now, guarded) = (ctx.wake.now, ctx.write_guard);
     let began_at = state.workspace.began_at();
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
     if umbrella::closed_once(item, number, began_at, guarded) {
         return None;
     }
+    let mut cleaned = Vec::new();
     let line = match outcome {
         Ok(WriteOutcome::Sent) => {
+            cleaned = skip_clean_up(state, id, item, ctx);
             item.class = Class::Done;
             item.next = Some(String::new());
             umbrella::closed_umbrella(number)
@@ -5804,7 +5840,8 @@ fn umbrella_closed(
         return None;
     }
     item.add_line(now, line);
-    let work = closed_moves_done(state, inbox, id, item, outcome, guarded);
+    let mut work = closed_moves_done(state, inbox, id, item, outcome, guarded);
+    work.extend(cleaned);
     Some(Patch {
         state: Some(next),
         work,
@@ -12656,7 +12693,7 @@ fn boarded(
                 item.next = Some(BOARD_READ_RETRY.to_owned());
             }
         }
-        (stops, ended) = end_gone(state, inbox, &mut first, &read.gone, now);
+        (stops, ended) = end_gone(state, inbox, &mut first, &read.gone, ctx);
         (CarryMode::Live, first)
     } else {
         let first = carry(
@@ -13550,9 +13587,9 @@ fn changed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     change: &BoardChange,
-    wake: &Wake<'_>,
-    guarded: bool,
+    ctx: &WorkContext<'_>,
 ) -> Patch {
+    let (wake, guarded) = (&ctx.wake, ctx.write_guard);
     let now = wake.now;
     let empty = BTreeSet::new();
     let fresh = first_state(
@@ -13574,7 +13611,7 @@ fn changed(
     keep_what_the_run_wrote(state, inbox, &mut next, &change.rows);
     said_the_board_read(state, &mut next, &change.rows, now);
     follow_rows(state, &mut next, &change.rows, now);
-    let (stops, ended) = end_gone(state, inbox, &mut next, &change.gone, now);
+    let (stops, ended) = end_gone(state, inbox, &mut next, &change.gone, ctx);
     // An umbrella needs no start card (Ruling R37): its children are read at each change.
     let umbrellas = umbrella_reads(
         &next,
@@ -13898,15 +13935,17 @@ fn keep_what_the_run_wrote(
 /// ends as `gone` says, `done` or `skipped`, and its Questions go; one that left before
 /// stays as it ended. A poll's change and a resume share it. An Item that ends now with a
 /// live Worker has it stopped first (the Task 7 review: the Worker still runs while its row
-/// left the board): its Worker `failed` and a [`Work::Stop`] of it, returned; the docs queued
-/// for its Worker are taken `item skipped` (Review Focus 3), returned with it.
+/// left the board): its Worker `failed` and a [`Work::Stop`] of it, returned, and its
+/// worktrees cleaned up as a skipped Item's ([`skip_clean_up`]; bounded resources, Task 3);
+/// the docs queued for its Worker are taken `item skipped` (Review Focus 3), returned with it.
 fn end_gone(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     next: &mut HudState,
     gone: &BTreeMap<ItemId, GoneAs>,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
 ) -> (Vec<Work>, BTreeMap<InboxId, InboxDoc>) {
+    let now = ctx.wake.now;
     let mut work = Vec::new();
     let mut notes = BTreeMap::new();
     let began_at = state.workspace.began_at();
@@ -13938,7 +13977,9 @@ fn end_gone(
             continue;
         }
         if gone.contains_key(id) {
-            work.extend(stop_live(id, &mut item));
+            // Before `start_taken_back_at` goes: a start taken back keeps its own worktree
+            // for the sweep (Ruling R7).
+            work.extend(skip_clean_up(state, id, &mut item, ctx));
             notes.extend(queue_ended(state, inbox, id, now));
             // Nothing starts an Item that ended (Ruling I-8), nor asks its Yes (R33).
             item.start_taken_back_at = None;

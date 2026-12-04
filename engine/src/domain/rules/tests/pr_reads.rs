@@ -1825,8 +1825,10 @@ fn a_failed_read_over_a_done_row_ends_an_in_review_item() {
     )
     .unwrap();
 
+    // Bounded resources, Task 3: the end cleans up its worktree after the stop.
     assert!(
-        matches!(patch.work.as_slice(), [Work::Stop { then: None, .. }]),
+        matches!(patch.work.as_slice(), [Work::Stop { then: Some(then), .. }]
+            if matches!(then.as_ref(), Work::CleanUp { name, .. } if name.as_str() == "gh-15")),
         "{:?}",
         patch.work
     );
@@ -4761,11 +4763,19 @@ fn the_cherry_pick_pr_asks_before_its_merge_under_ask() {
 fn never_is_done_once_the_cherry_pick_pr_is_green() {
     let (state, _) = on_the_cherry_pick_pr();
     let mut next = state.clone();
-    let it = next.items.get_mut(&item_id("acme-demo-15")).unwrap();
+    let inbox = BTreeMap::new();
 
-    let work = super::super::left_to_you(&item_id("acme-demo-15"), it, 38, &now());
+    let work = in_agents_context(|ctx| {
+        let it = next.items.get_mut(&item_id("acme-demo-15")).unwrap();
+        super::super::left_to_you((&state, &inbox), (&item_id("acme-demo-15"), it), 38, ctx)
+    });
 
-    assert!(work.is_empty(), "its Worker ended");
+    // Its Worker ended: nothing to stop; its worktrees are cleaned up (bounded resources,
+    // Task 3).
+    assert!(
+        work.iter().all(|work| matches!(work, Work::CleanUp { .. })),
+        "{work:?}"
+    );
     assert_eq!(item_of(&next).class, Class::Done);
     assert!(lines_of(&next, "acme-demo-15").contains(&pr_merge::left_to_you(38)));
 }
@@ -4781,7 +4791,9 @@ fn a_cherry_pick_item_whose_issue_left_the_probe_stays() {
     };
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
-    let (work, _) = crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, &now());
+    let (work, _) = in_agents_context(|ctx| {
+        crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx)
+    });
 
     assert_eq!(work, Vec::<Work>::new());
     assert_eq!(item_of(&next).class, Class::CherryPick);
@@ -4801,7 +4813,7 @@ fn a_blocked_cherry_pick_whose_issue_left_the_probe_stays() {
     };
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
-    crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, &now());
+    in_agents_context(|ctx| crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx));
 
     let kept = item_of(&next);
     assert_eq!(kept.class, Class::Blocked);

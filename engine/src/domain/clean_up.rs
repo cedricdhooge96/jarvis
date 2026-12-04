@@ -848,16 +848,19 @@ pub fn failed_of(line: &str, name: &WorkerName) -> bool {
 /// on a cherry-pick, the Item's first Worker's (`gh-<n>`), as the session logs' record names
 /// them (`log_purge`: every Worker and Agent whose start Jarvis handed out for the Item), less
 /// those whose clean up landed (the record's clock runs) and the Item's live Worker or Agent.
-/// The Item's own name is left out only while the Item has its own Worker (whose clean up is
-/// `rules::clean_up_work`): an Item whose start was untrusted or taken back has none, and its
-/// own record is cleaned up here too (bounded resources, Ruling R6).
+/// The Item's own name is left out (its own Worker's clean up is `rules::clean_up_work`) but
+/// when the Item has no own Worker and its last start was refused as not trusted
+/// (`rules::refused_untrusted`: `claude` ran no session): then its own record is cleaned up
+/// here too (bounded resources, Rulings R6 and R7). A failed or taken-back start's `--bg` may
+/// have run, so its own worktree waits for the sweep, which reads the real rows.
 #[must_use]
 pub(crate) fn others_of(state: &HudState, id: &ItemId, item: &Item) -> Vec<WorkerName> {
-    let own = item
+    let no_own_worker = item
         .worker
         .as_ref()
-        .filter(|worker| worker.role.is_none())
-        .and_then(|_| WorkerName::of_item_as(item, None));
+        .is_none_or(|worker| worker.role.is_some());
+    let own = WorkerName::of_item_as(item, None)
+        .filter(|_| !(no_own_worker && super::rules::refused_untrusted(item)));
     let live = item
         .worker
         .as_ref()
@@ -1144,14 +1147,15 @@ pub(crate) fn leftovers(state: &HudState) -> Vec<(ItemId, WorkerName)> {
         .session_logs
         .iter()
         .filter(|record| record.cleaned_at.is_none() && record.kept_at.is_none())
-        .filter(|record| {
-            // Ended: Done, Skipped or left blocked (its card's "Leave it blocked"), or gone.
-            state.items.get(&record.item).is_none_or(|item| {
-                matches!(item.class, Class::Done | Class::Skipped) || item.left_blocked
-            })
-        })
+        .filter(|record| state.items.get(&record.item).is_none_or(ended))
         .filter_map(|record| Some((record.item.clone(), WorkerName::new(record.name.as_str())?)))
         .collect()
+}
+
+/// Whether `item` ended: Done, Skipped or left blocked (its card's "Leave it blocked").
+#[must_use]
+pub(crate) fn ended(item: &Item) -> bool {
+    matches!(item.class, Class::Done | Class::Skipped) || item.left_blocked
 }
 
 /// The helper stage folders the clean up of Item `item`'s worktree `name` removes once it

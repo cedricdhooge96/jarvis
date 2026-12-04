@@ -377,7 +377,7 @@ pub(crate) fn take_answer(
     // A followed PR's asks go on while a boarded Run's Board commit is awaited (3B-U6).
     let of_workers = board.of_workers(state);
     if pr_merge::is_merge_ask(question, asked) {
-        return take_merge_ask(state, inbox, (id, doc), question, asked, now, of_workers);
+        return take_merge_ask(state, inbox, (id, doc), question, asked, ctx, of_workers);
     }
     if pr_merge::is_part_of(question, asked) {
         return take_part_of(state, inbox, (id, doc), question, asked, now, of_workers);
@@ -1825,9 +1825,10 @@ fn take_merge_ask(
     (id, doc): (&InboxId, &InboxDoc),
     question: &QuestionId,
     asked: &Question,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
     board: BoardCommit,
 ) -> Option<Taking> {
+    let now = ctx.wake.now;
     let (item_id, answer) = match items_answer(state, inbox, (id, doc), question, asked, board) {
         Ok(found) => found,
         Err(take) => return take.taking(id, doc, now),
@@ -1865,7 +1866,7 @@ fn take_merge_ask(
                 // Its cherry-pick PR is gone meanwhile (closed, blocked): nothing to leave.
                 return Take::Noted(SUPERSEDED).taking(id, doc, now);
             };
-            let work = super::rules::left_to_you(item_id, item, number, now);
+            let work = super::rules::left_to_you((state, inbox), (item_id, item), number, ctx);
             Some(Taking::Taken(Patch {
                 state: Some(next),
                 inbox: taken(id, doc, now, None),
