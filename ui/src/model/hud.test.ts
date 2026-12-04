@@ -282,10 +282,10 @@ describe("hexFor", () => {
       blocked: ["BLOCKED", "blocked"],
       chained: ["CHAINED", "idle"],
       umbrella: ["UMBRELLA", "idle"],
-      "in-review": ["ON OTHERS", "working"],
+      "in-review": ["WAITING FOR", "working"],
       resume: ["RESUME", "idle"],
       todo: ["TODO", "idle"],
-      "cherry-pick": ["ON OTHERS", "working"],
+      "cherry-pick": ["WAITING FOR", "working"],
     };
     for (const [itemClass, [label, tone]] of Object.entries(expected)) {
       const hex = hexFor(itemWith({ class: itemClass, worker: null }));
@@ -350,7 +350,7 @@ describe("hexFor", () => {
   test("falls back to the class word when the worker is done", () => {
     const hex = hexFor(itemWith({ worker: { ...item.worker, state: "done" } }));
 
-    expect(hex.state).toEqual({ word: "ON OTHERS", sub: "REVIEWER", badge: null });
+    expect(hex.state).toEqual({ word: "WAITING FOR", sub: "@reviewer-a", badge: null });
   });
 
   test("shows an unknown item class as unknown with its raw token", () => {
@@ -2399,7 +2399,7 @@ describe("each cell word's accessible name", () => {
     const hex = hexFor(item);
     expect(cellName(hex)).toBe(`WORKING · FIXING, acme-demo-101, ${item.title}`);
     const waiting = hexFor(itemWith({ worker: null }));
-    expect(cellName(waiting)).toMatch(/^ON OTHERS · REVIEWER, acme-demo-101, .+, review waiting, design pass, on reviewer-a$/);
+    expect(cellName(waiting)).toMatch(/^WAITING FOR · @reviewer-a, acme-demo-101, .+, review waiting, design pass, on reviewer-a$/);
   });
 });
 

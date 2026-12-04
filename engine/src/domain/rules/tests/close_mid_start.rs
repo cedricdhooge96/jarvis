@@ -128,6 +128,40 @@ fn a_stop_keeps_a_failed_worker_on_an_item_with_a_pr() {
     assert_eq!(lines_of(&stopped, "acme-demo-16", &taken_back("gh-16")), 1);
 }
 
+/// Issue #128: the HUD shows that Item BLOCKED (a `failed` Worker), so its `next` says why: the
+/// close took its start back. Never an empty reason.
+#[test]
+fn a_stop_names_the_taken_back_start_on_an_item_with_a_pr() {
+    let (mut state, _) = running();
+    let it = state.items.get_mut(&item_id("acme-demo-16")).unwrap();
+    it.class = Class::InReview;
+    it.pr = Some(crate::domain::item::Pr::opened(31));
+    it.next = Some(String::new());
+
+    let stopped = close(&state);
+
+    assert_eq!(
+        stopped.items[&item_id("acme-demo-16")].next.as_deref(),
+        Some(taken_back("gh-16").as_str())
+    );
+}
+
+/// Issue #128: a start a new batch's carry takes back on an Item with a PR keeps a `failed`
+/// Worker (the HUD's BLOCKED) and says why in `next`.
+#[test]
+fn a_taken_back_start_on_an_item_with_a_pr_says_why() {
+    let (mut state, _) = running();
+    let it = state.items.get_mut(&item_id("acme-demo-16")).unwrap();
+    it.class = Class::InReview;
+    it.pr = Some(crate::domain::item::Pr::opened(31));
+    it.next = None;
+
+    super::super::take_back_start(it);
+
+    assert_eq!(it.worker.as_ref().unwrap().state, WorkerState::Failed);
+    assert_eq!(it.next.as_deref(), Some(super::super::START_TAKEN_BACK));
+}
+
 /// A taken-back start (already `failed`, not live) is no start in flight: left as it is.
 /// Green with or without Ruling I-8's take-back: it pins that the take-back leaves it alone.
 #[test]

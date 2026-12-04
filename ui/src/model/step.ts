@@ -73,6 +73,10 @@ export function jarvisActs(item: Pick<Item, "step" | "next" | "pr" | "worker">):
   if (next === linesJson.answersTheThreads || next === linesJson.checksWhichRepliesLanded) {
     return "FIXING";
   }
+  // Issue #128: the PR branch's new commits are fetched for the Worker's merge before the push again.
+  if (item.pr && next === linesJson.fetchesThePrBranch) {
+    return "FIXING";
+  }
   if (next === linesJson.pushesTheBranch || next.startsWith(linesJson.opensAPrFor)) {
     // A PR's push is its fix round's; a new branch's push and open are the publish.
     return item.pr ? "FIXING" : "PUBLISH";

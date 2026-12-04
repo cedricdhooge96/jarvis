@@ -24,6 +24,12 @@ const STATE_CLASSES = {
   STARTING: "cell-starting",
   "PR · CI": "cell-pr",
   "ON OTHERS": "cell-others",
+  // Issue #128 (no board draws these yet): the approved PR's merge is yours, MERGE?'s gold; a conflict and requested
+  // changes are Jarvis's fix, PR · CI's cyan; a reviewer's wait is ON OTHERS' look.
+  APPROVED: "cell-merge",
+  CONFLICT: "cell-pr",
+  "CHANGES REQUESTED": "cell-pr",
+  "WAITING FOR": "cell-others",
   // Ruling R3 of P4: the PR waits for the user's merge on GitHub; board 0.1's waiting look (HELD's slate ring), still.
   "WAITS FOR MERGE": "cell-held",
   TODO: "cell-todo",

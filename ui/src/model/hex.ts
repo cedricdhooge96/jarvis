@@ -28,6 +28,10 @@ const LINE2: Record<CellWord, Line2> = {
   "MACHINE DOWN": "port",
   "PR · CI": "pr",
   "ON OTHERS": "pr",
+  APPROVED: "pr",
+  CONFLICT: "pr",
+  "WAITING FOR": "pr",
+  "CHANGES REQUESTED": "pr",
   "WAITS FOR MERGE": "pr",
   MERGED: "pr",
   TODO: "repo",
@@ -73,6 +77,10 @@ const CELL_TONES: Record<CellWord, Tone> = {
   STARTING: "working",
   "PR · CI": "working",
   "ON OTHERS": "working",
+  CONFLICT: "working",
+  "CHANGES REQUESTED": "working",
+  "WAITING FOR": "working",
+  APPROVED: "merge",
   IDLE: "idle",
   "WAITS FOR MERGE": "idle",
   TODO: "idle",
@@ -167,6 +175,9 @@ export function isBlockedCell(hex: Pick<Hex, "label">): boolean {
   return hex.label === "BLOCKED";
 }
 
+/** The words of a PR's cell (R8, issue #128): its accessible name adds its gates and whose move it is. */
+const PR_WORDS = ["PR · CI", "ON OTHERS", "APPROVED", "CONFLICT", "WAITING FOR", "CHANGES REQUESTED"] as const satisfies readonly CellWord[];
+
 /** Whether a cell shows its PR's mini ring and whose move: a PR · CI cell (board 0.1). */
 export function showsPrRing(hex: Pick<Hex, "label">): boolean {
   return hex.label === "PR · CI";
@@ -177,7 +188,7 @@ export function cellName(hex: Pick<Hex, "label" | "state" | "id" | "title" | "ga
   const sub = hex.state.sub === null || hex.state.sub === "?" ? "" : ` · ${hex.state.sub}`;
   const badge = hex.state.badge === "CP" ? ", cherry-pick" : "";
   const name = `${hex.label}${sub}${badge}, ${hex.id}, ${hex.title}`;
-  const isPr = hex.label === "PR · CI" || hex.label === "ON OTHERS";
+  const isPr = (PR_WORDS as readonly string[]).includes(hex.label);
   return isPr && hex.move ? `${name}, ${gateLabel(hex.gates)}, on ${hex.move.on}` : name;
 }
 

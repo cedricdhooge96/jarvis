@@ -13,6 +13,7 @@ import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { RequestType } from "../protocol/generated/RequestType";
 import type { RowChoice } from "../protocol/generated/RowChoice";
 import type { SessionActivity } from "../protocol/generated/SessionActivity";
+import type { PrReadView } from "../protocol/generated/PrReadView";
 import type { StartWait } from "../protocol/generated/StartWait";
 import type { Source } from "../protocol/generated/Source";
 import type { Timestamp } from "../protocol/generated/Timestamp";
@@ -77,6 +78,8 @@ export type StoredItem = Omit<Item, "links" | "next" | "history"> & {
   waits?: StartWait;
   /** Whether its agent session runs a turn: the engine's `itemViews[id].session` (issue #102, `sessionOf`); absent when not read. */
   session?: SessionActivity;
+  /** The newest read of its PR: the engine's `itemViews[id].prRead` (issue #128, `prReadOf`); absent before one. */
+  prRead?: PrReadView;
 };
 
 /**

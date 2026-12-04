@@ -429,14 +429,14 @@ describe("gate ring", () => {
     );
   });
 
-  test("an ON OTHERS cell names its second word and the move, and draws no mini ring", async () => {
+  test("a WAITING FOR cell names its reviewer and the move, and draws no mini ring", async () => {
     const { cell } = await mountGates(WAITS_ON_REVIEW);
 
     expect(cell.querySelector("svg")).toBeNull();
-    expect(cell.parentElement?.dataset["word"]).toBe("ON OTHERS");
-    expect(cell.parentElement?.dataset["sub"]).toBe("REVIEWER");
+    expect(cell.parentElement?.dataset["word"]).toBe("WAITING FOR");
+    expect(cell.parentElement?.dataset["sub"]).toBe("@reviewer-a");
     expect(cell.getAttribute("aria-label")).toBe(
-      "ON OTHERS · REVIEWER, acme-demo-101, Add the export button to the run list, no conflict, checks green, review waiting, design pass, on reviewer-a",
+      "WAITING FOR · @reviewer-a, acme-demo-101, Add the export button to the run list, no conflict, checks green, review waiting, design pass, on reviewer-a",
     );
   });
 

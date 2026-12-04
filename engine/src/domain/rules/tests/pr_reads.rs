@@ -3320,6 +3320,84 @@ fn a_pass_reads_the_pr_again() {
     );
 }
 
+/// Issue #128: the HUD's Merge on an approved PR with its checks passed reads the PR again, and
+/// that read merges at the head the press bound, as a "Merge now" does: no card answer needed.
+#[test]
+fn the_hud_merge_merges_an_approved_pr_at_the_read_head() {
+    let (state, inbox) = in_review();
+    let ready = open_case("ready to merge");
+    let asked = read_into(&state, &inbox, &ready).state.unwrap();
+    let (doc_id, merge) = command("mergePr", Some(ITEM_15));
+
+    let taken = taken_patch(&asked, &inbox, &doc_id, &merge);
+
+    assert!(reads_pr_31(&taken.work), "{:?}", taken.work);
+    let pressed = taken.state.unwrap();
+    assert!(lines_of(&pressed, ITEM_15).contains(&crate::domain::pr_actions::merge_asked(
+        &ready.head_oid[..12]
+    )));
+    let mut inbox = inbox.clone();
+    inbox.extend(taken.inbox);
+    let work = apply_at(&pressed, &inbox, &open(ready.clone())).unwrap().work;
+    assert!(
+        matches!(work.as_slice(), [Work::Merge { order, .. }] if order.head == ready.head_oid),
+        "{work:?}"
+    );
+}
+
+/// Issue #128: a new head since the press merges nothing: the MERGE? card asks on it.
+#[test]
+fn the_hud_merge_merges_nothing_on_a_new_head() {
+    let (state, inbox) = in_review();
+    let ready = open_case("ready to merge");
+    let asked = read_into(&state, &inbox, &ready).state.unwrap();
+    let (doc_id, merge) = command("mergePr", Some(ITEM_15));
+    let pressed = taken_patch(&asked, &inbox, &doc_id, &merge).state.unwrap();
+    let mut moved = ready.clone();
+    moved.head_oid = "f".repeat(40);
+    moved.head = "f".repeat(12);
+
+    let work = apply_at(&pressed, &inbox, &open(moved)).map(|patch| patch.work);
+
+    assert!(
+        !work
+            .unwrap_or_default()
+            .iter()
+            .any(|work| matches!(work, Work::Merge { .. })),
+        "no merge on a head the user did not see"
+    );
+}
+
+/// Issue #128: Merge on a PR not approved, or with no PR read yet, is refused with a note.
+#[test]
+fn the_hud_merge_is_refused_on_a_pr_that_is_not_approved() {
+    let (state, inbox) = in_review();
+    let (doc_id, merge) = command("mergePr", Some(ITEM_15));
+
+    let taken = taken_patch(&state, &inbox, &doc_id, &merge);
+
+    assert!(taken.work.is_empty());
+    assert_eq!(
+        taken.inbox.values().find_map(note_of),
+        Some(crate::domain::pr_actions::NOT_READY)
+    );
+}
+
+/// Issue #128: Read the PR again reads it now, with its line.
+#[test]
+fn read_the_pr_again_reads_it_now() {
+    let (state, inbox) = in_review();
+    let (doc_id, read) = command("readPr", Some(ITEM_15));
+
+    let taken = taken_patch(&state, &inbox, &doc_id, &read);
+
+    assert!(reads_pr_31(&taken.work), "{:?}", taken.work);
+    assert!(
+        lines_of(&taken.state.unwrap(), ITEM_15)
+            .contains(&crate::domain::pr_actions::read_asked(31))
+    );
+}
+
 #[test]
 fn a_pass_on_an_old_head_is_dropped() {
     let (state, inbox) = designed();
@@ -7275,12 +7353,12 @@ fn a_refused_fix_round_push_blocks_until_retry() {
     let pushing = ended.state.unwrap();
     let refused = push_landed(crate::domain::publish::PushOutcome::Refused {
         branch: "gh-15".to_owned(),
-        reason: "[rejected] (non-fast-forward)".to_owned(),
+        reason: "[remote rejected] (protected branch hook declined)".to_owned(),
     });
 
     let blocked = apply_at(&pushing, &inbox, &refused).unwrap().state.unwrap();
 
-    let reason = Some("push refused: [rejected] (non-fast-forward)");
+    let reason = Some("push refused: [remote rejected] (protected branch hook declined)");
     assert_eq!(item_of(&blocked).class, Class::Blocked);
     assert_eq!(item_of(&blocked).next.as_deref(), reason);
     let after_read = apply_at(&blocked, &inbox, &open(three_threads()))
@@ -7306,6 +7384,146 @@ fn a_refused_fix_round_push_blocks_until_retry() {
     assert_eq!(item_of(&retried).class, Class::InReview);
     let round = item_of(&retried).pr.clone().unwrap().open_round.unwrap();
     assert_eq!(round.replies.len(), 1, "the reply still waits");
+}
+
+/// Issue #128: a fix round's push refused for the PR branch's new commits (a person pushed to
+/// it) fetches that branch and asks the Worker once to merge it; its `FIXED:` pushes again with
+/// no lease, its replies still waiting; a second refusal blocks with git's reason.
+#[test]
+fn a_push_refused_for_new_commits_on_the_pr_branch_merges_them_once() {
+    use crate::domain::pr_branch;
+    use crate::domain::publish::PushOutcome;
+    const MERGED_SHA: &str = "4b5c6d7e8f90";
+    let (sent, inbox) = round_sent(&three_threads());
+    let ended = turn_ended(
+        &sent,
+        &inbox,
+        &format!("Reply T1:\nSorted.\nFIXED: {FIXED_SHA}"),
+    );
+    let pushing = ended.state.unwrap();
+    let refused = |reason: &str| {
+        push_landed(PushOutcome::Refused {
+            branch: "gh-12".to_owned(),
+            reason: reason.to_owned(),
+        })
+    };
+
+    let fetching = apply_at(&pushing, &inbox, &refused("[rejected] (non-fast-forward)")).unwrap();
+
+    let repo = item_of(&pushing).repo_name().unwrap();
+    assert_eq!(
+        fetching.work,
+        vec![Work::FetchBase {
+            item: item_id(ITEM_15),
+            repo,
+            base: "gh-12".to_owned(),
+            head: FIXED_SHA.to_owned(),
+        }]
+    );
+    let fetching = fetching.state.unwrap();
+    assert_eq!(item_of(&fetching).class, Class::InReview, "no block yet");
+    assert_eq!(
+        item_of(&fetching).next.as_deref(),
+        Some(pr_branch::FETCHES_THE_PR_BRANCH)
+    );
+
+    let fetched = result(
+        START,
+        WorkOutcome::BaseFetched {
+            item: item_id(ITEM_15),
+            base: "gh-12".to_owned(),
+            head: FIXED_SHA.to_owned(),
+            outcome: Ok(()),
+        },
+    );
+    let asked = apply_at(&fetching, &inbox, &fetched).unwrap();
+    assert!(!asked.work.is_empty(), "the Worker is resumed");
+    let mut asked = asked.state.unwrap();
+    let it = asked.items.get_mut(&item_id(ITEM_15)).unwrap();
+    let worker = it.worker.as_mut().unwrap();
+    assert_eq!(worker.state, WorkerState::Working);
+    match worker.pending.as_ref() {
+        Some(PendingWork::Resume { text, .. }) => assert_eq!(*text, pr_branch::merge_text("gh-12")),
+        other => panic!("no resume: {other:?}"),
+    }
+    assert!(lines_of(&asked, ITEM_15).contains(&pr_branch::merge_sent("gh-12")));
+    let it = asked.items.get_mut(&item_id(ITEM_15)).unwrap();
+    it.worker.as_mut().unwrap().pending = None;
+    it.worker.as_mut().unwrap().delivered = false;
+
+    let merged = turn_ended(
+        &asked,
+        &inbox,
+        &format!("Merged origin/gh-12.\nFIXED: {MERGED_SHA}"),
+    );
+    assert_eq!(
+        merged.work,
+        vec![Work::Push {
+            item: item_id(ITEM_15),
+            sha: MERGED_SHA.to_owned(),
+            expect: None,
+            onto: "gh-12".to_owned(),
+        }],
+        "no Check set: the push again at once, a plain push"
+    );
+    let pushing = merged.state.unwrap();
+    let round = item_of(&pushing).pr.clone().unwrap().open_round.unwrap();
+    assert_eq!(round.replies.len(), 1, "the reply still waits");
+
+    let blocked = apply_at(&pushing, &inbox, &refused("[rejected] (non-fast-forward)"))
+        .unwrap();
+    assert!(blocked.work.is_empty(), "no second merge");
+    let blocked = blocked.state.unwrap();
+    assert_eq!(item_of(&blocked).class, Class::Blocked);
+    assert_eq!(
+        item_of(&blocked).next.as_deref(),
+        Some(pr_branch::refused_again("gh-12", "[rejected] (non-fast-forward)").as_str())
+    );
+}
+
+/// Issue #128: a fetch of the PR branch that failed blocks with the reason; nothing is sent.
+#[test]
+fn a_pr_branch_that_does_not_fetch_blocks_with_the_reason() {
+    use crate::domain::pr_branch;
+    use crate::domain::publish::PushOutcome;
+    let (sent, inbox) = round_sent(&three_threads());
+    let pushing = turn_ended(&sent, &inbox, &format!("FIXED: {FIXED_SHA}"))
+        .state
+        .unwrap();
+    let fetching = apply_at(
+        &pushing,
+        &inbox,
+        &push_landed(PushOutcome::Refused {
+            branch: "gh-12".to_owned(),
+            reason: "[rejected] (fetch first)".to_owned(),
+        }),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+
+    let failed = apply_at(
+        &fetching,
+        &inbox,
+        &result(
+            START,
+            WorkOutcome::BaseFetched {
+                item: item_id(ITEM_15),
+                base: "gh-12".to_owned(),
+                head: FIXED_SHA.to_owned(),
+                outcome: Err("host went".to_owned()),
+            },
+        ),
+    )
+    .unwrap();
+
+    assert!(failed.work.is_empty());
+    let failed = failed.state.unwrap();
+    assert_eq!(item_of(&failed).class, Class::Blocked);
+    assert_eq!(
+        item_of(&failed).next.as_deref(),
+        Some(pr_branch::not_fetched("gh-12", "host went").as_str())
+    );
 }
 
 /// A reply in flight across a reconcile (a host's reconnect) lands while the PR is read: it is

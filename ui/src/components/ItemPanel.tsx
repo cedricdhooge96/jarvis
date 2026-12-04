@@ -30,6 +30,7 @@ import { ChipSelect } from "./ui/ChipSelect";
 import { Ink } from "./ui/Ink";
 import { MonoChip } from "./ui/MonoChip";
 import { OwnerChip } from "./ui/OwnerChip";
+import { PrActions } from "./PrActions";
 import { RepoClones } from "./RepoClones";
 import { Pane } from "./ui/Pane";
 import { StepStrip } from "./ui/StepStrip";
@@ -273,8 +274,11 @@ export function ItemPanel({
           {steps.current ? <StepStrip.Box {...steps.current} /> : null}
         </StepStrip>
       ) : null}
-      {/* An Item with a PR says where it stands under the reactor; one without says it here. */}
-      {item.pr ? null : (
+      {/* An Item with a PR says where it stands under the reactor, and offers its PR's actions here (issue #128); one
+          without says where it stands here. */}
+      {item.pr ? (
+        <PrActions item={{ ...item, id: hex.id }} now={now} writable={writable} isQueued={isQueued} onCommand={(type) => void command(type)} note={isBlockedCell(hex) ? null : commandNote} />
+      ) : (
         <div className="panel-status flex flex-col items-start gap-1.5 border-t border-edge pt-2">
           <OwnerChip tone={cellTone(hex.label)} motion={hex.label === "STARTING" ? "pulse" : "still"}>
             {hex.label}

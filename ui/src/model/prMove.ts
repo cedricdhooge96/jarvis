@@ -138,10 +138,13 @@ function stateWait(item: Pick<Item, "class" | "worker" | "next" | "pr" | "step">
   if (item.next?.endsWith(`; ${linesJson.followIsOff}`) === true && isWait(item.pr?.wait)) {
     return item.pr.wait;
   }
+  // Issue #128: a blocked or failed Worker is the cell's BLOCKED, whose line always says why, never another's wait.
+  const state = item.worker?.state;
+  const stuck = state === "blocked" || state === "failed" ? WORKER_NEXT[state] : undefined;
   switch (item.next) {
     case undefined:
     case "":
-      return isWorking ? JARVIS_WORKS : null;
+      return isWorking ? JARVIS_WORKS : stuck === undefined ? null : stuckWait(item, stuck);
     case linesJson.waitsForYourQa:
       return { owner: "you", who: null, text: "You test the fix: QA pending" };
     case linesJson.prIsADraft:
@@ -149,6 +152,16 @@ function stateWait(item: Pick<Item, "class" | "worker" | "next" | "pr" | "step">
     default:
       return { owner: isWorking ? "jarvis" : "you", who: null, text: item.next };
   }
+}
+
+/**
+ * The wait of a PR whose Worker is stuck (blocked or failed) with no line of the engine's (issue #128): the gates' own
+ * wait when it is Jarvis's fix (its words say what the stuck Worker fixes), else `stuck`, the Worker's state in words:
+ * Jarvis's move, red as the cell's BLOCKED, never a reviewer's or CI's wait under a BLOCKED cell.
+ */
+function stuckWait(item: Pick<Item, "pr">, stuck: string): PrWait {
+  const gates = gatesWait(gateWordsOf(item.pr), item.pr?.wait);
+  return gates?.owner === "jarvis" ? gates : { owner: "jarvis", who: null, text: stuck };
 }
 
 /**

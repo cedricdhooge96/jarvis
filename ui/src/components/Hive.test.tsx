@@ -607,7 +607,7 @@ describe("a cell's content", () => {
     await atWindow(PHONE_WINDOW, () => expect.poll(() => shownWords("acme-demo-101")[0]).toBe("DOWN"));
   });
 
-  test("a PR · CI cell shows the mini ring, an ON OTHERS cell its owner word", async () => {
+  test("a PR · CI cell shows the mini ring, a WAITING FOR cell its reviewer", async () => {
     mountApp({
       fixture: seeded({
         items: {
@@ -621,9 +621,9 @@ describe("a cell's content", () => {
     await atWindow(DESKTOP_WINDOW, async () => {
       expect(cellOf("acme-demo-101").dataset["word"]).toBe("PR · CI");
       expect(screen.getByTestId("hex-acme-demo-101").querySelector("svg.gate-ring[data-ring=mini]")).not.toBeNull();
-      expect(cellOf("acme-demo-102").dataset["word"]).toBe("ON OTHERS");
+      expect(cellOf("acme-demo-102").dataset["word"]).toBe("WAITING FOR");
       expect(screen.getByTestId("hex-acme-demo-102").querySelector("svg.gate-ring")).toBeNull();
-      await expect.poll(() => shownWords("acme-demo-102").slice(0, 2)).toEqual(["ON OTHERS", "REVIEWER"]);
+      await expect.poll(() => shownWords("acme-demo-102").slice(0, 2)).toEqual(["WAITING FOR", "@reviewer-a"]);
     });
   });
 
@@ -682,7 +682,7 @@ describe("a cell's content", () => {
     mountApp({ fixture: seeded({ items: { "acme-demo-101": item(), "acme-demo-102": item({ n: 102, worker: null }) } }) });
     await screen.findByTestId("hex-acme-demo-102");
     expect(screen.getByTestId("hex-acme-demo-101").getAttribute("aria-label")).toMatch(/^WORKING · FIXING, acme-demo-101, /);
-    expect(screen.getByTestId("hex-acme-demo-102").getAttribute("aria-label")).toMatch(/^ON OTHERS · REVIEWER, acme-demo-102, /);
+    expect(screen.getByTestId("hex-acme-demo-102").getAttribute("aria-label")).toMatch(/^WAITING FOR · @reviewer-a, acme-demo-102, /);
   });
 
   test("a cherry-pick wears the CP badge and says so in its name; MERGED draws its check; SKIPPED is struck", async () => {

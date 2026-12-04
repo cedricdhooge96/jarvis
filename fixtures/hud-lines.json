@@ -29,6 +29,7 @@
   "checkFailed": "check failed: ",
   "runsTheChecks": "runs the checks at ",
   "pushesTheBranch": "pushes the branch",
+  "fetchesThePrBranch": "fetches the PR branch's new commits",
   "opensAPrFor": "opens a PR for ",
   "answersTheThreads": "answers the review threads",
   "checksWhichRepliesLanded": "checks which replies landed",

@@ -121,7 +121,7 @@ describe("TLDR panel", () => {
 
     await waitFor(() => expect(tldr().textContent).toContain("cherry-pick PR #38 onto release/12"));
     // R9: a cherry-pick keeps no word of its own; its cell is its PR's (R8: its review gate waits on a reviewer).
-    expect(screen.getByTestId("hex-acme-demo-100").textContent).toContain("ON OTHERS");
+    expect(screen.getByTestId("hex-acme-demo-100").textContent).toContain("WAITING FOR");
   });
 
   test("leaves the item box out of the card of the shown item", async () => {

@@ -132,6 +132,25 @@ pub struct ItemView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session: Option<SessionActivity>,
+    /// The newest read of its PR this engine made (issue #128): when, and GitHub's words when it
+    /// failed. A live fact, never stored. Absent before the first read, and for an Item with no
+    /// PR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pr_read: Option<PrReadView>,
+}
+
+/// The newest read of an Item's PR (issue #128): the HUD shows its time and its error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct PrReadView {
+    /// When the read landed.
+    pub at: Timestamp,
+    /// Why it failed (GitHub's words, or the engine's); absent for a read that landed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
 }
 
 /// What the snapshot derives for one batch.

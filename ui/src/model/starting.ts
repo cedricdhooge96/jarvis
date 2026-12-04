@@ -30,6 +30,12 @@ export function ratingInFlight(itemViews: Partial<Record<ItemId, Pick<ItemView, 
  * `idle` while none does, to spread on its stored Item. None when the engine did not read it: the HUD then goes by the
  * Worker's stored state.
  */
+/** Item `id`'s newest PR read as the engine last made it (issue #128): `itemViews[id].prRead`, to spread on its stored Item. */
+export function prReadOf(itemViews: Partial<Record<ItemId, Pick<ItemView, "prRead">>> | undefined, id: ItemId): Pick<StoredItem, "prRead"> {
+  const prRead = itemViews?.[id]?.prRead;
+  return prRead === undefined ? {} : { prRead };
+}
+
 export function sessionOf(itemViews: Partial<Record<ItemId, Pick<ItemView, "session">>> | undefined, id: ItemId): Pick<StoredItem, "session"> {
   const session = itemViews?.[id]?.session;
   return session === undefined ? {} : { session };
