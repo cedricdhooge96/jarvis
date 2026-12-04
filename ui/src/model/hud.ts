@@ -21,6 +21,7 @@ import type { UsageWindow } from "../protocol/generated/UsageWindow";
 import type { Workspace } from "../protocol/generated/Workspace";
 import { isObject } from "./json";
 import { asksByItem } from "./ask";
+import { relayingItems } from "./question";
 import { ALL, batchChips, batchMark, chipFor, inHive, type BatchChip, type ChipValue } from "./batches";
 import { cellFacts } from "./cell";
 import { clockTime } from "./time";
@@ -158,7 +159,7 @@ export function lineUnderChip(line: LineCounts, cells: readonly Pick<Hex, "label
 
 export function toViewModel({ workspace, items, questions, commands, hosts, parked, itemViews, batchViews, engine, now }: ViewModelInput): ViewModel {
   const openQuestions = questions.filter(awaitsAnswer);
-  const sources = { asks: asksByItem(openQuestions), hosts, parked, paused: isPaused(workspace) };
+  const sources = { asks: asksByItem(openQuestions), hosts, parked, paused: isPaused(workspace), relaying: relayingItems(questions) };
   const chip = chipFor(workspace);
   const umbrellaPlace = umbrellaPlaceFor(workspace);
   const offline = workspace ? isOffline(engine) : false;

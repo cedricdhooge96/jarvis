@@ -6,6 +6,7 @@ import type { Question } from "../protocol/generated/Question";
 import type { QuestionId } from "../protocol/generated/QuestionId";
 import type { SnapshotFrame } from "../protocol/generated/SnapshotFrame";
 import type { Timestamp } from "../protocol/generated/Timestamp";
+import type { QuestionStatus } from "./types";
 
 export type QuestionKind = Question["kind"];
 
@@ -176,6 +177,39 @@ export function openQuestions(frame: SnapshotFrame): Map<QuestionId, OpenQuestio
     }
   }
   return open;
+}
+
+/** What `relayingItems` reads of a Question: its kind, its Item, where it stands and when its reply was relayed. */
+export type RelayedQuestion = { kind: QuestionKind; item: ItemId | null; status: QuestionStatus; relayedAt?: Timestamp | null };
+
+/**
+ * The Items whose QA verdict is on its way to the Worker (issue #30): the user answered the Item's `qa` card and the
+ * engine has not taken the answer yet. The engine takes it when it relays it at the Worker's next read
+ * (`rules::delivered`, the doc's `doneAt`), and the Worker's next turn starts then. A dismiss and a clarify answer
+ * relay nothing.
+ */
+export function relayingItems(questions: Iterable<RelayedQuestion>): Set<ItemId> {
+  const items = new Set<ItemId>();
+  for (const { kind, item, status, relayedAt } of questions) {
+    if (kind === "qa" && item !== null && status === "answered" && !relayedAt) {
+      items.add(item);
+    }
+  }
+  return items;
+}
+
+/** `relayingItems` of a snapshot: each Question with the reply that closes it (`replyTo`, `closes`). */
+export function relayingInFrame(frame: Pick<SnapshotFrame, "state" | "inbox">): Set<ItemId> {
+  const replies = replyIndex(frame.inbox);
+  return relayingItems(
+    Object.entries(frame.state.questions).flatMap(([id, question]): RelayedQuestion[] => {
+      const reply = replyTo(replies, id, question.askedAt);
+      if (!closes(reply)) {
+        return [];
+      }
+      return [{ kind: question.kind, item: question.item, status: reply.kind === "dismiss" ? "dismissed" : "answered", relayedAt: reply.doneAt }];
+    }),
+  );
 }
 
 /**

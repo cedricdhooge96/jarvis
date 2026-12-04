@@ -3057,6 +3057,31 @@ mod tests {
         );
     }
 
+    /// Issue #30, Expected 7: an issue whose body is a long task list and that has no
+    /// sub-issues stays one Item (its PRs say `Part of #<n>`, issue #42); its rating asks which
+    /// group of tasks to take first, so one Worker never takes the whole list at once.
+    #[test]
+    fn a_checklist_epic_rating_asks_which_group_of_tasks_first() {
+        let (n, repo, workflow) = (
+            ItemNumber::Int(17),
+            RepoName::new("acme/demo").unwrap(),
+            acme(),
+        );
+        let facts = facts();
+        let prompt = rater_prompt(&RaterInput {
+            facts: Some(&facts),
+            ..input(&n, &repo, &workflow)
+        });
+        assert!(
+            prompt.contains("## A task list with no sub-issues"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("which group of tasks to take first"),
+            "{prompt}"
+        );
+    }
+
     /// Spec §2: a plan needed says why, in one sentence; the engine refuses one without.
     #[test]
     fn plan_needed_without_a_reason_is_refused() {

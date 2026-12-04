@@ -57,6 +57,20 @@ Else `none`, with an empty `planReason`.
 A plan need is your own judgment, apart from the signals: a large change with one
 clear reading needs no plan, and a small change whose criteria no test names may.
 
+## A task list with no sub-issues
+
+Some issues are a list of tasks in the body (`- [ ] ...`) and have no sub-issues. Jarvis keeps
+such an issue as one Item. Each of its PRs says `Part of #<n>`, and the issue stays open until
+every task is checked. When more than five tasks are unchecked, one Worker must not take the
+whole list at once. Then your first Question asks which group of tasks to take first:
+
+- Group the unchecked tasks by the area of the code they touch, or by the headings of the list.
+- Give at most three groups as options, each a short name with its task count, for example
+  "Checkout (4 tasks)". Recommend the group that the other groups depend on, else the smallest.
+- Rate the signals, the plan and the TLDR for the recommended group, not for the whole list.
+
+Ask no such Question when five tasks or fewer are unchecked: the Worker takes them all.
+
 ## The other fields
 
 - `issueType`: the issue's GitHub type (Bug, Task, Feature, Epic); `Issue` when it has none or

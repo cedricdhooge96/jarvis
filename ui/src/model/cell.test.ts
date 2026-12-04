@@ -24,7 +24,7 @@ import {
 
 const item: Pick<Item, "class" | "worker" | "pr" | "next"> = { class: "todo", worker: null, pr: null, next: "" };
 
-const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false };
+const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false, relaying: false };
 
 const facts = (more: Partial<CellFacts>): CellFacts => ({ ...NO_FACTS, ...more });
 
@@ -149,7 +149,7 @@ describe("cellState: one case per state of board 0.1", () => {
   });
 
   test("cellFacts reads the session the engine read: only `idle` is idle", () => {
-    const sources = { asks: new Map(), hosts: [], parked: new Set<never>(), paused: false };
+    const sources = { asks: new Map(), hosts: [], parked: new Set<never>(), paused: false, relaying: new Set<never>() };
     const base = { id: "acme-demo-1" as ItemId, next: "", worker: ON_HOST, pr: null };
     expect(cellFacts({ ...base, session: "idle" }, sources).sessionIdle).toBe(true);
     expect(cellFacts({ ...base, session: "busy" }, sources).sessionIdle).toBe(false);
@@ -199,7 +199,7 @@ describe("cellState: one case per state of board 0.1", () => {
 
   test("a_cell_reads_the_engines_rating_in_flight", () => {
     const todo = { id: "acme-demo-7", next: "", worker: null, step: undefined, pr: null };
-    const sources = { asks: new Map(), hosts: [], parked: new Set<string>(), paused: false };
+    const sources = { asks: new Map(), hosts: [], parked: new Set<string>(), paused: false, relaying: new Set<string>() };
     expect(cellFacts({ ...todo, ratingInFlight: true }, sources).ratingInFlight).toBe(true);
     expect(cellFacts(todo, sources).ratingInFlight).toBe(false);
   });
@@ -238,7 +238,7 @@ describe("cellState: one case per state of board 0.1", () => {
 
   test("a_parked_item_is_not_held_by_the_pause", () => {
     const parked = { id: "acme-demo-7", next: "", worker: null, step: undefined, pr: null };
-    const sources = { asks: new Map(), hosts: [], parked: new Set(["acme-demo-7"]), paused: true };
+    const sources = { asks: new Map(), hosts: [], parked: new Set(["acme-demo-7"]), paused: true, relaying: new Set<string>() };
     expect(cellFacts(parked, sources).paused).toBe(false);
     expect(cellFacts({ ...parked, id: "acme-demo-8" }, sources).paused).toBe(true);
   });
@@ -655,5 +655,43 @@ describe("a flow with Merge or Follow switched off (Ruling R3)", () => {
     };
     const move = prMoveOf(red);
     expect([move.owner, move.text, move.chip, move.tone]).toEqual(["you", wait.text, "YOU", "attention"]);
+  });
+});
+
+/*
+ * Issue #30 (the maintainer's decision of 2026-12-03): the user sent the QA verdict, and the engine relays it to the
+ * Worker at its next read. Until the Worker's next turn starts, the Worker stays `blocked` and the card is closed: Jarvis
+ * acts, so the cell is WORKING · RELAYING (Jarvis's colour), never BLOCKED with its flash. Board 0.1 has no word for it.
+ */
+describe("Jarvis relays the QA verdict (issue #30)", () => {
+  const atQa = {
+    ...item,
+    worker: { ...ON_HOST, state: "blocked" },
+    step: "qa",
+    next: linesJson.waitsForYourQa,
+  } satisfies Pick<Item, "class" | "worker" | "pr" | "next" | "step">;
+
+  test("a sent verdict that waits for its relay is WORKING · RELAYING, in Jarvis's colour, and does not flash", () => {
+    expect(cellState(atQa, NO_FACTS)).toEqual(state("BLOCKED"));
+    expect(cellState(atQa, facts({ relaying: true }))).toEqual(state("WORKING", "RELAYING"));
+    expect(cellGroup("WORKING")).toBe("working");
+    expect(cellState({ ...atQa, class: "cherry-pick" }, facts({ relaying: true }))).toEqual(state("WORKING", "RELAYING", "CP"));
+  });
+
+  test("once the Worker's next turn starts, its own word comes back", () => {
+    expect(cellState({ ...atQa, worker: ON_HOST, next: "" }, facts({ relaying: true }))).toEqual(state("WORKING", "BUILDING"));
+  });
+
+  test("an open card still wins, and a machine that is down shows MACHINE DOWN: the relay waits for it", () => {
+    expect(cellState(atQa, facts({ relaying: true, asks: ["question"] }))).toEqual(state("QUESTION"));
+    expect(cellState(atQa, facts({ relaying: true, hostDown: true }))).toEqual(state("MACHINE DOWN"));
+  });
+
+  test("cellFacts reads the relay from its sources, and counts the blocked Worker's machine", () => {
+    const down: Parameters<typeof isHostDown>[1] = [{ name: "This machine", state: { type: "unreachable", since: "2026-12-03T10:00:00Z", reason: "ssh: timed out" } }];
+    const sources = { asks: new Map(), hosts: down, parked: new Set<string>(), paused: false, relaying: new Set(["acme-demo-1"]) };
+    const base = { id: "acme-demo-1" as ItemId, next: linesJson.waitsForYourQa, worker: atQa.worker, step: "qa" as const, pr: null };
+    expect(cellFacts(base, sources)).toMatchObject({ relaying: true, hostDown: true });
+    expect(cellFacts({ ...base, id: "acme-demo-2" as ItemId }, sources)).toMatchObject({ relaying: false, hostDown: false });
   });
 });

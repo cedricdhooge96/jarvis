@@ -131,7 +131,7 @@ export type CellPlace = Pick<Hex, "chip" | "mark"> & Partial<Pick<Hex, "umbrella
 
 const NO_PLACE: CellPlace = { chip: LOOSE, mark: null };
 
-const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false };
+const NO_FACTS: CellFacts = { asks: [], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false, relaying: false };
 
 /**
  * The cell of one item: its state (`cellState`, from the Item and its `facts`), line 2, accessible title, the four

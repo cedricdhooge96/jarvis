@@ -334,7 +334,7 @@ describe("hexFor", () => {
   // Item 15 of the improvements, Ruling I-4: a Worker whose start has not landed (no host yet) is STARTING, in the
   // working tone; Review Focus 1: a start that failed or a Worker not new never is.
   test("a start in flight is STARTING, in the working tone", () => {
-    const inFlight = { asks: [], hostDown: false, held: null, paused: false, startInFlight: true, ratingInFlight: false, sessionIdle: false };
+    const inFlight = { asks: [], hostDown: false, held: null, paused: false, startInFlight: true, ratingInFlight: false, sessionIdle: false, relaying: false };
     const starting = hexFor(itemWith({ class: "todo", pr: null, worker: { state: "working", port: 3105, host: "local" } }), inFlight);
     expect([starting.label, starting.phoneLabel, cellTone(starting.label)]).toEqual(["STARTING", "STARTS", "working"]);
     expect(starting.line2).toBe("101 · :3105");
@@ -1279,7 +1279,7 @@ describe("actionabilityRank", () => {
 
   // Ruling 2-R23: a gate's Question names no one Item, so a START? cell ranks by its state, with the other asks.
   test("ranks a START? cell first, with the open questions, not with the TODO work", () => {
-    const start = hexFor(itemWith({ ...idle, class: "todo" }), { asks: ["start"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false });
+    const start = hexFor(itemWith({ ...idle, class: "todo" }), { asks: ["start"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false, relaying: false });
     expect(start.label).toBe("START?");
     expect(actionabilityRank(start, { openQuestions: [] })).toBe(1);
   });
@@ -1369,6 +1369,7 @@ describe("actionabilityRank", () => {
       startInFlight: false,
       ratingInFlight: false,
       sessionIdle: false,
+      relaying: false,
     });
     expect(held.label).toBe("HELD");
     expect(actionabilityRank(held, { openQuestions: [] })).toBe(6);
@@ -1943,7 +1944,7 @@ describe("isBlockedCell", () => {
     const blocked = hexFor(itemWith({ class: "blocked", worker: null, pr: null }));
     const failed = hexFor(itemWith({ class: "in-review", worker: { state: "failed", port: null } }));
     const working = hexFor(itemWith({ class: "blocked", worker: { state: "working", port: 3101 } }));
-    const asking = hexFor(itemWith({ class: "blocked", worker: null, pr: null }), { asks: ["question"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false });
+    const asking = hexFor(itemWith({ class: "blocked", worker: null, pr: null }), { asks: ["question"], hostDown: false, held: null, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false, relaying: false });
 
     expect([blocked, failed, working, asking].map(isBlockedCell)).toEqual([true, true, false, false]);
   });
