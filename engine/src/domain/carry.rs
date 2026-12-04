@@ -775,6 +775,7 @@ pub(super) fn keep_worker(item: &mut Item, was: &Item) {
     keep_step(item, was);
     item.checked_ignored.clone_from(&was.checked_ignored);
     item.changed_paths.clone_from(&was.changed_paths);
+    item.qa_decision.clone_from(&was.qa_decision);
     item.class = was.class;
     item.class_before_hold = was.class_before_hold;
     item.cherry_pick_of = was.cherry_pick_of;

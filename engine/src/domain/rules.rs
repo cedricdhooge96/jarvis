@@ -60,6 +60,10 @@
 //! a step that failed after its fix rounds and its escalation (a pass over each work result's
 //! commit, in `views`).
 //!
+//! The QA decision (issue #77, `qa_need`): `checks_go_on` judges at step 10 whether the change
+//! needs manual QA before any QA work; [`qa_decision`] asks the decision card (a router in
+//! `held_out`) and goes on from its answer.
+//!
 //! Own steps (user-flow P4 Task 5, D13, [`own_steps`]): each of the five points enters its own
 //! steps before the built-in step after it: the agent's commit before the Checks
 //! (`to_checks`), the end of `checks_go_on` before the first publish, the follow's merge or
@@ -151,7 +155,7 @@ use super::ids::{
     BatchId, InboxId, ItemId, OwnStepId, PrNodeId, QuestionId, RepoName, ReviewerId, ThreadId,
     Timestamp,
 };
-use super::inbox::{Decision, InboxDoc, UsageRules, take_time};
+use super::inbox::{Decision, InboxDoc, UsageRules, keeps_worktrees, take_time};
 use super::issue_draft;
 use super::item::Link;
 use super::item::{
@@ -171,6 +175,7 @@ use super::probe::{
 };
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
+use super::qa_need;
 use super::qa_port;
 use super::qa_preview;
 use super::qa_ready;
@@ -3714,7 +3719,7 @@ fn jarvis_follows(
 /// it of its Ask me card): the line once, the head branch deleted, the clean up at once, and
 /// the Item `done`; no card move, no issue or umbrella close, no cherry-pick.
 pub(super) fn after_merge_skipped(
-    state: &HudState,
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
     id: &ItemId,
     item: &mut Item,
     (why, began_at): (&SkipWhy, Option<u64>),
@@ -3722,7 +3727,13 @@ pub(super) fn after_merge_skipped(
 ) -> Vec<Work> {
     skipped_once(item, BuiltInStep::AfterMerge, why, ctx.wake.now);
     let mut work: Vec<Work> = delete_head(id, item, ctx.write_guard).into_iter().collect();
-    work.extend(merge_clean_up(state, id, item, began_at, ctx));
+    work.extend(after_merge_clean_up(
+        (state, inbox),
+        id,
+        item,
+        began_at,
+        ctx,
+    ));
     item.class = Class::Done;
     item.next = Some(String::new());
     work
@@ -3862,7 +3873,13 @@ fn merged_read(
         if step == MergedStep::FollowUp {
             enter_step(item, Some(FlowStep::AfterMerge), now);
             work.extend(delete_head(id, item, ctx.write_guard));
-            work.extend(merge_clean_up(state, id, item, began_at, ctx));
+            work.extend(after_merge_clean_up(
+                (state, inbox),
+                id,
+                item,
+                began_at,
+                ctx,
+            ));
         } else {
             work.extend(stop_live(id, item));
         }
@@ -3899,7 +3916,7 @@ fn merged_read(
                         if let Some(reason) = own_steps::failed_after_merge(item) {
                             own_steps::forget(item, OwnPoint::AfterMerge);
                             work.extend(after_merge_skipped(
-                                state,
+                                (state, inbox),
                                 id,
                                 item,
                                 (&SkipWhy::Failed(reason), began_at),
@@ -3986,7 +4003,13 @@ fn merge_follow_up(
     // Step 14 off (Ruling R3): no card move, no issue or umbrella close, no cherry-pick; the
     // clean up runs at once.
     if let Some(why) = off {
-        work.extend(after_merge_skipped(state, id, item, (&why, began_at), ctx));
+        work.extend(after_merge_skipped(
+            (state, inbox),
+            id,
+            item,
+            (&why, began_at),
+            ctx,
+        ));
         return Some((work, asked));
     }
     // Step 14 set to Ask me (P4 Task 4, Ruling R7): its card asks in the merge's commit, and
@@ -4055,7 +4078,13 @@ fn merge_follow_up(
             item.class = Class::CherryPick;
         }
     } else {
-        work.extend(merge_clean_up(state, id, item, began_at, ctx));
+        work.extend(after_merge_clean_up(
+            (state, inbox),
+            id,
+            item,
+            began_at,
+            ctx,
+        ));
         item.class = Class::Done;
         item.next = Some(String::new());
     }
@@ -4066,6 +4095,28 @@ fn merge_follow_up(
         asked.push(qid);
     }
     Some((work, asked))
+}
+
+/// What Item `id`'s merge does with its worktrees (`item` the commit's): with "Keep worktrees
+/// after merge" on ([`keeps_worktrees`], issue #114) its live Worker is stopped and each of its
+/// worktrees ([`clean_up_names`]) kept, the line `kept the worktree of <name>` once, no card
+/// asked and the step ended; else [`merge_clean_up`].
+fn after_merge_clean_up(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    id: &ItemId,
+    item: &mut Item,
+    began_at: Option<u64>,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    if !keeps_worktrees(inbox) {
+        return merge_clean_up(state, id, item, began_at, ctx);
+    }
+    for name in clean_up_names(state, id, item) {
+        item.add_once(ctx.wake.now, clean_up::kept(&name), began_at);
+    }
+    // Every worktree ended kept: the step ends, as after the card's Keep.
+    enter_step(item, None, ctx.wake.now);
+    stop_live(id, item).into_iter().collect()
 }
 
 /// The clean up after Item `id`'s last merge (spec §5.6: its PR's, or its cherry-pick PR's),
@@ -7056,7 +7107,17 @@ fn checks_go_on(
     {
         skipped_once(item, BuiltInStep::Qa, why, now);
     }
-    if !cherry_pick && !checks::qa_at(item, sha) && qa.skipped().is_none() {
+    // Issue #77: whether the change needs manual QA, judged before any QA work (the serve, the
+    // fixed port's wait, the author): no manual QA waits for the user's decision card.
+    let gate = if !cherry_pick && !checks::qa_at(item, sha) && qa.skipped().is_none() {
+        qa_need::gate(item, sha, now)
+    } else {
+        qa_need::Gate::Skips
+    };
+    if gate == qa_need::Gate::Waits {
+        return Vec::new();
+    }
+    if gate == qa_need::Gate::Runs {
         let port = item.worker.as_ref().and_then(|worker| worker.port);
         let skipped = match port {
             Some(port) => {
@@ -7815,7 +7876,8 @@ pub(crate) const EDITS_THE_PR: &str = "edits the PR's title and body";
 /// `publish::manual_qa`); an issue with unfinished work (`Item.unfinished`, issue #42) only
 /// `Part of` it, with no card to move (the PR's open writes [`epic::stays_line`]); a
 /// cherry-pick's onto its branch (`pr_merge::cherry_pick_branch_of`), closing nothing, with no
-/// QA and no card to move. None for a repository name that is none.
+/// QA and no card to move; the Setup's footer line (`prFooter`, issue #130) last. None for
+/// a repository name that is none.
 fn open_pr_work(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -7859,6 +7921,8 @@ fn open_pr_work(
         .as_ref()
         .filter(|rating| rating.copilot && !cherry_pick && review_runs)
         .map(|_| AiReviewer::Copilot);
+    // Issue #130: the Setup's footer line replaces the template's.
+    let footer = setup_of(state, inbox, &item.repo).pr_footer.value;
     Some(Work::OpenPr {
         item: id.clone(),
         repo,
@@ -7871,6 +7935,7 @@ fn open_pr_work(
             link,
             (qa.as_deref(), notes.as_deref()),
             item.pr_template.as_ref(),
+            footer.as_deref(),
         ),
         ai,
     })
@@ -7932,12 +7997,13 @@ fn pr_title_asks(
     let pattern = setup.pr_title_pattern.value.as_deref();
     // Issue #88: the body's headings against the template's, checked with the title (one
     // `pr-text:` message per commit); the open fits the body to the template whatever the
-    // Worker answers.
-    let misfits = item
-        .pr_template
-        .as_ref()
-        .map(|template| publish::body_misfits(template, &body))
-        .unwrap_or_default();
+    // Worker answers. Issue #130: with the summary above the template and the Setup's footer
+    // line.
+    let misfits = publish::body_misfits(
+        item.pr_template.as_ref(),
+        setup.pr_footer.value.as_deref(),
+        &body,
+    );
     let why = publish::title_misfit(pattern, &title)
         .into_iter()
         .chain(misfits)
@@ -9193,7 +9259,11 @@ fn qa_landed(
     match outcome {
         QaOutcome::Plan(plan) => {
             let tests = plan.tests.len();
-            let question = qa::qa_question(id, plan.clone(), url, sha, round, now);
+            let mut question = qa::qa_question(id, plan.clone(), url, sha, round, now);
+            // Issue #77: the card shows the decision on the change's QA and its reason.
+            if let Question::Qa { qa_decision, .. } = &mut question {
+                *qa_decision = qa_need::card_line(item, sha);
+            }
             let qid = ask(&mut next, &state.questions, inbox, id.as_str(), question)?;
             let item = next.items.get_mut(id)?;
             item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
@@ -10532,7 +10602,7 @@ impl WorkerRead<'_> {
                     .filter(|_| row.is_some_and(AgentRow::is_live)),
                 session_id,
                 text: match (&qa, &at_qa) {
-                    (Some(relay), _) => relay::qa_answer_text(&relay.lines),
+                    (Some(relay), _) => relay::qa_relay_text(relay),
                     (None, Some((url, sha))) if at_card => relay::qa_wait_text(url, sha),
                     _ => String::new(),
                 },
@@ -14177,6 +14247,7 @@ pub mod file_card;
 pub(crate) mod if_fails;
 pub(crate) mod own_steps;
 pub(crate) mod pause;
+pub(crate) mod qa_decision;
 pub(crate) mod splits;
 #[cfg(test)]
 mod tests;

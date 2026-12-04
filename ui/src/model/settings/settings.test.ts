@@ -64,6 +64,7 @@ describe("settingsOf", () => {
       ["usage.holdAbove", "Hold all starts above", 95, "default"],
       ["usage.rateAskAbove", "Ask before rating more than", 10, "default"],
       ["usage.questionsAtOnce", "Rating questions at once", 4, "default"],
+      ["workspace.keepWorktrees", "Keep worktrees after merge", false, "default"],
     ]);
     expect(limits.every((setting) => setting.crumb === "LIMITS AND USAGE")).toBe(true);
   });

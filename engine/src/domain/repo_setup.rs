@@ -1,12 +1,14 @@
 //! A repository's Setup (user-flow spec §5.3, §7, §10 rule 1): how Jarvis works in one
 //! repository, one row per value: install, checks, parts, dev server, files to copy, PR
-//! template, reviewers, the board (its words and fields), since user-flow P2 the
-//! permission mode and the allow list, since issue #84 the QA readiness check
-//! (`qaReady`, [`QaReadyCheck`], a machine row: it names a file Jarvis reads), and since issue
-//! #83 the server environment values (`serverEnv`, [`ServerEnvValue`]) and the fixed QA port
-//! (`qaPort`), both machine rows (`qa_port`; the fixed port is never a Worker port), and since
-//! issue #85 the production preview (`previewServer`, [`PreviewServer`], a machine row: its build
-//! and start commands, which serve a QA plan that needs a production build, `qa_preview`). The
+//! template, the PR text rows (the title pattern and the checks on PR text, issue #32; the
+//! footer line `prFooter`, issue #130), the branch name pattern (issue #89), reviewers, the
+//! board (its words and fields), since user-flow P2 the permission mode and the allow list,
+//! since issue #84 the QA readiness check (`qaReady`, [`QaReadyCheck`], a machine row: it
+//! names a file Jarvis reads), and since issue #83 the server environment values
+//! (`serverEnv`, [`ServerEnvValue`]) and the fixed QA port (`qaPort`), both machine rows
+//! (`qa_port`; the fixed port is never a Worker port), and since issue #85 the production
+//! preview (`previewServer`, [`PreviewServer`], a machine row: its build and start commands,
+//! which serve a QA plan that needs a production build, `qa_preview`). The
 //! step-shaped rows (merge method, merge ask, when to
 //! plan, the cherry-pick rule, the design check, the hand-off rule, the user's own instructions
 //! and the Review step) moved into their steps in user-flow P4 (`flow`; the store's schema 9
@@ -615,6 +617,12 @@ pub struct RepoSetup {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub pr_text_checks: Option<Vec<String>>,
+    /// The PR footer line (issue #130, `pr_template::fit`): the line every PR body Jarvis opens
+    /// or edits ends with, in place of the PR template's footer line. Absent when the layer
+    /// does not set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub pr_footer: Option<String>,
     /// The branch name pattern (issue #89, `branch_name`): the name of each Item's own branch,
     /// such as `{type}/{issue}-{slug}`. Absent when the layer does not set it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -692,6 +700,9 @@ pub enum SetupRefusal {
     /// A check on the PR text that is blank (issue #32).
     #[error("a check on the PR text cannot be blank")]
     BlankTextCheck,
+    /// A PR footer line that is blank or more than one line (issue #130).
+    #[error("the PR footer is one line of text")]
+    PrFooter,
     /// A branch name pattern that is none (issue #89, `branch_name::pattern_refusal`).
     #[error("the branch name pattern {0}")]
     BranchPattern(String),
@@ -1004,6 +1015,7 @@ impl RepoSetup {
             SetupRow::PrTemplate
             | SetupRow::PrTitlePattern
             | SetupRow::PrTextChecks
+            | SetupRow::PrFooter
             | SetupRow::BranchPattern
             | SetupRow::Reviewers
             | SetupRow::Board => return false,
@@ -1103,7 +1115,8 @@ impl RepoSetup {
     }
 
     /// Why this layer's PR text rows break a rule (issue #32): a title pattern that does not
-    /// compile, or a blank check name.
+    /// compile, a blank check name, or a footer line that is blank or more than one line
+    /// (issue #130).
     fn pr_text_refusal(&self) -> Option<SetupRefusal> {
         let pattern = self.pr_title_pattern.as_deref().and_then(|pattern| {
             regex::Regex::new(pattern)
@@ -1116,7 +1129,12 @@ impl RepoSetup {
             .flatten()
             .any(|check| check.trim().is_empty())
             .then_some(SetupRefusal::BlankTextCheck);
-        pattern.or(blank)
+        let footer = self
+            .pr_footer
+            .as_deref()
+            .filter(|line| line.trim().is_empty() || line.contains(['\n', '\r']))
+            .map(|_| SetupRefusal::PrFooter);
+        pattern.or(blank).or(footer)
     }
 
     /// The first command of this layer that holds a long dash or a curly quote (issue #11),
@@ -1172,6 +1190,7 @@ impl RepoSetup {
             SetupRow::PrTemplate => self.pr_template.is_some(),
             SetupRow::PrTitlePattern => self.pr_title_pattern.is_some(),
             SetupRow::PrTextChecks => self.pr_text_checks.is_some(),
+            SetupRow::PrFooter => self.pr_footer.is_some(),
             SetupRow::BranchPattern => self.branch_pattern.is_some(),
             SetupRow::QaReady => self.qa_ready.is_some(),
             SetupRow::ServerEnv => self.server_env.is_some(),
@@ -1199,6 +1218,7 @@ pub enum SetupRow {
     PrTemplate,
     PrTitlePattern,
     PrTextChecks,
+    PrFooter,
     BranchPattern,
     QaReady,
     ServerEnv,
@@ -1224,6 +1244,7 @@ impl SetupRow {
             Self::PrTemplate => "prTemplate",
             Self::PrTitlePattern => "prTitlePattern",
             Self::PrTextChecks => "prTextChecks",
+            Self::PrFooter => "prFooter",
             Self::BranchPattern => "branchPattern",
             Self::QaReady => "qaReady",
             Self::ServerEnv => "serverEnv",
@@ -1250,6 +1271,7 @@ impl SetupRow {
             Self::PrTemplate => "PR template",
             Self::PrTitlePattern => "PR title pattern",
             Self::PrTextChecks => "Checks on PR text",
+            Self::PrFooter => "PR footer",
             Self::BranchPattern => "Branch name pattern",
             Self::QaReady => "QA readiness check",
             Self::ServerEnv => "Server environment values",
@@ -1273,6 +1295,7 @@ impl SetupRow {
                 | Self::DevServer
                 | Self::PrTemplate
                 | Self::PrTitlePattern
+                | Self::PrFooter
                 | Self::BranchPattern
                 | Self::QaReady
                 | Self::QaPort
@@ -1395,6 +1418,7 @@ pub struct ResolvedSetup {
     pub pr_template: Shown<Option<String>>,
     pub pr_title_pattern: Shown<Option<String>>,
     pub pr_text_checks: Shown<Vec<String>>,
+    pub pr_footer: Shown<Option<String>>,
     pub branch_pattern: Shown<Option<String>>,
     pub qa_ready: Shown<Option<QaReadyCheck>>,
     pub server_env: Shown<Vec<ServerEnvValue>>,
@@ -1432,6 +1456,7 @@ impl ResolvedSetup {
             pr_template: default_row(None),
             pr_title_pattern: default_row(None),
             pr_text_checks: default_row(Vec::new()),
+            pr_footer: default_row(None),
             branch_pattern: default_row(None),
             qa_ready: default_row(None),
             server_env: default_row(Vec::new()),
@@ -1482,6 +1507,7 @@ impl ResolvedSetup {
         over!(optional pr_template, PrTemplate);
         over!(optional pr_title_pattern, PrTitlePattern);
         over!(pr_text_checks, PrTextChecks);
+        over!(optional pr_footer, PrFooter);
         over!(optional branch_pattern, BranchPattern);
         over!(optional qa_ready, QaReady);
         over!(server_env, ServerEnv);
@@ -2618,6 +2644,39 @@ mod tests {
             serde_json::to_value(RepoSetup::default())
                 .unwrap()
                 .get("prTitlePattern"),
+            None
+        );
+    }
+
+    /// Issue #130: the PR footer line is one line; a doc's row over the defaults gives it, a
+    /// layer may clear it, and the default is none (the template's footer).
+    #[test]
+    fn the_pr_footer_row_takes_one_line() {
+        let rows = |value: Value| serde_json::from_value::<RepoSetup>(value).unwrap();
+        let set = rows(json!({"prFooter": "Signed by the team."}));
+        assert_eq!(set.refusal(), None);
+        assert_eq!(
+            rows(json!({"prFooter": "  "})).refusal(),
+            Some(SetupRefusal::PrFooter)
+        );
+        assert_eq!(
+            rows(json!({"prFooter": "one\ntwo"})).refusal(),
+            Some(SetupRefusal::PrFooter)
+        );
+        assert_eq!(rows(json!({"cleared": ["prFooter"]})).refusal(), None);
+        assert_eq!(ResolvedSetup::defaults().pr_footer.value, None);
+
+        let setup = ResolvedSetup::defaults().with(&set, &|_| SetupSource::SetHere);
+
+        assert_eq!(
+            setup.pr_footer.value.as_deref(),
+            Some("Signed by the team.")
+        );
+        assert_eq!(setup.pr_footer.source, SetupSource::SetHere);
+        assert_eq!(
+            serde_json::to_value(RepoSetup::default())
+                .unwrap()
+                .get("prFooter"),
             None
         );
     }

@@ -93,6 +93,7 @@ fn test(k: u32) -> QaTest {
         kept: None,
         why: None,
         automated: None,
+        by: None,
     }
 }
 
@@ -965,6 +966,18 @@ fn a_pass_note_and_a_not_testable_reason_reach_the_worker() {
     assert_eq!(
         patch.work,
         relayed(&format!("qa: pass\n{answer}"), Vec::new())
+    );
+}
+
+/// Issue #77: Skip QA on a full QA card overrides the decision: the Worker is told
+/// `qa: none, you skipped manual QA`, as on the QA author's `none`, and goes on to its `READY:`.
+#[test]
+fn skip_qa_on_the_qa_card_relays_qa_none() {
+    let (_, patch) = answered(crate::domain::qa_need::SKIP_QA, &[]);
+
+    assert_eq!(
+        patch.work,
+        relayed("qa: none, you skipped manual QA", Vec::new())
     );
 }
 

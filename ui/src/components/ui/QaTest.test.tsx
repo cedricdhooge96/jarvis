@@ -297,3 +297,14 @@ test("QaTest.Shut names where a kept pass was given under its title, and QaTest.
   expect(why?.textContent).toBe("Why this testThe fix changed which rows Export writes.");
   expect(why?.closest("[aria-current=step]")).not.toBeNull();
 });
+
+test("QaTest.Shut names a test a person runs under its title, before a kept pass (issue #139)", () => {
+  render(
+    <QaTest>
+      <QaTest.Shut testId="QA1" title="The CSP header is set" verdict={null} note={null} by="By hand" kept="Kept from round 1 · 4f2c1ab" />
+    </QaTest>,
+  );
+  const shut = screen.getByRole("button", { name: /^QA1/ });
+  expect(shut.textContent).toBe("QA1The CSP header is setBy handKept from round 1 · 4f2c1abOpen");
+  expect(shut.querySelector("[data-part=qa-by]")?.classList.contains("text-fg-muted")).toBe(true);
+});

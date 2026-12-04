@@ -87,7 +87,7 @@ describe("a setting carries its help", () => {
   test("a Setup row, a model bound, a usage rule and the Remote HUD's pair by itself", () => {
     expect(of(setupKey("acme/demo", "parts")).help).toBe(SETUP_HELP.parts);
     expect(of(setupKey("acme/demo", "permissionMode")).help).toBe(SETUP_HELP.permissionMode);
-    for (const key of ["repo:acme/demo:workerFloor", "repo:acme/demo:workerCeiling", "usage.askAbove", "usage.holdAbove", "usage.rateAskAbove", "usage.questionsAtOnce", "remote.pairByItself"]) {
+    for (const key of ["repo:acme/demo:workerFloor", "repo:acme/demo:workerCeiling", "usage.askAbove", "usage.holdAbove", "usage.rateAskAbove", "usage.questionsAtOnce", "workspace.keepWorktrees", "remote.pairByItself"]) {
       expect(of(key).help, key).toMatch(/\S/);
     }
   });

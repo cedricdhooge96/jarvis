@@ -30,6 +30,7 @@
     "prTextChecks": [
       "pr-title-lint"
     ],
+    "prFooter": "Signed by the team.",
     "branchPattern": "{type}/{issue}-{slug}",
     "qaReady": {
       "path": "/api/me",

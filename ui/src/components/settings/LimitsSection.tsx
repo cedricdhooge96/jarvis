@@ -5,6 +5,8 @@ import {
   agentsKey,
   DEFAULT_AGENTS,
   holdRows,
+  KEEP_WORKTREES_KEY,
+  keepWorktreesOf,
   MAX_AGENTS,
   MIN_AGENTS,
   QUESTIONS_KEY,
@@ -58,7 +60,8 @@ const agentsWords = (count: number) => `${count} ${count === 1 ? "agent" : "agen
  * on a desktop; a remote tab reads them, §10 rule 7), the two usage meters with their reset times ("unknown" while the
  * usage cannot be read, and the rules hold nothing), the two usage rules (each its on switch, its threshold and its
  * DEFAULT or SET HERE chip; a remote tab reads them, Ruling R30), the rate card's threshold in the same row shape ("Ask
- * before rating more than [10] Items", spec §5.4; a remote tab reads it too), and "What holds work now", each held Item with its cell, title, batch and reason. Every change waits for Apply (spec S2).
+ * before rating more than [10] Items", spec §5.4; a remote tab reads it too), keep worktrees after merge (issue #114, a
+ * switch in the same row shape; on no design board), and "What holds work now", each held Item with its cell, title, batch and reason. Every change waits for Apply (spec S2).
  */
 export function LimitsSection({ view, settings, onStage, now, onCloneAgain = null }: LimitsSectionProps) {
   const shownOf = (key: SettingKey) => settings.find(({ setting }) => setting.key === key);
@@ -140,6 +143,7 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
             live={questionsAtOnceOf(view.inbox)}
             onStage={onStage}
           />
+          <KeepWorktreesRow shown={shownOf(KEEP_WORKTREES_KEY)} live={keepWorktreesOf(view.inbox)} onStage={onStage} />
         </Stack>
         <Stack gap="tight" data-part="holds-now">
           <Label>
@@ -281,6 +285,49 @@ function CountRow({ part, lead, unit, help, shown, live, onStage }: CountRowProp
           />
           <TextField.Unit>{unit}</TextField.Unit>
         </Cluster>
+      </ShownSettingRow>
+    </div>
+  );
+}
+
+/** Keep worktrees after merge's words and switch name (issue #114). */
+const KEEP_WORKTREES_LEAD = "Keep worktrees after merge";
+
+type KeepWorktreesRowProps = {
+  /** The setting as its row shows it; none on a remote tab, which reads `live` (the `settings` doc is the desktop's). */
+  shown: ShownSetting | undefined;
+  /** Whether it is on now. */
+  live: boolean;
+  onStage(key: SettingKey, value: SettingValue): void;
+};
+
+/**
+ * Keep worktrees after merge (`settings.keepWorktrees`, issue #114): one switch in the usage rules' row shape, with its
+ * DEFAULT or SET HERE chip. On, a merge keeps the Item's worktrees and asks no clean-up card; off (the default), the
+ * card asks only about work that is not pushed. A remote tab reads it. On no design board.
+ */
+function KeepWorktreesRow({ shown, live, onStage }: KeepWorktreesRowProps) {
+  if (shown === undefined) {
+    return (
+      <div data-part="keep-worktrees">
+        <SettingRow label={KEEP_WORKTREES_LEAD} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.keepWorktrees}>
+          <ReadOnlyValue>{live ? "on" : "off"}</ReadOnlyValue>
+        </SettingRow>
+      </div>
+    );
+  }
+  const isOn = shown.value === true;
+  return (
+    <div data-part="keep-worktrees">
+      <ShownSettingRow shown={shown} label={KEEP_WORKTREES_LEAD} sourceLook="chip">
+        <Switch
+          checked={isOn}
+          tone={shown.tone === "staged" ? "staged" : "live"}
+          label={isOn ? "On" : "Off"}
+          aria-label={KEEP_WORKTREES_LEAD}
+          data-action="keep-worktrees"
+          onCheckedChange={(next) => onStage(shown.setting.key, next)}
+        />
       </ShownSettingRow>
     </div>
   );

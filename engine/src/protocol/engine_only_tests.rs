@@ -218,6 +218,9 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     item.labels = vec!["bug".to_owned()];
     item.assigned_to_others = vec!["ann".to_owned()];
     item.changed_paths = Some(of(json!({"sha": "abc", "paths": ["a.rs"]}))?);
+    item.qa_decision = Some(of(
+        json!({"sha": "abc", "need": "none", "reason": "test files only"}),
+    )?);
     item.left_blocked = true;
     let tier = json!("c2/high");
     item.route = Some(of(json!({"rated": tier, "current": tier}))?);

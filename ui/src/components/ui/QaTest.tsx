@@ -127,14 +127,25 @@ export type QaTestShutProps = Omit<ComponentProps<"button">, "className" | "styl
   verdict: QaMarkVerdict | null;
   /** The test's note, under its title (issue #82: any verdict's). */
   note: string | null;
+  /** Who runs it when not the automated run, "By hand" (issue #139), under its title; none for another test. */
+  by?: string | null;
   /** Where a kept pass was given, "Kept from round 1 · 4f2c1ab" (issue #95), under its title; none for another test. */
   kept?: string | null;
   /** What sits under the row, outside its button: the automated run's result (`QaTest.Automated`). */
   children?: ReactNode;
 };
 
+/** One muted mono line under a shut test's title, named by its part; nothing without text. */
+function MetaLine({ part, text }: { part: "qa-by" | "qa-kept"; text: string | null }) {
+  return text ? (
+    <span className={META} data-part={part}>
+      {text}
+    </span>
+  ) : null;
+}
+
 /** A test shut to its line: its dot, id, title and state word; a press opens it. The automated run's result under it. */
-function QaTestShut({ testId, title, verdict, note, kept = null, children, ...button }: QaTestShutProps) {
+function QaTestShut({ testId, title, verdict, note, by = null, kept = null, children, ...button }: QaTestShutProps) {
   return (
     <li className="flex flex-col">
       <button type="button" {...button} aria-expanded={false} className={qaTest({ shape: "shut", verdict: verdict ?? "none" })}>
@@ -142,11 +153,8 @@ function QaTestShut({ testId, title, verdict, note, kept = null, children, ...bu
         <span className={idLook()}>{testId}</span>
         <span className={TITLE}>
           {title}
-          {kept ? (
-            <span className={META} data-part="qa-kept">
-              {kept}
-            </span>
-          ) : null}
+          <MetaLine part="qa-by" text={by} />
+          <MetaLine part="qa-kept" text={kept} />
           {note && verdict ? <span className={`block text-xs ${noteLook({ verdict })}`}>{note}</span> : null}
         </span>
         <span className={word({ verdict: verdict ?? "none" })}>{verdict ? WORDS[verdict] : "Open"}</span>
