@@ -245,13 +245,12 @@ fn the_review_steps_box_names_the_claude_reviewer_and_its_cell() {
         let item = item_of(state);
         let (flow, verdicts) =
             crate::domain::flow::item_verdicts(state, inbox, Some(&item_id(ITEM)), item);
-        let tier = crate::domain::step_strip::session_tier(item, &flow, inbox)
-            .map(|tier| crate::domain::cli_agent::CliAgent::Claude.tier_text(tier));
+        let session = crate::domain::step_strip::session_of(item, &flow, inbox);
         let strip = strip(
             item,
             (&flow, &verdicts),
             Waits::Nothing,
-            tier.as_deref(),
+            session.as_ref(),
             None,
         );
         let current = strip.current.unwrap();
@@ -278,5 +277,51 @@ fn the_review_steps_box_names_the_claude_reviewer_and_its_cell() {
         session(&state, &inbox).1,
         Some("sonnet/medium".to_owned()),
         "within a lowered ceiling"
+    );
+}
+
+/// Issue #107: the box marks a session above the limit: the Item's own Worker that started on
+/// `c3/high` runs on when the ceiling is lowered to `c2/medium` under it. Within the ceiling
+/// it is not marked.
+#[test]
+fn the_box_marks_a_worker_that_runs_above_a_lowered_ceiling() {
+    let (state, mut inbox) = running();
+    let mut state = flows_set_before_the_start(&state, &inbox);
+    let it = state.items.get_mut(&item_id(ITEM)).unwrap();
+    it.step = Some(FlowStep::Implement);
+    it.tier = Some(crate::domain::examples::cell("c3/high"));
+    let box_of = |state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>| {
+        let item = item_of(state);
+        let (flow, verdicts) =
+            crate::domain::flow::item_verdicts(state, inbox, Some(&item_id(ITEM)), item);
+        let session = crate::domain::step_strip::session_of(item, &flow, inbox);
+        let strip = strip(
+            item,
+            (&flow, &verdicts),
+            Waits::Nothing,
+            session.as_ref(),
+            None,
+        );
+        let current = strip.current.unwrap();
+        (current.model, current.above_limit)
+    };
+
+    assert_eq!(
+        box_of(&state, &inbox),
+        (Some("opus/high".to_owned()), false),
+        "within the default ceiling"
+    );
+
+    inbox.insert(
+        id("1793534400901-settings-c"),
+        serde_json::from_value(json!({"kind": "repoSettings", "repo": "acme/demo",
+            "workerFloor": "c1/medium", "workerCeiling": "c2/medium",
+            "at": "2026-11-01T12:30:00.000Z", "doneAt": "2026-11-01T12:30:00.000Z", "note": null}))
+        .unwrap(),
+    );
+    assert_eq!(
+        box_of(&state, &inbox),
+        (Some("opus/high".to_owned()), true),
+        "the session runs on as it started, above the lowered ceiling"
     );
 }

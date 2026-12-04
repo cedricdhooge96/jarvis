@@ -61,7 +61,15 @@ describe("stripView", () => {
   test("the box says Step <n> · <name>, then agent, model, machine and the minutes on the step", () => {
     const { current } = stripView(strips["acme-demo-12"]!, NOW);
 
-    expect(current).toEqual({ heading: "Step 7 · Implement, tests first", facts: "gh-12 · sonnet · This machine · 14 min on this step", mark: "current" });
+    expect(current).toEqual({ heading: "Step 7 · Implement, tests first", facts: "gh-12 · sonnet · This machine · 14 min on this step", mark: "current", limit: "within" });
+  });
+
+  test("issue #107: the box says whether its session runs above the limit, as the engine marked it", () => {
+    const strip = strips["acme-demo-12"]!;
+    const above: StepStrip = { ...strip, current: { ...strip.current!, model: "opus/high", aboveLimit: true } };
+
+    expect(stripView(strip, NOW).current?.limit).toBe("within");
+    expect(stripView(above, NOW).current).toMatchObject({ facts: "gh-12 · opus/high · This machine · 14 min on this step", limit: "above" });
   });
 
   test("leaves out an agent, a model or a machine the engine does not know", () => {
@@ -71,7 +79,7 @@ describe("stripView", () => {
   });
 
   test("a plan card waits: the engine names no agent, model or machine, so the box says the step and the time", () => {
-    expect(stripView(strips["acme-demo-102"]!, NOW).current).toEqual({ heading: "Step 5 · Plan", facts: "9 min on this step", mark: "yours" });
+    expect(stripView(strips["acme-demo-102"]!, NOW).current).toEqual({ heading: "Step 5 · Plan", facts: "9 min on this step", mark: "yours", limit: "within" });
   });
 
   test("counts whole minutes, never below none", () => {

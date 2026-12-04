@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::answers::replied;
+use super::cli_agent::CliAgent;
 use super::dispatch::held_now;
 use super::flow::{ResolvedFlow, StepKey, Verdict};
 use super::flow_step::{BuiltInStep, FlowStep};
@@ -31,7 +32,7 @@ use super::ids::Timestamp;
 use super::item::{Class, Item, OwnPhase, RoundCause};
 use super::repo_settings::bounds_of;
 use super::review;
-use super::routing::{Tier, is_window_card};
+use super::routing::{Tier, above_ceiling, is_window_card};
 use super::worker::{WorkerName, tier_of};
 use super::{HudState, InboxDoc, InboxId, ItemId};
 
@@ -66,12 +67,42 @@ pub struct CurrentStep {
     pub step: BuiltInStep,
     /// The agent on it, `gh-<n>`; none when no agent runs.
     pub agent: Option<String>,
-    /// Its model, in the provider's words; none when no agent runs.
+    /// Its model and effort, in the provider's words (`sonnet/high`); none when no agent runs.
     pub model: Option<String>,
+    /// Whether that session runs above the repository's ceiling (issue #107,
+    /// `routing::above_ceiling`): it started before the ceiling was lowered. The HUD marks it.
+    /// Absent: false (optional in TS from serde's `default` with `skip_serializing_if`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub above_limit: bool,
     /// The machine it runs on; none when not known.
     pub machine: Option<String>,
     /// When the Item entered the step.
     pub since: Timestamp,
+}
+
+/// The session that runs an Item's step now, as the strip's box names it (issue #107): its
+/// cell in the provider's words and whether it runs above the repository's ceiling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    /// Its model and effort, `sonnet/high`.
+    pub model: String,
+    /// Whether its cell is above the repository's ceiling (`routing::above_ceiling`).
+    pub above_limit: bool,
+}
+
+/// The session that runs `item`'s step now ([`session_tier`]) in the provider's words, and
+/// whether it runs above the ceiling of the Item's repository; none without one.
+#[must_use]
+pub fn session_of(
+    item: &Item,
+    flow: &ResolvedFlow,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Option<Session> {
+    let tier = session_tier(item, flow, inbox)?;
+    Some(Session {
+        model: CliAgent::Claude.tier_text(tier),
+        above_limit: above_ceiling(tier, &bounds_of(inbox, &item.repo)),
+    })
 }
 
 /// One step of the strip: its key, its number (`1` … `15`, `4b`, `R1`, `7a`) and its mark.
@@ -328,9 +359,10 @@ fn skipped(step: BuiltInStep, verdict: &Verdict, item: &Item, place: Place) -> b
 
 /// The step strip of `item` (board 5.14) under its flow `flow` and each step's verdict
 /// `verdicts` (`flow::item_verdicts`), `waits` what of it waits on the user
-/// ([`waits_on_you`]), and, while it has a Worker, `worker_tier` its Tier in the provider's
-/// words and `host` the Worker's host. On the Review step with a Claude reviewer the box names
-/// the reviewer and `worker_tier` is its cell ([`session_tier`], issue #107).
+/// ([`waits_on_you`]), and, while it has a Worker, `session` its cell in the provider's words
+/// and whether it runs above the ceiling ([`session_of`]) and `host` the Worker's host. On the
+/// Review step with a Claude reviewer the box names the reviewer and `session` is its call's
+/// ([`session_tier`], issue #107).
 ///
 /// - A step that does not run for the Item ([`skipped`]) is [`Mark::Skipped`], but the step the
 ///   Item is on keeps its own mark (current, yours, failed).
@@ -348,7 +380,7 @@ pub fn strip(
     item: &Item,
     (flow, verdicts): (&ResolvedFlow, &[(StepKey, Verdict)]),
     waits: Waits,
-    worker_tier: Option<&str>,
+    session: Option<&Session>,
     host: Option<&str>,
 ) -> StepStrip {
     let waits_on_you = waits != Waits::Nothing;
@@ -434,32 +466,39 @@ pub fn strip(
         })
         .collect();
     let current = match place {
-        // Issue #107: on the Review step a Claude reviewer is the session, `worker_tier` its
-        // cell ([`session_tier`]).
-        Place::At(step @ BuiltInStep::Review) if !left_out && claude_reviewer(flow).is_some() => {
-            Some(CurrentStep {
-                step,
-                agent: Some(CLAUDE_REVIEWER.to_owned()),
-                model: worker_tier.map(str::to_owned),
-                machine: host.map(str::to_owned),
-                since: since_of(item),
-            })
-        }
-        Place::At(step) if !left_out => {
-            let worker = item.worker.is_some();
-            Some(CurrentStep {
-                step,
-                agent: WorkerName::of_item(item)
-                    .filter(|_| worker)
-                    .map(|name| name.as_str().to_owned()),
-                model: worker_tier.filter(|_| worker).map(str::to_owned),
-                machine: host.filter(|_| worker).map(str::to_owned),
-                since: since_of(item),
-            })
-        }
+        Place::At(step) if !left_out => Some(current_step(item, flow, step, session, host)),
         _ => None,
     };
     StepStrip { marks, current }
+}
+
+/// The box of `item` on `step` ([`strip`]): on the Review step with a Claude reviewer the
+/// reviewer is the session and `session` its call's cell (issue #107, [`session_tier`]); else
+/// the Item's Worker, its agent, `session` and `host` only while it has one.
+fn current_step(
+    item: &Item,
+    flow: &ResolvedFlow,
+    step: BuiltInStep,
+    session: Option<&Session>,
+    host: Option<&str>,
+) -> CurrentStep {
+    let reviewer = step == BuiltInStep::Review && claude_reviewer(flow).is_some();
+    let worker = item.worker.is_some();
+    let session = session.filter(|_| reviewer || worker);
+    CurrentStep {
+        step,
+        agent: if reviewer {
+            Some(CLAUDE_REVIEWER.to_owned())
+        } else {
+            WorkerName::of_item(item)
+                .filter(|_| worker)
+                .map(|name| name.as_str().to_owned())
+        },
+        model: session.map(|session| session.model.clone()),
+        above_limit: session.is_some_and(|session| session.above_limit),
+        machine: host.filter(|_| reviewer || worker).map(str::to_owned),
+        since: since_of(item),
+    }
 }
 
 /// The mark of the own step `id` on `item` (P4 Task 5): `on_it` (current, failed or yours)
@@ -494,7 +533,9 @@ fn since_of(item: &Item) -> Timestamp {
 
 #[cfg(test)]
 mod tests {
-    use super::{CurrentStep, Mark, StepStrip, Waits, enter_step, keep_step, strip, waits_on_you};
+    use super::{
+        CurrentStep, Mark, Session, StepStrip, Waits, enter_step, keep_step, strip, waits_on_you,
+    };
     use crate::domain::carry::examples::{item, question, rated, state};
     use crate::domain::examples::{at, domain_rule_texts, flow_with, item_id, setup_with};
     use crate::domain::flow::{ResolvedFlow, StepFacts, StepKey, verdicts};
@@ -585,7 +626,10 @@ mod tests {
             item,
             (flow, &verdicts),
             waits,
-            Some("sonnet/high"),
+            Some(&Session {
+                model: "sonnet/high".to_owned(),
+                above_limit: false,
+            }),
             Some("local"),
         )
     }
@@ -644,6 +688,7 @@ mod tests {
                 step: BuiltInStep::Checks,
                 agent: Some("gh-15".to_owned()),
                 model: Some("sonnet/high".to_owned()),
+                above_limit: false,
                 machine: Some("local".to_owned()),
                 since: at(ENTERED),
             })

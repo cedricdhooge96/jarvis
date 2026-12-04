@@ -49,6 +49,11 @@ sessions: number,
  */
 escalations: number, 
 /**
+ * Its rows whose Worker's last session ran above the ceiling (issue #107: the batch's
+ * check, `ReportRow.aboveLimit`).
+ */
+aboveLimit: number, 
+/**
  * The usage while it ran; `null` when none was read.
  */
 usage: UsagePeak | null, 
