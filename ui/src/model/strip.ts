@@ -1,7 +1,7 @@
 /*
  * The step strip (user-flow P2 Task 14, board 5.14, spec §6.2): an Item's flow as one mark per step of its flow (a
  * Research or Brainstorm Item's own list, an own step's mark `7a` among them: user-flow P4, D6, D14), and the box under
- * it with the current step's agent, model, machine and time. The engine records each step's mark and number
+ * it with the current step's agent, model and effort, machine and time, and whether that session runs above the limit (issue #107). The engine records each step's mark and number
  * (`domain::step_strip`, the snapshot's `strips`); the HUD shows what it sent and derives none; an own step's name is
  * its flow's (`OwnNames`). This file is the one home of the step map (a step's number and its name) and of the words a
  * screen reader says for a mark.
@@ -73,6 +73,8 @@ export type StripBox = {
   facts: string;
   /** The mark of the current step: the box is edged in its tone. */
   mark: "current" | "yours" | "failed";
+  /** Whether the session on the step runs within the limit or above it (issue #107: the engine's `aboveLimit`). */
+  limit: "within" | "above";
 };
 
 export type StripView = {
@@ -118,6 +120,7 @@ export function stripView(strip: StepStrip, now: number, own: OwnNames = NO_OWN_
           heading: `Step ${shown?.number ?? STEPS[current.step].number} · ${shown?.name ?? STEPS[current.step].name}`,
           facts: [current.agent, current.model, current.machine, `${Math.max(0, Math.floor((now - Date.parse(current.since)) / MINUTE_MS))} min on this step`].filter((part) => part !== null).join(" · "),
           mark: mark !== undefined && BOX_MARKS.includes(mark) ? (mark as StripBox["mark"]) : "current",
+          limit: current.aboveLimit === true ? "above" : "within",
         }
       : null,
   };

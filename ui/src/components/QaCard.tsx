@@ -3,7 +3,7 @@ import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
 import { inboxAnswer, inboxCommand } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
-import { lacksReason, QA_SERVE_NOTES, QA_SKIP, qaAnswer, qaCheckDue, qaKeptWords, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
+import { lacksReason, QA_SERVE_NOTES, QA_SKIP, qaAnswer, qaByWords, qaCheckDue, qaKeptWords, qaMarksOf, qaNextOpen, qaProgress, qaRunnable, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
@@ -47,6 +47,9 @@ export type QaCardProps = QuestionCardProps & { card: Plan };
  *
  * Issue #77: a card whose change Jarvis judged to need full QA names the decision and its reason in its facts, and its
  * Skip QA answers the card with "Skip QA" (no test marked), which the Worker reads as no manual QA.
+ *
+ * Issue #139: a test the automated run cannot do (`by: "person"`) says "By hand" from the start (`qaByWords`), shut and
+ * open; the run skips it, and a card a person runs whole has Run automated QA off (`qaRunnable`).
  */
 export function QaCard({ question, card, item, hosts, role, isEntering, memory, answering, writable, send, now, onAnswered, onNotice }: QaCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
@@ -175,7 +178,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
           id={`qa-run-${card.id}`}
           data-action="qa-run"
           data-question={card.id}
-          disabled={isLocked || card.run.kind === "running" || !question.item}
+          disabled={isLocked || card.run.kind === "running" || !question.item || !qaRunnable(card.tests)}
           onClick={runAutomated}
         >
           Run automated QA
@@ -190,7 +193,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               key={test.id}
               testId={test.id}
               title={test.title}
-              meta={[test.criterion, test.role, qaKeptWords(test, marks)].filter(Boolean).join(" · ")}
+              meta={[test.criterion, test.role, qaByWords(test), qaKeptWords(test, marks)].filter(Boolean).join(" · ")}
               steps={test.steps}
               expected={test.expected}
             >
@@ -251,6 +254,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               testId={test.id}
               title={test.title}
               verdict={mark?.verdict ?? null}
+              by={qaByWords(test)}
               kept={qaKeptWords(test, marks)}
               // The automated run's own evidence shows once, in its result under the row.
               note={mark?.note.trim() && mark.note.trim() !== test.automated?.evidence ? mark.note.trim() : null}

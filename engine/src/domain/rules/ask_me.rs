@@ -896,8 +896,13 @@ fn after_merge_answered(
         }
         Answer::SkipIt => {
             let began_at = state.workspace.began_at();
-            let work =
-                super::after_merge_skipped(state, id, item, (&SkipWhy::YouSkipped, began_at), ctx);
+            let work = super::after_merge_skipped(
+                (state, inbox),
+                id,
+                item,
+                (&SkipWhy::YouSkipped, began_at),
+                ctx,
+            );
             (work, Vec::new())
         }
         Answer::Stop => return None,

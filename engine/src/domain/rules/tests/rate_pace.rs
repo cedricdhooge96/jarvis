@@ -183,6 +183,8 @@ fn the_limit_is_the_users_setting() {
             usage_rules: None,
             rate_ask_above: Some(999),
             questions_at_once: Some(2),
+            keep_worktrees: None,
+            agent_hooks: None,
             at: at(NOW),
             done_at: Some(at(NOW)),
             note: None,

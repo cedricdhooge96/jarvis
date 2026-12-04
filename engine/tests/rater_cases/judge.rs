@@ -1075,7 +1075,7 @@ mod tests {
         assert_eq!(judge_model("sonnet"), (ModelClass::C4, Effort::Medium));
     }
 
-    /// The judge's call as it was before `CliAgent` built it ([C3]'s form).
+    /// The judge's call as it was before `CliAgent` built it ([C3]'s form), with the hooks off.
     #[test]
     fn the_judge_argv_is_byte_identical_to_before() {
         let schema = judge_schema();
@@ -1095,6 +1095,9 @@ mod tests {
             "--strict-mcp-config",
             "--setting-sources",
             "",
+            // Issue #107: every `-p` call turns the agent tool's hooks off.
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
             "--permission-mode",
             "dontAsk",
             "--tools",

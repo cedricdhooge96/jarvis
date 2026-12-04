@@ -96,6 +96,7 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
                 ) : row.outcome === "noPr" ? (
                   <Report.Writes why={row.reason} writes={row.writes} />
                 ) : null}
+                {row.ranOn === null ? null : <Report.Cell ranOn={row.ranOn} limit={row.aboveLimit ? "above" : "within"} />}
               </Report.Row>
             ))}
           </Report.Rows>

@@ -345,6 +345,7 @@ function qaTests(doc: Extract<QuestionDoc, { kind: "qa" }>): QaTest[] | null {
         ...keptField(test.kept),
         ...(typeof test.why === "string" && test.why.trim() ? { why: test.why.trim() } : {}),
         ...(runResultOf(test.automated) ? { automated: runResultOf(test.automated) } : {}),
+        ...(test.by === "person" ? { by: "person" as const } : {}),
       }),
     );
   return tests.length > 0 ? tests : null;
@@ -464,6 +465,16 @@ export function qaKeptWords(test: QaTest, marks: ReadonlyMap<string, QaMark>): s
     return null;
   }
   return `Kept from round ${test.kept.round} · ${test.kept.sha.slice(0, 7)}`;
+}
+
+/** The word on a test a person runs (issue #139, `by: "person"`): the automated run skips it. Null for another test. */
+export function qaByWords(test: QaTest): string | null {
+  return test.by === "person" ? "By hand" : null;
+}
+
+/** Whether the automated QA run has a test to drive (issue #139): any test a person does not run. */
+export function qaRunnable(tests: readonly QaTest[]): boolean {
+  return tests.some((test) => test.by !== "person");
 }
 
 /** The mark the automated QA run pre-fills for `test`; none for a test it did not run or could not run. */

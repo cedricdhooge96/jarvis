@@ -35,7 +35,7 @@ use super::inbox::InboxDoc;
 use super::item::{Item, has_live_worker};
 use super::prompt::{self, Frame, PromptStep};
 use super::qa_preview::QaServe;
-use super::question::{QaEnv, QaFacts, QaKept, QaState, QaTest, QaVerdict, Question};
+use super::question::{QaBy, QaEnv, QaFacts, QaKept, QaState, QaTest, QaVerdict, Question};
 use super::relay::{QaLine, qa_lines, queued_qa_answers, relayed_nothing};
 use super::routing::{self, Bounds, FenceId, RoutedRole, role_tier};
 use super::template::TemplateError;
@@ -416,6 +416,9 @@ pub enum QaRefusal {
     /// test's id.
     #[error("{0} keeps a pass the earlier round did not give")]
     NoEarlierPass(String),
+    /// A test whose `by` is neither `null` nor `"person"` (issue #139): the test's id.
+    #[error("{0}'s by is neither null nor person")]
+    BadBy(String),
 }
 
 /// Who a [`QaRefusal::MissingField`] of the plan's own fields names.
@@ -492,6 +495,7 @@ pub fn qa_schema() -> String {
             "expected": string,
             "result": { "type": ["string", "null"] },
             "why": { "type": ["string", "null"] },
+            "by": { "type": ["string", "null"] },
         },
     });
     json!({
@@ -535,7 +539,8 @@ pub(crate) fn qa_call(bounds: &Bounds) -> AgentCall {
 /// The author's object read and checked: `none` alone is [`QaAnswer::None`]; else a plan of
 /// 1 to 8 tests, every field present and of its type, each `result` null or `"pass"`, a null
 /// `login` read as `""`. The "at most 3 tests with one criterion" rule stays the prompt's
-/// (M5): the engine cannot count criteria.
+/// (M5): the engine cannot count criteria. A test's `by` (issue #139) is null, absent or
+/// `"person"`: a test the automated QA run cannot do, which it skips.
 ///
 /// After an `earlier` round (issue #95) a `"pass"` keeps only a PASS that round gave its id,
 /// marked with the round and commit it passed in (`QaTest.kept`), and every other test needs its
@@ -623,6 +628,11 @@ fn test_of(k: usize, value: &Value, earlier: Option<&EarlierRound>) -> Result<Qa
     {
         steps.insert(0, format!("{DATA_STEP}{data}"));
     }
+    let by = match object.get("by") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(word)) if word == "person" => Some(QaBy::Person),
+        Some(_) => return Err(QaRefusal::BadBy(id)),
+    };
     let result = match object.get("result") {
         Some(Value::Null) => None,
         Some(Value::String(word)) if word == "pass" => Some(QaVerdict::Pass),
@@ -657,6 +667,7 @@ fn test_of(k: usize, value: &Value, earlier: Option<&EarlierRound>) -> Result<Qa
         kept: None,
         why,
         automated: None,
+        by,
         id,
     })
 }
@@ -1125,7 +1136,7 @@ mod tests {
     use crate::domain::host::{HostConfig, HostKind, HostList, HostName, HostSettings};
     use crate::domain::ids::{InboxId, ItemId, QuestionId};
     use crate::domain::inbox::InboxDoc;
-    use crate::domain::question::{QaFacts, QaKept, QaState, QaTest, QaVerdict, Question};
+    use crate::domain::question::{QaBy, QaFacts, QaKept, QaState, QaTest, QaVerdict, Question};
     use crate::domain::template::names;
 
     /// A round 1 parse: no earlier round.
@@ -1344,6 +1355,37 @@ mod tests {
         assert_eq!(
             one_test["properties"]["tests"]["items"]["properties"]["data"]["type"],
             "string"
+        );
+    }
+
+    /// Issue #139: a test the automated QA run cannot do is marked `"by": "person"` and the card
+    /// carries it; `null` or no `by` is a test the run may drive; another word is refused with
+    /// the reason the retry quotes.
+    #[test]
+    fn a_test_a_person_runs_is_marked_by_person_and_another_by_is_refused() {
+        let mut by_hand = test_of("QA1");
+        by_hand["by"] = json!("person");
+        let mut by_null = test_of("QA2");
+        by_null["by"] = Value::Null;
+        let QaAnswer::Plan(plan) = parse_qa(&plan_of(&[by_hand, by_null, test_of("QA3")])).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            plan.tests.iter().map(|test| test.by).collect::<Vec<_>>(),
+            [Some(QaBy::Person), None, None]
+        );
+
+        let mut robot = test_of("QA4");
+        robot["by"] = json!("robot");
+        assert_eq!(
+            parse_qa(&plan_of(&[robot])).unwrap_err().to_string(),
+            "QA4's by is neither null nor person"
+        );
+        let schema: Value = serde_json::from_str(&qa_schema()).unwrap();
+        assert_eq!(
+            schema["properties"]["tests"]["items"]["properties"]["by"]["type"],
+            json!(["string", "null"])
         );
     }
 
@@ -1721,7 +1763,9 @@ mod tests {
         for rule in [
             "Plan no test that repeats the Checks step",
             "unit tests, lint, typecheck or build",
-            "no test that needs another command",
+            r#"A test that needs another command or a file of the worktree has `"by": "person"`"#,
+            "the automated run skips it",
+            r#""by": "<person, or null>""#,
         ] {
             assert!(prompt.contains(rule), "the prompt holds {rule}");
         }
@@ -1830,6 +1874,7 @@ mod tests {
                         kept: None,
                         why: None,
                         automated: None,
+                        by: None,
                     })
                     .collect(),
                 serve: None,
@@ -2226,6 +2271,7 @@ mod tests {
             kept: None,
             why: None,
             automated: None,
+            by: None,
         };
         EarlierRound {
             round: 1,

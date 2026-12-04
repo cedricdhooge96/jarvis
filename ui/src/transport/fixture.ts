@@ -1188,7 +1188,7 @@ export class FixtureTransport implements Transport {
           }
           const pr = entry.pr ? { number: entry.pr.number, url: `https://github.com/${entry.repo}/pull/${entry.pr.number}` } : null;
           const reason = outcome === "blocked" && entry.next ? entry.next : null;
-          return [{ item, title: entry.title, pr, outcome, reason, writes: [] }];
+          return [{ item, title: entry.title, pr, outcome, reason, writes: [], ranOn: null, aboveLimit: false }];
         });
         const count = (outcome: ReportOutcome) => rows.filter((row) => row.outcome === outcome).length;
         const end = batch.doneAt ? Date.parse(batch.doneAt) : Date.parse(this.now);
@@ -1204,6 +1204,7 @@ export class FixtureTransport implements Transport {
           decisions: facts.decisions ?? { starts: 0, plans: 0, qa: 0, merges: 0, medianWaitSecs: null },
           sessions: facts.sessions ?? 0,
           escalations: facts.escalations ?? 0,
+          aboveLimit: 0,
           usage: facts.usage ?? null,
           items: rows,
           leftBehind: facts.leftBehind ?? [],

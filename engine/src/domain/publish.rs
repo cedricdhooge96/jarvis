@@ -7,7 +7,8 @@
 //! the hardening it, the base fetch and the clone share ([`hardened_git`], user-flow P5-R15), how git's refusal
 //! reads ([`refusal`]), the PR's title and body ([`pr_text`], [`body_of`], [`manual_qa`], and the
 //! Review step's notes, P2 Task 7; the repository's PR template, issue #88, through
-//! [`pr_template`]: [`body_misfits`] before the open, [`body_of`] at it), the
+//! [`pr_template`]: [`body_misfits`] before the open, [`body_of`] at it; issue #130: the Setup's
+//! footer line `prFooter` ends the body, with a template or without), the
 //! reviewers ([`reviewers`]: under CODEOWNERS none, as GitHub requests the code owners itself,
 //! issue #8), the Item's `next` while it publishes ([`PUSHES`], [`opening`]) and
 //! every history line. What a result commits is `rules`' (`Work::Push`, `Work::OpenPr`,
@@ -895,6 +896,7 @@ pub fn body_of(
     link: Option<IssueLink>,
     (qa, notes): (Option<&str>, Option<&str>),
     template: Option<&Outline>,
+    footer: Option<&str>,
 ) -> String {
     let body = match link {
         Some(IssueLink::PartOf(number)) => only_part_of(body, number),
@@ -914,8 +916,12 @@ pub fn body_of(
         .filter_map(|(title, text)| Some(Addition { title, text: text? }))
         .collect();
     if let Some(template) = template {
-        return pr_template::fit(template, &body, link_line.as_deref(), &additions).body;
+        return pr_template::fit(template, footer, &body, link_line.as_deref(), &additions).body;
     }
+    let body = match footer {
+        Some(footer) => pr_template::without_footer(&body, footer).body,
+        None => body,
+    };
     let mut parts: Vec<String> = Vec::new();
     if !body.trim().is_empty() {
         parts.push(body.trim().to_owned());
@@ -924,15 +930,22 @@ pub fn body_of(
     for addition in additions {
         parts.push(format!("## {}\n\n{}", addition.title, addition.text.trim()));
     }
+    parts.extend(footer.map(|line| line.trim().to_owned()));
     parts.join("\n\n")
 }
 
-/// What the agent's PR `body` breaks of the template's outline `template` (issue #88): a
-/// heading the template does not have, the headings out of its order, a heading twice, text
-/// after the footer line; one phrase each, empty when it fits.
+/// What the agent's PR `body` breaks of the template's outline `template` (issue #88) and of
+/// the Setup's footer line `footer` (issue #130): a heading the template does not have, the
+/// headings out of its order, a heading twice, no summary above the template's first heading,
+/// the footer line missing or text after it; one phrase each, empty when it fits. With no
+/// template only the footer line is checked.
 #[must_use]
-pub fn body_misfits(template: &Outline, body: &str) -> Vec<String> {
-    pr_template::fit(template, body, None, &[]).misfits
+pub fn body_misfits(template: Option<&Outline>, footer: Option<&str>, body: &str) -> Vec<String> {
+    match (template, footer) {
+        (Some(template), _) => pr_template::fit(template, footer, body, None, &[]).misfits,
+        (None, Some(footer)) => pr_template::without_footer(body, footer).misfits,
+        (None, None) => Vec::new(),
+    }
 }
 
 /// `body` with each closing keyword before `#<number>` (`Closes #15`, `fixes: #15`) made
@@ -1552,7 +1565,13 @@ mod tests {
     #[test]
     fn the_body_closes_its_issue_once() {
         assert_eq!(
-            body_of("It sorts.", Some(IssueLink::Closes(15)), (None, None), None),
+            body_of(
+                "It sorts.",
+                Some(IssueLink::Closes(15)),
+                (None, None),
+                None,
+                None
+            ),
             "It sorts.\n\nCloses #15"
         );
         assert_eq!(
@@ -1560,13 +1579,17 @@ mod tests {
                 "Fixes #15.",
                 Some(IssueLink::Closes(15)),
                 (None, None),
+                None,
                 None
             ),
             "Fixes #15."
         );
-        assert_eq!(body_of("It sorts.", None, (None, None), None), "It sorts.");
         assert_eq!(
-            body_of("", Some(IssueLink::Closes(15)), (None, None), None),
+            body_of("It sorts.", None, (None, None), None, None),
+            "It sorts."
+        );
+        assert_eq!(
+            body_of("", Some(IssueLink::Closes(15)), (None, None), None, None),
             "Closes #15"
         );
     }
@@ -1577,7 +1600,7 @@ mod tests {
     fn the_body_of_an_unfinished_issue_names_it_part_of() {
         let part_of = Some(IssueLink::PartOf(15));
         assert_eq!(
-            body_of("It sorts.", part_of, (None, None), None),
+            body_of("It sorts.", part_of, (None, None), None, None),
             "It sorts.\n\nPart of #15"
         );
         assert_eq!(
@@ -1585,21 +1608,25 @@ mod tests {
                 "It sorts. Closes #15, fixes #3.",
                 part_of,
                 (None, None),
+                None,
                 None
             ),
             "It sorts. Part of #15, fixes #3."
         );
         assert_eq!(
-            body_of("Resolved: #15", part_of, (None, None), None),
+            body_of("Resolved: #15", part_of, (None, None), None, None),
             "Part of #15"
         );
         assert_eq!(
-            body_of("Fixes #150.", part_of, (None, None), None),
+            body_of("Fixes #150.", part_of, (None, None), None, None),
             "Fixes #150.\n\nPart of #15"
         );
-        assert_eq!(body_of("", part_of, (None, None), None), "Part of #15");
         assert_eq!(
-            body_of("It sorts (part of #15).", part_of, (None, None), None),
+            body_of("", part_of, (None, None), None, None),
+            "Part of #15"
+        );
+        assert_eq!(
+            body_of("It sorts (part of #15).", part_of, (None, None), None, None),
             "It sorts (part of #15)."
         );
     }
@@ -1657,6 +1684,7 @@ mod tests {
                 "It sorts.",
                 Some(IssueLink::Closes(15)),
                 (Some(&qa), None),
+                None,
                 None
             ),
             format!("It sorts.\n\nCloses #15\n\n## Manual QA\n\n{qa}")
@@ -1698,6 +1726,7 @@ mod tests {
                 "It sorts.",
                 Some(IssueLink::Closes(15)),
                 (Some("- QA1 Sorts: PASS"), Some(notes)),
+                None,
                 None
             ),
             format!(
@@ -1725,6 +1754,7 @@ mod tests {
                 Some("- Minor `a.rs:3` (claude): x. Why it stays: y."),
             ),
             Some(&template),
+            None,
         );
 
         assert_eq!(
@@ -1757,6 +1787,7 @@ mod tests {
                 Some("- Minor `a.rs:3` (claude): x. Why it stays: y."),
             ),
             Some(&template),
+            None,
         );
 
         assert_eq!(
@@ -1767,8 +1798,55 @@ mod tests {
              ## Checklist\n\n- [ ] Tests pass\n\n## Notes\n\nNone.\n\nCloses #15\n\n\
              ---\nMade with care."
         );
-        let misfits = body_misfits(&template, body);
+        let misfits = body_misfits(Some(&template), None, body);
         assert!(misfits.is_empty(), "{misfits:?}");
+    }
+
+    /// Issue #130: the Setup's footer line ends the body with no template too: the body's own
+    /// copy moves last, and a body without it is a misfit that names the line.
+    #[test]
+    fn with_no_template_the_setups_footer_line_ends_the_body() {
+        let footer = Some("Signed by the team.");
+
+        assert_eq!(
+            body_of(
+                "It sorts.\n\nSigned by the team.",
+                Some(IssueLink::Closes(15)),
+                (Some("- QA1 Sorts: PASS"), None),
+                None,
+                footer,
+            ),
+            "It sorts.\n\nCloses #15\n\n## Manual QA\n\n- QA1 Sorts: PASS\n\nSigned by the team."
+        );
+        assert_eq!(
+            body_misfits(None, footer, "It sorts.\n\nSigned by the team."),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            body_misfits(None, footer, "It sorts."),
+            ["the footer line 'Signed by the team.' is missing"]
+        );
+        assert_eq!(body_misfits(None, None, "It sorts."), Vec::<String>::new());
+    }
+
+    /// Issue #130: with a template, the Setup's footer line replaces the template's.
+    #[test]
+    fn with_a_template_the_setups_footer_line_replaces_its_footer() {
+        let template =
+            crate::domain::pr_template::outline("## Summary\n\n## Notes\n\n---\nMade with care.");
+
+        let fitted = body_of(
+            "## Summary\n\nIt sorts.\n\n---\nSigned by the team.",
+            Some(IssueLink::Closes(15)),
+            (None, None),
+            Some(&template),
+            Some("Signed by the team."),
+        );
+
+        assert_eq!(
+            fitted,
+            "## Summary\n\nIt sorts.\n\nCloses #15\n\n---\nSigned by the team."
+        );
     }
 
     #[test]

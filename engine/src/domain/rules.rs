@@ -155,7 +155,7 @@ use super::ids::{
     BatchId, InboxId, ItemId, OwnStepId, PrNodeId, QuestionId, RepoName, ReviewerId, ThreadId,
     Timestamp,
 };
-use super::inbox::{Decision, InboxDoc, UsageRules, take_time};
+use super::inbox::{Decision, InboxDoc, UsageRules, keeps_worktrees, take_time};
 use super::issue_draft;
 use super::item::Link;
 use super::item::{
@@ -3719,7 +3719,7 @@ fn jarvis_follows(
 /// it of its Ask me card): the line once, the head branch deleted, the clean up at once, and
 /// the Item `done`; no card move, no issue or umbrella close, no cherry-pick.
 pub(super) fn after_merge_skipped(
-    state: &HudState,
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
     id: &ItemId,
     item: &mut Item,
     (why, began_at): (&SkipWhy, Option<u64>),
@@ -3727,7 +3727,13 @@ pub(super) fn after_merge_skipped(
 ) -> Vec<Work> {
     skipped_once(item, BuiltInStep::AfterMerge, why, ctx.wake.now);
     let mut work: Vec<Work> = delete_head(id, item, ctx.write_guard).into_iter().collect();
-    work.extend(merge_clean_up(state, id, item, began_at, ctx));
+    work.extend(after_merge_clean_up(
+        (state, inbox),
+        id,
+        item,
+        began_at,
+        ctx,
+    ));
     item.class = Class::Done;
     item.next = Some(String::new());
     work
@@ -3867,7 +3873,13 @@ fn merged_read(
         if step == MergedStep::FollowUp {
             enter_step(item, Some(FlowStep::AfterMerge), now);
             work.extend(delete_head(id, item, ctx.write_guard));
-            work.extend(merge_clean_up(state, id, item, began_at, ctx));
+            work.extend(after_merge_clean_up(
+                (state, inbox),
+                id,
+                item,
+                began_at,
+                ctx,
+            ));
         } else {
             work.extend(stop_live(id, item));
         }
@@ -3904,7 +3916,7 @@ fn merged_read(
                         if let Some(reason) = own_steps::failed_after_merge(item) {
                             own_steps::forget(item, OwnPoint::AfterMerge);
                             work.extend(after_merge_skipped(
-                                state,
+                                (state, inbox),
                                 id,
                                 item,
                                 (&SkipWhy::Failed(reason), began_at),
@@ -3991,7 +4003,13 @@ fn merge_follow_up(
     // Step 14 off (Ruling R3): no card move, no issue or umbrella close, no cherry-pick; the
     // clean up runs at once.
     if let Some(why) = off {
-        work.extend(after_merge_skipped(state, id, item, (&why, began_at), ctx));
+        work.extend(after_merge_skipped(
+            (state, inbox),
+            id,
+            item,
+            (&why, began_at),
+            ctx,
+        ));
         return Some((work, asked));
     }
     // Step 14 set to Ask me (P4 Task 4, Ruling R7): its card asks in the merge's commit, and
@@ -4060,7 +4078,13 @@ fn merge_follow_up(
             item.class = Class::CherryPick;
         }
     } else {
-        work.extend(merge_clean_up(state, id, item, began_at, ctx));
+        work.extend(after_merge_clean_up(
+            (state, inbox),
+            id,
+            item,
+            began_at,
+            ctx,
+        ));
         item.class = Class::Done;
         item.next = Some(String::new());
     }
@@ -4071,6 +4095,28 @@ fn merge_follow_up(
         asked.push(qid);
     }
     Some((work, asked))
+}
+
+/// What Item `id`'s merge does with its worktrees (`item` the commit's): with "Keep worktrees
+/// after merge" on ([`keeps_worktrees`], issue #114) its live Worker is stopped and each of its
+/// worktrees ([`clean_up_names`]) kept, the line `kept the worktree of <name>` once, no card
+/// asked and the step ended; else [`merge_clean_up`].
+fn after_merge_clean_up(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    id: &ItemId,
+    item: &mut Item,
+    began_at: Option<u64>,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    if !keeps_worktrees(inbox) {
+        return merge_clean_up(state, id, item, began_at, ctx);
+    }
+    for name in clean_up_names(state, id, item) {
+        item.add_once(ctx.wake.now, clean_up::kept(&name), began_at);
+    }
+    // Every worktree ended kept: the step ends, as after the card's Keep.
+    enter_step(item, None, ctx.wake.now);
+    stop_live(id, item).into_iter().collect()
 }
 
 /// The clean up after Item `id`'s last merge (spec §5.6: its PR's, or its cherry-pick PR's),
@@ -7830,7 +7876,8 @@ pub(crate) const EDITS_THE_PR: &str = "edits the PR's title and body";
 /// `publish::manual_qa`); an issue with unfinished work (`Item.unfinished`, issue #42) only
 /// `Part of` it, with no card to move (the PR's open writes [`epic::stays_line`]); a
 /// cherry-pick's onto its branch (`pr_merge::cherry_pick_branch_of`), closing nothing, with no
-/// QA and no card to move. None for a repository name that is none.
+/// QA and no card to move; the Setup's footer line (`prFooter`, issue #130) last. None for
+/// a repository name that is none.
 fn open_pr_work(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -7874,6 +7921,8 @@ fn open_pr_work(
         .as_ref()
         .filter(|rating| rating.copilot && !cherry_pick && review_runs)
         .map(|_| AiReviewer::Copilot);
+    // Issue #130: the Setup's footer line replaces the template's.
+    let footer = setup_of(state, inbox, &item.repo).pr_footer.value;
     Some(Work::OpenPr {
         item: id.clone(),
         repo,
@@ -7886,6 +7935,7 @@ fn open_pr_work(
             link,
             (qa.as_deref(), notes.as_deref()),
             item.pr_template.as_ref(),
+            footer.as_deref(),
         ),
         ai,
     })
@@ -7947,12 +7997,13 @@ fn pr_title_asks(
     let pattern = setup.pr_title_pattern.value.as_deref();
     // Issue #88: the body's headings against the template's, checked with the title (one
     // `pr-text:` message per commit); the open fits the body to the template whatever the
-    // Worker answers.
-    let misfits = item
-        .pr_template
-        .as_ref()
-        .map(|template| publish::body_misfits(template, &body))
-        .unwrap_or_default();
+    // Worker answers. Issue #130: with the summary above the template and the Setup's footer
+    // line.
+    let misfits = publish::body_misfits(
+        item.pr_template.as_ref(),
+        setup.pr_footer.value.as_deref(),
+        &body,
+    );
     let why = publish::title_misfit(pattern, &title)
         .into_iter()
         .chain(misfits)

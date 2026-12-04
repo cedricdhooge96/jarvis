@@ -5,7 +5,11 @@
  * start when the week is above 80 %", issue #96's "Start no new Item when the five hours are above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
  * off), the rate card's threshold (`settings.rateAskAbove`, spec §5.4: "Rate these N Items?" above it, 10 by default),
  * the rating Questions at once (`settings.questionsAtOnce`, issue #13: a batch holds at most this many open rating
- * Questions, its ratings in flight counted with them, before it rates more; 4 by default), and "What holds work now" (the snapshot's `holds`). Every value waits for Apply (spec S2). Pure: no React, no
+ * Questions, its ratings in flight counted with them, before it rates more; 4 by default), keep worktrees after merge
+ * (`settings.keepWorktrees`, issue #114: on, a merge keeps every worktree of the Item and asks no clean-up card; off by
+ * default), agent tool hooks in Jarvis sessions (`settings.agentHooks`, issue #107: on, the agent tool's own hooks, such as
+ * a plugin's review of each commit on a fixed top model, run in the sessions Jarvis starts; off by default, so no hook
+ * makes a model call outside the limits), and "What holds work now" (the snapshot's `holds`). Every value waits for Apply (spec S2). Pure: no React, no
  * transport.
  */
 import type { HoldLine } from "../../protocol/generated/HoldLine";
@@ -63,6 +67,10 @@ export const LIMITS_HELP = {
     "When a batch would rate more Items than this, it asks you first: Rate these Items?, with Rate 10 (the first ones, the next as they start), Rate all or Not now. Each rating is a call of the agent tool. Example: 10.",
   questionsAtOnce:
     "How many rating questions of a batch may wait for you at the same time. A batch rates its next Items only while fewer wait, and a rating on its way counts as one. Example: 4.",
+  keepWorktrees:
+    "After a PR merges, Jarvis keeps the Item's worktrees and asks no clean-up question. Off: it removes a worktree with nothing left in it and asks Keep or Remove only about work that is not pushed. Example: on while you look at merged work by hand.",
+  agentHooks:
+    "Lets the agent tool's own hooks run in the sessions Jarvis starts, as they do in yours. A hook, such as a plugin that reviews each commit, can make model calls of its own that the limits and the usage rules do not see. Off: every session Jarvis starts runs with hooks off; one-shot calls such as ratings never run them. Example: on for a formatter hook you rely on.",
 } as const;
 
 /** Why a threshold is refused: the meters count 0 to 100. */
@@ -124,6 +132,12 @@ function ruleKeyOf(key: SettingKey): { rule: UsageRule; part: "on" | "at" } | nu
   return null;
 }
 
+/** The key of keep worktrees after merge (`settings.keepWorktrees`, issue #114). */
+export const KEEP_WORKTREES_KEY: SettingKey = "workspace.keepWorktrees";
+
+/** The key of agent tool hooks in Jarvis sessions (`settings.agentHooks`, issue #107). */
+export const AGENT_HOOKS_KEY: SettingKey = "workspace.agentHooks";
+
 /** Whether `key` is a threshold's: a field's text for it is staged as its number (`NUMBER_KEYS`). */
 export const THRESHOLD_KEYS: readonly SettingKey[] = [...USAGE_RULES.map(ruleAtKey), RATE_ASK_KEY, QUESTIONS_KEY];
 
@@ -165,6 +179,28 @@ export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
       show: (value) => String(value),
     };
   }
+  if (key === KEEP_WORKTREES_KEY) {
+    return {
+      section: "limits",
+      crumb: CRUMB,
+      label: "Keep worktrees after merge",
+      keywords: ["worktree", "clean up", "merge", "keep", "remove", LIMITS_HELP.keepWorktrees],
+      help: LIMITS_HELP.keepWorktrees,
+      fallback: false,
+      show: (value) => (value === true ? "on" : "off"),
+    };
+  }
+  if (key === AGENT_HOOKS_KEY) {
+    return {
+      section: "limits",
+      crumb: CRUMB,
+      label: "Agent tool hooks in Jarvis sessions",
+      keywords: ["hooks", "plugin", "agent tool", "claude", "review", "spending", LIMITS_HELP.agentHooks],
+      help: LIMITS_HELP.agentHooks,
+      fallback: false,
+      show: (value) => (value === true ? "on" : "off"),
+    };
+  }
   const named = ruleKeyOf(key);
   if (named === null) {
     return null;
@@ -200,6 +236,18 @@ export function questionsAtOnceOf(inbox: readonly InboxEntry[]): number {
   return newest?.kind === "settings" && newest.questionsAtOnce !== undefined ? newest.questionsAtOnce : DEFAULT_QUESTIONS_AT_ONCE;
 }
 
+/** Keep worktrees after merge that holds now (issue #114): the newest `settings` doc's `keepWorktrees`, else off. */
+export function keepWorktreesOf(inbox: readonly InboxEntry[]): boolean {
+  const newest = inbox.filter((entry) => entry.kind === "settings").toSorted(byTaking).at(-1);
+  return newest?.kind === "settings" && newest.keepWorktrees === true;
+}
+
+/** Agent tool hooks in Jarvis sessions that hold now (issue #107): the newest `settings` doc's `agentHooks`, else off. */
+export function agentHooksOf(inbox: readonly InboxEntry[]): boolean {
+  const newest = inbox.filter((entry) => entry.kind === "settings").toSorted(byTaking).at(-1);
+  return newest?.kind === "settings" && newest.agentHooks === true;
+}
+
 /** A setting whose source is its value: the default when it equals it (a host's number and a rule have no layer). */
 function valued(key: SettingKey, live: SettingValue): Setting[] {
   const descriptor = limitsDescriptorOf(key);
@@ -222,7 +270,11 @@ export function limitsSettingsOf(view: Pick<SettingsView, "hosts" | "inbox" | "r
   const rateSetting = view.role !== "desktop" ? [] : valued(RATE_ASK_KEY, rateAskAboveOf(view.inbox));
   // So are the rating Questions at once (issue #13): the same doc's.
   const questionsSetting = view.role !== "desktop" ? [] : valued(QUESTIONS_KEY, questionsAtOnceOf(view.inbox));
-  return [...machines, ...ruleSettings, ...rateSetting, ...questionsSetting];
+  // Keep worktrees after merge (issue #114) rides in the same doc, which only the desktop sends (`protocol::gate`).
+  const keepSetting = view.role !== "desktop" ? [] : valued(KEEP_WORKTREES_KEY, keepWorktreesOf(view.inbox));
+  // So do agent tool hooks in Jarvis sessions (issue #107): turning them on lets a hook spend outside the limits.
+  const hooksSetting = view.role !== "desktop" ? [] : valued(AGENT_HOOKS_KEY, agentHooksOf(view.inbox));
+  return [...machines, ...ruleSettings, ...rateSetting, ...questionsSetting, ...keepSetting, ...hooksSetting];
 }
 
 /** Why `value` cannot be staged for a limits setting, or null (null too for any other key). */
@@ -244,8 +296,9 @@ export function limitsRefusal(key: SettingKey, value: SettingValue): string | nu
 
 /**
  * Apply's limits steps: one `hosts.set` with the whole list, each staged machine's agents at once over the snapshot's
- * (`configsOf`), then one `settings` doc with the three rules, the rate card's threshold and the rating Questions at once,
- * the staged parts over what holds (`usageRulesOf`, `rateAskAboveOf`, `questionsAtOnceOf`). A key whose
+ * (`configsOf`), then one `settings` doc with the three rules, the rate card's threshold, the rating Questions at once,
+ * keep worktrees after merge and agent tool hooks in Jarvis sessions, the staged parts over what holds (`usageRulesOf`,
+ * `rateAskAboveOf`, `questionsAtOnceOf`, `keepWorktreesOf`, `agentHooksOf`). A key whose
  * machine went away is never sent; a remote tab sends no `hosts.set` (it has no such key).
  */
 export function limitsApplySteps(view: SettingsView, staged: readonly { setting: Setting; value: SettingValue }[], now: number): ApplyStep[] {
@@ -277,7 +330,9 @@ export function limitsApplySteps(view: SettingsView, staged: readonly { setting:
   });
   const rate = staged.find(({ setting }) => setting.key === RATE_ASK_KEY);
   const questions = staged.find(({ setting }) => setting.key === QUESTIONS_KEY);
-  if (rules.length === 0 && rate === undefined && questions === undefined) {
+  const keep = staged.find(({ setting }) => setting.key === KEEP_WORKTREES_KEY);
+  const hooks = staged.find(({ setting }) => setting.key === AGENT_HOOKS_KEY);
+  if (rules.length === 0 && rate === undefined && questions === undefined && keep === undefined && hooks === undefined) {
     return hostsStep;
   }
   const live = usageRulesOf(view.inbox);
@@ -292,16 +347,21 @@ export function limitsApplySteps(view: SettingsView, staged: readonly { setting:
   // out only at its default, so a rules change never resets it, nor a threshold change the rules.
   const rateAskAbove = typeof rate?.value === "number" ? rate.value : rateAskAboveOf(view.inbox);
   const questionsAtOnce = typeof questions?.value === "number" ? questions.value : questionsAtOnceOf(view.inbox);
+  const keepWorktrees = typeof keep?.value === "boolean" ? keep.value : keepWorktreesOf(view.inbox);
+  const agentHooks = typeof hooks?.value === "boolean" ? hooks.value : agentHooksOf(view.inbox);
   const doc = inboxDoc<Extract<InboxDoc, { kind: "settings" }>>(
     {
       kind: "settings",
       usageRules,
       ...(rateAskAbove === DEFAULT_RATE_ASK_ABOVE ? {} : { rateAskAbove }),
       ...(questionsAtOnce === DEFAULT_QUESTIONS_AT_ONCE ? {} : { questionsAtOnce }),
+      // Off is the default: left out, as the engine reads an absent one.
+      ...(keepWorktrees ? { keepWorktrees } : {}),
+      ...(agentHooks ? { agentHooks } : {}),
     },
     now,
   );
-  const keys = [...rules.map(({ key }) => key), ...(rate === undefined ? [] : [RATE_ASK_KEY]), ...(questions === undefined ? [] : [QUESTIONS_KEY])];
+  const keys = [...rules.map(({ key }) => key), ...(rate === undefined ? [] : [RATE_ASK_KEY]), ...(questions === undefined ? [] : [QUESTIONS_KEY]), ...(keep === undefined ? [] : [KEEP_WORKTREES_KEY]), ...(hooks === undefined ? [] : [AGENT_HOOKS_KEY])];
   return [...hostsStep, { keys, send: { kind: "doc", doc } }];
 }
 
