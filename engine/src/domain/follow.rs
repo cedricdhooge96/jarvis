@@ -1223,10 +1223,18 @@ fn merge_step(ctx: &FollowContext<'_>) -> Option<Step> {
             no_checks,
             ..
         }) => {
-            let ask = MergeAsk::Confirm {
-                only_check,
-                no_checks,
-                nothing_tested,
+            // A head Jarvis's own conflict fix made is not merged unwatched, merge ask off or on
+            // (issue #134): the ask is worded for it.
+            let plain = !merge_ask && !only_check && !no_checks;
+            let after_fix = plain && after_conflict_fix(item, &facts.head, guarded);
+            let ask = if after_fix {
+                MergeAsk::AfterConflictFix { nothing_tested }
+            } else {
+                MergeAsk::Confirm {
+                    only_check,
+                    no_checks,
+                    nothing_tested,
+                }
             };
             match method() {
                 Err(line) => Some(Step::Block(line)),
@@ -1235,7 +1243,7 @@ fn merge_step(ctx: &FollowContext<'_>) -> Option<Step> {
                 }
                 // Merge ask off merges only a reviewed head with checks: nobody watched the
                 // two gold cases, and a merge cannot be undone.
-                Ok(method) if !merge_ask && !only_check && !no_checks => Some(Step::Merge {
+                Ok(method) if plain && !after_fix => Some(Step::Merge {
                     head: facts.head_oid.clone(),
                     method,
                 }),
@@ -1250,6 +1258,16 @@ fn merge_step(ctx: &FollowContext<'_>) -> Option<Step> {
         Readiness::Ask(ask) if !asked && facts.me.is_some() => Some(Step::Ask(ask)),
         Readiness::Ask(_) | Readiness::Wait => None,
     }
+}
+
+/// Whether the newest fix sent on `item`'s PR was a conflict fix at a head other than `head`:
+/// `head` is that fix's own result, with no later round on it (issue #134).
+fn after_conflict_fix(item: &Item, head: &str, guarded: bool) -> bool {
+    item.history
+        .values()
+        .rev()
+        .find_map(|line| FixLine::read(line, guarded))
+        .is_some_and(|line| line.kind == FixKind::Conflict && line.head != head)
 }
 
 fn resolve_step(item: &Item, facts: &PrFacts, guarded: bool) -> Option<Step> {

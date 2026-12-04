@@ -150,6 +150,7 @@ mod flow_file;
 mod flow_steps;
 /// User-flow P4 Task 4: If it fails (D11), and RETRY reads the flow again (D3).
 mod if_fails;
+mod merge_asks;
 /// Task 6e (spec §8.7): the usage window rule before each `--bg` start, its probe and card.
 mod migrated_flows;
 /// User-flow P2 Task 3: the Plan card; the user approves every plan.
