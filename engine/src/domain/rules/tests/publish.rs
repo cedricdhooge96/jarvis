@@ -56,7 +56,7 @@ pub(super) fn landed() -> PushOutcome {
     }
 }
 
-fn opened(
+pub(super) fn opened(
     opened: Result<PrOpening, String>,
     reviewers: Option<(Vec<String>, Result<WriteOutcome, String>)>,
     moved: Option<(String, HoldOutcome)>,
@@ -76,7 +76,7 @@ fn opened(
     )
 }
 
-fn created() -> PrOpening {
+pub(super) fn created() -> PrOpening {
     PrOpening::Created {
         number: 40,
         url: PR_URL.to_owned(),

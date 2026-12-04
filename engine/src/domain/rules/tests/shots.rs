@@ -249,7 +249,9 @@ fn new_pr_text_with_a_marker_on_an_open_pr_pushes_the_screenshot_first() {
 // Issue #131 (c): the QA run's screenshots are the "after" shots when the Worker named none.
 
 mod from_qa {
-    use super::super::publish::{landed_with, pushed, pushing_text, qa_passed, resume_landed};
+    use super::super::publish::{
+        created, landed_with, opened as opened_pr, pushed, pushing_text, qa_passed, resume_landed,
+    };
     use super::*;
     use crate::domain::AssetId;
     use crate::domain::inbox::Attachment;
@@ -257,8 +259,7 @@ mod from_qa {
     use crate::domain::question::{QaRunResult, QaRunVerdict};
     use crate::domain::shots::QaShot;
 
-    const NO_AFTER: &str =
-        "Title: Sort the list\n\nIt sorts by name.\n\n## Screenshots\n\n![Before](shot:before.png)";
+    const NO_AFTER: &str = "Title: Sort the list\n\n## Summary\n\nIt sorts by name.\n\n## Screenshots\n\n![Before](shot:before.png)\n\n---\nMade with care.";
     const TEMPLATE: &str = "## Summary\n\n## Screenshots\n\n---\nMade with care.";
 
     /// The QA card of [`qa_passed`], its one test pre-filled by an automated run with a
@@ -297,6 +298,11 @@ mod from_qa {
         (patch.state.clone().unwrap(), inbox, patch)
     }
 
+    /// The patch of the PR's open reaching its number (the branch of the publish tests).
+    fn open_of_pr(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Patch {
+        apply_at(state, inbox, &opened_pr(Ok(created()), None, None)).unwrap()
+    }
+
     fn push_of(patch: &Patch) -> (Vec<QaShot>, String) {
         patch
             .work
@@ -325,7 +331,7 @@ mod from_qa {
             "{body}"
         );
 
-        let (qa, body) = push_of(&opened(&state, &inbox));
+        let (qa, body) = push_of(&open_of_pr(&state, &inbox));
 
         assert_eq!(
             qa,
@@ -344,10 +350,10 @@ mod from_qa {
 
     #[test]
     fn an_after_shot_of_the_worker_keeps_the_qa_shots_out() {
-        let text = format!("{NO_AFTER} ![After](shot:after.png)");
+        let text = NO_AFTER.replace(".png)", ".png) ![After](shot:after.png)");
         let (state, inbox, _) = open_with(&text, true);
 
-        let (qa, body) = push_of(&opened(&state, &inbox));
+        let (qa, body) = push_of(&open_of_pr(&state, &inbox));
 
         assert_eq!(qa, Vec::new());
         assert!(!body.contains("qa-QA1"), "{body}");
@@ -357,7 +363,7 @@ mod from_qa {
     fn a_test_with_no_automated_screenshot_adds_none() {
         let (state, inbox, _) = open_with(NO_AFTER, false);
 
-        let patch = opened(&state, &inbox);
+        let patch = open_of_pr(&state, &inbox);
 
         let (qa, _) = push_of(&patch);
         assert_eq!(qa, Vec::new());
@@ -369,11 +375,7 @@ mod from_qa {
 
     /// acme-demo-15 under `template`, its change touching `path`, pushed with `text`: the ask
     /// or the open.
-    fn pushed_text(
-        path: &str,
-        text: &str,
-        template: &str,
-    ) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
+    fn pushed_text(path: &str, text: &str, template: &str) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
         let (mut state, inbox) = pushing_text(text);
         state.items.get_mut(&item_id(ITEM)).unwrap().changed_paths = Some(ChangedPaths {
             sha: SHA.to_owned(),
@@ -387,12 +389,15 @@ mod from_qa {
 
     fn resume_text(patch: &Patch) -> Option<String> {
         patch.work.iter().find_map(|work| match work {
-            Work::Resume { text, .. } => Some(text.clone()),
+            Work::Stop { then, .. } => match then.as_deref() {
+                Some(Work::Resume { text, .. }) => Some(text.clone()),
+                _ => None,
+            },
             _ => None,
         })
     }
 
-    const BARE: &str = "Title: Sort the list\n\n## Summary\n\nIt sorts.\n\n## Screenshots\n\nN/A";
+    const BARE: &str = "Title: Sort the list\n\n## Summary\n\nIt sorts.\n\n## Screenshots\n\nN/A\n\n---\nMade with care.";
 
     #[test]
     fn a_ui_change_with_no_image_goes_back_to_the_worker_once() {
@@ -414,7 +419,10 @@ mod from_qa {
         let waits = resume_landed(asked.state.unwrap());
         let answer = polled(
             ended_row(),
-            &format!("{BARE} The change does not render differently.\nREADY: {SHA}"),
+            &format!(
+                "{}\nREADY: {SHA}",
+                BARE.replace("N/A", "The change does not render differently.")
+            ),
             None,
         );
         let again = apply_at(&waits, &inbox, &answer).unwrap();
@@ -450,14 +458,14 @@ mod from_qa {
     #[test]
     fn a_template_with_no_screenshots_section_asks_for_none() {
         let template = "## Summary\n\n---\nMade with care.";
-        let text = "Title: Sort the list\n\n## Summary\n\nIt sorts.";
+        let text = "Title: Sort the list\n\n## Summary\n\nIt sorts.\n\n---\nMade with care.";
         let (patch, _) = pushed_text(UI_PATH, text, template);
         assert_eq!(resume_text(&patch), None);
     }
 
     #[test]
     fn a_body_with_an_image_is_not_asked_again() {
-        let text = format!("{BARE}\n\n![After](shot:after.png)");
+        let text = BARE.replace("N/A", "![After](shot:after.png)");
         let (patch, _) = pushed_text(UI_PATH, &text, TEMPLATE);
         assert_eq!(resume_text(&patch), None);
     }

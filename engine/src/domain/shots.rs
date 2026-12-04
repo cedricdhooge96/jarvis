@@ -376,7 +376,9 @@ mod tests {
         assert!(has_image("Text\n\n![x](https://example.com/a.png)"));
         assert!(has_image("![After](shot:after.png)"));
         assert!(has_image("<img src=\"a.png\">"));
-        assert!(!has_image("N/A. The banner shows a new message. [link](https://x/y)"));
+        assert!(!has_image(
+            "N/A. The banner shows a new message. [link](https://x/y)"
+        ));
     }
 
     #[test]
@@ -390,7 +392,7 @@ mod tests {
     #[test]
     fn a_qa_file_name_is_a_safe_png_name_of_the_test_id() {
         assert_eq!(qa_file("QA1").as_deref(), Some("qa-QA1.png"));
-        assert_eq!(qa_file("a/../b c").as_deref(), Some("qa-a-----b-c.png"));
+        assert_eq!(qa_file("a/../b c").as_deref(), Some("qa-a----b-c.png"));
         assert_eq!(qa_file(""), None);
     }
 

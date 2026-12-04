@@ -106,7 +106,10 @@ pub(crate) fn first_rendering_file(paths: &[String]) -> Option<&str> {
         let segments: Vec<&str> = lower.split('/').collect();
         let name = segments.last().copied().unwrap_or_default();
         let folders = &segments[..segments.len().saturating_sub(1)];
-        let extension = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or_default();
+        let extension = name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext)
+            .unwrap_or_default();
         kind_of(path) != Kind::Test && shows_a_ui(folders, extension)
     })
 }

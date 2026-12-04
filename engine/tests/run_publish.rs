@@ -1406,5 +1406,8 @@ async fn a_qa_screenshot_alone_is_pushed_from_a_worktree_with_no_shots_folder() 
     )
     .await;
 
-    assert!(matches!(outcome, ShotsOutcome::Pushed { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, ShotsOutcome::Pushed { .. }),
+        "{outcome:?}"
+    );
 }
