@@ -627,7 +627,7 @@ fn planned_in_review() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         .unwrap();
     worker.role = Some(crate::domain::worker::Role::Plan);
     worker.session_id = Some("plan-session-15".to_owned());
-    crate::domain::log_purge::noted(&state, &mut planning);
+    crate::domain::log_purge::noted(&state, &mut planning, &[], &at(NOW));
     let mut next = state;
     next.session_logs = planning.session_logs;
     assert!(
@@ -997,6 +997,10 @@ mod purge {
             sessions: vec!["plan-session-15".to_owned()],
             ids: Vec::new(),
             cleaned_at: None,
+            made_at: None,
+            kept_at: None,
+            branch: None,
+            stages: Vec::new(),
         });
         // The Item's Worker's clean up: the Agent's record has no clock yet.
         let worker_cleaned = cleaned(&state, &inbox, Ok(CleanUp::Removed))
@@ -1159,7 +1163,7 @@ fn every_copy_of_every_worker_is_stopped_then_removed() {
         .unwrap()
         .id = None;
     let mut started = state;
-    crate::domain::log_purge::noted(&before, &mut started);
+    crate::domain::log_purge::noted(&before, &mut started, &[], &at(NOW));
     for record in &mut started.session_logs {
         if record.name == "gh-15-plan" {
             record.ids = vec!["job-plan".to_owned()];

@@ -467,6 +467,10 @@ fn done_ends_the_item_with_no_pr() {
         sessions: vec!["cause-session".to_owned()],
         ids: vec!["job-cause".to_owned()],
         cleaned_at: None,
+        made_at: None,
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
     });
 
     let (patch, _) = answered(&state, &inbox, "Done", &[], false);

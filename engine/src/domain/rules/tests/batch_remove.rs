@@ -166,11 +166,16 @@ fn a_close_keeps_the_questions_by_default() {
 }
 
 /// `state` with batch `b1` closed by a `dropQuestions` close: #16, #17 and #18 stay in it, and
-/// #15's Worker went on as loose work.
+/// #15's Worker went on as loose work. The worktrees of #15 and #16 are cleaned up.
 fn closed() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, inbox) = with_a_question_and_a_done_item();
     let doc = settings(&json!({"close": true, "dropQuestions": true}));
-    let (next, inbox, _) = taken_into(&state, &inbox, SETTINGS, &doc);
+    let (mut next, inbox, _) = taken_into(&state, &inbox, SETTINGS, &doc);
+    // The record made with each start (bounded resources, Task 2) names a worktree that stands
+    // until its clean up: these Items' were cleaned up, so they keep none.
+    for record in &mut next.session_logs {
+        record.cleaned_at = Some(1);
+    }
     (next, inbox)
 }
 
@@ -312,6 +317,10 @@ fn a_remove_refuses_while_an_item_keeps_a_worktree() {
         ids: Vec::new(),
         cleaned_at: None,
         host: None,
+        made_at: None,
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
     });
     let (next, after, patch) = taken_into(&state, &inbox, REMOVE, &remove_doc());
     assert_eq!(
@@ -336,6 +345,10 @@ fn a_cleaned_up_worktree_lets_the_remove_go_and_keeps_its_record() {
         ids: Vec::new(),
         cleaned_at: Some(1),
         host: None,
+        made_at: None,
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
     };
     state.session_logs.push(record.clone());
     let (next, _, patch) = taken_into(&state, &inbox, REMOVE, &remove_doc());

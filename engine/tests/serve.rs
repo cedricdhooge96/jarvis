@@ -1176,7 +1176,7 @@ fn the_gateway_requests_through_stdin() {
     );
     let stored: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("store.json")).unwrap()).unwrap();
-    assert_eq!(stored["schema"], 11);
+    assert_eq!(stored["schema"], 12);
 
     // The gateway task reports its status (here "no web root": the test passes none) on its
     // own schedule, as a snapshot with no commit. Wait for it, so it cannot land in the

@@ -1,8 +1,8 @@
 //! The store: the Jarvis state in one JSON file, written atomically, plus the attachment bytes.
 //!
 //! `store.json` is `{schema, rev, hud, inbox, assets, hosts, gateway}`; the bytes of an
-//! attachment live in `assets/<id>`. An older file is read as schema 11 and written as schema
-//! 11 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
+//! attachment live in `assets/<id>`. An older file is read as schema 12 and written as schema
+//! 12 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
 //! and 2 lose their `chase` command docs, schema 1 to 3 gain the gateway, off and with no
 //! device, schema 1 to 4 gain `skills`, with no override, schema 1 to 5 lose their
 //! `profiles` (user-flow P1: each repository is set up again) and keep the Run's repositories
@@ -19,7 +19,9 @@
 //! `All`), and a workspace with a batch, a connected repository or a second host has passed
 //! setup at the migration's time (`migrate_p5`, D1): no first launch for an existing user, and
 //! schema 1 to 10 (user-flow P6) read each paired device as paired with a code and the gateway's
-//! "pair by itself" at its default (`migrate_p6`). Every change is one commit: the whole file is
+//! "pair by itself" at its default (`migrate_p6`), and schema 1 to 11 (bounded resources) keep
+//! each record of the session logs as it was, with no `madeAt`, `keptAt`, `branch` or `stages`
+//! (`migrate_records`). Every change is one commit: the whole file is
 //! rewritten through a temp file and a rename (see [`file`]), and the `rev` rises by one. The store is a plain
 //! value; the engine's actor owns it, so there is one writer and no lock. Beside it,
 //! `routing.jsonl` ([`routing_log`]) takes each commit's routing events, appended once the
@@ -66,7 +68,11 @@ pub use clock::{Clock, FixedClock, SystemClock};
 pub use fixture::Fixture;
 
 /// The file layout version `store.json` carries.
-const SCHEMA: u32 = 11;
+const SCHEMA: u32 = 12;
+/// The layout before the record of what Jarvis makes (bounded resources): each session-log
+/// record has no `madeAt`, `keptAt`, `branch` or `stages`. It is read, and written as
+/// [`SCHEMA`] by the next commit; a record keeps what it held, and none of the four is set.
+const SCHEMA_BEFORE_RECORDS: u32 = 11;
 /// The layout before the Remote HUD over Tailscale (user-flow P5): no device's `pairedBy`, no
 /// gateway's `pairByItself`. It is read, and written as [`SCHEMA`] by the next commit.
 const SCHEMA_BEFORE_REMOTE_HUD: u32 = 10;
@@ -978,6 +984,7 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
         Some(schema) if schema == u64::from(SCHEMA) => {
             return Err(typed.unwrap_or_else(|| "the store does not read".to_owned()));
         }
+        Some(schema) if schema == u64::from(SCHEMA_BEFORE_RECORDS) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_REMOTE_HUD) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_FIRST_LAUNCH) => {}
         Some(schema) if schema == u64::from(SCHEMA_WITH_TRACKS) => {}
@@ -1026,6 +1033,7 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
         migrate_p5(&mut file, now);
     }
     migrate_p6(&mut file);
+    migrate_records(&mut file);
     if before_p4 {
         flows_after_p4(&mut file.hud, &file.inbox);
     }
@@ -1078,11 +1086,23 @@ fn migrate_p5(file: &mut StoreFile, now: &Timestamp) {
 /// [`crate::domain::PAIR_BY_ITSELF_DEFAULT`] (their serde defaults), so every device keeps its
 /// token and its name (Review Focus 5).
 fn migrate_p6(file: &mut StoreFile) {
-    file.schema = SCHEMA;
     tracing::info!(
         devices = file.gateway.devices.len(),
         pair_by_itself = file.gateway.pair_by_itself,
         "store.json read as schema 11: each paired device paired with a code"
+    );
+}
+
+/// Schema 11 to 12 (bounded resources, Task 2), on the typed file: each session-log record
+/// reads as it was, with no `madeAt`, `keptAt`, `branch` or `stages` (their serde defaults), so
+/// every record keeps its item, name, sessions, job ids, clean-up time and machine. It sets
+/// nothing: a record made before this build cannot say when it was made. The stamp of
+/// [`SCHEMA`] moves here from [`migrate_p6`], so the last step of every path writes it.
+fn migrate_records(file: &mut StoreFile) {
+    file.schema = SCHEMA;
+    tracing::info!(
+        records = file.hud.session_logs.len(),
+        "store.json read as schema 12: each record of what Jarvis made kept as it was"
     );
 }
 
@@ -1647,7 +1667,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved.get("profiles"), None, "{saved}");
         assert_eq!(saved["hud"].get("run"), None);
         assert_eq!(saved["inbox"], old["inbox"], "the inbox is kept");
@@ -1702,7 +1722,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved.get("profiles"), None);
         assert!(
             saved.get("skills").is_none(),
@@ -1775,7 +1795,7 @@ mod tests {
             old["hud"]["items"]["acme-demo-101"]["worker"]
         );
         drop(store);
-        assert_eq!(committed(dir.path())["schema"], 11);
+        assert_eq!(committed(dir.path())["schema"], 12);
     }
 
     /// User-flow P2 Task 1: a stored `copilot` row (a `repoSetup` doc's, a proposal's) reads
@@ -1984,7 +2004,7 @@ mod tests {
         assert_eq!((begin.batch.as_str(), begin.resumed), ("run", true));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved["hud"].get("run"), None);
         for key in [
             "maxRatings",
@@ -2324,7 +2344,7 @@ mod tests {
         assert!(hosts.iter().all(|host| host.settings.agents));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert!(
             saved["hosts"]
                 .as_array()
@@ -2388,7 +2408,7 @@ mod tests {
     const SCHEMA_10_P5: &str = include_str!("../../../fixtures/stores/schema-10-p5.json");
 
     /// User-flow P6 (Review Focus 5): every device of a P5 store keeps its id, name and token
-    /// hash, and reads as paired with a code; the next commit writes schema 11.
+    /// hash, and reads as paired with a code; the next commit writes the schema of this build.
     #[test]
     fn a_p5_store_opens_with_each_device_paired_with_a_code() {
         let old: Value = serde_json::from_str(SCHEMA_10_P5).unwrap();
@@ -2407,7 +2427,7 @@ mod tests {
         }
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved["gateway"]["devices"][0]["pairedBy"], "code");
         assert_eq!(saved["gateway"]["devices"][1]["pairedBy"], "code");
     }
@@ -2435,6 +2455,54 @@ mod tests {
             .remove("setupPassed");
         let (_dir, store) = opened(&old);
         assert_eq!(store.state().workspace.setup_passed, None);
+    }
+
+    /// A schema-11 `store.json` with two session-log records, as the build before bounded
+    /// resources wrote them: one whose worktree was cleaned up (`cleanedAt`), one kept (no
+    /// clean up). It has no `madeAt`, `keptAt`, `branch` or `stages`.
+    const SCHEMA_11_RECORDS: &str = include_str!("../../../fixtures/stores/schema-11-records.json");
+
+    /// Bounded resources, Task 2: a schema-11 store opens, each record is as it was (the new
+    /// fields set to nothing), and the next commit writes schema 12 with the records as they were.
+    #[test]
+    fn a_schema_11_store_opens_as_12_with_its_records() {
+        let old: Value = serde_json::from_str(SCHEMA_11_RECORDS).unwrap();
+        assert_eq!(old["schema"], 11);
+        let stored = &old["hud"]["sessionLogs"];
+        assert_eq!(stored.as_array().map(Vec::len), Some(2));
+        let (dir, store) = opened(&old);
+
+        let records = &store.state().session_logs;
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.name.as_str())
+                .collect::<Vec<_>>(),
+            ["gh-7", "gh-9-plan"]
+        );
+        for record in records {
+            assert_eq!(
+                (
+                    &record.made_at,
+                    &record.kept_at,
+                    &record.branch,
+                    &record.stages
+                ),
+                (&None, &None, &None, &Vec::new()),
+                "{record:?}"
+            );
+        }
+        assert_eq!(records[0].cleaned_at, None, "the kept one");
+        assert_eq!(records[1].cleaned_at, Some(1_796_000_000_000));
+        drop(store);
+
+        let saved = committed(dir.path());
+        assert_eq!(saved["schema"], 12);
+        assert_eq!(
+            &saved["hud"]["sessionLogs"], stored,
+            "the records are written as they were, with none of the new fields"
+        );
     }
 
     /// Issue #11: a store whose `repoSetup` doc holds a command with a long dash (typed before

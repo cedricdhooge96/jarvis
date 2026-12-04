@@ -521,15 +521,21 @@ DISABLE_AUTOUPDATER=1 JARVIS_ACCEPTANCE=p5 xvfb-run --auto-servernum npm --prefi
 
 ## The store's schema
 
-`store.json` is at schema 11 (`SCHEMA` in `engine/src/store/mod.rs`). An engine reads schemas 1 to 11
-and writes 11 at its next commit. An older store opens with no skill override and no profile, and each
+`store.json` is at schema 12 (`SCHEMA` in `engine/src/store/mod.rs`). An engine reads schemas 1 to 12
+and writes 12 at its next commit. An older store opens with no skill override and no profile, and each
 repository is set up again (its Setup card). An older app refuses a newer store: exit 4 "unreadable"
-("schema 11, not 10"), and it leaves the file as it is. Going back to an older build means moving that
+("schema 12, not 11"), and it leaves the file as it is. Going back to an older build means moving that
 `store.json` aside, not a downgrade. The e2e seeds (`e2e-app/scenarios.mjs`, `ui/e2e-gateway/engine.ts`)
 stay at schema 3 and migrate.
 
 Each older schema is one migration, as the `SCHEMA_*` docs in `store/mod.rs` say:
 
+- 12 (bounded resources): each session-log record (what Jarvis made for an Item's worktree,
+  `HudState.sessionLogs`) gains `madeAt`, `keptAt`, `branch` and `stages`. A schema 11 store's
+  records open as they were, with none of the four set (`migrate_records` sets nothing: a record
+  made before cannot say when). The record is now written in the commit that hands out the work
+  that makes the thing, and only its purge drops it. `fixtures/stores/schema-11-records.json` has two
+  records of invented names.
 - 11 (user-flow P6): each paired device's `pairedBy` and the gateway's `pairByItself`. A schema 10
   store's devices read `pairedBy: code` (each keeps its id, name and token hash) and its switch reads
   `PAIR_BY_ITSELF_DEFAULT`, which is on. Only this step runs on a

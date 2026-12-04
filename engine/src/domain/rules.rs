@@ -2520,7 +2520,14 @@ fn routed(
     let mut next = patch.state.as_ref().unwrap_or(state).clone();
     // The tries this commit ended first: a start it made writes the next try's kind.
     let (ended, tried) = worker::tries_ended(state, &mut next, &docs, now);
-    if worker::routes_committed(state, &mut next, &docs, ctx.idle_sessions, now) || tried {
+    let routed = worker::routes_committed(state, &mut next, &docs, ctx.idle_sessions, now);
+    // The record of what Jarvis makes goes in the commit that hands the work out, before the
+    // work runs (`log_purge::noted`): every commit ends here, so no start, resume or staged
+    // folder is handed out unrecorded.
+    let logs = next.session_logs.clone();
+    log_purge::noted(state, &mut next, &patch.work, now);
+    let recorded = next.session_logs != logs;
+    if routed || tried || recorded {
         patch.state = Some(next);
     }
     patch.events.extend(ended);
@@ -3374,30 +3381,27 @@ pub(crate) fn apply_in_view(
     // unpark the Run settled on).
     let patch = dispatched(state, inbox, patch, ctx);
     let patch = routed(state, inbox, patch, ctx);
-    let patch = session_logs(state, patch, at_board, ctx);
+    let patch = log_purges_due(state, patch, at_board, ctx);
     (patch != Patch::default()).then_some(patch)
 }
 
-/// The session logs' record kept on the commit `patch` of a Run result on `state`
-/// ([`log_purge::noted`]), and at a Board commit (`at_board`) the purges that are due
-/// ([`log_purge::due`]).
-fn session_logs(
+/// The purges that are due at a Board commit (`at_board`, [`log_purge::due`]), added to `patch`
+/// with the record's state on `next`. The record itself is kept by [`routed`]
+/// ([`log_purge::noted`]), which every commit ends with.
+fn log_purges_due(
     state: &HudState,
     mut patch: Patch,
     at_board: bool,
     ctx: &WorkContext<'_>,
 ) -> Patch {
-    let had = patch.state.is_some();
-    if !had && !at_board {
+    if !at_board {
         return patch;
     }
+    let had = patch.state.is_some();
     let mut next = patch.state.take().unwrap_or_else(|| state.clone());
-    log_purge::noted(state, &mut next);
-    if at_board {
-        let began_at = next.workspace.began_at();
-        let due = log_purge::due(&mut next, ctx.wake.now, ctx.write_guard, began_at);
-        patch.work.extend(due);
-    }
+    let began_at = next.workspace.began_at();
+    let due = log_purge::due(&mut next, ctx.wake.now, ctx.write_guard, began_at);
+    patch.work.extend(due);
     patch.state = (had || next != *state).then_some(next);
     patch
 }
