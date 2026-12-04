@@ -18,7 +18,10 @@
 //! real transcript on 2026-12-03), the same on each block's entry of one `message.id`. A
 //! message counts once, by its id, as the sum of the usage's `*_tokens` numbers ([`usage_tokens`],
 //! the one-shot call's `AgentResult::tokens` too), a sidechain's as well: they are the session's
-//! use. A resumed session's file copies the earlier messages with their own `timestamp`, so the
+//! use. The real tool keeps a subagent's messages in their own files, `<sessionId>/subagents/
+//! agent-<id>.jsonl` beside the session's file (checked on 2026-12-04: the session's file holds
+//! none of them); the helper reads each as one more transcript and adds its tokens
+//! ([`TranscriptTail::add_subagent`]). A resumed session's file copies the earlier messages with their own `timestamp`, so the
 //! tail counts only the messages written after the `since` the engine asks with
 //! ([`TranscriptTail::counted_to`] of its last count).
 
@@ -82,6 +85,14 @@ pub(crate) fn usage_tokens(usage: &Value) -> u64 {
 }
 
 impl TranscriptTail {
+    /// Adds the tokens of a subagent's own file (`other`, read with the same `since`): the
+    /// real tool keeps a subagent's messages beside the session's file, so the session's use is
+    /// both (issue #96). Its time mark is the newest of the two.
+    pub(crate) fn add_subagent(&mut self, other: &TranscriptTail) {
+        self.tokens = self.tokens.saturating_add(other.tokens);
+        self.counted_to = self.counted_to.take().max(other.counted_to.clone());
+    }
+
     /// Whether a [`crate::domain::agents::Turn::Settled`] row's turn ended by this tail: the
     /// file is there, its last message ended the turn, and no call waits.
     #[must_use]
