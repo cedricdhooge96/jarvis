@@ -867,12 +867,23 @@ pub(crate) fn others_of(state: &HudState, id: &ItemId, item: &Item) -> Vec<Worke
         .as_ref()
         .filter(|worker| worker.state.is_live())
         .and_then(|worker| WorkerName::of_item_as(item, worker.role));
+    // The Item's Worker or Agent whose last start or resume may have run unseen (Ruling R9,
+    // `Worker::start_unconfirmed`): its worktree is the sweep's.
+    let unconfirmed = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.start_unconfirmed)
+        .and_then(|worker| WorkerName::of_item_as(item, worker.role));
     state
         .session_logs
         .iter()
         .filter(|record| record.item == *id && record.cleaned_at.is_none())
         .filter_map(|record| WorkerName::new(record.name.as_str()))
-        .filter(|name| Some(name) != own.as_ref() && Some(name) != live.as_ref())
+        .filter(|name| {
+            Some(name) != own.as_ref()
+                && Some(name) != live.as_ref()
+                && Some(name) != unconfirmed.as_ref()
+        })
         .collect()
 }
 

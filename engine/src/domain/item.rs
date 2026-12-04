@@ -292,6 +292,16 @@ pub struct Worker {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(skip)]
     pub answers_at_qa: bool,
+    /// Engine-only: the HUD never reads it. Whether this Worker's last start or resume failed
+    /// or was taken back, so its `--bg` (or `--bg --resume`) may have run a session Jarvis never
+    /// saw (bounded resources, Rulings R7 and R9): set by `rules::start_failed` when the Worker
+    /// is kept `failed` and by `rules::take_back_start`; cleared when a session of it lands (its
+    /// start, an adoption, a resume) and when an end sends its clean up. While it holds, no end
+    /// cleans up its worktree: the sweep, which reads the real rows, does. Not written while
+    /// false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub start_unconfirmed: bool,
 }
 
 /// What the engine knows of the turn the last resume of a Worker started ([`Worker::resume_turn`]).
@@ -426,6 +436,7 @@ impl Worker {
             fix_turn: None,
             resume_turn: None,
             answers_at_qa: false,
+            start_unconfirmed: false,
         }
     }
 

@@ -18,8 +18,9 @@
 //! done, an open PR whose issue was closed by hand, an umbrella's close, an Item gone from the
 //! scope, and "Leave it blocked". A failed start sends none, and an Item with no own Worker
 //! cleans up its own worktree only after a start refused as not trusted ([`refused_untrusted`],
-//! Ruling R7): a failed or taken-back start's `--bg` may have run, so the sweep takes it. It
-//! writes what came of each ([`WorkOutcome::CleanedUp`], which also closes the
+//! Ruling R7): a failed or taken-back start's `--bg` may have run, so the sweep takes it, and
+//! so does it take the worktree of a Worker kept `failed` after a failed start or resume until a
+//! session of it lands ([`start_may_have_run`], Ruling R9). It writes what came of each ([`WorkOutcome::CleanedUp`], which also closes the
 //! record); the argvs, the lines, the card and the leftovers are `clean_up`'s.
 //!
 //! A repository's flow file (user-flow P4 Task 11, [`file_card`]): each Board commit sends
@@ -2335,19 +2336,14 @@ pub(crate) fn refused_untrusted(item: &Item) -> bool {
         && newest_start_outcome(item).is_some_and(|line| line == NOT_TRUSTED_LINE)
 }
 
-/// Whether Item `item`'s last start may have run a session Jarvis never saw (Ruling R7): it was
-/// taken back (`start_taken_back_at`), or its newest start outcome is a failed start, a stop
-/// that took it back or a dev server that took it back, not one `claude` refused as not trusted
-/// and not a start that landed since ([`worker_line`] or an adoption). Its `--bg` may have run,
-/// so no end cleans up its worktree: the sweep, which reads the real rows, does.
+/// Whether the last start or resume of Item `item`'s Worker may have run a session Jarvis never
+/// saw (Rulings R7 and R9): the typed fact `Worker::start_unconfirmed`, set when it failed or
+/// was taken back and cleared when a session of it lands. Its `--bg` may have run, so no end
+/// cleans up its worktree: the sweep, which reads the real rows, does.
 pub(crate) fn start_may_have_run(item: &Item) -> bool {
-    item.start_taken_back_at.is_some()
-        || newest_start_outcome(item).is_some_and(|line| {
-            line != NOT_TRUSTED_LINE
-                && (line.starts_with(COULD_NOT_START)
-                    || line.starts_with(STOP_TOOK_BACK)
-                    || line.starts_with(DEV_SERVER_DOWN))
-        })
+    item.worker
+        .as_ref()
+        .is_some_and(|worker| worker.start_unconfirmed)
 }
 
 /// The newest line of `item` that says how a start of its Worker ended: it could not start
@@ -4299,6 +4295,7 @@ pub(super) fn skip_clean_up(
         {
             *then = Some(Box::new(clean.clone()));
             enter_step(item, Some(FlowStep::CleanUp), ctx.wake.now);
+            sends_its_clean_up(item);
             return work;
         }
     }
@@ -4353,6 +4350,7 @@ fn workers_clean_up(
     match stop {
         Some(Work::Stop { item: of, id, .. }) => {
             enter_step(item, Some(FlowStep::CleanUp), now);
+            sends_its_clean_up(item);
             vec![Work::Stop {
                 item: of,
                 id,
@@ -4362,6 +4360,7 @@ fn workers_clean_up(
         Some(other) => vec![other],
         None if !live => {
             enter_step(item, Some(FlowStep::CleanUp), now);
+            sends_its_clean_up(item);
             vec![clean]
         }
         None => {
@@ -4371,6 +4370,15 @@ fn workers_clean_up(
             }
             Vec::new()
         }
+    }
+}
+
+/// `item`'s Worker once an end sent the clean up of its worktree (Ruling R9): that clean up is
+/// one of the Item's until it ends, whatever the Worker's last start, so a resumed batch sends
+/// it again (`clean_ups_again` reads `clean_up_names`) and its outcome ends the step.
+fn sends_its_clean_up(item: &mut Item) {
+    if let Some(worker) = item.worker.as_mut() {
+        worker.start_unconfirmed = false;
     }
 }
 
@@ -7097,6 +7105,8 @@ pub(super) fn take_back_start(item: &mut Item) {
     match item.worker.as_mut() {
         Some(worker) if branch_start_of(worker).is_some() || item.pr.is_some() => {
             worker.state = WorkerState::Failed;
+            // The start's `--bg` may have run (Ruling R9).
+            worker.start_unconfirmed = true;
             // Issue #128: a `failed` Worker is the HUD's BLOCKED, which always says why.
             if item.next.as_deref().unwrap_or_default().is_empty() {
                 item.next = Some(START_TAKEN_BACK.to_owned());
@@ -9934,7 +9944,13 @@ fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> Option<()> {
     };
     if relay.is_some() || item.pr.is_some() {
         // No Worker left to keep (a late failure after its release) changes nothing.
-        return kept_failed(item, None, relay, reason, line, now).then_some(());
+        let kept = kept_failed(item, None, relay, reason, line, now);
+        // Its `--bg` (or `--bg --resume`) may have run (Ruling R9): no end cleans up its
+        // worktree until a session of it lands.
+        if kept && let Some(worker) = item.worker.as_mut() {
+            worker.start_unconfirmed = true;
+        }
+        return kept.then_some(());
     }
     item.worker = None;
     item.class = Class::Blocked;
@@ -9972,6 +9988,8 @@ fn worker_resumed(
         if relay::relayed_decision(text, rule.as_ref()).is_none());
     worker.id = Some(job.to_owned());
     worker.session_id = Some(session_id.to_owned());
+    // A session of it landed: its worktree is an end's to clean up again (Ruling R9).
+    worker.start_unconfirmed = false;
     // Every resume that lands is stamped, so one that never runs a turn ends in a block
     // ([`ResumeTurn::never_ran`]) and a `retry` can send it again.
     worker.resume_turn = worker

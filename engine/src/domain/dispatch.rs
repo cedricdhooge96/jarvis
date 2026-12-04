@@ -2129,6 +2129,7 @@ mod tests {
             fix_turn: None,
             resume_turn: None,
             answers_at_qa: false,
+            start_unconfirmed: false,
         });
         item
     }
@@ -2470,6 +2471,7 @@ mod tests {
             fix_turn: None,
             resume_turn: None,
             answers_at_qa: false,
+            start_unconfirmed: false,
         });
         let state = batch_of(vec![
             ("acme-demo-1", starting),

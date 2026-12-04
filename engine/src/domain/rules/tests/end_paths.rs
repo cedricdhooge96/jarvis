@@ -855,8 +855,8 @@ fn a_clean_up_the_engine_died_in_is_sent_again_after_an_item_left_the_board() {
 /// Ruling R7 (review I2): a fix start on an Item with a PR that failed keeps its Worker
 /// `failed` with no job id, and its `--bg` may have run. At any later end (a skip, a merge) its
 /// own worktree is left to the sweep: no clean up of it, and the Item still ends (no step
-/// waits for a clean up that is never sent). Once a later start lands, the end cleans it up
-/// again.
+/// waits for a clean up that is never sent). A session that lands later clears it
+/// ([`a_resume_that_lands_after_a_failed_start_cleans_up_at_its_end`]).
 #[test]
 fn a_failed_fix_start_on_an_item_with_a_pr_sends_no_clean_up_at_its_end() {
     let (mut state, inbox) = in_review();
@@ -890,12 +890,112 @@ fn a_failed_fix_start_on_an_item_with_a_pr_sends_no_clean_up_at_its_end() {
     let it = &merged.items[&item_id(ITEM)];
     assert_eq!(it.class, Class::Done);
     assert_ne!(it.step, Some(FlowStep::CleanUp));
+}
 
-    // A start that landed since: the end cleans its worktree up again.
-    let mut landed = failed.clone();
-    landed.items.get_mut(&item_id(ITEM)).unwrap().add_line(
-        &Timestamp::new("2026-11-01T12:30:00.000Z").unwrap(),
-        "worker gh-15 started".to_owned(),
+/// The relay's `--bg --resume` of acme-demo-15 (an Allow) that failed: its line is "the Allow
+/// did not reach gh-15: …", and its Worker is kept `failed` with its decision not delivered.
+fn relay_did_not_reach() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (_, next, inbox, _) = relay_of("allow");
+    let failed = worker_result(
+        ITEM,
+        WorkerEvent::StartFailed {
+            reason: "the resume failed: no row".to_owned(),
+        },
     );
-    assert_eq!(cleaned_names(&skipped(&landed, &inbox, false)), ["gh-15"]);
+    let after = apply_at(&next, &inbox, &failed).unwrap().state.unwrap();
+    let it = &after.items[&item_id(ITEM)];
+    assert_eq!(
+        it.next.as_deref(),
+        Some("the Allow did not reach gh-15: the resume failed: no row")
+    );
+    assert!(it.worker.as_ref().unwrap().start_unconfirmed);
+    (after, inbox)
+}
+
+/// Review I2 of fix round 2 (Ruling R9): a relay's resume that failed may still run (its line
+/// is the relay's, no "could not start" line), so the Item's end sends no clean up of its
+/// worktree, and the Item ends.
+#[test]
+fn a_relay_resume_that_did_not_reach_sends_no_clean_up_at_its_end() {
+    let (failed, inbox) = relay_did_not_reach();
+
+    let skip = skipped(&failed, &inbox, false);
+
+    assert!(!cleaned_names(&skip).contains(&"gh-15"), "{:?}", skip.work);
+    let ended = skip.state.unwrap();
+    let it = &ended.items[&item_id(ITEM)];
+    assert_eq!(it.class, Class::Skipped);
+    assert_ne!(it.step, Some(FlowStep::CleanUp));
+}
+
+/// Review I3 (Ruling R9): a resume that lands is a landed session. A Worker kept `failed` after
+/// an earlier start of it failed (its mark set) is resumed again (here by a relayed Allow, its
+/// stop then its `--bg --resume`); once that resume lands (`WorkerEvent::Resumed`), the Item's
+/// end cleans up its worktree again.
+#[test]
+fn a_resume_that_lands_after_a_failed_start_cleans_up_at_its_end() {
+    let (patch, mut resuming, inbox, _) = relay_of("allow");
+    assert!(
+        matches!(stop_of(&patch).1, Some(Work::Resume { .. })),
+        "the relay resumes it: {:?}",
+        patch.work
+    );
+    // An earlier start of this Worker failed (`start_failed` keeps it `failed`, marked).
+    resuming
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .start_unconfirmed = true;
+
+    let landed = apply_at(
+        &resuming,
+        &inbox,
+        &worker_result(
+            ITEM,
+            WorkerEvent::Resumed {
+                id: "fake-acme-demo-15-2".to_owned(),
+                session_id: "session-acme-demo-15".to_owned(),
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    assert!(
+        !landed.items[&item_id(ITEM)]
+            .worker
+            .as_ref()
+            .unwrap()
+            .start_unconfirmed
+    );
+
+    let skip = skipped(&landed, &inbox, false);
+
+    assert!(cleaned_names(&skip).contains(&"gh-15"), "{:?}", skip.work);
+}
+
+/// Review I3 (2) (Ruling R9): an end that sends the clean up of a live Worker whose last resume
+/// is not confirmed (it stops it first) keeps that clean up the Item's: after an engine restart
+/// before its outcome, the resumed batch sends it again, so the step can end.
+#[test]
+fn a_restart_during_a_live_workers_end_resends_its_clean_up() {
+    let (mut state, inbox) = in_review();
+    state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .start_unconfirmed = true;
+
+    let skip = skipped(&state, &inbox, false);
+
+    assert_eq!(stop_of(&skip).0, JOB, "{:?}", skip.work);
+    assert_eq!(cleaned_names(&skip), ["gh-15"], "{:?}", skip.work);
+    let ended = skip.state.unwrap();
+    sent_again(&ended, &inbox, done_rows(), &["gh-15"]);
 }
