@@ -50,7 +50,14 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (39: issue #85, the QA plan's mode: the Setup row `previewServer` and the QA card's `serve`;
+/// (45: issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
+/// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
+/// `ranOn` and `aboveLimit`, the report's `aboveLimit`; 43 was issue #114, the `settings` doc's
+/// `keepWorktrees`; 42 was issue #139, a QA test's `by`: `person` for a test the automated QA run cannot do, which
+/// it skips and the card shows as one a person runs; 41 was issue #130, the Setup row
+/// `prFooter`, the line a PR body ends with in place of the template's footer; 40 was issue #77, the QA card's `qaDecision`: whether the change needs
+/// manual QA and why; 39 was issue #85, the QA plan's mode: the Setup row `previewServer` and
+/// the QA card's `serve`;
 /// 38 was issue #83, the QA server's port and environment values: the Setup rows `serverEnv`
 /// and `qaPort`; 37 was issue #84, the QA readiness check: the Setup row `qaReady`, the QA card's `ready` and
 /// the commands `checkQaServer` and `restartQaServer`; 36 was issue #95, a QA test's `kept` (a
@@ -66,7 +73,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 45;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -244,6 +251,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.labels.clear();
     item.assigned_to_others.clear();
     item.changed_paths = None;
+    item.qa_decision = None;
     item.left_blocked = false;
     item.route = None;
     item.plan = None;
@@ -681,9 +689,9 @@ fn went_down_lines(state: &mut HudState, live: &Live) {
 
 /// Each Item's step strip (user-flow P2, board 5.14): `step_strip::strip` of the Item under its
 /// flow and each step's verdict (`flow::item_verdicts`, P4 Task 3), whether an open Question of
-/// it waits on the user, and, while it has a Worker, that Worker's Tier in the provider's words
-/// (`step_strip::session_tier`: an Agent's its role's cell; on the Review step the Claude
-/// reviewer's, issue #107) and its host.
+/// it waits on the user, and, while it has a Worker, that session's cell in the provider's
+/// words and whether it runs above the ceiling (`step_strip::session_of`: an Agent's its role's
+/// cell; on the Review step the Claude reviewer's, issue #107) and its host.
 fn strips(snapshot: &Snapshot) -> BTreeMap<ItemId, StepStrip> {
     let state = &snapshot.state;
     state
@@ -693,13 +701,12 @@ fn strips(snapshot: &Snapshot) -> BTreeMap<ItemId, StepStrip> {
             let worker = item.worker.as_ref();
             let (flow, verdicts) =
                 crate::domain::flow::item_verdicts(state, &snapshot.inbox, Some(id), item);
-            let tier = step_strip::session_tier(item, &flow, &snapshot.inbox)
-                .map(|tier| CliAgent::Claude.tier_text(tier));
+            let session = step_strip::session_of(item, &flow, &snapshot.inbox);
             let host = worker
                 .and_then(|worker| worker.host.as_ref())
                 .map(HostName::as_str);
             let waits = step_strip::waits_on_you(state, &snapshot.inbox, id);
-            let strip = step_strip::strip(item, (&flow, &verdicts), waits, tier.as_deref(), host);
+            let strip = step_strip::strip(item, (&flow, &verdicts), waits, session.as_ref(), host);
             (id.clone(), strip)
         })
         .collect()
@@ -2710,6 +2717,37 @@ mod tests {
         (
             39,
             "18f01cb883ebb9254a5d62ee6da37f17539b8e5c6510e3c552b284dc3e7096f5",
+        ),
+        // Issue #77: the QA card's `qaDecision`.
+        (
+            40,
+            "719a9dcc77d3a5882b146fd14307193aadaa87f0cb6c94a4a25438e1c8e1ff00",
+        ),
+        // Issue #130: the Setup row `prFooter`, the line a PR body ends with.
+        (
+            41,
+            "96776fbf0ef9a61896ebe7ec63572998ee6bdad4b2e2ff8250f0f4283b4594c8",
+        ),
+        // Issue #139: a QA test's `by`.
+        (
+            42,
+            "d53de98638c2b3187a1647238b1f4f3615c222e8fe26aa4413a850e75bcbda1c",
+        ),
+        // Issue #114: the `settings` doc's `keepWorktrees`.
+        (
+            43,
+            "68489cdab3c6479b1c210e36f42f46795e28e0327d34fd10a0b791b73f585775",
+        ),
+        // Issue #107: the strip box's `aboveLimit`, a report row's `ranOn` and `aboveLimit`,
+        // and the report's `aboveLimit`.
+        (
+            44,
+            "b82821d10b1bf220fbcfa518c726e9ec70506b5882e7826e6ff67388a0373be4",
+        ),
+        // Issue #107: the `settings` doc's `agentHooks`.
+        (
+            45,
+            "85a9d27cfdc5009598d61cf4e5355d0e2b5ace4567de2b43247ff03c4f7a2ae8",
         ),
     ];
 

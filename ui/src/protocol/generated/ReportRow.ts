@@ -2,6 +2,7 @@
 import type { ItemId } from "./ItemId";
 import type { ReportOutcome } from "./ReportOutcome";
 import type { ReportPr } from "./ReportPr";
+import type { Tier } from "./Tier";
 
 /**
  * One Item's line of the report.
@@ -32,4 +33,14 @@ reason: string | null,
  * Each write the Worker of an Item done without a PR reported (issue #90: an issue it
  * filed, by its URL), in its order; empty for the others.
  */
-writes: Array<string>, };
+writes: Array<string>, 
+/**
+ * The cell its own Worker's last session ran on (issue #107, `Route::ran_on`); `null` for
+ * an Item that never started.
+ */
+ranOn: Tier | null, 
+/**
+ * Whether `ranOn` is above its repository's ceiling as it stands now
+ * (`routing::above_ceiling`).
+ */
+aboveLimit: boolean, };

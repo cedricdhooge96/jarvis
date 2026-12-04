@@ -32,7 +32,9 @@
 //!   cards) and their median wait, the agents' sessions (the session logs' record) and
 //!   escalations (each route's count), the usage (the five-hour window's peak and the week's
 //!   rise while it ran, [`UsageMarks`]), one row per Item that ended (its PR, a blocked one's
-//!   reason, an Item done without a PR's why and writes, issue #90), and each worktree left
+//!   reason, an Item done without a PR's why and writes, issue #90; the cell its Worker last
+//!   ran on and whether it is above the ceiling, counted as the batch's check, issue #107), and
+//!   each worktree left
 //!   behind (a clean-up card's Keep, or a clean up that could
 //!   not run).
 //! - **The counts** ([`counts`]) each batch's chip reads (Ruling R15): its Items, those that
@@ -59,6 +61,8 @@ use super::plan_files;
 use super::plan_review::review_in_flight;
 use super::pr_merge;
 use super::question::Question;
+use super::repo_settings::bounds_of;
+use super::routing::{Route, Tier, above_ceiling};
 use super::start_card::{self, Admission};
 use super::worker::WorkerName;
 use super::workspace::{Batch, BatchState, Source, Usage};
@@ -143,6 +147,12 @@ pub struct ReportRow {
     /// Each write the Worker of an Item done without a PR reported (issue #90: an issue it
     /// filed, by its URL), in its order; empty for the others.
     pub writes: Vec<String>,
+    /// The cell its own Worker's last session ran on (issue #107, `Route::ran_on`); `null` for
+    /// an Item that never started.
+    pub ran_on: Option<Tier>,
+    /// Whether `ranOn` is above its repository's ceiling as it stands now
+    /// (`routing::above_ceiling`).
+    pub above_limit: bool,
 }
 
 /// What a done batch came to (board 6.3).
@@ -171,6 +181,9 @@ pub struct BatchReport {
     pub sessions: u32,
     /// The escalations it took.
     pub escalations: u32,
+    /// Its rows whose Worker's last session ran above the ceiling (issue #107: the batch's
+    /// check, `ReportRow.aboveLimit`).
+    pub above_limit: u32,
     /// The usage while it ran; `null` when none was read.
     pub usage: Option<UsagePeak>,
     /// One line per Item that ended.
@@ -800,6 +813,11 @@ pub fn reports(
         .collect()
 }
 
+/// Whether Item `id` started (Ruling R42): it has a Worker, or a session of it landed.
+fn started(state: &HudState, id: &ItemId, item: &Item) -> bool {
+    item.worker.is_some() || state.session_logs.iter().any(|record| record.item == *id)
+}
+
 /// The report of `batch` (see [`reports`]).
 fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) -> BatchReport {
     let each = outcomes(state, inbox, &batch.id);
@@ -807,6 +825,11 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
         .iter()
         .filter_map(|(id, item, outcome)| {
             let outcome = (*outcome)?;
+            let ran_on = item
+                .route
+                .as_ref()
+                .filter(|_| started(state, id, item))
+                .map(Route::ran_on);
             Some(ReportRow {
                 item: (*id).clone(),
                 title: item.title.clone(),
@@ -825,6 +848,9 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
                     .as_ref()
                     .map(|report| report.writes.clone())
                     .unwrap_or_default(),
+                ran_on,
+                above_limit: ran_on
+                    .is_some_and(|tier| above_ceiling(tier, &bounds_of(inbox, &item.repo))),
             })
         })
         .collect();
@@ -853,10 +879,7 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
             // Ruling R42: the Items that started (a Worker of it, or a session of it landed).
             starts: count(
                 each.iter()
-                    .filter(|(id, item, _)| {
-                        item.worker.is_some()
-                            || state.session_logs.iter().any(|record| record.item == **id)
-                    })
+                    .filter(|(id, item, _)| started(state, id, item))
                     .count(),
             ),
             ..decisions(state, inbox, &batch.id, &own)
@@ -874,6 +897,7 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
             .filter_map(|(_, item, _)| item.route.as_ref())
             .map(|route| u32::from(route.escalations()))
             .sum(),
+        above_limit: count(rows.iter().filter(|row| row.above_limit).count()),
         usage: batch.usage_marks.and_then(UsageMarks::peak),
         items: rows,
         left_behind: left_behind(state, &each),
@@ -1243,6 +1267,53 @@ mod tests {
         assert_eq!(report.items[0].pr.as_ref().map(|pr| pr.number), Some(120));
         assert_eq!(report.items[1].outcome, ReportOutcome::Skipped);
         assert_eq!(report.left_behind, Vec::<String>::new());
+    }
+
+    /// Issue #107: each row names the cell its Item's Worker last ran on, marked when it is above
+    /// the repository's ceiling; an Item that never started names none.
+    #[test]
+    fn each_row_names_the_cell_its_worker_ran_on_and_marks_one_above_the_ceiling() {
+        let ran =
+            |cell: &str| json!({"route": {"rated": "c2/medium", "current": cell, "ranOn": cell}});
+        let state = done_state(
+            &json!({
+                "acme-demo-1": item(1, "done", &ran("c3/high")),
+                "acme-demo-2": item(2, "done", &ran("c2/medium")),
+                "acme-demo-3": item(3, "skipped", &json!({})),
+            }),
+            &json!({
+                "sessionLogs": [
+                    {"item": "acme-demo-1", "repo": "acme/demo", "name": "gh-1", "sessions": ["s1"], "cleanedAt": 1_793_180_000_000_u64},
+                    {"item": "acme-demo-2", "repo": "acme/demo", "name": "gh-2", "sessions": ["s2"], "cleanedAt": 1_793_180_000_000_u64},
+                ],
+            }),
+        );
+        let inbox: BTreeMap<InboxId, InboxDoc> = [(
+            InboxId::new("1793534400901-settings-c").unwrap(),
+            serde_json::from_value(json!({"kind": "repoSettings", "repo": "acme/demo",
+                "workerFloor": "c1/medium", "workerCeiling": "c3/medium",
+                "at": "2026-11-01T12:30:00.000Z", "doneAt": "2026-11-01T12:30:00.000Z", "note": null}))
+            .unwrap(),
+        )]
+        .into_iter()
+        .collect();
+
+        let report = report_of(&state, &inbox);
+
+        let cells: Vec<_> = report
+            .items
+            .iter()
+            .map(|row| (row.ran_on.map(|tier| tier.to_string()), row.above_limit))
+            .collect();
+        assert_eq!(
+            cells,
+            [
+                (Some("c3/high".to_owned()), true),
+                (Some("c2/medium".to_owned()), false),
+                (None, false),
+            ]
+        );
+        assert_eq!(report.above_limit, 1);
     }
 
     /// "Left behind": a worktree the clean-up card's Keep kept, by the card's folder; one cleaned

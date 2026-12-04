@@ -321,6 +321,8 @@ pub(crate) fn held_out(
     // The own steps after the plan hold the first start, and the own steps' cards are asked
     // (P4 Task 5), before the usage hold and the pause, so their work waits as any work does.
     let patch = super::own_steps::routed(state, inbox, now, patch);
+    // Issue #77: a change that needs no manual QA asks its decision card.
+    let patch = super::qa_decision::asked(state, inbox, now, patch);
     let patch = paused_out(
         state,
         super::usage_hold::held_for_usage(state, inbox, now, patch),

@@ -521,6 +521,20 @@ fn the_limit_holds_the_class_and_the_effort_each() {
     }
 }
 
+/// Issue #107: a session above the ceiling is one whose class or effort is above the
+/// ceiling's; one below the floor is not above the limit (it spends less).
+#[test]
+fn a_cell_is_above_the_ceiling_by_its_class_or_its_effort() {
+    let medium = bounds("c2/medium", "c3/medium");
+    assert!(above_ceiling(t("c2/high"), &medium), "the effort");
+    assert!(above_ceiling(t("c4/low"), &medium), "the class");
+    assert!(
+        !above_ceiling(t("c3/medium"), &medium),
+        "the ceiling itself"
+    );
+    assert!(!above_ceiling(t("c1/low"), &medium), "below the floor");
+}
+
 /// A route whose Worker runs on `current` with `escalations` counted.
 fn route_on(current: &str, escalations: u8) -> Route {
     Route {

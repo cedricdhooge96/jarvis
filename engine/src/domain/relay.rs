@@ -815,7 +815,7 @@ pub(crate) fn queued_qa_answers<'a>(
 pub(crate) struct QaRelay {
     /// The answer doc relayed.
     pub doc: InboxId,
-    /// Its lines.
+    /// Its lines; none for the user's Skip QA (issue #77).
     pub lines: Vec<QaLine>,
     /// The other untaken answers to the same Question that read as QA results: superseded by
     /// this relay.
@@ -861,6 +861,10 @@ pub(crate) fn qa_relay(
         .iter()
         .filter(|(_, doc)| doc.done_at().is_none() && to_it(doc))
         .filter_map(|(id, doc)| match doc {
+            // Issue #77: Skip QA is an answer with no line: it relays as `qa: none`.
+            InboxDoc::Answer { answer, .. } if super::qa_need::is_skip(answer) => {
+                Some((id, doc, Vec::new()))
+            }
             InboxDoc::Answer { answer, .. } => Some((id, doc, qa_lines(answer).ok()?)),
             _ => None,
         })
@@ -888,6 +892,17 @@ pub(crate) fn qa_answer_text(lines: &[QaLine]) -> String {
         .join("\n")
 }
 
+/// The text a [`QaRelay`] resumes the Worker with: [`qa_answer_text`] of its lines, or, for
+/// the user's Skip QA (no line, issue #77), [`qa_none_text`] that the user skipped it.
+#[must_use]
+pub(crate) fn qa_relay_text(relay: &QaRelay) -> String {
+    if relay.lines.is_empty() {
+        qa_none_text(super::qa_need::YOU_SKIPPED)
+    } else {
+        qa_answer_text(&relay.lines)
+    }
+}
+
 /// The relay of the QA author's `none`: `qa: none, <sentence>`.
 #[must_use]
 pub(crate) fn qa_none_text(sentence: &str) -> String {
@@ -911,7 +926,7 @@ mod tests {
     use crate::domain::agents::{Turn, WaitingFor};
     use crate::domain::allow_list::SessionPermissions;
     use crate::domain::carry::examples::{item, question, state};
-    use crate::domain::cli_agent::{CliAgent, SessionLock};
+    use crate::domain::cli_agent::{AgentHooks, CliAgent, SessionLock};
     use crate::domain::examples::{at, cell, item_id};
     use crate::domain::held_call::{Grant, HeldCall, from_needs, from_transcript};
     use crate::domain::transcript::PendingCall;
@@ -980,7 +995,8 @@ mod tests {
             ]
             .map(str::to_owned)
             .into();
-            let settings = CliAgent::Claude.session_settings(Some(tier), &lock(), &[], &[]);
+            let settings =
+                CliAgent::Claude.session_settings(Some(tier), &lock(), &[], &[], AgentHooks::Off);
             let start: Vec<String> = with_settings(start, &settings);
             let started = start_argv(&gh17(), tier, CliAgent::Claude, &lock(), &auto());
             assert_eq!(started, start, "{word}");
@@ -1319,7 +1335,13 @@ mod tests {
             &rules,
         )
         .unwrap();
-        let settings = CliAgent::Claude.session_settings(Some(cell("c2/high")), &lock(), &[], &[]);
+        let settings = CliAgent::Claude.session_settings(
+            Some(cell("c2/high")),
+            &lock(),
+            &[],
+            &[],
+            AgentHooks::Off,
+        );
         assert_eq!(
             argv,
             [
@@ -1407,6 +1429,7 @@ mod tests {
             mode: PermissionMode::Ask,
             rules: vec!["Bash(npm test)".to_owned()],
             deny: Vec::new(),
+            hooks: crate::domain::cli_agent::AgentHooks::Off,
         };
         let argv = relay_argv(
             "sess-1",

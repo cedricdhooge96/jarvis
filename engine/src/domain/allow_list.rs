@@ -28,6 +28,7 @@
 
 use thiserror::Error;
 
+use super::cli_agent::AgentHooks;
 use super::repo_setup::{AllowEntry, AllowMatch, AllowSource, PermissionMode, ResolvedSetup};
 use super::setup_detect::proposed_entries;
 
@@ -221,7 +222,9 @@ fn rule_of(entry: &AllowEntry) -> String {
 
 /// What every argv that starts or resumes a session passes of its repository's permissions:
 /// `--permission-mode <mode_flag>`, the `permissions.allow` rules of its `--settings` and the
-/// deny rules its role adds to the session lock's (a Brainstorm session's, D7, C1).
+/// deny rules its role adds to the session lock's (a Brainstorm session's, D7, C1); and,
+/// beside them, whether the agent tool's own hooks may run in it (the machine's setting,
+/// issue #107: [`SessionPermissions::with_hooks`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPermissions {
     /// The permission mode.
@@ -231,6 +234,9 @@ pub struct SessionPermissions {
     /// The deny rules beside the session lock's (`brainstorm::SESSION_DENY`); empty for any
     /// other session.
     pub deny: Vec<String>,
+    /// Whether the agent tool's hooks run in the session (`--settings`' `disableAllHooks`);
+    /// off unless the machine's setting turns them on.
+    pub hooks: AgentHooks,
 }
 
 impl SessionPermissions {
@@ -241,7 +247,15 @@ impl SessionPermissions {
             mode: setup.permission_mode.value,
             rules: rules_of(setup),
             deny: Vec::new(),
+            hooks: AgentHooks::Off,
         }
+    }
+
+    /// These permissions with the agent tool's hooks as the machine's setting says (issue
+    /// #107, `inbox::agent_hooks`).
+    #[must_use]
+    pub fn with_hooks(self, hooks: AgentHooks) -> Self {
+        Self { hooks, ..self }
     }
 
     /// The permissions of `setup` for a session of `role` (none: an Item's own Worker): a
@@ -375,6 +389,7 @@ mod tests {
                 mode: PermissionMode::SafeAuto,
                 rules: Vec::new(),
                 deny: Vec::new(),
+                hooks: AgentHooks::Off,
             }
         );
     }

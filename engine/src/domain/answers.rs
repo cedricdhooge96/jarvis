@@ -49,6 +49,7 @@ use super::planner::{self, PlanApprover};
 use super::pr_merge::{self, MergeAnswer};
 use super::probe::followed_prs;
 use super::publish;
+use super::qa_need::{self, QaChoice};
 use super::question::{Question, YesNo};
 use super::relay::{self, NO_WORKER_NO_BRANCH, is_workers_question};
 use super::repo_asks::{is_reviewer, is_trust, take_repo_answer};
@@ -61,8 +62,8 @@ use super::routing::{self, Route, Trigger};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, ask_me, blocked_end, branch_card_answered,
     claim_card_answered, clean_up_work_of, clean_ups_ended, disputes, if_fails, noted,
-    planner_busy, pr_reads, review_card_answered, splits, stopped, taken, to_the_planner,
-    umbrella_reads,
+    planner_busy, pr_reads, qa_decision, review_card_answered, splits, stopped, taken,
+    to_the_planner, umbrella_reads,
 };
 use super::seeded;
 use super::setup_card::{self, CONFIRMED_IN_SETTINGS};
@@ -305,6 +306,10 @@ pub(crate) fn take_answer(
     // batch (a Brainstorm Item is often loose).
     if super::brainstorm::is_card(asked) {
         return take_brainstorm(state, inbox, (id, doc), question, asked, ctx);
+    }
+    // Issue #77: the QA decision card, before a Worker's Question (it has the Item's Worker).
+    if qa_need::is_card(question, asked) {
+        return take_qa_decision(state, inbox, (id, doc), question, asked, ctx, board);
     }
     if let Some(item) = workers_question(state, asked).or_else(|| qa_question_of(state, asked)) {
         let board = board.of_workers(state);
@@ -1533,6 +1538,35 @@ fn take_branch_card(
     Some(Taking::Taken(patch))
 }
 
+/// An answer to the QA decision card (`<item>-qa-need-<k>`, issue #77), in [`items_answer`]'s
+/// order: Skip QA or Run QA anyway goes to `rules::qa_decision::answered`; any other text is
+/// noted [`ONE_OF_ITS_OPTIONS`], the card left open; a card whose decision moved on
+/// [`SUPERSEDED`].
+fn take_qa_decision(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, doc): (&InboxId, &InboxDoc),
+    question: &QuestionId,
+    asked: &Question,
+    ctx: &WorkContext<'_>,
+    board: BoardCommit,
+) -> Option<Taking> {
+    let now = ctx.wake.now;
+    let (item_id, answer) = match items_answer(state, inbox, (id, doc), question, asked, board) {
+        Ok(found) => found,
+        Err(take) => return take.taking(id, doc, now),
+    };
+    let Some(choice) = QaChoice::read(answer) else {
+        return Some(noted(id, doc, now, Some(ONE_OF_ITS_OPTIONS)));
+    };
+    let Some(mut patch) = qa_decision::answered(state, inbox, item_id, question, choice, ctx)
+    else {
+        return Take::Noted(SUPERSEDED).taking(id, doc, now);
+    };
+    patch.inbox.extend(taken(id, doc, now, None));
+    Some(Taking::Taken(patch))
+}
+
 /// An answer to a claim card (`claim-<item>-<k>`, issue #12: another person's issue), in
 /// [`items_answer`]'s order: Yes or No goes to `rules::claim_card_answered`; other text is noted
 /// [`ANSWER_YES_OR_NO`].
@@ -2427,7 +2461,7 @@ fn to_the_items_worker(
         return to_a_workers_question(state, item, (id, doc), board, ctx, waiting);
     } else if answered_before(inbox, id, question, asked) {
         SUPERSEDED
-    } else if relay::qa_lines(answer).is_err() {
+    } else if relay::qa_lines(answer).is_err() && !qa_need::is_skip(answer) {
         relay::NOT_A_QA_RESULT
     } else {
         return to_a_workers_question(state, item, (id, doc), board, ctx, None);
