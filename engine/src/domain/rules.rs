@@ -10516,14 +10516,35 @@ impl WorkerRead<'_> {
         let line = relay::waits_for_turn(&self.name);
         let mut next = self.state.clone();
         let item = next.items.get_mut(self.id)?;
-        if item.next.as_deref() == Some(line.as_str()) {
-            return None;
-        }
         item.next = Some(line);
-        Some(Patch {
+        self.note_waiting_answers(item);
+        (next != *self.state).then(|| Patch {
             state: Some(next),
             ..Patch::default()
         })
+    }
+
+    /// The history line of each answer to the Worker's Question that waits for its turn to end
+    /// ([`relay::answer_waits_line`], issue #143), once since the Question was asked: an answer
+    /// whose first step was a tail read finds the Worker busy here, not in the take of its doc.
+    fn note_waiting_answers(&self, item: &mut Item) {
+        for (_, doc) in relay::queued(self.state, self.inbox, self.id) {
+            let InboxDoc::Answer {
+                question, answer, ..
+            } = doc
+            else {
+                continue;
+            };
+            let Some(asked) = self.state.questions.get(question) else {
+                continue;
+            };
+            let since = u64::try_from(asked.asked_at().epoch_millis()).ok();
+            item.add_once(
+                self.now,
+                relay::answer_waits_line(answer, &self.name),
+                since,
+            );
+        }
     }
 
     /// The queued docs a delivery after `patch` carries: those `patch` did not take, but a
@@ -10836,6 +10857,7 @@ impl WorkerRead<'_> {
         let item = next.items.get_mut(self.id)?;
         item.next = None;
         set_worker_state(item, WorkerState::Working);
+        self.note_waiting_answers(item);
         Some(Patch {
             state: Some(next),
             ..Patch::default()

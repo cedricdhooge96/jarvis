@@ -59,8 +59,8 @@ export type CellState = { word: CellWord; sub: CellSub | null; badge: "CP" | nul
  * `startInFlight`: the engine's fact that the Item's start is sent and its row has not shown (D7, Ruling R14).
  * `ratingInFlight`: the engine's fact that its rating is sent and not answered (board 4.5, Ruling R48).
  * `sessionIdle`: the engine read the Item's agent session and it runs no turn (issue #102, `itemViews[id].session`).
- * `relaying`: the user sent the Item's QA verdict and the engine has not relayed it to the Worker yet (issue #30,
- * `relayingItems`).
+ * `relaying`: the user sent the Item's QA verdict (issue #30) or an answer to its Worker's question (issue #143) and the
+ * engine has not relayed it to the Worker yet (`relayingItems`).
  */
 export type CellFacts = { asks: readonly ItemAskKind[]; hostDown: boolean; held: HeldReason | null; paused: boolean; startInFlight: boolean; ratingInFlight: boolean; sessionIdle: boolean; relaying: boolean };
 
@@ -146,7 +146,10 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
  * names no publish word, so PUBLISH is the HUD's), WORKING · QA PLAN while the QA author writes the tests before the QA
  * card (issue #30: never BLOCKED), all by `jarvisActs`, and WORKING · RELAYING while the user's sent QA verdict waits
  * for its relay to a Worker whose turn has ended (issue #30, the maintainer's decision of 2026-12-03: Jarvis's colour,
- * until the Worker's next turn starts; board 0.1 has no word for it, so RELAYING is the HUD's); then a done or skipped Item with no working
+ * until the Worker's next turn starts; board 0.1 has no word for it, so RELAYING is the HUD's; an answer to the Worker's
+ * own question waits the same way, issue #143, and at the review step only the engine's "runs the review" line is
+ * WORKING · REVIEW: otherwise the cell follows the Worker, IDLE while its session runs no turn, BLOCKED once its turn
+ * ended and nothing runs); then a done or skipped Item with no working
  * Worker reads its class, MERGED or SKIPPED (issue #114: its stopped Worker is no block); (5) a blocked or failed Worker, or a blocked
  * Item, that the engine holds, HELD with its reason (issue #30), else a blocked or failed Worker, BLOCKED; (6) a
  * working Worker, STARTING before its start lands, IDLE while the engine read its session and it runs no turn (issue

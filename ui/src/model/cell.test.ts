@@ -132,7 +132,7 @@ describe("cellState: one case per state of board 0.1", () => {
   // this step"): HELD with the hold's reason, its Worker blocked, never WORKING nor BLOCKED.
   test("a_review_the_usage_hold_or_the_pause_holds_is_held", () => {
     const atReview = { ...item, worker: { ...ON_HOST, state: "blocked" } as const, step: "review" as const };
-    expect(cellState({ ...atReview, next: "" }, NO_FACTS)).toEqual(state("WORKING", "REVIEW"));
+    expect(cellState({ ...atReview, next: `${linesJson.runsTheReview}a1b2c3d4e5f6` }, NO_FACTS)).toEqual(state("WORKING", "REVIEW"));
     const usage = { ...atReview, next: `${linesJson.usageAbove}95 %: reviews${linesJson.whenUsageDrops}` };
     expect(jarvisActs(usage)).toBeNull();
     expect(cellState(usage, NO_FACTS)).toEqual(state("HELD", "USAGE"));
@@ -374,18 +374,36 @@ describe("the flow's steps in the cell (user-flow P1 Task 13)", () => {
   });
 
   // P2 Task 15, Ruling R20 (board 0.1: the sub-word REVIEW). Jarvis acts while the Review step runs (`item.step`
-  // `review`), as at the checks and the publish: the engine keeps the Worker `blocked` then, and the cell reads
-  // WORKING · REVIEW whatever the Worker's state. A fix round keeps FIXING, whatever step it was asked at.
+  // `review` and the engine's "runs the review at <sha12>" line), as at the checks and the publish: the engine keeps
+  // the Worker `blocked` then. A fix round keeps FIXING, whatever step it was asked at.
   test("review_shows_working_review", () => {
-    const reviewing = { ...item, worker: { ...ON_HOST, state: "blocked" }, step: "review" } satisfies Pick<Item, "class" | "worker" | "pr" | "next" | "step">;
+    const RUNS = `${linesJson.runsTheReview}a1b2c3d4e5f6`;
+    const reviewing = { ...item, worker: { ...ON_HOST, state: "blocked" }, step: "review", next: RUNS } satisfies Pick<Item, "class" | "worker" | "pr" | "next" | "step">;
     expect(cellState(reviewing, NO_FACTS)).toEqual(state("WORKING", "REVIEW"));
-    expect(cellState({ ...reviewing, worker: ON_HOST }, NO_FACTS)).toEqual(state("WORKING", "REVIEW"));
     expect(cellState({ ...reviewing, class: "cherry-pick" }, NO_FACTS)).toEqual(state("WORKING", "REVIEW", "CP"));
     // The review's fix round: the Worker fixes.
-    expect(cellState({ ...reviewing, worker: ON_HOST, step: "fixRound" }, NO_FACTS)).toEqual(state("WORKING", "FIXING"));
+    expect(cellState({ ...reviewing, worker: ON_HOST, step: "fixRound", next: "" }, NO_FACTS)).toEqual(state("WORKING", "FIXING"));
     // An ask still comes first; a host that is down wins over the review.
     expect(cellState(reviewing, facts({ asks: ["question"] }))).toEqual(state("QUESTION"));
     expect(cellState(reviewing, facts({ hostDown: true }))).toEqual(state("MACHINE DOWN"));
+  });
+
+  // Issue #143: the cell follows the Worker. At the review step, with no review running, a Worker that works is
+  // WORKING only while its session runs a turn (the same words as at any step), IDLE while the session runs none; a
+  // Worker whose turn ended and nothing runs is BLOCKED; a sent answer that waits for its relay is RELAYING.
+  test("at_the_review_step_with_no_review_running_the_cell_follows_the_worker", () => {
+    const atReview = { ...item, worker: ON_HOST, step: "review", next: "" } satisfies Pick<Item, "class" | "worker" | "pr" | "next" | "step">;
+    expect(cellState(atReview, NO_FACTS)).toEqual(state("WORKING", "BUILDING"));
+    expect(cellState(atReview, facts({ sessionIdle: true }))).toEqual(state("IDLE"));
+    // A stale "runs the review" line does not make a Worker that works into a review.
+    const stale = { ...atReview, next: `${linesJson.runsTheReview}a1b2c3d4e5f6` };
+    expect(cellState(stale, facts({ sessionIdle: true }))).toEqual(state("IDLE"));
+    const ended = { ...atReview, worker: { ...ON_HOST, state: "blocked" } } satisfies Pick<Item, "class" | "worker" | "pr" | "next" | "step">;
+    expect(cellState(ended, NO_FACTS)).toEqual(state("BLOCKED"));
+    expect(cellState({ ...ended, next: "waits for your answer" }, NO_FACTS)).toEqual(state("BLOCKED"));
+    expect(cellState(ended, facts({ relaying: true }))).toEqual(state("WORKING", "RELAYING"));
+    expect(jarvisActs(ended)).toBeNull();
+    expect(jarvisActText(ended)).toBeNull();
   });
 
   // A review block keeps the step, and is BLOCKED: its `next` line (the plan's "review did not run: …" and "review
@@ -398,8 +416,10 @@ describe("the flow's steps in the cell (user-flow P1 Task 13)", () => {
   });
 
   test("Jarvis reviews: its words in the next move", () => {
-    expect(jarvisActs({ step: "review", next: "", pr: null, worker: ON_HOST })).toBe("REVIEW");
-    expect(jarvisActText({ step: "review", next: "", pr: null, worker: ON_HOST })).toBe("Jarvis reviews the commit");
+    const worker = { ...ON_HOST, state: "blocked" } as const;
+    const next = `${linesJson.runsTheReview}a1b2c3d4e5f6`;
+    expect(jarvisActs({ step: "review", next, pr: null, worker })).toBe("REVIEW");
+    expect(jarvisActText({ step: "review", next, pr: null, worker })).toBe("Jarvis reviews the commit");
     expect(jarvisActs({ step: "review", next: "review did not run: no reviewer", pr: null, worker: ON_HOST })).toBeNull();
   });
 
@@ -408,8 +428,8 @@ describe("the flow's steps in the cell (user-flow P1 Task 13)", () => {
     for (const lead of [linesJson.reviewDidNotRun, linesJson.reviewStillFinds]) {
       expect(jarvisActs({ step: "review", next: `${lead}x`, pr: null, worker: ON_HOST }), lead).toBeNull();
     }
-    // Any other line at the step is the review running, the engine's own "runs the review at <sha12>" too.
-    expect(jarvisActs({ step: "review", next: `${linesJson.runsTheReview}a1b2c3d4e5f6`, pr: null, worker: ON_HOST })).toBe("REVIEW");
+    // The review runs on the engine's own "runs the review at <sha12>" line, with the Worker's turn ended.
+    expect(jarvisActs({ step: "review", next: `${linesJson.runsTheReview}a1b2c3d4e5f6`, pr: null, worker: { ...ON_HOST, state: "blocked" } })).toBe("REVIEW");
   });
 
   // Task 7, Ruling R20: a Review step's fix round (`RoundCause::Reviewer`, on a PR too) is the Worker's: WORKING ·

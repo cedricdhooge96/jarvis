@@ -1633,6 +1633,35 @@ fn an_answer_that_waits_for_the_workers_turn_writes_its_line_once() {
     assert!(again.is_none(), "taken again: nothing new, {again:?}");
 }
 
+/// Issue #143: the answer's first step is a tail read of the ended Worker, and that read finds
+/// the Worker busy (its turn runs again). The answer waits for that turn to end, and its
+/// history line says so, once: not only a later take of the answer writes it.
+#[test]
+fn an_answer_whose_tail_read_finds_the_worker_busy_writes_its_waits_line_once() {
+    let (asked, inbox, _) = answered_in_review();
+    let line = "answered: Rewrite it without utils.html. (waits for gh-15's turn to end)";
+    let busy = worker_result(
+        ITEM,
+        WorkerEvent::Row {
+            row: Some(row_of("working", Some("busy"), None)),
+            tail: None,
+            needs: None,
+        },
+    );
+
+    let patch = apply_at(&asked, &inbox, &busy).expect("the busy read is acted on");
+
+    assert!(patch.inbox.is_empty(), "the answer stays queued");
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, line), 1);
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Working);
+    // Read again, still busy: nothing new is written.
+    let again = apply_at(&next, &inbox, &busy)
+        .and_then(|patch| patch.state)
+        .unwrap_or(next);
+    assert_eq!(lines_of(&again, ITEM, line), 1);
+}
+
 /// The Worker's free-text question of issue #143.
 const FOOTER: &str =
     "QUESTION: Do I keep the footer code as it is, or rewrite it without utils.html?";
