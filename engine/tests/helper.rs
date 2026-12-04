@@ -390,21 +390,22 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
 /// `startedWithoutShellPath`) goes with engine 0.7.2. Issue #67 changed what a `read` reads (the
 /// helper's stage folder too, for an automated QA run's screenshots), not a frame: engine 0.7.3,
 /// helper 8. Issue #74 changed what a `clone` does (a failed clone's half-made folder is removed
-/// before its `exit`), not a frame: engine 0.7.4, still helper 8.
+/// before its `exit`), not a frame: engine 0.7.4, still helper 8. Helper 9 (issue #96: the
+/// `transcript` frame's `since`, its reply's `tokens`, `since` and `countedTo`) goes with engine 0.7.5.
 #[test]
-fn the_version_is_0_7_4_and_helper_8() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.4", 8));
+fn the_version_is_0_7_5_and_helper_9() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.5", 9));
 }
 
 #[test]
-fn hello_answers_protocol_8() {
+fn hello_answers_protocol_9() {
     let host = Host::new();
     let mut helper = host.helper(&[]);
     let reply = helper.ask(&json!({"type": "hello", "id": "h", "protocol": HELPER_PROTOCOL}));
     assert_eq!(
         reply,
         json!({
-            "type": "hello", "id": "h", "protocol": 8,
+            "type": "hello", "id": "h", "protocol": 9,
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH
         })
@@ -2133,7 +2134,7 @@ fn transcript_finds_the_file_by_slug_then_by_session_id_and_reads_only_the_tail(
     assert_eq!(
         reply,
         json!({"type": "transcript", "id": "t1", "found": true,
-               "lastText": "Reading the issue.", "pending": null, "ended": false})
+               "lastText": "Reading the issue.", "pending": null, "ended": false, "tokens": 0})
     );
     let reply = helper.ask(&transcript("t2", "sess-2", &cwd));
     assert_eq!(reply["lastText"], "Found by its id.", "{reply}");
@@ -2190,6 +2191,48 @@ fn transcript_finds_the_file_by_slug_then_by_session_id_and_reads_only_the_tail(
     assert_eq!(reply["pending"], Value::Null, "{reply}");
 }
 
+/// Issue #96: the tail counts each message's tokens once, and with `since` only the messages
+/// written after it (a resumed session's copy of the earlier ones keeps their times).
+#[test]
+fn transcript_counts_the_tokens_after_since() {
+    let host = Host::new();
+    let cwd = host.clone_dir();
+    let file = host.path(&format!("config/projects/{}/sess-1.jsonl", slug(&cwd)));
+    let used = |id: &str, at: &str| {
+        json!({"type": "assistant", "timestamp": at, "message": {"id": id,
+            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 90,
+                "cache_read_input_tokens": 800, "output_tokens": 100,
+                "cache_creation": {"ephemeral_5m_input_tokens": 90}},
+            "content": [{"type": "text", "text": "x"}]}})
+    };
+    let (t1, t2) = ("2026-12-03T10:00:00.000Z", "2026-12-03T10:05:00.000Z");
+    put(
+        &file,
+        &format!(
+            "{}\n{}\n{}\n",
+            used("m1", t1),
+            used("m1", t1),
+            used("m2", t2)
+        ),
+    );
+    let mut helper = host.helper(&[]);
+
+    let all = helper.ask(&transcript("t1", "sess-1", &cwd));
+    assert_eq!(
+        (all["tokens"].clone(), all["countedTo"].clone()),
+        (json!(2000), json!(t2)),
+        "{all}"
+    );
+    let mut since = transcript("t2", "sess-1", &cwd);
+    since["since"] = json!(t1);
+    let after = helper.ask(&since);
+    assert_eq!(
+        (after["tokens"].clone(), after["since"].clone()),
+        (json!(1000), json!(t1)),
+        "{after}"
+    );
+}
+
 #[test]
 fn transcript_of_an_unknown_session_is_not_found() {
     let host = Host::new();
@@ -2198,7 +2241,7 @@ fn transcript_of_an_unknown_session_is_not_found() {
     assert_eq!(
         reply,
         json!({"type": "transcript", "id": "t1", "found": false, "lastText": null, "pending": null,
-               "ended": false})
+               "ended": false, "tokens": 0})
     );
     // A sessionId names a file: one that is no `claude` id is refused.
     let reply = helper.ask(&transcript("t2", "../x", &host.clone_dir()));

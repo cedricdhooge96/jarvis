@@ -577,6 +577,7 @@ pub(super) fn polled_with(
                 last_text: Some(last_text.to_owned()),
                 ended: pending.is_none(),
                 pending: pending.map(|call| serde_json::from_value(call).unwrap()),
+                ..TranscriptTail::default()
             }),
             needs: needs.map(str::to_owned),
         },
@@ -931,6 +932,7 @@ pub(super) fn relayed_with(
                 last_text: Some("Needs a package.".to_owned()),
                 ended: pending.is_none(),
                 pending: pending.map(|call| serde_json::from_value(call).unwrap()),
+                ..TranscriptTail::default()
             }),
             needs: needs.map(str::to_owned),
         },

@@ -82,6 +82,47 @@ fn batch_of(state: &HudState) -> &crate::domain::Batch {
     &state.workspace.batches[&first_batch()]
 }
 
+/// Issue #96: the report shows each Item's tokens and its steps', and the batch's total.
+#[test]
+fn the_report_shows_the_tokens_per_item_and_per_step() {
+    use crate::domain::flow_step::BuiltInStep;
+    use crate::domain::token_use::StepTokens;
+    let (mut state, inbox) = list();
+    merge(&mut state, "acme-demo-1");
+    merge(&mut state, "acme-demo-2");
+    let tokens = &mut state.items.get_mut(&item_id("acme-demo-1")).unwrap().tokens;
+    tokens.steps.insert(BuiltInStep::Implement, 900);
+    tokens.steps.insert(BuiltInStep::Plan, 100);
+    let done = after(&state, &any_commit(&state, &inbox));
+    let report = &batch_report::reports(&done, &inbox)[&first_batch()];
+    assert_eq!(report.tokens, 1000);
+    let row = |id: &str| {
+        report
+            .items
+            .iter()
+            .find(|row| row.item == item_id(id))
+            .unwrap()
+    };
+    assert_eq!(row("acme-demo-1").tokens, 1000);
+    assert_eq!(
+        row("acme-demo-1").steps,
+        [
+            StepTokens {
+                step: BuiltInStep::Plan,
+                tokens: 100
+            },
+            StepTokens {
+                step: BuiltInStep::Implement,
+                tokens: 900
+            },
+        ]
+    );
+    assert_eq!(
+        (row("acme-demo-2").tokens, row("acme-demo-2").steps.len()),
+        (0, 0)
+    );
+}
+
 #[test]
 fn a_hand_picked_batch_ends_when_every_item_is_merged() {
     let (mut state, inbox) = list();

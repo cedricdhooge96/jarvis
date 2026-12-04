@@ -536,12 +536,27 @@ impl HostClient {
         session_id: &str,
         cwd: &Path,
     ) -> Result<TranscriptTail, HostError> {
+        self.transcript_since(session_id, cwd, None).await
+    }
+
+    /// [`HostClient::transcript`], its tokens counted after `since` (issue #96).
+    ///
+    /// # Errors
+    /// As [`HostClient::transcript`].
+    pub async fn transcript_since(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        since: Option<&str>,
+    ) -> Result<TranscriptTail, HostError> {
         let (session_id, cwd) = (session_id.to_owned(), cwd.to_path_buf());
+        let since = since.map(str::to_owned);
         match self
             .call(|id| HelperRequest::Transcript {
                 id,
                 session_id,
                 cwd,
+                since,
             })
             .await?
         {

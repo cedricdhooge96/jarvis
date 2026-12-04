@@ -1932,6 +1932,7 @@ fn gone(last_text: &str) -> WorkResult {
                 last_text: Some(last_text.to_owned()),
                 ended: true,
                 pending: None,
+                ..TranscriptTail::default()
             }),
             needs: None,
         },

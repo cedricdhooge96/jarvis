@@ -222,6 +222,8 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
         json!({"sha": "abc", "need": "none", "reason": "test files only"}),
     )?);
     item.left_blocked = true;
+    item.tokens =
+        of(json!({"steps": {"implement": 1200}, "countedTo": "2026-12-03T10:00:00.000Z"}))?;
     let tier = json!("c2/high");
     item.route = Some(of(json!({"rated": tier, "current": tier}))?);
     item.plan = Some(of(json!({"text": "THE PLAN TEXT"}))?);

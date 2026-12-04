@@ -442,6 +442,7 @@ fn a_third_hold_after_an_allow_in_safe_auto_asks_again() {
                     last_text: Some("Needs a package.".to_owned()),
                     pending: Some(serde_json::from_value(install()).unwrap()),
                     ended: false,
+                    ..TranscriptTail::default()
                 }),
                 needs: None,
             },

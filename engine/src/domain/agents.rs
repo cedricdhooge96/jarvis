@@ -954,6 +954,7 @@ mod tests {
                 input: json!({}),
                 cwd: None,
             }),
+            ..TranscriptTail::default()
         }
     }
 
