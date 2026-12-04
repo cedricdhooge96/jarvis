@@ -39,6 +39,7 @@ pub mod archive;
 mod clock;
 mod file;
 mod fixture;
+mod jsonl;
 pub(crate) mod p4;
 pub mod routing_log;
 

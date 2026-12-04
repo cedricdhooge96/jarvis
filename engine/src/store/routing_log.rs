@@ -6,7 +6,9 @@
 //! snapshot, frame or gateway answer carries it. It rotates (bounded resources, Task 4): an
 //! append that would take `routing.jsonl` past [`ROTATE_AT`] first renames it to
 //! `routing.jsonl.1` (and `.1` to `.2`, `.2` to `.3`; the old `.3` is deleted), so the log never
-//! holds more than [`KEEP_FILES`] older files and the live one. A line holds only what its event names (an Item, a repository,
+//! holds more than [`KEEP_FILES`] older files and the live one. The rotating append is
+//! [`jsonl::append_rotating`], which the archive shares; a rotation that fails is a `warn!` and
+//! the lines are appended to the live file all the same (ruling R10). A line holds only what its event names (an Item, a repository,
 //! cells, signals, times and words of the routing's own): no issue text, prompt, answer or token.
 //!
 //! The rules return their lines as data with a commit's [`Patch`](crate::domain::Patch); the
@@ -21,10 +23,10 @@
 //! engine off the folder, and the store's one owner (the actor) is the one writer, so there is
 //! no lock of its own.
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io;
 use std::path::Path;
 
+use super::jsonl::{self, Limits};
 use crate::domain::routing::RoutingLine;
 
 /// The log's file name, in the data folder.
@@ -57,59 +59,16 @@ fn append_within(dir: &Path, lines: &[RoutingLine], rotate_at: u64) -> io::Resul
         serde_json::to_writer(&mut bytes, line).map_err(io::Error::from)?;
         bytes.push(b'\n');
     }
-    let live = dir.join(ROUTING_LOG);
-    let size = match std::fs::metadata(&live) {
-        Ok(meta) => meta.len(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-        Err(error) => return Err(error),
-    };
-    // An empty file is never rotated: a write that alone passes the limit still lands whole.
-    if size > 0 && size.saturating_add(bytes.len() as u64) > rotate_at {
-        rotate(dir)?;
-    }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .append(true)
-        .open(&live)?;
-    if !ends_a_line(&mut file)? {
-        bytes.insert(0, b'\n');
-    }
-    file.write_all(&bytes)
-}
-
-/// The name of rotated file `n` (`routing.jsonl.<n>`), in `dir`.
-fn rotated(dir: &Path, n: usize) -> std::path::PathBuf {
-    dir.join(format!("{ROUTING_LOG}.{n}"))
-}
-
-/// Renames the live file to `.1`, `.1` to `.2` and so on; the file that would become
-/// `.<KEEP_FILES + 1>` is deleted first. A file that is not there is skipped.
-fn rotate(dir: &Path) -> io::Result<()> {
-    skip_missing(std::fs::remove_file(rotated(dir, KEEP_FILES)))?;
-    for n in (1..KEEP_FILES).rev() {
-        skip_missing(std::fs::rename(rotated(dir, n), rotated(dir, n + 1)))?;
-    }
-    skip_missing(std::fs::rename(dir.join(ROUTING_LOG), rotated(dir, 1)))
-}
-
-/// `result`, except that a missing file is no error.
-fn skip_missing(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
-    }
-}
-
-/// Whether `file` is empty or its last byte ends a line: else a crash cut its last line short.
-fn ends_a_line(file: &mut File) -> io::Result<bool> {
-    if file.metadata()?.len() == 0 {
-        return Ok(true);
-    }
-    file.seek(SeekFrom::End(-1))?;
-    let mut last = [0_u8];
-    file.read_exact(&mut last)?;
-    Ok(last[0] == b'\n')
+    jsonl::append_rotating(
+        dir,
+        ROUTING_LOG,
+        bytes,
+        Limits {
+            rotate_at,
+            keep: KEEP_FILES,
+            durable: false,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -329,6 +288,28 @@ mod tests {
         assert_eq!(text("routing.jsonl.3"), "two\n");
         assert_eq!(read(dir.path()).lines().count(), 1);
         assert!(!path("routing.jsonl.4").exists());
+    }
+
+    /// Ruling R10: a rotation that fails loses no line. A folder where the oldest rotated file
+    /// belongs makes deleting it fail; the lines still land in the live file.
+    #[test]
+    fn a_failed_rotation_still_appends() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let line = first().at(&at());
+        append_within(dir.path(), std::slice::from_ref(&line), 1).unwrap();
+        std::fs::create_dir_all(
+            dir.path()
+                .join(format!("{ROUTING_LOG}.{KEEP_FILES}/inside")),
+        )
+        .unwrap();
+
+        append_within(dir.path(), std::slice::from_ref(&line), 1).unwrap();
+
+        assert_eq!(
+            read(dir.path()).lines().count(),
+            2,
+            "both lines are in the live file"
+        );
     }
 
     #[test]

@@ -7,24 +7,29 @@
 //! `{id, item}` with the Item whole, as the store held it. A done batch is one line with all its
 //! Items; the loose Items of one commit are one line. The line is written before the commit that
 //! takes the work out of `store.json`, so a crash between the two leaves the work in both, never
-//! in neither; the next Board commit archives it again (a line twice, never a line lost).
+//! in neither; the next Board commit archives it again (a line twice, never a line lost). The
+//! line is flushed to disk before [`append`] returns (`sync_data`), and so is the folder entry
+//! when the append made the file, a rotation renamed it, or it made the `archive/` folder: the
+//! commit that follows fsyncs `store.json`, so a power cut after it cannot lose the work.
 //!
-//! The file rotates as the routing log does ([`routing_log`](super::routing_log)): an append that
-//! would take it past [`ROTATE_AT`] first renames it to `archive.jsonl.1` (and `.1` to `.2` and so
-//! on; the old `.5` is deleted), so the archive never holds more than [`KEEP_FILES`] older files
-//! and the live one, and an empty file is never rotated. A rotation that fails is a `warn!` on
-//! stderr and the line is appended to the live file all the same: no line is lost.
+//! The file rotates as the routing log does ([`routing_log`](super::routing_log); both call
+//! [`jsonl::append_rotating`]): an append that would take it past [`ROTATE_AT`] first renames it
+//! to `archive.jsonl.1` (and `.1` to `.2` and so on; the old `.5` is deleted), so the archive
+//! never holds more than [`KEEP_FILES`] older files and the live one, and an empty file is never
+//! rotated. A rotation that fails is a `warn!` on stderr and the line is appended to the live
+//! file all the same: no line is lost.
 //!
 //! The engine never reads the archive back and never sends it: no snapshot, frame or gateway
 //! answer carries it. A crash can cut the last line short; the next append starts on a new line.
 //! The engine owns the folder: the data folder's lock keeps a second engine off it.
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 
 use serde::Serialize;
 
+use super::file;
+use super::jsonl::{self, Limits};
 use crate::domain::batch_report::BatchReport;
 use crate::domain::{Batch, Item, ItemId};
 
@@ -87,75 +92,30 @@ fn append_within(
     let mut bytes = serde_json::to_vec(&entry).map_err(io::Error::from)?;
     bytes.push(b'\n');
     let folder = dir.join(ARCHIVE_DIR);
+    let new_folder = !folder.exists();
     std::fs::create_dir_all(&folder)?;
-    let live = folder.join(ARCHIVE_FILE);
-    let size = match std::fs::metadata(&live) {
-        Ok(meta) => meta.len(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-        Err(error) => return Err(error),
-    };
-    // An empty file is never rotated: a line that alone passes the limit still lands whole.
-    if size > 0
-        && size.saturating_add(bytes.len() as u64) > rotate_at
-        && let Err(error) = rotate(&folder)
-    {
-        tracing::warn!(
-            file = %live.display(),
-            %error,
-            "the archive could not be rotated; the line is appended to the live file"
-        );
+    jsonl::append_rotating(
+        &folder,
+        ARCHIVE_FILE,
+        bytes,
+        Limits {
+            rotate_at,
+            keep: KEEP_FILES,
+            durable: true,
+        },
+    )?;
+    if new_folder {
+        // The new folder's entry in the data folder.
+        file::sync_parent(&folder)?;
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .append(true)
-        .open(&live)?;
-    if !ends_a_line(&mut file)? {
-        bytes.insert(0, b'\n');
-    }
-    file.write_all(&bytes)
-}
-
-/// The name of rotated file `n` (`archive.jsonl.<n>`), in `folder`.
-fn rotated(folder: &Path, n: usize) -> PathBuf {
-    folder.join(format!("{ARCHIVE_FILE}.{n}"))
-}
-
-/// Renames the live file to `.1`, `.1` to `.2` and so on; the file that would become
-/// `.<KEEP_FILES + 1>` is deleted first. A file that is not there is skipped.
-fn rotate(folder: &Path) -> io::Result<()> {
-    skip_missing(std::fs::remove_file(rotated(folder, KEEP_FILES)))?;
-    for n in (1..KEEP_FILES).rev() {
-        skip_missing(std::fs::rename(rotated(folder, n), rotated(folder, n + 1)))?;
-    }
-    skip_missing(std::fs::rename(
-        folder.join(ARCHIVE_FILE),
-        rotated(folder, 1),
-    ))
-}
-
-/// `result`, except that a missing file is no error.
-fn skip_missing(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
-    }
-}
-
-/// Whether `file` is empty or its last byte ends a line: else a crash cut its last line short.
-fn ends_a_line(file: &mut File) -> io::Result<bool> {
-    if file.metadata()?.len() == 0 {
-        return Ok(true);
-    }
-    file.seek(SeekFrom::End(-1))?;
-    let mut last = [0_u8];
-    file.read_exact(&mut last)?;
-    Ok(last[0] == b'\n')
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
+
+    use std::path::PathBuf;
 
     use super::*;
     use crate::domain::HudState;
@@ -167,6 +127,11 @@ mod tests {
     fn item(n: u32) -> (ItemId, Item) {
         let item = crate::domain::carry::examples::item("acme/demo", n, "done");
         (ItemId::new(format!("acme-demo-{n}")).unwrap(), item)
+    }
+
+    /// The name of rotated file `n`, in `folder`.
+    fn rotated(folder: &Path, n: usize) -> PathBuf {
+        folder.join(format!("{ARCHIVE_FILE}.{n}"))
     }
 
     fn live_lines(dir: &Path) -> Vec<Value> {
