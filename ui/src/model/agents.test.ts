@@ -22,6 +22,11 @@ describe("the counts line", () => {
     expect(line.waits).toBe(0);
   });
 
+  test("a cell waiting for a reviewer (issue #128's word) counts as on others", () => {
+    const line = lineCounts([cell("WAITING FOR"), cell("ON OTHERS")]);
+    expect(line).toEqual({ "needs-you": 0, working: 0, others: 2, waits: 0, problem: 0 });
+  });
+
   test("a PR whose checks Jarvis runs is waiting, not on others", () => {
     expect(lineCounts([cell("PR · CI")])).toMatchObject({ others: 0, waits: 1 });
   });
