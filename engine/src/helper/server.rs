@@ -10,7 +10,9 @@
 //! its own task and comes back to the loop, which updates the state before the reply is
 //! queued: a reply the controller reads is always in force. One writer task writes the
 //! frames. When stdin ends, every running call is stopped at once (TERM, [`GRACE`], KILL; see
-//! `exec`) and the helper waits for them together, then exits 0.
+//! `exec`) and the helper waits for them together, then exits 0. With `--owner` (Unix) each running
+//! call's group is also written to a file (`pids`) and deleted at the call's end, and the groups the files
+//! of a helper that was killed name are stopped in the background at the start.
 //!
 //! Stdout carries frames only, and nothing logs a frame's contents: the token and the
 //! output of `claude auth status` (its email and organisation) never reach the log.
@@ -34,6 +36,8 @@ use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use super::clones::{self, CloneScan};
 use super::command::{self, Begun};
 use super::exec::{self, Group, KillOnDrop, Limits, Refusal, Sink};
+#[cfg(unix)]
+use super::pids;
 use super::probe::{self, ProbedTool, ToolOverrides};
 use super::transcript::Transcripts;
 use super::{clone, install, login, ports, procs, read, room, serve, stage, trust};
@@ -83,11 +87,13 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    run_until(input, output, grace, std::future::pending()).await
+    run_until(input, output, grace, std::future::pending(), None).await
 }
 
 /// [`run`], which also exits as on the end of `input` once `stop` resolves: the binary's
-/// SIGTERM (Ruling B-T3a).
+/// SIGTERM (Ruling B-T3a). With an `owner` (`--owner`, Unix) it writes a file for each running
+/// call and, at its start, stops the groups the files of a helper that died name (`pids`);
+/// with none it does neither.
 ///
 /// # Errors
 /// As [`run`].
@@ -96,6 +102,30 @@ pub async fn run_until<R, W>(
     output: W,
     grace: Duration,
     stop: impl Future<Output = ()>,
+    owner: Option<&str>,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let pids = owner.and_then(|owner| helper_state_dir().map(|state| (state, owner)));
+    run_in(
+        input,
+        output,
+        grace,
+        stop,
+        pids.as_ref().map(|(s, o)| (s.as_path(), *o)),
+    )
+    .await
+}
+
+/// [`run_until`] with the state folder it records calls in, and the owner.
+async fn run_in<R, W>(
+    input: R,
+    output: W,
+    grace: Duration,
+    stop: impl Future<Output = ()>,
+    pids: Option<(&Path, &str)>,
 ) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -119,7 +149,15 @@ where
         transcripts: Arc::default(),
         command_path: Arc::default(),
         windows_drive: Arc::default(),
+        #[cfg(unix)]
+        pids: None,
     };
+    #[cfg(unix)]
+    if let Some((state, owner)) = pids {
+        server.watch_pids(pids::dir_of(state, owner));
+    }
+    #[cfg(not(unix))]
+    let _ = pids;
     let mut lines = LineReader::new(input, MAX_LINE_BYTES);
     let (result, writer) = loop {
         tokio::select! {
@@ -230,6 +268,10 @@ struct Server {
     /// In WSL, the Windows drive of the distro's disk, read in the background from the first
     /// `room` on, until a read answers.
     windows_drive: Arc<Mutex<room::WindowsDrive>>,
+    /// Where each running call's group is recorded (`pids`), for a new helper to stop if this
+    /// one dies; none without `--owner`.
+    #[cfg(unix)]
+    pids: Option<PathBuf>,
 }
 
 impl Server {
@@ -656,14 +698,7 @@ impl Server {
         })
         .await;
         let (stop, stopped) = oneshot::channel();
-        self.calls.insert(
-            id.clone(),
-            Call {
-                group: Arc::clone(&served.group),
-                stop: Some(stop),
-                input: None,
-            },
-        );
+        self.hold(&id, &served.group, stop, None);
         let grace = self.grace;
         self.spawn(async move {
             let reply = serve::run(id.clone(), served, grace, stopped).await;
@@ -725,14 +760,7 @@ impl Server {
         };
         tracing::debug!(id, args = call.argv.len().saturating_sub(1), "command");
         let (stop, stopped) = oneshot::channel();
-        self.calls.insert(
-            id.clone(),
-            Call {
-                group: Arc::clone(&started.group),
-                stop: Some(stop),
-                input: None,
-            },
-        );
+        self.hold(&id, &started.group, stop, None);
         let limits = Limits {
             timeout: Duration::from_millis(call.timeout_ms),
             grace: self.grace,
@@ -768,14 +796,7 @@ impl Server {
             }
         };
         let (stop, stopped) = oneshot::channel();
-        self.calls.insert(
-            id.clone(),
-            Call {
-                group: Arc::clone(&started.group),
-                stop: Some(stop),
-                input: None,
-            },
-        );
+        self.hold(&id, &started.group, stop, None);
         let (frames, grace) = (self.frames.clone(), self.grace);
         self.spawn(async move {
             let reply = install::run(id.clone(), started, grace, stopped, frames).await;
@@ -804,14 +825,7 @@ impl Server {
         };
         let (stop, stopped) = oneshot::channel();
         let (input, codes) = mpsc::unbounded_channel();
-        self.calls.insert(
-            id.clone(),
-            Call {
-                group: Arc::clone(&started.group),
-                stop: Some(stop),
-                input: stdin.is_some().then_some(input),
-            },
-        );
+        self.hold(&id, &started.group, stop, stdin.is_some().then_some(input));
         let (frames, grace) = (self.frames.clone(), self.grace);
         self.spawn(async move {
             let run = login::Run {
@@ -877,14 +891,7 @@ impl Server {
             }
         };
         let (stop, stopped) = oneshot::channel();
-        self.calls.insert(
-            id.clone(),
-            Call {
-                group: Arc::clone(&started.group),
-                stop: Some(stop),
-                input: None,
-            },
-        );
+        self.hold(&id, &started.group, stop, None);
         let grace = self.grace;
         self.spawn(async move {
             let reply = clone::run(id.clone(), started, planned, grace, stopped).await;
@@ -913,14 +920,7 @@ impl Server {
             }
         };
         let (stop, stopped) = oneshot::channel();
-        self.calls.insert(
-            id.clone(),
-            Call {
-                group: Arc::clone(&started.group),
-                stop: Some(stop),
-                input: None,
-            },
-        );
+        self.hold(&id, &started.group, stop, None);
         let limits = Limits {
             timeout: Duration::from_millis(call.timeout_ms),
             grace: self.grace,
@@ -932,12 +932,66 @@ impl Server {
         });
     }
 
+    /// Holds the running call `id`, so `cancel` and the exit find it, and records its group
+    /// where a new helper finds it if this one dies (`pids`).
+    fn hold(
+        &mut self,
+        id: &str,
+        group: &Arc<Group>,
+        stop: oneshot::Sender<()>,
+        input: Option<mpsc::UnboundedSender<String>>,
+    ) {
+        #[cfg(unix)]
+        if let (Some(dir), Some(pid)) = (&self.pids, group.recorded_pid())
+            && let Err(failure) = pids::record(dir, id, pid)
+        {
+            // The call runs; only the safety net for a dead helper is missing.
+            tracing::debug!(id, %failure, "the call's group is not recorded");
+        }
+        self.calls.insert(
+            id.to_owned(),
+            Call {
+                group: Arc::clone(group),
+                stop: Some(stop),
+                input,
+            },
+        );
+    }
+
+    /// Deletes the record of the call `id` that ended.
+    fn forget(&self, id: &str) {
+        #[cfg(unix)]
+        if let Some(dir) = &self.pids {
+            pids::forget(dir, id);
+        }
+        #[cfg(not(unix))]
+        let _ = id;
+    }
+
+    /// Records the calls in `dir` from now on, and, on a task of its own, stops the groups
+    /// the files in it name (a helper of this owner that died left them). The files are read
+    /// now, before any request: a call this helper starts is never among them.
+    #[cfg(unix)]
+    fn watch_pids(&mut self, dir: PathBuf) {
+        let found = pids::leftovers(&dir);
+        self.pids = Some(dir);
+        if found.is_empty() {
+            return;
+        }
+        self.tasks.spawn(async move {
+            for line in pids::reap(found, GRACE).await {
+                tracing::info!("{line}");
+            }
+        });
+    }
+
     async fn finished(&mut self, finished: Finished) {
         // Ended tasks' results are not needed; reaping them keeps the set small.
         while self.tasks.try_join_next().is_some() {}
         let reply = match finished {
             Finished::Ended { id, reply } => {
                 self.calls.remove(&id);
+                self.forget(&id);
                 if self.exiting {
                     // The controller takes it as the helper's going, not as the call's end:
                     // a call cut short is run again, not counted as a failed one.
@@ -1053,11 +1107,18 @@ impl Server {
                 "exiting with work in flight"
             );
         }
-        for (id, call) in self.calls.drain() {
+        let unfinished: Vec<_> = self.calls.drain().collect();
+        for (id, call) in unfinished {
             tracing::debug!(id, "killed: it did not end in time");
             call.group.kill();
+            self.forget(&id);
         }
         self.tasks.shutdown().await;
+        #[cfg(unix)]
+        if let Some(dir) = &self.pids {
+            // The owner's folder goes with its last file; one that is not empty stays.
+            let _ = std::fs::remove_dir(dir);
+        }
         // The last frame senders go with the server, so the writer sees the queue end.
         drop(self);
         let Some(writer) = writer else {

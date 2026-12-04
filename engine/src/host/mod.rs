@@ -55,7 +55,7 @@ pub use client::{
 };
 pub(crate) use client::{Connection, ServeCall};
 pub use helpers::{HelpersDir, Installed, Target};
-pub use launcher::Launcher;
+pub use launcher::{Launcher, is_owner, owner_of};
 pub(crate) use wsl::HostCandidate;
 
 use self::protocol::{Auth, Probe};
@@ -207,6 +207,10 @@ pub struct HostsOptions {
     /// (`serve --install-base`, the fake installer's; user-flow P5): a debug seam, which a
     /// release helper refuses.
     pub install_base: Option<String>,
+    /// Whose calls the helpers record and whose leftovers they stop (`owner_of` the data
+    /// folder; `helper::pids`): each helper is started with `--owner <it>`. None (a test): no
+    /// `--owner`, so a helper records and stops nothing.
+    pub owner: Option<String>,
 }
 
 impl Default for HostsOptions {
@@ -223,6 +227,7 @@ impl Default for HostsOptions {
             scan_owed_wait: SCAN_OWED_WAIT,
             clock: Arc::new(SystemClock),
             install_base: None,
+            owner: None,
         }
     }
 }
@@ -1535,7 +1540,7 @@ async fn launcher_of(
                 Some(helper) => Launcher::local_at(helper),
                 None => Launcher::local().map_err(HostError::Launch)?,
             };
-            Ok((launcher, Installed::Kept))
+            Ok((launcher.owned_by(options.owner.as_deref()), Installed::Kept))
         }
         HostKind::Wsl { distro } => {
             let home = wsl::home(&options.wsl_program, distro).await?;
@@ -1549,14 +1554,18 @@ async fn launcher_of(
                 wsl::ensure_helper(&options.wsl_program, distro, &home, &options.helpers_dir)
                     .await?;
             Ok((
-                Launcher::wsl(&options.wsl_program, distro, &home),
+                Launcher::wsl(&options.wsl_program, distro, &home)
+                    .owned_by(options.owner.as_deref()),
                 installed,
             ))
         }
         HostKind::Ssh { alias } => {
             let helpers = (!upload_held).then_some(&options.helpers_dir);
             let installed = ssh::ready_helper(&options.ssh_program, alias, helpers, passed).await?;
-            Ok((Launcher::ssh(&options.ssh_program, alias), installed))
+            Ok((
+                Launcher::ssh(&options.ssh_program, alias).owned_by(options.owner.as_deref()),
+                installed,
+            ))
         }
     }
 }

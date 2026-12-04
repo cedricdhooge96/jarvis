@@ -1,5 +1,6 @@
 //! The `jarvis-engine` binary: `--version`; `serve`, the stdio protocol server; and `host`, a
-//! host's helper.
+//! host's helper (`host --owner <16 hex>`: the engine's data folder, whose dead helper's
+//! calls a new helper stops).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use jarvis_engine::serve::{ServeError, ServeOptions, default_data_dir, serve};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
-const USAGE: &str = "usage: jarvis-engine --version\n       jarvis-engine serve [--data-dir <dir>] [--helpers-dir <dir>] [--web-root <dir>] [--seed <fixture>] [--dev] [--protocol <n>] [--github-url <url>] [--github-poll-floor <seconds>] [--write-guard] [--wsl-program <path>] [--install-base <url>] [--tailscale-program <path>] [--tailscale-peer-pid <file>]\n       jarvis-engine host [--login-env]";
+const USAGE: &str = "usage: jarvis-engine --version\n       jarvis-engine serve [--data-dir <dir>] [--helpers-dir <dir>] [--web-root <dir>] [--seed <fixture>] [--dev] [--protocol <n>] [--github-url <url>] [--github-poll-floor <seconds>] [--write-guard] [--wsl-program <path>] [--install-base <url>] [--tailscale-program <path>] [--tailscale-peer-pid <file>]\n       jarvis-engine host [--login-env] [--owner <16 hex characters>]";
 
 /// What the command line asks for.
 enum Command {
@@ -23,6 +24,10 @@ enum Command {
         /// Take the login shell's environment first (`--login-env`: an `ssh` or a `wsl` host's
         /// launcher, issue #24; the local one has the session's own).
         login_env: bool,
+        /// `--owner`: whose calls this helper records and whose leftovers it stops (the
+        /// first 16 hex characters of the SHA-256 of the engine's data folder path); none
+        /// (an old engine): it records and reaps nothing.
+        owner: Option<String>,
     },
 }
 
@@ -45,11 +50,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Serve(opts)) => run(*opts),
-        Ok(Command::Host { login_env }) => {
+        Ok(Command::Host { login_env, owner }) => {
             if login_env {
                 apply_login_env();
             }
-            host()
+            host(owner.as_deref())
         }
         Err(error) => fail(&error),
     }
@@ -99,7 +104,7 @@ fn apply_login_env() {
 fn apply_login_env() {}
 
 /// The helper: requests on stdin, frames on stdout, exit 0 on stdin EOF and 1 on an I/O error.
-fn host() -> ExitCode {
+fn host(owner: Option<&str>) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -121,6 +126,7 @@ fn host() -> ExitCode {
             tokio::io::stdout(),
             jarvis_engine::helper::server::GRACE,
             stop,
+            owner,
         )
         .await
     });
@@ -167,13 +173,25 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ServeError
 
 fn parse_host(args: impl Iterator<Item = OsString>) -> Result<Command, ServeError> {
     let mut login_env = false;
-    for arg in args {
+    let mut owner = None;
+    let mut args = args;
+    while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--login-env") => login_env = true,
+            Some("--owner") => {
+                let text = value(&mut args, "--owner")?;
+                match text
+                    .to_str()
+                    .filter(|text| jarvis_engine::host::is_owner(text))
+                {
+                    Some(text) => owner = Some(text.to_owned()),
+                    None => return Err(usage("--owner is 16 lowercase hex characters".to_owned())),
+                }
+            }
             _ => return Err(unexpected(&arg)),
         }
     }
-    Ok(Command::Host { login_env })
+    Ok(Command::Host { login_env, owner })
 }
 
 #[expect(

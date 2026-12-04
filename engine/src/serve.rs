@@ -207,6 +207,8 @@ pub async fn serve(opts: ServeOptions) -> Result<(), ServeError> {
                 .clone()
                 .unwrap_or(defaults.wsl_program.clone()),
             install_base: opts.install_base.as_ref().map(ToString::to_string),
+            // The helpers record their calls under this owner and stop a dead helper's.
+            owner: Some(crate::host::owner_of(dir)),
             ..defaults
         }
     });

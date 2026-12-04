@@ -11,7 +11,10 @@
 //! (user-flow P5) adds `install`, `login` (with `input`) and `clone`, each an engine-owned
 //! recipe; they answer `refused` until P5 Tasks 3 to 5. Helper protocol 10 (bounded
 //! resources) adds `room` (`room`: free disk and memory, and `sizes`, what a folder takes),
-//! `stages` and `unstage` (`stage`) and `procs` (`procs`: the processes in Jarvis's folders).
+//! `stages` and `unstage` (`stage`) and `procs` (`procs`: the processes in Jarvis's folders). The
+//! `--owner` launch argument (not a frame: the protocol stays 10) turns on `pids` (Unix): a file
+//! for each running call, and, at the helper's start, the stop of the groups a helper that died
+//! left running.
 
 pub(crate) mod clone;
 pub mod clones;
@@ -21,6 +24,8 @@ pub(crate) mod install;
 pub(crate) mod login;
 #[cfg(unix)]
 pub mod login_env;
+#[cfg(unix)]
+pub(crate) mod pids;
 pub(crate) mod ports;
 pub mod probe;
 pub(crate) mod procs;

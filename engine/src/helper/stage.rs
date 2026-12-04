@@ -36,7 +36,7 @@ pub(crate) fn state_dir(xdg_state_home: Option<&OsStr>, home: Option<&Path>) -> 
 /// Whether `name` may be a folder or file name of a `stage`: `^[A-Za-z0-9._-]+$`, not `.`
 /// or `..`.
 #[must_use]
-fn is_stage_name(name: &str) -> bool {
+pub(super) fn is_stage_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
