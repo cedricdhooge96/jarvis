@@ -7,6 +7,7 @@
  * Pure: no DOM, no I/O.
  */
 import type { BatchReport } from "../protocol/generated/BatchReport";
+import type { ByHand } from "../protocol/generated/ByHand";
 import type { BatchState } from "../protocol/generated/BatchState";
 import type { ClassLabels } from "../protocol/generated/ClassLabels";
 import { tierWords } from "./tiers";
@@ -14,6 +15,7 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import type { ReportOutcome } from "../protocol/generated/ReportOutcome";
 import type { ReportRow } from "../protocol/generated/ReportRow";
 import { STEPS } from "./strip";
+import { historyTime } from "./time";
 
 /**
  * A count of the report's three (board 6.3): its number, its outcome's word (`outcomeWord`) and its tone (merged a
@@ -48,6 +50,19 @@ export type ReportRowView = {
   tokens: string | null;
 };
 
+/**
+ * One step a person did by hand (issue #154): the Item's number, what was done and when (the engine's words, the viewer's
+ * clock), and its row of the RCA table to copy.
+ */
+export type ByHandRowView = {
+  item: ItemId;
+  name: string;
+  what: string;
+  when: string;
+  /** `| ? | <step> | <Item> | ? | ? |`: root cause and fix are left for the person (`rcaRow`). */
+  rca: string;
+};
+
 export type ReportView = {
   batch: string;
   title: string;
@@ -60,11 +75,32 @@ export type ReportView = {
   /** The tokens of every Item's agent sessions (issue #96); null when none was read. */
   tokens: string | null;
   rows: ReportRowView[];
+  /** The steps a person did outside the flow, oldest first (issue #154); empty: every step ran in the flow. */
+  byHand: ByHandRowView[];
   /** What an empty report says (final review M5: a list or an epic with no Item of its own ends at once); null with rows. */
   nothing: string | null;
   /** Nothing left behind is a success; a kept worktree waits on the user. */
   leftBehind: { tone: "success" | "attention"; text: string };
 };
+
+/** The RCA table's columns (issue #154, the table of the issue that logs the manual steps of a run). */
+export const RCA_HEAD = "| # | Manual step | Items | Root cause | Fix / prevention |";
+
+/** A table cell's words: one line, a pipe escaped. */
+function cellWords(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+/**
+ * A step by hand as a row of the RCA table (`RCA_HEAD`): the number, the root cause and the fix are left as `?`, for the
+ * person to fill in; the step reads what was done and when, the Item is its number.
+ */
+export function rcaRow({ what, when, number }: { what: string; when: string; number: string }): string {
+  return `| ? | ${cellWords(`${what} (${when})`)} | ${cellWords(number)} | ? | ? |`;
+}
+
+/** The "Done by hand" line of a report with no such step (issue #154). */
+export const BY_HAND_NOTHING = "Done by hand: nothing. Every step ran in the flow.";
 
 /** An empty report's line (final review M5). */
 export const NOTHING_TO_DO = "Nothing to do: the source has no Item of its own.";
@@ -153,7 +189,7 @@ export function ranOnWords(row: Pick<ReportRowView, "ranOn" | "aboveLimit">): st
  * `report` of batch `batch` in the board's words, its rows read with the Items the HUD holds (`items`) and each cell in
  * the provider's words (`classes`, the snapshot's; none: the cell as the engine wrote it).
  */
-export function reportView(report: BatchReport, batch: { name: string; state: BatchState }, items: ReadonlyMap<ItemId, ReportItem>, classes: ClassLabels | null = null): ReportView {
+export function reportView(report: BatchReport, batch: { name: string; state: BatchState }, items: ReadonlyMap<ItemId, ReportItem>, classes: ClassLabels | null = null, now: number = Date.now()): ReportView {
   const rows = report.items.map((row): ReportRowView => {
     const item = items.get(row.item);
     return {
@@ -168,6 +204,11 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
       aboveLimit: row.aboveLimit,
       tokens: rowTokens(row),
     };
+  });
+  const byHand = report.byHand.map((step: ByHand): ByHandRowView => {
+    const number = String(items.get(step.item)?.n ?? step.item.split("-").at(-1) ?? step.item);
+    const when = historyTime(step.at, now);
+    return { item: step.item, name: `#${number}`, what: step.what, when, rca: rcaRow({ what: step.what, when, number }) };
   });
   // Issue #107: the batch's check, the rows whose Worker ran above the limit, named only when there is one.
   const above = report.aboveLimit > 0 ? `, ${report.aboveLimit} above the limit` : "";
@@ -189,6 +230,7 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
     usage: usageWords(report),
     tokens: report.tokens === 0 ? null : `${tokenWords(report.tokens)} tokens in the agent sessions.`,
     rows,
+    byHand,
     nothing: rows.length === 0 ? NOTHING_TO_DO : null,
     leftBehind:
       report.leftBehind.length === 0
@@ -210,6 +252,7 @@ export function reportText(view: ReportView): string {
     ...view.rows.map((row) =>
       [`${row.name} ${row.title}`, ...(row.pr ? [row.pr.label] : []), outcomeWord(row.outcome), ...(row.reason ? [row.reason] : []), ...row.writes, ...ranOnWords(row), ...(row.tokens ? [row.tokens] : [])].join(" · "),
     ),
+    ...(view.byHand.length === 0 ? [BY_HAND_NOTHING] : [`Done by hand (${view.byHand.length}):`, ...view.byHand.map((step) => `${step.name} ${step.what} · ${step.when}`)]),
     view.leftBehind.text,
   ].join("\n");
 }

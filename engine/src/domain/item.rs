@@ -616,6 +616,39 @@ pub struct Pr {
     )]
     #[ts(skip)]
     pub ci_wait_since: Option<u64>,
+    /// engine-only: each head (12 characters) the reads found, oldest first, at most
+    /// [`Pr::SEEN_HEADS`] (issue #154, `by_hand`): the report's "Done by hand" names a head
+    /// Jarvis did not push as a commit of someone else.
+    #[serde(rename = "headsSeen", default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub heads_seen: Vec<SeenHead>,
+    /// engine-only: Jarvis sent a merge of this PR (issue #154): a merge read after it is
+    /// Jarvis's own, one with no send is someone else's.
+    #[serde(
+        rename = "mergeSent",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[ts(skip)]
+    pub merge_sent: bool,
+    /// engine-only: when a read first found this PR merged though Jarvis sent no merge of it
+    /// (issue #154, `by_hand::note_merge`).
+    #[serde(
+        rename = "mergedByHandAt",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(skip)]
+    pub merged_by_hand_at: Option<Timestamp>,
+}
+
+/// A head of a PR a read found, and when (issue #154, `Pr.headsSeen`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenHead {
+    /// The head's first 12 characters.
+    pub head: String,
+    /// When the read found it.
+    pub at: Timestamp,
 }
 
 /// What sent a PR back to its Worker for a fix round.
@@ -656,6 +689,9 @@ pub struct FixRound {
 }
 
 impl Pr {
+    /// How many heads [`Pr::heads_seen`] keeps.
+    pub(crate) const SEEN_HEADS: usize = 32;
+
     /// PR `number` as a Worker's `PR:` line opens it: no review yet, every gate `na`, no
     /// facts read.
     #[must_use]
@@ -676,6 +712,9 @@ impl Pr {
             rounds: Vec::new(),
             open_round: None,
             ci_wait_since: None,
+            heads_seen: Vec::new(),
+            merge_sent: false,
+            merged_by_hand_at: None,
         }
     }
 }

@@ -50,7 +50,7 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (47: issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
+/// (48: issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
 /// (`StepTokens`), read from the agent sessions' transcripts; 45 was issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
 /// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
@@ -75,7 +75,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 47;
+pub const PROTOCOL_VERSION: u32 = 48;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2770,6 +2770,11 @@ mod tests {
         (
             47,
             "ded73295cdb549d46e6130f1262203163c1800b760825f81132ceceafe435079",
+        ),
+        // Issue #154: `BatchReport.byHand`, with `ByHand` and `HandStep`.
+        (
+            48,
+            "b142e0efc2ee1305dfa4e009f17635a256433f9ad98c49ec66722560b2f8114c",
         ),
     ];
 

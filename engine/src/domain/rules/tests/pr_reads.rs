@@ -380,6 +380,83 @@ fn a_merged_read_of_a_left_out_item_still_ends_it() {
     );
 }
 
+/// Issue #154: a read that finds an Item's own PR merged when Jarvis sent no merge of it notes
+/// when (`pr.mergedByHandAt`), for the report's "Done by hand"; with a merge sent, or on a PR no
+/// Worker of Jarvis opened, it notes nothing.
+#[test]
+fn a_merge_jarvis_did_not_send_is_noted_on_the_pr() {
+    let merged_by = |opened: bool, sent: bool| {
+        let (mut state, inbox) = in_review();
+        let item = state.items.get_mut(&item_id("acme-demo-15")).unwrap();
+        if opened {
+            item.add_line(
+                &now(),
+                "PR #31 opened: https://github.com/acme/demo/pull/31".to_owned(),
+            );
+        }
+        item.pr.as_mut().unwrap().merge_sent = sent;
+        let patch = apply_at(&state, &inbox, &case("merged")).unwrap();
+        item_of(&patch.state.unwrap())
+            .pr
+            .clone()
+            .unwrap()
+            .merged_by_hand_at
+    };
+    assert_eq!(merged_by(true, false), Some(now()));
+    assert_eq!(merged_by(true, true), None, "Jarvis sent that merge");
+    assert_eq!(merged_by(false, false), None, "not a PR of Jarvis's");
+}
+
+/// Issue #154: the read that sends the merge marks the PR `mergeSent`, so its merge read is
+/// Jarvis's own.
+#[test]
+fn the_read_that_sends_a_merge_marks_the_pr_merge_sent() {
+    let (state, inbox) = in_review();
+    let ready = open_case("ready to merge");
+    assert!(!item_of(&state).pr.as_ref().unwrap().merge_sent);
+    let (bound, inbox) = merge_now_on(&state, &inbox, &ready);
+    let patch = apply_at(&bound, &inbox, &open(ready)).unwrap();
+    assert!(
+        patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Merge { .. }))
+    );
+    assert!(
+        item_of(&patch.state.unwrap())
+            .pr
+            .as_ref()
+            .unwrap()
+            .merge_sent
+    );
+}
+
+/// Issue #154: each head an open read finds is noted once on `pr.headsSeen`; the report judges
+/// them against Jarvis's own pushes.
+#[test]
+fn each_head_a_read_finds_is_noted_once() {
+    let (state, inbox) = in_review();
+    let facts = open_case("mergeable UNKNOWN just after a push");
+    let head = facts.head.clone();
+    let once = apply_at(&state, &inbox, &open(facts.clone()))
+        .unwrap()
+        .state
+        .unwrap();
+    let heads = |state: &HudState| {
+        item_of(state)
+            .pr
+            .as_ref()
+            .unwrap()
+            .heads_seen
+            .iter()
+            .map(|seen| seen.head.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(heads(&once), std::slice::from_ref(&head));
+    let again = apply_at(&once, &inbox, &open(facts)).map_or(once, |patch| patch.state.unwrap());
+    assert_eq!(heads(&again), [head], "the same head again adds nothing");
+}
+
 /// A PR row admitted after it waited (a later card's Yes): an
 /// Open read with no step clears the stale "waits for the gate's Yes" (the fix round
 /// of Task 5), as it clears the draft line.
