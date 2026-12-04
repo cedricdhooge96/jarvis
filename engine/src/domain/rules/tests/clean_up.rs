@@ -968,6 +968,48 @@ mod purge {
         .unwrap()
     }
 
+    /// Bounded resources, Task 4: the Board commit trims an ended Item whose clean up landed to its
+    /// newest 500 lines, and leaves the Item whose clean up has not landed whole.
+    #[test]
+    fn a_board_commit_trims_an_ended_items_history_once_cleaned_up() {
+        let padded = |state: &HudState| {
+            let mut state = state.clone();
+            let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+            for at in 1..=600_u64 {
+                item.history.insert(at, format!("old line {at}"));
+            }
+            state
+        };
+        let history_of = |patch: &Patch, before: &HudState| {
+            patch.state.as_ref().unwrap_or(before).items[&item_id(ITEM)]
+                .history
+                .clone()
+        };
+
+        let (cleaned, inbox) = cleaned_up();
+        let before = padded(&cleaned);
+        let trimmed = history_of(&board_at(&before, &inbox, &days_on(1), false), &before);
+        assert_eq!(trimmed.len(), 500);
+        // The Item's own lines are all newer than the 600 padded ones: every one stays, with
+        // the newest of the padding, and the oldest padding goes.
+        let own = cleaned.items[&item_id(ITEM)].history.len();
+        assert_eq!(trimmed.keys().next(), Some(&(601 - (500 - own) as u64)));
+        assert!(!trimmed.contains_key(&1), "the oldest line went");
+        assert!(
+            trimmed.values().any(|line| line.starts_with("cleaned up ")),
+            "the newest lines stay: {trimmed:?}"
+        );
+
+        let (open, inbox) = merged();
+        let before = padded(&open);
+        let kept = history_of(&board_at(&before, &inbox, &days_on(1), false), &before);
+        assert!(
+            kept.len() > 600,
+            "a clean up not landed keeps it whole: {}",
+            kept.len()
+        );
+    }
+
     #[test]
     fn a_log_is_purged_14_days_after_the_clean_up() {
         let (state, inbox) = cleaned_up();

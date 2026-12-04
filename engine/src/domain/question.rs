@@ -6,7 +6,7 @@ use ts_rs::TS;
 use super::HudState;
 use super::flow::FlowChange;
 use super::host::HostName;
-use super::ids::{BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
+use super::ids::{AssetId, BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::Attachment;
 use super::plan_card::PlanCard;
 use super::pr_facts::MergeMethod;
@@ -859,6 +859,21 @@ impl Question {
             | Self::Design { item, .. }
             | Self::FlowFile { item, .. } => item.as_ref(),
         }
+    }
+
+    /// Whether the question names the asset `id`: an automated QA run's screenshot of one of a
+    /// `qa` card's tests. The store keeps such an asset ([`crate::store::Store::collect_assets`]).
+    #[must_use]
+    pub(crate) fn names_asset(&self, id: &AssetId) -> bool {
+        let Self::Qa { tests, .. } = self else {
+            return false;
+        };
+        tests.iter().any(|test| {
+            test.automated
+                .as_ref()
+                .and_then(|run| run.screenshot.as_ref())
+                .is_some_and(|shot| &shot.id == id)
+        })
     }
 
     /// The repository, only on a question without an Item (`""` for a Run question).

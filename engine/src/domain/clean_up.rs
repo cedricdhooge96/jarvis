@@ -49,10 +49,11 @@ use serde::{Deserialize, Serialize};
 
 use super::HudState;
 use super::agents::is_claude_id;
+use super::flow_step::FlowStep;
 use super::follow;
 use super::guard::{self, WOULD};
 use super::ids::{ItemId, QuestionId, Timestamp};
-use super::item::{Class, Item};
+use super::item::{Class, Item, has_live_worker};
 use super::log_purge::SessionLogs;
 use super::pr_merge;
 use super::question::{CleanUpFacts, CleanUpFile, FileChange, Question};
@@ -1171,6 +1172,28 @@ pub(crate) fn leftovers(state: &HudState) -> Vec<(ItemId, WorkerName)> {
         .collect()
 }
 
+/// Trims the history of each Item that ended and whose clean up is over to its newest
+/// [`ENDED_HISTORY_LINES`](super::item::ENDED_HISTORY_LINES) lines (bounded resources, Task 4;
+/// the Board commit calls it). An Item is trimmed when it [`ended`], has no live Worker, is no
+/// longer in [`FlowStep::CleanUp`] (the clean up reads its start and end lines: `sent_at`,
+/// `start_may_have_run`), and each record of it is cleaned up (`cleaned_at`), or it has none. A
+/// kept worktree (`kept_at`, `cleaned_at` none) keeps its Item's history whole. A live Item is
+/// never trimmed: it still reads its old lines. The newest lines stay, and the lines those
+/// reads need are the newest.
+pub(crate) fn trim_ended_histories(state: &mut HudState) {
+    let records = &state.session_logs;
+    for (id, item) in &mut state.items {
+        let cleaned = records
+            .iter()
+            .filter(|record| record.item == *id)
+            .all(|record| record.cleaned_at.is_some());
+        if ended(item) && !has_live_worker(item) && item.step != Some(FlowStep::CleanUp) && cleaned
+        {
+            item.history.trim_ended();
+        }
+    }
+}
+
 /// Whether `item` ended: Done, Skipped or left blocked (its card's "Leave it blocked").
 #[must_use]
 pub(crate) fn ended(item: &Item) -> bool {
@@ -1213,6 +1236,7 @@ pub fn stages_of(state: &HudState, item: &ItemId, name: &WorkerName) -> Vec<Stri
 mod tests {
     use super::*;
     use crate::domain::examples::{at, item_id};
+    use crate::domain::item::{Worker, WorkerState};
 
     const HEAD: &str = "5151515151515151515151515151515151515151";
 
@@ -2164,6 +2188,78 @@ mod tests {
             Vec::<String>::new(),
             "no record, no folder"
         );
+    }
+
+    /// An Item of class `class` with 600 history lines (keys 1 to 600).
+    fn long(class: &str) -> Item {
+        let mut it = crate::domain::carry::examples::item("acme/demo", 1, class);
+        it.history = (1..=600_u64)
+            .map(|at| (at, format!("line {at}")))
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into();
+        it
+    }
+
+    fn trimmed(state: &mut HudState) -> usize {
+        trim_ended_histories(state);
+        state.items[&item_id("acme-demo-1")].history.len()
+    }
+
+    /// Only an ended Item whose clean up is over loses old lines; a live Item, one whose clean up
+    /// still runs, one with a live Worker and one with an open record never do.
+    #[test]
+    fn a_live_items_history_is_never_trimmed() {
+        let id = item_id("acme-demo-1");
+        for class in ["todo", "blocked", "in-review", "chained"] {
+            let mut state = HudState::default();
+            state.items.insert(id.clone(), long(class));
+            assert_eq!(trimmed(&mut state), 600, "{class}");
+        }
+
+        let mut open = HudState::default();
+        open.items.insert(id.clone(), long("done"));
+        open.session_logs = vec![
+            record("acme-demo-1", "gh-1", &[], true),
+            record("acme-demo-1", "gh-1-design", &[], false),
+        ];
+        assert_eq!(trimmed(&mut open), 600, "a record not cleaned up");
+        open.session_logs[1].cleaned_at = Some(2);
+        assert_eq!(trimmed(&mut open), 500, "every record cleaned up");
+
+        let mut cleaning = HudState::default();
+        let mut it = long("skipped");
+        it.step = Some(FlowStep::CleanUp);
+        cleaning.items.insert(id.clone(), it);
+        assert_eq!(trimmed(&mut cleaning), 600, "still in its clean up step");
+        cleaning.items.get_mut(&id).unwrap().step = None;
+        assert_eq!(trimmed(&mut cleaning), 500);
+
+        let mut working = HudState::default();
+        let mut it = long("done");
+        it.worker = Some(Worker::new(WorkerState::Working, None));
+        working.items.insert(id.clone(), it);
+        assert_eq!(trimmed(&mut working), 600, "a live Worker");
+    }
+
+    /// Ended is Done, Skipped or left blocked; an Item with no record at all is trimmed.
+    #[test]
+    fn an_ended_item_with_no_record_or_a_closed_one_is_trimmed() {
+        let id = item_id("acme-demo-1");
+        for (class, left_blocked) in [("done", false), ("skipped", false), ("blocked", true)] {
+            let mut state = HudState::default();
+            let mut it = long(class);
+            it.left_blocked = left_blocked;
+            state.items.insert(id.clone(), it);
+            assert_eq!(trimmed(&mut state), 500, "{class}");
+            let history = &state.items[&id].history;
+            assert_eq!(history.keys().next(), Some(&101));
+        }
+        let mut kept = HudState::default();
+        kept.items.insert(id.clone(), long("done"));
+        let mut record = record("acme-demo-1", "gh-1", &[], false);
+        record.kept_at = Some(1);
+        kept.session_logs = vec![record];
+        assert_eq!(trimmed(&mut kept), 600, "a kept worktree keeps the history");
     }
 
     /// The leftovers: the records of an ended Item (Done, Skipped, left blocked, or gone) whose

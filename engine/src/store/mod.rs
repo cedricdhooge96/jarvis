@@ -25,7 +25,9 @@
 //! rewritten through a temp file and a rename (see [`file`]), and the `rev` rises by one. The store is a plain
 //! value; the engine's actor owns it, so there is one writer and no lock. Beside it,
 //! `routing.jsonl` ([`routing_log`]) takes each commit's routing events, appended once the
-//! commit landed; the store never reads it. A seed ([`Store::seed`]) marks what it wrote
+//! commit landed, and rotates at 10 MiB; the store never reads it. An asset that no inbox doc and
+//! no Question names, and that is over an hour old, is deleted by [`Store::collect_assets`]
+//! (bounded resources: the store's files stay bounded). A seed ([`Store::seed`]) marks what it wrote
 //! (`domain::seeded`), and a release engine's start ([`Store::set_aside_seeded`]) keeps the
 //! fixture docs it takes out of the inbox in `seeded-inbox.json`, which the store never reads
 //! back (issue #15).
@@ -41,6 +43,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde::de::IgnoredAny;
@@ -172,7 +175,17 @@ pub struct AssetRecord {
     pub content_type: String,
     /// The size of the bytes.
     pub size_bytes: u64,
+    /// When the bytes were stored (epoch ms, the store's clock): [`Store::collect_assets`] keeps
+    /// an asset younger than [`ASSET_MIN_AGE`], which a doc or a Question may not name yet. An
+    /// asset stored before this field has none and counts as old.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_at: Option<u64>,
 }
+
+/// How old an asset is before [`Store::collect_assets`] may delete it: one hour. A screenshot a
+/// Worker reads is named by a card a moment later, and a file the HUD sent waits for the doc that
+/// attaches it.
+pub const ASSET_MIN_AGE: Duration = Duration::from_hours(1);
 
 /// The result of a commit: the `rev` it produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -685,6 +698,7 @@ impl Store {
             name: meta.name,
             content_type: meta.content_type,
             size_bytes: bytes.len() as u64,
+            stored_at: u64::try_from(self.clock.now().epoch_millis()).ok(),
         };
         let listed = record.clone();
         let commit = self.commit(|data| {
@@ -725,6 +739,52 @@ impl Store {
         })?;
         file::remove_stale(&self.dir.join(ASSETS_DIR).join(id.as_str()))?;
         Ok((true, commit))
+    }
+
+    /// Deletes each asset that no inbox doc and no Question names ([`inbox_names_asset`],
+    /// `Question::names_asset`) and that is older than [`ASSET_MIN_AGE`] at `now` (an asset with
+    /// no `stored_at` is old). One commit takes the listings out; the files go after it, as in
+    /// [`Self::delete_asset`]: a file that does not go is logged and left, never a listing
+    /// without bytes. Returns how many assets went; none commits nothing (the commit is the
+    /// current `rev`).
+    ///
+    /// # Errors
+    /// [`StoreError::Io`] or the store file's write error from the commit; no asset goes then.
+    pub fn collect_assets(&mut self, now: &Timestamp) -> Result<(u32, Commit), StoreError> {
+        let cutoff = u64::try_from(now.epoch_millis())
+            .unwrap_or_default()
+            .saturating_sub(u64::try_from(ASSET_MIN_AGE.as_millis()).unwrap_or(u64::MAX));
+        let unused: Vec<AssetId> = self
+            .data
+            .assets
+            .values()
+            .filter(|asset| asset.stored_at.is_none_or(|at| at <= cutoff))
+            .map(|asset| asset.id.clone())
+            .filter(|id| {
+                !inbox_names_asset(&self.data.inbox, id)
+                    && !self
+                        .data
+                        .hud
+                        .questions
+                        .values()
+                        .any(|question| question.names_asset(id))
+            })
+            .collect();
+        if unused.is_empty() {
+            return Ok((0, self.current()));
+        }
+        let commit = self.commit(|data| {
+            for id in &unused {
+                data.assets.remove(id);
+            }
+        })?;
+        let assets_dir = self.dir.join(ASSETS_DIR);
+        for id in &unused {
+            if let Err(error) = file::remove_stale(&assets_dir.join(id.as_str())) {
+                tracing::warn!(asset = %id, %error, "an unused asset's file was not removed");
+            }
+        }
+        Ok((u32::try_from(unused.len()).unwrap_or(u32::MAX), commit))
     }
 
     /// Merges `patch` into the HUD state (dev frames and tests): objects merge key by key,
@@ -1597,11 +1657,152 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Fixture, Store, SystemClock};
+    use super::{AssetMeta, Clock, Fixture, Store, SystemClock};
     use crate::domain::carry::to_rate;
     use crate::domain::examples::item_id;
     use crate::domain::rules::Work;
-    use crate::domain::{QuestionId, RepoName};
+    use crate::domain::{AssetId, InboxId, QuestionId, RepoName, Timestamp};
+
+    /// A clock the test moves: epoch milliseconds.
+    struct Moving(std::sync::atomic::AtomicI64);
+
+    impl Moving {
+        fn at(millis: i64) -> Arc<Self> {
+            Arc::new(Self(millis.into()))
+        }
+
+        fn set(&self, millis: i64) {
+            self.0.store(millis, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for Moving {
+        fn now(&self) -> Timestamp {
+            Timestamp::from_epoch_millis(self.0.load(std::sync::atomic::Ordering::SeqCst))
+        }
+    }
+
+    const HOUR: i64 = 60 * 60 * 1000;
+    const START: i64 = 1_800_000_000_000;
+
+    fn meta(id: &str) -> AssetMeta {
+        AssetMeta {
+            id: AssetId::new(id).unwrap(),
+            name: format!("{id}.png"),
+            content_type: "image/png".to_owned(),
+        }
+    }
+
+    /// An inbox request that attaches asset `id`.
+    fn request_attaching(id: &str) -> crate::domain::InboxDoc {
+        serde_json::from_value(json!({
+            "kind": "request", "type": "text", "repo": null, "text": "see the file",
+            "attachments": [{"id": id, "name": "x.png", "contentType": "image/png", "sizeBytes": 4}],
+            "at": "2026-10-30T10:00:00.000Z", "doneAt": null, "note": null,
+        }))
+        .unwrap()
+    }
+
+    /// The sample `qa` Question; its automated run's screenshots are the assets it names.
+    fn qa_question() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../fixtures/samples/question-qa-automated.json"
+        ))
+        .unwrap()
+    }
+
+    fn listed(store: &Store, id: &str) -> bool {
+        store.data.assets.contains_key(&AssetId::new(id).unwrap())
+    }
+
+    /// A store in a new folder on a clock at [`START`], holding assets `a-doc`, `a-qa`,
+    /// `a-free` and `qa-acme-demo-101-1-1793269860000-QA1.jpg`: the first attached by an inbox
+    /// doc, the last named by the sample QA card.
+    fn with_assets() -> (tempfile::TempDir, Store, Arc<Moving>) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let clock = Moving::at(START);
+        let mut store = Store::open(dir.path(), clock.clone()).unwrap();
+        for id in [
+            "a-doc",
+            "a-free",
+            "qa-acme-demo-101-1-1793269860000-QA1.jpg",
+        ] {
+            store.put_asset(meta(id), b"png").unwrap();
+        }
+        store
+            .add_inbox(
+                InboxId::new("1793353560000-request-a1").unwrap(),
+                request_attaching("a-doc"),
+            )
+            .unwrap();
+        store
+            .apply_patch(&json!({"questions": {"1793269800000-qa-acme-demo-101": qa_question()}}))
+            .unwrap();
+        (dir, store, clock)
+    }
+
+    /// Bounded resources, Task 4: a doc's attachment and a Question's screenshot stay at any age;
+    /// an asset that nothing names goes, its file with it.
+    #[test]
+    fn collect_assets_keeps_what_a_doc_or_a_question_names() {
+        let (dir, mut store, clock) = with_assets();
+        clock.set(START + 2 * HOUR);
+
+        let (gone, _) = store.collect_assets(&clock.now()).unwrap();
+
+        assert_eq!(gone, 1);
+        assert!(!listed(&store, "a-free"));
+        assert!(!dir.path().join("assets/a-free").exists());
+        assert!(listed(&store, "a-doc"));
+        assert!(dir.path().join("assets/a-doc").exists());
+        let shot = "qa-acme-demo-101-1-1793269860000-QA1.jpg";
+        assert!(listed(&store, shot));
+        assert!(dir.path().join("assets").join(shot).exists());
+        // The listing is committed: a store opened again lists the same.
+        let rev = store.rev();
+        let (again, commit) = store.collect_assets(&clock.now()).unwrap();
+        assert_eq!(
+            (again, commit.rev),
+            (0, rev),
+            "nothing more goes, no commit"
+        );
+        drop(store);
+        let store = Store::open(dir.path(), Arc::new(SystemClock)).unwrap();
+        assert!(!listed(&store, "a-free") && listed(&store, "a-doc"));
+    }
+
+    /// A screenshot read just now is named a moment later: an unnamed asset younger than an hour
+    /// stays, and goes once it is older. An asset stored before `storedAt` existed is old.
+    #[test]
+    fn collect_assets_keeps_an_asset_younger_than_an_hour() {
+        let (dir, mut store, clock) = with_assets();
+        clock.set(START + HOUR - 1);
+        assert_eq!(store.collect_assets(&clock.now()).unwrap().0, 0);
+        assert!(listed(&store, "a-free"));
+
+        clock.set(START + HOUR);
+        assert_eq!(store.collect_assets(&clock.now()).unwrap().0, 1);
+        assert!(!listed(&store, "a-free"));
+
+        // A store from before `storedAt`: no field, so the asset counts as old.
+        let mut saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("store.json")).unwrap())
+                .unwrap();
+        saved["assets"]["a-old"] = json!(
+            {"id": "a-old", "name": "o.png", "contentType": "image/png", "sizeBytes": 3}
+        );
+        std::fs::write(dir.path().join("assets/a-old"), b"old").unwrap();
+        drop(store);
+        std::fs::write(dir.path().join("store.json"), saved.to_string()).unwrap();
+        let mut store = Store::open(dir.path(), clock.clone()).unwrap();
+        assert_eq!(
+            store.data.assets[&AssetId::new("a-old").unwrap()].stored_at,
+            None
+        );
+        assert_eq!(store.collect_assets(&clock.now()).unwrap().0, 1);
+        assert!(!listed(&store, "a-old"));
+        assert!(!dir.path().join("assets/a-old").exists());
+    }
 
     /// Task 4a review: a rating whose stored Tier word is no Tier, beside a valid Item Tier (a
     /// hand edit, a later build's word), drops both, so the `todo` Item is rated again: a Tier

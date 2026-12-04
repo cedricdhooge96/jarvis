@@ -23,7 +23,8 @@
 //! the executor every followed Worker and the QA tunnels; an Add work link whose read a restart
 //! lost is read again on resume. The hosts each task waits for are kept apart and shown as one
 //! set. A commit's routing events go to the routing log as the store commits it
-//! (`store::routing_log`), never to a snapshot or a frame.
+//! (`store::routing_log`), never to a snapshot or a frame. At its start, and at the first message
+//! after each day, it deletes the store's unused assets ([`Store::collect_assets`]).
 //!
 //! It runs the installs and sign-ins from Jarvis (user-flow P5, D6, D7): `tool.install` and
 //! `tool.signIn` start one on a task of its own when `tools::may_act` lets it (a ticked
@@ -1690,7 +1691,12 @@ pub(super) struct Actor {
     tailnet: Arc<dyn Tailnet>,
     /// Where a socket bound before `serve` waits for the gateway (review I2).
     socket_handoff: crate::gateway::SocketHandoff,
+    /// When the store's unused assets were last collected ([`Actor::collect_assets`]).
+    assets_collected: std::time::Instant,
 }
+
+/// How often the actor collects the store's unused assets: at its start, then once a day.
+const COLLECT_ASSETS_EVERY: std::time::Duration = std::time::Duration::from_hours(24);
 
 impl Actor {
     pub(super) fn new(
@@ -1724,6 +1730,7 @@ impl Actor {
             remote: outputs.remote,
             tailnet: outputs.tailnet,
             socket_handoff: outputs.socket_handoff,
+            assets_collected: std::time::Instant::now(),
         };
         actor.read_ssh_aliases();
         actor
@@ -1754,6 +1761,7 @@ impl Actor {
     /// Resumes the live Run, then answers requests and folds in facts until stdin ends or
     /// the engine must stop.
     pub(super) fn run(mut self, mut requests: mpsc::Receiver<Inbound>) -> Ended {
+        self.collect_assets();
         self.resume();
         // D9: Tailscale is read at the start while the Remote HUD is on. With it off, a
         // handler of Jarvis's own that a cut-off engine left there goes (Task 15).
@@ -1763,6 +1771,11 @@ impl Actor {
             self.remove_our_old_handler();
         }
         while let Some(inbound) = requests.blocking_recv() {
+            // The queue is never quiet for a day while the app is open (every poll lands here),
+            // so a check at each message is the timer.
+            if self.assets_collected.elapsed() >= COLLECT_ASSETS_EVERY {
+                self.collect_assets();
+            }
             let handled = match inbound {
                 Inbound::Request(request) => self.handle(*request),
                 Inbound::Remote { device, request } => self.remote(&device, *request),
@@ -1779,6 +1792,19 @@ impl Actor {
             }
         }
         Ended::InputClosed
+    }
+
+    /// Deletes the assets no inbox doc and no Question names and that are over an hour old
+    /// (bounded resources, Task 4; [`Store::collect_assets`]). A failure is logged and the next
+    /// collection tries again: the store stays as it was.
+    fn collect_assets(&mut self) {
+        self.assets_collected = std::time::Instant::now();
+        let now = self.store.now();
+        match self.store.collect_assets(&now) {
+            Ok((0, _)) => {}
+            Ok((count, _)) => tracing::info!(count, "unused assets were deleted"),
+            Err(error) => tracing::warn!(%error, "the unused assets were not collected"),
+        }
     }
 
     #[expect(
@@ -4547,9 +4573,13 @@ impl Actor {
             .store
             .put_asset(asset, &bytes)
             .map_err(|error| wire(&error))?;
-        serde_json::to_value(record)
-            .map(Some)
-            .map_err(|error| wire(&StoreError::Io(error.into())))
+        // The reply is the frame's, as before `storedAt` (a store's own field, not the wire's).
+        Ok(Some(serde_json::json!({
+            "id": record.id,
+            "name": record.name,
+            "contentType": record.content_type,
+            "sizeBytes": record.size_bytes,
+        })))
     }
 
     fn get_asset(&self, id: &AssetId) -> Outcome {

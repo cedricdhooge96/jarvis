@@ -3432,7 +3432,9 @@ pub(crate) fn apply_in_view(
 
 /// The purges that are due at a Board commit (`at_board`, [`log_purge::due`]), added to `patch`
 /// with the record's state on `next`. The record itself is kept by [`routed`]
-/// ([`log_purge::noted`]), which every commit ends with.
+/// ([`log_purge::noted`]), which every commit ends with. The same pass trims the history of each
+/// Item that ended and whose clean up is over to its newest 500 lines
+/// ([`clean_up::trim_ended_histories`], bounded resources Task 4).
 fn log_purges_due(
     state: &HudState,
     mut patch: Patch,
@@ -3446,6 +3448,7 @@ fn log_purges_due(
     let mut next = patch.state.take().unwrap_or_else(|| state.clone());
     let began_at = next.workspace.began_at();
     let due = log_purge::due(&mut next, ctx.wake.now, ctx.write_guard, began_at);
+    clean_up::trim_ended_histories(&mut next);
     patch.work.extend(due);
     patch.state = (had || next != *state).then_some(next);
     patch
