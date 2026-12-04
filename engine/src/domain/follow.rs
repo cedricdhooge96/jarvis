@@ -200,23 +200,31 @@ pub(crate) const DESIGN_STILL_DIFFERS: &str = "design still differs after two fi
 pub(crate) const CHECKS_STILL_RED: &str = "checks still red after two fixes";
 
 /// The history line of a round limit's block with the facts that caused it (issue #137), so a
-/// person can check them: for [`BOT_ROUNDS_STOPPED`] each open thread of a bot, its place and
-/// node id; for [`DESIGN_STILL_DIFFERS`] what the design check found. None for any other
+/// person can check them: for [`BOT_ROUNDS_STOPPED`] each open thread of a bot (its place, node id
+/// and link) and each open bot comment on the PR (its author and link), joined by `; `, and
+/// for [`DESIGN_STILL_DIFFERS`] what the design check found. None for any other
 /// reason: its line is `reason` alone. `next` stays `reason` alone, which the rules match.
 #[must_use]
 pub(crate) fn block_detail(reason: &str, facts: &PrFacts, item: &Item) -> Option<String> {
     let named = match reason {
         BOT_ROUNDS_STOPPED => {
-            let open: Vec<String> = facts
+            let threads = facts
                 .open_threads
                 .iter()
                 .filter(|thread| thread.by_bot)
-                .map(|thread| format!("{} ({})", thread.place(), thread.id))
-                .collect();
+                .map(|thread| match &thread.url {
+                    Some(url) => format!("{} ({}) {url}", thread.place(), thread.id),
+                    None => format!("{} ({})", thread.place(), thread.id),
+                });
+            let comments = facts.bot_comments.iter().map(|comment| match &comment.url {
+                Some(url) => format!("PR comment by {} {url}", comment.author),
+                None => format!("PR comment by {}", comment.author),
+            });
+            let open: Vec<String> = threads.chain(comments).collect();
             if open.is_empty() {
                 "a bot's review that requests changes".to_owned()
             } else {
-                open.join(", ")
+                open.join("; ")
             }
         }
         DESIGN_STILL_DIFFERS => design_check::summary(item.pr.as_ref()?.design_rows.as_deref()?),
@@ -829,9 +837,10 @@ fn review_text(number: u32, facts: &PrFacts) -> String {
             ));
         }
     }
-    if !facts.kept_comments.is_empty() {
+    if !facts.kept_comments.is_empty() || !facts.bot_comments.is_empty() {
         lines.push("PR comments after the last push:".to_owned());
-        for (at, comment) in facts.kept_comments.iter().enumerate() {
+        let comments = facts.kept_comments.iter().chain(&facts.bot_comments);
+        for (at, comment) in comments.enumerate() {
             lines.push(format!(
                 "[C{}] {}: {}",
                 at + 1,
@@ -1101,6 +1110,7 @@ pub(crate) fn fork_wants_a_fix(facts: &PrFacts) -> bool {
         && facts.me.is_some()
         && (!facts.unresolved.is_empty()
             || !facts.comments_after_push.is_empty()
+            || !facts.bot_comments.is_empty()
             || facts.review == Some(ReviewDecision::ChangesRequested)
             || !facts.failing.is_empty()
             || facts.mergeable == Mergeable::Conflicting)
@@ -1341,6 +1351,7 @@ fn review_step(item: &Item, facts: &PrFacts, rounds: Rounds) -> Option<Step> {
     let guarded = rounds.guarded;
     let wanted = !facts.unresolved.is_empty()
         || !facts.comments_after_push.is_empty()
+        || !facts.bot_comments.is_empty()
         || facts.review == Some(ReviewDecision::ChangesRequested);
     if !wanted {
         return None;
@@ -3464,8 +3475,7 @@ mod tests {
     /// Issue #137: the block line names the bot's comment by its link.
     #[test]
     fn the_bot_block_line_names_a_bots_issue_comment() {
-        let detail =
-            block_detail(BOT_ROUNDS_STOPPED, &bot_comment_alone(), &followed()).unwrap();
+        let detail = block_detail(BOT_ROUNDS_STOPPED, &bot_comment_alone(), &followed()).unwrap();
 
         assert!(detail.contains("review-bot[bot]"), "{detail}");
         assert!(

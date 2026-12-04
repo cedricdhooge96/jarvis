@@ -354,6 +354,12 @@ pub(crate) fn by_of(fix: &Fix, facts: &PrFacts) -> Option<String> {
                     .open_threads
                     .first()
                     .map(|thread| thread.opener().to_owned())
+            })
+            .or_else(|| {
+                facts
+                    .bot_comments
+                    .first()
+                    .map(|comment| comment.author.clone())
             }),
         Fix::Checks(names) | Fix::PrText { checks: names, .. } => names.first().cloned(),
         Fix::Conflict | Fix::Design(_) => None,

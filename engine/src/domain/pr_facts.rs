@@ -21,6 +21,11 @@
 //! comment is the user's account's waits on its opener when the opener is another or the comment
 //! is the engine's marked reply (`fix_round::is_engine_reply`): one account posts both (P1).
 //!
+//! Issue #137: each open thread carries the link of its first comment, and a bot's comment on the
+//! PR (no review thread) is open bot feedback when its author reviews the PR and wrote it after
+//! the head's push (`bot_comments_after_push`, `PrFacts::bot_comments`): the block line of a bot
+//! round limit names each by its link.
+//!
 //! Issue #152: the head commit's `.github/workflows` files are read with the facts, and
 //! `PrFacts::ci_workflows` names those that run on a push to the PR (`ci_workflows`), so two
 //! reads with zero checks tell "CI did not start" from "no CI"; `PrFacts::ci_on_reopen` names
@@ -1155,7 +1160,7 @@ fn kept_comment(comment: &PrComment) -> KeptComment {
     KeptComment {
         author: login_of(comment.author.as_ref()).to_owned(),
         body: comment.body.clone(),
-        url: None,
+        url: comment.url.clone(),
     }
 }
 
@@ -1197,7 +1202,11 @@ fn open_thread(thread: &Thread, opener: Option<&Author>) -> OpenThread {
         earlier,
         opener_id: opener.and_then(|author| author.id.clone()),
         by_bot: is_bot(opener),
-        url: None,
+        url: thread
+            .comments
+            .nodes
+            .first()
+            .and_then(|comment| comment.url.clone()),
     }
 }
 
@@ -1251,6 +1260,42 @@ fn comments_after_push<'a>(node: &'a PullRequestNode, me: Option<&str>) -> Vec<&
                     || requested.contains(&login)
                     || WRITERS.contains(&comment.author_association.as_str()))
                 && comment.created_at.epoch_millis() > pushed_at
+        })
+        .collect()
+}
+
+/// Open bot feedback that is no review thread (issue #137), by one plain rule: a comment on the
+/// PR written after the head's push by a bot that reviews this PR (it has a review on it, or
+/// is asked to review). The text is not read: a bot that reviews and then comments is taken to
+/// ask for a change, and a bot that reviews nothing (a CI summary, a preview link) is not. A
+/// push of the head answers every earlier comment, as it does for a person's
+/// ([`comments_after_push`]).
+fn bot_comments_after_push(node: &PullRequestNode) -> Vec<&PrComment> {
+    let pushed_at = node
+        .commits
+        .nodes
+        .first()
+        .map_or(0, |head| head.commit.committed_date.epoch_millis());
+    let reviewers: Vec<&str> = node
+        .latest_reviews
+        .nodes
+        .iter()
+        .filter_map(|review| review.author.as_ref())
+        .map(|author| author.login.as_str())
+        .chain(
+            node.review_requests
+                .nodes
+                .iter()
+                .filter_map(|request| request.requested_reviewer.as_ref()?.login()),
+        )
+        .collect();
+    node.comments
+        .nodes
+        .iter()
+        .filter(|comment| {
+            comment.author.as_ref().is_some_and(|author| {
+                is_bot(Some(author)) && reviewers.contains(&author.login.as_str())
+            }) && comment.created_at.epoch_millis() > pushed_at
         })
         .collect()
 }
@@ -1409,6 +1454,7 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
     let threads = threads_of(node, me);
     let threads_complete = !node.review_threads.page_info.has_next_page;
     let kept = comments_after_push(node, me);
+    let bot_kept = bot_comments_after_push(node);
     let is_approved_otherwise = threads_complete
         && threads.unresolved.is_empty()
         && threads.answered.is_empty()
@@ -1436,15 +1482,20 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
     let newest_review_at = [
         threads.newest.clone(),
         kept.iter().map(|comment| comment.created_at.clone()).max(),
+        bot_kept
+            .iter()
+            .map(|comment| comment.created_at.clone())
+            .max(),
         newest_changes,
     ]
     .into_iter()
     .flatten()
     .max();
-    let review_by_bots_only = (!threads.unresolved.is_empty() || bot_changes)
-        && threads.unresolved_by_bots
-        && kept.is_empty()
-        && !person_changes;
+    let review_by_bots_only =
+        (!threads.unresolved.is_empty() || bot_changes || !bot_kept.is_empty())
+            && threads.unresolved_by_bots
+            && kept.is_empty()
+            && !person_changes;
 
     PrFacts {
         url: node.url.clone(),
@@ -1501,7 +1552,10 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         ci_on_reopen,
         open_threads: threads.open,
         kept_comments: kept.iter().map(|comment| kept_comment(comment)).collect(),
-        bot_comments: Vec::new(),
+        bot_comments: bot_kept
+            .iter()
+            .map(|comment| kept_comment(comment))
+            .collect(),
         failing_checks: checks.failing,
         last_comments: threads.last_comments,
         bots_not_reviewed: bots_not_reviewed(node),
