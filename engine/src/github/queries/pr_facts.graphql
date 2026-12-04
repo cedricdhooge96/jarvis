@@ -5,6 +5,7 @@
 # carries (each open thread's path, line, opener and its last 19 comments with their count, its
 # last comment's text, the PR comments' bodies, each check run's job id, app and link, the base
 # branch). Issue #152: the head's `.github/workflows` files, whether CI runs on a PR push.
+# Issue #137: the link of each thread's first comment and of each PR comment.
 # Owner, name and number in `variables` only.
 query PrFacts($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -34,11 +35,11 @@ query PrFacts($owner: String!, $name: String!, $number: Int!) {
       } } }
       reviewThreads(first: 100) { pageInfo { hasNextPage } nodes {
         id isResolved path line
-        comments(first: 1) { totalCount nodes { body author { login __typename ... on User { id } ... on Bot { id } } } }
+        comments(first: 1) { totalCount nodes { url body author { login __typename ... on User { id } ... on Bot { id } } } }
         recent: comments(last: 19) { nodes { body author { login __typename } } }
         lastComment: comments(last: 1) { nodes { createdAt body author { login __typename } } }
       } }
-      comments(last: 30) { nodes { createdAt authorAssociation body author { login __typename } } }
+      comments(last: 30) { nodes { url createdAt authorAssociation body author { login __typename } } }
     }
   }
   rateLimit { cost remaining resetAt }

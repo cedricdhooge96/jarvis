@@ -200,23 +200,31 @@ pub(crate) const DESIGN_STILL_DIFFERS: &str = "design still differs after two fi
 pub(crate) const CHECKS_STILL_RED: &str = "checks still red after two fixes";
 
 /// The history line of a round limit's block with the facts that caused it (issue #137), so a
-/// person can check them: for [`BOT_ROUNDS_STOPPED`] each open thread of a bot, its place and
-/// node id; for [`DESIGN_STILL_DIFFERS`] what the design check found. None for any other
+/// person can check them: for [`BOT_ROUNDS_STOPPED`] each open thread of a bot (its place, node id
+/// and link) and each open bot comment on the PR (its author and link), joined by `; `, and
+/// for [`DESIGN_STILL_DIFFERS`] what the design check found. None for any other
 /// reason: its line is `reason` alone. `next` stays `reason` alone, which the rules match.
 #[must_use]
 pub(crate) fn block_detail(reason: &str, facts: &PrFacts, item: &Item) -> Option<String> {
     let named = match reason {
         BOT_ROUNDS_STOPPED => {
-            let open: Vec<String> = facts
+            let threads = facts
                 .open_threads
                 .iter()
                 .filter(|thread| thread.by_bot)
-                .map(|thread| format!("{} ({})", thread.place(), thread.id))
-                .collect();
+                .map(|thread| match &thread.url {
+                    Some(url) => format!("{} ({}) {url}", thread.place(), thread.id),
+                    None => format!("{} ({})", thread.place(), thread.id),
+                });
+            let comments = facts.bot_comments.iter().map(|comment| match &comment.url {
+                Some(url) => format!("PR comment by {} {url}", comment.author),
+                None => format!("PR comment by {}", comment.author),
+            });
+            let open: Vec<String> = threads.chain(comments).collect();
             if open.is_empty() {
                 "a bot's review that requests changes".to_owned()
             } else {
-                open.join(", ")
+                open.join("; ")
             }
         }
         DESIGN_STILL_DIFFERS => design_check::summary(item.pr.as_ref()?.design_rows.as_deref()?),
@@ -829,9 +837,10 @@ fn review_text(number: u32, facts: &PrFacts) -> String {
             ));
         }
     }
-    if !facts.kept_comments.is_empty() {
+    if !facts.kept_comments.is_empty() || !facts.bot_comments.is_empty() {
         lines.push("PR comments after the last push:".to_owned());
-        for (at, comment) in facts.kept_comments.iter().enumerate() {
+        let comments = facts.kept_comments.iter().chain(&facts.bot_comments);
+        for (at, comment) in comments.enumerate() {
             lines.push(format!(
                 "[C{}] {}: {}",
                 at + 1,
@@ -1101,6 +1110,7 @@ pub(crate) fn fork_wants_a_fix(facts: &PrFacts) -> bool {
         && facts.me.is_some()
         && (!facts.unresolved.is_empty()
             || !facts.comments_after_push.is_empty()
+            || !facts.bot_comments.is_empty()
             || facts.review == Some(ReviewDecision::ChangesRequested)
             || !facts.failing.is_empty()
             || facts.mergeable == Mergeable::Conflicting)
@@ -1341,6 +1351,7 @@ fn review_step(item: &Item, facts: &PrFacts, rounds: Rounds) -> Option<Step> {
     let guarded = rounds.guarded;
     let wanted = !facts.unresolved.is_empty()
         || !facts.comments_after_push.is_empty()
+        || !facts.bot_comments.is_empty()
         || facts.review == Some(ReviewDecision::ChangesRequested);
     if !wanted {
         return None;
@@ -2155,6 +2166,7 @@ mod tests {
                 opener_id: Some("U_reviewer_a".to_owned()),
                 earlier: 0,
                 by_bot: false,
+                url: None,
             },
             OpenThread {
                 id: "PRRT_b".to_owned(),
@@ -2164,11 +2176,13 @@ mod tests {
                 opener_id: None,
                 earlier: 0,
                 by_bot: true,
+                url: None,
             },
         ];
         open.kept_comments = vec![KeptComment {
             author: "reviewer-b".to_owned(),
             body: "Add a test for the empty list.".to_owned(),
+            url: None,
         }];
         open
     }
@@ -3402,6 +3416,86 @@ mod tests {
         let thread = &bots.open_threads[0];
         assert!(detail.starts_with(BOT_ROUNDS_STOPPED), "{detail}");
         assert!(detail.contains(&thread.id), "{detail}");
+    }
+
+    /// Issue #137: the bot thread's link is on the block line, so a person can open it.
+    #[test]
+    fn the_bot_block_line_names_each_threads_link() {
+        let mut bots = facts("Copilot's thread alone (bots only)");
+        bots.open_threads[0].url =
+            Some("https://github.com/acme/demo/pull/12#discussion_r901".to_owned());
+
+        let detail = block_detail(BOT_ROUNDS_STOPPED, &bots, &followed()).unwrap();
+
+        assert!(
+            detail.contains("https://github.com/acme/demo/pull/12#discussion_r901"),
+            "{detail}"
+        );
+    }
+
+    /// "ready to merge" with one open bot issue comment and no thread: what a reviewer bot's
+    /// comment after the push reads as (`pr_facts`).
+    fn bot_comment_alone() -> PrFacts {
+        let mut open = facts("ready to merge");
+        open.bot_comments = vec![KeptComment {
+            author: "review-bot[bot]".to_owned(),
+            body: "Rename it.".to_owned(),
+            url: Some("https://github.com/acme/demo/pull/12#issuecomment-77".to_owned()),
+        }];
+        open.review_by_bots_only = true;
+        open.newest_review_at = Some(Timestamp::new("2026-11-02T10:30:00Z").unwrap());
+        open
+    }
+
+    /// Issue #137: a bot's issue comment is open bot feedback: a bots-only review round.
+    #[test]
+    fn a_bots_issue_comment_asks_a_bots_only_round() {
+        let mut item = followed();
+
+        assert_eq!(
+            step_and_send(&mut item, &bot_comment_alone()),
+            Some(Step::Fix(Fix::Review { bots: true }))
+        );
+    }
+
+    /// Issue #137: two such rounds, then the bot limit, as for a bot's thread.
+    #[test]
+    fn a_bots_issue_comment_counts_toward_the_bot_round_limit() {
+        let mut item = followed();
+        let open = bot_comment_alone();
+        step_and_send(&mut item, &open);
+        step_and_send(&mut item, &later(&open, 5));
+
+        assert_eq!(
+            step_and_send(&mut item, &later(&open, 10)),
+            Some(Step::Block(BOT_ROUNDS_STOPPED.to_owned()))
+        );
+    }
+
+    /// Issue #137: the block line names the bot's comment by its link.
+    #[test]
+    fn the_bot_block_line_names_a_bots_issue_comment() {
+        let detail = block_detail(BOT_ROUNDS_STOPPED, &bot_comment_alone(), &followed()).unwrap();
+
+        assert!(detail.contains("review-bot[bot]"), "{detail}");
+        assert!(
+            detail.contains("https://github.com/acme/demo/pull/12#issuecomment-77"),
+            "{detail}"
+        );
+    }
+
+    /// Issue #137: the Worker reads the bot's comment in its round's text.
+    #[test]
+    fn a_review_round_carries_a_bots_issue_comment() {
+        let text = fix_text(
+            &Fix::Review { bots: true },
+            12,
+            &bot_comment_alone(),
+            ConflictWay::Merge,
+            BaseFetch::Fetched,
+        );
+
+        assert!(text.contains("review-bot[bot]: Rename it."), "{text}");
     }
 
     /// Issue #137: the design block's line says what differs.

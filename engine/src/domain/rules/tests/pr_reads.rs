@@ -6848,6 +6848,7 @@ fn open_thread(id: &str, path: &str, line: u32, opener: &str, body: &str) -> Ope
         opener_id: Some(format!("U_{opener}")),
         earlier: 0,
         by_bot: false,
+        url: None,
     }
 }
 

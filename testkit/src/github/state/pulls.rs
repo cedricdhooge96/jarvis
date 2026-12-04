@@ -1069,6 +1069,8 @@ impl FakeState {
         let first = json!({
             "author": author,
             "body": format!("Thread {k}: handle the empty list."),
+            // The facts query reads `comments { url }` (issue #137), as `addPullRequestReviewThreadReply` answers one.
+            "url": format!("https://github.com/{repo}/pull/{number}#discussion_r{}", 100 + k),
         });
         threads.push(json!({
             "id": id,

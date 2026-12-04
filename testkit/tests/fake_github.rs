@@ -1392,6 +1392,30 @@ fn a_thread_added_then_replied_moves_its_last_comment() {
     );
 }
 
+/// Issue #137: the facts read asks `comments { url }` of a thread's first comment, so the fake
+/// serves it, and a reply keeps the opener's link.
+#[test]
+fn an_added_thread_serves_its_first_comments_url() {
+    let fake = prs_fake();
+
+    let id = fake.add_thread("acme/demo", 31, "reviewer-a").unwrap();
+    fake.reply_thread("acme/demo", 31, &id, "acme-demo")
+        .unwrap();
+
+    let threads = pull(&fake, 31)["reviewThreads"]["nodes"].clone();
+    let thread = threads
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|thread| thread["id"] == id.as_str())
+        .unwrap();
+    let url = thread["comments"]["nodes"][0]["url"].as_str().unwrap();
+    assert!(
+        url.starts_with("https://github.com/acme/demo/pull/31#discussion_r"),
+        "{url}"
+    );
+}
+
 #[test]
 fn checks_and_mergeable_are_set_and_the_probe_sees_them() {
     let fake = prs_fake();
