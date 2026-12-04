@@ -2155,6 +2155,7 @@ mod tests {
                 opener_id: Some("U_reviewer_a".to_owned()),
                 earlier: 0,
                 by_bot: false,
+                url: None,
             },
             OpenThread {
                 id: "PRRT_b".to_owned(),
@@ -2164,11 +2165,13 @@ mod tests {
                 opener_id: None,
                 earlier: 0,
                 by_bot: true,
+                url: None,
             },
         ];
         open.kept_comments = vec![KeptComment {
             author: "reviewer-b".to_owned(),
             body: "Add a test for the empty list.".to_owned(),
+            url: None,
         }];
         open
     }
@@ -3402,6 +3405,87 @@ mod tests {
         let thread = &bots.open_threads[0];
         assert!(detail.starts_with(BOT_ROUNDS_STOPPED), "{detail}");
         assert!(detail.contains(&thread.id), "{detail}");
+    }
+
+    /// Issue #137: the bot thread's link is on the block line, so a person can open it.
+    #[test]
+    fn the_bot_block_line_names_each_threads_link() {
+        let mut bots = facts("Copilot's thread alone (bots only)");
+        bots.open_threads[0].url =
+            Some("https://github.com/acme/demo/pull/12#discussion_r901".to_owned());
+
+        let detail = block_detail(BOT_ROUNDS_STOPPED, &bots, &followed()).unwrap();
+
+        assert!(
+            detail.contains("https://github.com/acme/demo/pull/12#discussion_r901"),
+            "{detail}"
+        );
+    }
+
+    /// "ready to merge" with one open bot issue comment and no thread: what a reviewer bot's
+    /// comment after the push reads as (`pr_facts`).
+    fn bot_comment_alone() -> PrFacts {
+        let mut open = facts("ready to merge");
+        open.bot_comments = vec![KeptComment {
+            author: "review-bot[bot]".to_owned(),
+            body: "Rename it.".to_owned(),
+            url: Some("https://github.com/acme/demo/pull/12#issuecomment-77".to_owned()),
+        }];
+        open.review_by_bots_only = true;
+        open.newest_review_at = Some(Timestamp::new("2026-11-02T10:30:00Z").unwrap());
+        open
+    }
+
+    /// Issue #137: a bot's issue comment is open bot feedback: a bots-only review round.
+    #[test]
+    fn a_bots_issue_comment_asks_a_bots_only_round() {
+        let mut item = followed();
+
+        assert_eq!(
+            step_and_send(&mut item, &bot_comment_alone()),
+            Some(Step::Fix(Fix::Review { bots: true }))
+        );
+    }
+
+    /// Issue #137: two such rounds, then the bot limit, as for a bot's thread.
+    #[test]
+    fn a_bots_issue_comment_counts_toward_the_bot_round_limit() {
+        let mut item = followed();
+        let open = bot_comment_alone();
+        step_and_send(&mut item, &open);
+        step_and_send(&mut item, &later(&open, 5));
+
+        assert_eq!(
+            step_and_send(&mut item, &later(&open, 10)),
+            Some(Step::Block(BOT_ROUNDS_STOPPED.to_owned()))
+        );
+    }
+
+    /// Issue #137: the block line names the bot's comment by its link.
+    #[test]
+    fn the_bot_block_line_names_a_bots_issue_comment() {
+        let detail =
+            block_detail(BOT_ROUNDS_STOPPED, &bot_comment_alone(), &followed()).unwrap();
+
+        assert!(detail.contains("review-bot[bot]"), "{detail}");
+        assert!(
+            detail.contains("https://github.com/acme/demo/pull/12#issuecomment-77"),
+            "{detail}"
+        );
+    }
+
+    /// Issue #137: the Worker reads the bot's comment in its round's text.
+    #[test]
+    fn a_review_round_carries_a_bots_issue_comment() {
+        let text = fix_text(
+            &Fix::Review { bots: true },
+            12,
+            &bot_comment_alone(),
+            ConflictWay::Merge,
+            BaseFetch::Fetched,
+        );
+
+        assert!(text.contains("review-bot[bot]: Rename it."), "{text}");
     }
 
     /// Issue #137: the design block's line says what differs.

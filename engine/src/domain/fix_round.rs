@@ -498,6 +498,7 @@ mod tests {
             opener_id: Some("U_reviewer_a".to_owned()),
             earlier: 0,
             by_bot: false,
+            url: None,
         }];
         *facts
     }

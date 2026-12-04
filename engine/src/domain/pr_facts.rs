@@ -512,6 +512,9 @@ pub struct ThreadComment {
     /// When it was written (the last comment's only).
     #[serde(default)]
     pub created_at: Option<Timestamp>,
+    /// Its link on GitHub (the opener's only; absent in a case recorded before the field).
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// A PR comment.
@@ -527,6 +530,9 @@ pub struct PrComment {
     /// Its text.
     #[serde(default)]
     pub body: String,
+    /// Its link on GitHub (absent in a case recorded before the field).
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// What one read of a PR found.
@@ -756,6 +762,10 @@ pub struct PrFacts {
     /// The trusted comments after the push (`commentsAfterPush`'), with their text.
     #[serde(skip)]
     pub kept_comments: Vec<KeptComment>,
+    /// Open bot feedback that is no review thread (issue #137): the issue comments, written
+    /// after the head's push, of a bot that reviews this PR (`bot_comments_after_push`).
+    #[serde(skip)]
+    pub bot_comments: Vec<KeptComment>,
     /// The failing and cancelled checks (`failing`'s), with what a checks round's text carries.
     #[serde(skip)]
     pub failing_checks: Vec<FailingCheck>,
@@ -796,6 +806,8 @@ pub struct OpenThread {
     pub opener_id: Option<String>,
     /// The opener is a bot.
     pub by_bot: bool,
+    /// The link of the opener's comment (issue #137): a person opens the thread by it.
+    pub url: Option<String>,
 }
 
 impl OpenThread {
@@ -823,6 +835,8 @@ pub struct KeptComment {
     pub author: String,
     /// Its text.
     pub body: String,
+    /// Its link on GitHub (issue #137), when it was read.
+    pub url: Option<String>,
 }
 
 /// A failing or cancelled check, as a checks round's text carries it.
@@ -1141,6 +1155,7 @@ fn kept_comment(comment: &PrComment) -> KeptComment {
     KeptComment {
         author: login_of(comment.author.as_ref()).to_owned(),
         body: comment.body.clone(),
+        url: None,
     }
 }
 
@@ -1182,6 +1197,7 @@ fn open_thread(thread: &Thread, opener: Option<&Author>) -> OpenThread {
         earlier,
         opener_id: opener.and_then(|author| author.id.clone()),
         by_bot: is_bot(opener),
+        url: None,
     }
 }
 
@@ -1485,6 +1501,7 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         ci_on_reopen,
         open_threads: threads.open,
         kept_comments: kept.iter().map(|comment| kept_comment(comment)).collect(),
+        bot_comments: Vec::new(),
         failing_checks: checks.failing,
         last_comments: threads.last_comments,
         bots_not_reviewed: bots_not_reviewed(node),
@@ -2183,6 +2200,128 @@ mod tests {
         ] {
             assert!(!open(&case(name)).review_by_bots_only, "{name}");
         }
+    }
+
+    /// Issue #137: the link of an open thread's first comment is read with the thread.
+    #[test]
+    fn an_open_threads_url_is_its_first_comments() {
+        let mut case = case("Copilot's thread alone (bots only)");
+        let url = "https://github.com/acme/demo/pull/12#discussion_r901";
+        case["pr"]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["url"] = json!(url);
+
+        let facts = open(&case);
+
+        assert_eq!(facts.open_threads[0].url.as_deref(), Some(url));
+    }
+
+    /// "ready to merge" with no thread, and one issue comment of `login` (a `kind` account) at
+    /// `at`, after the head's push (10:00); `reviews` gives the account a review of its own.
+    fn with_issue_comment(login: &str, kind: &str, reviews: bool, at: &str) -> PrFacts {
+        let mut case = case("ready to merge");
+        let author = json!({"login": login, "__typename": kind, "id": format!("ID_{login}")});
+        if reviews {
+            case["pr"]["latestReviews"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "state": "COMMENTED",
+                    "submittedAt": "2026-11-02T10:05:00Z",
+                    "author": author,
+                    "commit": {"oid": "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0"},
+                }));
+        }
+        case["pr"]["comments"]["nodes"] = json!([{
+            "createdAt": at,
+            "authorAssociation": "NONE",
+            "author": author,
+            "body": "Please handle the empty list.",
+            "url": "https://github.com/acme/demo/pull/12#issuecomment-77",
+        }]);
+        open(&case)
+    }
+
+    /// Issue #137: the plain rule. A bot that reviews the PR (it has a review on it or is
+    /// asked to review) and comments on the PR after the head's push leaves open bot feedback;
+    /// the comment is named by its link, and the bots-only review round takes it.
+    #[test]
+    fn a_reviewer_bots_comment_after_the_push_is_open_bot_feedback() {
+        let facts = with_issue_comment("review-bot[bot]", "Bot", true, "2026-11-02T10:30:00Z");
+
+        assert_eq!(
+            facts.bot_comments,
+            [KeptComment {
+                author: "review-bot[bot]".to_owned(),
+                body: "Please handle the empty list.".to_owned(),
+                url: Some("https://github.com/acme/demo/pull/12#issuecomment-77".to_owned()),
+            }]
+        );
+        assert!(facts.review_by_bots_only);
+        assert_eq!(
+            facts.newest_review_at,
+            Some(Timestamp::new("2026-11-02T10:30:00Z").unwrap())
+        );
+        assert_eq!(facts.comments_after_push, Vec::<String>::new());
+    }
+
+    /// A bot's comment before the head's push is answered by that push.
+    #[test]
+    fn a_reviewer_bots_comment_before_the_push_is_left_out() {
+        let facts = with_issue_comment("review-bot[bot]", "Bot", true, "2026-11-02T09:30:00Z");
+
+        assert_eq!(facts.bot_comments, Vec::<KeptComment>::new());
+        assert!(!facts.review_by_bots_only);
+    }
+
+    /// A bot that reviews nothing (a CI summary, a preview link) asks for no change.
+    #[test]
+    fn a_bots_comment_with_no_review_of_it_is_left_out() {
+        let facts = with_issue_comment("ci-summary[bot]", "Bot", false, "2026-11-02T10:30:00Z");
+
+        assert_eq!(facts.bot_comments, Vec::<KeptComment>::new());
+        assert!(!facts.review_by_bots_only);
+    }
+
+    /// A bot asked to review counts too, before it reviewed.
+    #[test]
+    fn a_bot_asked_to_review_is_a_reviewer_bot() {
+        let mut case = case("ready to merge");
+        case["pr"]["reviewRequests"]["nodes"] = json!([{ "requestedReviewer": {
+            "__typename": "Bot", "login": "review-bot[bot]", "id": "ID_review-bot"
+        } }]);
+        case["pr"]["comments"]["nodes"] = json!([{
+            "createdAt": "2026-11-02T10:30:00Z",
+            "authorAssociation": "NONE",
+            "author": {"login": "review-bot[bot]", "__typename": "Bot", "id": "ID_review-bot"},
+            "body": "Rename it.",
+        }]);
+
+        let facts = open(&case);
+
+        assert_eq!(facts.bot_comments.len(), 1);
+        assert_eq!(facts.bot_comments[0].url, None);
+    }
+
+    /// A person's own comment after the push is no bot feedback and keeps its rule: a round
+    /// that carries a person's words is not a bots-only round.
+    #[test]
+    fn a_persons_comment_beside_a_bots_is_not_bots_only() {
+        let mut case = case("ready to merge");
+        let bot = json!({"login": "review-bot[bot]", "__typename": "Bot", "id": "ID_b"});
+        case["pr"]["latestReviews"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"state": "COMMENTED", "author": bot, "commit": null}));
+        case["pr"]["comments"]["nodes"] = json!([
+            {"createdAt": "2026-11-02T10:30:00Z", "authorAssociation": "NONE", "author": bot, "body": "x"},
+            {"createdAt": "2026-11-02T10:40:00Z", "authorAssociation": "MEMBER",
+             "author": {"login": "reviewer-c", "__typename": "User", "id": "U_c"}, "body": "y"},
+        ]);
+
+        let facts = open(&case);
+
+        assert_eq!(facts.bot_comments.len(), 1);
+        assert_eq!(facts.comments_after_push.len(), 1);
+        assert!(!facts.review_by_bots_only);
     }
 
     #[test]
