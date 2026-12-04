@@ -37,20 +37,14 @@ export function stepHold(item: Pick<Item, "next">): "USAGE" | "PAUSED" | null {
 export type JarvisAct = "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN";
 
 /**
- * The leads of the `next` lines of a review block: "review did not run: <reason>" and "review still finds: <first
- * blocking finding>", the engine's words in `fixtures/hud-lines.json` (Ruling R22, which `review.rs` pins). The block
- * keeps the step `review`, so the line says it is a block, as a checks block's does.
- */
-const REVIEW_BLOCKS: readonly string[] = [linesJson.reviewDidNotRun, linesJson.reviewStillFinds];
-
-/**
  * What Jarvis does on an Item now, by the engine's own `next` lines (`fixtures/hud-lines.json`, which `checks.rs`,
  * `publish.rs` and `fix_round.rs` pin): `CHECKS` while it runs the checks ([`runsTheChecks`]); at the step `publish`,
  * `PUBLISH` while it pushes a new branch or opens its PR, and `FIXING` while it pushes a PR's fix round or posts and
  * checks the round's replies. Null otherwise: a publish block and the guard's hold keep the step, not the lines.
- * `REVIEW` while the Review step runs (Ruling R20): the step is `review`, whatever the Worker's state (the engine keeps
- * it `blocked` while the reviewers run), unless a review block holds it: a failed Worker or a block's `next` line, or the
- * usage hold or the pause holds it (`stepHold`, issue #102). `QA PLAN` while the QA author writes the tests after the
+ * `REVIEW` while the Review step runs (Ruling R20): the step is `review`, the `next` line is the engine's "runs the review
+ * at <sha12>" (`review::running`, as the checks', issue #143) and the Worker's turn ended (the engine keeps it `blocked`
+ * while the reviewers run). A Worker that works, a failed one, a review block's line (Ruling R22), the usage hold or the
+ * pause (`stepHold`, issue #102) and any other line are no review running. `QA PLAN` while the QA author writes the tests after the
  * Worker's `QA:` line (issue #30): the engine's "waits for the QA plan", at any step (a PR's round too). The author's
  * usage hold, its failure and a dev server that did not start write other lines.
  */
@@ -62,9 +56,11 @@ export function jarvisActs(item: Pick<Item, "step" | "next" | "pr" | "worker">):
     return "QA PLAN";
   }
   if (item.step === "review") {
-    const next = item.next ?? "";
-    // Issue #102: a review the usage hold or the pause holds does not run.
-    return item.worker?.state === "failed" || REVIEW_BLOCKS.some((lead) => next.startsWith(lead)) || stepHold(item) !== null ? null : "REVIEW";
+    // Issue #143: the review runs only on the engine's "runs the review at <sha12>" line (as the checks do), with the
+    // Worker's turn ended (the engine keeps it `blocked` while the reviewers run). A Worker that works is the Worker's;
+    // a block, a hold (issue #102) or any other line (an answer that waits to be relayed) is no review running.
+    const state = item.worker?.state;
+    return (item.next ?? "").startsWith(linesJson.runsTheReview) && state !== "working" && state !== "failed" && stepHold(item) === null ? "REVIEW" : null;
   }
   if (item.step !== "publish") {
     return null;

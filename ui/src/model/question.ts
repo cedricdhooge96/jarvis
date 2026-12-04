@@ -180,18 +180,27 @@ export function openQuestions(frame: SnapshotFrame): Map<QuestionId, OpenQuestio
 }
 
 /** What `relayingItems` reads of a Question: its kind, its Item, where it stands and when its reply was relayed. */
-export type RelayedQuestion = { kind: QuestionKind; item: ItemId | null; status: QuestionStatus; relayedAt?: Timestamp | null };
+export type RelayedQuestion = { kind: QuestionKind; item: ItemId | null; status: QuestionStatus; relayedAt?: Timestamp | null; evidence?: unknown };
+
+/** How the `evidence` of a Question a Worker asked starts: its `QUESTION:` line's (`worker::asker`) or its input wait's (`worker::INPUT_WAIT_LEAD`). */
+const WORKER_ASKED: readonly string[] = ["asked by worker ", "The agent waits for input."];
+
+/** Whether `question` is one its Item's Worker asked (a `text` or `choice` with the engine's evidence): its answer is queued for the Worker. */
+function askedByWorker({ kind, evidence }: Pick<RelayedQuestion, "kind" | "evidence">): boolean {
+  return (kind === "text" || kind === "choice") && typeof evidence === "string" && WORKER_ASKED.some((lead) => evidence.startsWith(lead));
+}
 
 /**
- * The Items whose QA verdict is on its way to the Worker (issue #30): the user answered the Item's `qa` card and the
- * engine has not taken the answer yet. The engine takes it when it relays it at the Worker's next read
+ * The Items whose answer is on its way to the Worker: the user answered the Item's `qa` card (issue #30) or a question
+ * its Worker asked (issue #143) and the engine has not taken the answer yet. The engine takes it when it relays it at the Worker's next read
  * (`rules::delivered`, the doc's `doneAt`), and the Worker's next turn starts then. A dismiss and a clarify answer
  * relay nothing.
  */
 export function relayingItems(questions: Iterable<RelayedQuestion>): Set<ItemId> {
   const items = new Set<ItemId>();
-  for (const { kind, item, status, relayedAt } of questions) {
-    if (kind === "qa" && item !== null && status === "answered" && !relayedAt) {
+  for (const question of questions) {
+    const { kind, item, status, relayedAt } = question;
+    if ((kind === "qa" || askedByWorker(question)) && item !== null && status === "answered" && !relayedAt) {
       items.add(item);
     }
   }
@@ -207,7 +216,8 @@ export function relayingInFrame(frame: Pick<SnapshotFrame, "state" | "inbox">): 
       if (!closes(reply)) {
         return [];
       }
-      return [{ kind: question.kind, item: question.item, status: reply.kind === "dismiss" ? "dismissed" : "answered", relayedAt: reply.doneAt }];
+      const evidence = "evidence" in question ? question.evidence : undefined;
+      return [{ kind: question.kind, item: question.item, status: reply.kind === "dismiss" ? "dismissed" : "answered", relayedAt: reply.doneAt, evidence }];
     }),
   );
 }

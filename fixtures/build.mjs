@@ -635,7 +635,7 @@ function parity() {
         parityItem(99, "Drop the legacy order view", "skipped"),
         // WORKING · REVIEW (P2 Task 15, board 0.1, Ruling R20): the Review step runs on the agent's commit; the engine
         // keeps the Worker blocked meanwhile (its turn ended), as at the checks and the publish.
-        parityItem(123, "Check the order totals", "todo", { worker: { state: "blocked", port: 3123, host: HERE }, step: "review" }),
+        parityItem(123, "Check the order totals", "todo", { worker: { state: "blocked", port: 3123, host: HERE }, step: "review", next: "runs the review at 3f9a2c1d4e5b" }),
         // The plain-word cards (board 5.13): #37 stopped on the highest model, #38 waits for the week's usage. Each
         // Item's cell is QUESTION, its card a gold question with a head word of its own.
         parityItem(37, "Migrate the order table", "blocked"),

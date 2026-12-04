@@ -125,6 +125,28 @@ describe("relayingItems", () => {
   });
 });
 
+/*
+ * Issue #143: the user answered a Worker's own question (a `text` or `choice` it asked, or its input wait) and the
+ * engine has not relayed the answer yet: the same wait as a QA verdict's, WORKING · RELAYING, not a block at some step.
+ */
+describe("relayingItems of a Worker's question", () => {
+  const asked = { item: "acme-demo-101" as const, status: "answered" as const, relayedAt: null, evidence: "asked by worker gh-101" };
+
+  test("an answered Worker question that is not relayed yet relays for its Item", () => {
+    expect(relayingItems([{ ...asked, kind: "text" }])).toEqual(new Set(["acme-demo-101"]));
+    expect(relayingItems([{ ...asked, kind: "choice", evidence: "asked by worker gh-101. Checked: the footer" }])).toEqual(new Set(["acme-demo-101"]));
+    expect(relayingItems([{ ...asked, kind: "text", evidence: "The agent waits for input. It said: Which one?" }])).toEqual(new Set(["acme-demo-101"]));
+  });
+
+  test("a relayed answer, an open card, a dismissed card and a question no Worker asked relay nothing", () => {
+    expect(relayingItems([{ ...asked, kind: "text", relayedAt: ASKED }])).toEqual(new Set());
+    expect(relayingItems([{ ...asked, kind: "text", status: "open" }])).toEqual(new Set());
+    expect(relayingItems([{ ...asked, kind: "text", status: "dismissed" }])).toEqual(new Set());
+    expect(relayingItems([{ ...asked, kind: "text", evidence: "which repository?" }])).toEqual(new Set());
+    expect(relayingItems([{ ...asked, kind: "text", item: null }])).toEqual(new Set());
+  });
+});
+
 describe("relayingInFrame", () => {
   const qaCard = { ...(questionQaJson as Question), item: "acme-demo-101", askedAt: ASKED } as Question;
   const verdict = (doneAt: string | null, more: object = {}): InboxEntry =>
