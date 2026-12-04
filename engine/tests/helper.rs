@@ -2829,7 +2829,9 @@ fn an_owned_helper_records_a_running_call_and_forgets_it_at_its_end() {
     let mut helper = host.owned_helper();
     helper.ready(&host);
     start_spawn(&host, &mut helper, "x", "spawn");
-    let file = host.calls_dir().join("x.json");
+    let file = host
+        .calls_dir()
+        .join(format!("{}-x.json", helper.child.id()));
     let record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(record["pid"], record["group"], "{record}");
     assert_eq!(record["helper"], helper.child.id(), "{record}");
@@ -2860,7 +2862,7 @@ fn a_new_helper_stops_the_groups_a_helper_that_was_killed_left() {
         !gone(&stub) && !gone(&sleep),
         "the call survived its helper"
     );
-    let file = host.calls_dir().join("x.json");
+    let file = host.calls_dir().join(format!("{}-x.json", old.child.id()));
     assert!(file.exists());
     let mut new = host.owned_helper();
     let reply = new.ask(&json!({"type": "hello", "id": "h", "protocol": HELPER_PROTOCOL}));
@@ -2892,7 +2894,10 @@ fn a_second_helper_of_the_owner_leaves_the_calls_of_a_running_one_alone() {
         !gone(&stub) && !gone(&sleep),
         "the first helper's call was stopped"
     );
-    assert!(host.calls_dir().join("x.json").exists());
+    let record = host
+        .calls_dir()
+        .join(format!("{}-x.json", first.child.id()));
+    assert!(record.exists());
     first.send(&json!({"type": "cancel", "id": "x"}));
     first.call("x");
 }

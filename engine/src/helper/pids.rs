@@ -4,7 +4,7 @@
 //! A call runs in a process group of its own. When the helper ends in order, it stops every
 //! group (TERM, the grace, KILL). When it is killed (SIGKILL, a crash, a power cut), nothing
 //! does: a dev server or a model call keeps running and holds its memory. So the helper writes
-//! one small file per running call, `<state dir>/calls/<owner>/<call id>.json` (a [`PidFile`]),
+//! one small file per running call, `<state dir>/calls/<owner>/<helper pid>-<call id>.json` (a [`PidFile`]),
 //! right after the spawn, and deletes it when the call ends. The next helper of the same owner
 //! reads the folder once at its start and stops the groups it names ([`leftovers`], then [`reap`]).
 //!
@@ -110,15 +110,18 @@ pub(crate) fn forget(dir: &Path, id: &str) {
     }
 }
 
+/// The file of call `id` of this helper. The name holds the helper's pid as well: call ids
+/// repeat (each connection counts from `c0`) and every helper of an owner shares the folder,
+/// so a file named by the call id alone could be overwritten or deleted by another helper.
 fn file_of(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}.json"))
+    dir.join(format!("{}-{id}.json", std::process::id()))
 }
 
 /// A file of the folder, read at the helper's start.
 #[derive(Debug)]
 pub(crate) struct Found {
     path: PathBuf,
-    /// The call id, which is the file's name.
+    /// The file's name: the helper's pid and the call id.
     name: String,
     /// None: the file does not parse.
     file: Option<PidFile>,
@@ -545,6 +548,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_record_made_during_the_reap_survives_it_though_the_call_id_repeats() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = dir_of(state.path(), OWNER);
+        // A leftover `c1` of a helper that died, which ignores TERM: the reap waits the grace.
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        thread::sleep(Duration::from_millis(300));
+        let old = PidFile {
+            pid,
+            group: pid,
+            boot_id: boot_id().unwrap(),
+            started: started_of(pid).unwrap(),
+            helper: 0,
+            helper_started: String::new(),
+        };
+        let old_path = write(&dir, "c1", &old);
+        let waiter = thread::spawn(move || child.wait().unwrap());
+        let reaping = tokio::spawn(reap(leftovers(&dir), Duration::from_secs(1)));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // This helper starts its own `c1` while the reap still waits.
+        let own = Sleeper::start();
+        record(&dir, "c1", own.pid).unwrap();
+        let own_path = file_of(&dir, "c1");
+        let lines = reaping.await.unwrap();
+        assert_eq!(waiter.join().unwrap().signal(), Some(9), "{lines:?}");
+        assert!(!old_path.exists(), "the leftover's record goes");
+        assert!(own_path.exists(), "this helper's own c1 stays: {lines:?}");
+        assert!(own.running());
+        own.end();
+    }
+
+    #[tokio::test]
     async fn an_unreadable_file_is_deleted_and_signals_nothing() {
         let state = tempfile::tempdir().unwrap();
         let dir = dir_of(state.path(), OWNER);
@@ -565,14 +604,19 @@ mod tests {
         let dir = dir_of(state.path(), OWNER);
         let sleeper = Sleeper::start();
         record(&dir, "c-1.x", sleeper.pid).unwrap();
-        let file: PidFile =
-            serde_json::from_slice(&fs::read(dir.join("c-1.x.json")).unwrap()).unwrap();
+        let file: PidFile = serde_json::from_slice(
+            &fs::read(dir.join(format!("{}-c-1.x.json", std::process::id()))).unwrap(),
+        )
+        .unwrap();
         assert_eq!((file.pid, file.group), (sleeper.pid, sleeper.pid));
         assert_eq!(file.helper, std::process::id());
         // This helper wrote it and runs: its file is never a leftover.
         assert_eq!(judge(&file), Verdict::Held);
         forget(&dir, "c-1.x");
-        assert!(!dir.join("c-1.x.json").exists());
+        assert!(
+            !dir.join(format!("{}-c-1.x.json", std::process::id()))
+                .exists()
+        );
         sleeper.end();
     }
 
