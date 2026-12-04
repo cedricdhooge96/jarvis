@@ -8,7 +8,7 @@ import { updatedText } from "../model/updated";
 import { AgentsCount, UsageLine, hasUsageLine } from "./UsageLine";
 
 const NO_GROUPS: GroupCounts = { "needs-you": 0, working: 0, waits: 0, problem: 0, done: 0 };
-const NO_LINE: LineCounts = { "needs-you": 0, working: 0, waits: 0, problem: 0 };
+const NO_LINE: LineCounts = { "needs-you": 0, working: 0, others: 0, waits: 0, problem: 0 };
 
 /** A ring's dash as the custom properties `index.css` reads (`stroke-dasharray: var(--dash)`). */
 function dashStyle({ dasharray, dashoffset }: RingDash): CSSProperties {
@@ -34,13 +34,15 @@ export type ReactorProps = {
 
 /**
  * The counts line and the ring's name (board 5.1): need you, working and waiting by cell (issue #102: working the cells
- * whose agent runs, every other cell in a step waiting); blocked only above 0; then the Items done today (`doneToday`),
- * not every done cell the hive holds.
+ * whose agent runs, every other cell in a step waiting); "on others" (issue #132: the PRs that wait for a reviewer or
+ * CI, which are no agent that runs; on no design board, board 5.1 has the three counts) and blocked only above 0; then
+ * the Items done today (`doneToday`), not every done cell the hive holds.
  */
 function countsOf(line: LineCounts, doneToday: number): { key: string; text: string }[] {
   return [
     { key: "needs-you", text: `${line["needs-you"]} need you` },
     { key: "working", text: `${line.working} working` },
+    ...(line.others > 0 ? [{ key: "others", text: `${line.others} on others` }] : []),
     { key: "waits", text: `${line.waits} waiting` },
     ...(line.problem > 0 ? [{ key: "problem", text: `${line.problem} blocked` }] : []),
     { key: "done", text: `${doneToday} done today` },

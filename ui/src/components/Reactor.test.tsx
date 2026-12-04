@@ -112,10 +112,10 @@ test("the_reactor_shows_counts_and_usage_without_a_countdown", async () => {
   expect(document.querySelector("[data-part=countdown-to]")).toBeNull();
   expect(screen.getByTestId("core").textContent).toBe("1NEED YOU");
   // #101 and #103 (a cherry-pick, still working) merged today; #102 and #105, done but merged yesterday, are left
-  // out. Nothing is blocked, so no blocked count. Issue #102: "working" counts the agents that run; #103's PR on CI
-  // waits, and #104's cell asks its question: no WORKING cell, so no agent counts as running.
-  expect(counts()).toBe("1 need you · 0 working · 1 waiting · 2 done today");
-  expect(screen.getByRole("img", { name: "1 need you, 0 working, 1 waiting, 2 done today" })).toBeTruthy();
+  // out. Nothing is blocked, so no blocked count. Issue #102: "working" counts the agents that run; #103's PR waits for a reviewer or CI, which issue #132 counts as "on others" (neither working nor waiting);
+  // and #104's cell asks its question: no WORKING cell, so no agent counts as running.
+  expect(counts()).toBe("1 need you · 0 working · 1 on others · 0 waiting · 2 done today");
+  expect(screen.getByRole("img", { name: "1 need you, 0 working, 1 on others, 0 waiting, 2 done today" })).toBeTruthy();
   // Issue #102: the agents that run against the ticked machines' agents at once, after the usage.
   expect(document.querySelector("[data-part=usage]")?.textContent).toBe("5h 64% · 7d 38% · agents 0 of 2");
   // No model and effort line: the usage is the account's, not one agent's.
