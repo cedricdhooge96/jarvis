@@ -41,7 +41,8 @@
 //!   last ran on and whether it is above the ceiling, counted as the batch's check, issue #107),
 //!   and each worktree left
 //!   behind (a clean-up card's Keep, or a clean up that could
-//!   not run).
+//!   not run), and each step a person did by hand while it ran (issue #154, `by_hand`: a message,
+//!   a Retry, a Skip, a free answer, a commit or a merge of someone else on an Item's own PR).
 //! - **The counts** ([`counts`]) each batch's chip reads (Ruling R15): its Items, those that
 //!   ended, those left blocked, and whether all ended.
 
@@ -54,6 +55,7 @@ use super::HudState;
 use super::answers::replied;
 use super::asked::ask;
 use super::batch_view::{Focus, view, was_started};
+use super::by_hand::{self, ByHand};
 use super::clean_up;
 use super::dispatch::who;
 use super::flow_step::FlowStep;
@@ -204,6 +206,9 @@ pub struct BatchReport {
     pub items: Vec<ReportRow>,
     /// What it left behind: each worktree kept, by its folder.
     pub left_behind: Vec<String>,
+    /// What a person did by hand while it ran, oldest first (issue #154: the "Done by hand"
+    /// section, one row per step to give a root cause).
+    pub by_hand: Vec<ByHand>,
 }
 
 /// Engine-only: the usage readings a batch saw while it was open (`Batch.usageMarks`), for its
@@ -957,6 +962,18 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
             .fold(0, u64::saturating_add),
         items: rows,
         left_behind: left_behind(state, &each),
+        by_hand: by_hand::steps(
+            state,
+            inbox,
+            &own,
+            (
+                batch.began_at,
+                batch
+                    .done_at
+                    .as_ref()
+                    .and_then(|at| u64::try_from(at.epoch_millis()).ok()),
+            ),
+        ),
     }
 }
 
@@ -1138,6 +1155,7 @@ mod tests {
         BatchReport, LEFT_BLOCKED_LINE, ReportOutcome, UsageMarks, UsagePeak, ends_by_itself,
         reports,
     };
+    use crate::domain::by_hand::HandStep;
     use crate::domain::examples::item_id;
     use crate::domain::{BatchId, HudState, InboxDoc, InboxId, Source};
 
@@ -1492,5 +1510,204 @@ mod tests {
             Some("the migration conflicts with #29")
         );
         assert!(state.items[&item_id("acme-demo-1")].left_blocked);
+    }
+
+    // Issue #154: the report's "Done by hand" section. The batch ran from 09:30 to 11:30.
+
+    fn hand_inbox(docs: &[Value]) -> BTreeMap<InboxId, InboxDoc> {
+        docs.iter()
+            .enumerate()
+            .map(|(k, wire)| {
+                (
+                    InboxId::new(format!("d{k}")).unwrap(),
+                    serde_json::from_value(wire.clone()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn hand_message(item: &str, text: &str, at: &str) -> Value {
+        json!({"kind": "message", "item": item, "text": text, "attachments": [],
+            "at": at, "doneAt": null, "note": null})
+    }
+
+    fn hand_command(kind: &str, item: &str, at: &str) -> Value {
+        json!({"kind": "command", "type": kind, "item": item, "at": at, "doneAt": at,
+            "note": null})
+    }
+
+    fn hand_answer(question: &str, asked: &str, answer: &str, clarify: bool) -> Value {
+        json!({"kind": "answer", "question": question, "questionAskedAt": asked,
+            "answer": answer, "clarify": clarify, "attachments": [],
+            "at": "2026-10-28T10:40:00.000Z", "doneAt": null, "note": null})
+    }
+
+    fn steps_of(state: &HudState, docs: &[Value]) -> Vec<(HandStep, String, String)> {
+        report_of(state, &hand_inbox(docs))
+            .by_hand
+            .into_iter()
+            .map(|step| {
+                (
+                    step.step,
+                    step.item.to_string(),
+                    step.at.as_str().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// A message to the agent, a Retry and a Skip of the user are steps done by hand, oldest
+    /// first, each with its Item and the time the HUD wrote it.
+    #[test]
+    fn a_message_a_retry_and_a_skip_are_steps_done_by_hand() {
+        let state = done_state(
+            &json!({"acme-demo-1": item(1, "skipped", &json!({}))}),
+            &json!({}),
+        );
+        let docs = [
+            hand_command("skip", "acme-demo-1", "2026-10-28T10:20:00.000Z"),
+            hand_message("acme-demo-1", "continue", "2026-10-28T10:05:00.000Z"),
+            hand_command("retry", "acme-demo-1", "2026-10-28T10:01:00.000Z"),
+        ];
+        let at = |time: &str| format!("2026-10-28T{time}:00.000Z");
+        assert_eq!(
+            steps_of(&state, &docs),
+            [
+                (HandStep::Retry, "acme-demo-1".to_owned(), at("10:01")),
+                (HandStep::Message, "acme-demo-1".to_owned(), at("10:05")),
+                (HandStep::Skip, "acme-demo-1".to_owned(), at("10:20")),
+            ]
+        );
+        let report = report_of(&state, &hand_inbox(&docs));
+        assert!(
+            report.by_hand[1].what.contains("continue"),
+            "{:?}",
+            report.by_hand[1]
+        );
+    }
+
+    /// Only the batch's own Items, and only while it ran: a doc before its start, after its end,
+    /// to another batch's Item, or that is no hand step (a pause, a plan command) is no row.
+    #[test]
+    fn a_step_of_another_item_or_time_is_no_row() {
+        let state = done_state(
+            &json!({"acme-demo-1": item(1, "skipped", &json!({}))}),
+            &json!({}),
+        );
+        let docs = [
+            hand_message("acme-demo-9", "hello", "2026-10-28T10:05:00.000Z"),
+            hand_message("acme-demo-1", "early", "2026-10-28T08:00:00.000Z"),
+            hand_message("acme-demo-1", "late", "2026-10-28T12:00:00.000Z"),
+            hand_command("readPr", "acme-demo-1", "2026-10-28T10:05:00.000Z"),
+            hand_command("stopAgent", "acme-demo-1", "2026-10-28T10:06:00.000Z"),
+        ];
+        assert_eq!(steps_of(&state, &docs), []);
+    }
+
+    /// An answer in the user's own words to a Worker's `choice` that is none of its options is a
+    /// step by hand; an option (in any case), a clarify, a Worker's `text` Question (free text is
+    /// its way) and a card of Jarvis's own are not.
+    #[test]
+    fn a_free_answer_to_a_workers_choice_is_a_step_done_by_hand() {
+        let choice = |evidence: &str| {
+            json!({"kind": "choice", "item": "acme-demo-1", "question": "Keep the footer?",
+                "evidence": evidence, "options": ["Yes", "No"], "draft": null,
+                "askedAt": "2026-10-28T10:00:00.000Z"})
+        };
+        let state = done_state(
+            &json!({"acme-demo-1": item(1, "skipped", &json!({}))}),
+            &json!({"questions": {
+                "acme-demo-1-q1": choice("asked by worker gh-1"),
+                "acme-demo-1-q2": json!({"kind": "text", "item": "acme-demo-1",
+                    "question": "Which name?", "evidence": "asked by worker gh-1",
+                    "options": [], "draft": null, "askedAt": "2026-10-28T10:00:00.000Z"}),
+                "end-acme-demo-1-1": choice("Leave it blocked counts it as ended."),
+            }}),
+        );
+        let asked = "2026-10-28T10:00:00.000Z";
+        let docs = [
+            hand_answer("acme-demo-1-q1", asked, "Rewrite it without utils", false),
+            hand_answer("acme-demo-1-q1", asked, " yes ", false),
+            hand_answer("acme-demo-1-q1", asked, "Hmm, not sure", true),
+            hand_answer("acme-demo-1-q2", asked, "runs.csv", false),
+            hand_answer("end-acme-demo-1-1", asked, "Something else", false),
+        ];
+        let report = report_of(&state, &hand_inbox(&docs));
+        assert_eq!(report.by_hand.len(), 1, "{:?}", report.by_hand);
+        assert_eq!(report.by_hand[0].step, HandStep::Answer);
+        assert!(
+            report.by_hand[0].what.contains("Rewrite it without utils"),
+            "{:?}",
+            report.by_hand[0]
+        );
+    }
+
+    fn pr_item(extra: &Value) -> Value {
+        let mut pr = json!({"number": 120, "review": null, "gates": ["ok", "ok", "ok", "na"]});
+        for (key, value) in extra.as_object().unwrap() {
+            pr[key] = value.clone();
+        }
+        item(
+            1,
+            "done",
+            &json!({"pr": pr, "history": {
+                "1793180100000": "PR #120 opened: https://github.com/acme/demo/pull/120",
+                "1793180200000": "pushed worktree-gh-1 at aaaaaaaaaaaa",
+            }}),
+        )
+    }
+
+    /// A head the reads found that no push of Jarvis made (no `pushed … at <head12>` line, no
+    /// fix round's head) is a commit of someone else on its own PR.
+    #[test]
+    fn a_head_jarvis_did_not_push_is_a_commit_by_someone_else() {
+        let seen = |head: &str, at: &str| json!({"head": head, "at": at});
+        let state = done_state(
+            &json!({"acme-demo-1": pr_item(&json!({
+                "headsSeen": [
+                    seen("aaaaaaaaaaaa", "2026-10-28T09:50:00.000Z"),
+                    seen("cccccccccccc", "2026-10-28T10:10:00.000Z"),
+                    seen("bbbbbbbbbbbb", "2026-10-28T10:30:00.000Z"),
+                ],
+                "rounds": [{"n": 1, "cause": "review", "by": null,
+                    "head": "cccccccccccc0000000000000000000000000000",
+                    "at": "2026-10-28T10:05:00.000Z"}],
+            }))}),
+            &json!({}),
+        );
+        let report = report_of(&state, &BTreeMap::new());
+        assert_eq!(report.by_hand.len(), 1, "{:?}", report.by_hand);
+        let step = &report.by_hand[0];
+        assert_eq!(step.step, HandStep::Commit);
+        assert_eq!(step.at.as_str(), "2026-10-28T10:30:00.000Z");
+        assert!(step.what.contains("bbbbbbbbbbbb"), "{step:?}");
+        assert!(step.what.contains("#120"), "{step:?}");
+    }
+
+    /// A PR a Worker of Jarvis did not open is not a "Jarvis PR": its heads and its merge are no
+    /// step by hand.
+    #[test]
+    fn another_persons_pr_is_no_step_by_hand() {
+        let mut item = pr_item(&json!({
+            "headsSeen": [{"head": "bbbbbbbbbbbb", "at": "2026-10-28T10:30:00.000Z"}],
+            "mergedByHandAt": "2026-10-28T11:00:00.000Z",
+        }));
+        item["history"] = json!({"1793180200000": "found PR #120 open"});
+        let state = done_state(&json!({"acme-demo-1": item}), &json!({}));
+        assert_eq!(steps_of(&state, &[]), []);
+    }
+
+    /// A merge a read found that Jarvis sent none of is a merge of someone else.
+    #[test]
+    fn a_merge_jarvis_did_not_send_is_a_merge_by_someone_else() {
+        let state = done_state(
+            &json!({"acme-demo-1": pr_item(&json!({"mergedByHandAt": "2026-10-28T11:00:00.000Z"}))}),
+            &json!({}),
+        );
+        let report = report_of(&state, &BTreeMap::new());
+        assert_eq!(report.by_hand.len(), 1, "{:?}", report.by_hand);
+        assert_eq!(report.by_hand[0].step, HandStep::Merge);
+        assert!(report.by_hand[0].what.contains("#120"));
+        assert_eq!(report.by_hand[0].at.as_str(), "2026-10-28T11:00:00.000Z");
     }
 }

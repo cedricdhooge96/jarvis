@@ -207,8 +207,8 @@ use super::worker::{
 };
 use super::workspace::{Batch, BatchState, Source, Usage};
 use super::{
-    brainstorm, design, dispute, epic, guard, log_purge, research, review_decisions, split,
-    umbrella, worker, worker_question, worker_tools,
+    brainstorm, by_hand, design, dispute, epic, guard, log_purge, research, review_decisions,
+    split, umbrella, worker, worker_question, worker_tools,
 };
 
 /// The history line of an Item whose start in flight the batch's close took back, before the
@@ -3607,11 +3607,11 @@ fn pr_read(
         // A block of the Run's stands (Ruling 3B-P11): its PR's facts are written, its `next`
         // is why it is blocked, and no step is taken.
         PrRead::Open(facts) if item.class == Class::Blocked => {
-            pr_facts_read(item, (facts, &basis));
+            pr_facts_read(item, (facts, &basis), now);
         }
         // A restart in a fix round's replies (P1 Task 11): the read says which landed.
         PrRead::Open(facts) if item.next.as_deref() == Some(fix_round::ANSWERS_CHECKING) => {
-            pr_facts_read(item, (facts, &basis));
+            pr_facts_read(item, (facts, &basis), now);
             work = answers_checked(id, item, facts, now);
         }
         PrRead::Open(facts) => {
@@ -3844,6 +3844,10 @@ fn closed_read(id: &ItemId, item: &mut Item, began_at: Option<u64>, now: &Timest
 /// its own landed line or
 /// Question ([`merge_follow_up`]). A Worker still live on the merged PR is stopped (the
 /// cherry-pick's restart stops the old one itself).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per merge step, each a call or the lines it writes"
+)]
 fn merged_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -3872,6 +3876,7 @@ fn merged_read(
         next.questions.remove(&card);
     }
     let item = next.items.get_mut(id)?;
+    by_hand::note_merge(item, number, now);
     let mut work = Vec::new();
     let mut asked = Vec::new();
     let mut follow_up = false;
@@ -6453,7 +6458,7 @@ fn escalated_round(item: &mut Item, limit: &str, last: &str, inbox: &BTreeMap<In
 /// no design (else as it stood: Task 11 writes it), `pr.head` and `pr.fork`; `next`
 /// [`follow::PR_IS_A_DRAFT`] while a draft, cleared once it is not.
 fn opened_read(item: &mut Item, (facts, basis): (&PrFacts, &PrBasis), now: &Timestamp) {
-    pr_facts_read(item, (facts, basis));
+    pr_facts_read(item, (facts, basis), now);
     // The PR the publish opened is read: the follow's step (P1 Task 10).
     if item.step == Some(FlowStep::Publish) {
         enter_step(item, Some(FlowStep::Follow), now);
@@ -6476,11 +6481,15 @@ fn merge_step(
     (head12, work): (&str, &[Work]),
     now: &Timestamp,
 ) {
-    let merging = pr_merge::asked_on(next, inbox, id, head12)
-        || work.iter().any(|work| matches!(work, Work::Merge { .. }));
+    let sends = work.iter().any(|work| matches!(work, Work::Merge { .. }));
+    let merging = pr_merge::asked_on(next, inbox, id, head12) || sends;
     let Some(item) = next.items.get_mut(id) else {
         return;
     };
+    // Issue #154: a merge Jarvis sent is its own; one a read finds with none sent is not.
+    if let Some(pr) = item.pr.as_mut().filter(|_| sends) {
+        pr.merge_sent = true;
+    }
     if merging && !has_live_worker(item) {
         enter_step(item, Some(FlowStep::Merge), now);
     } else if !merging && item.step == Some(FlowStep::Merge) {
@@ -6491,7 +6500,7 @@ fn merge_step(
 /// What an open PR's `facts` write on `item`'s `pr`, its `next` untouched ([`opened_read`]):
 /// also its head branch, and a fork's name, which an escalation in a fix round starts on
 /// (3B-U3).
-fn pr_facts_read(item: &mut Item, (facts, basis): (&PrFacts, &PrBasis)) {
+fn pr_facts_read(item: &mut Item, (facts, basis): (&PrFacts, &PrBasis), now: &Timestamp) {
     let hud = hud_of_with(facts, basis);
     let designed = item
         .rating
@@ -6516,6 +6525,8 @@ fn pr_facts_read(item: &mut Item, (facts, basis): (&PrFacts, &PrBasis)) {
         .is_cross_repository
         .then(|| facts.head_repo.clone())
         .flatten();
+    // Issue #154: each head the reads find, for the report's "Done by hand".
+    by_hand::note_head(item, &facts.head, now);
 }
 
 /// The check of each Item whose On Hold writes the engine died in, at a resumed Board

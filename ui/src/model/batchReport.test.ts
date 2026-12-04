@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { BatchReport } from "../protocol/generated/BatchReport";
-import { durationWords, reportText, reportView, tokenWords } from "./batchReport";
+import { BY_HAND_NOTHING, durationWords, rcaRow, reportText, reportView, tokenWords } from "./batchReport";
+import { historyTime } from "./time";
 
 /** Board 6.3's report of epic #40: 8 merged, 1 skipped, 0 blocked. */
 const EPIC: BatchReport = {
@@ -22,6 +23,7 @@ const EPIC: BatchReport = {
     { item: "acme-demo-110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: 0, steps: [] },
   ],
   leftBehind: [],
+  byHand: [],
 };
 
 const ITEMS = new Map([
@@ -138,9 +140,32 @@ describe("the batch report (board 6.3, D9)", () => {
         "Usage: 5h window peak 71 %, week +18 %.",
         "#102 Add CSV export · PR #118 · merged",
         "#110 Archive old orders · skipped",
+        "Done by hand: nothing. Every step ran in the flow.",
         "Left behind: nothing. All worktrees and branches removed.",
       ].join("\n"),
     );
+  });
+
+  // Issue #154: each step a person did by hand is a row, with its row of the RCA table (root cause and fix left as ?).
+  test("a step done by hand is a row with its RCA row; a pipe is escaped and the words stay on one line", () => {
+    const at = "2026-10-28T10:05:00.000Z";
+    const now = Date.parse("2026-10-28T10:30:00.000Z");
+    const what = 'Sent the agent a message: "continue | now"';
+    const view = reportView({ ...EPIC, byHand: [{ item: "acme-demo-102", step: "message", what, at }] }, { name: "epic #40", state: "done" }, ITEMS, null, now);
+    const when = historyTime(at, now);
+    expect(view.byHand).toEqual([{ item: "acme-demo-102", name: "#102", what, when, rca: `| ? | Sent the agent a message: "continue \\| now" (${when}) | 102 | ? | ? |` }]);
+    expect(rcaRow({ what: "two\nlines  here", when: "10:05", number: "7" })).toBe("| ? | two lines here (10:05) | 7 | ? | ? |");
+    expect(rcaRow({ what: "Pressed Retry", when: "10:05", number: "5528" })).toBe("| ? | Pressed Retry (10:05) | 5528 | ? | ? |");
+    const text = reportText(view).split("\n");
+    expect(text).toContain("Done by hand (1):");
+    expect(text).toContain(`#102 ${what} · ${when}`);
+    expect(text).not.toContain(BY_HAND_NOTHING);
+  });
+
+  test("a report with no step done by hand says so, in its text too", () => {
+    const view = reportView(EPIC, { name: "epic #40", state: "done" }, ITEMS);
+    expect(view.byHand).toEqual([]);
+    expect(reportText(view).split("\n")).toContain("Done by hand: nothing. Every step ran in the flow.");
   });
 
   test("the report shows the tokens of the batch, of each Item and of each step (issue #96)", () => {

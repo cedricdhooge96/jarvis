@@ -63,6 +63,21 @@ test("Report.Tokens says an Item's tokens on a muted mono line (issue #96)", () 
   expect(getComputedStyle(line).fontFamily).not.toMatch(/^Orbitron/);
 });
 
+test("Report.Hand is a row of the steps done by hand: the Item's number, what was done, when in a muted mono caption, and its action (issue #154)", () => {
+  render(
+    <Report.Rows label="Done by hand">
+      <Report.Hand name="#102" what="Pressed Retry" when="10:05" action={<Button>Copy as RCA row</Button>} />
+    </Report.Rows>,
+  );
+  const row = within(screen.getByRole("list", { name: "Done by hand" })).getByRole("listitem");
+  expect(within(row).getByText("#102")).toBeVisible();
+  expect(within(row).getByText("Pressed Retry")).toBeVisible();
+  const when = within(row).getByText("10:05");
+  expect(getComputedStyle(when).color).toBe("rgb(143, 166, 186)");
+  expect(getComputedStyle(when).fontFamily).not.toMatch(/^Orbitron/);
+  expect(within(row).getByRole("button", { name: "Copy as RCA row" })).toBeVisible();
+});
+
 test("Report.Note's idle tone is muted: a report with nothing to do", () => {
   render(<Report.Note tone="idle">Nothing to do.</Report.Note>);
   expect(getComputedStyle(screen.getByText("Nothing to do.")).color).toBe("rgb(143, 166, 186)");

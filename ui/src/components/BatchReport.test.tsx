@@ -258,6 +258,7 @@ test("an Item done without a PR shows NO PR, why it needed no code and each writ
       tokens: 0,
       items: [{ item: "acme-demo-40", title: "File the sub-issues", pr: null, outcome: "noPr", reason: "only issues.", writes, ranOn: null, aboveLimit: false, tokens: 0, steps: [] }],
       leftBehind: [],
+      byHand: [],
     },
     { name: "epic #40", state: "done" },
     new Map([["acme-demo-40", { n: 40 }]]),
@@ -305,6 +306,7 @@ test("the report shows the batch's tokens and each Item's tokens per step", asyn
         },
       ],
       leftBehind: [],
+      byHand: [],
     },
     { name: "epic #40", state: "done" },
     new Map([["acme-demo-41", { n: 41 }]]),
@@ -314,6 +316,50 @@ test("the report shows the batch's tokens and each Item's tokens per step", asyn
     expect(screen.getByText("12k tokens in the agent sessions.")).toBeVisible();
     const row = screen.getByRole("list", { name: "Each Item" }).querySelector<HTMLElement>("[data-item=\"acme-demo-41\"]")!;
     expect(within(row).getByText("12k tokens: 7 Implement, tests first 12k")).toHaveAttribute("data-part", "tokens");
+  });
+});
+
+// Issue #154: the steps a person did outside the flow are a section of the report, one row each, with Copy as RCA row.
+test("the report lists each step done by hand with a Copy as RCA row; with none it says so", async () => {
+  const base = {
+    batch: "b2",
+    tookSecs: 600,
+    merged: 1,
+    skipped: 0,
+    blocked: 0,
+    closed: 0,
+    noPr: 0,
+    decisions: { starts: 1, plans: 0, qa: 0, merges: 0, medianWaitSecs: null },
+    sessions: 1,
+    escalations: 0,
+    aboveLimit: 0,
+    usage: null,
+    tokens: 0,
+    items: [{ item: "acme-demo-41", title: "Add CSV export", pr: null, outcome: "merged" as const, reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: 0, steps: [] }],
+    leftBehind: [],
+  };
+  const items = new Map([["acme-demo-41", { n: 41 }]]);
+  const at = "2026-10-28T10:05:00.000Z";
+  const view = reportView({ ...base, byHand: [{ item: "acme-demo-41", step: "retry", what: "Pressed Retry", at }] }, { name: "epic #40", state: "done" }, items, null, Date.parse(at));
+  const copy = vi.fn(() => Promise.resolve());
+  await atWindow(PHONE_WINDOW, async () => {
+    render(<BatchReport view={view} id="report-b2" writable closing={false} retrying={() => false} onRetry={() => {}} onClose={() => {}} copy={copy} />);
+    expect(screen.getByRole("button", { name: "Done by hand (1)" })).toHaveAttribute("aria-expanded", "true");
+    const row = screen.getByRole("list", { name: "Done by hand" }).querySelector<HTMLElement>("[data-item=\"acme-demo-41\"]")!;
+    expect(within(row).getByText("#41")).toBeVisible();
+    expect(within(row).getByText("Pressed Retry")).toBeVisible();
+    expect(screen.queryByText("Done by hand: nothing. Every step ran in the flow.")).toBeNull();
+    await userEvent.click(within(row).getByRole("button", { name: "Copy as RCA row of #41" }));
+    expect(copy).toHaveBeenCalledWith(view.byHand[0]!.rca);
+    expect(view.byHand[0]!.rca).toMatch(/^\| \? \| Pressed Retry \(.+\) \| 41 \| \? \| \? \|$/);
+    await screen.findByText("Copied.");
+  });
+  cleanup();
+  const none = reportView({ ...base, byHand: [] }, { name: "epic #40", state: "done" }, items);
+  await atWindow(PHONE_WINDOW, () => {
+    render(<BatchReport view={none} id="report-b2" writable closing={false} retrying={() => false} onRetry={() => {}} onClose={() => {}} copy={copy} />);
+    expect(screen.getByText("Done by hand: nothing. Every step ran in the flow.")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Done by hand" })).toBeNull();
   });
 });
 

@@ -119,6 +119,34 @@ function ReportRow({ name, title: words, link, outcome, children, ...li }: Repor
   );
 }
 
+export type ReportHandProps = Omit<ComponentProps<"li">, "className" | "style" | "children"> & {
+  /** The Item's number, `#102`. */
+  name: string;
+  /** What a person did by hand, taking the room left. */
+  what: string;
+  /** When, a mono caption. */
+  when: string;
+  /** Its action (Copy as RCA row). */
+  action: ReactNode;
+};
+
+/**
+ * One step a person did outside the flow (issue #154), a row of the "Done by hand" list: the Item's number (42px, as the
+ * Items' rows), what was done, when (a muted mono caption) and its action, which wraps below on a phone. Not on board 6.3.
+ */
+function ReportHand({ name, what, when, action, ...li }: ReportHandProps) {
+  return (
+    <li {...li} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-edge py-1 text-xs/[normal] wide:text-sm/[normal]">
+      <span className="w-10.5 shrink-0 font-mono tracking-widest text-fg">{name}</span>
+      <span className="min-w-0 grow basis-40 [overflow-wrap:anywhere]">{what}</span>
+      <span className="font-mono text-fg-muted" data-part="when">
+        {when}
+      </span>
+      {action}
+    </li>
+  );
+}
+
 /** Under a blocked Item's line (board 6.3's FAILS): why, in red, taking the room left, and its action (a Retry). */
 function ReportReason({ children, action }: { children: ReactNode; action: ReactNode }) {
   return (
@@ -196,7 +224,8 @@ function ReportActions(props: Omit<ComponentProps<"div">, "className" | "style">
 
 /**
  * Board 6.3's batch report (D9): `Report.Head`, `.Tallies` and `.Tally`, the facts (a `FactList`), `.Rows` and `.Row`
- * (a blocked Item's `.Reason` under it, an Item done without a PR's `.Writes`, its `.Cell` and `.Tokens`), `.Note`, `.Actions`.
+ * (a blocked Item's `.Reason` under it, an Item done without a PR's `.Writes`, its `.Cell` and `.Tokens`), `.Hand` (a row of the
+ * "Done by hand" list, issue #154), `.Note`, `.Actions`.
  */
 export const Report = Object.assign(ReportRoot, {
   Head: ReportHead,
@@ -204,6 +233,7 @@ export const Report = Object.assign(ReportRoot, {
   Tally: ReportTally,
   Rows: ReportRows,
   Row: ReportRow,
+  Hand: ReportHand,
   Reason: ReportReason,
   Writes: ReportWrites,
   Cell: ReportCell,

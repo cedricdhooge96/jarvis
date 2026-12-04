@@ -147,7 +147,7 @@ export type StripFixture = Fixture & {
  * histories, the answer docs and the usage readings): the decisions, the sessions, the escalations, the usage peaks and
  * what was left behind. None given: nothing decided, no session, no usage read, nothing left behind.
  */
-export type ReportFacts = Partial<Pick<BatchReport, "decisions" | "sessions" | "escalations" | "usage" | "leftBehind">>;
+export type ReportFacts = Partial<Pick<BatchReport, "decisions" | "sessions" | "escalations" | "usage" | "leftBehind" | "byHand">>;
 
 /** The engine's note on a `batchSettings` doc for a batch that is not booting, open or done (`views::NO_OPEN_BATCH`). */
 export const NO_OPEN_BATCH = "no open batch has this id";
@@ -1209,6 +1209,7 @@ export class FixtureTransport implements Transport {
           tokens: rows.reduce((sum, row) => sum + row.tokens, 0),
           items: rows,
           leftBehind: facts.leftBehind ?? [],
+          byHand: facts.byHand ?? [],
         };
         return [[batch.id, report]];
       }),

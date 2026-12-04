@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useWide } from "../hooks/useWide";
-import { reportText, type ReportView } from "../model/batchReport";
+import { BY_HAND_NOTHING, reportText, type ReportView } from "../model/batchReport";
 import type { ItemId } from "../protocol/generated/ItemId";
 import { errorText } from "./send";
 import { Button } from "./ui/Button";
@@ -31,8 +31,9 @@ export type BatchReportProps = {
  * A batch's report (board 6.3, D9 P3-F A): a card in the right column under the Batches list, edged green. Its head
  * (`BATCH epic #40 · DONE`, or `ALL DONE FOR NOW`) and how long it ran, the three counts, the user's decisions, the
  * agents and the usage peaks, one row per Item with its PR, what it came to and, blocked, why with a Retry (board 6.3's
- * FAILS), or, with no Item, "Nothing to do" (final review M5), what was left behind, then Copy as text and Close the
- * batch.
+ * FAILS), or, with no Item, "Nothing to do" (final review M5), the steps a person did by hand (issue #154, "Done by hand":
+ * one row per step with its Copy as RCA row; not on the board, drawn as the Items' rows), what was left behind, then Copy
+ * as text and Close the batch.
  */
 export function BatchReport({ view, id, writable, closing, retrying, onRetry, onClose, copy }: BatchReportProps) {
   const [copied, setCopied] = useState<"copied" | { failed: string } | null>(null);
@@ -42,9 +43,12 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
   const [rowsOpen, setRowsOpen] = useState<boolean | null>(null);
   const rowsShown = rowsOpen ?? !wide;
   const rowsId = useId();
+  // Issue #154: the steps a person did by hand are what the person must write a root cause for, so they show open.
+  const [handOpen, setHandOpen] = useState(true);
+  const handId = useId();
 
-  function copyText() {
-    copy(reportText(view)).then(
+  function copyWords(text: string) {
+    copy(text).then(
       () => setCopied("copied"),
       (error: unknown) => setCopied({ failed: errorText(error) }),
     );
@@ -73,6 +77,9 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
         <>
           <Cluster>
             <ChipToggle tone="live" label={`Items (${view.rows.length})`} expanded={rowsShown} controls={rowsId} data-action="report-rows" onToggle={() => setRowsOpen(!rowsShown)} />
+            {view.byHand.length === 0 ? null : (
+              <ChipToggle tone="live" label={`Done by hand (${view.byHand.length})`} expanded={handOpen} controls={handId} data-action="report-by-hand" onToggle={() => setHandOpen(!handOpen)} />
+            )}
           </Cluster>
           <Report.Rows label="Each Item" id={rowsId} hidden={!rowsShown}>
             {view.rows.map((row) => (
@@ -102,8 +109,31 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
               </Report.Row>
             ))}
           </Report.Rows>
+          {view.byHand.length === 0 ? null : (
+            <Report.Rows label="Done by hand" id={handId} hidden={!handOpen}>
+              {view.byHand.map((step) => (
+                <Report.Hand
+                  key={`${step.item}-${step.when}-${step.what}`}
+                  data-item={step.item}
+                  name={step.name}
+                  what={step.what}
+                  when={step.when}
+                  action={
+                    <Button data-action="copy-rca-row" data-item={step.item} aria-label={`Copy as RCA row of ${step.name}`} onClick={() => copyWords(step.rca)}>
+                      Copy as RCA row
+                    </Button>
+                  }
+                />
+              ))}
+            </Report.Rows>
+          )}
         </>
       )}
+      {view.byHand.length === 0 ? (
+        <Report.Note tone="success" data-part="by-hand-nothing">
+          {BY_HAND_NOTHING}
+        </Report.Note>
+      ) : null}
       <Report.Note tone={view.leftBehind.tone} data-part="left-behind">
         {view.leftBehind.text}
       </Report.Note>
@@ -113,7 +143,7 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
         </Report.Note>
       )}
       <Report.Actions>
-        <Button data-action="copy-report" onClick={copyText}>
+        <Button data-action="copy-report" onClick={() => copyWords(reportText(view))}>
           Copy as text
         </Button>
         <Button variant="primary" data-action="close-batch" data-batch={view.batch} disabled={!writable || closing} onClick={onClose}>
