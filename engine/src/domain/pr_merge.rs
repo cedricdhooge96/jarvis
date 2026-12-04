@@ -41,7 +41,9 @@ use super::hold::answered;
 use super::ids::{InboxId, ItemId, PrNodeId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::{GateWord, Gates, Item, Pr};
-use super::pr_facts::{MergeMethod, MergeMethods, MergeStateStatus, Mergeable, PrFacts};
+use super::pr_facts::{
+    MergeMethod, MergeMethods, MergeStateStatus, Mergeable, PrFacts, ReviewDecision,
+};
 use super::question::{MergeFacts, QaFacts, Question, YES, YesNo};
 use super::repo_asks::taken_answer_doc;
 use super::repo_settings::MissingApprovals;
@@ -116,6 +118,10 @@ pub struct MergeOrder {
     /// without the card (`follow`'s merge step), so the job's own read takes that ask as ready
     /// too; never "You are the only check." nor "No checks ran.".
     pub merge_ask: bool,
+    /// The user chose "Merge without a reviewer" on this head (issue #141): the job's own read
+    /// waives the review as the step did.
+    #[serde(default)]
+    pub without_reviewer: bool,
 }
 
 /// What the merge job's own read says of its order.
@@ -164,6 +170,30 @@ pub(crate) fn merge_refused(head12: &str, reason: &str) -> String {
 #[must_use]
 pub(crate) fn merge_not_tried(number: u32, reason: &str) -> String {
     format!("merge not tried: could not read PR #{number}: {reason}")
+}
+
+/// The lead of a [`without_reviewer_line`].
+const WITHOUT_REVIEWER: &str = "merge without a reviewer @ ";
+
+/// The line of the user's "Merge without a reviewer" on the end card, on head `head12` (issue
+/// #141): the review is waived for that head, so its read asks MERGE?
+/// ([`readiness_with`]). A moved head waives nothing.
+#[must_use]
+pub(crate) fn without_reviewer_line(head12: &str) -> String {
+    format!("{WITHOUT_REVIEWER}{head12}")
+}
+
+/// Whether `line` is a [`without_reviewer_line`]: a choice of the user's, no move of the Item
+/// the end card's "asked since its last line" counts.
+#[must_use]
+pub(crate) fn is_without_reviewer_line(line: &str) -> bool {
+    line.starts_with(WITHOUT_REVIEWER)
+}
+
+/// Whether the user chose to merge `item` without a reviewer on `head12`.
+#[must_use]
+pub(crate) fn waived_review(item: &Item, head12: &str) -> bool {
+    item.has_line_since(&without_reviewer_line(head12), None)
 }
 
 /// The line of a merge the write guard held.
@@ -230,6 +260,23 @@ pub(crate) fn readiness(
     settings: FollowSettings,
     bound: Option<&str>,
 ) -> Readiness {
+    readiness_with(facts, design, settings, bound, false)
+}
+
+/// [`readiness`], with `without_reviewer` the user's "Merge without a reviewer" on this head
+/// (issue #141, [`without_reviewer_line`]): it waives the review GitHub asks, or the reviewers
+/// nobody answered for, and nothing else. The PR must still be mergeable and green, with no open
+/// thread and no requested changes; the head still asks MERGE? ("You are the only check."), and
+/// only a "Merge now" on it is [`Readiness::Ready`]. A PR GitHub reads approved, or one a person
+/// approved, is the merge rule's own, as without the waiver.
+#[must_use]
+pub(crate) fn readiness_with(
+    facts: &PrFacts,
+    design: GateWord,
+    settings: FollowSettings,
+    bound: Option<&str>,
+    without_reviewer: bool,
+) -> Readiness {
     let no_checks = ran_no_checks(facts);
     let green = facts.gates[1] || no_checks;
     if facts.draft
@@ -255,6 +302,22 @@ pub(crate) fn readiness(
     if facts.gates[0] && facts.gates[2] && facts.review.is_some() {
         return confirm(false);
     }
+    let settled = facts.unresolved.is_empty()
+        && facts.answered.is_empty()
+        && facts.resolvable.is_empty()
+        && !facts.threads_truncated
+        && facts.changes_requested.is_empty();
+    if without_reviewer
+        && matches!(facts.review, None | Some(ReviewDecision::ReviewRequired))
+        && settled
+        && facts.approved_on_head.is_empty()
+    {
+        return if bound_here {
+            Readiness::Ready
+        } else {
+            confirm(true)
+        };
+    }
     if let Some(who) = &facts.waits_only_for {
         if bound_here {
             return Readiness::Ready;
@@ -267,11 +330,6 @@ pub(crate) fn readiness(
             MissingApprovals::Wait | MissingApprovals::GithubRules => Readiness::Wait,
         };
     }
-    let settled = facts.unresolved.is_empty()
-        && facts.answered.is_empty()
-        && facts.resolvable.is_empty()
-        && !facts.threads_truncated
-        && facts.changes_requested.is_empty();
     // A reviewer still awaited holds it, however many others approved.
     if facts.review.is_none() && facts.awaiting.is_empty() && settled {
         if facts.approved_on_head.is_empty() {
@@ -910,7 +968,14 @@ pub(crate) fn recheck(facts: &PrFacts, order: &MergeOrder) -> Recheck {
         return Recheck::Moved;
     }
     // The step merged only past G4 on this head: the same head keeps it.
-    match readiness(facts, GateWord::Ok, order.settings, order.bound.as_deref()) {
+    let ready = readiness_with(
+        facts,
+        GateWord::Ok,
+        order.settings,
+        order.bound.as_deref(),
+        order.without_reviewer,
+    );
+    match ready {
         Readiness::Ready => Recheck::Merge,
         Readiness::Ask(MergeAsk::Confirm {
             only_check: false,
@@ -1384,6 +1449,77 @@ mod tests {
             no_checks,
             nothing_tested: false,
         })
+    }
+
+    /// Issue #141: GitHub requires a review and nobody is asked for one. Its rule holds the
+    /// merge: not Jarvis's rules, not a bound head. Only the user's "Merge without a reviewer"
+    /// on that head asks MERGE? ("You are the only check."), and its "Merge now" merges, GitHub
+    /// then deciding by its own rule.
+    #[test]
+    fn a_required_review_nobody_is_asked_waits_until_the_user_merges_without_a_reviewer() {
+        let facts = open("no review and no request");
+        assert_eq!(facts.review, Some(ReviewDecision::ReviewRequired));
+        assert_eq!(
+            readiness(&facts, GateWord::Na, defaults(), None),
+            Readiness::Wait
+        );
+        assert_eq!(
+            readiness(&facts, GateWord::Na, defaults(), Some(&facts.head)),
+            Readiness::Wait,
+            "a bound head does not lift GitHub's rule by itself"
+        );
+
+        let without =
+            |bound: Option<&str>| readiness_with(&facts, GateWord::Na, defaults(), bound, true);
+        assert_eq!(without(None), confirm(true, false));
+        assert_eq!(
+            without(Some("aaaaaaaaaaaa")),
+            confirm(true, false),
+            "a Merge now on another head binds nothing here"
+        );
+        assert_eq!(without(Some(&facts.head)), Readiness::Ready);
+    }
+
+    /// Issue #141: "Merge without a reviewer" waives the review and nothing else: an open
+    /// thread, requested changes, a conflict or a draft still hold the merge, and an approval
+    /// of the head is the merge rule's own.
+    #[test]
+    fn merging_without_a_reviewer_waives_only_the_review() {
+        let without = |facts: &PrFacts| {
+            readiness_with(facts, GateWord::Na, defaults(), Some(&facts.head), true)
+        };
+        let base = open("no review and no request");
+        assert_eq!(without(&base), Readiness::Ready);
+
+        let mut thread = base.clone();
+        thread.unresolved = vec!["reviewer-a".to_owned()];
+        assert_eq!(without(&thread), Readiness::Wait);
+        let mut changes = base.clone();
+        changes.changes_requested = vec!["reviewer-a".to_owned()];
+        assert_eq!(without(&changes), Readiness::Wait);
+        let mut draft = base.clone();
+        draft.draft = true;
+        assert_eq!(without(&draft), Readiness::Wait);
+        let mut conflict = base.clone();
+        conflict.mergeable = Mergeable::Conflicting;
+        assert_eq!(without(&conflict), Readiness::Wait);
+        let mut red = base;
+        red.gates[1] = false;
+        red.checks.fail = 1;
+        assert_eq!(without(&red), Readiness::Wait);
+    }
+
+    /// Issue #141: the merge job's own read honours the same waiver (`MergeOrder`).
+    #[test]
+    fn the_jobs_read_merges_a_waived_review_only_when_its_order_says_so() {
+        let facts = open("no review and no request");
+        let bound = order(&facts, Some(&facts.head));
+        assert_eq!(recheck(&facts, &bound), Recheck::NotReady);
+        let waived = MergeOrder {
+            without_reviewer: true,
+            ..bound
+        };
+        assert_eq!(recheck(&facts, &waived), Recheck::Merge);
     }
 
     /// Spec §5.6: MERGE? is asked on every ready head; nothing merges unasked.
@@ -1940,6 +2076,7 @@ mod tests {
             settings: FollowSettings::defaults(),
             bound: bound.map(str::to_owned),
             merge_ask: true,
+            without_reviewer: false,
         }
     }
 

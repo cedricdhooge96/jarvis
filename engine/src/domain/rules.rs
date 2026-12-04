@@ -4871,6 +4871,10 @@ fn followed(
                     settings,
                     bound,
                     merge_ask: flow.merge_asks(),
+                    without_reviewer: next
+                        .items
+                        .get(id)
+                        .is_some_and(|item| pr_merge::waived_review(item, &facts.head)),
                 },
             };
             Some((next, vec![work], Vec::new()))

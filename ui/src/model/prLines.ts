@@ -6,7 +6,7 @@
 import type { FixRound } from "../protocol/generated/FixRound";
 import type { RoundCause } from "../protocol/generated/RoundCause";
 import type { CheckMark, CheckRow } from "./mergeCard";
-import { gateWordsOf } from "./prMove";
+import { gateWordsOf, reviewIsNotAsked } from "./prMove";
 import { runsTheChecks } from "./step";
 import type { StoredItem } from "./types";
 
@@ -66,6 +66,9 @@ function reviewer(pr: NonNullable<StoredItem["pr"]>): string {
   return typeof who === "string" && who !== "" ? who : "a reviewer";
 }
 
+/** The Review line while the Setup's Reviewers is None (issue #141): the gate is off, nobody is asked. */
+const NO_REVIEWER_ASKED = "no reviewer is asked";
+
 /** The Checks line while Jarvis runs the checks on the PR's fix round (user-flow P1 Task 13), whatever the gate says. */
 const JARVIS_RUNS_THE_CHECKS: CheckRow = { mark: "run", label: "Checks", value: "Jarvis runs the checks" };
 
@@ -76,13 +79,15 @@ export function prLines(item: Pick<StoredItem, "pr"> & Partial<Pick<StoredItem, 
     return [];
   }
   const running = runsTheChecks(item);
+  const gateWords = GATES.map((_, index) => wordAt(pr.gates, index, pr));
   return GATES.map(({ label, words, off }, index) => {
     if (running && label === "Checks") {
       return JARVIS_RUNS_THE_CHECKS;
     }
-    const word = wordAt(pr.gates, index, pr);
+    const word = gateWords[index] ?? "na";
     if (word === "na") {
-      return { mark: "off", label, value: off };
+      // Issue #141: the gates beside it are read, so the Review gate is off because no reviewer is asked.
+      return { mark: "off", label, value: label === "Review" && reviewIsNotAsked(gateWords) ? NO_REVIEWER_ASKED : off };
     }
     if (label === "Review" && word === "wait") {
       return { mark: "wait", label, value: `waits for ${reviewer(pr)}` };

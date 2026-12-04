@@ -22,7 +22,11 @@
 //!   or with no CI, an adopted PR nothing of Jarvis's waits on (Ruling R47,
 //!   [`pr_waits_on_others`]). One card per Item at a time: none while one is open, and again
 //!   only after a newer line of it than the answered card; an open card whose Item moved on
-//!   goes. Its answer is `answers::take_end_card`. The epic's own Item is the source, not work
+//!   goes. A PR GitHub holds for a review (`REVIEW_REQUIRED`, the PR waits on the user, G3 `wait` or
+//!   `na`) has a third option, "Merge without a reviewer" (issue #141): it writes the line
+//!   `pr_merge::without_reviewer_line` on the head and reads the PR again, whose read asks the merge
+//!   card's question (MERGE? "You are the only check."); the line is no move of the Item, so the end
+//!   card is not asked again before it. Its answer is `answers::take_end_card`. The epic's own Item is the source, not work
 //!   (Ruling R41): it is left out of the counts and the rows, and holds the batch open only while
 //!   the app's close of it is due (every child merged or closed, no answer of the user on it). A batch whose Board commit landed ends while booting too (one whose Items had all
 //!   ended at its board read asks no start card).
@@ -490,12 +494,20 @@ pub const LEAVE_IT_BLOCKED: &str = "Leave it blocked";
 /// The answer that tries the Item again, as its `retry`.
 pub const RETRY: &str = "Retry";
 
+/// The answer of an end card whose PR GitHub holds for a review (issue #141) that goes on to the
+/// merge card's question: MERGE? on the PR's head, which a "Merge now" bound to the head
+/// answers. GitHub's own rules still decide the merge (`pr_merge::readiness_with`).
+pub const MERGE_WITHOUT_A_REVIEWER: &str = "Merge without a reviewer";
+
 /// The lead of an end card's id: `end-<item id>-<k>`.
 const END_LEAD: &str = "end-";
 
 /// The end card's evidence: what each answer does.
 pub const END_EVIDENCE: &str =
     "Leave it blocked counts it as ended, and the batch can end; Retry tries it again.";
+
+/// The review decision GitHub gives a PR whose branch rule asks a review nobody gave.
+const REVIEW_REQUIRED: &str = "REVIEW_REQUIRED";
 
 /// The history line of the end card's "Leave it blocked".
 pub const LEFT_BLOCKED_LINE: &str = "left blocked by you";
@@ -559,7 +571,7 @@ pub fn end_card(id: &ItemId, item: &Item, name: &str, now: &Timestamp) -> Questi
         recommended: None,
         why: None,
         evidence: END_EVIDENCE.to_owned(),
-        options: vec![LEAVE_IT_BLOCKED.to_owned(), RETRY.to_owned()],
+        options: end_options(item),
         notes: None,
         draft: None,
         merge: None,
@@ -572,10 +584,38 @@ pub fn end_card(id: &ItemId, item: &Item, name: &str, now: &Timestamp) -> Questi
     }
 }
 
+/// The options of the end card of `item`: Leave it blocked and Retry, and with its PR held
+/// for a review the way forward, "Merge without a reviewer" (issue #141). The PR waits on the
+/// user, GitHub reads its review as required, and no fix, thread or check is the move: G3 is
+/// `wait` (a reviewer nobody named) or `na` (the Setup's Reviewers is None, so Jarvis asks
+/// nobody and GitHub's own rule holds the merge).
+fn end_options(item: &Item) -> Vec<String> {
+    let mut options = vec![LEAVE_IT_BLOCKED.to_owned(), RETRY.to_owned()];
+    let held_for_a_review = follows_its_pr(item)
+        && item.pr.as_ref().is_some_and(|pr| {
+            pr.review.as_deref() == Some(REVIEW_REQUIRED)
+                && pr
+                    .wait
+                    .as_ref()
+                    .is_some_and(|wait| wait.owner == WaitOwner::You)
+                && matches!(&pr.gates, Gates::Words(words) if matches!(words[2], GateWord::Wait | GateWord::Na))
+        });
+    if held_for_a_review {
+        options.push(MERGE_WITHOUT_A_REVIEWER.to_owned());
+    }
+    options
+}
+
 /// Whether Item `id`'s end card was asked since its newest history line: a card stays the one
-/// answer until the Item moves again (its Retry's line, a new block).
+/// answer until the Item moves again (its Retry's line, a new block). The user's own "Merge
+/// without a reviewer" line is no move: the read it sends comes next.
 fn asked_since_its_last_line(state: &HudState, id: &ItemId, item: &Item) -> bool {
-    let last = item.history.keys().next_back().copied().unwrap_or_default();
+    let last = item
+        .history
+        .iter()
+        .rev()
+        .find(|(_, line)| !pr_merge::is_without_reviewer_line(line))
+        .map_or(0, |(at, _)| *at);
     state.questions.iter().any(|(qid, question)| {
         question.item() == Some(id)
             && is_end_card(qid, question)

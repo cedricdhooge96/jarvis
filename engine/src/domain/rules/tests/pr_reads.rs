@@ -8660,15 +8660,64 @@ fn wait_with_reviewers(reviewers: &Value) -> crate::domain::item::PrWait {
         .unwrap()
 }
 
-/// Issue #141: Reviewers None, and GitHub asks a review: the PR's wait says where to change it,
-/// not "You name a reviewer", which no setting lets the user do.
+/// Issue #141: Reviewers None, and GitHub asks a review: the PR's wait names GitHub's rule, not
+/// "You name a reviewer", which no setting lets the user do, and the review gate (G3) does not
+/// apply (`na`).
 #[test]
-fn reviewers_none_with_a_required_review_says_where_to_change_it() {
-    let wait = wait_with_reviewers(&json!({"kind": "none"}));
+fn reviewers_none_with_a_required_review_names_githubs_rule_and_the_gate_is_off() {
+    let (state, mut inbox) = in_review();
+    let (doc_id, doc) = reviewers_doc(&json!({"kind": "none"}));
+    inbox.insert(doc_id, doc);
+    let patch = apply_at(&state, &inbox, &case("no review and no request")).unwrap();
+    let pr = item_of(&patch.state.unwrap()).pr.clone().unwrap();
 
+    let wait = pr.wait.unwrap();
     assert_eq!(wait.owner, WaitOwner::You);
+    assert!(wait.text.contains("GitHub's rule"), "{}", wait.text);
     assert!(wait.text.contains("Reviewers is None"), "{}", wait.text);
-    assert!(wait.text.contains("Setup"), "{}", wait.text);
+    let Gates::Words(words) = pr.gates else {
+        panic!("the gates are words");
+    };
+    assert_eq!(words[2], GateWord::Na);
+}
+
+/// Issue #141: the user's "Merge without a reviewer" on this head (its line on the Item) makes
+/// the next read of the PR ask MERGE? (the merge card's question), with a card of its own, "You
+/// are the only check.", bound to the head.
+#[test]
+fn a_merge_without_a_reviewer_makes_the_read_ask_the_merge_card() {
+    let (mut state, inbox) = in_review();
+    let head12 = {
+        let PrRead::Open(facts) = read_of_case("no review and no request") else {
+            panic!("an open PR");
+        };
+        facts.head.clone()
+    };
+    state
+        .items
+        .get_mut(&item_id("acme-demo-15"))
+        .unwrap()
+        .add_line(
+            &at(NOW),
+            crate::domain::pr_merge::without_reviewer_line(&head12),
+        );
+
+    let patch = apply_at(&state, &inbox, &case("no review and no request")).unwrap();
+
+    let card = qid(&format!("merge-acme-demo-15-{head12}"));
+    assert_eq!(patch.asked, vec![card.clone()]);
+    let Question::Choice {
+        options,
+        evidence,
+        merge,
+        ..
+    } = &patch.state.unwrap().questions[&card]
+    else {
+        panic!("MERGE? is a choice");
+    };
+    assert_eq!(options, &["Merge now", "Wait"]);
+    assert!(evidence.contains("You are the only check."), "{evidence}");
+    assert!(merge.as_ref().unwrap().only_check);
 }
 
 #[test]

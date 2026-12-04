@@ -727,7 +727,7 @@ fn the_end_card_carries_the_words_of_the_prs_wait() {
     let (mut state, inbox) = waits_on_its_pr(
         &json!(["ok", "ok", "wait", "na"]),
         "you",
-        "GitHub requires a review and the Setup's Reviewers is None: name one",
+        "GitHub's rule holds the merge: it requires a review, and the Setup's Reviewers is None",
         "",
     );
     state
@@ -742,11 +742,151 @@ fn the_end_card_carries_the_words_of_the_prs_wait() {
 
     let words = end_card_of_15(&state, &patch).expect("the end card");
     assert!(
-        words.contains(
-            "its PR waits on you (GitHub requires a review and the Setup's Reviewers is None"
-        ),
+        words.contains("its PR waits on you (GitHub's rule holds the merge: it requires a review"),
         "{words}"
     );
+}
+
+/// [`waits_on_its_pr`] with GitHub's review decision `review` on its PR.
+fn waits_on_its_pr_under(
+    review: Option<&str>,
+    (gates, owner, text): (&Value, &str, &str),
+) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = waits_on_its_pr(gates, owner, text, "");
+    let pr = state
+        .items
+        .get_mut(&item_id("acme-demo-15"))
+        .unwrap()
+        .pr
+        .as_mut()
+        .unwrap();
+    pr.review = review.map(str::to_owned);
+    (state, inbox)
+}
+
+/// The options of the end card `patch` asked of #15.
+fn end_card_options(state: &HudState, patch: &Patch) -> Vec<String> {
+    let card = qid("end-acme-demo-15-1");
+    assert!(patch.asked.contains(&card), "{:?}", patch.asked);
+    let Question::Choice { options, .. } = &after(state, patch).questions[&card] else {
+        panic!("the end card is a choice");
+    };
+    options.clone()
+}
+
+/// Issue #141: an Item whose PR GitHub holds for a review (its rule asks one: with the Setup's
+/// Reviewers None, no gate waits for it; with another row, the gate waits and no reviewer is
+/// named) gets a way forward on its end card: "Merge without a reviewer".
+#[test]
+fn the_end_card_of_a_pr_held_for_a_review_offers_to_merge_without_a_reviewer() {
+    let github_rule = (
+        &json!(["ok", "ok", "na", "na"]),
+        "you",
+        "GitHub's rule holds the merge: it requires a review, and the Setup's Reviewers is None",
+    );
+    let no_reviewer_named = (
+        &json!(["ok", "ok", "wait", "na"]),
+        "you",
+        "You name a reviewer",
+    );
+    for (gates, owner, text) in [github_rule, no_reviewer_named] {
+        let (state, inbox) = waits_on_its_pr_under(Some("REVIEW_REQUIRED"), (gates, owner, text));
+        let patch = any_commit(&state, &inbox);
+        assert_eq!(
+            end_card_options(&state, &patch),
+            ["Leave it blocked", "Retry", "Merge without a reviewer"],
+            "{text}"
+        );
+    }
+}
+
+/// Issue #141: no other end card offers it: GitHub holds the PR for another rule, asks no
+/// review, or the review is not what the PR waits on.
+#[test]
+fn an_end_card_of_a_pr_not_held_for_a_review_offers_no_merge_without_a_reviewer() {
+    let held_by_a_rule = (
+        &json!(["ok", "ok", "wait", "na"]),
+        "you",
+        "GitHub holds the merge: a branch rule other than a review",
+    );
+    let fixes = (
+        &json!(["ok", "ok", "changes", "na"]),
+        "you",
+        "You fix the open threads: Follow CI and reviews is switched off",
+    );
+    for review in [None, Some("APPROVED")] {
+        let (state, inbox) = waits_on_its_pr_under(review, held_by_a_rule);
+        let patch = any_commit(&state, &inbox);
+        assert_eq!(
+            end_card_options(&state, &patch),
+            ["Leave it blocked", "Retry"],
+            "{review:?}"
+        );
+    }
+    let (state, inbox) = waits_on_its_pr_under(Some("REVIEW_REQUIRED"), fixes);
+    let patch = any_commit(&state, &inbox);
+    assert_eq!(
+        end_card_options(&state, &patch),
+        ["Leave it blocked", "Retry"]
+    );
+}
+
+/// Issue #141: "Merge without a reviewer" is no block and no retry: the Item stays on its PR,
+/// a line says the user chose it on this head, and the PR is read again, whose read asks
+/// MERGE? (the merge card's question). The end card is answered, and the batch stays open.
+#[test]
+fn merge_without_a_reviewer_reads_the_pr_again_for_the_merge_card() {
+    let (state, inbox) = waits_on_its_pr_under(
+        Some("REVIEW_REQUIRED"),
+        (
+            &json!(["ok", "ok", "na", "na"]),
+            "you",
+            "GitHub's rule holds the merge: it requires a review, and the Setup's Reviewers is None",
+        ),
+    );
+    let asked = any_commit(&state, &inbox);
+    let card = qid("end-acme-demo-15-1");
+    let state = after(&state, &asked);
+    let (doc_id, doc) = answer_to(&state, &card, "Merge without a reviewer");
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert!(
+        matches!(
+            &patch.inbox[&doc_id],
+            InboxDoc::Answer {
+                note: None,
+                done_at: Some(_),
+                ..
+            }
+        ),
+        "{:?}",
+        patch.inbox[&doc_id]
+    );
+    let next = after(&state, &patch);
+    let item = &next.items[&item_id("acme-demo-15")];
+    assert!(!item.left_blocked);
+    assert_eq!(item.class, Class::InReview);
+    assert_eq!(
+        lines_of(
+            &next,
+            "acme-demo-15",
+            &crate::domain::pr_merge::without_reviewer_line(&HEAD_105[..12])
+        ),
+        1
+    );
+    assert_eq!(
+        patch.work,
+        vec![Work::read_pr(
+            &item_id("acme-demo-15"),
+            RepoName::new("acme/demo").unwrap(),
+            105
+        )]
+    );
+    assert_eq!(batch_of(&next).state, BatchState::Open);
+    // The line is no new move of the Item: the end card is not asked again before the read.
+    let mut inbox = inbox;
+    inbox.extend(patch.inbox);
+    assert_eq!(any_commit(&next, &inbox).asked, Vec::<QuestionId>::new());
 }
 
 /// Ruling R47: a draft PR waits on the user (nothing acts on a draft): the end card.

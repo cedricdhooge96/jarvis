@@ -57,12 +57,22 @@ export function gateWordsOf(pr: { gates?: unknown } | null | undefined): GateWor
   return [gateWord(gates[0], 0), gateWord(gates[1], 1), gateWord(gates[2], 2), gateWord(gates[3], 3)];
 }
 
+/**
+ * Whether the Review gate does not apply while the gate beside it is read (issue #141): the Setup's Reviewers is
+ * None, so Jarvis asks nobody. With the conflict gate unread too, the review gate is simply not read yet.
+ */
+export function reviewIsNotAsked(words: readonly string[]): boolean {
+  return words[2] === "na" && words[0] !== "na";
+}
+
 /** The ring's accessible text: "no conflict, checks green, review waiting, design pass". */
 export function gateLabel(words: readonly GateWord[]): string {
   if (words.every((word) => word === "na")) {
     return "gates not read yet";
   }
-  return words.map((word, index) => GATE_LABELS[index]?.[word]).join(", ");
+  return words
+    .map((word, index) => (index === 2 && reviewIsNotAsked(words) ? "review not asked" : GATE_LABELS[index]?.[word]))
+    .join(", ");
 }
 
 function derivedWait(words: readonly GateWord[]): PrWait {
