@@ -63,6 +63,13 @@ describe("the PR view's four lines (board 6.4)", () => {
     ]);
   });
 
+  test("a Review gate that does not apply, beside gates that are read, says no reviewer is asked (issue #141)", () => {
+    expect(line(["ok", "ok", "na", "na"], "Review")).toEqual(["off", "no reviewer is asked"]);
+    expect(line(["ok", "run", "na", "na"], "Review")).toEqual(["off", "no reviewer is asked"]);
+    // Nothing read yet: the whole ring is off, and the Review line says so too.
+    expect(line(["na", "na", "na", "na"], "Review")).toEqual(["off", "not read yet"]);
+  });
+
   test("a word the table does not know reads as itself", () => {
     expect(line(["ok", "wait", "ok", "ok"], "Checks")).toEqual(["wait", "wait"]);
     expect(line(["ok", "ok", "queued", "ok"], "Review")).toEqual(["wait", "queued"]);

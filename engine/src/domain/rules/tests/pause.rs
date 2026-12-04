@@ -233,6 +233,7 @@ fn samples() -> Vec<Work> {
                 settings: crate::domain::flow::FollowSettings::defaults(),
                 bound: None,
                 merge_ask: true,
+                without_reviewer: false,
             },
         },
         Work::Claim {

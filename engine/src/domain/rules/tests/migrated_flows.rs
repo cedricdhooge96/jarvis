@@ -127,6 +127,7 @@ fn a_migrated_store_merges_as_before() {
                 settings: FollowSettings::defaults(),
                 bound: None,
                 merge_ask: false,
+                without_reviewer: false,
             },
         }]
     );

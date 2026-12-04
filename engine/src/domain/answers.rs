@@ -1206,6 +1206,11 @@ fn take_end_card(
     if words.eq_ignore_ascii_case(batch_report::RETRY) {
         return retried_by_the_answer(state, inbox, (id, doc), item_id, ctx, board);
     }
+    if words.eq_ignore_ascii_case(batch_report::MERGE_WITHOUT_A_REVIEWER)
+        && matches!(asked, Question::Choice { options, .. } if options.iter().any(|option| option == batch_report::MERGE_WITHOUT_A_REVIEWER))
+    {
+        return merged_without_a_reviewer(state, (id, doc), item_id, now);
+    }
     asked_again(
         state,
         inbox,
@@ -1215,6 +1220,40 @@ fn take_end_card(
         pr_merge::NOT_AN_OPTION,
         now,
     )
+}
+
+/// An end card's "Merge without a reviewer" (issue #141) on Item `item_id`: a line on its PR's
+/// head says the user waives the review there, and the PR is read again, whose read asks the
+/// merge card's question (MERGE?, `pr_merge::readiness_with`). A PR gone meanwhile leaves the
+/// answer superseded.
+fn merged_without_a_reviewer(
+    state: &HudState,
+    (id, doc): (&InboxId, &InboxDoc),
+    item_id: &ItemId,
+    now: &Timestamp,
+) -> Option<Taking> {
+    let mut next = state.clone();
+    let item = next.items.get_mut(item_id)?;
+    let head12 = item
+        .pr
+        .as_ref()
+        .and_then(|pr| pr.head.as_deref())
+        .and_then(|head| head.get(..12))
+        .map(str::to_owned);
+    let key = item.pr_key(item_id).filter(|_| item.class.follows_a_pr());
+    let (Some(head12), Some(key)) = (head12, key) else {
+        return Take::Noted(SUPERSEDED).taking(id, doc, now);
+    };
+    item.add_once(now, pr_merge::without_reviewer_line(&head12), None);
+    Some(Taking::Taken(Patch {
+        state: Some(next),
+        inbox: taken(id, doc, now, None),
+        work: vec![Work::ReadPr {
+            item: item_id.clone(),
+            key,
+        }],
+        ..Patch::default()
+    }))
 }
 
 /// The answer `doc` (id `id`) that is Item `item_id`'s `retry` (an end card's Retry, a failure

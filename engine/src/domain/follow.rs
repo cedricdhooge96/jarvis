@@ -1206,7 +1206,8 @@ fn merge_step(ctx: &FollowContext<'_>) -> Option<Step> {
         }
     }
     let method = || pr_merge::method_of(merge_method, facts.merge_methods);
-    match pr_merge::readiness(facts, design, settings, bound) {
+    let without_reviewer = pr_merge::waived_review(item, &facts.head);
+    match pr_merge::readiness_with(facts, design, settings, bound, without_reviewer) {
         Readiness::Ready => Some(match method() {
             Ok(method) => Step::Merge {
                 head: facts.head_oid.clone(),
@@ -3589,6 +3590,38 @@ mod tests {
         assert_eq!(step(&asked), None, "asked once per head");
         assert_eq!(step(&bound(&item, &ready)), Some(merged_at(&ready)));
         assert_eq!(ready.head_oid.len(), 40);
+    }
+
+    /// Issue #141: GitHub requires a review nobody is asked for: the merge waits until the
+    /// user chose "Merge without a reviewer" on this head (its line on the Item). Then MERGE?
+    /// is asked once, and its "Merge now" merges. A line of another head waives nothing.
+    #[test]
+    fn a_merge_without_a_reviewer_asks_once_and_then_merges() {
+        let mut item = followed();
+        let facts = facts("no review and no request");
+        assert_eq!(
+            step(&context(&item, &facts)),
+            None,
+            "GitHub's rule holds it"
+        );
+
+        item.add_line(
+            &Timestamp::from_epoch_millis(2_000),
+            pr_merge::without_reviewer_line("aaaaaaaaaaaa"),
+        );
+        assert_eq!(step(&context(&item, &facts)), None, "another head's line");
+
+        item.add_line(
+            &Timestamp::from_epoch_millis(3_000),
+            pr_merge::without_reviewer_line(&facts.head),
+        );
+        let ask = MergeAsk::Confirm {
+            only_check: true,
+            no_checks: false,
+            nothing_tested: false,
+        };
+        assert_eq!(step(&context(&item, &facts)), Some(Step::Ask(ask)));
+        assert_eq!(step(&bound(&item, &facts)), Some(merged_at(&facts)));
     }
 
     /// A Setup with no Check and no dev server (P1 Task 9, spec §5.3): MERGE? says "Nothing

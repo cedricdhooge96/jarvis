@@ -887,6 +887,8 @@ describe("gate label and score", () => {
   test("reads cleanly before the PR facts ran: every gate has a word for na", () => {
     expect(gateLabel(["na", "na", "na", "na"])).toBe("gates not read yet");
     expect(gateLabel(["na", "ok", "na", "na"])).toBe("conflict not read yet, checks green, review not read yet, no design");
+    // Issue #141: the gates are read and Review does not apply (the Setup's Reviewers is None).
+    expect(gateLabel(["ok", "ok", "na", "na"])).toBe("no conflict, checks green, review not asked, no design");
     for (const index of [0, 1, 2, 3]) {
       const words = (["ok", "ok", "ok", "ok"] as GateWord[]).with(index, "na");
       expect(gateLabel(words)).not.toMatch(/(^|, )(,|$)|undefined/);
