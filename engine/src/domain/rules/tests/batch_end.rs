@@ -930,6 +930,75 @@ fn merge_without_a_reviewer_reads_the_pr_again_for_the_merge_card() {
     assert_eq!(any_commit(&next, &inbox).asked, Vec::<QuestionId>::new());
 }
 
+/// The state of #15 whose PR the GitHub rule holds, its end card asked (`end-acme-demo-15-1`),
+/// and the inbox.
+fn the_end_card_is_asked() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, inbox) = waits_on_its_pr_under(
+        Some("REVIEW_REQUIRED"),
+        (
+            &json!(["ok", "ok", "na", "na"]),
+            "you",
+            "GitHub's rule holds the merge: it requires a review, and the Setup's Reviewers is None",
+        ),
+    );
+    let asked = any_commit(&state, &inbox);
+    (after(&state, &asked), inbox)
+}
+
+/// Issue #141: each "Merge without a reviewer" is one line on the Item (not one per head): the
+/// merge card's ask reads it against the card's time, so a new answer asks MERGE? again.
+#[test]
+fn each_merge_without_a_reviewer_answer_writes_its_own_line() {
+    let (state, inbox) = the_end_card_is_asked();
+    let first = after(&state, &answered_end(&state, &inbox, "end-acme-demo-15-1"));
+    let mut again = first.clone();
+    let end = again.questions[&qid("end-acme-demo-15-1")].clone();
+    again.questions.insert(qid("end-acme-demo-15-2"), end);
+
+    let second = after(&again, &answered_end(&again, &inbox, "end-acme-demo-15-2"));
+
+    assert_eq!(
+        lines_of(
+            &second,
+            "acme-demo-15",
+            &crate::domain::pr_merge::without_reviewer_line(&HEAD_105[..12])
+        ),
+        2
+    );
+}
+
+/// The patch of the answer "Merge without a reviewer" to the end card `card`.
+fn answered_end(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, card: &str) -> Patch {
+    let (doc_id, doc) = answer_to(state, &qid(card), "Merge without a reviewer");
+    taken_patch(state, inbox, &doc_id, &doc)
+}
+
+/// Issue #141 ("Also seen"): a typed answer that is not an option is taken with "answer one of
+/// the options" and its card asked again under a new id: one card stays open, not two.
+#[test]
+fn a_typed_answer_that_is_no_option_leaves_one_open_end_card() {
+    let (state, inbox) = the_end_card_is_asked();
+    let card = qid("end-acme-demo-15-1");
+    let (doc_id, doc) = answer_to(&state, &card, "go on please");
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+    let next = after(&state, &patch);
+    let mut inbox = inbox;
+    inbox.extend(patch.inbox.clone());
+    // The end pass of the next commit.
+    let later = after(&next, &any_commit(&next, &inbox));
+
+    let open: Vec<&QuestionId> = later
+        .questions
+        .iter()
+        .filter(|(qid, question)| {
+            crate::domain::batch_report::is_end_card(qid, question)
+                && !crate::domain::answers::replied(qid, question, &inbox)
+        })
+        .map(|(qid, _)| qid)
+        .collect();
+    assert_eq!(open, vec![&qid("end-acme-demo-15-2")]);
+}
+
 /// Ruling R47: a draft PR waits on the user (nothing acts on a draft): the end card.
 #[test]
 fn a_draft_pr_asks_the_end_card() {

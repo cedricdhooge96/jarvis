@@ -9058,6 +9058,55 @@ fn a_merge_without_a_reviewer_makes_the_read_ask_the_merge_card() {
     assert!(merge.as_ref().unwrap().only_check);
 }
 
+/// A read of `facts` of #15 at `when`.
+fn read_at(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    facts: &PrFacts,
+    when: &str,
+) -> Option<Patch> {
+    in_context(&at(when), &[], |ctx| {
+        apply(state, inbox, &open(facts.clone()), ctx)
+    })
+}
+
+/// Issue #141: "Merge without a reviewer" answered again on a head whose MERGE? card the user
+/// answered Wait asks MERGE? again, under that head's next id (`-1`): once per answer, never in a loop
+/// (the same answer's read asks no second card, and a read with no new answer asks none).
+#[test]
+fn a_new_merge_without_a_reviewer_asks_the_merge_card_again_on_the_same_head() {
+    let (mut state, inbox) = in_review();
+    let facts = open_case("no review and no request");
+    let waive = |state: &mut HudState, when: &str| {
+        state
+            .items
+            .get_mut(&item_id("acme-demo-15"))
+            .unwrap()
+            .add_line(&at(when), pr_merge::without_reviewer_line(&facts.head));
+    };
+    waive(&mut state, "2026-11-01T11:59:00.000Z");
+    let (mut state, inbox, _) = answered(&state, &inbox, &facts, "Wait");
+    assert_eq!(
+        read_at((&state, &inbox), &facts, "2026-11-01T12:03:00.000Z"),
+        None,
+        "Wait: nothing asks again on that head by itself"
+    );
+
+    waive(&mut state, "2026-11-01T12:05:00.000Z");
+    let again = read_at((&state, &inbox), &facts, "2026-11-01T12:06:00.000Z").unwrap();
+
+    let second = qid(&format!("merge-acme-demo-15-{}-1", facts.head));
+    assert_eq!(again.asked, vec![second.clone()]);
+    let asked = again.state.unwrap();
+    assert!(
+        matches!(&asked.questions[&second], Question::Choice { merge: Some(m), .. } if m.only_check)
+    );
+    assert_eq!(
+        read_at((&asked, &inbox), &facts, "2026-11-01T12:07:00.000Z"),
+        None,
+        "the answer is asked once: a later read asks no third card"
+    );
+}
+
 #[test]
 fn another_reviewers_row_keeps_the_wait_naming_a_reviewer() {
     let wait = wait_with_reviewers(&json!({"kind": "codeowners"}));

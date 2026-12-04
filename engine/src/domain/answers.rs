@@ -1223,7 +1223,8 @@ fn take_end_card(
 }
 
 /// An end card's "Merge without a reviewer" (issue #141) on Item `item_id`: a line on its PR's
-/// head says the user waives the review there, and the PR is read again, whose read asks the
+/// head (one per answer, so a new answer asks MERGE? again, `pr_merge::waived_after_the_ask`)
+/// says the user waives the review there, and the PR is read again, whose read asks the
 /// merge card's question (MERGE?, `pr_merge::readiness_with`). A PR gone meanwhile leaves the
 /// answer superseded.
 fn merged_without_a_reviewer(
@@ -1244,7 +1245,7 @@ fn merged_without_a_reviewer(
     let (Some(head12), Some(key)) = (head12, key) else {
         return Take::Noted(SUPERSEDED).taking(id, doc, now);
     };
-    item.add_once(now, pr_merge::without_reviewer_line(&head12), None);
+    item.add_line(now, pr_merge::without_reviewer_line(&head12));
     Some(Taking::Taken(Patch {
         state: Some(next),
         inbox: taken(id, doc, now, None),
