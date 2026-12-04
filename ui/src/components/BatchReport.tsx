@@ -62,6 +62,7 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
         <FactList.Item term="You">{view.you}</FactList.Item>
         <FactList.Item term="Agents">{view.agents}</FactList.Item>
         {view.usage === null ? null : <FactList.Item term="Usage">{view.usage}</FactList.Item>}
+        {view.tokens === null ? null : <FactList.Item term="Tokens">{view.tokens}</FactList.Item>}
       </FactList>
       {/* Final review M5: a source with no Item of its own ends at once; its report says so, with no rows to fold. */}
       {view.nothing !== null ? (
@@ -96,6 +97,7 @@ export function BatchReport({ view, id, writable, closing, retrying, onRetry, on
                 ) : row.outcome === "noPr" ? (
                   <Report.Writes why={row.reason} writes={row.writes} />
                 ) : null}
+                {row.tokens === null ? null : <Report.Tokens>{row.tokens}</Report.Tokens>}
               </Report.Row>
             ))}
           </Report.Rows>

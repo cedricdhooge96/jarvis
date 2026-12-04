@@ -40,8 +40,9 @@ use crate::helper::probe::ToolOverrides;
 /// flow P5, Task 1): the `install`, `login`, `input` and `clone` frames, the `prompt` reply,
 /// `exit`'s `path`, the probe reply's `apiKey` and the auth reply's `claude.account`. 8 (issue
 /// #24): the probe looks on the interactive shell's `PATH`, and its reply's `pathFrom` and
-/// `startedWithoutShellPath`.
-pub const HELPER_PROTOCOL: u32 = 8;
+/// `startedWithoutShellPath`. 9 (issue #96): the `transcript` frame's `since`, and its reply's
+/// `tokens`, `since` and `countedTo`.
+pub const HELPER_PROTOCOL: u32 = 9;
 
 /// What leads the warning of a helper whose login shell failed. The log's own time, level and
 /// target come before it on the line. It is the helper's note on its stderr, no reason its link
@@ -114,6 +115,10 @@ pub(crate) enum HelperRequest {
         session_id: String,
         /// The session's folder, which names its transcript folder.
         cwd: PathBuf,
+        /// The tail's tokens count the messages written after this time only (issue #96);
+        /// none: every message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
     },
     /// Deletes a session's transcript (spec §5.6, fact F13): only
     /// `<config>/projects/<slug of cwd>/<sessionId>.jsonl` and the session's own folder beside

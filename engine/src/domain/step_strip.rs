@@ -114,7 +114,7 @@ pub(crate) fn enter_step(item: &mut Item, step: Option<FlowStep>, now: &Timestam
 /// time it entered it (the carry, `carry::carry`), and with them the engine-only record of its
 /// run: the copy of its flow (D3), the work an Ask me card holds (D10), the steps whose If
 /// it fails Retry ran (D11; P4 Task 4), and the own steps it passed and has in flight (P4 Task
-/// 5).
+/// 5), and the tokens its sessions used (issue #96).
 pub(crate) fn keep_step(item: &mut Item, was: &Item) {
     item.step = was.step;
     item.step_at.clone_from(&was.step_at);
@@ -125,6 +125,7 @@ pub(crate) fn keep_step(item: &mut Item, was: &Item) {
     item.retried_steps.clone_from(&was.retried_steps);
     item.own_done.clone_from(&was.own_done);
     item.own_runs.clone_from(&was.own_runs);
+    item.tokens.clone_from(&was.tokens);
 }
 
 /// What of an Item waits on the user: an open Question of it, and which step it holds.
@@ -250,6 +251,15 @@ enum Place {
     At(BuiltInStep),
     /// The flow ended: the Item is `done` and no clean up runs.
     Ended,
+}
+
+/// The built-in step `item`'s work is on ([`place_of`]); none before its flow starts and after
+/// it ended.
+pub(crate) fn step_now(item: &Item) -> Option<BuiltInStep> {
+    match place_of(item) {
+        Place::At(step) => Some(step),
+        Place::NotStarted | Place::Ended => None,
+    }
 }
 
 /// Where `item`'s flow is: its step record, read as the built-in step it is part of. A `done`

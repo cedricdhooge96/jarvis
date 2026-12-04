@@ -162,6 +162,7 @@ use super::park::parked;
 use super::plan_card;
 use super::plan_files;
 use super::plan_review;
+use super::token_use;
 use super::planner::{self, StartPlan, WorkPlan};
 use super::pr_facts::{MergeMethod, PrBasis, PrFacts, PrRead, hud_of_with};
 use super::pr_merge::{self, BranchDeletion, MergeAsk, MergeOrder, MergeOutcome};
@@ -9501,7 +9502,9 @@ fn worker_event(
                 tail: tail.as_ref(),
                 needs: needs.as_deref(),
             };
-            return worker_row(state, inbox, id, seen, &read);
+            // Issue #96: the read's tokens count on the step the turn ran on.
+            let patch = worker_row(state, inbox, id, seen, &read);
+            return token_use::counted(state, inbox, id, tail.as_ref(), patch);
         }
         WorkerEvent::Relay { .. } => return relay_landed(state, inbox, id, event, &read),
         WorkerEvent::RelayUnread {

@@ -152,6 +152,15 @@ function ReportWrites({ why, writes }: { why: string | null; writes: readonly st
   );
 }
 
+/** Under an Item's line (issue #96): its agent sessions' tokens and each step's, a muted mono line. */
+function ReportTokens({ children }: { children: ReactNode }) {
+  return (
+    <p className="m-0 font-mono text-fg-muted [overflow-wrap:anywhere]" data-part="tokens">
+      {children}
+    </p>
+  );
+}
+
 /** A line of the report in its tone: what was left behind, or that there was nothing to do. */
 function ReportNote({ tone, children, ...p }: Omit<ComponentProps<"p">, "className" | "style"> & { tone: "success" | "attention" | "danger" | "idle" }) {
   return (
@@ -168,7 +177,7 @@ function ReportActions(props: Omit<ComponentProps<"div">, "className" | "style">
 
 /**
  * Board 6.3's batch report (D9): `Report.Head`, `.Tallies` and `.Tally`, the facts (a `FactList`), `.Rows` and `.Row`
- * (a blocked Item's `.Reason` under it, an Item done without a PR's `.Writes`), `.Note`, `.Actions`.
+ * (a blocked Item's `.Reason` under it, an Item done without a PR's `.Writes`, its `.Tokens`), `.Note`, `.Actions`.
  */
 export const Report = Object.assign(ReportRoot, {
   Head: ReportHead,
@@ -178,6 +187,7 @@ export const Report = Object.assign(ReportRoot, {
   Row: ReportRow,
   Reason: ReportReason,
   Writes: ReportWrites,
+  Tokens: ReportTokens,
   Note: ReportNote,
   Actions: ReportActions,
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { BatchReport } from "../protocol/generated/BatchReport";
-import { durationWords, reportText, reportView } from "./batchReport";
+import { durationWords, reportText, reportView, tokenWords } from "./batchReport";
 
 /** Board 6.3's report of epic #40: 8 merged, 1 skipped, 0 blocked. */
 const EPIC: BatchReport = {
@@ -15,9 +15,10 @@ const EPIC: BatchReport = {
   sessions: 11,
   escalations: 2,
   usage: { fiveHour: 71, weekRise: 18 },
+  tokens: 0,
   items: [
-    { item: "acme-demo-102", title: "Add CSV export", pr: { number: 118, url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [] },
-    { item: "acme-demo-110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [] },
+    { item: "acme-demo-102", title: "Add CSV export", pr: { number: 118, url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [], tokens: 0, steps: [] },
+    { item: "acme-demo-110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [], tokens: 0, steps: [] },
   ],
   leftBehind: [],
 };
@@ -42,8 +43,8 @@ describe("the batch report (board 6.3, D9)", () => {
     expect(view.agents).toBe("11 sessions, 2 escalations.");
     expect(view.usage).toBe("5h window peak 71 %, week +18 %.");
     expect(view.rows).toEqual([
-      { item: "acme-demo-102", name: "#102", title: "Add CSV export", pr: { label: "PR #118", url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [] },
-      { item: "acme-demo-110", name: "#110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [] },
+      { item: "acme-demo-102", name: "#102", title: "Add CSV export", pr: { label: "PR #118", url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [], tokens: null },
+      { item: "acme-demo-110", name: "#110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [], tokens: null },
     ]);
     expect(view.leftBehind).toEqual({ tone: "success", text: "Left behind: nothing. All worktrees and branches removed." });
   });
@@ -56,7 +57,7 @@ describe("the batch report (board 6.3, D9)", () => {
       decisions: { starts: 1, plans: 0, qa: 0, merges: 0, medianWaitSecs: null },
       sessions: 1,
       escalations: 0,
-      items: [{ item: "acme-demo-33", title: "Log slow queries", pr: null, outcome: "blocked", reason: "the migration conflicts with #29", writes: [] }],
+      items: [{ item: "acme-demo-33", title: "Log slow queries", pr: null, outcome: "blocked", reason: "the migration conflicts with #29", writes: [], tokens: 0, steps: [] }],
       leftBehind: ["~/worktrees/gh-33"],
     };
     const view = reportView(blocked, { name: "fixes list", state: "done" }, ITEMS);
@@ -69,7 +70,7 @@ describe("the batch report (board 6.3, D9)", () => {
 
   // Ruling R41: an Item someone else closed, with no PR, is "closed"; its count shows only when there is one.
   test("a closed Item has its own tally and no PR link", () => {
-    const view = reportView({ ...EPIC, closed: 1, items: [{ item: "acme-demo-7", title: "Closed elsewhere", pr: null, outcome: "closed", reason: null, writes: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
+    const view = reportView({ ...EPIC, closed: 1, items: [{ item: "acme-demo-7", title: "Closed elsewhere", pr: null, outcome: "closed", reason: null, writes: [], tokens: 0, steps: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.tallies.at(-1)).toEqual({ count: 1, word: "closed", tone: "idle" });
     expect(view.rows[0]).toMatchObject({ outcome: "closed", pr: null });
     expect(reportView(EPIC, { name: "epic #40", state: "done" }, ITEMS).tallies.map((tally) => tally.word)).toEqual(["merged", "skipped", "blocked"]);
@@ -78,7 +79,7 @@ describe("the batch report (board 6.3, D9)", () => {
   // Issue #90: an Item done without a PR (a result that is not code) has its own tally, its why and each write.
   test("an Item done without a PR has its own tally, its why and each write, in the view and in its text", () => {
     const writes = ["https://github.com/acme/demo/issues/41", "https://github.com/acme/demo/issues/42"];
-    const row = { item: "acme-demo-7", title: "File the sub-issues", pr: null, outcome: "noPr" as const, reason: "only issues.", writes };
+    const row = { item: "acme-demo-7", title: "File the sub-issues", pr: null, outcome: "noPr" as const, reason: "only issues.", writes, tokens: 0, steps: [] };
     const view = reportView({ ...EPIC, noPr: 1, items: [row] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.tallies.at(-1)).toEqual({ count: 1, word: "no PR", tone: "success" });
     expect(view.rows[0]).toMatchObject({ outcome: "noPr", pr: null, reason: "only issues.", writes });
@@ -114,8 +115,26 @@ describe("the batch report (board 6.3, D9)", () => {
     );
   });
 
+  test("the report shows the tokens of the batch, of each Item and of each step (issue #96)", () => {
+    const steps = [
+      { step: "plan" as const, tokens: 140_000 },
+      { step: "implement" as const, tokens: 1_100_000 },
+    ];
+    const view = reportView({ ...EPIC, tokens: 1_240_000, items: [{ ...EPIC.items[0]!, tokens: 1_240_000, steps }, EPIC.items[1]!] }, { name: "epic #40", state: "done" }, ITEMS);
+    expect(view.tokens).toBe("1.2M tokens in the agent sessions.");
+    expect(view.rows.map((row) => row.tokens)).toEqual(["1.2M tokens: 5 Plan 140k · 7 Implement, tests first 1.1M", null]);
+    const text = reportText(view).split("\n");
+    expect(text).toContain("Tokens: 1.2M tokens in the agent sessions.");
+    expect(text).toContain("#102 Add CSV export · PR #118 · merged · 1.2M tokens: 5 Plan 140k · 7 Implement, tests first 1.1M");
+    expect(reportView(EPIC, { name: "epic #40", state: "done" }, ITEMS).tokens).toBeNull();
+  });
+
+  test("a token count in short words", () => {
+    expect([950, 1000, 12_345, 999_949, 1_250_000].map(tokenWords)).toEqual(["950", "1k", "12.3k", "999.9k", "1.3M"]);
+  });
+
   test("a row whose Item the HUD does not hold keeps its PR's link (the engine's) and names it by its id", () => {
-    const view = reportView({ ...EPIC, items: [{ item: "acme-demo-7", title: "Gone", pr: { number: 70, url: "https://github.com/acme/demo/pull/70" }, outcome: "merged", reason: null, writes: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
+    const view = reportView({ ...EPIC, items: [{ item: "acme-demo-7", title: "Gone", pr: { number: 70, url: "https://github.com/acme/demo/pull/70" }, outcome: "merged", reason: null, writes: [], tokens: 0, steps: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.rows[0]).toMatchObject({ name: "#7", pr: { label: "PR #70", url: "https://github.com/acme/demo/pull/70" } });
   });
 

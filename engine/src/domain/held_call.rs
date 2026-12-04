@@ -870,6 +870,7 @@ mod tests {
             last_text: Some("Next I run the tests.".to_owned()),
             pending,
             ended: false,
+            ..TranscriptTail::default()
         }
     }
 

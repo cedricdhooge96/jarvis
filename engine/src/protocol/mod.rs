@@ -50,7 +50,8 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (39: issue #85, the QA plan's mode: the Setup row `previewServer` and the QA card's `serve`;
+/// (40: issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
+/// (`StepTokens`), read from the agent sessions' transcripts; 39 was issue #85, the QA plan's mode: the Setup row `previewServer` and the QA card's `serve`;
 /// 38 was issue #83, the QA server's port and environment values: the Setup rows `serverEnv`
 /// and `qaPort`; 37 was issue #84, the QA readiness check: the Setup row `qaReady`, the QA card's `ready` and
 /// the commands `checkQaServer` and `restartQaServer`; 36 was issue #95, a QA test's `kept` (a
@@ -66,7 +67,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -245,6 +246,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.assigned_to_others.clear();
     item.changed_paths = None;
     item.left_blocked = false;
+    item.tokens = crate::domain::token_use::TokenUse::default();
     item.route = None;
     item.plan = None;
     if let Some(worker) = item.worker.as_mut() {

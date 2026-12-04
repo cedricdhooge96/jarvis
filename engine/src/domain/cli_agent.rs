@@ -381,14 +381,7 @@ impl AgentResult {
     pub fn tokens(&self) -> u64 {
         self.usage
             .as_ref()
-            .and_then(Value::as_object)
-            .map_or(0, |usage| {
-                usage
-                    .iter()
-                    .filter(|(key, _)| key.ends_with("_tokens"))
-                    .filter_map(|(_, count)| count.as_u64())
-                    .sum()
-            })
+            .map_or(0, super::transcript::usage_tokens)
     }
 }
 

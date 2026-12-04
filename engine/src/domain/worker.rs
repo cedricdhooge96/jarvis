@@ -2090,6 +2090,9 @@ pub struct FollowedWorker {
     /// poll sends its row at each poll, so the rules stop it. None while its clock is stopped,
     /// and for an Agent.
     pub over_at: Option<Timestamp>,
+    /// The time the Item's tokens are counted to (`TokenUse::counted_to`, issue #96): the tail
+    /// counts the messages written after it.
+    pub tokens_since: Option<String>,
 }
 
 /// The Workers the agents poll follows in `state`: each Item's live Worker (`working` or
@@ -2115,6 +2118,7 @@ pub(crate) fn followed_workers(state: &HudState) -> Vec<FollowedWorker> {
                 id: worker.id.clone().filter(|id| is_claude_id(id)),
                 session_id,
                 over_at,
+                tokens_since: it.tokens.counted_to.clone(),
             })
         })
         .collect()
@@ -2134,6 +2138,7 @@ pub(crate) fn tail_of(state: &HudState, item: &ItemId) -> Option<FollowedWorker>
         id: worker.id.clone().filter(|id| is_claude_id(id)),
         session_id: worker.session_id.clone().filter(|id| is_claude_id(id))?,
         over_at: None,
+        tokens_since: it.tokens.counted_to.clone(),
     })
 }
 
