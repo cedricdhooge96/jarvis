@@ -892,6 +892,24 @@ describe("Stop the agent", () => {
     expect(within(shown).queryByRole("button", { name: "Stop the agent" })).toBeNull();
   });
 
+  // Issue #132: a `done` Worker (its turn ended) leaves its session idle and alive while its PR waits on others: the
+  // panel offers the same command, with no Retry or Skip beside it, and the Item stays as it is.
+  test("an Item whose agent finished its turn but whose PR waits offers Stop the agent alone", async () => {
+    const app = mountApp({ fixture: seeded({ items: { "acme-demo-101": { ...working, worker: { state: "done", port: null, host: "This machine" } } } }) });
+    const shown = await panel("Feature");
+
+    const row = shown.querySelector<HTMLElement>("[data-part=item-commands]")!;
+    expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Stop the agent"]);
+    await userEvent.click(within(row).getByRole("button", { name: "Stop the agent" }));
+    await waitFor(() => expect(written(app).map((doc) => (doc.kind === "command" ? [doc.type, doc.item] : [doc.kind]))).toEqual([["stopAgent", "acme-demo-101"]]));
+  });
+
+  test("a merged Item offers no Stop the agent: its merge stopped the session", async () => {
+    mountApp({ fixture: seeded({ items: { "acme-demo-101": { ...working, class: "done", worker: { state: "done", port: null, host: "This machine" } } } }) });
+    const shown = await panel("Feature");
+    expect(within(shown).queryByRole("button", { name: "Stop the agent" })).toBeNull();
+  });
+
   test("a remote tab may stop an agent (§5.7)", async () => {
     const app = mountApp({ fixture: seeded({ items: { "acme-demo-101": working } }), role: "remote" });
     const shown = await panel("Feature");
