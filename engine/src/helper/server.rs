@@ -4,7 +4,7 @@
 //! scan's clones, the command `PATH` (read once, from `hello` on, `command::command_env`, with whether an API key is set there; a
 //! probe waits for it, as it looks for the tools and the command reviewers `codex` and
 //! `gemini` there, issue #24: the `PATH` it searched is the one their versions, login checks,
-//! token and sign-ins run with), in WSL the Windows drive of the distro's disk (found once, at the first `room`) and the running calls. It starts each `exec`, `serve` and `command` itself, so a `cancel` always
+//! token and sign-ins run with), in WSL the Windows drive of the distro's disk (read in the background from the first `room` on, until a read answers) and the running calls. It starts each `exec`, `serve` and `command` itself, so a `cancel` always
 //! finds a call that was started (a `command` or `serve` that waits for the command `PATH` is
 //! a pending request until then), each `install`'s recipe (`install`), each `login`'s sign-in (`login`, which takes the `input`s of its id) and each `clone`'s (`clone`, user-flow P5 D11). Slow work (a probe, a scan, a login check, a call) runs on
 //! its own task and comes back to the loop, which updates the state before the reply is
@@ -227,8 +227,9 @@ struct Server {
     transcripts: Arc<Mutex<Transcripts>>,
     /// The command `PATH`, read once: from `hello` on, or at the first `command`.
     command_path: Arc<OnceCell<command::CommandEnv>>,
-    /// In WSL, the Windows drive of the distro's disk, read once at the first `room`.
-    windows_drive: Arc<OnceCell<Option<PathBuf>>>,
+    /// In WSL, the Windows drive of the distro's disk, read in the background from the first
+    /// `room` on, until a read answers.
+    windows_drive: Arc<Mutex<room::WindowsDrive>>,
 }
 
 impl Server {
@@ -549,36 +550,28 @@ impl Server {
         });
     }
 
-    /// `room`: on a task a `cancel` can abort; in WSL the Windows drive of the distro's disk is
-    /// found once (`room::wsl_windows_drive`) and its room read at each request.
+    /// `room`: on the blocking pool. In WSL the Windows drive of the distro's disk is read in
+    /// the background (`room::WindowsDrive`): the reply never waits for it, and leaves that
+    /// drive out until it is known.
     fn room(&mut self, id: String, folders: Vec<PathBuf>) {
         tracing::debug!(id, folders = folders.len(), "room");
-        let drive = Arc::clone(&self.windows_drive);
-        self.spawn_pending(id.clone(), async move {
-            let drive = drive
-                .get_or_init(|| async {
-                    if in_wsl_at(Path::new(WSL_INTEROP)) {
-                        room::wsl_windows_drive().await
-                    } else {
-                        None
-                    }
-                })
-                .await
-                .clone();
-            let read =
-                tokio::task::spawn_blocking(move || room::room(&folders, drive.as_deref())).await;
-            let reply = match read {
-                Ok(room) => HelperReply::Room {
-                    id: id.clone(),
-                    room,
-                },
-                Err(failure) => error(
-                    Some(id.clone()),
-                    HelperErrorCode::Io,
-                    &format!("the room read failed: {failure}"),
-                ),
-            };
-            Finished::Reply { id, reply }
+        let drive = if in_wsl_at(Path::new(WSL_INTEROP)) {
+            let (drive, start) = exec::lock(&self.windows_drive).for_room();
+            if start {
+                let known = Arc::clone(&self.windows_drive);
+                // In `tasks`: the exit aborts it, and its PowerShell goes with it.
+                self.tasks.spawn(async move {
+                    let read = room::wsl_windows_drive().await;
+                    exec::lock(&known).read_ended(read);
+                });
+            }
+            drive
+        } else {
+            None
+        };
+        self.spawn_blocking_reply(id, move |id| HelperReply::Room {
+            id,
+            room: room::room(&folders, drive.as_deref()),
         });
     }
 

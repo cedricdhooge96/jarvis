@@ -4,13 +4,16 @@
 //! `room` reads the disk of each folder asked (`statvfs` on Unix, `GetDiskFreeSpaceExW` on
 //! Windows) and the memory: Linux `/proc/meminfo` and `/proc/pressure/memory`; macOS `sysctl`
 //! (not run here, its parse tested on sample text); Windows `GlobalMemoryStatusEx`. In WSL the
-//! distro's disk is a file on a Windows drive: [`wsl_windows_drive`] finds that drive once per
-//! helper (`powershell.exe`, F13), and `room` reads it through `/mnt/<letter>` at each call.
+//! distro's disk is a file on a Windows drive: [`wsl_windows_drive`] finds that drive with
+//! `powershell.exe` (F13) in the background, [`WindowsDrive`] keeps its answer (a failed read is
+//! tried again), and `room` reads it through `/mnt/<letter>` at each call once it is known.
 //!
 //! `sizes` walks a path inside a clone of the last scan and never follows a link; the request's
 //! walks share [`SIZES_LIMIT`]. [`walk`] is the stage folder's walk too.
 
+use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -196,11 +199,33 @@ const POWERSHELL_AT: &str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powe
 const POWERSHELL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// In WSL, the Windows drive that holds this distro's disk, as `/mnt/<letter>`: none when
-/// `$WSL_DISTRO_NAME` is unset, PowerShell does not answer in time or names no such distro. The
-/// server reads it once and keeps it.
-pub(crate) async fn wsl_windows_drive() -> Option<PathBuf> {
-    let distro = std::env::var("WSL_DISTRO_NAME").ok()?;
-    for program in ["powershell.exe", POWERSHELL_AT] {
+/// `$WSL_DISTRO_NAME` is unset or PowerShell's listing names no such distro (an answer, kept).
+///
+/// # Errors
+/// Why there is no answer: PowerShell was not found, failed or did not answer within
+/// [`POWERSHELL_TIMEOUT`]; [`WindowsDrive`] tries again at a later `room`.
+pub(crate) async fn wsl_windows_drive() -> Result<Option<PathBuf>, String> {
+    let Ok(distro) = std::env::var("WSL_DISTRO_NAME") else {
+        return Ok(None);
+    };
+    let programs = [OsStr::new("powershell.exe"), OsStr::new(POWERSHELL_AT)];
+    let listing = powershell_listing(&programs, POWERSHELL_TIMEOUT).await?;
+    let drive = drive_of(&listing, &distro);
+    tracing::debug!(
+        found = drive.is_some(),
+        "the Windows drive of the distro's disk"
+    );
+    Ok(drive)
+}
+
+/// [`WSL_DISTROS_SCRIPT`]'s output from the first of `programs` that is there: the next one is
+/// tried only when one is not found, never after a timeout or a failed exit.
+///
+/// # Errors
+/// None of `programs` is there, or the one found could not run, exited non-zero or ran past
+/// `limit` (it is killed).
+async fn powershell_listing(programs: &[&OsStr], limit: Duration) -> Result<String, String> {
+    for program in programs {
         let mut command = tokio::process::Command::new(program);
         command
             .args([
@@ -210,20 +235,70 @@ pub(crate) async fn wsl_windows_drive() -> Option<PathBuf> {
                 WSL_DISTROS_SCRIPT,
             ])
             .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let Ok(Ok(out)) = tokio::time::timeout(POWERSHELL_TIMEOUT, command.output()).await else {
-            continue;
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("powershell did not run: {error}")),
         };
-        let drive = drive_of(&String::from_utf8_lossy(&out.stdout), &distro);
-        tracing::debug!(
-            found = drive.is_some(),
-            "the Windows drive of the distro's disk"
-        );
-        return drive;
+        return match tokio::time::timeout(limit, child.wait_with_output()).await {
+            Err(_) => Err(format!("powershell did not answer within {limit:?}")),
+            Ok(Err(error)) => Err(format!("powershell did not run: {error}")),
+            Ok(Ok(out)) if !out.status.success() => {
+                Err(format!("powershell failed: {}", out.status))
+            }
+            Ok(Ok(out)) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        };
     }
-    tracing::debug!("powershell.exe did not answer: no Windows drive in the room");
-    None
+    Err("powershell.exe was not found".to_owned())
+}
+
+/// What the helper knows of the WSL Windows drive (see [`wsl_windows_drive`]). It is read in
+/// the background, so a `room` never waits for it: until it is known, `room` answers without
+/// that drive. Only an answer is kept; a read that failed or timed out is tried again at the
+/// next `room`.
+#[derive(Debug, Default)]
+pub(crate) struct WindowsDrive {
+    state: DriveState,
+}
+
+#[derive(Debug, Default)]
+enum DriveState {
+    /// Never read, or the last read gave no answer.
+    #[default]
+    Unread,
+    /// A read runs.
+    Reading,
+    /// The answer: the drive, or none (no distro name, or not in the listing).
+    Known(Option<PathBuf>),
+}
+
+impl WindowsDrive {
+    /// The drive a `room` reads now (none until it is known), and whether a read is to start
+    /// now: once per [`WindowsDrive::read_ended`] that gave no answer, never while one runs.
+    pub(crate) fn for_room(&mut self) -> (Option<PathBuf>, bool) {
+        match &self.state {
+            DriveState::Known(drive) => (drive.clone(), false),
+            DriveState::Reading => (None, false),
+            DriveState::Unread => {
+                self.state = DriveState::Reading;
+                (None, true)
+            }
+        }
+    }
+
+    /// The end of a read: an answer is kept; a failure leaves the drive unread.
+    pub(crate) fn read_ended(&mut self, read: Result<Option<PathBuf>, String>) {
+        self.state = match read {
+            Ok(drive) => DriveState::Known(drive),
+            Err(reason) => {
+                tracing::debug!(reason, "no Windows drive in the room yet: read again later");
+                DriveState::Unread
+            }
+        };
+    }
 }
 
 /// `distro`'s drive in [`WSL_DISTROS_SCRIPT`]'s `listing`, as `/mnt/<letter>`: its `BasePath`
@@ -345,7 +420,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use super::{drive_of, meminfo, pressure_high, room, sizes, sysctl_memory};
+    use super::{WindowsDrive, drive_of, meminfo, pressure_high, room, sizes, sysctl_memory};
     use crate::domain::room::MemoryRoom;
     use crate::host::protocol::HelperErrorCode;
 
@@ -422,6 +497,96 @@ mod tests {
             "an exact name only"
         );
         assert_eq!(drive_of("", "Ubuntu"), None);
+    }
+
+    /// Fix round 1: the drive is read in the background, so a `room` never waits for it, and
+    /// only an answer is kept.
+    #[test]
+    fn a_drive_read_that_gave_no_answer_is_tried_again_and_room_never_waits_for_it() {
+        let mut drive = WindowsDrive::default();
+        assert_eq!(
+            drive.for_room(),
+            (None, true),
+            "the first room starts a read"
+        );
+        assert_eq!(
+            drive.for_room(),
+            (None, false),
+            "one read at a time; no wait"
+        );
+        drive.read_ended(Err("powershell did not answer within 10s".to_owned()));
+        assert_eq!(drive.for_room(), (None, true), "a failed read is not kept");
+        drive.read_ended(Ok(Some(PathBuf::from("/mnt/c"))));
+        assert_eq!(drive.for_room(), (Some(PathBuf::from("/mnt/c")), false));
+        let mut unnamed = WindowsDrive::default();
+        let _ = unnamed.for_room();
+        unnamed.read_ended(Ok(None));
+        assert_eq!(
+            unnamed.for_room(),
+            (None, false),
+            "no such distro is an answer"
+        );
+    }
+
+    /// A fake `powershell.exe`: a shell script in `folder` that runs `body`.
+    #[cfg(unix)]
+    fn fake_powershell(folder: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = folder.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_listing_comes_from_the_first_powershell_found() {
+        let folder = tempfile::tempdir().unwrap();
+        let found = fake_powershell(folder.path(), "ps", r"printf 'Ubuntu\tC:\\wsl\r\n'");
+        let missing = folder.path().join("not-there");
+        let listing = super::powershell_listing(
+            &[missing.as_os_str(), found.as_os_str()],
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        assert_eq!(drive_of(&listing, "Ubuntu"), Some(PathBuf::from("/mnt/c")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_powershell_past_its_time_or_failing_is_no_answer_and_none_other_is_tried() {
+        let folder = tempfile::tempdir().unwrap();
+        let marker = folder.path().join("second-ran");
+        let second = fake_powershell(
+            folder.path(),
+            "second",
+            &format!("touch '{}'; printf 'Ubuntu\tC:\\wsl\n'", marker.display()),
+        );
+        let slow = fake_powershell(folder.path(), "slow", "sleep 5");
+        let failing = fake_powershell(
+            folder.path(),
+            "failing",
+            "printf 'Ubuntu\tC:\\wsl\n'; exit 3",
+        );
+        for first in [&slow, &failing] {
+            let read = super::powershell_listing(
+                &[first.as_os_str(), second.as_os_str()],
+                Duration::from_millis(500),
+            )
+            .await;
+            assert!(read.is_err(), "{first:?}: {read:?}");
+        }
+        assert!(
+            !marker.exists(),
+            "the next program is tried only when one is not there"
+        );
+        let none = super::powershell_listing(
+            &[folder.path().join("x").as_os_str()],
+            Duration::from_secs(1),
+        )
+        .await;
+        assert!(none.is_err(), "no powershell is no answer: {none:?}");
     }
 
     fn write(path: &Path, bytes: usize) {
