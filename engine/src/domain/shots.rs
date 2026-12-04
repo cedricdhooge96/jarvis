@@ -11,7 +11,11 @@
 
 use std::fmt::Write as _;
 
-use super::RepoName;
+// `regex!` hides an `expect` on its literal; it cannot fire: each literal here compiles in the
+// tests of `has_image` and `with_qa`.
+use regex::regex;
+
+use super::{AssetId, RepoName};
 
 /// The worktree folder a Worker saves its screenshots in (never committed: the folder holds a
 /// `.gitignore` of `*`).
@@ -145,6 +149,85 @@ pub fn url(repo: &RepoName, number: u32, file: &str, version: &str) -> String {
     )
 }
 
+/// The most QA screenshots one PR reuses.
+pub const MAX_QA_SHOTS: usize = 4;
+
+/// One screenshot of the QA run, reused as an "after" shot (issue #131): the file name its marker
+/// names, its alt text and its asset in the HUD's asset store, whose bytes the push reads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct QaShot {
+    /// The marker's file name ([`qa_file`]).
+    pub file: String,
+    /// The marker's alt text (`After: <the test's title>`).
+    pub alt: String,
+    /// The screenshot in the asset store.
+    pub asset: AssetId,
+}
+
+/// The file name of the QA screenshot of test `test`: `qa-<id>.png`, each character of the id
+/// that a file name may not hold made a `-`. None for an empty id or a name [`is_shot_name`]
+/// refuses.
+#[must_use]
+pub fn qa_file(test: &str) -> Option<String> {
+    let id: String = test
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let name = format!("qa-{id}.png");
+    (!id.is_empty() && is_shot_name(&name)).then_some(name)
+}
+
+/// Whether `body` shows an image: a Markdown image (a marker too) or an `<img` tag.
+#[must_use]
+pub fn has_image(body: &str) -> bool {
+    regex!(r"(?i)!\[[^\]\n]*\]\([^)\s]+|<img\b").is_match(body)
+}
+
+/// Whether a marker of `body` is an "after" shot: `after` in its alt text or its file name, in
+/// any case.
+#[must_use]
+pub fn names_after(body: &str) -> bool {
+    markers(body).iter().any(|shot| {
+        shot.alt.to_ascii_lowercase().contains("after")
+            || shot.file.to_ascii_lowercase().contains("after")
+    })
+}
+
+/// `body` with a marker for each of `shots`: right after its `Screenshots` heading line when it
+/// has one, else at its end under a bold `Screenshots` line, never a new heading (a PR
+/// template's headings are the template's). The alt text loses `[`, `]` and line breaks, which a
+/// marker cannot hold.
+#[must_use]
+pub fn with_qa(body: &str, shots: &[QaShot]) -> String {
+    if shots.is_empty() {
+        return body.to_owned();
+    }
+    let markers = shots
+        .iter()
+        .map(|shot| {
+            let alt: String = shot
+                .alt
+                .chars()
+                .filter(|c| !matches!(c, '[' | ']' | '\n' | '\r'))
+                .collect();
+            format!("![{alt}](shot:{})", shot.file)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let heading = regex!(r"(?mi)^#{1,6}[ \t]+screenshots?\b.*$");
+    if let Some(found) = heading.find(body) {
+        let (head, tail) = body.split_at(found.end());
+        return format!("{head}\n\n{markers}{tail}");
+    }
+    format!("{}\n\n**Screenshots**\n\n{markers}", body.trim_end())
+}
+
 /// A marker that is no image (yet, or at all): a plain line, never a `shot:` link.
 fn plain(shot: &Shot) -> String {
     let mut line = String::from("_");
@@ -197,6 +280,7 @@ pub fn line(number: u32, wanted: usize, outcome: &ShotsOutcome) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::AssetId;
 
     fn repo() -> RepoName {
         RepoName::new("acme/demo").unwrap()
@@ -277,5 +361,54 @@ mod tests {
             line(7, 2, &ShotsOutcome::Guarded),
             "would push 2 screenshot(s) to assets/pr-7"
         );
+    }
+
+    fn qa(file: &str, alt: &str) -> QaShot {
+        QaShot {
+            file: file.to_owned(),
+            alt: alt.to_owned(),
+            asset: AssetId::new(format!("a-{file}")).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_body_with_an_image_or_an_img_tag_has_an_image() {
+        assert!(has_image("Text\n\n![x](https://example.com/a.png)"));
+        assert!(has_image("![After](shot:after.png)"));
+        assert!(has_image("<img src=\"a.png\">"));
+        assert!(!has_image(
+            "N/A. The banner shows a new message. [link](https://x/y)"
+        ));
+    }
+
+    #[test]
+    fn a_marker_with_after_in_its_alt_or_file_is_an_after_shot() {
+        assert!(names_after("![After](shot:a.png)"));
+        assert!(names_after("![Sidebar](shot:after-sidebar.png)"));
+        assert!(!names_after("![Before](shot:before.png)"));
+        assert!(!names_after("![After](https://example.com/after.png)"));
+    }
+
+    #[test]
+    fn a_qa_file_name_is_a_safe_png_name_of_the_test_id() {
+        assert_eq!(qa_file("QA1").as_deref(), Some("qa-QA1.png"));
+        assert_eq!(qa_file("a/../b c").as_deref(), Some("qa-a----b-c.png"));
+        assert_eq!(qa_file(""), None);
+    }
+
+    #[test]
+    fn qa_shots_go_under_the_screenshots_heading_or_at_the_end() {
+        let shots = [qa("qa-QA1.png", "After: Sorts [by] name")];
+        let under = with_qa("Intro.\n\n## Screenshots\n\nN/A\n\n## Notes\n\nx", &shots);
+        assert_eq!(
+            under,
+            "Intro.\n\n## Screenshots\n\n![After: Sorts by name](shot:qa-QA1.png)\n\nN/A\n\n## Notes\n\nx"
+        );
+        let end = with_qa("Intro.", &shots);
+        assert_eq!(
+            end,
+            "Intro.\n\n**Screenshots**\n\n![After: Sorts by name](shot:qa-QA1.png)"
+        );
+        assert_eq!(with_qa("Intro.", &[]), "Intro.");
     }
 }

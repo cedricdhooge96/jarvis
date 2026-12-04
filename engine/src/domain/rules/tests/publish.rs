@@ -20,7 +20,7 @@ const HEAD: &str = "3f9a2c1d4e5f60718293a4b5c6d7e8f901234567";
 const URL: &str = "http://127.0.0.1:4111/sort";
 const PR_URL: &str = "https://github.com/acme/demo/pull/40";
 
-fn ready(sha: &str) -> WorkResult {
+pub(super) fn ready(sha: &str) -> WorkResult {
     polled(
         ended_row(),
         &format!("Title: Sort the list\n\nIt sorts by name.\nREADY: {sha}"),
@@ -37,7 +37,7 @@ fn push() -> Work {
     }
 }
 
-fn pushed(outcome: PushOutcome) -> WorkResult {
+pub(super) fn pushed(outcome: PushOutcome) -> WorkResult {
     super::result(
         START,
         WorkOutcome::Pushed {
@@ -47,7 +47,7 @@ fn pushed(outcome: PushOutcome) -> WorkResult {
     )
 }
 
-fn landed() -> PushOutcome {
+pub(super) fn landed() -> PushOutcome {
     PushOutcome::Pushed {
         branch: BRANCH.to_owned(),
         head: HEAD.to_owned(),
@@ -56,7 +56,7 @@ fn landed() -> PushOutcome {
     }
 }
 
-fn opened(
+pub(super) fn opened(
     opened: Result<PrOpening, String>,
     reviewers: Option<(Vec<String>, Result<WriteOutcome, String>)>,
     moved: Option<(String, HoldOutcome)>,
@@ -76,19 +76,19 @@ fn opened(
     )
 }
 
-fn created() -> PrOpening {
+pub(super) fn created() -> PrOpening {
     PrOpening::Created {
         number: 40,
         url: PR_URL.to_owned(),
     }
 }
 
-fn item_of(state: &HudState) -> &Item {
+pub(super) fn item_of(state: &HudState) -> &Item {
     &state.items[&item_id(ITEM)]
 }
 
 /// The one [`Work::OpenPr`] of `patch`, as its fields.
-fn open_of(patch: &Patch) -> (&Option<IssueKey>, &str, &Option<String>, &str, &str) {
+pub(super) fn open_of(patch: &Patch) -> (&Option<IssueKey>, &str, &Option<String>, &str, &str) {
     match patch.work.as_slice() {
         [
             Work::OpenPr {
@@ -272,7 +272,7 @@ fn checks_pass_then_push_then_open() {
 
 /// A served Item at its QA, its `qa` plan asked at [`SHA`] and passed by the user's answer,
 /// which went to the Worker (`sent to gh-15`).
-fn qa_passed() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+pub(super) fn qa_passed() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, mut inbox) = running();
     let mut state = with_rows(&state, crate::domain::examples::dev_rows(4111));
     let item = state.items.get_mut(&item_id(ITEM)).unwrap();
@@ -1567,7 +1567,7 @@ fn no_title_line_opens_with_a_conventional_title_and_a_line() {
 const TITLE_RULE: &str = "^(feat|fix): ";
 
 /// `state`'s Worker after a resume landed: working, nothing pending.
-fn resume_landed(mut state: HudState) -> HudState {
+pub(super) fn resume_landed(mut state: HudState) -> HudState {
     let worker = state
         .items
         .get_mut(&item_id(ITEM))
@@ -1809,7 +1809,7 @@ fn no_commits_without_a_no_code_report_still_blocks() {
 const TEMPLATE: &str =
     "## Summary\n\n<!-- What and why. -->\n\n## Test plan\n\n---\nMade with care.";
 
-fn landed_with(template: &str) -> PushOutcome {
+pub(super) fn landed_with(template: &str) -> PushOutcome {
     PushOutcome::Pushed {
         branch: BRANCH.to_owned(),
         head: HEAD.to_owned(),
@@ -1819,7 +1819,7 @@ fn landed_with(template: &str) -> PushOutcome {
 }
 
 /// acme-demo-15 after its `READY:` with `text` above it, in a repository with no Check.
-fn pushing_text(text: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+pub(super) fn pushing_text(text: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, inbox) = running();
     let ended = polled(ended_row(), &format!("{text}\nREADY: {SHA}"), None);
     let patch = apply_at(&state, &inbox, &ended).unwrap();

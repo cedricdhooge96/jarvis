@@ -1232,6 +1232,17 @@ async fn the_pr_is_placed_and_its_text_is_edited() {
 
 /// The push of the screenshots `body` names from gh-17's worktree, as PR #40's.
 async fn push_shots_of(site: &Site, body: &str, write_guard: bool) -> ShotsOutcome {
+    push_shots_with(site, body, Vec::new(), write_guard).await
+}
+
+/// [`push_shots_of`] with `qa`: screenshots of the QA run, as files and bytes the worktree
+/// does not hold.
+async fn push_shots_with(
+    site: &Site,
+    body: &str,
+    qa: Vec<(String, Vec<u8>)>,
+    write_guard: bool,
+) -> ShotsOutcome {
     let hosts = site.hosts().await;
     let order = ShotsOrder {
         item: ItemId::new("acme-demo-17").unwrap(),
@@ -1246,6 +1257,7 @@ async fn push_shots_of(site: &Site, body: &str, write_guard: bool) -> ShotsOutco
         head: OWN.to_owned(),
         title: "Sort the list".to_owned(),
         body: body.to_owned(),
+        qa,
         write_guard,
     };
     let outcome = tokio::time::timeout(WAIT, push_shots(hosts.tokens(), order))
@@ -1349,4 +1361,53 @@ async fn under_the_guard_no_screenshot_is_pushed() {
 
     assert_eq!(outcome, ShotsOutcome::Guarded);
     assert_eq!(assets_branches(&site), "");
+}
+
+/// Issue #131: a QA run's screenshot comes as bytes (the HUD's asset store), not as a file of the
+/// worktree; it goes up beside the Worker's own, whatever the bytes hold.
+#[tokio::test]
+async fn a_qa_screenshot_goes_up_from_its_bytes_beside_the_workers_file() {
+    let site = Site::new();
+    saved_shot(&site);
+    let qa_png = b"\x89PNG\r\n\x1a\nfrom the QA run\r\n\0".to_vec();
+
+    let outcome = push_shots_with(
+        &site,
+        "![After](shot:qa-QA1.png) ![Before](shot:after.png)",
+        vec![("qa-QA1.png".to_owned(), qa_png.clone())],
+        false,
+    )
+    .await;
+
+    let ShotsOutcome::Pushed { files, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(files, vec!["qa-QA1.png".to_owned(), "after.png".to_owned()]);
+    let shown = std::process::Command::new("git")
+        .args(["cat-file", "blob", "assets/pr-40:pr-40/qa-QA1.png"])
+        .current_dir(site.bare())
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(shown, qa_png);
+    assert_eq!(git(&site.worktree(), &["status", "--porcelain"]).trim(), "");
+}
+
+/// A QA screenshot alone (the worktree has no shots folder) is enough for a push.
+#[tokio::test]
+async fn a_qa_screenshot_alone_is_pushed_from_a_worktree_with_no_shots_folder() {
+    let site = Site::new();
+
+    let outcome = push_shots_with(
+        &site,
+        "![After](shot:qa-QA1.png)",
+        vec![("qa-QA1.png".to_owned(), b"png".to_vec())],
+        false,
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, ShotsOutcome::Pushed { .. }),
+        "{outcome:?}"
+    );
 }

@@ -353,6 +353,7 @@ fn samples() -> Vec<Work> {
             head: "worktree-gh-15".to_owned(),
             title: "Sort the list".to_owned(),
             body: "![After](shot:after.png)".to_owned(),
+            qa: Vec::new(),
         },
         Work::ReadLogs {
             item: item.clone(),

@@ -1198,6 +1198,10 @@ pub enum Work {
         title: String,
         /// The PR's body, its markers as written.
         body: String,
+        /// The markers of `body` that name a screenshot of the QA run (issue #131): its bytes
+        /// come from the HUD's asset store, not from the worktree.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        qa: Vec<shots::QaShot>,
     },
     /// Read Item `item`'s `branch` on GitHub after its first push git refused for the
     /// branch's other commits (P2 Task 9, `publish::other_commits`): the poll's task reads its
@@ -7887,7 +7891,7 @@ fn open_pr_work(
 ) -> Option<Work> {
     let repo = item.repo_name()?;
     let cherry_pick = item.cherry_pick_of.is_some();
-    let (title, body) = pr_title_and_body(state, inbox, item);
+    let (title, body) = pr_title_and_body(state, inbox, id, item);
     let (link, qa, key, base) = if cherry_pick {
         let base = pr_merge::cherry_pick_branch_of(item).map(str::to_owned);
         (None, None, None, base)
@@ -7947,6 +7951,7 @@ fn open_pr_work(
 fn pr_title_and_body(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
     item: &Item,
 ) -> (String, String) {
     let text = item
@@ -7957,7 +7962,8 @@ fn pr_title_and_body(
     let title = named.unwrap_or_else(|| {
         publish::conventional_title(&flow::of_item(state, inbox, item).id, &item.title)
     });
-    (title, body)
+    // Issue #131: the QA run's screenshots are the "after" shots when the Worker named none.
+    (title, publish::with_qa_shots(state, inbox, id, &body))
 }
 
 /// The PR title of Item `id` (`item`) before its PR opens, against its repository's title rule
@@ -7985,7 +7991,7 @@ fn pr_title_asks(
         _ => None,
     };
     let began_at = state.workspace.began_at();
-    let (title, body) = pr_title_and_body(state, inbox, item);
+    let (title, body) = pr_title_and_body(state, inbox, id, item);
     let text = item
         .worker
         .as_ref()
@@ -8004,9 +8010,12 @@ fn pr_title_asks(
         setup.pr_footer.value.as_deref(),
         &body,
     );
+    // Issue #131: a change that renders, and a PR text with no image, in a template with a
+    // Screenshots section: the same one ask.
     let why = publish::title_misfit(pattern, &title)
         .into_iter()
         .chain(misfits)
+        .chain(publish::screenshot_misfit(item, &body, head))
         .collect::<Vec<_>>()
         .join("; ");
     if why.is_empty() {
@@ -8310,9 +8319,22 @@ fn opened_shots(
             item: id.clone(),
         },
         head: branch.to_owned(),
+        qa: qa_named_by(state, inbox, id, &body),
         title,
         body,
     })
+}
+
+/// The QA run's screenshots of Item `id` that `body` names with a marker (issue #131).
+fn qa_named_by(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    body: &str,
+) -> Vec<shots::QaShot> {
+    let mut qa = publish::qa_shots(state, inbox, id);
+    qa.retain(|shot| body.contains(&format!("(shot:{})", shot.file)));
+    qa
 }
 
 /// What a [`Work::PushShots`] of Item `id`'s PR (`key`) came to (issue #131): the line
@@ -11882,6 +11904,7 @@ impl WorkerRead<'_> {
                 item: self.id.clone(),
                 key,
                 head,
+                qa: qa_named_by(self.state, self.inbox, self.id, &body),
                 title,
                 body,
             });
