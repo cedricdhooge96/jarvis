@@ -4,7 +4,7 @@
  * subject (`fromStore`, `hex`, `prMove`, `questionCard`, `questionColumn`, `items`, `request`, `messages`, `inboxDocs`,
  * `time`, `spoken`, `commands`, `types`, `cell`, `ask`, `held`, `question`, `mergeCard`, `cleanUpCard`, `disputeCard`, `splitCard`, `setupCard`, `planCard`, `reportCard`, `brainstorm`, `workspace`,
  * `historyWords`, `prLines`, `folder`, `step`, `batches`, `addWork`, `sources`, `batchMenu`, `batchReport`, `nextDay`, `ratingLine`, `flowLayers`, `fullPrompt`, `flowFile`,
- * `recommended`, `questionQueue`, `territory`, `flower`, `workerChoice`, `agents`); this module
+ * `recommended`, `questionQueue`, `territory`, `flower`, `workerChoice`, `agents`, `usageLimit`); this module
  * calls them and does not restate them.
  */
 import type { EngineState } from "../protocol/generated/EngineState";
@@ -33,6 +33,7 @@ import { doneToday, isPaused, type AnyHistory } from "./workspace";
 import { waitsOf } from "./held";
 import { ratingInFlight, sessionOf, startInFlight } from "./starting";
 import { agentsLine, lineCounts, type AgentsLine, type LineCounts } from "./agents";
+import { usageLimitOf, type UsageLimitView } from "./usageLimit";
 import { umbrellaPlaceFor } from "./territory";
 
 /** The engine states in which the HUD cannot reach Jarvis: the app has no live engine to talk to. */
@@ -109,6 +110,8 @@ export type ViewModel = {
   pendingCommands: StoredCommand[];
   offline: boolean;
   usage: ReturnType<typeof usageReadout>;
+  /** While the usage limit holds work (a window at 100 %, not reset): when it goes on (issue #132). The header says PAUSED · USAGE LIMIT. Derived from the usage reading, never stored. */
+  usageLimit: UsageLimitView | null;
 };
 
 /**
@@ -185,5 +188,6 @@ export function toViewModel({ workspace, items, questions, commands, hosts, park
     pendingCommands,
     offline,
     usage: usageReadout(workspace?.usage, now),
+    usageLimit: usageLimitOf(workspace?.usage, now),
   };
 }

@@ -42,7 +42,8 @@ export type HeaderProps = {
 };
 
 /**
- * The state word and its tone: OFFLINE, then PAUSED (D6: the pause holds the work), then WAITING in gold on an open
+ * The state word and its tone: OFFLINE, then PAUSED (D6: the pause holds the work), then PAUSED · USAGE LIMIT until <time>
+ * (issue #132: the limit holds starts, no one acts: slate; board 0.1 has no word for it), then WAITING in gold on an open
  * card, then WORKING in cyan, else the state's own word.
  */
 function stateWordOf(model: ViewModel): { word: string; tone: StateWordProps["tone"] } {
@@ -51,6 +52,11 @@ function stateWordOf(model: ViewModel): { word: string; tone: StateWordProps["to
   }
   if (model.reactorState === "paused") {
     return { word: "PAUSED", tone: "held" };
+  }
+  // Issue #132: the usage limit holds starts until the window resets; the user did not pause, so it is no PAUSED
+  // reactor state and no Resume. Held slate, as HELD · USAGE (board 0.1: colour says who acts, here no one).
+  if (model.usageLimit !== null) {
+    return { word: model.usageLimit.word, tone: "held" };
   }
   if (model.questionCards.length > 0) {
     return { word: "WAITING", tone: "attention" };

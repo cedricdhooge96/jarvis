@@ -128,7 +128,7 @@ describe("toViewModel", () => {
     expect(viewModel).toEqual({
       reactorState: "booting",
       groups: { "needs-you": 0, working: 0, waits: 0, problem: 0, done: 0 },
-      line: { "needs-you": 0, working: 0, waits: 0, problem: 0 },
+      line: { "needs-you": 0, working: 0, others: 0, waits: 0, problem: 0 },
       agents: { running: 0, limit: 0 },
       doneToday: 0,
       hexes: [],
@@ -137,6 +137,7 @@ describe("toViewModel", () => {
       pendingCommands: [],
       offline: false,
       usage: null,
+      usageLimit: null,
     });
   });
 
@@ -220,7 +221,7 @@ describe("toViewModel", () => {
     // The session not read goes by the stored state: two WORKING cells, two agents, the limit the ticked machine's.
     expect(viewModel.agents).toEqual({ running: 2, limit: 2 });
     expect(viewModel.hexes.map((hex) => hex.label).toSorted()).toEqual(["IDLE", "WORKING", "WORKING"]);
-    expect(viewModel.line).toEqual({ "needs-you": 0, working: 2, waits: 1, problem: 0 });
+    expect(viewModel.line).toEqual({ "needs-you": 0, working: 2, others: 0, waits: 1, problem: 0 });
     expect(viewModel.groups).toEqual({ "needs-you": 0, working: 2, waits: 1, problem: 0, done: 0 });
   });
 
@@ -1249,6 +1250,18 @@ describe("usageReadout", () => {
     const viewModel = toViewModel({ hosts: [], parked: new Set(), workspace: { ...workspace, usage: agent }, items: [], questions: [], commands: [], engine: READY, now: NOW });
 
     expect(viewModel.usage?.windows.map(({ key, used }) => `${key} ${used}%`)).toEqual(["5h 64%", "7d 38%"]);
+    expect(viewModel.usageLimit).toBeNull();
+  });
+
+  // Issue #132: derived on the snapshot, no stored paused state.
+  test("the view model says the usage limit holds work until the window's reset", () => {
+    const spent = { ...agent, fiveHour: { usedPercentage: 100, resetsAt: "2026-10-29T12:20:00.000Z" } };
+    const viewModel = toViewModel({ hosts: [], parked: new Set(), workspace: { ...workspace, usage: spent }, items: [], questions: [], commands: [], engine: READY, now: NOW });
+
+    expect(viewModel.usageLimit).toMatchObject({ window: "5h", until: "2026-10-29T12:20:00.000Z" });
+    expect(viewModel.usageLimit?.word).toMatch(/^PAUSED · USAGE LIMIT until \d\d:\d\d$/);
+    // Not the user's pause: the Pause button and the reactor's state stay as they were.
+    expect(viewModel.reactorState).not.toBe("paused");
   });
 });
 

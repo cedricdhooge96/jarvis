@@ -5,7 +5,8 @@ import "../index.css";
 import { createAudioPlayer, ENGAGED_KEY } from "../audio/player";
 import type { RepoEntry } from "../protocol/generated/RepoEntry";
 import type { Item } from "../protocol/generated/Item";
-import { atWindow, mountApp, SAMPLES, seeded, unmountAll } from "./test-support";
+import { historyTime } from "../model/time";
+import { atWindow, FIXED_NOW, mountApp, SAMPLES, seeded, unmountAll, wakeAt } from "./test-support";
 
 afterEach(() => {
   unmountAll();
@@ -129,6 +130,26 @@ describe("the header's actions", () => {
     expect(getComputedStyle(banner).borderTopColor).toBe(SLATE);
     expect(screen.getAllByRole("button", { name: "Resume" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+
+  // Issue #132: while the usage limit holds starts (a window at 100 %, not reset) the word says so and until when, in
+  // the held slate (board 0.1: the wait is neither the user's nor an agent's). It is no pause of the user's: the button
+  // stays Pause, and there is no banner. Derived from the usage reading, so the word goes by itself at the reset.
+  test("the_usage_limit_shows_paused_until_the_reset_and_no_pause_button_change", async () => {
+    const resetsAt = wakeAt(2 * 3_600_000);
+    const usage = { model: "Opus 5.5", modelId: "claude-opus-5-5", effort: "high", fiveHour: { usedPercentage: 100, resetsAt }, sevenDay: { usedPercentage: 38, resetsAt: wakeAt(3 * 24 * 3_600_000) }, at: wakeAt(0) };
+    mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, agent: usage }, items: WORKING_THREE }) });
+    await waitFor(() => expect(part("state").textContent).toBe(`PAUSED · USAGE LIMIT until ${historyTime(resetsAt, FIXED_NOW)}`));
+
+    expect(getComputedStyle(part("state")).color).toBe(MUTED);
+    expect(screen.getByTestId("pause").textContent).toBe("Pause");
+    expect(screen.queryByTestId("paused")).toBeNull();
+  });
+
+  test("a_window_below_the_limit_leaves_the_state_word_alone", async () => {
+    const usage = { model: "Opus 5.5", modelId: "claude-opus-5-5", effort: "high", fiveHour: { usedPercentage: 99, resetsAt: wakeAt(2 * 3_600_000) }, sevenDay: null, at: wakeAt(0) };
+    mountApp({ fixture: seeded({ batch: { ...SAMPLES.batch, agent: usage }, items: WORKING_THREE }) });
+    await waitFor(() => expect(part("state").textContent).toBe("WORKING"));
   });
 
   // Board 5.1 (`.st.cy`) and board 0.1: colour says who acts. WORKING is cyan, as Jarvis acts; with a card open the
