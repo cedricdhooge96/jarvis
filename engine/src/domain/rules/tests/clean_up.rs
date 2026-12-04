@@ -282,7 +282,7 @@ fn picking() -> (Patch, BTreeMap<InboxId, InboxDoc>) {
 }
 
 #[test]
-fn a_cherry_pick_start_and_a_shown_only_merge_clean_up_nothing() {
+fn a_cherry_pick_start_cleans_up_nothing_and_a_shown_only_merge_cleans_up() {
     // The merge that starts the cherry-pick: the Item goes on, its worktrees wait for the
     // cherry-pick PR's merge.
     let (picking, _) = picking();
@@ -297,7 +297,13 @@ fn a_cherry_pick_start_and_a_shown_only_merge_clean_up_nothing() {
     crate::domain::examples::set_flows(&mut inbox, "acme/demo", json!({"otherPRs": "showOnly"}));
     let state = flows_set_before_the_start(&state, &inbox);
     let shown = apply_at(&state, &inbox, &merged_of(31)).unwrap();
-    assert!(clean_ups(&shown).is_empty(), "{:?}", shown.work);
+    // Bounded resources Task 3: the Item ends, so its worktree is cleaned up after the stop.
+    assert_eq!(
+        stop_of(&shown),
+        (JOB, Some(&clean(false))),
+        "{:?}",
+        shown.work
+    );
     assert_eq!(
         shown.state.unwrap().items[&item_id(ITEM)].class,
         Class::Done
@@ -595,7 +601,8 @@ fn a_cherry_picks_worktree_is_cleaned_up() {
 
     // Where the merge's follow-up does not run (here `showOnly` and a cherry-pick PR this Run
     // did not open; the same rule holds before the gate's Yes and for a left-out Item): its
-    // Worker is stopped, and nothing is cleaned up.
+    // Worker is stopped, and its worktrees are cleaned up all the same (bounded resources,
+    // Task 3: every end cleans up).
     let mut shown = inbox.clone();
     crate::domain::examples::set_flows(&mut shown, "acme/demo", json!({"otherPRs": "showOnly"}));
     let only = apply_at(
@@ -604,8 +611,9 @@ fn a_cherry_picks_worktree_is_cleaned_up() {
         &merged_of(38),
     )
     .unwrap();
-    assert_eq!(stop_of(&only), (CHERRY_JOB, None), "{:?}", only.work);
-    assert!(clean_ups(&only).is_empty(), "{:?}", only.work);
+    assert_eq!(stop_of(&only), (CHERRY_JOB, Some(&own)), "{:?}", only.work);
+    assert!(only.work.contains(&first), "{:?}", only.work);
+    assert_eq!(clean_ups(&only).len(), 2, "{:?}", only.work);
 }
 
 /// The planner Agent of acme-demo-15, as the record names it.
@@ -1396,6 +1404,8 @@ fn a_skipped_items_clean_up_ends_its_step() {
 #[test]
 fn a_skip_while_a_planner_runs_cleans_up_its_worktree() {
     let (mut state, inbox) = running();
+    // The fixture's start named the Worker's worktree; a planner runs before any.
+    state.session_logs.clear();
     state
         .items
         .get_mut(&item_id(ITEM))

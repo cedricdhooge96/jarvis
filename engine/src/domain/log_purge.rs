@@ -13,7 +13,9 @@
 //! pause, the usage hold or an Ask me card holds: that is named when it leaves them), and a
 //! start that fails still leaves its name for the clean up and the sweep. [`noted`] keeps the
 //! rest at each commit: a session that landed is added, and the commit's
-//! [`clean_up::cleaned_up`] line of that same name starts the clock (a session that lands after
+//! [`clean_up::cleaned_up`] line of that same name starts the clock (the clean up's outcome
+//! also closes the record by itself, [`closed`], so one whose Item left is closed too; a
+//! session that lands after
 //! it, or a new start, stops the clock: the
 //! worktree lives again). The card's Keep writes a [`clean_up::kept`] line, which sets
 //! `kept_at` and starts no clock. Each record has its own clock (Ruling R41): an Agent's logs
@@ -204,6 +206,21 @@ pub(crate) fn noted(before: &HudState, next: &mut HudState, now: &Timestamp) {
         }
     }
     next.session_logs = logs;
+}
+
+/// `state` with the record of Item `id`'s worktree `name` closed: its clean up removed it, and
+/// its clock starts at `at` (the key of its [`clean_up::cleaned_up`] line, or the time the
+/// removal landed when the Item left the state). The clean up's outcome closes it by itself
+/// (bounded resources, Ruling R6), so a record whose Item is gone is closed too; [`noted`] then
+/// finds the same key on the line.
+pub(crate) fn closed(state: &mut HudState, id: &ItemId, name: &WorkerName, at: u64) {
+    if let Some(record) = state
+        .session_logs
+        .iter_mut()
+        .find(|record| record.item == *id && record.name == name.as_str())
+    {
+        record.cleaned_at = Some(at);
+    }
 }
 
 /// `patch` with the record of what its work makes, before the work runs: each [`Work`] of

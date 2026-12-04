@@ -34,6 +34,11 @@
 //! ([`super::rules::Work::CleanUp`]) and writes what it came to; `answers` takes the
 //! card's answer; the protocol's gate refuses a remote Remove ([`refuses_remotely`]).
 //!
+//! Every end of an Item sends its clean up (bounded resources, Task 3): the record's entries of
+//! an ended Item whose clean up never landed and that no Keep kept are its leftovers
+//! ([`leftovers`]). The record's stage folders go with the worktree's removal ([`stages_of`]: a
+//! folder two records name goes with the last of them).
+//!
 //! Step 15 set to Ask me (P4 Task 4, Ruling R7) asks the card every time
 //! ([`asks_every_time`]): the job answers [`CleanUp::nothing`] for a clean worktree, and the
 //! card asks "Clean up <name>'s worktree? Keep or remove?".
@@ -47,7 +52,8 @@ use super::agents::is_claude_id;
 use super::follow;
 use super::guard::{self, WOULD};
 use super::ids::{ItemId, QuestionId, Timestamp};
-use super::item::Item;
+use super::item::{Class, Item};
+use super::log_purge::SessionLogs;
 use super::pr_merge;
 use super::question::{CleanUpFacts, CleanUpFile, FileChange, Question};
 use super::rating::is_branch_name;
@@ -840,11 +846,18 @@ pub fn failed_of(line: &str, name: &WorkerName) -> bool {
 /// The worktree names beside its own Worker's that the clean up after Item `id`'s merge
 /// removes (P1 Task 16, spec §5.6): each Agent's (`gh-<n>-plan`, `-design`, `-cause`) and,
 /// on a cherry-pick, the Item's first Worker's (`gh-<n>`), as the session logs' record names
-/// them (`log_purge`: every Worker and Agent whose session landed for the Item), less those
-/// whose clean up landed (the record's clock runs) and the Item's live Worker or Agent.
+/// them (`log_purge`: every Worker and Agent whose start Jarvis handed out for the Item), less
+/// those whose clean up landed (the record's clock runs) and the Item's live Worker or Agent.
+/// The Item's own name is left out only while the Item has its own Worker (whose clean up is
+/// `rules::clean_up_work`): an Item whose start was untrusted or taken back has none, and its
+/// own record is cleaned up here too (bounded resources, Ruling R6).
 #[must_use]
 pub(crate) fn others_of(state: &HudState, id: &ItemId, item: &Item) -> Vec<WorkerName> {
-    let own = WorkerName::of_item_as(item, None);
+    let own = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.role.is_none())
+        .and_then(|_| WorkerName::of_item_as(item, None));
     let live = item
         .worker
         .as_ref()
@@ -946,9 +959,10 @@ pub fn retried(name: &WorkerName) -> String {
 }
 
 /// The key (epoch ms) of the newest line that sent worktree `name`'s clean up of `item`: a
-/// merge line (`merged`, or the cherry-pick PR's), a skip's (P3 Task 6) or a [`retried`] line
-/// of `name`; none
-/// before any. Its end is counted from there ([`ended_of`]), in any Run.
+/// merge line (`merged`, the cherry-pick PR's, a merge only shown or one GitHub ended before
+/// the Yes), a skip's (P3 Task 6), a PR closed while its issue reads done, "left blocked by you"
+/// (bounded resources, Task 3) or a [`retried`] line of `name`; none before any. Its end is
+/// counted from there ([`ended_of`]), in any Run.
 #[must_use]
 pub(crate) fn sent_at(item: &Item, name: &WorkerName) -> Option<u64> {
     let retry = retried(name);
@@ -956,9 +970,16 @@ pub(crate) fn sent_at(item: &Item, name: &WorkerName) -> Option<u64> {
         .iter()
         .rev()
         .find(|(_, line)| {
-            *line == follow::MERGED
-                || *line == pr_merge::CHERRY_PICK_MERGED
-                || *line == super::commands::OWNER_SKIP
+            [
+                follow::MERGED,
+                follow::MERGED_SHOWN,
+                follow::MERGED_ON_GITHUB,
+                follow::PR_CLOSED_ISSUE_DONE,
+                pr_merge::CHERRY_PICK_MERGED,
+                super::commands::OWNER_SKIP,
+                super::batch_report::LEFT_BLOCKED_LINE,
+            ]
+            .contains(&line.as_str())
                 || **line == retry
         })
         .map(|(key, _)| *key)
@@ -1105,6 +1126,64 @@ pub fn refuses_remotely(question: &QuestionId, answer: &str) -> bool {
 
 fn owned(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// The leftovers the record names (bounded resources, Task 3): each worktree of an Item that
+/// ended (Done, Skipped, left blocked, or gone from the state) whose clean up never landed and
+/// that the card's Keep did not keep (`cleaned_at` and `kept_at` none). Every end of an Item
+/// sends its clean up, so after each clean up landed this is empty; a record whose Item left with
+/// no clean up (an undone seed, a carry, a store from before schema 12) stays on it until the
+/// sweep closes it by its record.
+#[must_use]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the sweep (bounded resources Task 13) reads it")
+)]
+pub(crate) fn leftovers(state: &HudState) -> Vec<(ItemId, WorkerName)> {
+    state
+        .session_logs
+        .iter()
+        .filter(|record| record.cleaned_at.is_none() && record.kept_at.is_none())
+        .filter(|record| {
+            // Ended: Done, Skipped or left blocked (its card's "Leave it blocked"), or gone.
+            state.items.get(&record.item).is_none_or(|item| {
+                matches!(item.class, Class::Done | Class::Skipped) || item.left_blocked
+            })
+        })
+        .filter_map(|record| Some((record.item.clone(), WorkerName::new(record.name.as_str())?)))
+        .collect()
+}
+
+/// The helper stage folders the clean up of Item `item`'s worktree `name` removes once it
+/// removed the worktree (Ruling R1 of bounded resources): each its record names, less those a
+/// later record of the same Item whose clean up has not landed names too. A folder two records
+/// name (the design Agent's copies, `design-<item>`, which the Worker's design check reads) goes
+/// with the last record that still names it, so the Worker never loses its copies to the
+/// Agent's clean up. The records are in the order they were made.
+#[must_use]
+pub fn stages_of(state: &HudState, item: &ItemId, name: &WorkerName) -> Vec<String> {
+    let records: Vec<&SessionLogs> = state
+        .session_logs
+        .iter()
+        .filter(|record| record.item == *item)
+        .collect();
+    let Some(at) = records
+        .iter()
+        .position(|record| record.name == name.as_str())
+    else {
+        return Vec::new();
+    };
+    let later = &records[at + 1..];
+    records[at]
+        .stages
+        .iter()
+        .filter(|stage| {
+            !later
+                .iter()
+                .any(|record| record.cleaned_at.is_none() && record.stages.contains(stage))
+        })
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
@@ -2012,5 +2091,93 @@ mod tests {
             rm_refused("job-1", "kept job-1 — the session may be restarting."),
             "claude rm job-1 refused: kept job-1 — the session may be restarting."
         );
+    }
+
+    /// A record of acme-demo-21's worktree `name` with `stages`, closed when `cleaned`.
+    fn record(item: &str, name: &str, stages: &[&str], cleaned: bool) -> SessionLogs {
+        serde_json::from_value(serde_json::json!({
+            "item": item, "repo": "acme/demo", "name": name, "sessions": [],
+            "stages": stages, "cleanedAt": cleaned.then_some(1_u64)
+        }))
+        .unwrap()
+    }
+
+    /// Ruling R1 of bounded resources: the design copies the Agent's and the Worker's records both
+    /// name go with the last record that still names them, so the Agent's clean up never takes
+    /// the Worker's copies; a folder one record alone names goes with it.
+    #[test]
+    fn a_stage_two_records_name_goes_with_the_last() {
+        let id = item_id("acme-demo-21");
+        let design = WorkerName::new("gh-21-design").unwrap();
+        let mut state = HudState {
+            session_logs: vec![
+                record(
+                    "acme-demo-21",
+                    "gh-21-design",
+                    &["design-acme-demo-21"],
+                    false,
+                ),
+                record(
+                    "acme-demo-21",
+                    "gh-21",
+                    &["plan-acme-demo-21", "design-acme-demo-21"],
+                    false,
+                ),
+                record("acme-demo-22", "gh-22", &["design-acme-demo-21"], false),
+            ],
+            ..HudState::default()
+        };
+
+        assert_eq!(stages_of(&state, &id, &design), Vec::<String>::new());
+        assert_eq!(
+            stages_of(&state, &id, &name()),
+            ["plan-acme-demo-21", "design-acme-demo-21"]
+        );
+        // The Worker's clean up landed first, or was kept and then closed: the Agent's takes it.
+        state.session_logs[1].cleaned_at = Some(1);
+        assert_eq!(stages_of(&state, &id, &design), ["design-acme-demo-21"]);
+        assert_eq!(
+            stages_of(&state, &id, &WorkerName::new("gh-21-plan").unwrap()),
+            Vec::<String>::new(),
+            "no record, no folder"
+        );
+    }
+
+    /// The leftovers: the records of an ended Item (Done, Skipped, left blocked, or gone) whose
+    /// clean up never landed and that no Keep kept; never a live Item's.
+    #[test]
+    fn the_leftovers_are_the_open_records_of_ended_items() {
+        use crate::domain::carry::examples::item;
+        let mut state = HudState::default();
+        for (n, class) in [
+            (1, "done"),
+            (2, "skipped"),
+            (3, "blocked"),
+            (4, "blocked"),
+            (5, "todo"),
+        ] {
+            let mut it = item("acme/demo", n, class);
+            it.left_blocked = n == 4;
+            state.items.insert(item_id(&format!("acme-demo-{n}")), it);
+        }
+        let mut kept = record("acme-demo-1", "gh-1-plan", &[], false);
+        kept.kept_at = Some(1);
+        state.session_logs = vec![
+            record("acme-demo-1", "gh-1", &[], false),
+            kept,
+            record("acme-demo-1", "gh-1-design", &[], true),
+            record("acme-demo-2", "gh-2", &[], false),
+            record("acme-demo-3", "gh-3", &[], false),
+            record("acme-demo-4", "gh-4", &[], false),
+            record("acme-demo-5", "gh-5", &[], false),
+            record("acme-demo-6", "gh-6", &[], false),
+        ];
+
+        let names: Vec<String> = leftovers(&state)
+            .into_iter()
+            .map(|(_, name)| name.as_str().to_owned())
+            .collect();
+
+        assert_eq!(names, ["gh-1", "gh-2", "gh-4", "gh-6"]);
     }
 }

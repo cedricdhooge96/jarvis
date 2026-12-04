@@ -363,7 +363,18 @@ fn a_merged_read_of_a_left_out_item_still_ends_it() {
         !lines.contains(&MERGED.to_owned()),
         "not this Run's merge: {lines:?}"
     );
-    assert_eq!(patch.work, Vec::<Work>::new(), "no card move, no Part of");
+    // Bounded resources Task 3: only the clean up, as at every end.
+    assert_eq!(
+        patch.work,
+        [Work::CleanUp {
+            item: item_id("acme-demo-15"),
+            name: WorkerName::new("gh-15").unwrap(),
+            id: Some("fake-acme-demo-15".to_owned()),
+            base: crate::domain::clean_up::Base::PrHead(String::new()),
+            force: false,
+        }],
+        "no card move, no Part of"
+    );
     // A resumed Board commit sends no half of a follow-up that never ran, and the
     // umbrella's "merged by this Run" does not count it (3B-P10: the line decides).
     assert_eq!(
@@ -1516,7 +1527,18 @@ fn a_merged_read_before_the_gate_ends_the_item_with_no_question() {
         !lines.contains(&MERGED.to_owned()),
         "no follow-up: {lines:?}"
     );
-    assert_eq!(patch.work, Vec::<Work>::new(), "no card move, no Part of");
+    // Bounded resources Task 3: only the clean up, as at every end.
+    assert_eq!(
+        patch.work,
+        [Work::CleanUp {
+            item: item_id("acme-demo-15"),
+            name: WorkerName::new("gh-15").unwrap(),
+            id: Some("fake-acme-demo-15".to_owned()),
+            base: crate::domain::clean_up::Base::PrHead(String::new()),
+            force: false,
+        }],
+        "no card move, no Part of"
+    );
     assert_eq!(apply_at(&next, &inbox, &case("merged")), None, "once");
 }
 
@@ -4787,7 +4809,8 @@ fn a_blocked_cherry_pick_whose_issue_left_the_probe_stays() {
 }
 
 /// 3A-U1: another's merged PR under `showOnly` is its own line and `done`, the
-/// Worker stopped, and nothing else: no card move, no follow-up, no cherry-pick.
+/// Worker stopped, and nothing else: no card move, no follow-up, no cherry-pick. Since bounded
+/// resources Task 3 its worktree is cleaned up after the stop, as at every end.
 #[test]
 fn show_only_merged_is_done_with_no_follow_up() {
     let (state, _) = in_review();
@@ -4795,12 +4818,14 @@ fn show_only_merged_is_done_with_no_follow_up() {
     it.worker.as_mut().unwrap().state = WorkerState::Working;
     it.worker.as_mut().unwrap().id = Some("job-1".to_owned());
 
-    let work = super::super::merged_line_only(
-        (&item_id("acme-demo-15"), &mut it),
-        MERGED_SHOWN,
-        None,
-        &now(),
-    );
+    let work = in_agents_context(|ctx| {
+        super::super::merged_line_only(
+            (&state, &BTreeMap::new()),
+            (&item_id("acme-demo-15"), &mut it),
+            MERGED_SHOWN,
+            ctx,
+        )
+    });
 
     assert_eq!(it.class, Class::Done);
     assert_eq!(it.cherry_pick_of, None);
@@ -4819,7 +4844,8 @@ fn show_only_merged_is_done_with_no_follow_up() {
     );
     assert_eq!(it.worker.as_ref().unwrap().state, WorkerState::Failed);
     assert!(
-        matches!(work, Some(Work::Stop { then: None, .. })),
+        matches!(work.as_slice(), [Work::Stop { then: Some(then), .. }]
+            if matches!(then.as_ref(), Work::CleanUp { name, .. } if name.as_str() == "gh-15")),
         "{work:?}"
     );
 }

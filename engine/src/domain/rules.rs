@@ -10,10 +10,13 @@
 //! reviewer card's answer, a `repoSetup` or `repoSettings` doc, Ruling R17) is decided on the
 //! workspace whole instead ([`take_on_workspace`], with the [`WorkspaceFacts`] `views` reads).
 //!
-//! After a merge, and after a skip (P3 Task 6), it also sends the clean up of the Item's Worker
-//! ([`Work::CleanUp`], after its stop) and of the Item's other worktrees (its Agents', a
-//! cherry-pick's first Worker's: P1 Task 16, at once), and writes what came of each
-//! ([`WorkOutcome::CleanedUp`]); the argvs, the lines and the card are `clean_up`'s.
+//! At every end of an Item it also sends the clean up of the Item's Worker ([`Work::CleanUp`],
+//! after its stop) and of the Item's other worktrees (its Agents', a cherry-pick's first
+//! Worker's: P1 Task 16, at once): a merge, a skip (P3 Task 6), and since bounded resources
+//! Task 3 a merge only shown or ended on GitHub before the Yes, a cherry-pick PR's merge outside
+//! the follow-up, a PR closed while its issue reads done, and "Leave it blocked" (a failed
+//! start's worktree is left: it waits for a ruling). It writes what came of each ([`WorkOutcome::CleanedUp`], which also closes the
+//! record); the argvs, the lines, the card and the leftovers are `clean_up`'s.
 //!
 //! A repository's flow file (user-flow P4 Task 11, [`file_card`]): each Board commit sends
 //! [`Work::ReadFlowFile`] for each of its repositories, and a base fetch that landed one after
@@ -3691,7 +3694,7 @@ fn closed(
     ctx: &WorkContext<'_>,
 ) -> Vec<Work> {
     if !step_is_off(state, inbox, id, BuiltInStep::Merge) {
-        return closed_read(id, item, state.workspace.began_at(), ctx.wake.now);
+        return closed_read(state, (id, item), ctx);
     }
     item.add_once(ctx.wake.now, follow::PR_CLOSED.to_owned(), None);
     item.class = Class::Skipped;
@@ -3814,17 +3817,24 @@ fn answers_checked(id: &ItemId, item: &mut Item, facts: &PrFacts, now: &Timestam
     answers_begin(id, item, now)
 }
 
-/// What a `Closed` read of `item`'s (`id`) PR writes. The board read its issue done: `done`,
-/// a Worker still live stopped. A Run's On Hold stands (a read after the Yes): the line once,
-/// its `next` and held Worker kept, so no `retry` starts a Worker past the hold. A block on the
-/// closed PR is read again at each poll: nothing. Else a live Worker is stopped (nothing follows
-/// it now) and the Item `blocked` with [`follow::PR_CLOSED`].
-fn closed_read(id: &ItemId, item: &mut Item, began_at: Option<u64>, now: &Timestamp) -> Vec<Work> {
-    if follow::board_read_done(item, began_at) {
-        let work = stop_live(id, item).into_iter().collect();
+/// What a `Closed` read of `item`'s (`id`) PR writes (`state` the commit's state before it).
+/// The board read its issue done: `done`, and the Item ends cleaned up as a skipped one
+/// ([`skip_clean_up`]: a Worker still live stopped first; bounded resources, Task 3). A Run's
+/// On Hold stands (a read after the Yes): the line once, its `next` and held Worker kept, so
+/// no `retry` starts a Worker past the hold. A block on the closed PR is read again at each
+/// poll: nothing. Else a live Worker is stopped (nothing follows it now) and the Item `blocked`
+/// with [`follow::PR_CLOSED`].
+fn closed_read(
+    state: &HudState,
+    (id, item): (&ItemId, &mut Item),
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    let now = ctx.wake.now;
+    if follow::board_read_done(item, state.workspace.began_at()) {
+        item.add_line(now, follow::PR_CLOSED_ISSUE_DONE.to_owned());
+        let work = skip_clean_up(state, id, item, ctx);
         item.class = Class::Done;
         item.next = Some(String::new());
-        item.add_line(now, follow::PR_CLOSED_ISSUE_DONE.to_owned());
         return work;
     }
     let next = item.next.as_deref().unwrap_or_default();
@@ -3904,7 +3914,9 @@ fn merged_read(
                 ctx,
             ));
         } else {
-            work.extend(stop_live(id, item));
+            // Bounded resources, Task 3: this end cleans up too.
+            item.add_once(now, pr_merge::CHERRY_PICK_MERGED.to_owned(), began_at);
+            work.extend(ended_merge_clean_up((state, inbox), id, item, ctx));
         }
         item.add_once(now, pr_merge::CHERRY_PICK_MERGED.to_owned(), began_at);
         item.class = Class::Done;
@@ -3912,16 +3924,16 @@ fn merged_read(
     } else {
         match step {
             MergedStep::LineOnly => work.extend(merged_line_only(
+                (state, inbox),
                 (id, item),
                 follow::MERGED_SHOWN,
-                began_at,
-                now,
+                ctx,
             )),
             MergedStep::EndedOnGitHub => work.extend(merged_line_only(
+                (state, inbox),
                 (id, item),
                 follow::MERGED_ON_GITHUB,
-                began_at,
-                now,
+                ctx,
             )),
             MergedStep::FollowUp => {
                 // The own steps after the merge run first (P4 Task 5): their pass reads the PR
@@ -3980,20 +3992,39 @@ fn merged_read(
 }
 
 /// A merged PR another's `showOnly` repository shows (3A-U1), a left-out Item's (Plan 3B), or
-/// an Item no card has admitted yet (issue #133): the Worker stopped, `line` once
-/// ([`follow::MERGED_SHOWN`] or [`follow::MERGED_ON_GITHUB`]) and `done`, nothing else (no
-/// card move, no "Part of", no cherry-pick; a resume re-sends nothing: Ruling 3B-P10).
+/// an Item no card has admitted yet (issue #133): `line` once ([`follow::MERGED_SHOWN`] or
+/// [`follow::MERGED_ON_GITHUB`]), `done`, and its worktrees cleaned up
+/// ([`ended_merge_clean_up`], its Worker stopped first; bounded resources, Task 3); nothing
+/// else (no card move, no "Part of", no cherry-pick; a resume re-sends nothing: Ruling 3B-P10).
 fn merged_line_only(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
     (id, item): (&ItemId, &mut Item),
     line: &str,
-    began_at: Option<u64>,
-    now: &Timestamp,
-) -> Option<Work> {
-    let stop = stop_live(id, item);
-    item.add_once(now, line.to_owned(), began_at);
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    item.add_once(ctx.wake.now, line.to_owned(), state.workspace.began_at());
+    let work = ended_merge_clean_up((state, inbox), id, item, ctx);
     item.class = Class::Done;
     item.next = Some(String::new());
-    stop
+    work
+}
+
+/// The clean up of Item `id` (`item` the commit's) whose PR merged where the merge's follow-up
+/// does not run (a merge only shown, one GitHub ended before the Yes, a cherry-pick PR's
+/// outside the follow-up; bounded resources, Task 3): with "Keep worktrees after merge" on, as
+/// after the follow-up ([`after_merge_clean_up`]: each kept, no card); else as a skip's
+/// ([`skip_clean_up`]: the merge's clean up, a live Agent stopped first), so the write guard,
+/// the unpushed-work rule and the Keep or Remove card hold as after any merge.
+fn ended_merge_clean_up(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    id: &ItemId,
+    item: &mut Item,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    if keeps_worktrees(inbox) {
+        return after_merge_clean_up((state, inbox), id, item, state.workspace.began_at(), ctx);
+    }
+    skip_clean_up(state, id, item, ctx)
 }
 
 /// The follow-up of Item `id`'s merged PR #`number` in `next` (Task 13, spec "The merge"):
@@ -4450,7 +4481,9 @@ fn clean_ups_again(
 /// the worktree's clean up was sent (`clean_up::sent_at`), nothing removed. The step is cleared once every worktree's clean up ended ([`clean_ups_ended`]).
 /// Each session row that stayed (`refused`) is its line first. A removed worktree takes its
 /// list of ignored files with it (R46, user-flow P2 Task 10): the worktree a later start makes
-/// under the same name starts with none, so an old list never judges it.
+/// under the same name starts with none, so an old list never judges it. A removal closes the
+/// worktree's record by itself (its `cleaned_at`, the key of its line; bounded resources,
+/// Ruling R6): a record whose Item left the state (a leftover) is closed too, at `now`.
 fn cleaned_up(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -4460,20 +4493,39 @@ fn cleaned_up(
     now: &Timestamp,
 ) -> Option<Patch> {
     let mut next = state.clone();
-    let item = next.items.get_mut(id)?;
+    let Some(item) = next.items.get_mut(id) else {
+        if matches!(outcome, Ok(CleanUp::Removed)) {
+            let at = u64::try_from(now.epoch_millis()).unwrap_or_default();
+            log_purge::closed(&mut next, id, name, at);
+        }
+        return (next != *state).then(|| Patch {
+            state: Some(next),
+            ..Patch::default()
+        });
+    };
     let mut asked = Vec::new();
     for line in refused {
         item.add_line(now, line.clone());
     }
     match outcome {
         Ok(CleanUp::Removed) => {
-            item.add_line(now, clean_up::cleaned_up(name));
+            let line = clean_up::cleaned_up(name);
+            item.add_line(now, line.clone());
+            let at = item
+                .history
+                .iter()
+                .rev()
+                .find(|(_, written)| **written == line)
+                .map(|(key, _)| *key);
             if item
                 .checked_ignored
                 .as_ref()
                 .is_some_and(|list| list.worktree == name.as_str())
             {
                 item.checked_ignored = None;
+            }
+            if let Some(at) = at {
+                log_purge::closed(&mut next, id, name, at);
             }
         }
         Ok(CleanUp::NotPushed {

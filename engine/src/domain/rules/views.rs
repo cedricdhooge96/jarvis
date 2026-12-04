@@ -739,8 +739,12 @@ pub(crate) fn apply_with(
                     Some(focus) => (focus, None),
                     // A Worker of it ran: its work in flight (a clean up, a purge) lands; so
                     // does a merge's follow-up (a card move, an issue close, a branch delete,
-                    // final review I1), whose line a `retry` reads.
-                    None if item.worker.is_some() || follows_a_merge(outcome) => {
+                    // final review I1), whose line a `retry` reads; and a clean up on an ended
+                    // Item with no Worker left (bounded resources, Task 3).
+                    None if item.worker.is_some()
+                        || follows_a_merge(outcome)
+                        || matches!(outcome, WorkOutcome::CleanedUp { .. }) =>
+                    {
                         (Focus::Loose, Some(id))
                     }
                     // Never started, kept by a batch that ended: nothing acts on it.

@@ -924,7 +924,8 @@ fn push_order(
 }
 
 /// The order of a [`Work::CleanUp`]: the Item's repository, every session row of the worktree
-/// (the record's ids and the live Worker's, `clean_up::session_ids`), the Setup's files to copy
+/// (the record's ids and the live Worker's, `clean_up::session_ids`), the record's stage folders
+/// it removes (`clean_up::stages_of`, bounded resources Ruling R1), the Setup's files to copy
 /// and the agent's ignored files at the last checks run, of this worktree only (R46); none
 /// for other work or an Item with no repository.
 fn clean_up_order(store: &Store, work: Work) -> Option<WorkCommand> {
@@ -948,6 +949,7 @@ fn clean_up_order(store: &Store, work: Work) -> Option<WorkCommand> {
     let host = it.and_then(|it| it.machine().cloned());
     let ask = crate::domain::clean_up::asks_every_time(store.state(), store.inbox(), &item);
     let branch = crate::domain::clean_up::branch_of(it, &name);
+    let stages = crate::domain::clean_up::stages_of(store.state(), &item, &name);
     Some(WorkCommand::CleanUp(Box::new(CleanUpOrder {
         host,
         item,
@@ -955,6 +957,7 @@ fn clean_up_order(store: &Store, work: Work) -> Option<WorkCommand> {
         name,
         branch,
         ids,
+        stages,
         base,
         force,
         ask,

@@ -88,6 +88,8 @@ mod clean_up;
 /// Ruling I-8: the close of a batch takes back each start in flight.
 mod close_mid_start;
 mod died_in_work;
+/// Bounded resources Task 3: every end of an Item cleans up.
+mod end_paths;
 mod no_clone;
 /// User-flow P4 Task 5: own steps at five points.
 mod own_steps;

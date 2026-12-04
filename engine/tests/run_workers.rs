@@ -7073,6 +7073,42 @@ fn a_merged_items_worktree_and_branch_are_removed() {
     );
 }
 
+/// Bounded resources, Ruling R1: once the worktree is removed, the clean up unstages each helper
+/// stage folder the record names for it (a folder that is not there is no error) and no other.
+#[test]
+fn a_clean_up_unstages_the_folders_its_record_names() {
+    let site = Site::new();
+    let fake = prs_fake(&testkit::github::prs_fixtures_dir());
+    let head = gh_21_worktree(&site, false);
+    // The in-process local helper's `<state dir>`: under the site's `HOME`.
+    let attachments = site.path("home/.local/state/jarvis-app/attachments");
+    for folder in [
+        "plan-acme-demo-21",
+        "qa-run-acme-demo-21-1",
+        "plan-acme-demo-22",
+    ] {
+        fs::create_dir_all(attachments.join(folder)).unwrap();
+        fs::write(attachments.join(folder).join("staged.md"), "staged").unwrap();
+    }
+
+    let (mut engine, _) = gh_21_merged_after(&site, &fake, &head, |engine| {
+        engine.send(
+            &json!({"type": "dev.apply", "req": "logs", "patch": {"sessionLogs": [
+            {"item": "acme-demo-21", "repo": "acme/demo", "name": "gh-21",
+             "sessions": ["a1b2c3d4-0000-4000-8000-000000000020"], "ids": ["job-gh-21"],
+             "stages": ["plan-acme-demo-21", "qa-run-acme-demo-21-1", "design-acme-demo-21"]}]}}),
+        );
+    });
+    engine.until(|frame| has_line(frame, "acme-demo-21", "cleaned up gh-21"));
+
+    assert!(!attachments.join("plan-acme-demo-21").exists());
+    assert!(!attachments.join("qa-run-acme-demo-21-1").exists());
+    assert!(
+        attachments.join("plan-acme-demo-22").exists(),
+        "a folder the record does not name stays"
+    );
+}
+
 /// The Keep or Remove card of an untracked file, and the state that asks it.
 fn asked_to_clean_up(site: &Site, fake: &testkit::github::FakeGithub) -> (Engine, Value) {
     let head = gh_21_worktree(site, true);

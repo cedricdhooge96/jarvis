@@ -1017,6 +1017,9 @@ pub struct CleanUpOrder {
     /// Every job id of its session rows (`clean_up::session_ids`): each is stopped, then
     /// removed (`claude rm`).
     pub ids: Vec<String>,
+    /// The helper stage folders the record names for this worktree (`clean_up::stages_of`,
+    /// bounded resources Ruling R1): each is unstaged once the worktree is removed.
+    pub stages: Vec<String>,
     /// What its commits are judged against.
     pub base: Base,
     /// The card's Remove: no reads.
@@ -1170,7 +1173,8 @@ async fn asks(
 /// (`delete_argvs`: `claude`'s, the pattern's (issue #89) and the Worker's own; for each a
 /// "not found" counts as done), `git worktree prune`; any of the git steps failing is `Err`. A row that
 /// stayed is sent `rm` once more after them (it drops the job row once the worktree is gone,
-/// fact F8); one that stays still is its line (`rm_refused`). Every git call of it runs
+/// fact F8); one that stays still is its line (`rm_refused`). Last, each stage folder the record
+/// names for it is unstaged ([`unstaged`], bounded resources Ruling R1). Every git call of it runs
 /// [`hardened`] with `hooks` (the host's no-hooks folder): no hook and no file monitor of the
 /// agent's (final review I5).
 pub(super) async fn clean_up_worktree(
@@ -1274,7 +1278,26 @@ pub(super) async fn clean_up_worktree(
         tracing::warn!(item = %order.item, id, why = last, "a session row stayed");
         refused.push(rm_refused(id, &last));
     }
+    if unstaged(client, order).await.is_err() {
+        return Cleaned::Lost;
+    }
     Cleaned::Done(Ok(CleanUp::Removed), refused)
+}
+
+/// Each stage folder of `order` unstaged on `client`'s host (bounded resources, Ruling R1),
+/// once its worktree is gone: a folder that is not there is no error, and one that does not go
+/// is logged and left (the worktree is removed all the same; the sweep finds the folder).
+/// `Err` when the host went: the clean up runs again, and finds the worktree gone.
+async fn unstaged(client: &HostClient, order: &CleanUpOrder) -> Result<(), ()> {
+    for folder in &order.stages {
+        if let Err(error) = client.unstage(folder).await {
+            if client.is_closed() {
+                return Err(());
+            }
+            tracing::warn!(item = %order.item, folder, %error, "a stage folder stayed");
+        }
+    }
+    Ok(())
 }
 
 /// Whether `worktree`'s `.git` is there; `Err` with what to send when it did not read.
