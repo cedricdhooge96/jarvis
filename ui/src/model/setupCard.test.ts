@@ -173,7 +173,7 @@ describe("HELD · SETUP (board P1-A)", () => {
     // Ruling R43: the engine's hold, not the line.
     const held = heldReason(item, new Set());
     expect(held).toBe("SETUP");
-    expect(cellState(item, { asks: [], hostDown: false, held, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false })).toEqual({ word: "HELD", sub: "SETUP", badge: null });
+    expect(cellState(item, { asks: [], hostDown: false, held, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false, relaying: false })).toEqual({ word: "HELD", sub: "SETUP", badge: null });
     // A parked Item's old line holds nothing, and a line that only starts like it is not the hold.
     expect(heldReason(item, new Set([item.id]))).toBeNull();
     expect(heldReason({ id: item.id }, new Set())).toBeNull();

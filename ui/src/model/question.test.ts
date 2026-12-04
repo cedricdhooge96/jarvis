@@ -3,7 +3,8 @@ import { describe, expect, test } from "vitest";
 import type { InboxEntry } from "../protocol/generated/InboxEntry";
 import type { Question } from "../protocol/generated/Question";
 import type { SnapshotFrame } from "../protocol/generated/SnapshotFrame";
-import { byTime, openQuestions, replyIndex, replyTo, unseenIds } from "./question";
+import questionQaJson from "../../../fixtures/samples/question-qa.json";
+import { byTime, openQuestions, relayingInFrame, relayingItems, replyIndex, replyTo, unseenIds } from "./question";
 import { defaultMyDefaults } from "../transport/fixtureViews";
 
 const ASKED = "2026-10-30T10:00:00.000Z";
@@ -100,5 +101,44 @@ describe("unseenIds", () => {
   test("gives the ids the seen set does not hold, and none on the first snapshot", () => {
     expect(unseenIds(new Set(["a"]), ["a", "b"])).toEqual(["b"]);
     expect(unseenIds(null, ["a", "b"])).toEqual([]);
+  });
+});
+
+/*
+ * Issue #30: the user sent the QA verdict, and the engine has not yet relayed it to the Worker (the answer doc is not
+ * taken: no `doneAt`). Jarvis acts then, so the cell reads WORKING · RELAYING, not BLOCKED (`cellState`).
+ */
+describe("relayingItems", () => {
+  const qa = { kind: "qa" as const, item: "acme-demo-101" as const };
+
+  test("an answered QA card whose answer Jarvis has not relayed yet relays for its Item", () => {
+    expect(relayingItems([{ ...qa, status: "answered", relayedAt: null }])).toEqual(new Set(["acme-demo-101"]));
+  });
+
+  test("a relayed answer, an open or waiting card, a dismissed card and another kind of card relay nothing", () => {
+    expect(relayingItems([{ ...qa, status: "answered", relayedAt: ASKED }])).toEqual(new Set());
+    expect(relayingItems([{ ...qa, status: "open", relayedAt: null }])).toEqual(new Set());
+    expect(relayingItems([{ ...qa, status: "waiting", relayedAt: null }])).toEqual(new Set());
+    expect(relayingItems([{ ...qa, status: "dismissed", relayedAt: null }])).toEqual(new Set());
+    expect(relayingItems([{ ...qa, kind: "choice", status: "answered", relayedAt: null }])).toEqual(new Set());
+    expect(relayingItems([{ ...qa, item: null, status: "answered", relayedAt: null }])).toEqual(new Set());
+  });
+});
+
+describe("relayingInFrame", () => {
+  const qaCard = { ...(questionQaJson as Question), item: "acme-demo-101", askedAt: ASKED } as Question;
+  const verdict = (doneAt: string | null, more: object = {}): InboxEntry =>
+    ({ id: "1793354400000-answer", kind: "answer", question: "acme-demo-101-qa-1", questionAskedAt: ASKED, answer: "QA1 PASS", attachments: [], ...reply, doneAt, ...more }) as InboxEntry;
+
+  test("reads the same rule off a snapshot: the answer in the inbox, not taken yet", () => {
+    expect(relayingInFrame(frame({ "acme-demo-101-qa-1": qaCard }, [verdict(null)]))).toEqual(new Set(["acme-demo-101"]));
+  });
+
+  test("no answer, a taken answer, a clarify answer and a dismiss relay nothing", () => {
+    expect(relayingInFrame(frame({ "acme-demo-101-qa-1": qaCard }))).toEqual(new Set());
+    expect(relayingInFrame(frame({ "acme-demo-101-qa-1": qaCard }, [verdict(ASKED)]))).toEqual(new Set());
+    expect(relayingInFrame(frame({ "acme-demo-101-qa-1": qaCard }, [verdict(null, { clarify: true })]))).toEqual(new Set());
+    const dismiss = { id: "1793354400000-dismiss", kind: "dismiss", question: "acme-demo-101-qa-1", questionAskedAt: ASKED, ...reply } as InboxEntry;
+    expect(relayingInFrame(frame({ "acme-demo-101-qa-1": qaCard }, [dismiss]))).toEqual(new Set());
   });
 });

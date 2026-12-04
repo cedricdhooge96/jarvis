@@ -42,8 +42,8 @@ export type CellWord =
   | "RESUME"
   | "UNKNOWN";
 
-/** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15; QA PLAN, issue #30), whose move a PR waits on (R8), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
-export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN" | "REVIEWER" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
+/** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15; QA PLAN and RELAYING, issue #30), whose move a PR waits on (R8), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
+export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN" | "RELAYING" | "REVIEWER" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
 
 /** Who a cell's state asks to act (board 0.2): you, Jarvis, nobody yet, a problem, done; `none` counts nowhere. */
 export type CellGroup = "needs-you" | "working" | "waits" | "problem" | "done" | "none";
@@ -59,8 +59,10 @@ export type CellState = { word: CellWord; sub: CellSub | null; badge: "CP" | nul
  * `startInFlight`: the engine's fact that the Item's start is sent and its row has not shown (D7, Ruling R14).
  * `ratingInFlight`: the engine's fact that its rating is sent and not answered (board 4.5, Ruling R48).
  * `sessionIdle`: the engine read the Item's agent session and it runs no turn (issue #102, `itemViews[id].session`).
+ * `relaying`: the user sent the Item's QA verdict and the engine has not relayed it to the Worker yet (issue #30,
+ * `relayingItems`).
  */
-export type CellFacts = { asks: readonly ItemAskKind[]; hostDown: boolean; held: HeldReason | null; paused: boolean; startInFlight: boolean; ratingInFlight: boolean; sessionIdle: boolean };
+export type CellFacts = { asks: readonly ItemAskKind[]; hostDown: boolean; held: HeldReason | null; paused: boolean; startInFlight: boolean; ratingInFlight: boolean; sessionIdle: boolean; relaying: boolean };
 
 /** Every Class the protocol has: a Record, so a new one is a compile error here, not a silent UNKNOWN. */
 const CLASSES: Record<Class, true> = {
@@ -142,7 +144,9 @@ const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word
  * (its turn ended): WORKING · CHECKS while it runs the checks (user-flow P1 Task 13), WORKING · PUBLISH while it pushes
  * and opens the PR, WORKING · FIXING while it pushes a PR's fix round and answers its threads (Ruling R47; board 0.1
  * names no publish word, so PUBLISH is the HUD's), WORKING · QA PLAN while the QA author writes the tests before the QA
- * card (issue #30: never BLOCKED), all by `jarvisActs`; then a done or skipped Item with no working
+ * card (issue #30: never BLOCKED), all by `jarvisActs`, and WORKING · RELAYING while the user's sent QA verdict waits
+ * for its relay to a Worker whose turn has ended (issue #30, the maintainer's decision of 2026-12-03: Jarvis's colour,
+ * until the Worker's next turn starts; board 0.1 has no word for it, so RELAYING is the HUD's); then a done or skipped Item with no working
  * Worker reads its class, MERGED or SKIPPED (issue #114: its stopped Worker is no block); (5) a blocked or failed Worker, or a blocked
  * Item, that the engine holds, HELD with its reason (issue #30), else a blocked or failed Worker, BLOCKED; (6) a
  * working Worker, STARTING before its start lands, IDLE while the engine read its session and it runs no turn (issue
@@ -162,7 +166,8 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
     return plain("UNKNOWN");
   }
   const badge = item.class === "cherry-pick" ? "CP" : null;
-  const acts = jarvisActs(item);
+  // Issue #30: the sent QA verdict waits for its relay; once the Worker's next turn starts, its own word comes back.
+  const acts = jarvisActs(item) ?? (facts.relaying && worker !== null && worker.state !== "working" ? "RELAYING" : null);
   if (facts.hostDown && (acts !== null || worker?.state === "working")) {
     return plain("MACHINE DOWN", acts === null && facts.startInFlight ? "STARTING" : null);
   }
@@ -306,26 +311,31 @@ export function isHostDown(
   return hosts.find((host) => host.name === worker.host)?.state.type === "unreachable";
 }
 
-/** What an Item's cell facts are built from: each Item's asks (`asksByItem`), the snapshot's hosts, the parked Items and the pause. */
+/** What an Item's cell facts are built from: each Item's asks (`asksByItem`), the snapshot's hosts, the parked Items, the pause and the Items whose QA verdict waits for its relay (`relayingItems`). */
 export type FactSources = {
   asks: ReadonlyMap<ItemId, readonly ItemAskKind[]>;
   hosts: readonly Pick<HostView, "name" | "state">[];
   parked: ReadonlySet<ItemId>;
   /** Whether the workspace is paused (`isPaused`, D6). */
   paused: boolean;
+  /** The Items whose sent QA verdict the engine has not relayed yet (`relayingItems`, issue #30). */
+  relaying: ReadonlySet<ItemId>;
 };
 
-/** The facts of one Item's cell: its asks, whether its Worker's host is down (R12), its hold (R11), the pause (D6), the engine's start and rating in flight, and its session's turn (issue #102). */
+/** The facts of one Item's cell: its asks, whether its Worker's host is down (R12), its hold (R11), the pause (D6), the engine's start and rating in flight, its session's turn (issue #102) and its QA verdict's relay (issue #30). */
 export function cellFacts(item: Pick<StoredItem, "id" | "next" | "worker" | "step" | "pr" | "startInFlight" | "ratingInFlight" | "waits" | "session">, sources: FactSources): CellFacts {
+  const relaying = sources.relaying.has(item.id);
   return {
     asks: sources.asks.get(item.id) ?? [],
-    hostDown: isHostDown(item.worker, sources.hosts, { jarvisActs: jarvisActs(item) !== null }),
+    // The relay runs on the Worker's machine, as the checks and the publish do.
+    hostDown: isHostDown(item.worker, sources.hosts, { jarvisActs: relaying || jarvisActs(item) !== null }),
     held: heldReason(item, sources.parked),
     // A parked Item waits for nothing the pause holds: the engine neither starts nor holds it (as `heldReason`).
     paused: sources.paused && !sources.parked.has(item.id),
     startInFlight: item.startInFlight === true,
     ratingInFlight: item.ratingInFlight === true,
     sessionIdle: item.session === "idle",
+    relaying,
   };
 }
 

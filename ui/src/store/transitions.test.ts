@@ -175,6 +175,25 @@ describe("transitions", () => {
     ]);
   });
 
+  // Issue #30: the user sent the QA verdict; the Worker stays `blocked` until the engine relays it. The cell turns to
+  // Jarvis's WORKING · RELAYING, never BLOCKED (whose arrival flashes).
+  test("transitions flips a QA cell to WORKING, not BLOCKED, once its verdict is sent", () => {
+    // The fixture's #105 has its QA card `acme-demo-105-1` open; its Worker's turn ended at the card.
+    const previous = withChange(working(), (frame) => {
+      const item = frame.state.items["acme-demo-105"];
+      if (item?.worker) {
+        frame.state.items["acme-demo-105"] = { ...item, worker: { ...item.worker, state: "blocked" }, next: "waits for your QA" };
+      }
+    });
+    const next = withChange(previous, (frame) => {
+      frame.inbox.push(answer("acme-demo-105-1", "2026-10-29T10:26:00Z"));
+    });
+    expect(transitions(previous, next, NOW)).toEqual([
+      { kind: "cell-flipped", itemId: "acme-demo-105", word: "WORKING" },
+      { kind: "card-folded", questionId: "acme-demo-105-1" },
+    ]);
+  });
+
   test("transitions keeps a question open when the answer is for an earlier asking", () => {
     const previous = withChange(working(), (frame) => {
       frame.state.questions["run-7"] = choice(null);

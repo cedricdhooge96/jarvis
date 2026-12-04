@@ -6,7 +6,7 @@ import { asksByItem } from "../model/ask";
 import { cellFacts, cellState, flippedCells, type CellWord } from "../model/cell";
 import { isOffline } from "../model/hud";
 import { batchesDone, isPaused } from "../model/workspace";
-import { openQuestions, parkedItems, unseenIds, type OpenQuestion } from "../model/question";
+import { openQuestions, parkedItems, relayingInFrame, unseenIds, type OpenQuestion } from "../model/question";
 import { waitsOf } from "../model/held";
 import { ratingInFlight, sessionOf, startInFlight } from "../model/starting";
 
@@ -65,7 +65,7 @@ function cellWords(frame: SnapshotFrame, open: Map<QuestionId, OpenQuestion>): M
     const question = frame.state.questions[id];
     return question ? [{ ...question, id, item }] : [];
   });
-  const sources = { asks: asksByItem(asked), hosts: frame.hosts, parked: parkedItems(frame.state, frame.inbox), paused: isPaused(frame.state.workspace) };
+  const sources = { asks: asksByItem(asked), hosts: frame.hosts, parked: parkedItems(frame.state, frame.inbox), paused: isPaused(frame.state.workspace), relaying: relayingInFrame(frame) };
   const words = new Map<ItemId, CellWord>();
   for (const [id, item] of Object.entries(frame.state.items)) {
     const facts = cellFacts({ id, next: item.next ?? "", worker: item.worker, step: item.step, pr: item.pr, startInFlight: startInFlight(frame.itemViews, id), ratingInFlight: ratingInFlight(frame.itemViews, id), ...waitsOf(frame.itemViews, id), ...sessionOf(frame.itemViews, id) }, sources);
