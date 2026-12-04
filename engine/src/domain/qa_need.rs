@@ -91,6 +91,26 @@ const DOC_EXTENSIONS: [&str; 5] = ["md", "mdx", "rst", "txt", "adoc"];
 /// The extensions of a config file.
 const CONFIG_EXTENSIONS: [&str; 8] = ["json", "toml", "yaml", "yml", "ini", "cfg", "lock", "conf"];
 
+/// Whether a lower-case path with these `folders` and this file `extension` is a file a person
+/// sees.
+fn shows_a_ui(folders: &[&str], extension: &str) -> bool {
+    UI_EXTENSIONS.contains(&extension) || folders.iter().any(|f| UI_FOLDERS.contains(f))
+}
+
+/// The first of `paths` that renders (issue #131): a file a person sees, a sign-in page too, never
+/// a test file. A change with one renders differently, so its PR shows screenshots.
+#[must_use]
+pub(crate) fn first_rendering_file(paths: &[String]) -> Option<&str> {
+    paths.iter().map(String::as_str).find(|path| {
+        let lower = path.to_ascii_lowercase();
+        let segments: Vec<&str> = lower.split('/').collect();
+        let name = segments.last().copied().unwrap_or_default();
+        let folders = &segments[..segments.len().saturating_sub(1)];
+        let extension = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or_default();
+        kind_of(path) != Kind::Test && shows_a_ui(folders, extension)
+    })
+}
+
 /// What `path` is. A test file first, so `SignIn.test.tsx` is a test, not a sign-in page.
 fn kind_of(path: &str) -> Kind {
     let lower = path.to_ascii_lowercase();
@@ -117,7 +137,7 @@ fn kind_of(path: &str) -> Kind {
     if AUTH_WORDS.iter().any(|word| lower.contains(word)) {
         return Kind::Auth;
     }
-    if UI_EXTENSIONS.contains(&extension) || folders.iter().any(|f| UI_FOLDERS.contains(f)) {
+    if shows_a_ui(folders, extension) {
         return Kind::Ui;
     }
     if folders.first() == Some(&"docs")

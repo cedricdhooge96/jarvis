@@ -833,11 +833,24 @@ fn shots_command(store: &Store, work: Work, write_guard: bool) -> Option<WorkCom
         head,
         title,
         body,
+        qa,
     } = work
     else {
         return None;
     };
     let it = store.state().items.get(&item)?;
+    // Issue #131: the QA run's screenshots are in the asset store; a missing one is left out
+    // (its marker stays a plain line).
+    let qa = qa
+        .into_iter()
+        .filter_map(|shot| match store.get_asset(&shot.asset) {
+            Ok((_, bytes)) => Some((shot.file, bytes)),
+            Err(error) => {
+                tracing::warn!(asset = %shot.asset, %error, "a QA screenshot was not read");
+                None
+            }
+        })
+        .collect();
     Some(WorkCommand::PushShots(Box::new(ShotsOrder {
         repo: key.repo.clone(),
         name: WorkerName::of_item(it)?,
@@ -847,6 +860,7 @@ fn shots_command(store: &Store, work: Work, write_guard: bool) -> Option<WorkCom
         head,
         title,
         body,
+        qa,
         write_guard,
     })))
 }

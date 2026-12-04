@@ -70,6 +70,7 @@ use super::question::{Question, YesNo};
 use super::relay::{QaLine, qa_lines, relayed_nothing};
 use super::repo_setup::Reviewers;
 use super::review::REVIEW_NOTES;
+use super::shots;
 use super::worker::{self, WorkerName, sha12};
 
 /// How long one `git push` may run before its process group is killed.
@@ -999,6 +1000,79 @@ pub fn manual_qa(
             "
 
 ",
+        )
+    })
+}
+
+/// The screenshots of the QA run that are Item `id`'s "after" shots (issue #131): one per test of
+/// its newest `qa` Question whose relayed answer is a PASS and whose automated run saved a
+/// screenshot, at most [`shots::MAX_QA_SHOTS`]. None when no answer was relayed (no QA, or the
+/// user skipped it) or no test has one.
+#[must_use]
+pub fn qa_shots(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+) -> Vec<shots::QaShot> {
+    let Some((Question::Qa { tests, .. }, answer)) = relayed_qa_answer(state, inbox, id) else {
+        return Vec::new();
+    };
+    let Ok(lines) = qa_lines(answer) else {
+        return Vec::new();
+    };
+    tests
+        .iter()
+        .filter(|test| {
+            lines
+                .iter()
+                .any(|line| matches!(line, QaLine::Pass(passed, _) if *passed == test.id))
+        })
+        .filter_map(|test| {
+            let screenshot = test.automated.as_ref()?.screenshot.as_ref()?;
+            Some(shots::QaShot {
+                file: shots::qa_file(&test.id)?,
+                alt: format!("After: {}", test.title),
+                asset: screenshot.id.clone(),
+            })
+        })
+        .take(shots::MAX_QA_SHOTS)
+        .collect()
+}
+
+/// The PR text `body` of Item `id` with the QA run's screenshots as its "after" shots when it
+/// names none (issue #131): a Worker's own "after" marker wins.
+#[must_use]
+pub fn with_qa_shots(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    body: &str,
+) -> String {
+    if shots::names_after(body) {
+        return body.to_owned();
+    }
+    shots::with_qa(body, &qa_shots(state, inbox, id))
+}
+
+/// Why `item`'s PR text `body` goes back to its Worker for a screenshot (issue #131), before the
+/// PR opens at `head` (none under the write guard): the PR template has a Screenshots section,
+/// the change touches a file that renders (`qa_need::first_rendering_file`, at that commit) and
+/// the body shows no image. None otherwise; the Worker's one line that the change does not
+/// render differently is no image, so the ask is once ([`pr_text_asked_at`]).
+#[must_use]
+pub fn screenshot_misfit(item: &Item, body: &str, head: Option<&str>) -> Option<String> {
+    let template = item.pr_template.as_ref()?;
+    template
+        .headings
+        .iter()
+        .any(|heading| heading.to_ascii_lowercase().contains("screenshot"))
+        .then_some(())?;
+    let path = super::qa_need::first_rendering_file(item.changed_paths_at(head)?)?;
+    (!shots::has_image(body)).then(|| {
+        format!(
+            "the change touches the UI file {path} and the PR text has no screenshot: add the \
+             screenshots as shot: markers, or say in one line under Screenshots why the change \
+             does not render differently"
         )
     })
 }

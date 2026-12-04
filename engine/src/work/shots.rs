@@ -5,7 +5,7 @@
 //!
 //! Git's plumbing builds the branch without a checkout and without touching the worktree's
 //! index or branches: `git hash-object -w --no-filters` writes each file as a blob (a file that
-//! is not there is left out), `git mktree` makes the tree of the files and the tree of the one
+//! is not there is left out; a screenshot of the QA run comes as bytes in the order, `--stdin`), `git mktree` makes the tree of the files and the tree of the one
 //! folder `pr-<n>`, `git commit-tree` with no `-p` makes a root commit of it (author and
 //! committer `Jarvis`), and `git push` sends it as `+<commit>:refs/heads/assets/pr-<n>`: the
 //! branch is Jarvis's own, so each upload replaces it. The push is the branch push's
@@ -57,6 +57,10 @@ pub struct ShotsOrder {
     pub title: String,
     /// The PR's body, its markers as written.
     pub body: String,
+    /// Screenshots of the QA run (issue #131): file name and bytes, read from the HUD's asset
+    /// store by the actor. A marker that names one is pushed from these bytes, not from the
+    /// worktree.
+    pub qa: Vec<(String, Vec<u8>)>,
     /// `--write-guard`: nothing is written.
     pub write_guard: bool,
 }
@@ -103,7 +107,16 @@ async fn once(
     for file in files {
         let path = format!("{SHOTS_DIR}/{file}");
         let words = ["hash-object", "-w", "--no-filters", "--", path.as_str()];
-        match run(ready, &worktree, &words, None).await {
+        let qa = order.qa.iter().find(|(name, _)| name == file);
+        let read = match qa {
+            // `--stdin`: the QA run's bytes, never a file of the worktree.
+            Some((_, bytes)) => {
+                let words = ["hash-object", "-w", "--no-filters", "--stdin"];
+                run(ready, &worktree, &words, Some(bytes)).await
+            }
+            None => run(ready, &worktree, &words, None).await,
+        };
+        match read {
             Ok(blob) => {
                 let _ = writeln!(entries, "100644 blob {blob}\t{file}");
                 found.push(file.clone());
@@ -116,9 +129,9 @@ async fn once(
     if found.is_empty() {
         return Err(format!("none of them is in {SHOTS_DIR}"));
     }
-    let inner = run(ready, &worktree, &["mktree"], Some(&entries)).await?;
+    let inner = run(ready, &worktree, &["mktree"], Some(entries.as_bytes())).await?;
     let folder = format!("040000 tree {inner}\tpr-{number}\n");
-    let tree = run(ready, &worktree, &["mktree"], Some(&folder)).await?;
+    let tree = run(ready, &worktree, &["mktree"], Some(folder.as_bytes())).await?;
     let message = format!("Screenshots of PR #{number}");
     let commit = run(
         ready,
@@ -179,7 +192,7 @@ async fn run(
     ready: &Ready,
     worktree: &Path,
     words: &[&str],
-    stdin: Option<&str>,
+    stdin: Option<&[u8]>,
 ) -> Result<String, String> {
     let argv = ["git", "-c", "core.fsmonitor=false"]
         .into_iter()
@@ -200,7 +213,7 @@ async fn run(
     .collect();
     let exec = Exec {
         env,
-        stdin: stdin.map(|text| STANDARD.encode(text)),
+        stdin: stdin.map(|bytes| STANDARD.encode(bytes)),
         ..Exec::fixed(argv, worktree, PUSH_TIMEOUT)
     };
     let (out, early) = collect(&ready.client, exec, MAX_GIT_BYTES).await;

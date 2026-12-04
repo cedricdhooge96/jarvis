@@ -245,3 +245,251 @@ fn new_pr_text_with_a_marker_on_an_open_pr_pushes_the_screenshot_first() {
     assert_eq!(number, 31);
     assert!(body.contains("![After](shot:after.png)"), "{body}");
 }
+
+// Issue #131 (c): the QA run's screenshots are the "after" shots when the Worker named none.
+
+mod from_qa {
+    use super::super::publish::{landed_with, pushed, pushing_text, qa_passed, resume_landed};
+    use super::*;
+    use crate::domain::AssetId;
+    use crate::domain::inbox::Attachment;
+    use crate::domain::item::ChangedPaths;
+    use crate::domain::question::{QaRunResult, QaRunVerdict};
+    use crate::domain::shots::QaShot;
+
+    const NO_AFTER: &str =
+        "Title: Sort the list\n\nIt sorts by name.\n\n## Screenshots\n\n![Before](shot:before.png)";
+    const TEMPLATE: &str = "## Summary\n\n## Screenshots\n\n---\nMade with care.";
+
+    /// The QA card of [`qa_passed`], its one test pre-filled by an automated run with a
+    /// screenshot (`qa-shot-1` in the asset store).
+    fn with_automated_shot(state: &mut HudState) {
+        let Some(Question::Qa { tests, .. }) = state.questions.get_mut(&qid("acme-demo-15-qa-1"))
+        else {
+            panic!("the QA card");
+        };
+        tests[0].automated = Some(QaRunResult {
+            verdict: QaRunVerdict::Passed,
+            evidence: "the list is sorted".to_owned(),
+            screenshot: Some(Attachment {
+                id: AssetId::new("qa-shot-1").unwrap(),
+                name: "qa1.png".to_owned(),
+                content_type: "image/png".to_owned(),
+                size_bytes: 10,
+            }),
+        });
+    }
+
+    /// [`qa_passed`] whose Worker ended with `text`, pushed: the open's patch.
+    fn open_with(text: &str, automated: bool) -> (HudState, BTreeMap<InboxId, InboxDoc>, Patch) {
+        let (mut state, inbox) = qa_passed();
+        if automated {
+            with_automated_shot(&mut state);
+        }
+        let ended = apply_at(
+            &state,
+            &inbox,
+            &polled(ended_row(), &format!("{text}\nREADY: {SHA}"), None),
+        )
+        .unwrap();
+        let landed = pushed(landed_with(TEMPLATE));
+        let patch = apply_at(&ended.state.unwrap(), &inbox, &landed).unwrap();
+        (patch.state.clone().unwrap(), inbox, patch)
+    }
+
+    fn push_of(patch: &Patch) -> (Vec<QaShot>, String) {
+        patch
+            .work
+            .iter()
+            .find_map(|work| match work {
+                Work::PushShots { qa, body, .. } => Some((qa.clone(), body.clone())),
+                _ => None,
+            })
+            .expect("the screenshots' push")
+    }
+
+    #[test]
+    fn a_passed_tests_screenshot_is_the_after_shot_when_the_worker_named_none() {
+        let (state, inbox, open) = open_with(NO_AFTER, true);
+        let body = open
+            .work
+            .iter()
+            .find_map(|work| match work {
+                Work::OpenPr { body, .. } => Some(body.clone()),
+                _ => None,
+            })
+            .expect("the open");
+        assert!(!body.contains("shot:"), "{body}");
+        assert!(
+            body.contains("_After: Sorts by name: screenshot `qa-QA1.png` not uploaded_"),
+            "{body}"
+        );
+
+        let (qa, body) = push_of(&opened(&state, &inbox));
+
+        assert_eq!(
+            qa,
+            vec![QaShot {
+                file: "qa-QA1.png".to_owned(),
+                alt: "After: Sorts by name".to_owned(),
+                asset: AssetId::new("qa-shot-1").unwrap(),
+            }]
+        );
+        assert!(
+            body.contains("![After: Sorts by name](shot:qa-QA1.png)"),
+            "{body}"
+        );
+        assert!(body.contains("![Before](shot:before.png)"), "{body}");
+    }
+
+    #[test]
+    fn an_after_shot_of_the_worker_keeps_the_qa_shots_out() {
+        let text = format!("{NO_AFTER} ![After](shot:after.png)");
+        let (state, inbox, _) = open_with(&text, true);
+
+        let (qa, body) = push_of(&opened(&state, &inbox));
+
+        assert_eq!(qa, Vec::new());
+        assert!(!body.contains("qa-QA1"), "{body}");
+    }
+
+    #[test]
+    fn a_test_with_no_automated_screenshot_adds_none() {
+        let (state, inbox, _) = open_with(NO_AFTER, false);
+
+        let patch = opened(&state, &inbox);
+
+        let (qa, _) = push_of(&patch);
+        assert_eq!(qa, Vec::new());
+    }
+
+    // Issue #131 (d): the publish check.
+
+    const UI_PATH: &str = "ui/src/components/Card.tsx";
+
+    /// acme-demo-15 under `template`, its change touching `path`, pushed with `text`: the ask
+    /// or the open.
+    fn pushed_text(
+        path: &str,
+        text: &str,
+        template: &str,
+    ) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
+        let (mut state, inbox) = pushing_text(text);
+        state.items.get_mut(&item_id(ITEM)).unwrap().changed_paths = Some(ChangedPaths {
+            sha: SHA.to_owned(),
+            paths: vec![path.to_owned()],
+        });
+        (
+            apply_at(&state, &inbox, &pushed(landed_with(template))).unwrap(),
+            inbox,
+        )
+    }
+
+    fn resume_text(patch: &Patch) -> Option<String> {
+        patch.work.iter().find_map(|work| match work {
+            Work::Resume { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    const BARE: &str = "Title: Sort the list\n\n## Summary\n\nIt sorts.\n\n## Screenshots\n\nN/A";
+
+    #[test]
+    fn a_ui_change_with_no_image_goes_back_to_the_worker_once() {
+        let (asked, inbox) = pushed_text(UI_PATH, BARE, TEMPLATE);
+
+        let text = resume_text(&asked).expect("a pr-text message");
+        assert!(text.starts_with("pr-text: "), "{text}");
+        assert!(text.contains("no screenshot"), "{text}");
+        assert!(text.contains(UI_PATH), "{text}");
+        assert!(
+            !asked
+                .work
+                .iter()
+                .any(|work| matches!(work, Work::OpenPr { .. })),
+            "no PR opens yet"
+        );
+
+        // The Worker answers with one line and no image: the PR opens, with a line.
+        let waits = resume_landed(asked.state.unwrap());
+        let answer = polled(
+            ended_row(),
+            &format!("{BARE} The change does not render differently.\nREADY: {SHA}"),
+            None,
+        );
+        let again = apply_at(&waits, &inbox, &answer).unwrap();
+        let open = apply_at(
+            &again.state.unwrap(),
+            &inbox,
+            &pushed(landed_with(TEMPLATE)),
+        )
+        .unwrap();
+        assert!(
+            open.work
+                .iter()
+                .any(|work| matches!(work, Work::OpenPr { .. })),
+            "{:?}",
+            open.work
+        );
+        let item = &open.state.unwrap().items[&item_id(ITEM)];
+        assert!(
+            item.history.values().any(
+                |line| line.contains("no screenshot") && line.ends_with("the PR opens with it")
+            ),
+            "{:?}",
+            item.history
+        );
+    }
+
+    #[test]
+    fn a_change_with_no_ui_file_is_not_asked_for_a_screenshot() {
+        let (patch, _) = pushed_text("src/sort.rs", BARE, TEMPLATE);
+        assert_eq!(resume_text(&patch), None);
+    }
+
+    #[test]
+    fn a_template_with_no_screenshots_section_asks_for_none() {
+        let template = "## Summary\n\n---\nMade with care.";
+        let text = "Title: Sort the list\n\n## Summary\n\nIt sorts.";
+        let (patch, _) = pushed_text(UI_PATH, text, template);
+        assert_eq!(resume_text(&patch), None);
+    }
+
+    #[test]
+    fn a_body_with_an_image_is_not_asked_again() {
+        let text = format!("{BARE}\n\n![After](shot:after.png)");
+        let (patch, _) = pushed_text(UI_PATH, &text, TEMPLATE);
+        assert_eq!(resume_text(&patch), None);
+    }
+
+    #[test]
+    fn the_qa_runs_screenshot_answers_the_check() {
+        let (mut state, inbox) = qa_passed();
+        with_automated_shot(&mut state);
+        state.items.get_mut(&item_id(ITEM)).unwrap().changed_paths = Some(ChangedPaths {
+            sha: SHA.to_owned(),
+            paths: vec![UI_PATH.to_owned()],
+        });
+        let ended = apply_at(
+            &state,
+            &inbox,
+            &polled(ended_row(), &format!("{BARE}\nREADY: {SHA}"), None),
+        )
+        .unwrap();
+
+        let patch = apply_at(
+            &ended.state.unwrap(),
+            &inbox,
+            &pushed(landed_with(TEMPLATE)),
+        )
+        .unwrap();
+
+        assert_eq!(resume_text(&patch), None);
+        assert!(
+            patch
+                .work
+                .iter()
+                .any(|work| matches!(work, Work::OpenPr { .. }))
+        );
+    }
+}
