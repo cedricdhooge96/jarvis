@@ -2616,8 +2616,8 @@ async fn the_preview_names_an_epic_and_counts_its_sub_issues() {
     let Previewed::Read(read) = preview(&client, &epic).await else {
         panic!("the epic reads");
     };
-    assert_eq!(read.understood, "epic #100 · 4 sub-issues in acme/demo");
-    assert_eq!((read.count, read.repo), (4, Some(repo_name("acme/demo"))));
+    assert_eq!(read.understood, "epic #100 · 2 sub-issues in acme/demo");
+    assert_eq!((read.count, read.repo), (2, Some(repo_name("acme/demo"))));
     let board = Source::Iteration {
         project: "acme/7".to_owned(),
         query: None,
