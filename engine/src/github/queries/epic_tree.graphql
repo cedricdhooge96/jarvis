@@ -1,4 +1,5 @@
-# An epic and two levels of its sub-issues, 50 per level, each with what the probe reads.
+# An epic and one level of its sub-issues (50), each with what the probe reads. A sub-issue's own
+# sub-issues are not read (issue #133): they may sit in other repositories and are not the epic's.
 query EpicTree($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
@@ -7,10 +8,6 @@ query EpicTree($owner: String!, $name: String!, $number: Int!) {
         pageInfo { hasNextPage }
         nodes {
           number title state updatedAt repository { nameWithOwner }
-          subIssues(first: 50) {
-            pageInfo { hasNextPage }
-            nodes { number title state updatedAt repository { nameWithOwner } }
-          }
         }
       }
     }

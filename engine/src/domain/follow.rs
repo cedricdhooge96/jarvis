@@ -45,10 +45,6 @@ use super::worker::StartKind;
 /// `next` of an Item whose PR is a draft: nothing acts on it (Task 9 reads it).
 pub(crate) const PR_IS_A_DRAFT: &str = "PR is a draft";
 
-/// `next` of an Item whose PR merged before the gate's Yes: the Yes's read does the
-/// follow-up.
-pub(crate) const MERGE_FOLLOW_UP_WAITS: &str = "merged; the follow-up waits for the gate";
-
 /// `next` and the line of an Item whose PR closed without a merge: `blocked`, and `retry`
 /// starts a first Worker on a new branch.
 pub(crate) const PR_CLOSED: &str = "PR closed without a merge";
@@ -64,6 +60,12 @@ pub(crate) const MERGED: &str = "merged";
 /// follow-up's re-send at a resume and the umbrella's "merged by this Run" read [`MERGED`],
 /// never this line nor the setting at the time.
 pub(crate) const MERGED_SHOWN: &str = "merged; shown only";
+
+/// The line of a merge on GitHub of an Item no start card has admitted yet (issue #133): the
+/// merge ends the Item at once, and the app asks nothing and touches nothing of it, as with
+/// [`MERGED_SHOWN`]; the follow-up (card move, issue close) waits for no Yes that may never
+/// come. Like [`MERGED_SHOWN`], it is no [`MERGED`] line.
+pub(crate) const MERGED_ON_GITHUB: &str = "merged on GitHub: done";
 
 /// The line written once when the board reads an `in-review` Item's issue done before a PR
 /// read says how its PR ended (Ruling 3A-P3, Review Focus 2): the Item stays `in-review`,
@@ -1490,16 +1492,17 @@ pub(crate) enum MergedStep {
     LineOnly,
     /// The follow-up (Task 13): the line, the card, "Part of", the cherry-pick.
     FollowUp,
-    /// `in-review` with `next` [`MERGE_FOLLOW_UP_WAITS`]: the gate's Yes reads it again.
-    WaitsForTheGate,
+    /// The line [`MERGED_ON_GITHUB`] and `done` only (issue #133): a gate still decides the
+    /// Item, and the merge ends it without a question; no follow-up runs.
+    EndedOnGitHub,
 }
 
 /// What a `Merged` read of a PR does: a PR that is not the Item's own under `showOnly`, or
 /// an Item a gate's answer left out (Plan 3B, Review Focus 5: a merge by hand still ends it),
-/// gets its line and `done` only (the app touches nothing of it); while a gate still decides
-/// the Item the follow-up waits (the gate's Yes reads the PR again). Under the write guard
-/// the follow-up runs too (U18): its card move and closes are the client's "would …" lines,
-/// its cherry-pick start a "would start" line.
+/// gets its line and `done` only (the app touches nothing of it); so does an Item a gate still
+/// decides (issue #133: it used to wait for a Yes that may never come, and showed a merged PR
+/// as waiting). Under the write guard the follow-up runs too (U18): its card move and closes
+/// are the client's "would …" lines, its cherry-pick start a "would start" line.
 #[must_use]
 pub(crate) fn merged_step(own: bool, other_prs: OtherPrs, admission: Admission) -> MergedStep {
     if (!own && other_prs == OtherPrs::ShowOnly) || admission == Admission::LeftOut {
@@ -1507,7 +1510,7 @@ pub(crate) fn merged_step(own: bool, other_prs: OtherPrs, admission: Admission) 
     }
     match admission {
         Admission::Admitted => MergedStep::FollowUp,
-        Admission::WaitsForAGate | Admission::LeftOut => MergedStep::WaitsForTheGate,
+        Admission::WaitsForAGate | Admission::LeftOut => MergedStep::EndedOnGitHub,
     }
 }
 
@@ -3042,15 +3045,15 @@ mod tests {
     }
 
     /// `showOnly` touches nothing of another's PR: its merge is its line and `done` only, and
-    /// so is an Item a gate left out (Plan 3B, Review Focus 5); while a gate still decides the
-    /// Item its follow-up waits, and under the write guard too.
+    /// so is an Item a gate left out (Plan 3B, Review Focus 5); an Item a gate still decides
+    /// ends on its merge too, with its own line (issue #133).
     #[test]
-    fn a_merged_read_waits_for_the_gate_but_under_show_only_or_left_out() {
+    fn a_merged_read_ends_the_item_but_follows_up_only_an_admitted_one() {
         use Admission::{Admitted, LeftOut, WaitsForAGate};
         for other in [OtherPrs::Follow, OtherPrs::MergeOnly, OtherPrs::ShowOnly] {
             assert_eq!(
                 merged_step(true, other, WaitsForAGate),
-                MergedStep::WaitsForTheGate
+                MergedStep::EndedOnGitHub
             );
             assert_eq!(merged_step(true, other, Admitted), MergedStep::FollowUp);
             assert_eq!(merged_step(true, other, LeftOut), MergedStep::LineOnly);
@@ -3061,7 +3064,7 @@ mod tests {
         );
         assert_eq!(
             merged_step(false, OtherPrs::MergeOnly, WaitsForAGate),
-            MergedStep::WaitsForTheGate
+            MergedStep::EndedOnGitHub
         );
         assert_eq!(
             merged_step(false, OtherPrs::ShowOnly, WaitsForAGate),

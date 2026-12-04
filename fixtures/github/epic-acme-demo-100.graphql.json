@@ -28,29 +28,6 @@
                     "state": "OPEN",
                     "repository": {
                       "nameWithOwner": "acme/demo"
-                    },
-                    "subIssues": {
-                      "pageInfo": {
-                        "hasNextPage": false
-                      },
-                      "nodes": [
-                        {
-                          "number": 103,
-                          "title": "Invoice PDF",
-                          "state": "OPEN",
-                          "repository": {
-                            "nameWithOwner": "acme/demo"
-                          }
-                        },
-                        {
-                          "number": 104,
-                          "title": "Invoice numbering",
-                          "state": "CLOSED",
-                          "repository": {
-                            "nameWithOwner": "acme/demo"
-                          }
-                        }
-                      ]
                     }
                   },
                   {
@@ -59,12 +36,6 @@
                     "state": "OPEN",
                     "repository": {
                       "nameWithOwner": "acme/demo"
-                    },
-                    "subIssues": {
-                      "pageInfo": {
-                        "hasNextPage": false
-                      },
-                      "nodes": []
                     }
                   }
                 ]

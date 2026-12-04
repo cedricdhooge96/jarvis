@@ -217,7 +217,7 @@ async fn a_missing_view_is_a_permanent_error_with_the_scripts_words() {
 }
 
 #[tokio::test]
-async fn an_epic_scope_reads_two_levels_of_sub_issues_once_each() {
+async fn an_epic_scope_reads_one_level_of_sub_issues_and_none_of_theirs() {
     let fake = fake_serving(&["epic-acme-demo-100.graphql.json"]);
     let scope = Source::Epic {
         reference: "acme/demo#100".to_owned(),
@@ -231,8 +231,6 @@ async fn an_epic_scope_reads_two_levels_of_sub_issues_once_each() {
         [
             (demo.clone(), Some(100), "Billing v2".to_owned()),
             (demo.clone(), Some(101), "Invoices".to_owned()),
-            (demo.clone(), Some(103), "Invoice PDF".to_owned()),
-            (demo.clone(), Some(104), "Invoice numbering".to_owned()),
             (demo, Some(102), "Payment reminders".to_owned()),
         ]
     );
@@ -243,7 +241,7 @@ async fn an_epic_scope_reads_two_levels_of_sub_issues_once_each() {
 }
 
 /// GitHub answers `null` for a sub-issue the token cannot see (one in a private repository);
-/// the read skips it at either level.
+/// the read skips it.
 #[tokio::test]
 async fn an_epic_skips_a_sub_issue_the_token_cannot_see() {
     let fake = fake_serving(&["epic-acme-demo-300.graphql.json"]);
@@ -258,8 +256,7 @@ async fn an_epic_skips_a_sub_issue_the_token_cannot_see() {
         keys(&read),
         [
             (demo.clone(), Some(300), "Exports".to_owned()),
-            (demo.clone(), Some(301), "Export CSV".to_owned()),
-            (demo, Some(302), "Export headers".to_owned()),
+            (demo, Some(301), "Export CSV".to_owned()),
         ]
     );
 }

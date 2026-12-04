@@ -3834,8 +3834,9 @@ fn closed_read(id: &ItemId, item: &mut Item, began_at: Option<u64>, now: &Timest
 /// [`pr_merge::CHERRY_PICK_MERGED`], the clean up ([`merge_clean_up`], only where
 /// [`follow::merged_step`] runs the follow-up; else the Worker's stop alone) and `done`. Else by
 /// [`follow::merged_step`]: another's PR under `showOnly`, or a left-out Item's, the line
-/// [`follow::MERGED_SHOWN`] and `done` only; before the gate's Yes `next`
-/// [`follow::MERGE_FOLLOW_UP_WAITS`], a Run-blocked Item's kept; else the follow-up, each half by
+/// [`follow::MERGED_SHOWN`] and `done` only; before the gate's Yes the line
+/// [`follow::MERGED_ON_GITHUB`] and `done` only (issue #133: a Run-blocked Item too); else the
+/// follow-up, each half by
 /// its own landed line or
 /// Question ([`merge_follow_up`]). A Worker still live on the merged PR is stopped (the
 /// cherry-pick's restart stops the old one itself).
@@ -3892,13 +3893,18 @@ fn merged_read(
         item.next = Some(String::new());
     } else {
         match step {
-            MergedStep::LineOnly => work.extend(merged_line_only(id, item, began_at, now)),
-            // A Run-blocked Item keeps why it is blocked, so it stays read: the Yes reads it
-            // again (Ruling 3B-P11).
-            MergedStep::WaitsForTheGate if item.class == Class::Blocked => {}
-            MergedStep::WaitsForTheGate => {
-                item.next = Some(follow::MERGE_FOLLOW_UP_WAITS.to_owned());
-            }
+            MergedStep::LineOnly => work.extend(merged_line_only(
+                (id, item),
+                follow::MERGED_SHOWN,
+                began_at,
+                now,
+            )),
+            MergedStep::EndedOnGitHub => work.extend(merged_line_only(
+                (id, item),
+                follow::MERGED_ON_GITHUB,
+                began_at,
+                now,
+            )),
             MergedStep::FollowUp => {
                 // The own steps after the merge run first (P4 Task 5): their pass reads the PR
                 // again, and this arm follows it up then; one that failed (or a gate's Stop)
@@ -3955,17 +3961,18 @@ fn merged_read(
     })
 }
 
-/// A merged PR another's `showOnly` repository shows (3A-U1), or a left-out Item's (Plan 3B):
-/// the Worker stopped, the line [`follow::MERGED_SHOWN`] once and `done`, nothing else (no
+/// A merged PR another's `showOnly` repository shows (3A-U1), a left-out Item's (Plan 3B), or
+/// an Item no card has admitted yet (issue #133): the Worker stopped, `line` once
+/// ([`follow::MERGED_SHOWN`] or [`follow::MERGED_ON_GITHUB`]) and `done`, nothing else (no
 /// card move, no "Part of", no cherry-pick; a resume re-sends nothing: Ruling 3B-P10).
 fn merged_line_only(
-    id: &ItemId,
-    item: &mut Item,
+    (id, item): (&ItemId, &mut Item),
+    line: &str,
     began_at: Option<u64>,
     now: &Timestamp,
 ) -> Option<Work> {
     let stop = stop_live(id, item);
-    item.add_once(now, follow::MERGED_SHOWN.to_owned(), began_at);
+    item.add_once(now, line.to_owned(), began_at);
     item.class = Class::Done;
     item.next = Some(String::new());
     stop
