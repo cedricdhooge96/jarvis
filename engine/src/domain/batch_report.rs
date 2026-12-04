@@ -31,10 +31,11 @@
 //!   three counts, the user's decisions on its Items (start cards, plan cards, QA plans, MERGE?
 //!   cards) and their median wait, the agents' sessions (the session logs' record) and
 //!   escalations (each route's count), the usage (the five-hour window's peak and the week's
-//!   rise while it ran, [`UsageMarks`]), one row per Item that ended (its PR, a blocked one's
-//!   reason, an Item done without a PR's why and writes, issue #90; the cell its Worker last
-//!   ran on and whether it is above the ceiling, counted as the batch's check, issue #107), and
-//!   each worktree left
+//!   rise while it ran, [`UsageMarks`]), the tokens of its Items' agent sessions (issue #96,
+//!   `token_use`), one row per Item that ended (its tokens and each step's, its PR, a blocked
+//!   one's reason, an Item done without a PR's why and writes, issue #90; the cell its Worker
+//!   last ran on and whether it is above the ceiling, counted as the batch's check, issue #107),
+//!   and each worktree left
 //!   behind (a clean-up card's Keep, or a clean up that could
 //!   not run).
 //! - **The counts** ([`counts`]) each batch's chip reads (Ruling R15): its Items, those that
@@ -64,6 +65,7 @@ use super::question::Question;
 use super::repo_settings::bounds_of;
 use super::routing::{Route, Tier, above_ceiling};
 use super::start_card::{self, Admission};
+use super::token_use::{StepTokens, per_step};
 use super::worker::WorkerName;
 use super::workspace::{Batch, BatchState, Source, Usage};
 
@@ -153,6 +155,11 @@ pub struct ReportRow {
     /// Whether `ranOn` is above its repository's ceiling as it stands now
     /// (`routing::above_ceiling`).
     pub above_limit: bool,
+    /// The tokens its agent sessions used (issue #96, `token_use`); 0 when none was read.
+    #[ts(type = "number")]
+    pub tokens: u64,
+    /// Those tokens per step, in the flow's order, each step with some.
+    pub steps: Vec<StepTokens>,
 }
 
 /// What a done batch came to (board 6.3).
@@ -186,6 +193,9 @@ pub struct BatchReport {
     pub above_limit: u32,
     /// The usage while it ran; `null` when none was read.
     pub usage: Option<UsagePeak>,
+    /// The tokens of its rows' Items (issue #96).
+    #[ts(type = "number")]
+    pub tokens: u64,
     /// One line per Item that ended.
     pub items: Vec<ReportRow>,
     /// What it left behind: each worktree kept, by its folder.
@@ -851,6 +861,8 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
                 ran_on,
                 above_limit: ran_on
                     .is_some_and(|tier| above_ceiling(tier, &bounds_of(inbox, &item.repo))),
+                tokens: item.tokens.total(),
+                steps: per_step(&item.tokens),
             })
         })
         .collect();
@@ -899,6 +911,10 @@ fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) 
             .sum(),
         above_limit: count(rows.iter().filter(|row| row.above_limit).count()),
         usage: batch.usage_marks.and_then(UsageMarks::peak),
+        tokens: rows
+            .iter()
+            .map(|row| row.tokens)
+            .fold(0, u64::saturating_add),
         items: rows,
         left_behind: left_behind(state, &each),
     }

@@ -2,6 +2,7 @@
 import type { ItemId } from "./ItemId";
 import type { ReportOutcome } from "./ReportOutcome";
 import type { ReportPr } from "./ReportPr";
+import type { StepTokens } from "./StepTokens";
 import type { Tier } from "./Tier";
 
 /**
@@ -43,4 +44,12 @@ ranOn: Tier | null,
  * Whether `ranOn` is above its repository's ceiling as it stands now
  * (`routing::above_ceiling`).
  */
-aboveLimit: boolean, };
+aboveLimit: boolean, 
+/**
+ * The tokens its agent sessions used (issue #96, `token_use`); 0 when none was read.
+ */
+tokens: number, 
+/**
+ * Those tokens per step, in the flow's order, each step with some.
+ */
+steps: Array<StepTokens>, };

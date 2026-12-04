@@ -3333,12 +3333,16 @@ fn the_hud_merge_merges_an_approved_pr_at_the_read_head() {
 
     assert!(reads_pr_31(&taken.work), "{:?}", taken.work);
     let pressed = taken.state.unwrap();
-    assert!(lines_of(&pressed, ITEM_15).contains(&crate::domain::pr_actions::merge_asked(
-        &ready.head_oid[..12]
-    )));
+    assert!(
+        lines_of(&pressed, ITEM_15).contains(&crate::domain::pr_actions::merge_asked(
+            &ready.head_oid[..12]
+        ))
+    );
     let mut inbox = inbox.clone();
     inbox.extend(taken.inbox);
-    let work = apply_at(&pressed, &inbox, &open(ready.clone())).unwrap().work;
+    let work = apply_at(&pressed, &inbox, &open(ready.clone()))
+        .unwrap()
+        .work;
     assert!(
         matches!(work.as_slice(), [Work::Merge { order, .. }] if order.head == ready.head_oid),
         "{work:?}"
@@ -3376,7 +3380,7 @@ fn the_hud_merge_is_refused_on_a_pr_that_is_not_approved() {
 
     let taken = taken_patch(&state, &inbox, &doc_id, &merge);
 
-    assert!(taken.work.is_empty());
+    assert_eq!(taken.work, Vec::new());
     assert_eq!(
         taken.inbox.values().find_map(note_of),
         Some(crate::domain::pr_actions::NOT_READY)
@@ -7470,8 +7474,7 @@ fn a_push_refused_for_new_commits_on_the_pr_branch_merges_them_once() {
     let round = item_of(&pushing).pr.clone().unwrap().open_round.unwrap();
     assert_eq!(round.replies.len(), 1, "the reply still waits");
 
-    let blocked = apply_at(&pushing, &inbox, &refused("[rejected] (non-fast-forward)"))
-        .unwrap();
+    let blocked = apply_at(&pushing, &inbox, &refused("[rejected] (non-fast-forward)")).unwrap();
     assert!(blocked.work.is_empty(), "no second merge");
     let blocked = blocked.state.unwrap();
     assert_eq!(item_of(&blocked).class, Class::Blocked);
@@ -7517,7 +7520,7 @@ fn a_pr_branch_that_does_not_fetch_blocks_with_the_reason() {
     )
     .unwrap();
 
-    assert!(failed.work.is_empty());
+    assert_eq!(failed.work, Vec::new());
     let failed = failed.state.unwrap();
     assert_eq!(item_of(&failed).class, Class::Blocked);
     assert_eq!(

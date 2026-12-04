@@ -965,6 +965,11 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub no_code: Option<super::worker::NoCodeReport>,
+    /// Engine-only (issue #96, `domain::token_use`): the tokens its agent sessions used, per
+    /// step, read from their transcripts. Its batch's report shows them.
+    #[serde(default, skip_serializing_if = "super::token_use::TokenUse::is_empty")]
+    #[ts(skip)]
+    pub tokens: super::token_use::TokenUse,
     /// When the rating was made; a later run reuses it while the issue is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

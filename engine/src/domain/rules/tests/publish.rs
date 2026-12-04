@@ -1014,14 +1014,27 @@ fn a_branch_read_that_fails_blocks() {
     );
 }
 
-/// A fix round's push onto its PR's branch is no first push: a refusal there blocks as before.
+/// A fix round's push onto its PR's branch is no first push: a refusal there reads no branch. Since
+/// issue #128 a refusal for the PR branch's new commits fetches that branch (`pr_branch`), and any
+/// other refusal blocks as before.
 #[test]
 fn a_refusal_with_a_pr_reads_no_branch() {
     let (mut state, inbox) = pushing();
     state.items.get_mut(&item_id(ITEM)).unwrap().pr = Some(crate::domain::item::Pr::opened(40));
 
-    let blocked = apply_at(&state, &inbox, &refused("[rejected] (non-fast-forward)")).unwrap();
+    let moved = apply_at(&state, &inbox, &refused("[rejected] (non-fast-forward)")).unwrap();
+    let blocked = apply_at(
+        &state,
+        &inbox,
+        &refused("[remote rejected] (protected branch hook declined)"),
+    )
+    .unwrap();
 
+    assert!(
+        matches!(moved.work.as_slice(), [Work::FetchBase { .. }]),
+        "{:?}",
+        moved.work
+    );
     assert_eq!(blocked.work, Vec::new());
     assert_eq!(item_of(&blocked.state.unwrap()).class, Class::Blocked);
 }

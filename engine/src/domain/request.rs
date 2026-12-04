@@ -463,6 +463,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         research: None,
         brainstorm: None,
         no_code: None,
+        tokens: super::token_use::TokenUse::default(),
         step_ask: None,
         granted_steps: Vec::new(),
         retried_steps: Vec::new(),

@@ -103,13 +103,18 @@ mod tests {
     fn a_refusal_for_other_commits_has_new_commits_and_another_has_not() {
         assert!(has_new_commits("[rejected] (non-fast-forward)"));
         assert!(has_new_commits("[rejected] (fetch first)"));
-        assert!(!has_new_commits("[remote rejected] (protected branch hook declined)"));
+        assert!(!has_new_commits(
+            "[remote rejected] (protected branch hook declined)"
+        ));
     }
 
     #[test]
     fn the_merge_is_sent_once_per_round_and_per_retry() {
         let branch = "gh-12";
-        assert!(!merged_once(&item_with(&["fix sent: review @ 0123456789ab"]), branch));
+        assert!(!merged_once(
+            &item_with(&["fix sent: review @ 0123456789ab"]),
+            branch
+        ));
         assert!(merged_once(
             &item_with(&["fix sent: review @ 0123456789ab", &merge_sent(branch)]),
             branch

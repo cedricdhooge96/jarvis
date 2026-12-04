@@ -41,8 +41,8 @@ use crate::store::{Snapshot, StoreError};
 pub use event::{
     BatchView, ClassLabels, CloneState, CloneView, DeviceView, ErrorCode, Event, FirstLaunchView,
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
-    PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView, ServeView, SnapshotFrame,
-    SourcePreview, TailscaleView,
+    PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView, ServeView,
+    SnapshotFrame, SourcePreview, TailscaleView,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
 pub use gateway_req::GatewayReqId;
@@ -50,9 +50,10 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (46: issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
-/// `ItemView.prRead`, the newest read of its PR (its time and error); 45 was issue #107, the
-/// `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions"; 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
+/// (47: issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
+/// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
+/// (`StepTokens`), read from the agent sessions' transcripts; 45 was issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
+/// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
 /// `ranOn` and `aboveLimit`, the report's `aboveLimit`; 43 was issue #114, the `settings` doc's
 /// `keepWorktrees`; 42 was issue #139, a QA test's `by`: `person` for a test the automated QA run cannot do, which
 /// it skips and the card shows as one a person runs; 41 was issue #130, the Setup row
@@ -74,7 +75,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 46;
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -256,6 +257,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.changed_paths = None;
     item.qa_decision = None;
     item.left_blocked = false;
+    item.tokens = crate::domain::token_use::TokenUse::default();
     item.route = None;
     item.plan = None;
     if let Some(worker) = item.worker.as_mut() {
@@ -662,7 +664,10 @@ fn item_views(
                         .worker
                         .as_ref()
                         .and_then(|_| live.sessions.get(id).copied()),
-                    pr_read: item.pr.as_ref().and_then(|_| live.pr_reads.get(id).cloned()),
+                    pr_read: item
+                        .pr
+                        .as_ref()
+                        .and_then(|_| live.pr_reads.get(id).cloned()),
                 },
             )
         })
@@ -2755,6 +2760,16 @@ mod tests {
         (
             45,
             "85a9d27cfdc5009598d61cf4e5355d0e2b5ace4567de2b43247ff03c4f7a2ae8",
+        ),
+        // Issue #96: the report's tokens per Item and per step.
+        (
+            46,
+            "2d0d945516e1d2b4c4a14068c7e28c1ad62637d67dfd544babebd0f63b48cbf9",
+        ),
+        // Issue #128: the commands `readPr` and `mergePr`, and `ItemView.prRead`.
+        (
+            47,
+            "ded73295cdb549d46e6130f1262203163c1800b760825f81132ceceafe435079",
         ),
     ];
 

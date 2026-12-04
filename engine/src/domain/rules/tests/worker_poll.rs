@@ -179,6 +179,7 @@ fn a_working_idle_row_whose_transcript_never_came_takes_the_no_result_path() {
                 last_text: None,
                 pending: None,
                 ended: false,
+                ..TranscriptTail::default()
             }),
             needs: None,
         },
@@ -219,6 +220,7 @@ fn a_working_idle_row_whose_tail_did_not_end_changes_nothing() {
                     last_text: last_text.map(str::to_owned),
                     pending: None,
                     ended: false,
+                    ..TranscriptTail::default()
                 }),
                 needs: None,
             },
@@ -330,4 +332,48 @@ fn a_working_row_frees_a_worker_blocked_on_its_attach_question() {
             .values()
             .any(|q| matches!(q, Question::Permission { rule: None, .. }))
     );
+}
+
+/// Issue #96: a poll's read counts its tokens on the step the Item is on, a read counted from
+/// another time than the Item's counts nothing, and the next read counts from the newest time.
+#[test]
+fn a_reads_tokens_count_once_on_the_items_step() {
+    let (state, inbox) = running();
+    let booting = |tokens: u64, since: Option<&str>, to: &str| {
+        worker_result(
+            "acme-demo-15",
+            WorkerEvent::Row {
+                row: Some(row_of("working", Some("idle"), None)),
+                tail: Some(TranscriptTail {
+                    found: true,
+                    tokens,
+                    since: since.map(str::to_owned),
+                    counted_to: Some(to.to_owned()),
+                    ..TranscriptTail::default()
+                }),
+                needs: None,
+            },
+        )
+    };
+    let (t1, t2) = ("2026-12-03T10:00:00.000Z", "2026-12-03T10:05:00.000Z");
+
+    let first = apply_at(&state, &inbox, &booting(500, None, t1))
+        .unwrap()
+        .state
+        .unwrap();
+    let item = &first.items[&item_id("acme-demo-15")];
+    let step = crate::domain::token_use::step_of(&first, &inbox, item);
+    assert_eq!(item.tokens.steps.get(&step), Some(&500));
+    assert_eq!(item.tokens.counted_to.as_deref(), Some(t1));
+
+    assert_eq!(
+        apply_at(&first, &inbox, &booting(500, None, t1)),
+        None,
+        "the same read again counts nothing"
+    );
+    let second = apply_at(&first, &inbox, &booting(300, Some(t1), t2))
+        .unwrap()
+        .state
+        .unwrap();
+    assert_eq!(second.items[&item_id("acme-demo-15")].tokens.total(), 800);
 }

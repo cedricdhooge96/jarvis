@@ -1487,6 +1487,12 @@ mod worker_forms {
     pub const LIFETIME: Duration = Duration::from_secs(3600);
     /// The version every transcript entry names.
     const VERSION: &str = "2.1.318";
+    /// Each assistant message's `usage`, in the real format's keys (issue #96): its `*_tokens`
+    /// sum to 1 000.
+    const USAGE: &str = r#"{"input_tokens": 10, "cache_creation_input_tokens": 90,
+        "cache_read_input_tokens": 800, "output_tokens": 100,
+        "cache_creation": {"ephemeral_5m_input_tokens": 90, "ephemeral_1h_input_tokens": 0},
+        "service_tier": "standard"}"#;
     /// `late-row`'s wait before the row shows.
     const LATE_ROW: Duration = Duration::from_secs(15);
     /// The `tool_result` a resume writes for a call the transcript left open: 2.1.318's
@@ -2789,9 +2795,12 @@ mod worker_forms {
 
         /// One assistant message, as the real tool writes it: each content block its own
         /// entry, all under the message's id; the last one carries the `stop_reason`
-        /// (`tool_use` when it is a call, else `end_turn`), the others none.
+        /// (`tool_use` when it is a call, else `end_turn`), the others none. Each entry carries
+        /// the message's same `usage` ([`USAGE`], 1 000 tokens a message), as the real tool's do
+        /// (issue #96).
         fn assistant(&mut self, content: &[Value]) -> io::Result<()> {
             let message = format!("msg_fake_{}", new_uuid().replace('-', ""));
+            let usage: Value = serde_json::from_str(USAGE).map_err(io::Error::other)?;
             for (at, block) in content.iter().enumerate() {
                 let stop = if at + 1 < content.len() {
                     Value::Null
@@ -2805,6 +2814,7 @@ mod worker_forms {
                     &json!({
                         "id": message, "type": "message", "role": "assistant",
                         "model": "claude-fake", "content": [block], "stop_reason": stop,
+                        "usage": usage,
                     }),
                 )?;
             }

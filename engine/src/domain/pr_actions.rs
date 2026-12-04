@@ -36,7 +36,8 @@ pub(crate) const NOT_READY: &str =
 pub(crate) const MERGE_IS_OFF: &str = "not merged: the flow's Merge step is switched off";
 
 /// The note of a `mergePr` before Jarvis read the PR's head.
-pub(crate) const HEAD_NOT_READ: &str = "not merged: the PR's head is not read yet: read the PR again";
+pub(crate) const HEAD_NOT_READ: &str =
+    "not merged: the PR's head is not read yet: read the PR again";
 
 /// The lead of the line [`merge_asked`].
 const MERGE_ASKED: &str = "merge asked from the HUD @ ";
@@ -124,7 +125,13 @@ pub(crate) fn take_merge(
     if !matches!(item.class, Class::InReview | Class::CherryPick) || !may_merge(item) {
         return Err(NOT_READY);
     }
-    let head12: String = pr.head.as_deref().ok_or(HEAD_NOT_READ)?.chars().take(12).collect();
+    let head12: String = pr
+        .head
+        .as_deref()
+        .ok_or(HEAD_NOT_READ)?
+        .chars()
+        .take(12)
+        .collect();
     let number = pr.number;
     if let Some(item) = next.items.get_mut(id) {
         item.add_line(now, merge_asked(&head12));
