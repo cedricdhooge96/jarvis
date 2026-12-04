@@ -163,11 +163,15 @@ The map: <https://claude.ai/artifact/6AitY5nLiLfGc8EK8hph9F>. The canvas: "Jarvi
   newest 500 lines.
 - **Old helper binaries.** The helper installs in place by rename (`wsl.rs`, `ssh.rs`); only a
   `.new` file of a failed install can stay. Task 15 removes it; nothing else is needed.
+- **No cgroup scopes in this plan.** The design's per-Worker memory limit (`systemd-run --user
+  --scope`) depends on a fact nobody checked: that a user systemd runs in WSL and on the other
+  machines. It gets its own small plan after that check. The floors and the build limit of this
+  plan keep memory bounded without it.
 
 ## Order and owners
 
-- **Branch:** `feat/bounded-resources` from `feat/core-direction-design` (it holds the design).
-  Task 0 commits this plan there.
+- **Branch:** `feat/bounded-resources` from `main` at `832b010` (release 0.13.1), with the design
+  commit picked onto it. Task 0 commits this plan there.
 - **Tracks** (at most 3 building agents at once, `docs/dev-env.md`):
   - A · store and end paths: Task 2 → 3 → 4 → 5 (`store/mod.rs`, `rules.rs`).
   - B · helper: Task 6 → 7 (`host/protocol.rs`, `helper/`).
@@ -184,7 +188,7 @@ The map: <https://claude.ai/artifact/6AitY5nLiLfGc8EK8hph9F>. The canvas: "Jarvi
 
 ### Task 0: Commit the plan
 
-- [ ] **Step 1:** `git switch -c feat/bounded-resources` (from `feat/core-direction-design`).
+- [ ] **Step 1:** `git switch -c feat/bounded-resources origin/main`, then pick the design commit.
 - [ ] **Step 2:** Commit `docs/plans/2026-12-04-bounded-resources-plan.md` alone. Make
   `.superpowers/sdd/2026-12-04-bounded-resources-plan/progress.md` (local only) with the task list.
 
