@@ -13,6 +13,11 @@
 //! floor the work waits, its Items' waits go to the actor (`Live::waits`, "What holds work
 //! now"), and the room is read again every [`FRESH`]. Running work is never stopped. A machine
 //! whose room was never read, or that is not connected, holds nothing: its room is unknown.
+//!
+//! What a read leaves out (the helper's extra disk, the memory) is kept from the last read
+//! (`Room::after`) only while the data kept is younger than [`KEEP_LIMIT`]. A read that fails
+//! or does not answer forgets the machine's last read and tells the actor (`Roomed` with no
+//! room): the dispatch then treats the room as unknown, as the gate does.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -41,14 +46,21 @@ pub(crate) const FRESH: Duration = Duration::from_secs(15);
 /// How long one `room` call may take before it counts as no answer.
 const READ_LIMIT: Duration = Duration::from_secs(30);
 
+/// How old the data a read left out may be when it is kept from the last read: a few
+/// [`OFTEN`] periods. Older, it is unknown.
+pub(crate) const KEEP_LIMIT: Duration = Duration::from_mins(1);
+
 /// A tick may come a little before its period ends since the read it measures from; a read
 /// this close to due is due.
 const MARGIN: Duration = Duration::from_secs(1);
 
-/// One machine's last read, and when it began.
+/// One machine's last read: when it began, the room with what it kept, the folders it asked,
+/// and when the oldest data in it was read (`at`, or the read a kept disk came from).
 struct Read {
     at: Instant,
     room: Room,
+    asked: Vec<PathBuf>,
+    kept_from: Instant,
 }
 
 /// The machines' last reads, shared by [`follow`] and the executor's waits.
@@ -74,8 +86,8 @@ impl RoomGate {
         lock(&self.reads).get(host).map(|read| read.at)
     }
 
-    /// Reads machine `host`'s room now and tells the actor; none when it is not connected or
-    /// did not answer (its last read stays).
+    /// Reads machine `host`'s room now and tells the actor; none when it is not connected, or
+    /// did not answer (its last read is then forgotten).
     async fn read(&self, host: &HostName) -> Option<Room> {
         let target = self
             .hosts
@@ -98,28 +110,54 @@ impl RoomGate {
             Ok(Ok(read)) => read,
             Ok(Err(error)) => {
                 tracing::debug!(%host, %error, "the room read failed");
+                self.forget(host).await;
                 return None;
             }
             Err(_) => {
                 tracing::debug!(%host, "the room read did not answer in time");
+                self.forget(host).await;
                 return None;
             }
         };
         let room = {
             let mut reads = lock(&self.reads);
-            let room = read.after(reads.get(host).map(|before| &before.room), &folders);
+            let before = reads
+                .get(host)
+                .filter(|before| may_keep(before.kept_from, at));
+            let room = read
+                .clone()
+                .after(before.map(|b| (&b.room, b.asked.as_slice())), &folders);
+            // Something kept: the data is as old as the read it came from.
+            let kept_from = match before {
+                Some(before) if room != read => before.kept_from,
+                _ => at,
+            };
             reads.insert(
                 host.clone(),
                 Read {
                     at,
                     room: room.clone(),
+                    asked: folders,
+                    kept_from,
                 },
             );
             room
         };
         // The actor gone: the engine is ending, and nothing reads the room any more.
-        let _ = self.results.room_read(host.clone(), room.clone()).await;
+        let _ = self
+            .results
+            .room_read(host.clone(), Some(room.clone()))
+            .await;
         Some(room)
+    }
+
+    /// Forgets machine `host`'s last read after a read that failed, and tells the actor its
+    /// room is unknown, when there was one.
+    async fn forget(&self, host: &HostName) {
+        if forget(&self.reads, host) {
+            // The actor gone: the engine is ending.
+            let _ = self.results.room_read(host.clone(), None).await;
+        }
     }
 
     /// Machine `host`'s room, read again first when the last read is older than [`FRESH`].
@@ -207,6 +245,16 @@ fn is_due(at: Option<Instant>, every: Duration, now: Instant) -> bool {
     at.is_none_or(|at| now.saturating_duration_since(at) + MARGIN >= every)
 }
 
+/// Whether data read at `from` may still be kept at `now` ([`KEEP_LIMIT`]).
+fn may_keep(from: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(from) < KEEP_LIMIT
+}
+
+/// Removes machine `host`'s last read from `reads`; whether there was one.
+fn forget(reads: &Mutex<BTreeMap<HostName, Read>>, host: &HostName) -> bool {
+    lock(reads).remove(host).is_some()
+}
+
 /// The reads' lock; a panic while it was held left whole entries.
 fn lock(
     reads: &Mutex<BTreeMap<HostName, Read>>,
@@ -227,5 +275,36 @@ mod tests {
         assert!(is_due(Some(at), OFTEN, at + Duration::from_millis(14_500)));
         assert!(!is_due(Some(at), SELDOM, at + OFTEN));
         assert!(is_due(Some(at), SELDOM, at + SELDOM));
+    }
+
+    /// Fix round 1 (I1): what a read left out is taken from the last read only while the data
+    /// kept is younger than a minute, so a chain of reads that leave a disk out ends.
+    #[test]
+    fn what_a_read_left_out_is_kept_a_minute_at_most() {
+        let at = Instant::now();
+        assert!(may_keep(at, at + Duration::from_secs(45)));
+        assert!(!may_keep(at, at + KEEP_LIMIT));
+        assert!(!may_keep(at, at + SELDOM));
+    }
+
+    /// Fix round 1 (I1): a read that fails forgets the machine's last read, so the dispatch
+    /// treats its room as unknown as the gate does; one never read has nothing to forget.
+    #[test]
+    fn a_failed_read_forgets_the_last_read() -> Result<(), Box<dyn std::error::Error>> {
+        let host = HostName::new("build-box")?;
+        let reads = Mutex::new(BTreeMap::new());
+        assert!(!forget(&reads, &host), "nothing to tell");
+        lock(&reads).insert(
+            host.clone(),
+            Read {
+                at: Instant::now(),
+                room: Room::default(),
+                asked: Vec::new(),
+                kept_from: Instant::now(),
+            },
+        );
+        assert!(forget(&reads, &host));
+        assert!(lock(&reads).is_empty());
+        Ok(())
     }
 }

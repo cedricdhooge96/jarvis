@@ -666,10 +666,10 @@ pub(crate) fn room_view(room: &Room) -> RoomView {
             .iter()
             .map(|disk| disk.free)
             .min()
-            .map_or(0, |free| rounded(free, 1_000_000_000)),
+            .map(|free| rounded(free, 1_000_000_000)),
         memory_free_tenths_gb: room
             .memory
-            .map_or(0, |memory| rounded(memory.available, 100_000_000)),
+            .map(|memory| rounded(memory.available, 100_000_000)),
         low: room::low(room).is_some(),
     }
 }
@@ -1769,7 +1769,7 @@ mod tests {
         };
         let mut facts = HostFacts::default();
         facts.apply(HostEvent::StateChanged(host.clone(), HostState::Ok));
-        facts.apply(HostEvent::Roomed(host.clone(), room));
+        facts.apply(HostEvent::Roomed(host.clone(), Some(room)));
         let live = Live {
             hosts: [(host.clone(), facts)].into(),
             waits: [(id.clone(), StartWait::Disk)].into(),
@@ -1782,8 +1782,8 @@ mod tests {
         assert_eq!(
             frame.hosts[0].room,
             Some(super::RoomView {
-                disk_free_gb: 9,
-                memory_free_tenths_gb: 63,
+                disk_free_gb: Some(9),
+                memory_free_tenths_gb: Some(63),
                 low: true
             })
         );
@@ -1802,6 +1802,19 @@ mod tests {
         assert_eq!(frame.item_views[id].waits, Some(StartWait::Disk));
         assert!(item.worker.is_some(), "a running Item's own work waits");
 
+        // R8: a room whose disk and memory were not read shows none of them, never 0 GB.
+        assert_eq!(
+            super::room_view(&Room::default()),
+            super::RoomView {
+                disk_free_gb: None,
+                memory_free_tenths_gb: None,
+                low: false
+            }
+        );
+        // I1: a read that failed is unknown, as before any read.
+        let mut failed = live.hosts[&host].clone();
+        failed.apply(HostEvent::Roomed(host.clone(), None));
+        assert_eq!(failed.room, None);
         let unread = to_wire(snapshot, &Live::default());
         assert_eq!(unread.hosts[0].room, None, "no read yet");
         assert_eq!(unread.holds, Vec::new());
@@ -2907,7 +2920,7 @@ mod tests {
         // Bounded resources: `StartWait` `disk` and `memory`, `HostView.room` (`RoomView`).
         (
             49,
-            "db44774e4620bde9d1bbe786bbf6b9e4659effa4d90181fa569038a06abd5475",
+            "182a85fd70d2f553362eddf76f0ea255e255a890a4561bb70599b60f4470a1e4",
         ),
     ];
 

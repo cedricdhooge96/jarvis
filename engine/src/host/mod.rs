@@ -116,8 +116,8 @@ pub enum HostEvent {
     Greeted(HostName, String),
     /// The host's room was read (bounded resources, `work::room`): the free disk under its clone
     /// folders and its free memory, what a read left out carried from the last one
-    /// (`Room::after`).
-    Roomed(HostName, Room),
+    /// (`Room::after`); none when a read failed or did not answer: its room is unknown.
+    Roomed(HostName, Option<Room>),
 }
 
 impl HostEvent {
@@ -183,7 +183,7 @@ impl HostFacts {
             HostEvent::Authed(_, auth) => self.auth = Some(auth),
             HostEvent::Scanned(_, scan) => self.scan = scan,
             HostEvent::Greeted(_, os) => self.os = Some(os),
-            HostEvent::Roomed(_, room) => self.room = Some(room),
+            HostEvent::Roomed(_, room) => self.room = room,
         }
     }
 }

@@ -6,8 +6,9 @@
 //! The disk floor is the smaller of [`DISK_FLOOR_BYTES`] and [`DISK_FLOOR_PERCENT`] of the disk,
 //! on each folder read (a 64 GB disk would else wait for ever); the memory floor is
 //! [`MEMORY_FLOOR_BYTES`] available, or high memory pressure. A disk or the memory a read left
-//! out is unknown, never room and never low: [`Room::after`] keeps the last read of each one
-//! a new read left out (in WSL the Windows drive, before the helper's background read lands).
+//! out is unknown, never room and never low: [`Room::after`] keeps the last read of a disk the
+//! helper added beyond the folders asked (in WSL the Windows drive, before the helper's
+//! background read lands) and of the memory; a folder no read asks for any more is gone.
 
 use std::path::{Path, PathBuf};
 
@@ -120,20 +121,27 @@ pub(crate) fn low(room: &Room) -> Option<Low> {
 
 impl Room {
     /// This read of the folders `asked`, with what it left out taken from `before`, the last
-    /// read: a disk `before` held that this read neither asked nor answered (in WSL the
-    /// Windows drive, which the helper reads in the background), and the memory when this read
-    /// has none. A folder asked and not answered is left out: its disk is unknown. So a read
-    /// that leaves a disk out never lifts a hold that disk made, and makes none.
+    /// read and the folders it asked: a disk `before` held that neither read asked and this
+    /// one did not answer (the helper's own extra disk: in WSL the Windows drive, which it
+    /// reads in the background), and the memory when this read has none. A folder asked and
+    /// not answered is left out: its disk is unknown. A folder no read asks for any more (its
+    /// clones moved) is gone. So a read that leaves a disk out never lifts a hold that disk
+    /// made, and makes none; how long a kept read may live is the caller's
+    /// (`work::room`'s limit).
     #[must_use]
-    pub fn after(mut self, before: Option<&Self>, asked: &[PathBuf]) -> Self {
-        let Some(before) = before else {
+    pub fn after(mut self, before: Option<(&Self, &[PathBuf])>, asked: &[PathBuf]) -> Self {
+        let Some((before, asked_before)) = before else {
             return self;
         };
         let answered = |folder: &Path| self.disks.iter().any(|disk| disk.folder == folder);
         let kept: Vec<DiskRoom> = before
             .disks
             .iter()
-            .filter(|disk| !asked.contains(&disk.folder) && !answered(&disk.folder))
+            .filter(|disk| {
+                !asked.contains(&disk.folder)
+                    && !asked_before.contains(&disk.folder)
+                    && !answered(&disk.folder)
+            })
             .cloned()
             .collect();
         self.disks.extend(kept);
@@ -241,7 +249,7 @@ mod tests {
             ],
             memory: Some(memory(8 * GB, false)),
         };
-        let without_it = first.clone().after(Some(&full_drive), &asked);
+        let without_it = first.clone().after(Some((&full_drive, &asked)), &asked);
         assert_eq!(without_it.disks.len(), 2, "the drive's last read is kept");
         assert!(matches!(low(&without_it), Some(Low::Disk { .. })));
 
@@ -249,8 +257,22 @@ mod tests {
             disks: Vec::new(),
             memory: None,
         }
-        .after(Some(&first), &asked);
+        .after(Some((&first, &asked)), &asked);
         assert_eq!(unanswered.disks, Vec::new(), "an asked folder left out");
         assert_eq!(unanswered.memory, first.memory, "the memory's last read");
+    }
+
+    /// Fix round 1 (I1): only a disk the helper added beyond the folders asked (the WSL
+    /// Windows drive) is kept; a folder no read asks for any more (the clones moved) is gone,
+    /// so its full disk holds nothing.
+    #[test]
+    fn a_folder_no_longer_asked_for_holds_nothing() {
+        let old = [PathBuf::from("/home/user/old")];
+        let before = on_disk(disk("/home/user/old", 1, 500));
+        assert!(low(&before).is_some());
+        let new = [PathBuf::from("/home/user/new")];
+        let now = on_disk(disk("/home/user/new", 200, 500)).after(Some((&before, &old)), &new);
+        assert_eq!(low(&now), None);
+        assert_eq!(now.disks, vec![disk("/home/user/new", 200, 500)]);
     }
 }

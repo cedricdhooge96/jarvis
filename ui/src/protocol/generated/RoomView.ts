@@ -6,14 +6,14 @@
  */
 export type RoomView = { 
 /**
- * The free disk of its fullest clone folder, in whole GB (10^9 bytes); 0 when no disk
- * was read.
+ * The free disk of its fullest clone folder, in whole GB (10^9 bytes); none when no
+ * disk was read (never 0, which reads as a full disk).
  */
-diskFreeGb: number, 
+diskFreeGb: number | null, 
 /**
- * Its available memory, in tenths of a GB; 0 when the memory was not read.
+ * Its available memory, in tenths of a GB; none when the memory was not read.
  */
-memoryFreeTenthsGb: number, 
+memoryFreeTenthsGb: number | null, 
 /**
  * Whether its disk or its memory is under a floor: new work on it waits (DISK FULL, LOW
  * MEMORY).

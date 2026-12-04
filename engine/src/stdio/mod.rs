@@ -530,8 +530,9 @@ impl BatchResults {
     }
 
     /// Tells the actor host `host`'s room as just read (bounded resources, `work::room`), a live
-    /// fact of the host; `false` once the actor is gone.
-    pub(crate) async fn room_read(&self, host: HostName, room: Room) -> bool {
+    /// fact of the host, or (`None`) that a read failed and its room is unknown; `false` once
+    /// the actor is gone.
+    pub(crate) async fn room_read(&self, host: HostName, room: Option<Room>) -> bool {
         let event = HostEvent::Roomed(host, room);
         let message = Inbound::Engine(EngineMessage::HostChanged(Box::new(event)));
         self.0.send(message).await.is_ok()

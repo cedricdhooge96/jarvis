@@ -518,11 +518,11 @@ pub struct HostView {
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub struct RoomView {
-    /// The free disk of its fullest clone folder, in whole GB (10^9 bytes); 0 when no disk
-    /// was read.
-    pub disk_free_gb: u32,
-    /// Its available memory, in tenths of a GB; 0 when the memory was not read.
-    pub memory_free_tenths_gb: u32,
+    /// The free disk of its fullest clone folder, in whole GB (10^9 bytes); none when no
+    /// disk was read (never 0, which reads as a full disk).
+    pub disk_free_gb: Option<u32>,
+    /// Its available memory, in tenths of a GB; none when the memory was not read.
+    pub memory_free_tenths_gb: Option<u32>,
     /// Whether its disk or its memory is under a floor: new work on it waits (DISK FULL, LOW
     /// MEMORY).
     pub low: bool,
