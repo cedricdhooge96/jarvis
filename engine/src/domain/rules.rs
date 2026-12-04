@@ -9920,6 +9920,10 @@ struct RowRead<'a> {
 ///   (`BLOCKED:`, none) is Task 13's: nothing, nothing stored.
 /// - **Waits on the user** with no `waitingFor` word and no pending call in the tail: the turn
 ///   ended (claude 2.1.318 shows an ended turn `blocked`/`idle`), read as an end.
+/// - **A resume that ran**: once a resume's row was read busy (`ResumeTurn::working`), the
+///   ended turn read next is that resume's, acted on even when its text repeats the one acted
+///   on before (issue #143: the Worker asks its question again after the answer), never a
+///   Worker left `working` with its session idle and its queue waiting for a turn that ended.
 /// - **Waits on the user** otherwise: a wait Question (`waits`: a `permission` Question, with
 ///   no rule when none clears the call, or an input-wait `text` Question; `held_call::held`,
 ///   the tail's pending call else the job state's `needs`, tells a permission wait from an
@@ -10027,6 +10031,7 @@ fn worker_row(
             if turn(row) == Turn::Settled
                 && (worker.delivered || worker.resumed)
                 && !read.fix_turn_is_new()
+                && !read.resume_turn_ran()
                 && !planner::new_turn_seen(worker, read.plan())
                 && over_old_text =>
         {
@@ -10920,6 +10925,7 @@ impl WorkerRead<'_> {
         if self.last_result == Some(&hash)
             && !planner::acts_again(self.worker, self.plan(), self.now)
             && !self.fix_turn_is_new()
+            && !self.resume_turn_ran()
         {
             return None;
         }
@@ -11566,6 +11572,20 @@ impl WorkerRead<'_> {
             .as_mut()?;
         plan.resume_working = true;
         Some(patch)
+    }
+
+    /// Whether the Item's own Worker's last resume ran a turn (its row read busy since it
+    /// landed, `ResumeTurn::working`): the ended turn read now is that new turn, acted on even
+    /// when its text repeats the last one acted on (issue #143: the Worker asks its question
+    /// again after the answer). Its `ResumeTurn` goes once the turn is acted on, so the same
+    /// tail is not acted on twice.
+    fn resume_turn_ran(&self) -> bool {
+        self.worker.role.is_none()
+            && self
+                .worker
+                .resume_turn
+                .as_ref()
+                .is_some_and(|turn| turn.working)
     }
 
     /// Whether the Item's own Worker's ended turn read now is a fix round's new turn

@@ -1545,6 +1545,94 @@ fn an_answers_resume_that_ran_no_turn_on_an_ended_row_blocks_and_retry_sends_it_
     );
 }
 
+/// Issue #143: the answer's resume ran a turn (its row read busy), and that turn ended on the
+/// same text as the turn before it: the Worker asked its question again. The new turn is acted
+/// on (the question asked again, the Worker waits on the user), never left WORKING with the
+/// session idle and every later answer or message queued for a turn that already ended.
+#[test]
+fn an_answers_resume_whose_turn_repeats_the_question_asks_it_again() {
+    let (asked, inbox, _) = answered_in_review();
+    let relayed = apply_at(&asked, &inbox, &ended(FOOTER)).unwrap();
+    let mut inbox = inbox;
+    inbox.extend(relayed.inbox.clone());
+    let landed = apply_at(
+        &relayed.state.unwrap(),
+        &inbox,
+        &worker_result(
+            ITEM,
+            WorkerEvent::Resumed {
+                id: "fake-acme-demo-15".to_owned(),
+                session_id: "session-acme-demo-15".to_owned(),
+            },
+        ),
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    let busy = worker_result(
+        ITEM,
+        WorkerEvent::Row {
+            row: Some(row_of("working", Some("busy"), None)),
+            tail: None,
+            needs: None,
+        },
+    );
+    let runs = apply_at(&landed, &inbox, &busy).unwrap().state.unwrap();
+    assert!(
+        worker_of(&runs, ITEM)
+            .resume_turn
+            .as_ref()
+            .is_some_and(|turn| turn.working)
+    );
+
+    for row in [row_of("idle", Some("idle"), None), ended_row()] {
+        let patch =
+            apply_at(&runs, &inbox, &polled(row, FOOTER, None)).expect("the new turn is acted on");
+
+        assert_eq!(patch.asked.len(), 1, "{:?}", patch.work);
+        let next = patch.state.unwrap();
+        assert_eq!(worker_of(&next, ITEM).state, WorkerState::Blocked);
+        assert_eq!(worker_of(&next, ITEM).resume_turn, None);
+    }
+}
+
+/// Issue #143: an answer to the Worker's question that has to wait for the Worker's turn to end
+/// (the Worker works again) writes its history line when it is taken, once: the history shows
+/// the answer waits to be sent, never a last line "asked: …".
+#[test]
+fn an_answer_that_waits_for_the_workers_turn_writes_its_line_once() {
+    let (state, inbox) = reviewing(&[claude()]);
+    let asked = apply_at(&state, &inbox, &ended(FOOTER)).unwrap();
+    let qid = asked.asked[0].clone();
+    let mut asked = asked.state.unwrap();
+    asked
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .state = WorkerState::Working;
+    let (doc_id, answer) = answer_to(&asked, &qid, "Rewrite it without utils.html.");
+    let line = "answered: Rewrite it without utils.html. (waits for gh-15's turn to end)";
+
+    let taken = taken_patch(&asked, &inbox, &doc_id, &answer);
+
+    assert!(taken.inbox.is_empty(), "the answer stays queued");
+    let next = taken.state.unwrap();
+    assert_eq!(lines_of(&next, ITEM, line), 1);
+    assert_eq!(
+        item_of(&next).next.as_deref(),
+        Some("waits for gh-15's turn to end")
+    );
+    let mut queued = inbox.clone();
+    queued.insert(doc_id.clone(), answer.clone());
+    let again = in_context(&now(), &[], |ctx| {
+        take(&next, &queued, &doc_id, &answer, ctx, BoardCommit::Landed)
+    });
+    assert!(again.is_none(), "taken again: nothing new, {again:?}");
+}
+
 /// The Worker's free-text question of issue #143.
 const FOOTER: &str =
     "QUESTION: Do I keep the footer code as it is, or rewrite it without utils.html?";

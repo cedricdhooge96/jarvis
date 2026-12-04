@@ -15,7 +15,8 @@
 //! - **The per-Item queue** (Ruling 2B-P4): the untaken answers to the Item's Worker
 //!   Questions and its messages ([`queued`]), quoted as the user's words after the lead
 //!   ([`queue_text`], Ruling 2B-P13); each answer a delivery carries writes its history line
-//!   ([`answer_sent_line`], issue #143).
+//!   ([`answer_sent_line`], issue #143); an answer taken while the Worker's turn runs writes
+//!   its own line at once ([`answer_waits_line`]).
 //! - **The `qa:` lines** of a `qa` answer ([`qa_lines`], [`qa_answer_text`]) and of the QA
 //!   author's `none` ([`qa_none_text`]), and the lead of a message to a Worker that waits at
 //!   its open QA card ([`qa_wait_text`], issue #86).
@@ -135,6 +136,18 @@ pub(crate) fn sent_to(name: &WorkerName) -> String {
 #[must_use]
 pub(crate) fn answer_sent_line(answer: &str, name: &WorkerName) -> String {
     format!("answered: {} ({})", reply_line(answer), sent_to(name))
+}
+
+/// The history line of the user's `answer` to a Worker's Question taken while Worker `name`'s
+/// turn runs (issue #143): "answered: <its first sentence> (waits for <name>'s turn to end)".
+/// [`answer_sent_line`] follows once a Relay carries it.
+#[must_use]
+pub(crate) fn answer_waits_line(answer: &str, name: &WorkerName) -> String {
+    format!(
+        "answered: {} ({})",
+        reply_line(answer),
+        waits_for_turn(name)
+    )
 }
 
 /// The note and history line of a message that resumed a `failed` Worker (Ruling 2B-U4).

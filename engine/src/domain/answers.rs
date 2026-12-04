@@ -2372,7 +2372,7 @@ fn take_brainstorm(
     if ctx.write_guard {
         return nothing_sent(state, item_id, (id, doc), now);
     }
-    to_the_worker(state, item_id)
+    to_the_worker(state, item_id, None)
 }
 
 /// The Item of a Worker's `QUESTION:` (a Worker's `text` Question, or its `choice` of issue
@@ -2419,13 +2419,18 @@ fn to_the_items_worker(
     };
     // A clarify is taken bare, as on a Worker's `text` Question, whatever was answered.
     let note = if *clarify || !matches!(asked, Question::Qa { .. }) {
-        return to_a_workers_question(state, item, (id, doc), board, ctx);
+        let waiting = (!*clarify).then(|| WaitingAnswer {
+            answer,
+            asked_at: asked.asked_at(),
+            now,
+        });
+        return to_a_workers_question(state, item, (id, doc), board, ctx, waiting);
     } else if answered_before(inbox, id, question, asked) {
         SUPERSEDED
     } else if relay::qa_lines(answer).is_err() {
         relay::NOT_A_QA_RESULT
     } else {
-        return to_a_workers_question(state, item, (id, doc), board, ctx);
+        return to_a_workers_question(state, item, (id, doc), board, ctx, None);
     };
     Some(noted(id, doc, now, Some(note)))
 }
@@ -2434,13 +2439,15 @@ fn to_the_items_worker(
 /// (see [`take_answer`]): a clarify is taken with no note, with no live Run it is taken with
 /// [`NO_BATCH_IS_OPEN`], while a booting Run awaits its Board commit it waits; under the write
 /// guard it is taken at once with [`NOTHING_SENT`] ([`nothing_sent`]); else
-/// [`to_the_worker`].
+/// [`to_the_worker`], with `waiting` the answer's history line while it waits for the
+/// Worker's turn (issue #143).
 fn to_a_workers_question(
     state: &HudState,
     item: &ItemId,
     (id, doc): (&InboxId, &InboxDoc),
     board: BoardCommit,
     ctx: &WorkContext<'_>,
+    waiting: Option<WaitingAnswer<'_>>,
 ) -> Option<Taking> {
     let now = ctx.wake.now;
     let only = |note: Option<&str>| Some(noted(id, doc, now, note));
@@ -2457,7 +2464,17 @@ fn to_a_workers_question(
     if ctx.write_guard {
         return nothing_sent(state, item, (id, doc), now);
     }
-    to_the_worker(state, item)
+    to_the_worker(state, item, waiting)
+}
+
+/// An answer to a Worker's Question that may have to wait for the Worker's turn to end
+/// (issue #143): its words, when its Question was asked (its history line is written once
+/// since then) and now.
+#[derive(Clone, Copy)]
+struct WaitingAnswer<'a> {
+    answer: &'a str,
+    asked_at: &'a Timestamp,
+    now: &'a Timestamp,
 }
 
 /// A doc for Item `item`'s Worker (an answer to its Question, a QA result, a message, an
@@ -2493,10 +2510,16 @@ fn nothing_sent(
 /// goes (D10). A Worker whose turn ended (`blocked`, `done`, or `failed`, Ruling 2B-U4) with a
 /// session gets a fresh row and tail read ([`Work::Tail`]), whose ended turn delivers the
 /// queue; one that works, or is starting, makes the Item's `next` say
-/// [`relay::waits_for_turn`] (none once it says so: nothing to commit). Any other Worker, a
-/// `held` one too (its queue goes with the resume that continues it, 2C-U13), leaves the doc
-/// queued, nothing else.
-fn to_the_worker(state: &HudState, item: &ItemId) -> Option<Taking> {
+/// [`relay::waits_for_turn`] and, for an answer to its Question (`waiting`), writes
+/// [`relay::answer_waits_line`] once since the Question was asked (issue #143: the history
+/// shows the answer waits to be sent); none once both are there: nothing to commit. Any other
+/// Worker, a `held` one too (its queue goes with the resume that continues it, 2C-U13), leaves
+/// the doc queued, nothing else.
+fn to_the_worker(
+    state: &HudState,
+    item: &ItemId,
+    waiting: Option<WaitingAnswer<'_>>,
+) -> Option<Taking> {
     let it = state.items.get(item)?;
     // A held Worker's queue goes with the resume that continues it (2C-U13).
     let worker = it.worker.as_ref().filter(|worker| !worker.held)?;
@@ -2513,16 +2536,25 @@ fn to_the_worker(state: &HudState, item: &ItemId) -> Option<Taking> {
     if !worker.state.is_live() {
         return None;
     }
-    let line = relay::waits_for_turn(&WorkerName::of_item(it)?);
-    if it.next.as_deref() == Some(line.as_str()) {
-        return None;
-    }
+    let name = WorkerName::of_item(it)?;
     let mut next = state.clone();
-    next.items.get_mut(item)?.next = Some(line);
-    Some(Taking::Taken(Patch {
-        state: Some(next),
-        ..Patch::default()
-    }))
+    let it = next.items.get_mut(item)?;
+    it.next = Some(relay::waits_for_turn(&name));
+    if let Some(WaitingAnswer {
+        answer,
+        asked_at,
+        now,
+    }) = waiting
+    {
+        let since = u64::try_from(asked_at.epoch_millis()).ok();
+        it.add_once(now, relay::answer_waits_line(answer, &name), since);
+    }
+    (next != *state).then(|| {
+        Taking::Taken(Patch {
+            state: Some(next),
+            ..Patch::default()
+        })
+    })
 }
 
 /// What taking the `message` doc `id` does, at `ctx.wake.now` (spec §4, Messages); `None` for
@@ -2688,7 +2720,7 @@ fn message_taken(
         if ctx.write_guard {
             return nothing_sent(state, item, (id, doc), now);
         }
-        return to_the_worker(state, item);
+        return to_the_worker(state, item, None);
     }
     // A new Worker waits, untaken, for the Board commit: the actor takes the doc again then.
     if state.workspace.board_awaited() {
