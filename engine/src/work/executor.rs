@@ -16,6 +16,12 @@
 //! (one list per host, its first a [`WorkOutcome::Reconciled`] every view decides) and the QA
 //! tunnels.
 //!
+//! New work waits for room first (bounded resources, [`room::RoomGate`]): a Worker's or an
+//! Agent's start, the checks, an own command, an automated QA run and a dev server's start wait
+//! while their machine's free disk or memory is under a floor, and their Items' waits go to the
+//! actor as live facts (`EngineMessage::Waits`). [`room::follow`] reads each machine's room
+//! beside them. Running work is never stopped.
+//!
 //! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
 //! on the view that holds the Item now, and a workspace's on the first open view. It sends no
 //! `Settled`: each reader settles its own source. The actor starts it with the first task and
@@ -32,7 +38,7 @@ use super::queue::{BigRepos, Rater, Waiter, Waiting};
 use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
     clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down,
-    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, serve_work,
+    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, room, serve_work,
     setup, setup_work, shots, start, start_worker, stop, tunnel, window_work, workers, write_trust,
 };
 use crate::domain::hold::NewIssue;
@@ -64,6 +70,9 @@ pub struct ExecutorStart {
     /// The repositories an open batch or the loose group holds an unended Item of: a dev
     /// server of none of them stops (Ruling R24).
     pub repos: watch::Receiver<BTreeSet<RepoName>>,
+    /// The machines whose room holds an Item's start (`dispatch::room_holds`): their room is
+    /// read every 15 s (bounded resources, `room::follow`).
+    pub room_holds: watch::Receiver<BTreeSet<HostName>>,
 }
 
 /// The hosts the executor's Setup reads wait for, each read's word kept apart.
@@ -132,9 +141,12 @@ pub(super) async fn run(
         raters,
         write_guard,
         repos: mut in_use,
+        room_holds,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
+    // Bounded resources: new work waits while its machine's room is under a floor.
+    let room = room::RoomGate::new(hosts.clone(), results.clone());
     let link = Arc::new(Link::new(
         BatchId::workspace(),
         results,
@@ -168,6 +180,9 @@ pub(super) async fn run(
         tunnels,
         poll_out.clone(),
     ));
+    polling.spawn(room::follow(room.clone(), followed.clone(), room_holds));
+    // A dev server's start names the Items whose QA it serves: the followed Workers there.
+    let serving = followed.clone();
     polling.spawn(workers::poll(
         hosts.clone(),
         followed,
@@ -292,7 +307,14 @@ pub(super) async fn run(
                     let repo = RepoName::new(order.facts.item.repo.as_str()).ok();
                     let facts = repo.and_then(|repo| machine.repo_facts(&repo));
                     let me = rater.hosts.github_login().unwrap_or_default();
+                    // Bounded resources: a start waits on its machine's room, read fresh first.
+                    let (gate, host) = (room.clone(), order.facts.item.machine().cloned());
                     let start = start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me);
+                    let waiting = item.clone();
+                    let start = async move {
+                        gate.wait(host.as_ref(), &[waiting]).await;
+                        start.await
+                    };
                     starting.insert(starts.spawn(start).id(), item);
                 }
                 Some(WorkCommand::Stop(order)) => {
@@ -347,7 +369,13 @@ pub(super) async fn run(
                         && !qa_run_sent.holds(applied, |sent| *sent == key)
                     {
                         let item = order.item.clone();
-                        let task = qa_runs.spawn(qa_run::run(Arc::clone(&rater), *order));
+                        let (gate, host) = (room.clone(), order.host.clone());
+                        let run = qa_run::run(Arc::clone(&rater), *order);
+                        let waiting = item.clone();
+                        let task = qa_runs.spawn(async move {
+                            gate.wait(host.as_ref(), &[waiting]).await;
+                            run.await
+                        });
                         running_qa.insert(task.id(), (item, key.0, key.1));
                     }
                 }
@@ -358,7 +386,13 @@ pub(super) async fn run(
                     if !running_checks.values().any(|running| *running == key)
                         && !checks_sent.holds(applied, |sent| *sent == key)
                     {
-                        let task = checks_runs.spawn(checks::run_checks(rater.hosts.clone(), *order));
+                        let (gate, host) = (room.clone(), order.host.clone());
+                        let run = checks::run_checks(rater.hosts.clone(), *order);
+                        let waiting = key.0.clone();
+                        let task = checks_runs.spawn(async move {
+                            gate.wait(host.as_ref(), &[waiting]).await;
+                            run.await
+                        });
                         running_checks.insert(task.id(), key);
                     }
                 }
@@ -385,7 +419,10 @@ pub(super) async fn run(
                         && !own_sent.holds(applied, |sent| *sent == key)
                     {
                         let hosts = rater.hosts.clone();
+                        let gate = room.clone();
                         let task = own_runs.spawn(async move {
+                            let waiting = order.checks.item.clone();
+                            gate.wait(order.checks.host.as_ref(), &[waiting]).await;
                             (checks::run_own_command(hosts, *order).await, Vec::new())
                         });
                         running_own.insert(task.id(), key);
@@ -502,7 +539,18 @@ pub(super) async fn run(
                         }
                     }
                     for serve in serve_work(&command) {
-                        serves.spawn(ensure_dev_server(Arc::clone(&rater), serve));
+                        let (gate, host) = (room.clone(), serve.1.clone());
+                        let items: Vec<ItemId> = serving
+                            .borrow()
+                            .iter()
+                            .filter(|worker| worker.repo == serve.0 && Some(&worker.host) == host.as_ref())
+                            .map(|worker| worker.item.clone())
+                            .collect();
+                        let ensure = ensure_dev_server(Arc::clone(&rater), serve);
+                        serves.spawn(async move {
+                            gate.wait(host.as_ref(), &items).await;
+                            ensure.await
+                        });
                     }
                     for repo in setup_work(&command) {
                         // A second read of a repository in flight is the same read.

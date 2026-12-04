@@ -372,9 +372,8 @@ pub struct StartRow {
 /// (`StartRow.waits`), an Item's hold (`ItemView.waits`) and a line of "What holds work now"
 /// (`HoldLine.wait`). The HUD says each in its own words: board 0.1's HELD reason (NO FREE
 /// MACHINE for `agent` and `machineDown`, USAGE, PAUSED, SETUP, AGENTS OFF, TWO ACCOUNTS,
-/// CLONING) and the start card's footer.
-// Not in the doc above (it is the exported TS type's text, pinned by protocol 11's bindings hash):
-// `CloneFailed` is the HUD's CLONE FAILED (P5-R39), so the list is CLONING, CLONE FAILED.
+/// CLONING, CLONE FAILED, OTHER PERSON, DISK FULL for `disk`, LOW MEMORY for `memory`) and the
+/// start card's footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -403,6 +402,12 @@ pub enum StartWait {
     /// Its open work is other people's (issue #30): an In Review Item with no open PR that
     /// closes it, assigned to others only, waits on them.
     Person,
+    /// Its machine's free disk is under the floor (bounded resources): the HUD's DISK FULL.
+    /// New work waits; running work goes on.
+    Disk,
+    /// Its machine's free memory is under the floor, or its memory pressure is high: the HUD's
+    /// LOW MEMORY. New work waits; running work goes on.
+    Memory,
 }
 
 /// Something Jarvis asks the user.

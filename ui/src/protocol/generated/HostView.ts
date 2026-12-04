@@ -8,6 +8,7 @@ import type { HostName } from "./HostName";
 import type { HostSettings } from "./HostSettings";
 import type { HostState } from "./HostState";
 import type { Probe } from "./Probe";
+import type { RoomView } from "./RoomView";
 import type { ToolAction } from "./ToolAction";
 import type { ToolCommand } from "./ToolCommand";
 
@@ -89,4 +90,10 @@ proposed?: boolean,
 /**
  * Why the proposal is no tick, when it is not; left out when it is a tick.
  */
-proposedWhy?: string, };
+proposedWhy?: string, 
+/**
+ * Its room as last read (bounded resources): its free disk and memory, rounded so the
+ * snapshot changes rarely, and whether a floor holds new work on it. Absent before the
+ * first read.
+ */
+room?: RoomView, };

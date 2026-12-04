@@ -234,6 +234,9 @@ struct LiveExecutor {
     setups: watch::Sender<SetupBook>,
     /// The repositories open work holds (Ruling R24).
     repos: watch::Sender<BTreeSet<RepoName>>,
+    /// The machines whose room holds an Item's start (bounded resources,
+    /// `dispatch::room_holds`).
+    room_holds: watch::Sender<BTreeSet<HostName>>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -253,6 +256,17 @@ fn ended_kind(state: &ToolActionState) -> &'static str {
         ToolActionState::Done => "done",
         ToolActionState::Failed { .. } => "failed",
     }
+}
+
+/// What the HUD shows of `facts`' room ([`crate::protocol::room_view`]): a read that changes
+/// none of it publishes nothing.
+fn shown_room(facts: &crate::host::HostFacts) -> Option<crate::protocol::RoomView> {
+    facts.room.as_ref().map(crate::protocol::room_view)
+}
+
+/// Which floor holds new work on the machine of `facts` (`room::low`'s kind), if one does.
+fn room_hold(facts: &crate::host::HostFacts) -> Option<crate::domain::StartWait> {
+    crate::domain::room::low(facts.room.as_ref()?).map(|low| low.wait())
 }
 
 /// `value` into `sender` when it differs from what it holds.
@@ -325,6 +339,8 @@ impl Batches {
         let (tunnelling, tunnels) = watch::channel(self.tunnels(store));
         let (setting_up, setups) = watch::channel(setup_book(store));
         let (holding, repos) = watch::channel(repos_in_use(store.state()));
+        let (holding_room, room_holds) =
+            watch::channel(crate::domain::dispatch::room_holds(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -334,6 +350,7 @@ impl Batches {
                 raters: rater_book(store),
                 write_guard: self.write_guard,
                 repos,
+                room_holds,
             },
             results.clone(),
             received,
@@ -350,6 +367,7 @@ impl Batches {
             tunnels: tunnelling,
             setups: setting_up,
             repos: holding,
+            room_holds: holding_room,
         });
     }
 
@@ -412,6 +430,10 @@ impl Batches {
             tell_if_changed(&executor.setups, setups);
             tell_if_changed(&executor.tunnels, self.tunnels(store));
             tell_if_changed(&executor.repos, repos_in_use(state));
+            tell_if_changed(
+                &executor.room_holds,
+                crate::domain::dispatch::room_holds(state),
+            );
         }
     }
 
@@ -2345,6 +2367,16 @@ impl Actor {
                     self.batches.tell_each(Vec::new(), &self.store);
                 }
             }
+            EngineMessage::Waits { item, wait } => {
+                // Bounded resources: shown, never stored; the same wait again is no snapshot.
+                let before = match wait {
+                    Some(wait) => self.live.waits.insert(item, wait),
+                    None => self.live.waits.remove(&item),
+                };
+                if before == wait {
+                    return Ok(());
+                }
+            }
             EngineMessage::HostsAwaited { batch, hosts } => {
                 // A stale batch's set, sent before its task was aborted, is not the live one's.
                 if !self.batches.runs(&batch) {
@@ -2369,12 +2401,22 @@ impl Actor {
                     return Ok(());
                 }
                 let scanned = matches!(*event, HostEvent::Scanned(..));
+                let roomed = matches!(*event, HostEvent::Roomed(..));
                 let host = event.host().clone();
                 let facts = self.live.hosts.entry(event.host().clone()).or_default();
                 let before = facts.clone();
                 facts.apply(*event);
-                let changed = *facts != before;
-                let moved = before.state.takes_starts() != facts.state.takes_starts();
+                // Bounded resources: a room read changes the snapshot only when what the HUD
+                // shows of it moved (`RoomView`, rounded); the raw read is kept for the dispatch.
+                let changed = if roomed {
+                    shown_room(&before) != shown_room(facts)
+                } else {
+                    *facts != before
+                };
+                // A floor that holds or frees the machine changes where a start may go, as a
+                // machine that came up or went down does.
+                let moved = before.state.takes_starts() != facts.state.takes_starts()
+                    || room_hold(&before) != room_hold(facts);
                 if scanned && changed {
                     self.read_found_clones();
                 }

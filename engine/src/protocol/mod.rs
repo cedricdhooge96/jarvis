@@ -24,6 +24,7 @@ use crate::domain::flow::{self, RepoFlows};
 use crate::domain::machine_setup;
 use crate::domain::park;
 use crate::domain::repo_setup;
+use crate::domain::room::{self, Room};
 use crate::domain::routing::ModelClass;
 use crate::domain::rules;
 use crate::domain::step_strip::{self, StepStrip};
@@ -32,7 +33,7 @@ use crate::domain::tools::ToolAction;
 use crate::domain::{
     BatchId, BatchState, CliAgent, DeviceId, GatewayStatus, GithubSignIn, GithubState, HoldLine,
     HostConfig, HostKind, HostList, HostName, HostState, HudState, InboxDoc, InboxEntry, ItemId,
-    Machine, PairingAsk, RepoName, SessionActivity, account_fit,
+    Machine, PairingAsk, RepoName, SessionActivity, StartWait, account_fit,
 };
 use crate::host::protocol::Probe;
 use crate::host::{HostCandidate, HostFacts};
@@ -41,7 +42,7 @@ use crate::store::{Snapshot, StoreError};
 pub use event::{
     BatchView, ClassLabels, CloneState, CloneView, DeviceView, ErrorCode, Event, FirstLaunchView,
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
-    PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView, ServeView,
+    PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView, RoomView, ServeView,
     SnapshotFrame, SourcePreview, TailscaleView,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
@@ -50,7 +51,8 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (48: issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
+/// (49: bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`); 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
 /// (`StepTokens`), read from the agent sessions' transcripts; 45 was issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
 /// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
@@ -75,7 +77,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 48;
+pub const PROTOCOL_VERSION: u32 = 49;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -107,6 +109,11 @@ pub(crate) struct Live {
     pub sessions: BTreeMap<ItemId, SessionActivity>,
     /// The newest read of each Item's PR (issue #128): `ItemView.prRead`.
     pub pr_reads: BTreeMap<ItemId, PrReadView>,
+    /// What each Item's one-shot work waits for now, as the executor last said (bounded
+    /// resources, `work::room`: checks, an own command, an automated QA run, a dev server's or
+    /// an agent's start waiting for room): "What holds work now" and `ItemView.waits` list it
+    /// beside the dispatch's holds. An Item left out waits for nothing the executor holds.
+    pub waits: BTreeMap<ItemId, StartWait>,
 }
 
 /// The gateway's listener as its task reports each try to bind: live, never stored.
@@ -518,6 +525,7 @@ fn host_view(host: &HostConfig, live: &Live, sign_ins: &[GithubSignIn]) -> HostV
         account: account_fit(sign_ins, &host.name),
         proposed: proposal_of(host, live).agents,
         proposed_why: proposal_of(host, live).why,
+        room: facts.room.as_ref().map(room_view),
     }
 }
 
@@ -610,16 +618,60 @@ pub(crate) fn machines(hosts: &HostList, live: &Live) -> Vec<Machine> {
                 .is_none_or(|facts| facts.state.takes_starts()),
             ticked: host.settings.agents,
             account: account_fit(&sign_ins, &host.name),
+            low: live
+                .hosts
+                .get(&host.name)
+                .and_then(|facts| facts.room.as_ref())
+                .and_then(room::low),
         })
         .collect()
 }
 
 /// "What holds work now" (Ruling R43, `dispatch::holds_now`): over the [`machines`], and the
-/// Items the inbox slice parks.
+/// Items the inbox slice parks; then each Item's one-shot work the executor holds for room
+/// (`Live::waits`, `dispatch::live_hold`) that the dispatch does not list, in id order.
 fn holds(snapshot: &Snapshot, live: &Live) -> Vec<HoldLine> {
     let machines = machines(&snapshot.hosts, live);
     let parked = park::parked(&snapshot.state, &snapshot.inbox);
-    dispatch::holds_now(&snapshot.state, &parked, &machines)
+    let mut lines = dispatch::holds_now(&snapshot.state, &parked, &machines);
+    let live_lines: Vec<HoldLine> = live
+        .waits
+        .iter()
+        .filter(|(id, _)| !parked.contains(*id) && !lines.iter().any(|line| line.item == **id))
+        .filter_map(|(id, wait)| {
+            let item = snapshot.state.items.get(id)?;
+            Some(HoldLine {
+                item: id.clone(),
+                reason: dispatch::live_hold(item, *wait)?,
+                wait: *wait,
+            })
+        })
+        .collect();
+    if !live_lines.is_empty() {
+        lines.extend(live_lines);
+        lines.sort_by(|left, right| left.item.cmp(&right.item));
+    }
+    lines
+}
+
+/// A machine's room as the HUD shows it ([`RoomView`]): the free disk of its fullest folder in
+/// whole GB, its available memory in tenths of a GB, and whether a floor holds new work.
+#[must_use]
+pub(crate) fn room_view(room: &Room) -> RoomView {
+    let rounded =
+        |bytes: u64, unit: u64| u32::try_from((bytes + unit / 2) / unit).unwrap_or(u32::MAX);
+    RoomView {
+        disk_free_gb: room
+            .disks
+            .iter()
+            .map(|disk| disk.free)
+            .min()
+            .map_or(0, |free| rounded(free, 1_000_000_000)),
+        memory_free_tenths_gb: room
+            .memory
+            .map_or(0, |memory| rounded(memory.available, 100_000_000)),
+        low: room::low(room).is_some(),
+    }
 }
 
 /// Each Item's view: its batch's mark; none (the HUD shows `LOOSE`) for a loose Item, for one
@@ -1678,6 +1730,81 @@ mod tests {
             [(StartWait::MachineDown, format!("{host} is down").as_str())]
         );
         assert_eq!(down.item_views[&id].waits, Some(StartWait::MachineDown));
+        Ok(())
+    }
+
+    /// Bounded resources: a host's room read shows rounded on its view (`RoomView`), its floor
+    /// is the dispatch's `Machine.low`, and an Item whose one-shot work the executor holds for
+    /// room (`Live::waits`) is a line of `holds` with its machine's words, and its view's wait.
+    #[test]
+    fn a_room_under_the_floor_shows_and_holds_new_work() -> TestResult {
+        use crate::domain::room::{DiskRoom, Low, MemoryRoom, Room};
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let snapshot = store.snapshot();
+        let host = snapshot
+            .hosts
+            .as_slice()
+            .first()
+            .ok_or("no host")?
+            .name
+            .clone();
+        let (id, item) = snapshot
+            .state
+            .items
+            .iter()
+            .find(|(_, item)| item.machine() == Some(&host))
+            .ok_or("no Item on the host")?;
+        let room = Room {
+            disks: vec![DiskRoom {
+                folder: "/home/user/Repositories".into(),
+                free: 9_400_000_000,
+                total: 2_000_000_000_000,
+            }],
+            memory: Some(MemoryRoom {
+                available: 6_260_000_000,
+                total: 16_000_000_000,
+                pressure_high: false,
+            }),
+        };
+        let mut facts = HostFacts::default();
+        facts.apply(HostEvent::StateChanged(host.clone(), HostState::Ok));
+        facts.apply(HostEvent::Roomed(host.clone(), room));
+        let live = Live {
+            hosts: [(host.clone(), facts)].into(),
+            waits: [(id.clone(), StartWait::Disk)].into(),
+            ..Live::default()
+        };
+
+        let machines = super::machines(&snapshot.hosts, &live);
+        assert!(matches!(machines[0].low, Some(Low::Disk { free, .. }) if free == 9_400_000_000));
+        let frame = to_wire(snapshot.clone(), &live);
+        assert_eq!(
+            frame.hosts[0].room,
+            Some(super::RoomView {
+                disk_free_gb: 9,
+                memory_free_tenths_gb: 63,
+                low: true
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(frame.hosts[0].room)?,
+            serde_json::json!({"diskFreeGb": 9, "memoryFreeTenthsGb": 63, "low": true})
+        );
+        assert_eq!(
+            frame.holds,
+            vec![HoldLine {
+                item: id.clone(),
+                reason: format!("waits for free disk on {host}"),
+                wait: StartWait::Disk,
+            }]
+        );
+        assert_eq!(frame.item_views[id].waits, Some(StartWait::Disk));
+        assert!(item.worker.is_some(), "a running Item's own work waits");
+
+        let unread = to_wire(snapshot, &Live::default());
+        assert_eq!(unread.hosts[0].room, None, "no read yet");
+        assert_eq!(unread.holds, Vec::new());
         Ok(())
     }
 
@@ -2776,6 +2903,11 @@ mod tests {
         (
             48,
             "b142e0efc2ee1305dfa4e009f17635a256433f9ad98c49ec66722560b2f8114c",
+        ),
+        // Bounded resources: `StartWait` `disk` and `memory`, `HostView.room` (`RoomView`).
+        (
+            49,
+            "db44774e4620bde9d1bbe786bbf6b9e4659effa4d90181fa569038a06abd5475",
         ),
     ];
 

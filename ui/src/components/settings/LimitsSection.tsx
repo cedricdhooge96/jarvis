@@ -178,9 +178,16 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
                     <span>{hold.n}</span>
                   </HexCell.Face>
                 </HexCell>
-                <span data-part="hold-title" className="min-w-0 grow text-sm">
-                  {hold.title === "" ? hold.n : `${hold.n} ${hold.title}`}
-                </span>
+                {/* Board 0.1's rows of "What holds work now" (bounded resources, the maintainer's decision (a)): the Item's
+                    title, and under it the engine's own line for what holds it, for every HELD word. */}
+                <div className="flex min-w-0 grow flex-col">
+                  <span data-part="hold-title" className="text-sm">
+                    {hold.title === "" ? hold.n : `${hold.n} ${hold.title}`}
+                  </span>
+                  <Pane.Note tone="muted" size="small" data-part="hold-line">
+                    {hold.reason}
+                  </Pane.Note>
+                </div>
                 {hold.batch === null ? null : <MonoChip.Tag data-part="hold-batch">{hold.batch}</MonoChip.Tag>}
                 {/* The board's word for the engine's reason (Task 17 M1, Ruling R43); its sentence rides as data. */}
                 <Label data-part="hold-reason" data-reason={hold.reason}>

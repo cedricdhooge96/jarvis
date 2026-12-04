@@ -93,16 +93,21 @@ function PaneStatus({ tone, word, detail }: PaneStatusProps) {
   );
 }
 
-export type PaneNoteProps = Omit<ComponentProps<"p">, "className" | "style"> & { tone: "plain" | "attention" | "danger" | "muted" | "success" };
+export type PaneNoteProps = Omit<ComponentProps<"p">, "className" | "style"> & {
+  tone: "plain" | "attention" | "danger" | "muted" | "success";
+  /** `normal` (default) 14px; `small` 12px under a title, 14px on a phone (board 0.1's `.ev`). */
+  size?: "normal" | "small";
+};
 
 /**
  * A line of the panel's body text in its tone (`textLine`): the start screen's `.start-status`
  * (hidden while it says nothing, `:empty`), its muted workflow notes
  * (`.start-workflow p`) and a card's attach error (`.attach-error`). `plain` keeps the panel's
- * colour. "Queued 09:20: epic acme/demo#100.", "Resolved when Jarvis starts."
+ * colour. "Queued 09:20: epic acme/demo#100.", "Resolved when Jarvis starts." `small`: a line under a title (board
+ * 0.1's "What holds work now" rows: "waits for free disk on build-box").
  */
-function PaneNote({ tone, ...paragraph }: PaneNoteProps) {
-  return <p {...paragraph} className={textLine({ tone, whenEmpty: "hidden" })} />;
+function PaneNote({ tone, size = "normal", ...paragraph }: PaneNoteProps) {
+  return <p {...paragraph} className={textLine({ size, tone, whenEmpty: "hidden" })} />;
 }
 
 /** `Pane.Actions`' looks: `ruled` under a rule at the line's start; `step` a step's controls at the line's end. */

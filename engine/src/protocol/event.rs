@@ -504,6 +504,28 @@ pub struct HostView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub proposed_why: Option<String>,
+    /// Its room as last read (bounded resources): its free disk and memory, rounded so the
+    /// snapshot changes rarely, and whether a floor holds new work on it. Absent before the
+    /// first read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub room: Option<RoomView>,
+}
+
+/// A machine's room as the HUD shows it (bounded resources): rounded, so a read changes the
+/// snapshot only when a whole GB of disk or a tenth of a GB of memory moved, or a floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct RoomView {
+    /// The free disk of its fullest clone folder, in whole GB (10^9 bytes); 0 when no disk
+    /// was read.
+    pub disk_free_gb: u32,
+    /// Its available memory, in tenths of a GB; 0 when the memory was not read.
+    pub memory_free_tenths_gb: u32,
+    /// Whether its disk or its memory is under a floor: new work on it waits (DISK FULL, LOW
+    /// MEMORY).
+    pub low: bool,
 }
 
 /// What the first launch's Machines screen reads of the engine (user-flow P5, P5-C6): whether

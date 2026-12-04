@@ -538,8 +538,9 @@ pub(crate) fn machines_disagree(machines: &[Machine]) -> Option<String> {
 
 /// What the dispatch reads of one machine (user-flow P3 Task 7): its name, how many agents it
 /// runs at once ([`HostSettings::agents_at_once`]), whether it takes a start
-/// ([`HostState::takes_starts`]), whether agents may run there ([`HostSettings::agents`], D4)
-/// and whether its GitHub sign-in is the workspace's account ([`account_fit`], D5). The
+/// ([`HostState::takes_starts`]), whether agents may run there ([`HostSettings::agents`], D4),
+/// whether its GitHub sign-in is the workspace's account ([`account_fit`], D5) and whether its
+/// room is under a floor (`room::low`, bounded resources). The
 /// boundary builds the list from the stored hosts, in order, and their live facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Machine {
@@ -553,6 +554,9 @@ pub(crate) struct Machine {
     pub ticked: bool,
     /// Its GitHub account's fit: `other`, it takes no start.
     pub account: AccountFit,
+    /// Whether its room is under a floor (bounded resources, `room::low` of its last read):
+    /// some, it takes no new start; none while its room is above the floors or not read yet.
+    pub low: Option<super::room::Low>,
 }
 
 impl HostState {

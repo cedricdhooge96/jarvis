@@ -21,7 +21,8 @@
 //!   the design check, the plan reviewer, the checks, the Review step, the push and base fetch,
 //!   the clean up and purge; a dev server's check, a Setup read, the usage probe and wake, the
 //!   trust writes; the issue draft's call and its issue's create (`draft`, D12); a merge and the
-//!   other GitHub writes of no board; the agents poll and the QA tunnels).
+//!   other GitHub writes of no board; the agents poll and the QA tunnels; each machine's room
+//!   read, `room`, which holds new work while a floor is crossed).
 //!
 //! Beside the tasks, a [`Runner`] reads what the user waits for in the HUD ([`Lookup`], D13:
 //! Pick issues and a source's preview), which the actor answers as a reply, with no commit. An
@@ -56,6 +57,7 @@ mod queue;
 pub mod rate;
 pub mod repos;
 pub mod review;
+mod room;
 pub mod setup;
 pub mod shots;
 mod start;

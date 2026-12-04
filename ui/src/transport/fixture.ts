@@ -1613,6 +1613,14 @@ const AGENTS_MAY_NOT_RUN_ON = "waits: agents may not run on ";
 /** The lead of `Held::CloneFailed`'s `next` (P5-R39): the engine holds such an Item until Try again. */
 const CLONE_FAILED_ON = "clone failed on ";
 
+/** The engine's `Held::Room` lines (bounded resources, `fixtures/hud-lines.json`): `disk` or `memory`; null for any other line. */
+function roomWaitOf(line: string | null | undefined): "disk" | "memory" | null {
+  if (line?.startsWith(linesJson.waitsForDisk)) {
+    return "disk";
+  }
+  return line?.startsWith(linesJson.waitsForMemory) ? "memory" : null;
+}
+
 function withStartsNow(hud: HudState, hosts: readonly HostView[]): HudState {
   // A merge case's state may hold no Questions: it stays as it is.
   if (hud.questions === undefined) {
@@ -1642,7 +1650,9 @@ function withStartsNow(hud: HudState, hosts: readonly HostView[]): HudState {
         const ready = item?.class === "todo" && item.tier && item.worker?.state !== "working" && !row.questionFirst;
         // P5-R39: as the dispatch's `clone_hold`, an Item whose clone failed waits for Try again.
         const cloneFailed = item?.next?.startsWith(CLONE_FAILED_ON) === true;
-        const held = accounts || cloneFailed || (row.host !== null && unticked.has(row.host));
+        // Bounded resources: as the dispatch's `Held::Room`, its machine's room under a floor holds it (its line says which).
+        const room = roomWaitOf(item?.next);
+        const held = accounts || cloneFailed || room !== null || (row.host !== null && unticked.has(row.host));
         if (!paused && !held && live && onMachine > 0 && ready) {
           starts.add(row.item);
           if (row.host !== null && machineFree.has(row.host)) {
@@ -1652,6 +1662,8 @@ function withStartsNow(hud: HudState, hosts: readonly HostView[]): HudState {
           waits.set(row.item, "paused");
         } else if (cloneFailed) {
           waits.set(row.item, "cloneFailed");
+        } else if (ready && room !== null && !accounts && !(row.host !== null && unticked.has(row.host))) {
+          waits.set(row.item, room);
         } else if (ready) {
           // As the engine's `dispatch::place`: the accounts first, then the machine's tick, then its place (down, or full).
           waits.set(row.item, accounts ? "otherAccount" : row.host !== null && unticked.has(row.host) ? "unticked" : row.host !== null && down.has(row.host) ? "machineDown" : "agent");
@@ -1838,6 +1850,10 @@ function fixtureHolds(hud: HudState, hosts: readonly HostView[]): HoldLine[] {
     }
     if (line.startsWith(CLONE_FAILED_ON)) {
       return { wait: "cloneFailed", reason: line };
+    }
+    const room = roomWaitOf(line);
+    if (room !== null) {
+      return { wait: room, reason: line };
     }
     if (line.startsWith(linesJson.waitsForAPlaceOn)) {
       const name = line.slice(linesJson.waitsForAPlaceOn.length);

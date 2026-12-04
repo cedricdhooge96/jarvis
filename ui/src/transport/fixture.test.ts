@@ -928,6 +928,18 @@ describe("a start card's holds of user-flow P5 on the fake engine (P5-C6, P5-C7)
     expect(lastSnapshot(frames).holds).toEqual([{ item: "acme-demo-102", reason: line, wait: "cloneFailed" }]);
   });
 
+  // Bounded resources: the engine holds a start on a machine whose free disk is under the floor.
+  test("a start card holds an item for disk", () => {
+    const line = "waits for free disk on This machine";
+    const full = { ...state, hud: { ...state.hud, items: { "acme-demo-102": { ...item, next: line } } } };
+    const transport = new FixtureTransport(full);
+    const frames = recorder(transport);
+    transport.setHosts([LOCAL_HOST]);
+    expect(waitsOf(transport, frames)).toEqual([[false, "disk"]]);
+    expect(lastSnapshot(frames).holds).toEqual([{ item: "acme-demo-102", reason: line, wait: "disk" }]);
+    expect(lastSnapshot(frames).itemViews["acme-demo-102"]?.waits).toBe("disk");
+  });
+
   test("while a ticked machine is on another GitHub account every row waits otherAccount", () => {
     const transport = new FixtureTransport(state);
     const frames = recorder(transport);

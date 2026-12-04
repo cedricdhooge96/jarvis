@@ -47,6 +47,14 @@ describe("heldReason", () => {
     expect(heldWord("cloneFailed")).toBe("CLONE FAILED");
   });
 
+  // Bounded resources (board 0.1, approved 4 Dec): a machine whose room is under a floor holds new work.
+  test("disk and memory read the board's words", () => {
+    expect(heldWord("disk")).toBe("DISK FULL");
+    expect(heldWord("memory")).toBe("LOW MEMORY");
+    expect(heldReason(item("disk"), NONE)).toBe("DISK FULL");
+    expect(heldReason(item("memory"), NONE)).toBe("LOW MEMORY");
+  });
+
   test("the word of a line of What holds work now is the same word", () => {
     expect(heldWord("machineDown")).toBe("NO FREE MACHINE");
   });

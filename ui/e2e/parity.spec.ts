@@ -3178,6 +3178,75 @@ for (const viewport of PARITY_VIEWPORTS) {
 }
 
 /*
+ * Bounded resources (board 0.1, approved 4 Dec): a machine whose free disk or memory is under the floor holds new work.
+ * The cell is HELD with board 0.1's reason word, DISK FULL or LOW MEMORY, in the slate ring with no hatch and no motion;
+ * both words fit a phone's cell whole. In "What holds work now" each row is its cell, its title with the Item's own line
+ * under it (the maintainer's decision (a)), the batch and the word. Each viewport saves `cell-held-disk-full.png`,
+ * `cell-held-low-memory.png` and `holds-room.png`.
+ */
+const ROOM_HOLDS = [
+  { item: "acme-demo-33", reason: "waits for free disk on Build box", wait: "disk" },
+  { item: "acme-demo-34", reason: "waits for free memory on This machine", wait: "memory" },
+] as const;
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the room holds of board 0.1 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("DISK FULL and LOW MEMORY: HELD in the slate ring, no hatch, the line under the title", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "setHolds", [...ROOM_HOLDS]);
+      for (const [id, word, name] of [
+        ["acme-demo-33", "DISK FULL", "disk-full"],
+        ["acme-demo-34", "LOW MEMORY", "low-memory"],
+      ] as const) {
+        const hex = page.getByTestId(`hex-${id}`);
+        const cell = page.locator(".cell", { has: hex });
+        await expect(cell).toHaveAttribute("data-word", "HELD");
+        await expect(cell).toHaveAttribute("data-sub", word);
+        await expect(hex).toHaveAttribute("aria-label", new RegExp(`^HELD · ${word}, ${id}, `));
+        // Board 0.1: the slate ring, the muted word, no hatch (HELD · PAUSED's alone).
+        await expect(cell.locator(".cell-ring")).toHaveCSS("stroke", SLATE);
+        await expect(cell.locator(".cell-hatch")).toHaveCount(0);
+        await expect(cell.locator("[data-part=sub]")).toHaveCSS("color", MUTED);
+        // The word is whole on every size: both are short enough for a phone's cell.
+        await expect(cell.locator("[data-part=sub]")).toHaveText(word, { useInnerText: true });
+        const [subBox, hexBox] = await Promise.all([cell.locator("[data-part=sub]").boundingBox(), hex.boundingBox()]);
+        expect(subBox!.height, "the word on one line").toBeLessThanOrEqual(16);
+        expect(subBox!.x).toBeGreaterThanOrEqual(hexBox!.x);
+        expect(subBox!.x + subBox!.width).toBeLessThanOrEqual(hexBox!.x + hexBox!.width);
+        await cell.scrollIntoViewIfNeeded();
+        await calm(page);
+        await checkAndSave(page, `cell ${word}`, `${shots}cell-held-${name}.png`, { part: cell });
+      }
+
+      await openSettings(page, "limits");
+      const holds = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=holds-now]");
+      await expect(holds.locator("[data-hold] [data-part=hold-title]")).toHaveText(["#33 Add a dark theme to the orders list", "#34 Translate the order emails"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-line]")).toHaveText(["waits for free disk on Build box", "waits for free memory on This machine"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["DISK FULL", "LOW MEMORY"]);
+      // Board 0.1's `.ev`: the line muted, smaller than the title on a desktop, under it.
+      const line = holds.locator("[data-hold] [data-part=hold-line]").first();
+      await expect(line).toHaveCSS("color", MUTED);
+      await expect(line).toHaveCSS("font-size", narrow ? "14px" : "12px");
+      const [titleBox, lineBox] = await Promise.all([holds.locator("[data-hold] [data-part=hold-title]").first().boundingBox(), line.boundingBox()]);
+      expect(lineBox!.y, "the line under the title").toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height - 0.5);
+      expect(Math.abs(lineBox!.x - titleBox!.x), "the line starts where the title starts").toBeLessThan(1);
+      await holds.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "What holds work now, room", `${shots}holds-room.png`, { part: holds });
+    });
+  });
+}
+
+/*
  * User-flow P3 Task 17 (boards 5.16 and 6.6, D10, D16): Settings › Limits and usage (agents at once on each machine,
  * the two meters, the two rules with one off, the rate card's threshold, What holds work now) and the Item panel's Stop the agent. Each viewport
  * saves `settings-limits-<n>.png` (each screenful of the section) and `panel-stop-agent.png`.

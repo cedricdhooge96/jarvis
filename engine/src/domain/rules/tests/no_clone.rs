@@ -71,6 +71,7 @@ fn laptop(up: bool) -> crate::domain::Machine {
         up,
         ticked: true,
         account: crate::domain::AccountFit::Same,
+        low: None,
     }
 }
 

@@ -44,11 +44,12 @@ use tokio::task::JoinError;
 
 use tokio::sync::oneshot;
 
+use crate::domain::room::Room;
 use crate::domain::tailnet::{Channel, JoinRefusal, TailnetFacts};
 use crate::domain::{
     AskId, BatchId, DeviceAuth, DeviceId, DeviceName, GatewaySettings, GatewayStatus, GithubState,
-    HostName, InboxDoc, ItemId, PairRefusal, RepoName, SessionActivity, TestStep, Token, Work,
-    WorkResult,
+    HostName, InboxDoc, ItemId, PairRefusal, RepoName, SessionActivity, StartWait, TestStep, Token,
+    Work, WorkResult,
 };
 use crate::host::{HostCandidate, HostEvent, Hosts, wsl};
 use crate::protocol::gate::{Refusal, Source, admit};
@@ -193,6 +194,15 @@ enum EngineMessage {
     /// changes; a Worker left out is not known. With it the Items whose session read idle at two
     /// polls in a row (issue #132), which take no agent place.
     SessionsRead(BTreeMap<ItemId, SessionActivity>, BTreeSet<ItemId>),
+    /// What Item `item`'s one-shot work waits for now, or that it waits no more (bounded
+    /// resources, `work::room`: its checks, an own command, an automated QA run, a dev server's
+    /// or an agent's start waiting for room): a live fact, `Live::waits`.
+    Waits {
+        /// The Item.
+        item: ItemId,
+        /// What it waits for; none: it goes on.
+        wait: Option<StartWait>,
+    },
     /// The workspace's executor ended while the engine serves (final review M3): a panic, or its
     /// loop's end, and why. The engine stops with an error (exit 1, which the shell restarts):
     /// with no executor no Item's work would run while the HUD looked alive.
@@ -509,6 +519,21 @@ impl BatchResults {
         stalled: BTreeSet<ItemId>,
     ) -> bool {
         let message = Inbound::Engine(EngineMessage::SessionsRead(sessions, stalled));
+        self.0.send(message).await.is_ok()
+    }
+
+    /// Tells the actor what Item `item`'s one-shot work waits for now, or (`None`) that it goes
+    /// on (bounded resources, `work::room`); `false` once the actor is gone.
+    pub(crate) async fn waits(&self, item: ItemId, wait: Option<StartWait>) -> bool {
+        let message = Inbound::Engine(EngineMessage::Waits { item, wait });
+        self.0.send(message).await.is_ok()
+    }
+
+    /// Tells the actor host `host`'s room as just read (bounded resources, `work::room`), a live
+    /// fact of the host; `false` once the actor is gone.
+    pub(crate) async fn room_read(&self, host: HostName, room: Room) -> bool {
+        let event = HostEvent::Roomed(host, room);
+        let message = Inbound::Engine(EngineMessage::HostChanged(Box::new(event)));
         self.0.send(message).await.is_ok()
     }
 

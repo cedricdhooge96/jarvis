@@ -402,6 +402,27 @@ describe("Limits and usage (board 5.16)", () => {
     await waitFor(() => expect(app.transport.sent.some((request) => request.type === "repo.clone" && request.host === "This machine")).toBe(true));
   });
 
+  // Bounded resources, board 0.1's rows (the maintainer's decision (a)): under the title the Item's own line, and the
+  // board's word for a machine whose free disk or memory is under the floor.
+  test("a held Item shows its line under its title, DISK FULL and LOW MEMORY for its machine's room", async () => {
+    mountApp({
+      fixture: seeded({
+        items: HELD,
+        holds: [
+          { item: "acme-demo-31", reason: "waits for free disk on build-box", wait: "disk" },
+          { item: "acme-demo-108", reason: "waits for free memory on This machine", wait: "memory" },
+        ],
+      }),
+    });
+    await openSettings("limits");
+
+    const rows = [...section().querySelectorAll<HTMLElement>("[data-part=holds-now] [data-hold]")];
+    expect(rows.map((row) => [row.querySelector("[data-part=hold-line]")?.textContent, row.querySelector("[data-part=hold-reason]")?.textContent])).toEqual([
+      ["waits for free disk on build-box", "DISK FULL"],
+      ["waits for free memory on This machine", "LOW MEMORY"],
+    ]);
+  });
+
   test("nothing held reads so", async () => {
     mountApp({ fixture: seeded({ items: HELD }) });
     await openSettings("limits");

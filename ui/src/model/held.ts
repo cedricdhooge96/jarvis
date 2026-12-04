@@ -19,8 +19,22 @@ import type { StoredItem } from "./types";
  * open work is assigned to other people waits on them (its line names them). A free machine lifts
  * none of them, so none is NO FREE MACHINE. A Tie with no machine up is the engine's `machineDown`: NO FREE MACHINE.
  * Issue #83 adds QA PORT, on no board: an Item at QA that waits for its turn on the fixed QA port (`waitsForQaPort`).
+ * Bounded resources adds board 0.1's DISK FULL and LOW MEMORY (approved 4 Dec): the Item's machine has its free disk or
+ * memory under the floor, so new work there waits (its line names the machine) and running work goes on.
  */
-export type HeldReason = "NO FREE MACHINE" | "AGENTS OFF" | "TWO ACCOUNTS" | "CLONING" | "CLONE FAILED" | "USAGE" | "PAUSED" | "SETUP" | "OTHER PERSON" | "QA PORT";
+export type HeldReason =
+  | "NO FREE MACHINE"
+  | "AGENTS OFF"
+  | "TWO ACCOUNTS"
+  | "CLONING"
+  | "CLONE FAILED"
+  | "USAGE"
+  | "PAUSED"
+  | "SETUP"
+  | "OTHER PERSON"
+  | "QA PORT"
+  | "DISK FULL"
+  | "LOW MEMORY";
 
 const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   agent: "NO FREE MACHINE",
@@ -35,7 +49,15 @@ const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   setup: "SETUP",
   // Issue #30: its open work is another person's; the line names who and what ends the wait.
   person: "OTHER PERSON",
+  // Bounded resources: its machine's free disk or memory is under the floor (the line names the machine).
+  disk: "DISK FULL",
+  memory: "LOW MEMORY",
 };
+
+/** Whether `reason` is a hold for a machine's room (DISK FULL, LOW MEMORY): the engine holds new work, running or not. */
+export function isRoomHold(reason: HeldReason | null): reason is "DISK FULL" | "LOW MEMORY" {
+  return reason === "DISK FULL" || reason === "LOW MEMORY";
+}
 
 /** The board's short word for the engine's reason `wait` (a cell's HELD reason, a line of "What holds work now"). */
 export function heldWord(wait: StartWait): HeldReason {

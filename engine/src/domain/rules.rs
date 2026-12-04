@@ -312,6 +312,7 @@ fn test_places(clones: &[CloneCandidate]) -> (Vec<Machine>, Vec<CloneCandidate>)
         up: true,
         ticked: true,
         account: super::host::AccountFit::Same,
+        low: None,
     };
     let held = if clones.is_empty() {
         repos

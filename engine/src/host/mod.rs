@@ -61,6 +61,7 @@ pub(crate) use wsl::HostCandidate;
 use self::protocol::{Auth, Probe};
 use self::wsl::WslError;
 pub use crate::domain::clock_off;
+use crate::domain::room::Room;
 use crate::domain::tools::Tool;
 use crate::domain::{
     CloneCandidate, GithubSignIn, HostConfig, HostKind, HostName, HostSettings, HostState,
@@ -113,6 +114,10 @@ pub enum HostEvent {
     /// The host's helper named its system in its `hello` (`std::env::consts::OS`): what its
     /// tool rows' commands to copy are for (user-flow P5, P5-C8).
     Greeted(HostName, String),
+    /// The host's room was read (bounded resources, `work::room`): the free disk under its clone
+    /// folders and its free memory, what a read left out carried from the last one
+    /// (`Room::after`).
+    Roomed(HostName, Room),
 }
 
 impl HostEvent {
@@ -124,7 +129,8 @@ impl HostEvent {
             | Self::Probed(name, _)
             | Self::Authed(name, _)
             | Self::Scanned(name, _)
-            | Self::Greeted(name, _) => name,
+            | Self::Greeted(name, _)
+            | Self::Roomed(name, _) => name,
         }
     }
 }
@@ -143,6 +149,9 @@ pub(crate) struct HostFacts {
     pub scan: CloneScan,
     /// Its helper's system, once a helper answered `hello`.
     pub os: Option<String>,
+    /// Its room as last read (bounded resources, `work::room`); none before the first read.
+    /// Kept while the host is down, as the probe is.
+    pub room: Option<Room>,
 }
 
 impl Default for HostFacts {
@@ -154,6 +163,7 @@ impl Default for HostFacts {
             auth: None,
             scan: CloneScan::default(),
             os: None,
+            room: None,
         }
     }
 }
@@ -173,6 +183,7 @@ impl HostFacts {
             HostEvent::Authed(_, auth) => self.auth = Some(auth),
             HostEvent::Scanned(_, scan) => self.scan = scan,
             HostEvent::Greeted(_, os) => self.os = Some(os),
+            HostEvent::Roomed(_, room) => self.room = Some(room),
         }
     }
 }
@@ -256,6 +267,9 @@ struct Slot {
     supervisor: AbortHandle,
     client: Option<HostClient>,
     clones: Vec<CloneEntry>,
+    /// The clone folders its last scan found (the settings' folders, or the helper's usual ones
+    /// when none is set): where its room's disks are read (bounded resources).
+    roots: Vec<PathBuf>,
     /// Whether a scan answered yet; its clones count from then on, even while the host is down.
     scanned: bool,
     /// The last state the supervisor reported.
@@ -592,6 +606,7 @@ impl Hosts {
             supervisor,
             client: None,
             clones: Vec::new(),
+            roots: Vec::new(),
             scanned: false,
             state: HostState::Connecting,
             auth: None,
@@ -990,6 +1005,21 @@ impl HostTokens {
         Ok((client, root, slot.config.settings.clone_roots.clone()))
     }
 
+    /// Each connected host, in order, with its live client and the clone folders its last scan
+    /// found: where `work::room` reads the room (bounded resources). A host down, closed or not
+    /// scanned yet is left out: its room is unknown.
+    #[must_use]
+    pub(crate) fn room_targets(&self) -> Vec<(HostName, HostClient, Vec<PathBuf>)> {
+        lock(&self.slots)
+            .iter()
+            .filter(|slot| slot.scanned)
+            .filter_map(|slot| {
+                let client = slot.client.clone().filter(|client| !client.is_closed())?;
+                Some((slot.config.name.clone(), client, slot.roots.clone()))
+            })
+            .collect()
+    }
+
     /// Each repository's clone on host `host`, from its last scan (the first of a
     /// repository's clones there): how a reconcile matches a row's cwd (Task 14). Empty for an
     /// unknown host.
@@ -1383,6 +1413,12 @@ impl Supervisor {
             let scan = client.clones(&settings.clone_roots).await?;
             self.update_slot(|slot| {
                 slot.clones.clone_from(&scan.clones);
+                slot.roots = scan
+                    .roots
+                    .iter()
+                    .filter(|root| root.found)
+                    .map(|root| root.path.clone())
+                    .collect();
                 slot.scanned = true;
             });
             self.send(HostEvent::Scanned(self.name(), scan)).await;
@@ -2161,6 +2197,7 @@ done
                 auth: Some(Auth::default()),
                 scan: scan.clone(),
                 os: None,
+                room: None,
             }
         );
         let down = HostState::OutOfDate {
