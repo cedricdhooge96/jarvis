@@ -1183,15 +1183,26 @@ pub(crate) fn leftovers(state: &HudState) -> Vec<(ItemId, WorkerName)> {
 pub(crate) fn trim_ended_histories(state: &mut HudState) {
     let records = &state.session_logs;
     for (id, item) in &mut state.items {
-        let cleaned = records
-            .iter()
-            .filter(|record| record.item == *id)
-            .all(|record| record.cleaned_at.is_some());
-        if ended(item) && !has_live_worker(item) && item.step != Some(FlowStep::CleanUp) && cleaned
-        {
+        if over(records, id, item) {
             item.history.trim_ended();
         }
     }
+}
+
+/// Whether Item `id` is over for good: it [`ended`], has no live Worker, is no longer in
+/// [`FlowStep::CleanUp`] and each of its `records` is cleaned up (`cleaned_at`), or it has none.
+/// A kept worktree (`kept_at`, `cleaned_at` none) is not over. The one predicate of the trim of
+/// an ended history ([`trim_ended_histories`], Task 4) and of the archive (`archive::due`,
+/// Task 5): both read what the clean up leaves, so neither may run before it ends.
+#[must_use]
+pub(crate) fn over(records: &[SessionLogs], id: &ItemId, item: &Item) -> bool {
+    ended(item)
+        && !has_live_worker(item)
+        && item.step != Some(FlowStep::CleanUp)
+        && records
+            .iter()
+            .filter(|record| record.item == *id)
+            .all(|record| record.cleaned_at.is_some())
 }
 
 /// Whether `item` ended: Done, Skipped or left blocked (its card's "Leave it blocked").

@@ -14,6 +14,7 @@ pub(crate) mod agents;
 pub(crate) mod ai_reviewer;
 pub mod allow_list;
 pub(crate) mod answers;
+pub(crate) mod archive;
 pub(crate) mod asked;
 pub(crate) mod batch_remove;
 pub mod batch_report;

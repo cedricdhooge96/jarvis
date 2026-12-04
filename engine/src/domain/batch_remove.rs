@@ -122,12 +122,34 @@ pub(crate) fn removed(
         .map(|(id, _)| id.clone())
         .collect();
     next.workspace.batches.shift_remove(batch);
-    next.items.retain(|id, _| !items.contains(id));
-    next.questions.retain(|id, _| !questions.contains(id));
     // Its cards' ids are never asked again (`batchIds` keeps the batch's id from coming back).
     next.workspace
         .question_ids
         .retain(|prefix, _| prefix.strip_suffix("-rate").unwrap_or(prefix) != batch.as_str());
+    drop_items(&mut next, &items, &questions);
+    let dropped: BTreeSet<InboxId> = inbox
+        .iter()
+        .filter(|(_, doc)| names(doc, batch, &questions))
+        .map(|(id, _)| id.clone())
+        .collect();
+    if let Some(mark) = next.seeded.as_mut() {
+        mark.batches.remove(batch);
+        mark.inbox.retain(|id| !dropped.contains(id));
+    }
+    (next, dropped)
+}
+
+/// Takes the Items `items` and the Questions `questions` out of `next`, and what waits on them:
+/// each other batch's `elsewhere` entry, the work the pause or the usage hold keeps for them and
+/// the seed's marks. `workspace.questionIds` stays, so no Question id of an Item comes back. The
+/// one cut of a batch's Remove ([`removed`]) and of the archive (`archive::take_out`).
+pub(crate) fn drop_items(
+    next: &mut HudState,
+    items: &BTreeSet<ItemId>,
+    questions: &BTreeSet<QuestionId>,
+) {
+    next.items.retain(|id, _| !items.contains(id));
+    next.questions.retain(|id, _| !questions.contains(id));
     for other in next.workspace.batches.values_mut() {
         other.elsewhere.retain(|id, _| !items.contains(id));
     }
@@ -139,18 +161,10 @@ pub(crate) fn removed(
     let usage = &mut next.workspace.usage_held;
     usage.held.retain(|work| !held_for(work));
     usage.before.retain(|id, _| !items.contains(id));
-    let dropped: BTreeSet<InboxId> = inbox
-        .iter()
-        .filter(|(_, doc)| names(doc, batch, &questions))
-        .map(|(id, _)| id.clone())
-        .collect();
     if let Some(mark) = next.seeded.as_mut() {
-        mark.batches.remove(batch);
         mark.items.retain(|id| !items.contains(id));
         mark.questions.retain(|id| !questions.contains(id));
-        mark.inbox.retain(|id| !dropped.contains(id));
     }
-    (next, dropped)
 }
 
 /// Whether the inbox doc `doc` goes with batch `batch`: its `newBatch`, a `batchSettings` doc of

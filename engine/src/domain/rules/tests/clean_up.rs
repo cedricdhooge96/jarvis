@@ -1010,6 +1010,29 @@ mod purge {
         );
     }
 
+    /// Bounded resources, Task 5: a Board commit names a done batch whose Items ended and were
+    /// cleaned up for the archive 30 days after its newest line, judged on the whole state (the
+    /// new batch's view holds none of it), and no sooner; a kept worktree keeps it.
+    #[test]
+    fn a_board_commit_names_a_done_batch_for_the_archive_after_thirty_days() {
+        let (mut done, inbox) = cleaned_up();
+        done.workspace.last_mut().unwrap().state = BatchState::Done;
+        let due = |state: &HudState, days: i64| new_run_at(state, &inbox, &days_on(days)).archive;
+
+        assert!(due(&done, 29).is_empty(), "29 days on");
+        let late = due(&done, 31);
+        assert_eq!(
+            late.batches,
+            vec![done.workspace.last().unwrap().id.clone()]
+        );
+        assert!(late.items.is_empty(), "its Item goes with the batch");
+
+        let mut kept = done.clone();
+        kept.session_logs[0].cleaned_at = None;
+        kept.session_logs[0].kept_at = Some(1);
+        assert!(due(&kept, 31).is_empty(), "a kept worktree stays");
+    }
+
     #[test]
     fn a_log_is_purged_14_days_after_the_clean_up() {
         let (state, inbox) = cleaned_up();

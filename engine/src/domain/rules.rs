@@ -124,6 +124,7 @@ use super::answers::{
     SUPERSEDED, approves, decided_before, granted_and_ended, start_on_branch, take_answer,
     take_approval, take_dismiss, take_message, take_plan_answer, waits_to_start,
 };
+use super::archive;
 use super::asked::{ask, next_question_id};
 use super::board::{self, CloneCandidate};
 use super::board::{BoardIds, FirstState, IssueKey, Row, UmbrellaChild, first_state};
@@ -2393,6 +2394,11 @@ pub struct Patch {
     /// Each doc the commit deletes from the inbox once its own docs went in: a closed batch's
     /// Remove (issue #14, `batch_remove`). The store applies it; nothing else writes it.
     pub dropped: BTreeSet<InboxId>,
+    /// The ended work that moves to the archive (bounded resources, Task 5, `archive::due`),
+    /// named by the Board commit. The state still holds it: the store writes its archive line
+    /// first, then takes it out of the state in the same commit (`archive::take_out`), and when
+    /// the line cannot be written it leaves the work in the state for the next Board commit.
+    pub archive: archive::Due,
 }
 
 impl Patch {
@@ -2405,6 +2411,7 @@ impl Patch {
         self.asked.extend(other.asked);
         self.work.extend(other.work);
         self.events.extend(other.events);
+        self.archive.extend(other.archive);
         other.state
     }
 }
@@ -12876,6 +12883,7 @@ fn boarded(
         work,
         events: Vec::new(),
         dropped: BTreeSet::new(),
+        ..Patch::default()
     }
 }
 
@@ -13762,6 +13770,7 @@ fn changed(
         work,
         events: Vec::new(),
         dropped: BTreeSet::new(),
+        ..Patch::default()
     }
 }
 

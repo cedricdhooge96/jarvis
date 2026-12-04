@@ -27,11 +27,15 @@
 //! `routing.jsonl` ([`routing_log`]) takes each commit's routing events, appended once the
 //! commit landed, and rotates at 10 MiB; the store never reads it. An asset that no inbox doc and
 //! no Question names, and that is over an hour old, is deleted by [`Store::collect_assets`]
-//! (bounded resources: the store's files stay bounded). A seed ([`Store::seed`]) marks what it wrote
+//! (bounded resources: the store's files stay bounded). Ended work leaves `store.json` for
+//! `archive/archive.jsonl` ([`archive`]) 30 days after its newest line (`domain::archive`):
+//! [`Store::commit_patch`] writes the archive line of the work a Board commit names, then takes
+//! that work out of the state in the same commit. A seed ([`Store::seed`]) marks what it wrote
 //! (`domain::seeded`), and a release engine's start ([`Store::set_aside_seeded`]) keeps the
 //! fixture docs it takes out of the inbox in `seeded-inbox.json`, which the store never reads
 //! back (issue #15).
 
+pub mod archive;
 mod clock;
 mod file;
 mod fixture;
@@ -52,6 +56,7 @@ use serde_json::Value;
 use thiserror::Error;
 use ts_rs::TS;
 
+use crate::domain::archive::{self as domain_archive, Due};
 use crate::domain::batch_report::{self, BatchCounts, BatchReport};
 use crate::domain::repo_settings::{RaterAccess, RaterEffort};
 use crate::domain::routing::{LadderStep, ModelClass};
@@ -464,7 +469,11 @@ impl Store {
     /// # Errors
     /// [`StoreError::Io`].
     pub fn commit_patch(&mut self, patch: Patch) -> Result<Commit, StoreError> {
-        let commit = if patch.state.is_none() && patch.inbox.is_empty() && patch.dropped.is_empty()
+        let archived = self.archive_first(&patch);
+        let commit = if patch.state.is_none()
+            && patch.inbox.is_empty()
+            && patch.dropped.is_empty()
+            && archived.is_empty()
         {
             self.current()
         } else {
@@ -475,6 +484,9 @@ impl Store {
                 data.inbox.extend(patch.inbox);
                 // A closed batch's Remove (issue #14): its docs leave the inbox.
                 data.inbox.retain(|id, _| !patch.dropped.contains(id));
+                // The work whose archive line is written leaves the state in this commit.
+                let gone = domain_archive::take_out(&mut data.hud, &data.inbox, &archived);
+                data.inbox.retain(|id, _| !gone.contains(id));
             })?
         };
         if let Err(error) = routing_log::append(&self.dir, &patch.events) {
@@ -485,6 +497,35 @@ impl Store {
             );
         }
         Ok(commit)
+    }
+
+    /// Writes the archive line of each part of `patch.archive` (bounded resources, Task 5), on
+    /// the state and inbox the commit is about to make, and returns what its lines hold: the
+    /// work the commit takes out of the state. A line comes first, as an asset's bytes do
+    /// ([`Store::put_asset`]): a crash before the commit leaves the work in both files. A line
+    /// that cannot be written is a `warn!` on stderr and its work stays in the state, for the
+    /// next Board commit to name again.
+    fn archive_first(&self, patch: &Patch) -> Due {
+        let mut written = Due::default();
+        if patch.archive.is_empty() {
+            return written;
+        }
+        let state = patch.state.as_ref().unwrap_or(&self.data.hud);
+        let mut inbox = self.data.inbox.clone();
+        inbox.extend(patch.inbox.clone());
+        inbox.retain(|id, _| !patch.dropped.contains(id));
+        for entry in domain_archive::entries(state, &inbox, &patch.archive) {
+            let batch = entry.batch.as_ref().map(|(batch, report)| (batch, report));
+            match archive::append(&self.dir, batch, &entry.items) {
+                Ok(()) => written.extend(entry.due()),
+                Err(error) => tracing::warn!(
+                    file = %self.dir.join(archive::ARCHIVE_DIR).display(),
+                    %error,
+                    "the archive could not be written; the work stays in the state"
+                ),
+            }
+        }
+        written
     }
 
     /// The hosts, in the user's order.
@@ -1658,6 +1699,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{AssetMeta, Clock, Fixture, Store, SystemClock};
+    use crate::domain::archive::Due;
     use crate::domain::carry::to_rate;
     use crate::domain::examples::item_id;
     use crate::domain::rules::Work;
@@ -1769,6 +1811,93 @@ mod tests {
         drop(store);
         let store = Store::open(dir.path(), Arc::new(SystemClock)).unwrap();
         assert!(!listed(&store, "a-free") && listed(&store, "a-doc"));
+    }
+
+    /// The state of a done batch `b1` (two Items) and a loose Item, all ended, over 30 days old at
+    /// [`archive_clock`].
+    fn archivable() -> crate::domain::HudState {
+        use crate::domain::archive::examples::{done_batch, id, item, record};
+        let mut state = done_batch();
+        state.items.insert(id("acme-demo-3"), item(3, "done", None));
+        state.session_logs.push(record("acme-demo-3", true));
+        state
+    }
+
+    fn archive_patch(
+        state: Option<crate::domain::HudState>,
+        due: crate::domain::archive::Due,
+    ) -> crate::domain::rules::Patch {
+        crate::domain::rules::Patch {
+            state,
+            archive: due,
+            ..Default::default()
+        }
+    }
+
+    fn due_all() -> crate::domain::archive::Due {
+        use crate::domain::archive::examples::{batch_id, id};
+        crate::domain::archive::Due {
+            batches: vec![batch_id()],
+            items: vec![id("acme-demo-3")],
+        }
+    }
+
+    /// Bounded resources, Task 5: a commit that names due work writes its archive lines first
+    /// (the batch whole with its report, then the loose Item) and takes it out of the state in
+    /// the same commit; the Item records stay, and the commit is one `rev`.
+    #[test]
+    fn a_commit_writes_the_archive_line_then_takes_the_work_out() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), Moving::at(START)).unwrap();
+        store
+            .commit_patch(archive_patch(Some(archivable()), Due::default()))
+            .unwrap();
+        let before = store.rev();
+        assert_eq!(store.state().items.len(), 3);
+
+        let commit = store.commit_patch(archive_patch(None, due_all())).unwrap();
+        assert_eq!(commit.rev, before + 1);
+        assert!(store.state().items.is_empty(), "{:?}", store.state().items);
+        assert!(store.state().workspace.batches.is_empty());
+        assert_eq!(store.state().session_logs.len(), 3, "the records stay");
+
+        let text = std::fs::read_to_string(dir.path().join("archive/archive.jsonl")).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "one line for the batch, one for the loose Item"
+        );
+        assert_eq!(lines[0]["batch"]["id"], "b1");
+        assert_eq!(lines[0]["report"]["batch"], "b1");
+        assert_eq!(lines[0]["items"].as_array().unwrap().len(), 2);
+        assert_eq!(lines[1]["batch"], Value::Null);
+        assert_eq!(lines[1]["items"][0]["id"], "acme-demo-3");
+        // The commit reached the disk: a new store reads the work gone.
+        let reopened = Store::open(dir.path(), Moving::at(START)).unwrap();
+        assert!(reopened.state().items.is_empty());
+    }
+
+    /// A line that cannot be written leaves the work in the state (and commits nothing for it):
+    /// the next Board commit names it again.
+    #[test]
+    fn work_whose_archive_line_failed_stays_in_the_state() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), Moving::at(START)).unwrap();
+        store
+            .commit_patch(archive_patch(Some(archivable()), Due::default()))
+            .unwrap();
+        // A file where the archive's folder belongs.
+        std::fs::write(dir.path().join("archive"), b"in the way").unwrap();
+        let before = store.rev();
+
+        let commit = store.commit_patch(archive_patch(None, due_all())).unwrap();
+        assert_eq!(commit.rev, before, "nothing to commit");
+        assert_eq!(store.state().items.len(), 3);
+        assert_eq!(store.state().workspace.batches.len(), 1);
     }
 
     /// A screenshot read just now is named a moment later: an unnamed asset younger than an hour

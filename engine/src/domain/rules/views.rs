@@ -68,6 +68,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::HudState;
 use super::super::answers::answers;
+use super::super::archive;
 use super::super::batch_remove;
 use super::super::batch_report::end_pass;
 use super::super::batch_view::focus_of_item;
@@ -554,6 +555,7 @@ fn dispatch_foci(
             work,
             events,
             dropped,
+            archive,
         } = own;
         if let Some(after) = after {
             next = merge(&next, &focus, &before, &after);
@@ -569,6 +571,7 @@ fn dispatch_foci(
         patch.work.extend(work);
         patch.events.extend(events);
         patch.dropped.extend(dropped);
+        patch.archive.extend(archive);
     }
     if next != *patch.state.as_ref().unwrap_or(state) {
         patch.state = Some(next);
@@ -777,7 +780,14 @@ pub(crate) fn apply_with(
     let patch = super::if_fails::applied(state, inbox, patch, ctx);
     let mut patch = ended(state, inbox, stamped(patch, ctx.wake.now), ctx.wake.now);
     patch.work.extend(paused_moves(outcome));
-    let patch = held_out(state, inbox, ctx.wake.now, patch);
+    let mut patch = held_out(state, inbox, ctx.wake.now, patch);
+    // The ended work that moves to the archive (bounded resources, Task 5): judged on the whole
+    // state, as no batch's view holds a done batch or another group's Items. The store writes
+    // its archive line first and takes it out of the state in the same commit.
+    if matches!(outcome, WorkOutcome::Board(_)) {
+        let after = patch.state.as_ref().unwrap_or(state);
+        patch.archive.extend(archive::due(after, ctx.wake.now));
+    }
     (patch != Patch::default()).then_some(patch)
 }
 
@@ -843,6 +853,7 @@ fn on_each(
             work,
             events,
             dropped,
+            archive,
         } = patch;
         if let Some(after) = after {
             next = after;
@@ -852,6 +863,7 @@ fn on_each(
         whole.work.extend(work);
         whole.events.extend(events);
         whole.dropped.extend(dropped);
+        whole.archive.extend(archive);
     }
     if next != *state {
         whole.state = Some(next);
