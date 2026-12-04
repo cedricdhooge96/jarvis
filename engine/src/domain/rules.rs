@@ -10101,7 +10101,7 @@ fn worker_row(
             if turn(row) == Turn::Settled
                 && (worker.delivered || worker.resumed)
                 && !read.fix_turn_is_new()
-                && !read.resume_turn_ran()
+                && !read.resume_turn_ran(row)
                 && !planner::new_turn_seen(worker, read.plan())
                 && over_old_text =>
         {
@@ -10995,7 +10995,7 @@ impl WorkerRead<'_> {
         if self.last_result == Some(&hash)
             && !planner::acts_again(self.worker, self.plan(), self.now)
             && !self.fix_turn_is_new()
-            && !self.resume_turn_ran()
+            && !self.resume_turn_ran(row)
         {
             return None;
         }
@@ -11648,9 +11648,12 @@ impl WorkerRead<'_> {
     /// landed, `ResumeTurn::working`): the ended turn read now is that new turn, acted on even
     /// when its text repeats the last one acted on (issue #143: the Worker asks its question
     /// again after the answer). Its `ResumeTurn` goes once the turn is acted on, so the same
-    /// tail is not acted on twice.
-    fn resume_turn_ran(&self) -> bool {
-        self.worker.role.is_none()
+    /// tail is not acted on twice. Only while its row (`row`) is listed: a session gone over
+    /// the old text was ended from outside (a restart, the usage limit) and takes the no-result
+    /// path ([`Self::gone_with_no_new_turn`], issue #132).
+    fn resume_turn_ran(&self, row: Option<&AgentRow>) -> bool {
+        row.is_some()
+            && self.worker.role.is_none()
             && self
                 .worker
                 .resume_turn
