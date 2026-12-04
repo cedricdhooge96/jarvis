@@ -550,6 +550,7 @@ fn probe_read(seven_day: u64, failed: Option<&str>) -> WorkOutcome {
                 used_percentage: seven_day.into(),
                 resets_at: at(RESETS),
             }),
+            spent: None,
         })),
         failed: failed.map(str::to_owned),
     }
@@ -1114,4 +1115,79 @@ fn near_the_limit_a_started_item_still_starts() {
     let patch = taken_windowed(&failed, &inbox, &doc_id, &retry, &WindowFacts::default());
 
     assert_eq!(starts(&patch), ["acme-demo-15"], "{:?}", patch.work);
+}
+
+/// A token budget of 100k tokens per percent whose `costs` hold the 2M tokens each of `items`
+/// Items used on step 7: step 7 costs 20 % of the five hours (issue #96).
+fn an_implement_that_costs_a_fifth(items: u32) -> crate::domain::token_budget::TokenBudget {
+    let mut budget: crate::domain::token_budget::TokenBudget =
+        serde_json::from_value(json!({"tokens": 2_000_000, "tenths": 200})).unwrap();
+    for n in 30..30 + items {
+        let id = ItemId::new(format!("acme-demo-{n}")).unwrap();
+        budget.count(
+            &id,
+            crate::domain::flow_step::BuiltInStep::Implement,
+            2_000_000,
+        );
+    }
+    budget
+}
+
+/// Issue #96, the budget rule: a start of step 7 whose typical cost (the median of the Items
+/// that counted it, a fifth of the five hours at the budget's rate) would pass the limit waits,
+/// with no card, in the hold rule's words at the threshold that makes the cost fit (100 - 20).
+/// At the threshold it starts; with the usage rules' new-work rule off it is the budget alone
+/// that holds.
+#[test]
+fn a_step_that_would_pass_the_limit_is_not_started() {
+    let (state, inbox) = past_gate_at("c1/medium", 10);
+    let mut state = state;
+    state.workspace.token_budget = an_implement_that_costs_a_fifth(3);
+    let inbox = with_new_work_rule(inbox, None);
+    let near = with_reading(state.clone(), Some(85), Some(10), NOW);
+    assert_eq!(
+        crate::domain::token_budget::hold_threshold(
+            &near,
+            crate::domain::flow_step::BuiltInStep::Implement
+        ),
+        Some(80)
+    );
+
+    let patch = settled(&near, &inbox, &WindowFacts::default());
+
+    assert!(dispatches(&patch).is_empty(), "{:?}", patch.work);
+    assert_eq!(window_cards(&patch), [] as [&str; 0]);
+    let next = patch.state.unwrap();
+    for item in ["acme-demo-15", "acme-demo-16"] {
+        assert_eq!(
+            next_of(&next, item),
+            Some("usage above 80 %: starts wait"),
+            "{item}"
+        );
+    }
+
+    let at_80 = with_reading(state, Some(80), Some(10), NOW);
+    let starts = settled(&at_80, &inbox, &WindowFacts::default());
+    assert_eq!(dispatches(&starts), ["acme-demo-15", "acme-demo-16"]);
+}
+
+/// Issue #96: with too few readings (no estimate of tokens per percent) or too few Items that
+/// counted the step, nothing is held.
+#[test]
+fn with_too_few_readings_the_budget_holds_nothing() {
+    let (state, inbox) = past_gate_at("c1/medium", 10);
+    let inbox = with_new_work_rule(inbox, None);
+    let costly = |budget| {
+        let mut state = state.clone();
+        state.workspace.token_budget = budget;
+        with_reading(state, Some(90), Some(10), NOW)
+    };
+
+    let no_estimate = costly(crate::domain::token_budget::TokenBudget::default());
+    let patch = settled(&no_estimate, &inbox, &WindowFacts::default());
+    assert_eq!(dispatches(&patch), ["acme-demo-15", "acme-demo-16"]);
+
+    let two_items = costly(an_implement_that_costs_a_fifth(2));
+    let patch = settled(&two_items, &inbox, &WindowFacts::default());
+    assert_eq!(dispatches(&patch), ["acme-demo-15", "acme-demo-16"]);
 }

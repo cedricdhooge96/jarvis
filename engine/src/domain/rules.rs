@@ -1984,7 +1984,8 @@ pub enum WorkOutcome {
     },
     /// A rater's or QA author's `claude -p` call ended with the account's windows on its
     /// stream (claim 10, D17 lifted): `workspace.usage`, stamped with the commit's clock (the Run
-    /// has none). A call whose stream carried no `rate_limit_event` sends none.
+    /// has none). A call whose stream carried no `rate_limit_event` sends none, unless it has
+    /// tokens to count for its Item (`spent`, issue #96).
     Agent {
         /// The call's `--model` word.
         model: String,
@@ -1996,6 +1997,10 @@ pub enum WorkOutcome {
         five_hour: Option<super::workspace::UsageWindow>,
         /// The seven-day window, when the event named it.
         seven_day: Option<super::workspace::UsageWindow>,
+        /// The call's tokens for its Item's step (issue #96, `token_use`): a one-shot call of
+        /// an Item counts them wherever its stream named a window or not (an Agent with no
+        /// window then changes no reading).
+        spent: Option<super::token_use::Spent>,
     },
     /// The usage window's probe landed ([`Work::ReadWindows`], spec §8.7): `workspace.usage` its
     /// stream carried (an [`WorkOutcome::Agent`]; a call that ended at its rate limit reads the
@@ -12834,7 +12839,9 @@ fn board_lines(
 }
 
 /// The commit of a [`WorkOutcome::Agent`] (`seen`; none for another outcome): `workspace.usage` is
-/// its call's model, model id, effort and windows at `now`, nothing else changes.
+/// its call's model, model id, effort and windows at `now` (only when the stream named a
+/// window), the five-hour reading goes to the token budget, and the call's tokens go to the
+/// step of its Item (issue #96, `token_use::record`); nothing else changes.
 fn agent_seen(state: &HudState, seen: &WorkOutcome, now: &Timestamp) -> Option<Patch> {
     let WorkOutcome::Agent {
         model,
@@ -12842,33 +12849,44 @@ fn agent_seen(state: &HudState, seen: &WorkOutcome, now: &Timestamp) -> Option<P
         effort,
         five_hour,
         seven_day,
+        spent,
     } = seen
     else {
         return None;
     };
-    let agent = Usage {
-        model: model.clone(),
-        model_id: model_id.clone(),
-        effort: effort.clone(),
-        five_hour: five_hour.clone(),
-        seven_day: seven_day.clone(),
-        at: now.clone(),
-    };
-    // The routing log's window reading (spec §8.10), as the rule reads it.
-    let reading = routing::UsageReading::of_agent(&agent, now);
     let mut next = state.clone();
-    next.workspace.usage = Some(agent);
-    Some(Patch {
-        state: Some(next),
-        events: vec![
+    let mut patch = Patch::default();
+    // The calls' tokens first: the reading below opens or settles the budget's span after them.
+    let counted = spent
+        .as_ref()
+        .is_some_and(|spent| token_use::record(&mut next, spent));
+    if five_hour.is_some() || seven_day.is_some() {
+        let agent = Usage {
+            model: model.clone(),
+            model_id: model_id.clone(),
+            effort: effort.clone(),
+            five_hour: five_hour.clone(),
+            seven_day: seven_day.clone(),
+            at: now.clone(),
+        };
+        // The routing log's window reading (spec §8.10), as the rule reads it.
+        let reading = routing::UsageReading::of_agent(&agent, now);
+        if let Some(window) = &agent.five_hour {
+            next.workspace.token_budget.read(window);
+        }
+        next.workspace.usage = Some(agent);
+        patch.events = vec![
             RoutingEvent::Window {
                 five_hour: reading.five_hour,
                 seven_day: reading.seven_day,
             }
             .at(now),
-        ],
-        ..Patch::default()
-    })
+        ];
+    } else if !counted {
+        return None;
+    }
+    patch.state = Some(next);
+    Some(patch)
 }
 
 /// What the usage window's probe commits ([`WorkOutcome::WindowsRead`], spec §8.7): the
@@ -13052,7 +13070,7 @@ fn window_pass(
             continue;
         };
         let room = start_cell(item, &kind, &bounds_of(docs, &item.repo))
-            .map(|cell| window_room(next, item, cell, check));
+            .map(|cell| window_room(next, (item, &kind), cell, check));
         let when = plan_rule_for(next, docs, &id);
         let Some(item) = next.items.get_mut(&id) else {
             continue;
@@ -13104,7 +13122,7 @@ fn window_pass(
             kept.push(work);
             continue;
         };
-        let room = window_room(next, item, cell, check);
+        let room = window_room(next, (item, &kind), cell, check);
         let open = super::dispatch::open_window_card(next, docs, &id);
         let Some(item) = next.items.get_mut(&id) else {
             kept.push(work);
@@ -13193,7 +13211,7 @@ fn window_pass(
         let Some(cell) = start_cell(item, &kind, &bounds_of(docs, &item.repo)) else {
             continue;
         };
-        if let Err(held) = window_room(next, item, cell, check)
+        if let Err(held) = window_room(next, (item, &kind), cell, check)
             && let Some((qid, line)) = ask_window_card(next, docs, &id, &held, now)
         {
             patch.asked.push(qid);

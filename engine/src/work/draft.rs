@@ -112,6 +112,7 @@ async fn drafted(
             prompt,
             timeout: DRAFT_TIMEOUT,
             lock: None,
+            spent_on: None,
         };
         let (asked, agent) = run_print(&ready.client, &print).await;
         seen = agent.or(seen);

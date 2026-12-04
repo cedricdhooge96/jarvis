@@ -206,6 +206,7 @@ fn scrub_engine_only(state: &mut crate::domain::HudState) {
         paused.before.clear();
     }
     workspace.usage_held = crate::domain::UsageHeld::default();
+    workspace.token_budget = crate::domain::token_budget::TokenBudget::default();
     workspace.question_ids.clear();
     workspace.trusting.clear();
     for batch in workspace.batches.values_mut() {

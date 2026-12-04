@@ -23,6 +23,8 @@ use serde_json::Value;
 use super::plan_base::{Pinned, pinned};
 use super::queue::Rater;
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, run_print};
+use crate::domain::cli_agent::seen_after;
+use crate::domain::flow_step::BuiltInStep;
 
 use crate::domain::flow::StepSettings;
 use crate::domain::plan_review::{
@@ -252,10 +254,11 @@ async fn ask(
                 prompt,
                 timeout: PLAN_REVIEW_TIMEOUT,
                 lock: None,
+                spent_on: Some((order.item.clone(), BuiltInStep::Plan)),
             };
             let (read, agent) = run_print(&client, &print).await;
             // Every arm: a stream cut short keeps the windows that arrived.
-            seen = agent.or(seen);
+            seen = seen_after(agent, seen);
             match read {
                 // Paid, but tried once more (spec §4): no plan reaches a Worker unchecked.
                 Ok(result) if result.stopped_at_cost_cap() => {

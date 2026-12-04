@@ -48,6 +48,7 @@ use crate::domain::checks::same_commit;
 use crate::domain::cli_agent::SessionLock;
 use crate::domain::dispute::{Waiver, moved};
 use crate::domain::flow::StepSettings;
+use crate::domain::flow_step::BuiltInStep;
 use crate::domain::own_step::{
     FRESH_TIMEOUT, FreshInput, FreshVerdict, fresh_call, fresh_prompt, parse_fresh,
 };
@@ -641,6 +642,7 @@ async fn claude_once(
         prompt,
         timeout: REVIEW_TIMEOUT,
         lock: Some(ready.lock.clone()),
+        spent_on: Some((item.clone(), BuiltInStep::Review)),
     };
     let (read, agent) = run_print(client, &print).await;
     before.extend(agent);
@@ -907,6 +909,7 @@ async fn fresh_try(
             prompt,
             timeout: FRESH_TIMEOUT,
             lock: Some(ready.lock.clone()),
+            spent_on: None,
         };
         let (read, agent) = run_print(&ready.client, &print).await;
         before.extend(agent);
