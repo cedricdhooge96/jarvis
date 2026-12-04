@@ -167,6 +167,8 @@ use super::plan_card;
 use super::plan_files;
 use super::plan_review;
 use super::planner::{self, StartPlan, WorkPlan};
+use super::pr_actions;
+use super::pr_branch;
 use super::pr_facts::{MergeMethod, PrBasis, PrFacts, PrRead, hud_of_with};
 use super::pr_merge::{self, BranchDeletion, MergeAsk, MergeOrder, MergeOutcome};
 use super::pr_template;
@@ -3297,7 +3299,8 @@ pub(crate) fn apply_in_view(
             base,
             head,
             outcome,
-        } => base_fetched(state, item, (base, head), outcome, now),
+        } => pr_branch_fetched(state, item, base, outcome, now)
+            .or_else(|| base_fetched(state, item, (base, head), outcome, now)),
         WorkOutcome::Resolved {
             item,
             number,
@@ -4671,7 +4674,8 @@ fn followed(
     let designed = item.cherry_pick_of.is_none()
         && design_check::design_of(item, design::design_value(&next, inbox, id)).is_some();
     let setup = setup_of(&next, inbox, &item.repo);
-    let bound = pr_merge::bound_head(&next, inbox, id);
+    // Issue #128: the HUD's Merge binds the head it was pressed on, as a "Merge now" does.
+    let bound = pr_merge::bound_head(&next, inbox, id).or_else(|| pr_actions::merge_bound(item));
     let fix_escalation_left = fix_escalation_left(item, &bounds_of(inbox, &item.repo));
     let context = follow::FollowContext {
         item,
@@ -6954,10 +6958,19 @@ pub(super) fn take_back_start(item: &mut Item) {
     match item.worker.as_mut() {
         Some(worker) if branch_start_of(worker).is_some() || item.pr.is_some() => {
             worker.state = WorkerState::Failed;
+            // Issue #128: a `failed` Worker is the HUD's BLOCKED, which always says why.
+            if item.next.as_deref().unwrap_or_default().is_empty() {
+                item.next = Some(START_TAKEN_BACK.to_owned());
+            }
         }
         _ => item.worker = None,
     }
 }
+
+/// The `next` of an Item whose Worker's start was taken back before it ran, its Worker kept
+/// `failed` ([`take_back_start`], issue #128): the HUD's BLOCKED names it.
+pub(super) const START_TAKEN_BACK: &str =
+    "its Worker's start was taken back before it ran: Retry or a message starts it again";
 
 /// The branch start a message asked that `worker` keeps while its dev server is down
 /// ([`dev_served`]): its pending [`StartKind::Branch`].
@@ -7393,6 +7406,8 @@ fn not_pushed(
                     repo,
                     branch: branch.clone(),
                 }]
+            } else if item.pr.is_some() && pr_branch::has_new_commits(reason) {
+                pr_branch_moved(id, item, (branch, reason), now)
             } else {
                 publish_block(item, &publish::push_refused(reason), now);
                 Vec::new()
@@ -7414,6 +7429,81 @@ fn not_pushed(
         work,
         ..Patch::default()
     }
+}
+
+/// Issue #128: the push of Item `id`'s (`item`'s) PR fix onto its PR branch `branch` that git
+/// refused for the branch's new commits (`reason`). The first time in this round or since a
+/// `retry` ([`pr_branch::merged_once`]): the line [`pr_branch::new_commits_line`], `next`
+/// [`pr_branch::FETCHES_THE_PR_BRANCH`] and one [`Work::FetchBase`] of that branch at the
+/// pushed commit ([`pr_branch_fetched`] goes on). Again: blocked
+/// [`pr_branch::refused_again`]; `retry` publishes again.
+fn pr_branch_moved(
+    id: &ItemId,
+    item: &mut Item,
+    (branch, reason): (&str, &str),
+    now: &Timestamp,
+) -> Vec<Work> {
+    let sha = checks::result_sha_of(item);
+    let (Some(repo), Some(sha), false) =
+        (item.repo_name(), sha, pr_branch::merged_once(item, branch))
+    else {
+        publish_block(item, &pr_branch::refused_again(branch, reason), now);
+        return Vec::new();
+    };
+    item.add_line(now, pr_branch::new_commits_line(branch, reason));
+    item.next = Some(pr_branch::FETCHES_THE_PR_BRANCH.to_owned());
+    vec![Work::FetchBase {
+        item: id.clone(),
+        repo,
+        base: branch.to_owned(),
+        head: worker::sha12(&sha).to_owned(),
+    }]
+}
+
+/// Issue #128: what the fetch of Item `id`'s PR branch `branch` ([`pr_branch_moved`]) came to;
+/// none unless the Item still waits for it (`next` [`pr_branch::FETCHES_THE_PR_BRANCH`]).
+/// Fetched: the Worker's session resumed with [`pr_branch::merge_text`], the line
+/// [`pr_branch::merge_sent`], the open round's lease dropped (the merge is a fast-forward of the
+/// remote head, so the push again is a plain one) and its replies kept; its `FIXED:` runs the
+/// Checks, then the push. Not fetched, or no session to resume: blocked
+/// [`pr_branch::not_fetched`].
+fn pr_branch_fetched(
+    state: &HudState,
+    id: &ItemId,
+    branch: &str,
+    outcome: &Result<(), String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let was = state.items.get(id)?;
+    if was.next.as_deref() != Some(pr_branch::FETCHES_THE_PR_BRANCH) {
+        return None;
+    }
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    let work = match outcome {
+        Ok(()) => {
+            if let Some(round) = item.pr.as_mut().and_then(|pr| pr.open_round.as_mut()) {
+                round.lease = None;
+            }
+            if let Some(work) = resume_for_checks(id, item, pr_branch::merge_text(branch), now) {
+                item.add_line(now, pr_branch::merge_sent(branch));
+                work
+            } else {
+                let reason = "the Worker has no session to resume";
+                publish_block(item, &pr_branch::not_fetched(branch, reason), now);
+                Vec::new()
+            }
+        }
+        Err(reason) => {
+            publish_block(item, &pr_branch::not_fetched(branch, reason), now);
+            Vec::new()
+        }
+    };
+    Some(Patch {
+        state: Some(next),
+        work,
+        ..Patch::default()
+    })
 }
 
 /// Item `id`'s branch `branch` has no commit beyond the default branch (issue #90). Its
@@ -14052,7 +14142,12 @@ pub(super) fn stopped(state: &HudState, now: &Timestamp) -> Option<HudState> {
             .map_or_else(|| "its Worker".to_owned(), |name| name.as_str().to_owned());
         take_back_start(item);
         item.start_taken_back_at = u64::try_from(now.epoch_millis()).ok();
-        item.add_line(now, format!("{STOP_TOOK_BACK}{name}"));
+        let line = format!("{STOP_TOOK_BACK}{name}");
+        // Issue #128: a kept `failed` Worker is the HUD's BLOCKED: its `next` says why.
+        if item.worker.is_some() {
+            item.next = Some(line.clone());
+        }
+        item.add_line(now, line);
     }
     let mut workspace = state.workspace.clone();
     if let Some(batch) = workspace.live_mut() {

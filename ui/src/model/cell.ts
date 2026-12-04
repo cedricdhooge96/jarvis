@@ -30,6 +30,10 @@ export type CellWord =
   | "STARTING"
   | "PR · CI"
   | "ON OTHERS"
+  | "APPROVED"
+  | "CONFLICT"
+  | "WAITING FOR"
+  | "CHANGES REQUESTED"
   | "WAITS FOR MERGE"
   | "TODO"
   | "HELD"
@@ -42,8 +46,8 @@ export type CellWord =
   | "RESUME"
   | "UNKNOWN";
 
-/** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15; QA PLAN and RELAYING, issue #30), whose move a PR waits on (R8), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
-export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN" | "RELAYING" | "REVIEWER" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
+/** A cell's second word: what a Worker does or Jarvis runs for it (R10; CHECKS, user-flow P1 Task 13; REVIEW, P2 Task 15; QA PLAN and RELAYING, issue #30), whose move a PR waits on (R8; the reviewer's login, `@<login>`, and READY TO MERGE, issue #128), why a start is held (R11; PAUSED, D6), a start in flight on a machine that is down (STARTING, D7), a waiting Item whose rating runs (RATING…) or came back (RATED, board 4.5, Ruling R48), or a `?` (no state gives it today: MERGE? is one word that already ends in `?`, Ruling 2-R31; the cell draws it for a later number-only state). */
+export type CellSub = "PLANNING" | "BUILDING" | "CHECKS" | "REVIEW" | "PUBLISH" | "FIXING" | "QA PLAN" | "RELAYING" | "REVIEWER" | `@${string}` | "READY TO MERGE" | "CI" | HeldReason | "PAUSED" | "STARTING" | "RATING…" | "RATED" | "?";
 
 /** Who a cell's state asks to act (board 0.2): you, Jarvis, nobody yet, a problem, done; `none` counts nowhere. */
 export type CellGroup = "needs-you" | "working" | "waits" | "problem" | "done" | "none";
@@ -121,17 +125,36 @@ function workingSub(worker: Pick<Worker, "role">, item: Pick<Item, "pr" | "step"
 }
 
 /**
- * R8: a PR's cell. PR · CI while its checks gate runs, while the move is Jarvis's or yours, or with no move read;
- * else ON OTHERS, with REVIEWER or CI by whose move it is. Whose move is the HUD's one rule (`prMoveOf`), which the
- * panel and the accessible name read too: the Item's own `next` line first (a draft PR is yours), then `pr.wait`,
- * then the gates.
+ * R8: a PR's cell, from GitHub's state (issue #128), the first rule that holds: CONFLICT on a merge conflict (G1);
+ * CHANGES REQUESTED when a review asks for changes (G3); APPROVED · READY TO MERGE when GitHub reads it approved, its
+ * checks passed and the move is yours (the merge); PR · CI while its checks gate runs (its mini ring); WAITING FOR ·
+ * @<reviewer> (or REVIEWER when no one is named) while the move is a reviewer's; else PR · CI while the move is
+ * Jarvis's or yours, or with no move read, and ON OTHERS · CI while the move is CI's. Whose move is the HUD's one rule (`prMoveOf`), which the panel
+ * and the accessible name read too: the Item's own `next` line first (a draft PR is yours), then `pr.wait`, then the
+ * gates.
  */
 function prState(item: Pick<Item, "class" | "worker" | "pr" | "next" | "step">): Pick<CellState, "word" | "sub"> {
-  const owner = prMoveOf(item).owner;
-  if (gateWordsOf(item.pr)[1] === "run" || (owner !== "reviewer" && owner !== "ci")) {
+  const [merge, checks, review] = gateWordsOf(item.pr);
+  const move = prMoveOf(item);
+  if (merge === "conflict") {
+    return { word: "CONFLICT", sub: null };
+  }
+  if (review === "changes") {
+    return { word: "CHANGES REQUESTED", sub: null };
+  }
+  if (item.pr?.review === "APPROVED" && checks === "ok" && move.owner === "you") {
+    return { word: "APPROVED", sub: "READY TO MERGE" };
+  }
+  if (checks === "run") {
     return { word: "PR · CI", sub: null };
   }
-  return { word: "ON OTHERS", sub: owner === "reviewer" ? "REVIEWER" : "CI" };
+  if (move.owner === "reviewer") {
+    return { word: "WAITING FOR", sub: move.who === null ? "REVIEWER" : `@${move.who}` };
+  }
+  if (move.owner !== "ci") {
+    return { word: "PR · CI", sub: null };
+  }
+  return { word: "ON OTHERS", sub: "CI" };
 }
 
 const plain = (word: CellWord, sub: CellSub | null = null): CellState => ({ word, sub, badge: null });
@@ -241,6 +264,11 @@ const GROUPS: Record<CellWord, CellGroup> = {
   STARTING: "working",
   "PR · CI": "working",
   "ON OTHERS": "working",
+  // Issue #128: Jarvis fixes a conflict and requested changes; a reviewer acts; the approved PR's merge is yours.
+  CONFLICT: "working",
+  "CHANGES REQUESTED": "working",
+  "WAITING FOR": "working",
+  APPROVED: "needs-you",
   IDLE: "waits",
   "WAITS FOR MERGE": "waits",
   TODO: "waits",
@@ -266,6 +294,8 @@ const PHONE_WORDS: Partial<Record<CellWord, string>> = {
   PERMISSION: "ALLOW?",
   "MACHINE DOWN": "DOWN",
   "ON OTHERS": "OTHERS",
+  "WAITING FOR": "WAITS",
+  "CHANGES REQUESTED": "CHANGES",
   "WAITS FOR MERGE": "MERGE OFF",
   STARTING: "STARTS",
 };
@@ -281,6 +311,7 @@ const PHONE_SUBS: Partial<Record<CellSub, string>> = {
   "TWO ACCOUNTS": "2 ACCOUNTS",
   "CLONE FAILED": "NO CLONE",
   "OTHER PERSON": "PERSON",
+  "READY TO MERGE": "READY",
 };
 
 /** `PHONE_SUBS` read by any word: a JSX text child is a plain string. */
@@ -347,9 +378,9 @@ export function arrivesWith(word: CellWord): boolean {
   return ARRIVALS.has(word);
 }
 
-/** The lines a cell's word takes on a desktop: MACHINE DOWN (board 0.1) and WAITS FOR MERGE on two, every other word on one. */
+/** The lines a cell's word takes on a desktop: MACHINE DOWN (board 0.1), WAITS FOR MERGE and CHANGES REQUESTED on two, every other word on one. */
 export function wordLines(word: CellWord): readonly string[] {
-  return word === "MACHINE DOWN" ? ["MACHINE", "DOWN"] : word === "WAITS FOR MERGE" ? ["WAITS", "FOR MERGE"] : [word];
+  return word === "MACHINE DOWN" ? ["MACHINE", "DOWN"] : word === "WAITS FOR MERGE" ? ["WAITS", "FOR MERGE"] : word === "CHANGES REQUESTED" ? ["CHANGES", "REQUESTED"] : [word];
 }
 
 /**

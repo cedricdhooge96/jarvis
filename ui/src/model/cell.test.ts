@@ -55,6 +55,53 @@ describe("phoneSub", () => {
   });
 });
 
+// Issue #128: a PR's cell says GitHub's state: what holds it, or that it is ready.
+describe("cellState: a PR's state from GitHub", () => {
+  const inReview = (gates: Pr["gates"], wait: Pr["wait"], review: string | null = null): Pick<Item, "class" | "worker" | "pr" | "next"> => ({
+    ...item,
+    class: "in-review",
+    worker: { state: "done", port: null, host: "This machine" },
+    pr: { number: 120, review, gates, ...(wait ? { wait } : {}) },
+  });
+
+  test("an approved PR with its checks passed is the user's merge: APPROVED · READY TO MERGE, gold", () => {
+    const approved = inReview(["ok", "ok", "ok", "na"], { owner: "you", who: null, text: "You decide the merge" }, "APPROVED");
+    expect(cellState(approved, NO_FACTS)).toEqual(state("APPROVED", "READY TO MERGE"));
+    expect(cellGroup("APPROVED")).toBe("needs-you");
+  });
+
+  test("a conflict is CONFLICT, whatever CI says", () => {
+    const conflict = inReview(["conflict", "ok", "ok", "na"], { owner: "jarvis", who: null, text: "Jarvis fixes the conflict" }, "APPROVED");
+    expect(cellState(conflict, NO_FACTS)).toEqual(state("CONFLICT"));
+  });
+
+  test("requested changes are CHANGES REQUESTED", () => {
+    const changes = inReview(["ok", "ok", "changes", "na"], { owner: "jarvis", who: null, text: "Jarvis fixes the requested changes" }, "CHANGES_REQUESTED");
+    expect(cellState(changes, NO_FACTS)).toEqual(state("CHANGES REQUESTED"));
+  });
+
+  test("a named reviewer's move is WAITING FOR · @<login>", () => {
+    const waiting = inReview(["ok", "ok", "wait", "na"], { owner: "reviewer", who: "reviewer-a", text: "reviewer-a approves the head" }, "REVIEW_REQUIRED");
+    expect(cellState(waiting, NO_FACTS)).toEqual(state("WAITING FOR", "@reviewer-a"));
+  });
+
+  test("the long words take their short forms on a phone", () => {
+    expect(phoneWord("CHANGES REQUESTED")).toBe("CHANGES");
+    expect(phoneWord("WAITING FOR")).toBe("WAITS");
+    expect(phoneSub("READY TO MERGE")).toBe("READY");
+  });
+});
+
+// Issue #128: a BLOCKED cell's PR line says why, never a gate's wait.
+describe("prMoveOf: a stuck Worker on a PR", () => {
+  test("a failed Worker with no line of the engine names the failure: Jarvis's move, stuck", () => {
+    const failed = { ...item, class: "in-review" as const, worker: { state: "failed" as const, port: null, host: "This machine" }, pr: pr(["ok", "ok", "wait", "na"], "reviewer") };
+    expect(cellState(failed, NO_FACTS)).toEqual(state("BLOCKED"));
+    const move = prMoveOf(failed);
+    expect([move.owner, move.text, move.tone]).toEqual(["jarvis", "the worker failed", "danger"]);
+  });
+});
+
 describe("cellState: one case per state of board 0.1", () => {
   test.each<[string, Pick<Item, "class" | "worker" | "pr">, CellFacts, CellState]>([
     ["START?: an open gate lists the Item", item, facts({ asks: ["start"] }), state("START?")],
@@ -73,7 +120,7 @@ describe("cellState: one case per state of board 0.1", () => {
     ["STARTING: the engine says its start is in flight", { ...item, worker: { state: "working", port: null, host: "This machine" } }, facts({ startInFlight: true }), state("STARTING")],
     ["WORKING: the Item's own Worker, no PR, is BUILDING", { ...item, worker: ON_HOST }, NO_FACTS, state("WORKING", "BUILDING")],
     ["PR · CI: a check runs", { ...item, class: "in-review", pr: pr(["ok", "run", "wait", "na"], "ci") }, NO_FACTS, state("PR · CI")],
-    ["ON OTHERS · REVIEWER: the move is a reviewer's", { ...item, class: "in-review", pr: pr(["ok", "ok", "wait", "ok"], "reviewer") }, NO_FACTS, state("ON OTHERS", "REVIEWER")],
+    ["WAITING FOR · REVIEWER: the move is a reviewer's, none named", { ...item, class: "in-review", pr: pr(["ok", "ok", "wait", "ok"], "reviewer") }, NO_FACTS, state("WAITING FOR", "REVIEWER")],
     ["ON OTHERS · CI: the move is CI's, no check runs", { ...item, class: "in-review", pr: pr(["ok", "wait", "ok", "na"], "ci") }, NO_FACTS, state("ON OTHERS", "CI")],
     ["HELD · NO FREE MACHINE", item, facts({ held: "NO FREE MACHINE" }), state("HELD", "NO FREE MACHINE")],
     ["HELD · USAGE", item, facts({ held: "USAGE" }), state("HELD", "USAGE")],
@@ -272,14 +319,13 @@ describe("cellState: one case per state of board 0.1", () => {
 
   test("Jarvis's move, yours, or no wait at all is PR · CI", () => {
     expect(cellState({ ...item, class: "in-review", pr: pr(["ok", "red", "ok", "na"], "jarvis") }, NO_FACTS).word).toBe("PR · CI");
-    expect(cellState({ ...item, class: "in-review", pr: pr(["ok", "ok", "changes", "na"], "you") }, NO_FACTS).word).toBe("PR · CI");
     expect(cellState({ ...item, class: "in-review", pr: pr(["ok", "ok", "ok", "ok"]) }, NO_FACTS).word).toBe("PR · CI");
   });
 
   test("a cherry-pick class adds CP and keeps no word of its own", () => {
     const picking = { ...item, class: "cherry-pick" as const };
     expect(cellState({ ...picking, pr: pr(["ok", "run", "na", "na"], "ci") }, NO_FACTS)).toEqual(state("PR · CI", null, "CP"));
-    expect(cellState({ ...picking, pr: pr(["ok", "ok", "wait", "na"], "reviewer") }, NO_FACTS)).toEqual(state("ON OTHERS", "REVIEWER", "CP"));
+    expect(cellState({ ...picking, pr: pr(["ok", "ok", "wait", "na"], "reviewer") }, NO_FACTS)).toEqual(state("WAITING FOR", "REVIEWER", "CP"));
     expect(cellState({ ...picking, worker: ON_HOST, pr: pr(["ok", "red", "na", "na"], "jarvis") }, NO_FACTS)).toEqual(state("WORKING", "FIXING", "CP"));
     expect(cellState({ ...picking, worker: { state: "working", port: null } }, facts({ startInFlight: true }))).toEqual(state("STARTING", null, "CP"));
     // An ask, a blocked Worker and a host that is down are not the PR's or the Worker's state: no badge.
@@ -326,7 +372,7 @@ describe("cellState: one case per state of board 0.1", () => {
   test("the cell's owner is the panel's: a PR with no stored wait takes the move its gates give", () => {
     const waiting = { ...item, class: "in-review" as const, pr: pr(["ok", "ok", "wait", "na"]) };
     expect(prMoveOf(waiting).owner).toBe("reviewer");
-    expect(cellState(waiting, NO_FACTS)).toEqual(state("ON OTHERS", "REVIEWER"));
+    expect(cellState(waiting, NO_FACTS)).toEqual(state("WAITING FOR", "REVIEWER"));
   });
 
   test("a held line on an Item that is not todo holds nothing", () => {
@@ -395,6 +441,13 @@ describe("the flow's steps in the cell (user-flow P1 Task 13)", () => {
     expect(cellState({ ...reviewing, next: "review still finds: an unchecked path in src/export.ts" }, NO_FACTS)).toEqual(state("BLOCKED"));
     expect(cellState({ ...reviewing, next: "review did not run: codex is not installed" }, NO_FACTS)).toEqual(state("BLOCKED"));
     expect(cellState({ ...reviewing, worker: { ...ON_HOST, state: "failed" } }, NO_FACTS)).toEqual(state("BLOCKED"));
+  });
+
+  // Issue #128: the fetch of the PR branch's new commits before the Worker merges them is Jarvis's fix at work.
+  test("the fetch of the PR branch's new commits is WORKING · FIXING, never BLOCKED", () => {
+    const fetching = { ...item, class: "in-review" as const, worker: { ...ON_HOST, state: "blocked" as const }, step: "publish" as const, next: linesJson.fetchesThePrBranch, pr: pr(["ok", "ok", "ok", "na"], "jarvis") };
+    expect(cellState(fetching, NO_FACTS)).toEqual(state("WORKING", "FIXING"));
+    expect(jarvisActText(fetching)).toBe("Jarvis pushes the fix");
   });
 
   test("Jarvis reviews: its words in the next move", () => {

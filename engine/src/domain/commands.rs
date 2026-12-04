@@ -1143,6 +1143,17 @@ fn take_a_command(
                 Err(note) => return only(note),
             }
         }
+        // Issue #128: the PR Item's Read the PR again and Merge.
+        CommandType::ReadPr => match super::pr_actions::take_read(state, item_id, &mut next, now) {
+            Ok(work) => work,
+            Err(note) => return only(note),
+        },
+        CommandType::MergePr => {
+            match super::pr_actions::take_merge(state, inbox, item_id, &mut next, now) {
+                Ok(work) => work,
+                Err(note) => return only(note),
+            }
+        }
         CommandType::Pause
         | CommandType::Resume
         | CommandType::StopAgent

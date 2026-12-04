@@ -3,4 +3,4 @@
 /**
  * What a `command` doc asks.
  */
-export type CommandType = "pause" | "resume" | "stopAgent" | "retry" | "skip" | "plan" | "changeFlow" | "setupPassed" | "runAutomatedQa" | "checkQaServer" | "restartQaServer";
+export type CommandType = "pause" | "resume" | "stopAgent" | "retry" | "skip" | "plan" | "changeFlow" | "setupPassed" | "runAutomatedQa" | "checkQaServer" | "restartQaServer" | "readPr" | "mergePr";

@@ -41,8 +41,8 @@ use crate::store::{Snapshot, StoreError};
 pub use event::{
     BatchView, ClassLabels, CloneState, CloneView, DeviceView, ErrorCode, Event, FirstLaunchView,
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
-    PairingAskView, ProtocolError, Reply, RepoChoice, RepoView, ServeView, SnapshotFrame,
-    SourcePreview, TailscaleView,
+    PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView, ServeView,
+    SnapshotFrame, SourcePreview, TailscaleView,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
 pub use gateway_req::GatewayReqId;
@@ -50,7 +50,8 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (46: issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
+/// (47: issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
+/// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
 /// (`StepTokens`), read from the agent sessions' transcripts; 45 was issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
 /// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
 /// `ranOn` and `aboveLimit`, the report's `aboveLimit`; 43 was issue #114, the `settings` doc's
@@ -74,7 +75,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 46;
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -104,6 +105,8 @@ pub(crate) struct Live {
     /// Which followed Workers' sessions run a turn now, as the agents poll last read them
     /// (issue #102): `ItemView.session`. A Worker left out is not known.
     pub sessions: BTreeMap<ItemId, SessionActivity>,
+    /// The newest read of each Item's PR (issue #128): `ItemView.prRead`.
+    pub pr_reads: BTreeMap<ItemId, PrReadView>,
 }
 
 /// The gateway's listener as its task reports each try to bind: live, never stored.
@@ -312,7 +315,7 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
     let repos = repo_views(&snapshot, live);
     let strips = strips(&snapshot);
     let holds = holds(&snapshot, live);
-    let item_views = item_views(&snapshot.state, &snapshot.inbox, &holds, &live.sessions);
+    let item_views = item_views(&snapshot.state, &snapshot.inbox, &holds, live);
     let batch_views = batch_views(&snapshot);
     let flows = flows_view(&snapshot);
     let my_defaults = flow::my_defaults_view(&snapshot.inbox);
@@ -628,7 +631,7 @@ fn item_views(
     state: &HudState,
     inbox: &BTreeMap<crate::domain::InboxId, crate::domain::InboxDoc>,
     holds: &[HoldLine],
-    sessions: &BTreeMap<ItemId, SessionActivity>,
+    live: &Live,
 ) -> BTreeMap<ItemId, ItemView> {
     let parked = park::parked(state, inbox);
     let rate_held = crate::domain::start_card::rate_cards_waiting(state, inbox);
@@ -657,7 +660,14 @@ fn item_views(
                         .iter()
                         .find(|hold| hold.item == *id)
                         .map(|hold| hold.wait),
-                    session: item.worker.as_ref().and_then(|_| sessions.get(id).copied()),
+                    session: item
+                        .worker
+                        .as_ref()
+                        .and_then(|_| live.sessions.get(id).copied()),
+                    pr_read: item
+                        .pr
+                        .as_ref()
+                        .and_then(|_| live.pr_reads.get(id).cloned()),
                 },
             )
         })
@@ -2755,6 +2765,11 @@ mod tests {
         (
             46,
             "2d0d945516e1d2b4c4a14068c7e28c1ad62637d67dfd544babebd0f63b48cbf9",
+        ),
+        // Issue #128: the commands `readPr` and `mergePr`, and `ItemView.prRead`.
+        (
+            47,
+            "ded73295cdb549d46e6130f1262203163c1800b760825f81132ceceafe435079",
         ),
     ];
 

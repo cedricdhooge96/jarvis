@@ -67,6 +67,8 @@ pub(crate) mod plan_claims;
 pub mod plan_files;
 pub mod plan_review;
 pub(crate) mod planner;
+pub(crate) mod pr_actions;
+pub(crate) mod pr_branch;
 pub mod pr_facts;
 pub(crate) mod pr_merge;
 pub mod pr_template;

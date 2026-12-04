@@ -4,9 +4,10 @@ import { hud, playSequence, readStore, recordCellLooks, takeCellLooks, waitUntil
 /**
  * acme-demo-102's cell through `fixtures/sequences/motion.json`: `<data-word>` or `<data-word>/<data-sub>`, each
  * change once (board 0.1): its wait with its Tier (RATED, board 4.5), its start before it lands (no job id yet), its
- * Worker building, its PR while the checks run, its QA plan, its PR with no wait read, its MERGE? ask, and its merge.
+ * Worker building, its PR while the checks run, its QA plan, its PR approved with its checks passed (APPROVED · READY TO
+ * MERGE, issue #128), its MERGE? ask, and its merge.
  */
-const STORY = ["TODO/RATED", "STARTING", "WORKING/BUILDING", "PR · CI", "QA", "PR · CI", "MERGE?", "MERGED"];
+const STORY = ["TODO/RATED", "STARTING", "WORKING/BUILDING", "PR · CI", "QA", "APPROVED/READY TO MERGE", "MERGE?", "MERGED"];
 const MERGED = "MERGED";
 
 /** The sequence's MERGE? card on acme-demo-102 (its step before the merge). */

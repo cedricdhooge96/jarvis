@@ -3783,6 +3783,9 @@ impl Actor {
         {
             self.windows.learn(self.store.now(), failed.clone());
         }
+        // Issue #128: the newest read of an Item's PR, its time and error, is shown and never
+        // stored; each read is a new snapshot, as the HUD shows its time.
+        let pr_read = live && self.learn_pr_read(&result.outcome);
         let batches = &self.batches;
         let patch = self.in_context(|ctx| {
             rules::apply_with(
@@ -3801,6 +3804,9 @@ impl Actor {
         let Some(patch) = patch else {
             tracing::debug!(batch = %result.batch, "a batch's result committed nothing");
             answer(&self.batches, Vec::new(), &self.store);
+            if pr_read {
+                self.publish_live();
+            }
             return Ok(());
         };
         let mut asked: Vec<QuestionId> = patch.asked.clone();
@@ -3844,10 +3850,27 @@ impl Actor {
         }
         // Nothing stored, nothing taken and no Question to raise: no snapshot to publish.
         if !stores && asked.is_empty() && self.store.rev() == rev {
+            if pr_read {
+                self.publish_live();
+            }
             return Ok(());
         }
         let frame = self.publish();
         self.notify(&frame, asked)
+    }
+
+    /// Issue #128: `outcome`'s read of an Item's PR into the live facts (`ItemView.prRead`): its
+    /// time, and why it failed. Whether it is one.
+    fn learn_pr_read(&mut self, outcome: &WorkOutcome) -> bool {
+        let WorkOutcome::PrRead { item, read, .. } = outcome else {
+            return false;
+        };
+        let view = crate::protocol::PrReadView {
+            at: self.store.now(),
+            error: read.as_ref().err().cloned(),
+        };
+        self.live.pr_reads.insert(item.clone(), view);
+        true
     }
 
     /// Stores each screenshot of an automated QA run's `outcome` that `patch`'s state names on its

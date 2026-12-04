@@ -142,6 +142,11 @@ pub enum CommandType {
     /// Ask the Item's Worker, which waits at its open QA card, to restart its QA server (or
     /// make a new saved session) (issue #84, `qa_ready::take_restart`).
     RestartQaServer,
+    /// Read the Item's PR again now (issue #128, `pr_actions::take_read`).
+    ReadPr,
+    /// Merge the Item's approved PR with its checks passed, at the head Jarvis last read (issue
+    /// #128, `pr_actions::take_merge`): the merge rule of the MERGE? card's "Merge now".
+    MergePr,
 }
 
 /// What a `request` doc carries.
@@ -1131,7 +1136,9 @@ impl InboxDoc {
                     | CommandType::Skip
                     | CommandType::RunAutomatedQa
                     | CommandType::CheckQaServer
-                    | CommandType::RestartQaServer,
+                    | CommandType::RestartQaServer
+                    | CommandType::ReadPr
+                    | CommandType::MergePr,
                 item: None,
                 ..
             } => Err(InboxDocError::CommandItem("this command names an Item")),

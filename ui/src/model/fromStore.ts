@@ -14,7 +14,7 @@ import { itemLinks } from "./items";
 import { asksByItem, firstAsk } from "./ask";
 import { nextText } from "./prMove";
 import { waitsOf } from "./held";
-import { startInFlight } from "./starting";
+import { prReadOf, startInFlight } from "./starting";
 import { refusedAnswers, type AskedAgain } from "./reasked";
 
 function entriesOf<T extends object>(map: Record<string, T> | null | undefined): [string, T][] {
@@ -188,7 +188,7 @@ function ofKind<K extends InboxEntry["kind"]>(inbox: readonly InboxEntry[], kind
  * closed (an issue draft by an `issueDraft` doc of its request, `draftReplyTo`), relayed at that doc's `doneAt` (`replyTo`); a request's question takes the item the request became; an
  * item gets its derived links, next line and history list.
  */
-export function fromStore(stateDoc: HudState | null | undefined, inbox: readonly InboxEntry[], itemViews?: Partial<Record<ItemId, Pick<ItemView, "startInFlight" | "waits">>>): StoreInputs {
+export function fromStore(stateDoc: HudState | null | undefined, inbox: readonly InboxEntry[], itemViews?: Partial<Record<ItemId, Pick<ItemView, "startInFlight" | "waits" | "prRead">>>): StoreInputs {
   const replies = replyIndex(inbox);
   const drafts = draftReplies(inbox);
   // The `newBatch` doc the engine took last, as its slice keeps it (`byTaking`), whatever its writer's clock.
@@ -214,7 +214,7 @@ export function fromStore(stateDoc: HudState | null | undefined, inbox: readonly
   return {
     workspace: stateDoc ? workspaceOf(stateDoc) : null,
     items: entriesOf(stateDoc?.items).map(([id, entry]): StoredItem => {
-      const item = { ...entry, id, startInFlight: startInFlight(itemViews, id as ItemId), ...waitsOf(itemViews, id as ItemId) };
+      const item = { ...entry, id, startInFlight: startInFlight(itemViews, id as ItemId), ...waitsOf(itemViews, id as ItemId), ...prReadOf(itemViews, id as ItemId) };
       return { ...item, links: itemLinks(item), next: entry.next ?? "", nextLine: nextText(item, firstAsk(asks.get(id as ItemId) ?? [])), history: historyList(entry.history) };
     }),
     questions,
