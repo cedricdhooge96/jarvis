@@ -51,7 +51,8 @@ pub(crate) struct Transcripts {
 
 impl Transcripts {
     /// Answers a `transcript` frame for `session_id`, started in `cwd`, under `config`, the
-    /// helper's `claude` config folder: `found: false` when no file holds it.
+    /// helper's `claude` config folder: `found: false` when no file holds it. Its tokens count
+    /// the messages written after `since` (`TranscriptState::tail`).
     ///
     /// # Errors
     /// `refused` when `session_id` is no `claude` id (it names a file).
@@ -60,6 +61,7 @@ impl Transcripts {
         config: Option<&Path>,
         session_id: &str,
         cwd: &Path,
+        since: Option<&str>,
     ) -> Result<TranscriptTail, Refusal> {
         if !is_claude_id(session_id) {
             return Err(Refusal::new(
@@ -92,7 +94,7 @@ impl Transcripts {
             };
         }
         match more(read) {
-            Ok(()) => Ok(read.state.tail()),
+            Ok(()) => Ok(read.state.tail(since)),
             Err(error) => {
                 // The file went between the look and the read: none, until it is there.
                 tracing::debug!(session_id, %error, "the transcript did not read");

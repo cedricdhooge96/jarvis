@@ -55,6 +55,14 @@ test("Report.Writes lists an Item done without a PR's why, muted, and each write
   expect(within(writes[1]!).queryByRole("link")).toBeNull();
 });
 
+test("Report.Tokens says an Item's tokens on a muted mono line (issue #96)", () => {
+  render(<Report.Tokens>1k tokens: 7 Implement, tests first 1k</Report.Tokens>);
+  const line = screen.getByText("1k tokens: 7 Implement, tests first 1k");
+  expect(line.getAttribute("data-part")).toBe("tokens");
+  expect(getComputedStyle(line).color).toBe("rgb(143, 166, 186)");
+  expect(getComputedStyle(line).fontFamily).not.toMatch(/^Orbitron/);
+});
+
 test("Report.Note's idle tone is muted: a report with nothing to do", () => {
   render(<Report.Note tone="idle">Nothing to do.</Report.Note>);
   expect(getComputedStyle(screen.getByText("Nothing to do.")).color).toBe("rgb(143, 166, 186)");

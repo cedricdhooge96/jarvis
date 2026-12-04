@@ -12,6 +12,8 @@ import type { ClassLabels } from "../protocol/generated/ClassLabels";
 import { tierWords } from "./tiers";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { ReportOutcome } from "../protocol/generated/ReportOutcome";
+import type { ReportRow } from "../protocol/generated/ReportRow";
+import { STEPS } from "./strip";
 
 /**
  * A count of the report's three (board 6.3): its number, its outcome's word (`outcomeWord`) and its tone (merged a
@@ -42,6 +44,8 @@ export type ReportRowView = {
   ranOn: string | null;
   /** Whether that cell is above its repository's ceiling (the engine's mark). */
   aboveLimit: boolean;
+  /** Its agent sessions' tokens and each step's (issue #96), "1.2k tokens: 5 Plan 300 · 7 Implement, tests first 900"; null when none was read. */
+  tokens: string | null;
 };
 
 export type ReportView = {
@@ -53,6 +57,8 @@ export type ReportView = {
   agents: string;
   /** The usage peaks; null when no window was read. */
   usage: string | null;
+  /** The tokens of every Item's agent sessions (issue #96); null when none was read. */
+  tokens: string | null;
   rows: ReportRowView[];
   /** What an empty report says (final review M5: a list or an epic with no Item of its own ends at once); null with rows. */
   nothing: string | null;
@@ -116,6 +122,23 @@ function usageWords({ usage }: BatchReport): string | null {
   return parts.length === 0 ? null : `${parts.join(", ")}.`;
 }
 
+/** A token count in short words: "950", "12.3k", "1.2M". */
+export function tokenWords(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${Math.round(tokens / 100_000) / 10}M`;
+  }
+  return tokens >= 1000 ? `${Math.round(tokens / 100) / 10}k` : `${tokens}`;
+}
+
+/** A row's tokens (issue #96): the total, then each step's by its number and name; null with none. */
+function rowTokens({ tokens, steps }: ReportRow): string | null {
+  if (tokens === 0) {
+    return null;
+  }
+  const each = steps.map(({ step, tokens: used }) => `${STEPS[step].number} ${STEPS[step].name} ${tokenWords(used)}`);
+  return `${tokenWords(tokens)} tokens${each.length === 0 ? "" : `: ${each.join(" · ")}`}`;
+}
+
 /** The report's head words: DONE, or ALL DONE FOR NOW while the batch is still open (a growing source, P3 Task 6). */
 function stateWord(state: BatchState): string {
   return state === "open" || state === "booting" ? "ALL DONE FOR NOW" : "DONE";
@@ -143,6 +166,7 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
       writes: row.outcome === "noPr" ? row.writes : [],
       ranOn: row.ranOn === null ? null : tierWords(row.ranOn, classes),
       aboveLimit: row.aboveLimit,
+      tokens: rowTokens(row),
     };
   });
   // Issue #107: the batch's check, the rows whose Worker ran above the limit, named only when there is one.
@@ -163,6 +187,7 @@ export function reportView(report: BatchReport, batch: { name: string; state: Ba
     you: youWords(report),
     agents: `${counted(report.sessions, "session")}, ${counted(report.escalations, "escalation")}${above}.`,
     usage: usageWords(report),
+    tokens: report.tokens === 0 ? null : `${tokenWords(report.tokens)} tokens in the agent sessions.`,
     rows,
     nothing: rows.length === 0 ? NOTHING_TO_DO : null,
     leftBehind:
@@ -180,8 +205,11 @@ export function reportText(view: ReportView): string {
     view.you,
     `Agents: ${view.agents}`,
     ...(view.usage === null ? [] : [`Usage: ${view.usage}`]),
+    ...(view.tokens === null ? [] : [`Tokens: ${view.tokens}`]),
     ...(view.nothing === null ? [] : [view.nothing]),
-    ...view.rows.map((row) => [`${row.name} ${row.title}`, ...(row.pr ? [row.pr.label] : []), outcomeWord(row.outcome), ...(row.reason ? [row.reason] : []), ...row.writes, ...ranOnWords(row)].join(" · ")),
+    ...view.rows.map((row) =>
+      [`${row.name} ${row.title}`, ...(row.pr ? [row.pr.label] : []), outcomeWord(row.outcome), ...(row.reason ? [row.reason] : []), ...row.writes, ...ranOnWords(row), ...(row.tokens ? [row.tokens] : [])].join(" · "),
+    ),
     view.leftBehind.text,
   ].join("\n");
 }

@@ -197,6 +197,7 @@ use super::setup_card;
 use super::shots;
 use super::start_card::{self, CardFacts, GateStep, gate, later_gate, passed};
 use super::step_strip::enter_step;
+use super::token_use;
 use super::transcript::TranscriptTail;
 use super::worker::{
     CONTINUE, INPUT_WAIT_LEAD, Role, StartKind, WAITS_FOR_PERMISSION, WorkerName, WorkerResult,
@@ -9593,7 +9594,9 @@ fn worker_event(
                 tail: tail.as_ref(),
                 needs: needs.as_deref(),
             };
-            return worker_row(state, inbox, id, seen, &read);
+            // Issue #96: the read's tokens count on the step the turn ran on.
+            let patch = worker_row(state, inbox, id, seen, &read);
+            return token_use::counted(state, inbox, id, tail.as_ref(), patch);
         }
         WorkerEvent::Relay { .. } => return relay_landed(state, inbox, id, event, &read),
         WorkerEvent::RelayUnread {

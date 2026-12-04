@@ -2505,7 +2505,11 @@ async fn event_of(
         let cwd = row
             .and_then(|row| row.cwd.clone())
             .unwrap_or_else(|| clone.to_path_buf());
-        match client.transcript(&worker.session_id, &cwd).await {
+        let since = worker.tokens_since.as_deref();
+        match client
+            .transcript_since(&worker.session_id, &cwd, since)
+            .await
+        {
             Ok(tail) if tail.found || row.is_none() => Some(tail),
             Ok(tail)
                 if turn(row) == Turn::Settled && waited_out(unwritten, worker, Instant::now()) =>
@@ -3177,6 +3181,7 @@ mod tests {
             id: Some(format!("job-{item}")),
             session_id: format!("s-{item}"),
             over_at: None,
+            tokens_since: None,
         }
     }
 
@@ -3290,6 +3295,7 @@ mod tests {
             id: Some("a1".to_owned()),
             session_id: session.to_owned(),
             over_at: None,
+            tokens_since: None,
         };
         let mut unwritten = Unwritten::new();
         let first = Instant::now();

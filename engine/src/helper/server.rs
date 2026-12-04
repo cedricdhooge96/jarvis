@@ -331,7 +331,8 @@ impl Server {
                 id,
                 session_id,
                 cwd,
-            } => self.transcript(id, session_id, cwd),
+                since,
+            } => self.transcript(id, session_id, cwd, since),
             HelperRequest::Purge {
                 id,
                 session_id,
@@ -473,7 +474,7 @@ impl Server {
 
     /// `transcript`: on the blocking pool, under this helper's config, from the offset the
     /// last read of the session reached.
-    fn transcript(&mut self, id: String, session_id: String, cwd: PathBuf) {
+    fn transcript(&mut self, id: String, session_id: String, cwd: PathBuf, since: Option<String>) {
         tracing::debug!(id, "transcript");
         let config = probe::config_dir(
             probe::config_dir_var().as_deref(),
@@ -482,7 +483,7 @@ impl Server {
         let transcripts = Arc::clone(&self.transcripts);
         self.spawn_blocking_reply(id, move |id| {
             let mut transcripts = transcripts.lock().unwrap_or_else(PoisonError::into_inner);
-            match transcripts.tail(config.as_deref(), &session_id, &cwd) {
+            match transcripts.tail(config.as_deref(), &session_id, &cwd, since.as_deref()) {
                 Ok(tail) => HelperReply::Transcript { id, tail },
                 Err(refusal) => refused(id, &refusal),
             }

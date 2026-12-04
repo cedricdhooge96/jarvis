@@ -570,7 +570,7 @@ mod tests {
     /// helper answers the same version keeps the old build.
     #[test]
     fn the_pinned_version_is_the_reminder_to_look_at_the_helper_protocol() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.4");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.5");
     }
 
     #[test]

@@ -58,6 +58,10 @@ aboveLimit: number,
  */
 usage: UsagePeak | null, 
 /**
+ * The tokens of its rows' Items (issue #96).
+ */
+tokens: number, 
+/**
  * One line per Item that ended.
  */
 items: Array<ReportRow>, 

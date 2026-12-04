@@ -255,7 +255,8 @@ test("an Item done without a PR shows NO PR, why it needed no code and each writ
       escalations: 0,
       aboveLimit: 0,
       usage: null,
-      items: [{ item: "acme-demo-40", title: "File the sub-issues", pr: null, outcome: "noPr", reason: "only issues.", writes, ranOn: null, aboveLimit: false }],
+      tokens: 0,
+      items: [{ item: "acme-demo-40", title: "File the sub-issues", pr: null, outcome: "noPr", reason: "only issues.", writes, ranOn: null, aboveLimit: false, tokens: 0, steps: [] }],
       leftBehind: [],
     },
     { name: "epic #40", state: "done" },
@@ -269,6 +270,50 @@ test("an Item done without a PR shows NO PR, why it needed no code and each writ
     expect(within(row).getByText("only issues.")).toBeVisible();
     expect(within(row).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(writes);
     expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+// Issue #96: the report shows the tokens of the batch (a fact) and of each Item and step (a line under its row).
+test("the report shows the batch's tokens and each Item's tokens per step", async () => {
+  const view = reportView(
+    {
+      batch: "b2",
+      tookSecs: 600,
+      merged: 1,
+      skipped: 0,
+      blocked: 0,
+      closed: 0,
+      noPr: 0,
+      decisions: { starts: 1, plans: 0, qa: 0, merges: 0, medianWaitSecs: null },
+      sessions: 1,
+      escalations: 0,
+      aboveLimit: 0,
+      usage: null,
+      tokens: 12_000,
+      items: [
+        {
+          item: "acme-demo-41",
+          title: "Add CSV export",
+          pr: null,
+          outcome: "merged",
+          reason: null,
+          writes: [],
+          ranOn: null,
+          aboveLimit: false,
+          tokens: 12_000,
+          steps: [{ step: "implement", tokens: 12_000 }],
+        },
+      ],
+      leftBehind: [],
+    },
+    { name: "epic #40", state: "done" },
+    new Map([["acme-demo-41", { n: 41 }]]),
+  );
+  await atWindow(PHONE_WINDOW, () => {
+    render(<BatchReport view={view} id="report-b2" writable closing={false} retrying={() => false} onRetry={() => {}} onClose={() => {}} copy={() => Promise.resolve()} />);
+    expect(screen.getByText("12k tokens in the agent sessions.")).toBeVisible();
+    const row = screen.getByRole("list", { name: "Each Item" }).querySelector<HTMLElement>("[data-item=\"acme-demo-41\"]")!;
+    expect(within(row).getByText("12k tokens: 7 Implement, tests first 12k")).toHaveAttribute("data-part", "tokens");
   });
 });
 
