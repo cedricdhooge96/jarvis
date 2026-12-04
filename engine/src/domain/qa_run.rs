@@ -2,7 +2,7 @@
 //! command on an Item with an open `qa` Question ([`take_run`]) records the run on that Question
 //! (`automated`, [`QaRun::Running`]) and asks one `claude -p` on the Item's machine
 //! ([`Work::RunQa`], `work/qa_run.rs`) that drives a headless browser with Playwright through each
-//! test of the card and answers each test's verdict, a line of evidence and a screenshot
+//! test of the card but those a person runs (issue #139, `QaTest.by`) and answers each test's verdict, a line of evidence and a screenshot
 //! ([`qa_run_schema`], [`parse_run`]). What it came to lands with [`landed`]: each test's result on
 //! the test (`QaTest.automated`), the run [`QaRun::Done`], or [`QaRun::Failed`] with why. The card
 //! stays open: the user confirms or changes each pre-filled verdict and sends, as today. Nothing
@@ -27,7 +27,7 @@ use super::cli_agent::{AgentCall, ToolPolicy, UsdCap};
 use super::ids::{AssetId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::{Attachment, InboxDoc};
 use super::qa::{NO_URL, is_open};
-use super::question::{QaRun, QaRunResult, QaRunVerdict, QaTest, Question};
+use super::question::{QaBy, QaRun, QaRunResult, QaRunVerdict, QaTest, Question};
 use super::relay::queued_qa_answers;
 use super::routing::{self, Bounds, FenceId, RoutedRole, role_tier};
 use super::rules::Work;
@@ -54,16 +54,22 @@ pub const MAX_SHOT_BYTES: u64 = 256 * 1024;
 
 /// The tests an automated run drives (issue #95): the card's tests but the PASSes a later round
 /// kept (`QaTest.kept`), which no change since that round can alter; every test when the round
-/// kept them all, as the user asked for a run.
+/// kept them all, as the user asked for a run. Never a test a person runs (issue #139,
+/// [`QaBy::Person`]): the run cannot do it, so it is no "could not run". None when a person runs
+/// every test.
 #[must_use]
 pub(crate) fn tests_to_run(tests: &[QaTest]) -> Vec<QaTest> {
-    let asked: Vec<QaTest> = tests
+    let runnable: Vec<&QaTest> = tests
+        .iter()
+        .filter(|test| test.by != Some(QaBy::Person))
+        .collect();
+    let asked: Vec<QaTest> = runnable
         .iter()
         .filter(|test| test.kept.is_none())
-        .cloned()
+        .map(|&test| test.clone())
         .collect();
     if asked.is_empty() {
-        tests.to_vec()
+        runnable.into_iter().cloned().collect()
     } else {
         asked
     }
@@ -87,6 +93,10 @@ pub(crate) const NO_OPEN_CARD: &str = "the Item has no open QA card";
 
 /// The note of a press while the card's run runs.
 pub(crate) const RUNS_ALREADY: &str = "automated QA runs already";
+
+/// The note of a press on a card whose every test a person runs (issue #139): the run has
+/// nothing to drive.
+pub(crate) const NO_TEST_TO_RUN: &str = "every test of the QA card is one a person runs";
 
 /// Why a run cannot start on a card whose plan has no address (`n/a`).
 pub(crate) const NO_ADDRESS: &str = "the QA card has no address to open";
@@ -453,7 +463,8 @@ fn hand_answered(
 
 /// What a `runAutomatedQa` command on Item `item` does in `next` (the commit's state; `state` and
 /// `inbox` before it) at `now`: the work it asks, or the note it is taken with. No open QA card:
-/// [`NO_OPEN_CARD`]; its run running: [`RUNS_ALREADY`]. Under the write guard (`guarded`) the line
+/// [`NO_OPEN_CARD`]; its run running: [`RUNS_ALREADY`]; a card a person runs whole (issue #139,
+/// [`tests_to_run`] none): [`NO_TEST_TO_RUN`]. Under the write guard (`guarded`) the line
 /// [`WOULD_RUN`] and no work. A card with no address (`n/a`): the run [`QaRun::Failed`] with
 /// [`NO_ADDRESS`] and its line, no work. Else the run [`QaRun::Running`] from `now`, the line
 /// [`RUN_ASKED`] and [`Work::RunQa`].
@@ -469,11 +480,20 @@ pub(crate) fn take_run(
     guarded: bool,
 ) -> Result<Vec<Work>, &'static str> {
     let (id, question) = open_card(state, inbox, item).ok_or(NO_OPEN_CARD)?;
-    let Question::Qa { env, automated, .. } = question else {
+    let Question::Qa {
+        env,
+        automated,
+        tests,
+        ..
+    } = question
+    else {
         return Err(NO_OPEN_CARD);
     };
     if matches!(automated, Some(QaRun::Running { .. })) {
         return Err(RUNS_ALREADY);
+    }
+    if tests_to_run(tests).is_empty() {
+        return Err(NO_TEST_TO_RUN);
     }
     if guarded {
         if let Some(it) = next.items.get_mut(item) {

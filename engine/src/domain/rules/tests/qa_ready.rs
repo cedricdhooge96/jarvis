@@ -34,6 +34,7 @@ fn plan() -> QaPlan {
             expected: "it shows".to_owned(),
             result: None,
             automated: None,
+            by: None,
             kept: None,
             why: None,
         }],

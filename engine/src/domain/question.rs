@@ -81,6 +81,21 @@ pub struct QaTest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub automated: Option<QaRunResult>,
+    /// Who runs it (issue #139): [`QaBy::Person`] for a test the automated QA run cannot do (a
+    /// command other than `npx` or `node`, a file of the worktree), which the run skips and the
+    /// card shows as one a person runs from the start. Absent: the run may drive it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<QaBy>,
+}
+
+/// Who runs a QA test when not the automated QA run (issue #139): the QA author's `"by"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum QaBy {
+    /// A person runs it by hand: the automated run cannot.
+    Person,
 }
 
 /// Where the automated QA run of a `qa` Question stands (issue #67): pressed and running (or held

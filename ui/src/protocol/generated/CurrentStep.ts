@@ -15,9 +15,15 @@ step: BuiltInStep,
  */
 agent: string | null, 
 /**
- * Its model, in the provider's words; none when no agent runs.
+ * Its model and effort, in the provider's words (`sonnet/high`); none when no agent runs.
  */
 model: string | null, 
+/**
+ * Whether that session runs above the repository's ceiling (issue #107,
+ * `routing::above_ceiling`): it started before the ceiling was lowered. The HUD marks it.
+ * Absent: false (optional in TS from serde's `default` with `skip_serializing_if`).
+ */
+aboveLimit?: boolean, 
 /**
  * The machine it runs on; none when not known.
  */

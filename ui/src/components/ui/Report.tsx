@@ -152,6 +152,25 @@ function ReportWrites({ why, writes }: { why: string | null; writes: readonly st
   );
 }
 
+const cell = recipe({
+  base: "m-0 font-mono",
+  variants: { limit: { within: "text-fg-muted", above: "text-danger" } },
+  defaults: { limit: "within" },
+});
+
+/**
+ * Under an Item's line (issue #107): the cell its Worker ran on, "ran on sonnet, high", muted; red with "above the
+ * limit" after it when its session ran above the ceiling.
+ */
+function ReportCell({ ranOn, limit }: { ranOn: string; limit: "within" | "above" }) {
+  return (
+    <p className={cell({ limit })} data-part="ran-on" data-limit={limit}>
+      ran on {ranOn}
+      {limit === "above" ? " · above the limit" : null}
+    </p>
+  );
+}
+
 /** A line of the report in its tone: what was left behind, or that there was nothing to do. */
 function ReportNote({ tone, children, ...p }: Omit<ComponentProps<"p">, "className" | "style"> & { tone: "success" | "attention" | "danger" | "idle" }) {
   return (
@@ -178,6 +197,7 @@ export const Report = Object.assign(ReportRoot, {
   Row: ReportRow,
   Reason: ReportReason,
   Writes: ReportWrites,
+  Cell: ReportCell,
   Note: ReportNote,
   Actions: ReportActions,
 });

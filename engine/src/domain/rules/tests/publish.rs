@@ -1891,3 +1891,103 @@ fn headings_out_of_the_templates_order_ask_for_the_pr_text_once() {
          Closes #15\n\n---\nMade with care."
     );
 }
+
+// --- Issue #130: the Setup's footer line and the summary above the template ---
+
+/// The footer line the repository's PR rules ask for.
+const FOOTER: &str = "Signed by the team.";
+
+/// The `pr-text:` message among `patch`'s work.
+fn asked_text(patch: &Patch) -> String {
+    match stop_of(patch).1 {
+        Some(Work::Resume { text, .. }) => text.clone(),
+        other => panic!("a resume: {other:?}"),
+    }
+}
+
+/// With the Setup's `prFooter` and no template, a body without the line asks the Worker for its
+/// PR text once, naming the line; after that the open ends the body with it.
+#[test]
+fn the_setups_footer_line_asks_for_the_pr_text_once_and_ends_the_body() {
+    let (state, inbox) = pushing_text("Title: Sort the list\n\nIt sorts.\n\nMade by a tool.");
+    let state = with_rows(&state, json!({"prFooter": FOOTER}));
+
+    let asked = apply_at(&state, &inbox, &pushed(landed())).unwrap();
+
+    let message = asked_text(&asked);
+    assert!(message.starts_with("pr-text: "), "{message}");
+    assert!(
+        message.contains("the footer line 'Signed by the team.' is missing"),
+        "{message}"
+    );
+
+    let again = resume_landed(asked.state.unwrap());
+    let answered = polled(
+        ended_row(),
+        &format!("Title: Sort the list\n\nIt sorts, still.\nREADY: {SHA}"),
+        None,
+    );
+    let republish = apply_at(&again, &inbox, &answered).unwrap();
+    let opened = apply_at(&republish.state.unwrap(), &inbox, &pushed(landed())).unwrap();
+    let (_, _, _, _, body) = open_of(&opened);
+    assert_eq!(
+        body,
+        "It sorts, still.\n\nCloses #15\n\nSigned by the team."
+    );
+}
+
+/// A body that ends with the Setup's footer line opens at once, the line last.
+#[test]
+fn a_body_with_the_setups_footer_line_opens_with_it_last() {
+    let (state, inbox) = pushing_text(&format!("Title: Sort the list\n\nIt sorts.\n\n{FOOTER}"));
+    let state = with_rows(&state, json!({"prFooter": FOOTER}));
+
+    let patch = apply_at(&state, &inbox, &pushed(landed())).unwrap();
+
+    let (_, _, _, _, body) = open_of(&patch);
+    assert_eq!(body, "It sorts.\n\nCloses #15\n\nSigned by the team.");
+}
+
+/// A template whose first heading is a checklist: the summary goes above it.
+const CHECKLIST_TEMPLATE: &str = "## Checklist\n\n- [ ] Tests pass\n\n## Test plan";
+
+/// With a template, a body with no summary above its first heading asks the Worker for its PR
+/// text once (no silent repair); after that it opens as it is.
+#[test]
+fn a_body_with_no_summary_above_the_template_asks_for_the_pr_text_once() {
+    let text =
+        "Title: Sort the list\n\n## Checklist\n\n- [x] Tests pass\n\n## Test plan\n\nUnit tests.";
+    let (state, inbox) = pushing_text(text);
+
+    let asked = apply_at(&state, &inbox, &pushed(landed_with(CHECKLIST_TEMPLATE))).unwrap();
+
+    let message = asked_text(&asked);
+    assert!(
+        message.contains(crate::domain::pr_template::NO_SUMMARY),
+        "{message}"
+    );
+
+    let again = resume_landed(asked.state.unwrap());
+    // The Worker answers with still no summary.
+    let answered = polled(
+        ended_row(),
+        &format!(
+            "{}\nREADY: {SHA}",
+            text.replace("Unit tests.", "Unit tests, still.")
+        ),
+        None,
+    );
+    let republish = apply_at(&again, &inbox, &answered).unwrap();
+    assert_eq!(republish.work, vec![push()]);
+    let opened = apply_at(
+        &republish.state.unwrap(),
+        &inbox,
+        &pushed(landed_with(CHECKLIST_TEMPLATE)),
+    )
+    .unwrap();
+    let (_, _, _, _, body) = open_of(&opened);
+    assert_eq!(
+        body,
+        "## Checklist\n\n- [x] Tests pass\n\n## Test plan\n\nUnit tests, still.\n\nCloses #15"
+    );
+}

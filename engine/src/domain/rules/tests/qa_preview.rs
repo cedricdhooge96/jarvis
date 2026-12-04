@@ -40,6 +40,7 @@ fn plan(serve: Option<QaServe>) -> QaPlan {
             expected: "an error and a retry".to_owned(),
             result: None,
             automated: None,
+            by: None,
             kept: None,
             why: None,
         }],

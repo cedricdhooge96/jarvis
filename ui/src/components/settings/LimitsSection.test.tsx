@@ -273,6 +273,71 @@ describe("Limits and usage (board 5.16)", () => {
     expect(row().querySelector("[data-part=source]")?.textContent).toBe("Set here");
   });
 
+  // Issue #114: one switch keeps every worktree after a merge, so no clean-up card asks; off by default. On no board.
+  test("keep worktrees after merge is a switch, off by default; Apply sends it in the settings doc", async () => {
+    const app = mountApp({ fixture: seed() });
+    await openSettings("limits");
+    const row = () => section().querySelector<HTMLElement>("[data-part=keep-worktrees]")!;
+    const toggle = () => within(row()).getByRole("switch", { name: "Keep worktrees after merge" });
+    expect(row().textContent).toContain("Keep worktrees after merge");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(row().querySelector("[data-part=source]")?.textContent).toBe("Default");
+
+    await userEvent.click(toggle());
+    await apply();
+
+    await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("1 change applied"));
+    const docs = sent(app.transport.sent, "inbox.add").filter((request) => request.doc.kind === "settings");
+    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 }, keepWorktrees: true, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(row().querySelector("[data-part=source]")?.textContent).toBe("Set here");
+  });
+
+  // Issue #107: one switch lets the agent tool's own hooks (a plugin's commit review on a fixed top model) run in the
+  // sessions Jarvis starts; off by default, so no hook spends outside the limits. On no board.
+  test("agent tool hooks in Jarvis sessions is a switch, off by default; Apply sends it in the settings doc", async () => {
+    const app = mountApp({ fixture: seed() });
+    await openSettings("limits");
+    const row = () => section().querySelector<HTMLElement>("[data-part=agent-hooks]")!;
+    const toggle = () => within(row()).getByRole("switch", { name: "Agent tool hooks in Jarvis sessions" });
+    expect(row().textContent).toContain("Agent tool hooks in Jarvis sessions");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(row().querySelector("[data-part=source]")?.textContent).toBe("Default");
+
+    await userEvent.click(toggle());
+    await apply();
+
+    await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("1 change applied"));
+    const docs = sent(app.transport.sent, "inbox.add").filter((request) => request.doc.kind === "settings");
+    expect(docs.map((request) => request.doc)).toEqual([{ kind: "settings", usageRules: { askAbove: 80, holdAbove: 95, holdNewAbove: 80 }, agentHooks: true, at: new Date(FIXED_NOW).toISOString(), doneAt: null, note: null }]);
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(row().querySelector("[data-part=source]")?.textContent).toBe("Set here");
+  });
+
+  test("a remote tab reads agent tool hooks in Jarvis sessions, set at the desktop", async () => {
+    const fixture = seed();
+    fixture.inbox = [{ id: "1793354400000-settings-a1", kind: "settings", agentHooks: true, at: "2026-11-10T08:00:00.000Z", doneAt: "2026-11-10T08:00:00.000Z", note: null }];
+    mountApp({ fixture, role: "remote" });
+    await openSettings("limits");
+    const row = section().querySelector<HTMLElement>("[data-part=agent-hooks]")!;
+
+    expect(within(row).queryByRole("switch")).toBeNull();
+    expect(row.querySelector("[data-part=read-only-value]")?.textContent).toBe("on");
+    expect(row.textContent).toContain("read only · set at the desktop");
+  });
+
+  test("a remote tab reads keep worktrees after merge, set at the desktop", async () => {
+    const fixture = seed();
+    fixture.inbox = [{ id: "1793354400000-settings-a1", kind: "settings", keepWorktrees: true, at: "2026-11-10T08:00:00.000Z", doneAt: "2026-11-10T08:00:00.000Z", note: null }];
+    mountApp({ fixture, role: "remote" });
+    await openSettings("limits");
+    const row = section().querySelector<HTMLElement>("[data-part=keep-worktrees]")!;
+
+    expect(within(row).queryByRole("switch")).toBeNull();
+    expect(row.querySelector("[data-part=read-only-value]")?.textContent).toBe("on");
+    expect(row.textContent).toContain("read only · set at the desktop");
+  });
+
   // D17 U6 A: on a phone the row is the usage rules' shape: its name with the chip at its right, the number under it.
   test("on a phone the rate card's threshold puts its chip beside its name", async () => {
     await page.viewport(390, 844);

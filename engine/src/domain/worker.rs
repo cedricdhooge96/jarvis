@@ -1243,10 +1243,11 @@ pub(crate) struct IssueData<'a> {
 }
 
 /// `{pr_template}`: "Follow the PR template at `<path>` in your worktree for the body." when the
-/// Setup names one, else [`DEFAULT_PR_TEXT`].
+/// Setup names one, else [`DEFAULT_PR_TEXT`]; then, when the Setup sets a footer line
+/// (`prFooter`, issue #130), the line the body ends with.
 #[must_use]
 fn pr_template_text(setup: &ResolvedSetup) -> String {
-    match setup
+    let body = match setup
         .pr_template
         .value
         .as_deref()
@@ -1255,6 +1256,13 @@ fn pr_template_text(setup: &ResolvedSetup) -> String {
     {
         Some(path) => format!("Follow the PR template at `{path}` in your worktree for the body."),
         None => DEFAULT_PR_TEXT.to_owned(),
+    };
+    match setup.pr_footer.value.as_deref().map(str::trim) {
+        Some(footer) => format!(
+            "{body} End the PR body with this line, in place of any other footer or \
+             attribution line: '{footer}'"
+        ),
+        None => body,
     }
 }
 
@@ -1309,7 +1317,13 @@ fn session_flags(
     }
     flags.extend([
         "--settings".to_owned(),
-        agent.session_settings(tier, lock, &permissions.rules, &permissions.deny),
+        agent.session_settings(
+            tier,
+            lock,
+            &permissions.rules,
+            &permissions.deny,
+            permissions.hooks,
+        ),
         "--permission-mode".to_owned(),
         mode_flag(permissions.mode).to_owned(),
     ]);
@@ -2167,7 +2181,7 @@ mod tests {
     use crate::domain::allow_list::SessionPermissions;
     use crate::domain::carry::examples::{item, rating, request, state};
     use crate::domain::cli_agent::CliAgent;
-    use crate::domain::cli_agent::SessionLock;
+    use crate::domain::cli_agent::{AgentHooks, SessionLock};
     use crate::domain::examples::cell;
     use crate::domain::examples::{flow_with, setup_with};
     use crate::domain::item::Link;
@@ -2437,7 +2451,7 @@ mod tests {
 
     /// The session settings of `tier` with [`lock`].
     fn settings(tier: Option<Tier>) -> String {
-        CliAgent::Claude.session_settings(tier, &lock(), &[], &[])
+        CliAgent::Claude.session_settings(tier, &lock(), &[], &[], AgentHooks::Off)
     }
 
     /// Review Focus 1 (F9): every argv that starts or resumes a session holds `--settings`
@@ -2510,6 +2524,50 @@ mod tests {
                 settings["permissions"]["deny"][0], "Bash(git push:*)",
                 "{form}"
             );
+        }
+    }
+
+    /// Issue #107: with the machine's "Agent tool hooks in Jarvis sessions" off (the default),
+    /// every argv that starts or resumes a session turns the agent tool's hooks off in its
+    /// `--settings`, a plugin's commit review among them; on, it names no hooks key, so the
+    /// user's own settings decide.
+    #[test]
+    fn every_session_argv_turns_the_agent_tools_hooks_off_unless_the_setting_turns_them_on() {
+        let tier = cell("c2/high");
+        let worker = WorkerName::new("gh-17").unwrap();
+        let argvs = |permissions: &SessionPermissions| {
+            [
+                start_argv(&worker, tier, CliAgent::Claude, &lock(), permissions),
+                resume_argv(
+                    "s-1",
+                    &worker,
+                    Some(tier),
+                    CliAgent::Claude,
+                    &lock(),
+                    permissions,
+                )
+                .unwrap(),
+                relay_argv(
+                    "s-1",
+                    &worker,
+                    None,
+                    CliAgent::Claude,
+                    &lock(),
+                    permissions,
+                    &crate::domain::held_call::Grant::SafeAuto,
+                )
+                .unwrap(),
+            ]
+        };
+        let hooks_of = |argv: &[String]| {
+            let at = argv.iter().position(|arg| arg == "--settings").unwrap();
+            serde_json::from_str::<Value>(&argv[at + 1]).unwrap()["disableAllHooks"].clone()
+        };
+        for argv in argvs(&auto()) {
+            assert_eq!(hooks_of(&argv), Value::Bool(true), "{argv:?}");
+        }
+        for argv in argvs(&auto().with_hooks(AgentHooks::On)) {
+            assert_eq!(hooks_of(&argv), Value::Null, "{argv:?}");
         }
     }
 
@@ -4076,6 +4134,39 @@ mod tests {
 
     /// D6 and spec §5.3: the prompt names the Setup's PR template (or the short default) and
     /// its files to copy.
+    /// Issue #130: the Setup's footer line is named in the prompt, so the Worker's first PR
+    /// text ends with it.
+    #[test]
+    fn the_prompt_names_the_setups_footer_line() {
+        let setup = setup_with(json!({"prFooter": "Signed by the team."}));
+        let place = FillPlace {
+            clone: Path::new("/src/demo"),
+            setup: &setup,
+            flow: &flow_with(json!({})),
+            me: "me",
+            staged: &BTreeMap::new(),
+            plan: None,
+            fence: &FILL_FENCE,
+            issue: None,
+        };
+
+        let prompt = start_prompt(
+            &facts(rated(ItemNumber::Int(7), ""), Vec::new()),
+            &place,
+            &StartKind::First,
+            cell("c2/high"),
+        )
+        .unwrap();
+
+        assert!(
+            prompt.contains(&format!(
+                "{DEFAULT_PR_TEXT} End the PR body with this line, in place of any other \
+                 footer or attribution line: 'Signed by the team.'"
+            )),
+            "{prompt}"
+        );
+    }
+
     #[test]
     fn the_prompt_names_the_template_and_the_files_to_copy() {
         let setup = setup_with(json!({

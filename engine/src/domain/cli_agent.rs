@@ -8,7 +8,9 @@
 //! Workers are Claude-only. It takes its words and its `--settings` value
 //! ([`CliAgent::session_settings`]) from here, with the [`SessionLock`] that keeps every
 //! session (and, from Task 9, every check command) from writing to a code host, and the
-//! repository's allow list rules (`allow_list::rules_of`) beside the lock's deny rules.
+//! repository's allow list rules (`allow_list::rules_of`) beside the lock's deny rules, and
+//! the agent tool's hooks off unless the machine's setting turns them on ([`AgentHooks`],
+//! issue #107); every `-p` call turns them off.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -50,6 +52,31 @@ pub struct UsdCap {
     /// The cap, in cents.
     pub cents: u32,
 }
+
+/// Whether the agent tool's own hooks run in a `--bg` session Jarvis starts or resumes (issue
+/// #107, the machine setting "Agent tool hooks in Jarvis sessions"): a hook, a plugin's
+/// above all, can make model calls of its own (a review of each commit or stop on a fixed top
+/// model), outside the Item's ceiling and the usage rules. Off, the default, the session's
+/// `--settings` carries `"disableAllHooks": true`, which turns off user, project, local and
+/// plugin hooks (a managed policy's hooks keep running: only managed settings can stop them).
+/// A one-shot `-p` call loads no settings file and runs with hooks off whatever this says
+/// ([`CliAgent::argv`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentHooks {
+    /// No hook of the agent tool runs: no model call Jarvis cannot see or limit.
+    #[default]
+    Off,
+    /// The user's settings decide, as in a session the user starts.
+    On,
+}
+
+/// The settings key that turns off every hook below managed settings (Claude Code's settings
+/// reference, `disableAllHooks`: user, project, local and plugin hooks, a custom status line
+/// and file suggestion command; `--settings` sits above every file but managed).
+const DISABLE_ALL_HOOKS: &str = "disableAllHooks";
+
+/// The `--settings` value of every one-shot `-p` call: hooks off.
+const PRINT_SETTINGS: &str = r#"{"disableAllHooks":true}"#;
 
 /// The tools a call may use and how they are held, as data: the access rung. Its fields are
 /// this module's, so the constructors here are the only rungs there are.
@@ -492,14 +519,18 @@ impl CliAgent {
     ///
     /// `claude -p --model M [--effort E] --output-format stream-json --verbose [--json-schema
     /// S] [--max-budget-usd B] --no-session-persistence --strict-mcp-config --setting-sources
-    /// "" --permission-mode dontAsk --tools T (--disallowedTools … | --allowedTools …)`
+    /// "" --settings {"disableAllHooks":true} --permission-mode dontAsk --tools T
+    /// (--disallowedTools … | --allowedTools …)`
     ///
     /// It ends with a list flag's value, so no free text could follow it. The output is
     /// `stream-json` (which needs `--verbose`): its `rate_limit_event` carries the account's
     /// windows and its `result` line is the result object (claim 10). `--setting-sources ""`
     /// loads no settings file (Ruling B-T2f): not the user's (its MCP servers and plugins),
     /// and not the clone's `.claude/settings*.json`, whose hooks or `apiKeyHelper` would run
-    /// commands as the user, or whose shipped allow rules would widen the call.
+    /// commands as the user, or whose shipped allow rules would widen the call. `--settings`
+    /// (the command line's layer, which no `--setting-sources` value names) turns every hook
+    /// off besides (issue #107): a plugin that reaches the call another way runs no model
+    /// call of its own in it, whatever [`AgentHooks`] the machine sets for sessions.
     #[must_use]
     pub fn argv(self, call: &AgentCall) -> Vec<String> {
         match self {
@@ -523,6 +554,8 @@ impl CliAgent {
                     "--strict-mcp-config",
                     "--setting-sources",
                     "",
+                    "--settings",
+                    PRINT_SETTINGS,
                     "--permission-mode",
                     "dontAsk",
                     "--tools",
@@ -617,7 +650,9 @@ impl CliAgent {
     /// `rules`, the repository's allow list (`allow_list::rules_of`: the user's own entries,
     /// each checked by `allow_list::valid_entry`); `deny` the lock's rules, which win over any
     /// of them (F2), then the role's `deny` (a Brainstorm session's `Edit`, `Write`,
-    /// `NotebookEdit`, D7). One argv element, its text JSON: never a shell string.
+    /// `NotebookEdit`, D7). With `hooks` [`AgentHooks::Off`] the top level holds
+    /// `"disableAllHooks": true` (issue #107); on, no hooks key. One argv element, its text
+    /// JSON: never a shell string.
     #[must_use]
     pub fn session_settings(
         self,
@@ -625,6 +660,7 @@ impl CliAgent {
         lock: &SessionLock,
         rules: &[String],
         deny: &[String],
+        hooks: AgentHooks,
     ) -> String {
         match self {
             Self::Claude => {
@@ -645,11 +681,16 @@ impl CliAgent {
                     .copied()
                     .chain(deny.iter().map(String::as_str))
                     .collect();
-                serde_json::json!({
+                let mut settings = serde_json::json!({
                     "env": env,
                     "permissions": { "allow": rules, "deny": deny },
-                })
-                .to_string()
+                });
+                if hooks == AgentHooks::Off
+                    && let Some(top) = settings.as_object_mut()
+                {
+                    top.insert(DISABLE_ALL_HOOKS.to_owned(), Value::Bool(true));
+                }
+                settings.to_string()
             }
         }
     }
@@ -874,8 +915,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        AgentCall, AgentEnv, AgentOutput, CliAgent, HostTools, SessionLock, ToolPolicy, ToolRule,
-        UsageWindows, UsdCap, agent_seen,
+        AgentCall, AgentEnv, AgentHooks, AgentOutput, CliAgent, HostTools, SessionLock, ToolPolicy,
+        ToolRule, UsageWindows, UsdCap, agent_seen,
     };
     use crate::domain::design_check;
     use crate::domain::flow::RaterSettings;
@@ -981,6 +1022,8 @@ mod tests {
             "--strict-mcp-config",
             "--setting-sources",
             "",
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
             "--permission-mode",
             "dontAsk",
             "--tools",
@@ -1021,6 +1064,8 @@ mod tests {
             "--strict-mcp-config",
             "--setting-sources",
             "",
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
             "--permission-mode",
             "dontAsk",
             "--tools",
@@ -1118,11 +1163,13 @@ mod tests {
             &lock(),
             &[],
             &[],
+            AgentHooks::Off,
         ))
         .unwrap();
         assert_eq!(
             settings,
             json!({
+                "disableAllHooks": true,
                 "env": {
                     "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
                     "CLAUDE_CODE_EFFORT_LEVEL": "high",
@@ -1170,8 +1217,14 @@ mod tests {
             Vec::new(),
             vec!["Bash(git log:*)".to_owned(), "Bash(git diff:*)".to_owned()],
         ] {
-            let settings: serde_json::Value =
-                serde_json::from_str(&AGENT.session_settings(None, &lock(), &allow, &[])).unwrap();
+            let settings: serde_json::Value = serde_json::from_str(&AGENT.session_settings(
+                None,
+                &lock(),
+                &allow,
+                &[],
+                AgentHooks::Off,
+            ))
+            .unwrap();
             let deny = settings["permissions"]["deny"].as_array().unwrap();
             for rule in [
                 "Bash(git log *--output*)",
@@ -1188,11 +1241,52 @@ mod tests {
         }
     }
 
+    /// Issue #107: a session with the agent tool's hooks on names no hooks key (the user's
+    /// settings decide); off, `disableAllHooks` is true beside the env and the permissions.
+    #[test]
+    fn a_session_turns_the_hooks_off_unless_they_are_on() {
+        let settings = |hooks| {
+            serde_json::from_str::<serde_json::Value>(&AGENT.session_settings(
+                None,
+                &lock(),
+                &[],
+                &[],
+                hooks,
+            ))
+            .unwrap()
+        };
+        assert_eq!(settings(AgentHooks::Off)["disableAllHooks"], true);
+        let on = settings(AgentHooks::On);
+        assert_eq!(on.get("disableAllHooks"), None);
+        assert_eq!(on["permissions"]["deny"][0], "Bash(git push:*)");
+    }
+
+    /// Issue #107: every one-shot `-p` call runs with the agent tool's hooks off, as one
+    /// `--settings` after `--setting-sources ""`, whatever its rung.
+    #[test]
+    fn every_print_call_turns_the_hooks_off() {
+        for tools in [
+            ToolPolicy::read_only(),
+            ToolPolicy::github_reads(),
+            ToolPolicy::no_tools(),
+        ] {
+            let argv = AGENT.argv(&AgentCall {
+                tools,
+                ..default_rater_call("<schema>")
+            });
+            let at = argv.iter().position(|arg| arg == "--settings").unwrap();
+            assert_eq!(argv[at - 2..at], ["--setting-sources", ""]);
+            assert_eq!(argv[at + 1], r#"{"disableAllHooks":true}"#);
+            assert_eq!(argv.iter().filter(|arg| *arg == "--settings").count(), 1);
+        }
+    }
+
     /// An adopted Worker's copy has no Tier: no effort, the lock all the same.
     #[test]
     fn a_session_without_a_tier_keeps_the_lock() {
         let settings: serde_json::Value =
-            serde_json::from_str(&AGENT.session_settings(None, &lock(), &[], &[])).unwrap();
+            serde_json::from_str(&AGENT.session_settings(None, &lock(), &[], &[], AgentHooks::Off))
+                .unwrap();
         assert_eq!(settings["env"].get("CLAUDE_CODE_EFFORT_LEVEL"), None);
         assert_eq!(settings["env"]["GIT_CONFIG_COUNT"], "5");
         assert_eq!(settings["permissions"]["deny"][0], "Bash(git push:*)");
@@ -1206,8 +1300,14 @@ mod tests {
             "Bash(npm run lint:*)".to_owned(),
             "Bash(git push:*)".to_owned(),
         ];
-        let settings: serde_json::Value =
-            serde_json::from_str(&AGENT.session_settings(None, &lock(), &rules, &[])).unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&AGENT.session_settings(
+            None,
+            &lock(),
+            &rules,
+            &[],
+            AgentHooks::Off,
+        ))
+        .unwrap();
         assert_eq!(
             settings["permissions"]["allow"],
             json!(["Bash(npm run lint:*)", "Bash(git push:*)"])
