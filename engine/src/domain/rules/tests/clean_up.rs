@@ -198,6 +198,39 @@ fn keep_worktrees_after_merge_asks_nothing_and_keeps_the_worktree() {
     );
 }
 
+/// Issue #132: a Worker whose turn ended (`done`, its session idle but alive, as the agents
+/// list showed for 21 hours) is stopped at the merge too when the worktree is kept: the Item
+/// holds no agent after its merge. Its state stays `done`.
+#[test]
+fn keep_worktrees_after_merge_stops_the_idle_session_of_a_done_worker() {
+    let (mut state, mut inbox) = in_review();
+    state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .state = WorkerState::Done;
+    inbox.insert(
+        id("1793353500000-settings-k"),
+        serde_json::from_value(json!({
+            "kind": "settings",
+            "keepWorktrees": true,
+            "at": NOW,
+            "doneAt": NOW,
+            "note": null
+        }))
+        .unwrap(),
+    );
+
+    let patch = apply_at(&state, &inbox, &merged_of(31)).unwrap();
+
+    assert_eq!(stop_of(&patch), (JOB, None), "{:?}", patch.work);
+    let next = patch.state.unwrap();
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Done);
+}
+
 /// Fix round 1, minor 2: a Worker still starting at the merge (live, no job id) is not
 /// cleaned up, and its line says why.
 #[test]

@@ -52,17 +52,26 @@ test("fromStore carries a command's note and when it was taken", () => {
 });
 
 describe("canStopAgent", () => {
-  test("only an Item whose agent works now offers Stop the agent", () => {
-    expect(canStopAgent({ worker: { state: "working", port: null } })).toBe(true);
-    for (const state of ["blocked", "failed", "done"] as const) {
-      expect(canStopAgent({ worker: { state, port: null } }), state).toBe(false);
+  // Issue #132: every Item whose session may still run offers it: a working or blocked agent, and a `done` one whose
+  // turn ended and whose session stays idle but alive, until the Item ends.
+  test("an Item with a live agent session offers Stop the agent", () => {
+    for (const state of ["working", "blocked", "done"] as const) {
+      expect(canStopAgent({ worker: { state, port: null }, class: "in-review" }), state).toBe(true);
     }
-    expect(canStopAgent({ worker: null })).toBe(false);
+  });
+
+  test("an Item with no session left offers none", () => {
+    expect(canStopAgent({ worker: { state: "failed", port: null }, class: "blocked" })).toBe(false);
+    expect(canStopAgent({ worker: null, class: "todo" })).toBe(false);
+    // The merge stops the session of an Item that ended.
+    for (const ended of ["done", "skipped"] as const) {
+      expect(canStopAgent({ worker: { state: "done", port: null }, class: ended }), ended).toBe(false);
+    }
   });
 
   // Task 17 M10: while the start is in flight no agent runs yet: no Stop the agent, no Retry.
   test("an Item whose start is in flight offers neither Stop the agent nor Retry", () => {
-    expect(canStopAgent({ worker: { state: "working", port: null }, startInFlight: true })).toBe(false);
+    expect(canStopAgent({ worker: { state: "working", port: null }, class: "todo", startInFlight: true })).toBe(false);
     expect([canRetry({ startInFlight: true }), canRetry({ startInFlight: false }), canRetry({})]).toEqual([false, true, true]);
   });
 });

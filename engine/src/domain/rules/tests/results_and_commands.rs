@@ -721,7 +721,7 @@ fn a_retry_before_the_first_yes_starts_nothing() {
             Some(crate::domain::start_card::WAITS_FOR_A_GATE)
         );
         assert_eq!(patch.work, Vec::<Work>::new());
-        assert_eq!(patch.state, None);
+        only_the_retry_line(&state, &patch, "acme-demo-15");
     }
 }
 
@@ -844,7 +844,6 @@ fn retry_with_nothing_to_retry_is_noted() {
     let patch = taken_patch(&state, &inbox, &doc_id, &retry);
 
     assert_eq!(note_of_any(&patch.inbox[&doc_id]), Some("nothing to retry"));
-    assert_eq!(patch.state, None);
 
     // A start that failed (rated, no Worker) starts again on its own Tier.
     let (state, inbox) = dispatched_state();
@@ -1055,7 +1054,7 @@ fn a_retry_of_an_item_with_a_pr_is_noted() {
         note_of_any(&patch.inbox[&doc_id]),
         Some(crate::domain::commands::HAS_A_PR)
     );
-    assert_eq!(patch.state, None);
+    only_the_retry_line(&review, &patch, "acme-demo-15");
     assert_eq!(patch.work, Vec::new());
 }
 
@@ -1262,7 +1261,7 @@ fn no_retry_of_a_pr_item_starts_before_the_first_yes() {
                 "{line}"
             );
             assert_eq!(patch.work, Vec::<Work>::new(), "{line}");
-            assert_eq!(patch.state, None, "{line}");
+            only_the_retry_line(&state, &patch, "acme-demo-15");
         }
     }
 
@@ -1278,4 +1277,47 @@ fn no_retry_of_a_pr_item_starts_before_the_first_yes() {
         "a cherry-pick"
     );
     assert_eq!(patch.work, Vec::<Work>::new());
+}
+
+/// Issue #132: a RETRY that starts nothing says why in the Item's history, not only in the
+/// command's note (the HUD hides that note once the Item moves on, and the user saw "nothing
+/// happened").
+#[test]
+fn a_retry_that_starts_nothing_writes_its_reason_in_the_history() {
+    let (state, inbox) = on_board(vec![row("acme/demo", 15)]);
+    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &retry);
+
+    let next = patch.state.expect("the history line is a state change");
+    assert_eq!(
+        lines_of(&next, "acme-demo-15", "retry: nothing to retry"),
+        1
+    );
+    assert_eq!(patch.work, Vec::<Work>::new());
+}
+
+/// Issue #132: a RETRY that starts an agent writes "retry: starting <item>".
+#[test]
+fn a_retry_that_starts_an_agent_writes_a_starting_line() {
+    let (state, inbox) = dispatched_state();
+    let (doc_id, retry) = command("retry", Some("acme-demo-15"));
+    let failed = worker_result(
+        "acme-demo-15",
+        WorkerEvent::StartFailed {
+            reason: "the session's row did not show within 10 s".to_owned(),
+        },
+    );
+    let blocked = apply_at(&state, &inbox, &failed).unwrap().state.unwrap();
+
+    let patch = taken_patch(&blocked, &inbox, &doc_id, &retry);
+
+    assert!(!patch.work.is_empty(), "the start goes out");
+    let next = patch.state.unwrap();
+    assert_eq!(
+        lines_of(&next, "acme-demo-15", "retry: starting acme-demo-15"),
+        1,
+        "{:?}",
+        next.items[&item_id("acme-demo-15")].history
+    );
 }

@@ -1157,6 +1157,32 @@ fn stop_the_agent_of_a_held_start_drops_the_start() {
     assert_eq!(next_of(&after, ITEM), Some(STOPPED_BY_YOU));
 }
 
+/// Issue #132: a Worker whose turn ended (`done`) leaves its session idle but alive. Stop the
+/// agent stops that session and leaves the Item as it is: it is not blocked, its Worker stays
+/// `done` (its PR goes on), and one history line says so.
+#[test]
+fn stop_the_agent_of_a_done_worker_stops_its_idle_session_only() {
+    let (mut state, inbox) = in_review();
+    state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .state = WorkerState::Done;
+
+    let patch = command_taken(&state, &inbox, "stopAgent", Some(ITEM));
+
+    assert_eq!(patch.work, vec![stop_then(None)]);
+    assert_eq!(note(&patch), None);
+    let after = patch.state.unwrap();
+    let item = &after.items[&item_id(ITEM)];
+    assert_eq!(item.class, Class::InReview);
+    assert_eq!(item.worker.as_ref().unwrap().state, WorkerState::Done);
+    assert_eq!(lines_of(&after, ITEM, "stopped the idle agent session"), 1);
+}
+
 #[test]
 fn stop_the_agent_of_an_item_with_no_agent_is_noted() {
     let (state, inbox) = past_gate();

@@ -1314,7 +1314,13 @@ fn a_retrys_escalation_waits_for_a_dev_server_that_is_down() {
         panic!("{take:?}");
     };
     assert_eq!(patch.work, Vec::<Work>::new());
-    assert_eq!(patch.state, None);
+    assert!(
+        patch.state.as_ref().unwrap().items[&item_id(ITEM)]
+            .history
+            .values()
+            .any(|line| line.starts_with("retry: dev server did not start")),
+        "the retry says why in the history"
+    );
     assert!(
         note_of_doc(&patch.inbox[&doc_id])
             .is_some_and(|note| note.starts_with("dev server did not start")),
