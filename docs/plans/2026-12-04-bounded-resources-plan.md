@@ -443,7 +443,7 @@ access) or, without access, a board page beside the mock page.
   `WorkOutcome::Waits { item: ItemId, wait: Option<StartWait> }`; `item_views` and `holds` read it
   beside `hold_of`. The executor sends it when checks, an own command, an automated QA run or a dev
   server start wait for room. Task 10 uses the same channel.
-- `HostView.room: Option<RoomView>`, `RoomView { disk_free_gb: u32, memory_free_tenths_gb: u32, low: bool }`
+- `HostView.room: Option<RoomView>`, `RoomView { disk_free_gb: Option<u32>, memory_free_tenths_gb: Option<u32>, low: bool }` (R8: none = not read)
   (rounded so the snapshot changes rarely).
 
 - [ ] **Step 1: Write the failing engine tests:** `the_disk_floor_is_ten_gb_or_five_percent_whichever_is_less`
