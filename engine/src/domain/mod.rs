@@ -194,8 +194,8 @@ pub(crate) use scope::{probe_resource, scope_targets};
 pub(crate) use slice::inbox_slice;
 pub(crate) use workspace::OldScope;
 pub use workspace::{
-    Batch, BatchState, HoldLine, Iteration, NewItems, Paused, Source, Usage, UsageHeld,
-    UsageWindow, Workspace,
+    Batch, BatchState, CallHold, CallOf, HoldLine, Iteration, NewItems, Paused, Source, Usage,
+    UsageHeld, UsageWindow, Workspace,
 };
 
 #[cfg(test)]

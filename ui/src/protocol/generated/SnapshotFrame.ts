@@ -2,6 +2,7 @@
 import type { BatchId } from "./BatchId";
 import type { BatchReport } from "./BatchReport";
 import type { BatchView } from "./BatchView";
+import type { CallHold } from "./CallHold";
 import type { ClassLabels } from "./ClassLabels";
 import type { FirstLaunchView } from "./FirstLaunchView";
 import type { GatewayView } from "./GatewayView";
@@ -106,4 +107,9 @@ reports: { [key in BatchId]: BatchReport },
 /**
  * "What holds work now" (board 5.16; Task 7 fills it): each held Item and why.
  */
-holds: Array<HoldLine>, };
+holds: Array<HoldLine>, 
+/**
+ * The model calls of no Item (a setup read, an issue draft) that wait for a model place
+ * (bounded resources): left out when none waits.
+ */
+callHolds?: Array<CallHold>, };

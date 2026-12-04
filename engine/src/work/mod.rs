@@ -646,6 +646,16 @@ impl Link {
         self.results.await_hosts(self.batch.clone(), hosts).await
     }
 
+    /// Tells the actor that a model call of no Item waits for a model place on `host`, or
+    /// (`None`) no more (bounded resources, fix round 1, I1).
+    async fn call_waits(
+        &self,
+        waiter: crate::protocol::CallWaiter,
+        host: Option<HostName>,
+    ) -> bool {
+        self.results.call_waits(waiter, host).await
+    }
+
     /// Tells the actor the Worker ports that listen and the dev servers that are up.
     async fn ports_read(&self, listening: BTreeSet<u16>, up: Vec<RepoName>) -> bool {
         self.results
@@ -820,7 +830,7 @@ async fn run_loop(
         // before a probe's result, so a change's `Settled` goes out before the next probe's.
         tokio::select! {
             biased;
-            Some(Waiting { waiter, host }) = waiting.recv() => {
+            Some(Waiting { waiter, host, .. }) = waiting.recv() => {
                 if let Some(hosts) = queue.awaits(&waiter, host)
                     && !link.await_hosts(hosts).await
                 {

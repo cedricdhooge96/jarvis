@@ -3253,7 +3253,8 @@ for (const viewport of PARITY_VIEWPORTS) {
  * title. Each machine card (board 3.9) steps both under agents at once, builds' Auto with its number, "Auto (3)", and
  * its hint; Limits and usage (board 5.16) has a row of both per machine and the note under them. Each viewport saves
  * `cell-held-build-place.png`, `cell-held-model-place.png`, `holds-places.png`, `machine-card-places.png`,
- * `limits-places.png` and `limits-places-staged.png`.
+ * `limits-places.png` and `limits-places-staged.png`; a setup read that waits for a model place (fix round 1, I1) saves
+ * `cell-held-setup-model-place.png` and `holds-setup-model-place.png`.
  */
 const PLACE_HOLDS = [
   { item: "acme-demo-33", reason: "waits for a build place on Build box", wait: "buildPlace" },
@@ -3311,6 +3312,38 @@ for (const viewport of PARITY_VIEWPORTS) {
       await holds.scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "What holds work now, places", `${shots}holds-places.png`, { part: holds });
+    });
+
+    // Fix round 1 (I1): acme/api's setup read waits for a model place, so its two Items are HELD · MODEL PLACE, not
+    // HELD · SETUP, and their lines in "What holds work now" name the machine.
+    test("a setup read that waits for a model place: its Items are HELD · MODEL PLACE", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const reason = "waits for a model place on This machine";
+      await devHook(page, "setHolds", [
+        { item: "acme-api-35", reason, wait: "callPlace" },
+        { item: "acme-api-36", reason, wait: "callPlace" },
+      ]);
+      for (const id of ["acme-api-35", "acme-api-36"]) {
+        const hex = page.getByTestId(`hex-${id}`);
+        const cell = page.locator(".cell", { has: hex });
+        await expect(cell).toHaveAttribute("data-word", "HELD");
+        await expect(cell).toHaveAttribute("data-sub", "MODEL PLACE");
+        await expect(cell.locator(".cell-ring")).toHaveCSS("stroke", SLATE);
+        await expect(cell.locator(".cell-hatch")).toHaveCount(0);
+        await expect(cell.locator("[data-part=sub]")).toHaveText("MODEL PLACE", { useInnerText: true });
+      }
+      const cell = page.locator(".cell", { has: page.getByTestId("hex-acme-api-35") });
+      await cell.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "cell setup read, model place", `${shots}cell-held-setup-model-place.png`, { part: cell });
+
+      await openSettings(page, "limits");
+      const holds = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=holds-now]");
+      await expect(holds.locator("[data-hold] [data-part=hold-line]")).toHaveText([reason, reason]);
+      await expect(holds.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["MODEL PLACE", "MODEL PLACE"]);
+      await holds.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "What holds work now, a setup read's model place", `${shots}holds-setup-model-place.png`, { part: holds });
     });
 
     test("board 3.9: a machine card steps builds at once from Auto and model calls at once", async ({ page, hud }) => {

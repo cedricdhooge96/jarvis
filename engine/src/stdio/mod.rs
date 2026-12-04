@@ -203,6 +203,14 @@ enum EngineMessage {
         /// What it waits for; none: it goes on.
         wait: Option<StartWait>,
     },
+    /// A model call of no Item (a setup read, an issue draft) waits for a model place on
+    /// `host`, or (`None`) no more (bounded resources): a live fact, `Live::call_waits`.
+    CallWaits {
+        /// The call.
+        waiter: crate::protocol::CallWaiter,
+        /// The machine whose model places are all in use; none: it goes on.
+        host: Option<HostName>,
+    },
     /// The workspace's executor ended while the engine serves (final review M3): a panic, or its
     /// loop's end, and why. The engine stops with an error (exit 1, which the shell restarts):
     /// with no executor no Item's work would run while the HUD looked alive.
@@ -498,6 +506,30 @@ pub struct GatewayLink {
 #[derive(Debug, Clone)]
 pub struct BatchResults(mpsc::Sender<Inbound>);
 
+/// A test's way to the actor, and what reached it: each Item's wait, in order (`Live::waits`).
+#[cfg(test)]
+pub(crate) struct HeardWaits(mpsc::Receiver<Inbound>);
+
+#[cfg(test)]
+impl HeardWaits {
+    /// A way to the actor and its hearing.
+    pub(crate) fn new() -> (BatchResults, Self) {
+        let (sender, heard) = mpsc::channel(256);
+        (BatchResults(sender), Self(heard))
+    }
+
+    /// The Items' waits heard since the last call, in order; any other message is passed over.
+    pub(crate) fn waits(&mut self) -> Vec<(ItemId, Option<StartWait>)> {
+        let mut waits = Vec::new();
+        while let Ok(message) = self.0.try_recv() {
+            if let Inbound::Engine(EngineMessage::Waits { item, wait }) = message {
+                waits.push((item, wait));
+            }
+        }
+        waits
+    }
+}
+
 impl BatchResults {
     /// Tells the actor the executor ended, and why; `false` once the actor is gone.
     pub(crate) async fn executor_ended(&self, why: String) -> bool {
@@ -526,6 +558,17 @@ impl BatchResults {
     /// on (bounded resources, `work::room`); `false` once the actor is gone.
     pub(crate) async fn waits(&self, item: ItemId, wait: Option<StartWait>) -> bool {
         let message = Inbound::Engine(EngineMessage::Waits { item, wait });
+        self.0.send(message).await.is_ok()
+    }
+
+    /// Tells the actor that a model call of no Item waits for a model place on `host`, or
+    /// (`None`) no more (bounded resources); `false` once the actor is gone.
+    pub(crate) async fn call_waits(
+        &self,
+        waiter: crate::protocol::CallWaiter,
+        host: Option<HostName>,
+    ) -> bool {
+        let message = Inbound::Engine(EngineMessage::CallWaits { waiter, host });
         self.0.send(message).await.is_ok()
     }
 

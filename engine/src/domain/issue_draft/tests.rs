@@ -839,7 +839,7 @@ fn a_draft_waiting_for_a_down_machine_says_so() {
     let inbox = take_among(&state, &[], &request_doc(false)).inbox;
     let wsl = HostName::new("wsl").unwrap();
 
-    let waits = machine_waits(&inbox, &id(REQUEST), Some(&wsl), &now()).unwrap();
+    let waits = machine_waits(&inbox, &id(REQUEST), Some(&wsl), false, &now()).unwrap();
 
     let InboxDoc::Request { note, .. } = &waits.inbox[&id(REQUEST)] else {
         panic!();
@@ -847,16 +847,39 @@ fn a_draft_waiting_for_a_down_machine_says_so() {
     assert_eq!(note.as_deref(), Some("waits for wsl"));
     let mut after = inbox.clone();
     after.extend(waits.inbox);
-    let back = machine_waits(&after, &id(REQUEST), None, &now()).unwrap();
+    let back = machine_waits(&after, &id(REQUEST), None, false, &now()).unwrap();
     let InboxDoc::Request { note, .. } = &back.inbox[&id(REQUEST)] else {
         panic!();
     };
     assert_eq!(*note, None);
     // A request no longer in the draft says nothing.
     assert_eq!(
-        machine_waits(&BTreeMap::new(), &id(REQUEST), Some(&wsl), &now()),
+        machine_waits(&BTreeMap::new(), &id(REQUEST), Some(&wsl), false, &now()),
         None
     );
+}
+
+/// Bounded resources (fix round 1, I1): a draft call that waits for a model place says so on
+/// its request ("waits for a model place on <machine>"), and the word goes once it has one.
+#[test]
+fn a_draft_waiting_for_a_model_place_says_so() {
+    let state = workspace();
+    let inbox = take_among(&state, &[], &request_doc(false)).inbox;
+    let wsl = HostName::new("wsl").unwrap();
+
+    let waits = machine_waits(&inbox, &id(REQUEST), Some(&wsl), true, &now()).unwrap();
+
+    let InboxDoc::Request { note, .. } = &waits.inbox[&id(REQUEST)] else {
+        panic!();
+    };
+    assert_eq!(note.as_deref(), Some("waits for a model place on wsl"));
+    let mut after = inbox.clone();
+    after.extend(waits.inbox);
+    let back = machine_waits(&after, &id(REQUEST), None, true, &now()).unwrap();
+    let InboxDoc::Request { note, .. } = &back.inbox[&id(REQUEST)] else {
+        panic!();
+    };
+    assert_eq!(*note, None);
 }
 
 /// R52's leftover: a draft call the pause holds writes its reason word on its request, as a held

@@ -590,20 +590,28 @@ const WAITS_FOR: &str = "waits for ";
 
 /// P3's gap (Task 8 M6): the draft call of the request `request` waits for the machine `host`
 /// that is down (`None`: it does not wait any more), said on the request's note at `now`:
-/// "waits for <machine>", gone once the machine is back. `None` when the request is no longer
-/// in the draft, or its note says that already.
+/// "waits for <machine>", gone once the machine is back; or (`place`, bounded resources) for a
+/// model place on it: "waits for a model place on <machine>". `None` when the request is no
+/// longer in the draft, or its note says that already.
 #[must_use]
 pub(crate) fn machine_waits(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     request: &InboxId,
     host: Option<&HostName>,
+    place: bool,
     now: &Timestamp,
 ) -> Option<Patch> {
     let doc = inbox.get(request).filter(|doc| in_draft(request, doc))?;
     let InboxDoc::Request { note, .. } = doc else {
         return None;
     };
-    let word = host.map(|host| format!("{WAITS_FOR}{host}"));
+    let word = host.map(|host| {
+        if place {
+            format!("{}{host}", super::dispatch::WAITS_FOR_A_MODEL_PLACE_ON)
+        } else {
+            format!("{WAITS_FOR}{host}")
+        }
+    });
     let ours = note
         .as_deref()
         .is_some_and(|note| note.starts_with(WAITS_FOR));

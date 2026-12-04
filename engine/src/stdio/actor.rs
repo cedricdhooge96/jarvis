@@ -2406,6 +2406,16 @@ impl Actor {
                     return Ok(());
                 }
             }
+            EngineMessage::CallWaits { waiter, host } => {
+                // Bounded resources: shown, never stored; the same wait again is no snapshot.
+                let before = match &host {
+                    Some(host) => self.live.call_waits.insert(waiter, host.clone()),
+                    None => self.live.call_waits.remove(&waiter),
+                };
+                if before == host {
+                    return Ok(());
+                }
+            }
             EngineMessage::HostsAwaited { batch, hosts } => {
                 // A stale batch's set, sent before its task was aborted, is not the live one's.
                 if !self.batches.runs(&batch) {

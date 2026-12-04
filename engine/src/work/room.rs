@@ -184,6 +184,21 @@ impl RoomGate {
         }
     }
 
+    /// A test's read of machine `host`'s room, as if just read.
+    #[cfg(test)]
+    pub(crate) fn seed(&self, host: &HostName, room: Room) {
+        let at = Instant::now();
+        lock(&self.reads).insert(
+            host.clone(),
+            Read {
+                at,
+                room,
+                asked: Vec::new(),
+                kept_from: at,
+            },
+        );
+    }
+
     /// Waits while machine `host`'s room is under a floor, before new work of `items` runs
     /// there; each change of what they wait for goes to the actor, and at the end that they
     /// wait no more. No machine, or a room not known: no wait.

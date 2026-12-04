@@ -52,11 +52,12 @@ use crate::domain::qa::TunnelKey;
 use crate::domain::review::ReviewerSpec;
 use crate::domain::worker::{FollowedWorker, WorkerName};
 use crate::domain::{
-    BatchId, HostName, InboxId, ItemId, QuestionId, RepoName, StartWait, Timestamp, Work,
-    WorkOutcome, WorkerEvent,
+    BatchId, CallOf, HostName, InboxId, ItemId, QuestionId, RepoName, Timestamp, Work, WorkOutcome,
+    WorkerEvent,
 };
 use crate::github::GithubClient;
 use crate::host::HostTokens;
+use crate::protocol::CallWaiter;
 
 /// What the executor is handed as it starts, each a `watch` the actor tells after a commit.
 #[derive(Debug, Clone)]
@@ -79,6 +80,30 @@ pub struct ExecutorStart {
     /// The machines whose room holds an Item's start (`dispatch::room_holds`): their room is
     /// read every 15 s (bounded resources, `room::follow`).
     pub room_holds: watch::Receiver<BTreeSet<HostName>>,
+}
+
+/// The model call of no Item `waiter` names (a setup read, an issue draft, whose repository
+/// `drafting` holds): none for a rating, which takes no model place.
+fn call_waiter(
+    waiter: &Waiter,
+    drafting: &HashMap<task::Id, (InboxId, RepoName)>,
+) -> Option<CallWaiter> {
+    match waiter {
+        Waiter::Setup(repo) => Some(CallWaiter {
+            what: CallOf::Setup,
+            repo: repo.clone(),
+            request: None,
+        }),
+        Waiter::Draft(request) => drafting
+            .values()
+            .find(|(running, _)| running == request)
+            .map(|(_, repo)| CallWaiter {
+                what: CallOf::Draft,
+                repo: repo.clone(),
+                request: Some(request.clone()),
+            }),
+        Waiter::Rating(_) => None,
+    }
 }
 
 /// The hosts the executor's Setup reads wait for, each read's word kept apart.
@@ -154,7 +179,7 @@ pub(super) async fn run(
     // Bounded resources: new work waits while its machine's room is under a floor, then for a
     // build or model place; the places' waits reach the actor in order through `told`.
     let room = room::RoomGate::new(hosts.clone(), results.clone());
-    let (told, mut telling) = mpsc::unbounded_channel::<(Vec<ItemId>, Option<StartWait>)>();
+    let (told, mut telling) = mpsc::unbounded_channel::<places::Told>();
     let gate = places::PlaceGate::new(machine.places.clone(), hosts.clone(), room.clone(), told);
     let tell = results.clone();
     let link = Arc::new(Link::new(
@@ -193,11 +218,15 @@ pub(super) async fn run(
     polling.spawn(room::follow(room.clone(), followed.clone(), room_holds));
     polling.spawn(places::follow(gate.clone()));
     polling.spawn(async move {
-        while let Some((items, wait)) = telling.recv().await {
+        while let Some(places::Told { items, wait, done }) = telling.recv().await {
             for item in items {
                 if !tell.waits(item, wait).await {
                     return;
                 }
+            }
+            // The sender reads the room next: its own words reach the actor after these.
+            if let Some(done) = done {
+                let _ = done.send(());
             }
         }
     });
@@ -308,16 +337,26 @@ pub(super) async fn run(
         });
         tokio::select! {
             biased;
-            Some(Waiting { waiter, host }) = waiting.recv() => {
+            Some(Waiting { waiter, host, place }) = waiting.recv() => {
                 // A draft's wait is said on its request too (P4 Task 6).
                 let draft = match &waiter {
                     Waiter::Draft(request) => Some(WorkOutcome::DraftWaits {
                         request: request.clone(),
                         host: host.clone(),
+                        place,
                     }),
                     _ => None,
                 };
-                if let Some(hosts) = awaited.note(waiter, host)
+                if place {
+                    // Bounded resources (fix round 1, I1): a model place on a machine that is up,
+                    // no host the HUD awaits; the snapshot's `callHolds` and the setup's Items say it.
+                    let call = call_waiter(&waiter, &drafting);
+                    if let Some(call) = call
+                        && !link.call_waits(call, host).await
+                    {
+                        return;
+                    }
+                } else if let Some(hosts) = awaited.note(waiter, host)
                     && !link.await_hosts(hosts).await
                 {
                     return;
@@ -666,14 +705,20 @@ pub(super) async fn run(
                                 let repo = repo.clone();
                                 move |host| {
                                     // The channel is gone only with this task, which takes the read with it.
-                                    let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host });
+                                    let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host, place: false });
                                 }
                             };
-                            // A model place on the machine the read picks; no Item to tell.
+                            // A model place on the machine the read picks, its wait said as the read's own.
+                            let place_says = {
+                                let (waits, repo) = (waits.clone(), repo.clone());
+                                move |host| {
+                                    let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host, place: true });
+                                }
+                            };
                             let (places, host) = (gate.clone(), gate.tied_machine(&repo, &order.tie));
                             let read = setup::read_setup(rater.hosts.clone(), order, says);
                             let task = setups.spawn(async move {
-                                let _place = places.call(host.as_ref(), Vec::new()).await;
+                                let _place = places.call_for(host.as_ref(), place_says).await;
                                 read.await
                             });
                             reading_setup.insert(task.id(), repo);
@@ -710,14 +755,20 @@ pub(super) async fn run(
                                     let request = request.clone();
                                     move |host| {
                                         // The channel is gone only with this task, which takes the call with it.
-                                        let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host });
+                                        let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host, place: false });
                                     }
                                 };
-                                // A model place on the machine the call picks; no Item to tell.
+                                // A model place on the machine the call picks, its wait said as the call's own.
+                                let place_says = {
+                                    let (waits, request) = (waits.clone(), request.clone());
+                                    move |host| {
+                                        let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host, place: true });
+                                    }
+                                };
                                 let (places, host) = (gate.clone(), gate.tied_machine(repo, &order.tie));
                                 let call = draft::draft(rater.hosts.clone(), order, says);
                                 let task = drafts.spawn(async move {
-                                    let _place = places.call(host.as_ref(), Vec::new()).await;
+                                    let _place = places.call_for(host.as_ref(), place_says).await;
                                     call.await
                                 });
                                 drafting.insert(task.id(), (request.clone(), repo.clone()));
@@ -921,10 +972,14 @@ pub(super) async fn run(
                     }
                 };
                 let Some((request, repo)) = drafting.remove(&id) else { continue };
-                // A call that ended, or panicked, waits for no host any more.
+                // A call that ended, or panicked, waits for no host any more, nor for a place.
                 if let Some(hosts) = awaited.note(Waiter::Draft(request.clone()), None)
                     && !link.await_hosts(hosts).await
                 {
+                    return;
+                }
+                let call = CallWaiter { what: CallOf::Draft, repo: repo.clone(), request: Some(request.clone()) };
+                if !link.call_waits(call, None).await {
                     return;
                 }
                 if let Some(agent) = agent
@@ -984,10 +1039,14 @@ pub(super) async fn run(
                     }
                 };
                 let Some(repo) = reading_setup.remove(&id) else { continue };
-                // A read that ended, or panicked, waits for no host any more.
+                // A read that ended, or panicked, waits for no host any more, nor for a place.
                 if let Some(hosts) = awaited.note(Waiter::Setup(repo.clone()), None)
                     && !link.await_hosts(hosts).await
                 {
+                    return;
+                }
+                let call = CallWaiter { what: CallOf::Setup, repo: repo.clone(), request: None };
+                if !link.call_waits(call, None).await {
                     return;
                 }
                 if let Some(agent) = agent

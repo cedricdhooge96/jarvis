@@ -23,13 +23,20 @@
 //! limit stops nothing that runs; a higher one lets waiting work go at once. Work of no known
 //! machine waits for no place.
 //!
+//! A build that waited for its place reads its machine's room again once it holds it, and waits
+//! for room there, still holding the place ([`PlaceGate::build`]): a place can take a busy
+//! Worker's whole turn to free, and the room read that let the build through is that old by
+//! then. Its BUILD PLACE is cleared (and the actor told) before that read, so a room wait the
+//! read tells is never cleared by the late word of the place. A call of no Item (a setup read,
+//! an issue draft) says its MODEL PLACE wait to its own teller ([`PlaceGate::call_for`]).
+//!
 //! After an engine restart the places start empty: the executor counts the followed Workers as
 //! busy until the first agents poll, which then reads which are (Review Focus 5).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use super::room::{self, RoomGate};
 use crate::domain::repo_setup::MachineTie;
@@ -413,7 +420,18 @@ pub(super) struct PlaceGate {
     places: Places,
     hosts: HostTokens,
     room: RoomGate,
-    told: mpsc::UnboundedSender<(Vec<ItemId>, Option<StartWait>)>,
+    told: mpsc::UnboundedSender<Told>,
+}
+
+/// A wait of Items the executor tells the actor, in the order said: the Items, what they wait
+/// for (none: no more), and, when the sender must know the actor was told, where to say so.
+pub(super) struct Told {
+    /// The Items.
+    pub(super) items: Vec<ItemId>,
+    /// What they wait for; none: they go on.
+    pub(super) wait: Option<StartWait>,
+    /// Answered once the actor was told every Item's wait (the gate's clear before a room read).
+    pub(super) done: Option<oneshot::Sender<()>>,
 }
 
 impl PlaceGate {
@@ -423,7 +441,7 @@ impl PlaceGate {
         places: Places,
         hosts: HostTokens,
         room: RoomGate,
-        told: mpsc::UnboundedSender<(Vec<ItemId>, Option<StartWait>)>,
+        told: mpsc::UnboundedSender<Told>,
     ) -> Self {
         Self {
             places,
@@ -459,7 +477,9 @@ impl PlaceGate {
         machine(self.hosts.rating_host_tied(repo, tie))
     }
 
-    /// A build place on `host` for `lease`, Items `items` told BUILD PLACE while it waits.
+    /// A build place on `host` for `lease`, Items `items` told BUILD PLACE while it waits. A
+    /// build that waited reads the room again once it holds its place and waits for room there,
+    /// still holding it (fix round 1, I2): its BUILD PLACE is cleared, and the actor told, first.
     pub(super) async fn build(
         &self,
         host: Option<&HostName>,
@@ -467,27 +487,65 @@ impl PlaceGate {
         items: Vec<ItemId>,
     ) -> Place {
         self.refresh();
-        let waits = self.says(items, StartWait::BuildPlace);
-        self.places.build(host, lease, waits).await
+        let waited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let waits = {
+            let (told, items, waited) = (self.told.clone(), items.clone(), Arc::clone(&waited));
+            // Only the wait is said here: its clear is said below, in order before the room's.
+            move |waits: bool| {
+                if waits {
+                    waited.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let _ = told.send(Told {
+                        items: items.clone(),
+                        wait: Some(StartWait::BuildPlace),
+                        done: None,
+                    });
+                }
+            }
+        };
+        let place = self.places.build(host, lease, waits).await;
+        if waited.load(std::sync::atomic::Ordering::SeqCst) {
+            let (done, told) = oneshot::channel();
+            let clear = Told {
+                items: items.clone(),
+                wait: None,
+                done: Some(done),
+            };
+            // The executor gone: the engine is ending, and nothing waits for the answer.
+            if self.told.send(clear).is_ok() {
+                let _ = told.await;
+            }
+            self.room.wait(host, &items).await;
+        }
+        place
     }
 
-    /// A model place on `host`, Items `items` told MODEL PLACE while it waits (none: a call of
-    /// no Item, a setup read or an issue draft, whose wait is a log line only).
+    /// A model place on `host`, Items `items` told MODEL PLACE while it waits.
     pub(super) async fn call(&self, host: Option<&HostName>, items: Vec<ItemId>) -> Place {
         self.refresh();
-        let waits = self.says(items, StartWait::CallPlace);
+        let told = self.told.clone();
+        let waits = move |waits: bool| {
+            // The executor gone: the engine is ending.
+            let _ = told.send(Told {
+                items: items.clone(),
+                wait: waits.then_some(StartWait::CallPlace),
+                done: None,
+            });
+        };
         self.places.call(host, waits).await
     }
 
-    /// Tells `items` wait for `wait` (`true`), or no more.
-    fn says(&self, items: Vec<ItemId>, wait: StartWait) -> impl Fn(bool) + use<> {
-        let told = self.told.clone();
-        move |waits| {
-            if !items.is_empty() {
-                // The executor gone: the engine is ending.
-                let _ = told.send((items.clone(), waits.then_some(wait)));
-            }
-        }
+    /// A model place on `host` for a call of no Item (a setup read, an issue draft): `says`
+    /// hears the machine it waits on while it waits (the HUD's MODEL PLACE), then none.
+    pub(super) async fn call_for(
+        &self,
+        host: Option<&HostName>,
+        says: impl Fn(Option<HostName>) + Send + 'static,
+    ) -> Place {
+        self.refresh();
+        let on = host.cloned();
+        self.places
+            .call(host, move |waits: bool| says(on.clone().filter(|_| waits)))
+            .await
     }
 }
 
@@ -750,5 +808,104 @@ mod tests {
         assert_eq!(places.worker_hosts(), vec![host()]);
         places.no_workers();
         assert_eq!(places.worker_hosts(), Vec::<HostName>::new());
+    }
+
+    /// Fix round 1, I2: a build that waited for its place reads the room again once it holds
+    /// it. Under the floor it does not run, still holding the place; the HUD hears BUILD PLACE
+    /// cleared before LOW MEMORY, so the late clear of the place never hides the room's wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_build_that_waited_for_its_place_waits_for_room_before_it_runs() {
+        use crate::domain::room::{MemoryRoom, Room};
+        use crate::stdio::HeardWaits;
+
+        let (results, mut heard) = HeardWaits::new();
+        let (events, _events) = mpsc::channel(8);
+        let hosts = crate::host::Hosts::with_options(
+            Vec::new(),
+            events,
+            crate::host::HostsOptions::default(),
+        );
+        let room = RoomGate::new(hosts.tokens(), results.clone());
+        // The executor's way to the actor: each wait told in order, then the sender answered.
+        let (told, mut telling) = mpsc::unbounded_channel::<Told>();
+        tokio::spawn(async move {
+            while let Some(Told { items, wait, done }) = telling.recv().await {
+                for item in items {
+                    results.waits(item, wait).await;
+                }
+                if let Some(done) = done {
+                    let _ = done.send(());
+                }
+            }
+        });
+        let places = Places::default();
+        places.limits(Some(&host()), 1, 4);
+        let gate = PlaceGate::new(places.clone(), hosts.tokens(), room.clone(), told);
+        let memory = |available: u64| Room {
+            disks: Vec::new(),
+            memory: Some(MemoryRoom {
+                available,
+                total: 16 << 30,
+                pressure_high: false,
+            }),
+        };
+
+        let first = places
+            .build(
+                Some(&host()),
+                Lease::Run("checks of acme-demo-1".to_owned()),
+                |_| {},
+            )
+            .await;
+        let second = tokio::spawn({
+            let gate = gate.clone();
+            async move {
+                gate.build(
+                    Some(&host()),
+                    Lease::Run("checks of acme-demo-2".to_owned()),
+                    vec![item("acme-demo-2")],
+                )
+                .await
+            }
+        });
+        settle().await;
+        assert_eq!(
+            heard.waits(),
+            vec![(item("acme-demo-2"), Some(StartWait::BuildPlace))]
+        );
+
+        // The place frees while the machine's memory is under the floor: the build holds the
+        // place and waits for room.
+        room.seed(&host(), memory(1 << 30));
+        drop(first);
+        settle().await;
+        assert!(
+            !second.is_finished(),
+            "a build does not run under the floor"
+        );
+        assert_eq!(
+            heard.waits(),
+            vec![
+                (item("acme-demo-2"), None),
+                (item("acme-demo-2"), Some(StartWait::Memory)),
+            ]
+        );
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(1),
+                places.build(Some(&host()), Lease::Run("x".to_owned()), |_| {})
+            )
+            .await
+            .is_err(),
+            "it keeps its place while it waits for room"
+        );
+
+        // The room frees: it runs.
+        tokio::time::advance(room::FRESH.saturating_sub(Duration::from_secs(1))).await;
+        room.seed(&host(), memory(8 << 30));
+        tokio::time::advance(Duration::from_secs(2)).await;
+        settle().await;
+        assert!(second.is_finished());
+        assert_eq!(heard.waits(), vec![(item("acme-demo-2"), None)]);
     }
 }

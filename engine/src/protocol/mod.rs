@@ -31,9 +31,10 @@ use crate::domain::step_strip::{self, StepStrip};
 use crate::domain::tailnet::{Channel, TailnetFacts};
 use crate::domain::tools::ToolAction;
 use crate::domain::{
-    BatchId, BatchState, CliAgent, DeviceId, GatewayStatus, GithubSignIn, GithubState, HoldLine,
-    HostConfig, HostKind, HostList, HostName, HostState, HudState, InboxDoc, InboxEntry, ItemId,
-    Machine, PairingAsk, RepoName, SessionActivity, StartWait, account_fit,
+    BatchId, BatchState, CallHold, CallOf, CliAgent, DeviceId, GatewayStatus, GithubSignIn,
+    GithubState, HoldLine, HostConfig, HostKind, HostList, HostName, HostState, HudState, InboxDoc,
+    InboxEntry, InboxId, ItemId, Machine, PairingAsk, RepoName, SessionActivity, StartWait,
+    account_fit,
 };
 use crate::host::protocol::Probe;
 use crate::host::{HostCandidate, HostFacts};
@@ -114,6 +115,22 @@ pub(crate) struct Live {
     /// an agent's start waiting for room): "What holds work now" and `ItemView.waits` list it
     /// beside the dispatch's holds. An Item left out waits for nothing the executor holds.
     pub waits: BTreeMap<ItemId, StartWait>,
+    /// The model calls of no Item (a setup read, an issue draft) that wait for a model place,
+    /// each with the machine it waits on, as the executor last said (bounded resources, fix
+    /// round 1, I1): the snapshot's `callHolds`, and a setup read's Items say MODEL PLACE.
+    pub call_waits: BTreeMap<CallWaiter, HostName>,
+}
+
+/// A model call of no Item (bounded resources): what it is, its repository, and a draft's
+/// request.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CallWaiter {
+    /// A setup read or an issue draft.
+    pub what: CallOf,
+    /// The repository.
+    pub repo: RepoName,
+    /// A draft's request; none for a setup read.
+    pub request: Option<InboxId>,
 }
 
 /// The gateway's listener as its task reports each try to bind: live, never stored.
@@ -399,6 +416,7 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
         batch_views,
         reports,
         holds,
+        call_holds: call_holds(live),
     }
 }
 
@@ -635,11 +653,34 @@ pub(crate) fn machines(hosts: &HostList, live: &Live) -> Vec<Machine> {
 
 /// "What holds work now" (Ruling R43, `dispatch::holds_now`): over the [`machines`], and the
 /// Items the inbox slice parks; then each Item's one-shot work the executor holds for room
-/// (`Live::waits`, `dispatch::live_hold`) that the dispatch does not list, in id order.
+/// (`Live::waits`, `dispatch::live_hold`) that the dispatch does not list, in id order. An Item
+/// held for its repository's setup while the setup read waits for a model place waits for that
+/// place (`Live::call_waits`, fix round 1, I1): its line names the machine.
 fn holds(snapshot: &Snapshot, live: &Live) -> Vec<HoldLine> {
     let machines = machines(&snapshot.hosts, live);
     let parked = park::parked(&snapshot.state, &snapshot.inbox);
     let mut lines = dispatch::holds_now(&snapshot.state, &parked, &machines);
+    for line in lines
+        .iter_mut()
+        .filter(|line| line.wait == StartWait::Setup)
+    {
+        let repo = snapshot
+            .state
+            .items
+            .get(&line.item)
+            .and_then(|item| RepoName::new(item.repo.as_str()).ok());
+        let place = repo.and_then(|repo| {
+            live.call_waits.get(&CallWaiter {
+                what: CallOf::Setup,
+                repo,
+                request: None,
+            })
+        });
+        if let Some(host) = place {
+            line.wait = StartWait::CallPlace;
+            line.reason = format!("{}{host}", dispatch::WAITS_FOR_A_MODEL_PLACE_ON);
+        }
+    }
     let live_lines: Vec<HoldLine> = live
         .waits
         .iter()
@@ -658,6 +699,21 @@ fn holds(snapshot: &Snapshot, live: &Live) -> Vec<HoldLine> {
         lines.sort_by(|left, right| left.item.cmp(&right.item));
     }
     lines
+}
+
+/// The model calls of no Item that wait for a model place (`Live::call_waits`): the snapshot's
+/// `callHolds`, in their order.
+fn call_holds(live: &Live) -> Vec<CallHold> {
+    live.call_waits
+        .iter()
+        .map(|(waiter, host)| CallHold {
+            what: waiter.what,
+            repo: waiter.repo.clone(),
+            request: waiter.request.clone(),
+            reason: format!("{}{host}", dispatch::WAITS_FOR_A_MODEL_PLACE_ON),
+            wait: StartWait::CallPlace,
+        })
+        .collect()
 }
 
 /// A machine's room as the HUD shows it ([`RoomView`]): the free disk of its fullest folder in
@@ -1738,6 +1794,98 @@ mod tests {
             [(StartWait::MachineDown, format!("{host} is down").as_str())]
         );
         assert_eq!(down.item_views[&id].waits, Some(StartWait::MachineDown));
+        Ok(())
+    }
+
+    /// Bounded resources, fix round 1 (I1, Ruling R11): a model call of no Item that waits for
+    /// a model place is in `callHolds` while it waits and leaves it once it has its place; an
+    /// Item held for its repository's setup while the setup read waits for a place waits for
+    /// that place, its line naming the machine.
+    #[test]
+    fn a_call_of_no_item_waiting_for_a_model_place_shows_in_call_holds() -> TestResult {
+        use crate::domain::{CallOf, RepoName, dispatch};
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let mut snapshot = store.snapshot();
+        let host = HostName::new("build-box")?;
+        let id = snapshot
+            .state
+            .items
+            .iter()
+            .find(|(_, item)| item.worker.is_none())
+            .map(|(id, _)| id.clone())
+            .ok_or("no Item without a Worker")?;
+        let repo = RepoName::new(snapshot.state.items[&id].repo.as_str())?;
+        if let Some(item) = snapshot.state.items.get_mut(&id) {
+            item.next = Some(dispatch::WAITS_FOR_THE_SETUP.to_owned());
+        }
+        let request = InboxId::new("1793534400001-request-r1")?;
+        let draft = super::CallWaiter {
+            what: CallOf::Draft,
+            repo: repo.clone(),
+            request: Some(request.clone()),
+        };
+        let setup = super::CallWaiter {
+            what: CallOf::Setup,
+            repo: repo.clone(),
+            request: None,
+        };
+
+        let held = to_wire(snapshot.clone(), &Live::default());
+        assert_eq!(held.item_views[&id].waits, Some(StartWait::Setup));
+        assert_eq!(held.call_holds, Vec::new());
+        assert_eq!(
+            serde_json::to_value(&held)?.get("callHolds"),
+            None,
+            "left out when none waits"
+        );
+
+        let waiting = Live {
+            call_waits: [(draft.clone(), host.clone()), (setup, host.clone())].into(),
+            ..Live::default()
+        };
+        let frame = to_wire(snapshot.clone(), &waiting);
+        let reason = format!("waits for a model place on {host}");
+        assert_eq!(
+            serde_json::to_value(&frame)?["callHolds"],
+            json!([
+                {"what": "setup", "repo": repo.as_str(), "reason": reason, "wait": "callPlace"},
+                {"what": "draft", "repo": repo.as_str(), "request": request.as_str(), "reason": reason, "wait": "callPlace"},
+            ])
+        );
+        let line = frame
+            .holds
+            .iter()
+            .find(|line| line.item == id)
+            .ok_or("no line")?;
+        assert_eq!(
+            (line.wait, line.reason.as_str()),
+            (StartWait::CallPlace, reason.as_str())
+        );
+        assert_eq!(frame.item_views[&id].waits, Some(StartWait::CallPlace));
+
+        // The draft took its place: it leaves `callHolds`; the setup read still waits.
+        let placed = Live {
+            call_waits: [(
+                super::CallWaiter {
+                    what: CallOf::Setup,
+                    repo: repo.clone(),
+                    request: None,
+                },
+                host.clone(),
+            )]
+            .into(),
+            ..Live::default()
+        };
+        let after = to_wire(snapshot, &placed);
+        assert_eq!(
+            after
+                .call_holds
+                .iter()
+                .map(|hold| hold.what)
+                .collect::<Vec<_>>(),
+            vec![CallOf::Setup]
+        );
         Ok(())
     }
 
@@ -2930,10 +3078,11 @@ mod tests {
             "b142e0efc2ee1305dfa4e009f17635a256433f9ad98c49ec66722560b2f8114c",
         ),
         // Bounded resources: `StartWait` `disk`, `memory`, `buildPlace` and `callPlace`, `HostView.room`
-        // (`RoomView`) and `buildsAuto`, `HostSettings.buildsAtOnce` and `callsAtOnce`.
+        // (`RoomView`) and `buildsAuto`, `HostSettings.buildsAtOnce` and `callsAtOnce`, and the
+        // snapshot's `callHolds` (`CallHold`, `CallOf`).
         (
             49,
-            "192a54a841461bea846b4dcf2c19bf38307c57b882666e42206417fe6c1740d9",
+            "5f828d87d4921ddff91bcd6a675cee9da24268dc092b25987edd782b9d492c1f",
         ),
     ];
 

@@ -892,6 +892,7 @@ mod tests_support {
             batch_views: std::collections::BTreeMap::new(),
             reports: std::collections::BTreeMap::new(),
             holds: Vec::new(),
+            call_holds: Vec::new(),
         }))
     }
 }

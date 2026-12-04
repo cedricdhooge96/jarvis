@@ -1642,13 +1642,16 @@ pub enum WorkOutcome {
         /// The draft, or the reason the call gave none.
         outcome: Result<super::issue_draft::DraftText, String>,
     },
-    /// The issue draft's call for a request waits for its machine, which is down, or no
-    /// longer (`host` none; P4 Task 6, P3's M6): said on the request's note.
+    /// The issue draft's call for a request waits for its machine, which is down, or for a
+    /// model place on it (`place`, bounded resources), or no longer (`host` none; P4 Task 6,
+    /// P3's M6): said on the request's note.
     DraftWaits {
         /// The request doc.
         request: InboxId,
         /// The machine it waits for; none once it does not wait.
         host: Option<HostName>,
+        /// It waits for a model place on `host`, not for `host` itself.
+        place: bool,
     },
     /// The create of a draft's issue ended (board 4.2): the issue, the write guard's hold, or
     /// GitHub's words.
@@ -3102,9 +3105,11 @@ pub(crate) fn apply_in_view(
             repo,
             outcome,
         } => issue_draft::drafted(state, inbox, request, repo, outcome, ctx),
-        WorkOutcome::DraftWaits { request, host } => {
-            issue_draft::machine_waits(inbox, request, host.as_ref(), now)
-        }
+        WorkOutcome::DraftWaits {
+            request,
+            host,
+            place,
+        } => issue_draft::machine_waits(inbox, request, host.as_ref(), *place, now),
         WorkOutcome::IssueCreated {
             request,
             draft,

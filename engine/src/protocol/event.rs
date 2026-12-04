@@ -14,8 +14,8 @@ use crate::domain::step_strip::StepStrip;
 use crate::domain::tailnet::{Channel, TailnetState};
 use crate::domain::tools::{ToolAction, ToolCommand};
 use crate::domain::{
-    AccountFit, AskId, BatchId, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState, HoldLine,
-    HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId,
+    AccountFit, AskId, BatchId, CallHold, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState,
+    HoldLine, HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId,
     PAIR_BY_ITSELF_DEFAULT, PairedBy, QuestionId, RepoName, SessionActivity, StartWait, TestStep,
     Timestamp, test_passed,
 };
@@ -100,6 +100,11 @@ pub struct SnapshotFrame {
     pub reports: BTreeMap<BatchId, BatchReport>,
     /// "What holds work now" (board 5.16; Task 7 fills it): each held Item and why.
     pub holds: Vec<HoldLine>,
+    /// The model calls of no Item (a setup read, an issue draft) that wait for a model place
+    /// (bounded resources): left out when none waits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<CallHold>>")]
+    pub call_holds: Vec<CallHold>,
 }
 
 /// What the snapshot derives for one Item.

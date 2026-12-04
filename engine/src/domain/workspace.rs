@@ -576,6 +576,39 @@ pub struct HoldLine {
     pub wait: super::question::StartWait,
 }
 
+/// What a model call of no Item is (bounded resources): a repository's setup read, or a
+/// request's issue draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CallOf {
+    /// A repository's setup read (`setup::read_setup`).
+    Setup,
+    /// A request's issue draft (`draft::draft`).
+    Draft,
+}
+
+/// A model call of no Item that waits for a model place (bounded resources, the snapshot's
+/// `callHolds`): no line of "What holds work now", which lists Items; the setup read's Items
+/// say it themselves (their hold is the model place, not the setup).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CallHold {
+    /// What the call is.
+    pub what: CallOf,
+    /// The repository it is for.
+    pub repo: super::RepoName,
+    /// The request a draft is for; none for a setup read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, as = "Option<super::InboxId>")]
+    pub request: Option<super::InboxId>,
+    /// Why, as a sentence: "waits for a model place on <machine>".
+    pub reason: String,
+    /// Why, as one of the board's reasons: `callPlace`.
+    pub wait: super::question::StartWait,
+}
+
 /// Whether a count is 0, so it is not written.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
