@@ -604,11 +604,13 @@ impl Link {
             agent @ WorkOutcome::Agent { .. } => Some(agent),
             _ => None,
         };
+        // A call whose stream named no window (it only carries tokens) is no reading.
         if let Some(WorkOutcome::Agent {
             five_hour,
             seven_day,
             ..
         }) = seen
+            && (five_hour.is_some() || seven_day.is_some())
         {
             let now = Timestamp::from_epoch_millis(now_ms());
             let windows = (five_hour.as_ref(), seven_day.as_ref());

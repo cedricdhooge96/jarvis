@@ -180,6 +180,7 @@ fn call(site: &Site, probe: &Probe, n: u32, retry: Option<&str>) -> RateCall {
         prompt,
         rules: RatingRules::of_item(n),
         timeout: RATER_TIMEOUT,
+        spent_on: None,
     }
 }
 
@@ -235,6 +236,40 @@ async fn a_rating_runs_claude_with_the_fixed_argv_and_the_prompt_on_stdin() {
     assert_eq!(
         Path::new(calls[0]["cwd"].as_str().unwrap()),
         site.clone_dir().canonicalize().unwrap()
+    );
+}
+
+/// Issue #96: a rating call's result `usage` comes back for its Item's step 2, on the same
+/// Agent outcome as its windows, and a call with no Item says none.
+#[tokio::test]
+async fn a_ratings_tokens_come_back_for_its_items_step() {
+    use jarvis_engine::domain::ItemId;
+    use jarvis_engine::domain::flow_step::BuiltInStep;
+    let site = Site::new();
+    let (client, probe) = site.connect().await;
+    let item = ItemId::new("acme-demo-101").unwrap();
+    let counted = RateCall {
+        spent_on: Some((item.clone(), BuiltInStep::Rate)),
+        ..call(&site, &probe, 101, None)
+    };
+    let (rated, agent) = rate_once(&client, &counted).await;
+    assert!(matches!(rated, Try::Rated(_)), "{rated:?}");
+    let Some(WorkOutcome::Agent {
+        spent: Some(spent), ..
+    }) = agent
+    else {
+        panic!("no tokens: {agent:?}");
+    };
+    // The fake's result says 10 input and 5 output tokens.
+    assert_eq!(
+        (spent.item, spent.step, spent.tokens),
+        (item, BuiltInStep::Rate, 15)
+    );
+
+    let (_, agent) = rate_once(&client, &call(&site, &probe, 101, None)).await;
+    assert!(
+        matches!(agent, Some(WorkOutcome::Agent { spent: None, .. })),
+        "{agent:?}"
     );
 }
 

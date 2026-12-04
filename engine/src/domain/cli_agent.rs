@@ -21,6 +21,7 @@ use serde_json::Value;
 use super::ids::Timestamp;
 use super::routing::{Effort, ModelClass, Tier};
 use super::rules::WorkOutcome;
+use super::token_use::Spent;
 use super::workspace::UsageWindow;
 
 /// The CLI an agent call runs: an enum with one variant, as `ai_reviewer::AiReviewer` (a
@@ -882,11 +883,20 @@ fn windows_of(line: &str) -> Option<UsageWindows> {
 
 /// What `workspace.usage` becomes after `call`, whose stream said `output`: its model the call's
 /// model word ([`CliAgent::model_of`]), its model id the stream's `init` line's (else that
-/// word), its effort the call's effort word, and the windows. None when the stream carried no windows (the commit stamps an
-/// Agent's `at`; a call with no event sends none).
+/// word), its effort the call's effort word, and the windows (the commit stamps an Agent's
+/// `at`); and the call's `spent` tokens (issue #96), counted whether the stream named a window
+/// or not. None when the stream carried no windows and the call has no tokens to count: the
+/// model id alone is no reading of the account.
 #[must_use]
-pub(crate) fn agent_seen(call: &AgentCall, output: &AgentOutput) -> Option<WorkOutcome> {
-    let windows = output.windows.clone()?;
+pub(crate) fn seen_with(
+    call: &AgentCall,
+    output: &AgentOutput,
+    spent: Option<Spent>,
+) -> Option<WorkOutcome> {
+    if output.windows.is_none() && spent.is_none() {
+        return None;
+    }
+    let windows = output.windows.clone();
     let agent = CliAgent::Claude;
     let model = agent.model_of(call.class).to_owned();
     Some(WorkOutcome::Agent {
@@ -895,8 +905,64 @@ pub(crate) fn agent_seen(call: &AgentCall, output: &AgentOutput) -> Option<WorkO
         effort: call
             .effort
             .map(|effort| agent.effort_of(call.class, effort).to_owned()),
-        five_hour: windows.five_hour,
-        seven_day: windows.seven_day,
+        five_hour: windows
+            .as_ref()
+            .and_then(|windows| windows.five_hour.clone()),
+        seven_day: windows.and_then(|windows| windows.seven_day),
+        spent,
+    })
+}
+
+/// The `workspace.usage` outcome of two calls of one try loop: `later`'s windows when it read
+/// any, else `earlier`'s; the tokens of both calls when they are of one Item and step
+/// ([`Spent::and`]), else the later's alone. A call that failed is paid all the same.
+#[must_use]
+pub(crate) fn seen_after(
+    later: Option<WorkOutcome>,
+    earlier: Option<WorkOutcome>,
+) -> Option<WorkOutcome> {
+    let (
+        Some(WorkOutcome::Agent {
+            spent: later_spent,
+            five_hour,
+            seven_day,
+            model,
+            model_id,
+            effort,
+        }),
+        Some(WorkOutcome::Agent {
+            spent: earlier_spent,
+            five_hour: earlier_five,
+            seven_day: earlier_seven,
+            model: earlier_model,
+            model_id: earlier_id,
+            effort: earlier_effort,
+        }),
+    ) = (&later, &earlier)
+    else {
+        return later.or(earlier);
+    };
+    let spent = match (later_spent, earlier_spent) {
+        (Some(later), earlier) => Some(later.clone().and(earlier.as_ref())),
+        (None, earlier) => earlier.clone(),
+    };
+    if five_hour.is_some() || seven_day.is_some() {
+        return Some(WorkOutcome::Agent {
+            model: model.clone(),
+            model_id: model_id.clone(),
+            effort: effort.clone(),
+            five_hour: five_hour.clone(),
+            seven_day: seven_day.clone(),
+            spent,
+        });
+    }
+    Some(WorkOutcome::Agent {
+        model: earlier_model.clone(),
+        model_id: earlier_id.clone(),
+        effort: earlier_effort.clone(),
+        five_hour: earlier_five.clone(),
+        seven_day: earlier_seven.clone(),
+        spent,
     })
 }
 
@@ -909,7 +975,7 @@ mod tests {
 
     use super::{
         AgentCall, AgentEnv, AgentHooks, AgentOutput, CliAgent, HostTools, SessionLock, ToolPolicy,
-        ToolRule, UsageWindows, UsdCap, agent_seen,
+        ToolRule, UsageWindows, UsdCap, seen_with,
     };
     use crate::domain::design_check;
     use crate::domain::flow::RaterSettings;
@@ -1909,13 +1975,14 @@ mod tests {
             ..default_rater_call("<schema>")
         };
         let init = json!({"type": "system", "subtype": "init", "model": "claude-haiku-5-5"});
-        let seen = |stdout: &str| agent_seen(&call, &read(stdout));
+        let seen = |stdout: &str| seen_with(&call, &read(stdout), None);
         let agent = |model_id: &str| WorkOutcome::Agent {
             model: "haiku".to_owned(),
             model_id: model_id.to_owned(),
             effort: Some("low".to_owned()),
             five_hour: Some(window(42, 1_762_430_400)),
             seven_day: Some(window(17, 1_762_948_800)),
+            spent: None,
         };
         assert_eq!(
             seen(&format!("{init}\n{}\n", event(0.42, 0.17))),
@@ -1926,12 +1993,13 @@ mod tests {
             Some(agent("haiku"))
         );
         // A call with no effort names none.
-        let WorkOutcome::Agent { effort, .. } = agent_seen(
+        let WorkOutcome::Agent { effort, .. } = seen_with(
             &AgentCall {
                 effort: None,
                 ..default_rater_call("<schema>")
             },
             &read(&format!("{}\n", event(0.42, 0.17))),
+            None,
         )
         .unwrap() else {
             panic!("no Agent");
@@ -1939,6 +2007,50 @@ mod tests {
         assert_eq!(effort, None);
         // No event, no Agent: the model id alone is no reading of the account.
         assert_eq!(seen(&format!("{init}\n{}\n", result_line())), None);
+    }
+
+    /// Issue #96: a call whose stream names no window still carries its tokens (an Agent with no
+    /// window), a call with neither is none, and two calls of one try loop sum their tokens and
+    /// keep the windows of the call that read some.
+    #[test]
+    fn a_call_with_no_window_carries_its_tokens_and_two_calls_sum() {
+        use super::seen_after;
+        use crate::domain::flow_step::BuiltInStep;
+        use crate::domain::ids::ItemId;
+        use crate::domain::token_use::Spent;
+        let call = default_rater_call("<schema>");
+        let spent = |tokens| Spent {
+            item: ItemId::new("acme-demo-7").unwrap(),
+            step: BuiltInStep::Rate,
+            tokens,
+        };
+        let bare = format!("{}\n", result_line());
+        let windowed = format!("{}\n", event(0.42, 0.17));
+        assert_eq!(seen_with(&call, &read(&bare), None), None);
+
+        let later = seen_with(&call, &read(&bare), Some(spent(400))).unwrap();
+        let earlier = seen_with(&call, &read(&windowed), Some(spent(600))).unwrap();
+        let WorkOutcome::Agent {
+            five_hour,
+            spent: carried,
+            ..
+        } = &later
+        else {
+            panic!("no Agent");
+        };
+        assert_eq!(five_hour, &None);
+        assert_eq!(carried.as_ref().map(|spent| spent.tokens), Some(400));
+
+        let WorkOutcome::Agent {
+            five_hour,
+            spent: carried,
+            ..
+        } = seen_after(Some(later), Some(earlier)).unwrap()
+        else {
+            panic!("no Agent");
+        };
+        assert_eq!(five_hour, Some(window(42, 1_762_430_400)));
+        assert_eq!(carried.map(|spent| spent.tokens), Some(1000));
     }
 
     /// The flags of a `claude -p` call's reach: after this seam, only `cli_agent` names them in

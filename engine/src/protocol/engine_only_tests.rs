@@ -30,7 +30,10 @@ const CLEARED: &[(&str, &[&str])] = &[
             "statusOptions",
         ],
     ),
-    ("workspace", &["questionIds", "trusting", "usageHeld"]),
+    (
+        "workspace",
+        &["questionIds", "trusting", "usageHeld", "tokenBudget"],
+    ),
     ("paused", &["held", "before"]),
     ("state", &["sessionLogs", "flowFiles", "seeded"]),
     (
@@ -133,6 +136,10 @@ fn of<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Box<dyn Error>>
 /// The `working` fixture's state with every engine-only field of its tree set: its first
 /// batch's, the workspace's, the state's, Item `acme-demo-101`'s with its Worker and PR, and a
 /// request doc's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line for each engine-only field the fill sets"
+)]
 fn filled() -> Result<Fixture, Box<dyn Error>> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/working.json");
     let mut fixture: Fixture = serde_json::from_str(&fs::read_to_string(path)?)?;
@@ -156,6 +163,8 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
         before: BTreeMap::from([(id.clone(), Some("THE WORDS BEFORE".to_owned()))]),
     });
     workspace.usage_held.held = held();
+    workspace.token_budget = of(json!({"open": {"resetsAt": "2026-12-04T15:00:00.000Z",
+        "from": 100, "tokens": 777_000_111}, "tokens": 888_000_222, "tenths": 400}))?;
     workspace.question_ids = BTreeMap::from([("acme-demo-101".to_owned(), 3)]);
     workspace.batch_ids = 2;
     workspace.trusted = BTreeSet::from(["/w/a".to_owned()]);

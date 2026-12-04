@@ -24,6 +24,7 @@ use super::rate::{NO_CLONE, RateCall, big_repo, branch_on_origin, fence_id, rate
 use super::{RaterBook, SetupBook, WorkCommand};
 use crate::domain::flow::ResolvedFlow;
 use crate::domain::flow::StepSettings;
+use crate::domain::flow_step::BuiltInStep;
 use crate::domain::repo_setup::ResolvedSetup;
 use crate::domain::routing;
 use crate::domain::{
@@ -514,6 +515,7 @@ pub(super) async fn rate_item(
         request,
         pr,
         step: step.clone(),
+        item: item.clone(),
     };
     let make = move |retry: Option<&str>| call.call(retry);
     // Why the host went for good, when it did while the rating waited for it again.
@@ -602,6 +604,8 @@ struct CallParts {
     pr: Option<LinkedPrFacts>,
     /// Step 2's settings: its full prompt and "Your instructions" (D15).
     step: StepSettings,
+    /// The Item rated: its rating calls' tokens count on step 2 (issue #96).
+    item: ItemId,
 }
 
 impl CallParts {
@@ -631,6 +635,7 @@ impl CallParts {
             }),
             rules: RatingRules::of_item(self.n.clone()),
             timeout: RATER_TIMEOUT,
+            spent_on: Some((self.item.clone(), BuiltInStep::Rate)),
         })
     }
 }
@@ -1111,6 +1116,7 @@ done
                 prompt,
                 ..crate::domain::prompt::shipped(crate::domain::prompt::PromptStep::Rate)
             },
+            item: crate::domain::ItemId::new("acme-demo-7").unwrap(),
         }
     }
 

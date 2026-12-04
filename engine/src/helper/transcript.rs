@@ -35,7 +35,7 @@ fn slug_folder(config: &Path, cwd: &Path) -> PathBuf {
     config.join("projects").join(slug(cwd))
 }
 
-/// One session's transcript as far as it was read.
+/// One transcript file as far as it was read.
 #[derive(Debug)]
 struct Read {
     path: PathBuf,
@@ -43,10 +43,27 @@ struct Read {
     state: TranscriptState,
 }
 
+impl Read {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            offset: 0,
+            state: TranscriptState::default(),
+        }
+    }
+}
+
+/// One session's transcript as far as it was read, and its subagents' files (issue #96).
+#[derive(Debug)]
+struct Session {
+    main: Read,
+    subagents: HashMap<PathBuf, Read>,
+}
+
 /// The transcripts this helper read, by sessionId.
 #[derive(Debug, Default)]
 pub(crate) struct Transcripts {
-    read: HashMap<String, Read>,
+    read: HashMap<String, Session>,
 }
 
 impl Transcripts {
@@ -72,29 +89,40 @@ impl Transcripts {
         let known = self
             .read
             .get(session_id)
-            .map(|read| read.path.clone())
+            .map(|session| session.main.path.clone())
             .filter(|path| path.is_file());
         let Some(path) = known.or_else(|| config.and_then(|config| find(config, session_id, cwd)))
         else {
             return Ok(TranscriptTail::default());
         };
-        let read = self
+        let session = self
             .read
             .entry(session_id.to_owned())
-            .or_insert_with(|| Read {
-                path: path.clone(),
-                offset: 0,
-                state: TranscriptState::default(),
+            .or_insert_with(|| Session {
+                main: Read::new(path.clone()),
+                subagents: HashMap::new(),
             });
-        if read.path != path {
-            *read = Read {
-                path,
-                offset: 0,
-                state: TranscriptState::default(),
+        if session.main.path != path {
+            *session = Session {
+                main: Read::new(path),
+                subagents: HashMap::new(),
             };
         }
-        match more(read) {
-            Ok(()) => Ok(read.state.tail(since)),
+        match more(&mut session.main) {
+            Ok(()) => {
+                let mut tail = session.main.state.tail(since);
+                for file in subagent_files(&session.main.path) {
+                    let read = session
+                        .subagents
+                        .entry(file.clone())
+                        .or_insert_with(|| Read::new(file));
+                    // A subagent's file that does not read counts nothing now: it reads next time.
+                    if more(read).is_ok() {
+                        tail.add_subagent(&read.state.tail(since));
+                    }
+                }
+                Ok(tail)
+            }
             Err(error) => {
                 // The file went between the look and the read: none, until it is there.
                 tracing::debug!(session_id, %error, "the transcript did not read");
@@ -170,6 +198,22 @@ impl Transcripts {
         tracing::debug!(session_id, removed = removed.len(), "session log purged");
         Ok(removed)
     }
+}
+
+/// The files of the subagents the session of `main` ran: `<sessionId>/subagents/agent-*.jsonl`
+/// beside its file (issue #96), in name order.
+fn subagent_files(main: &Path) -> Vec<PathBuf> {
+    let folder = main.with_extension("").join("subagents");
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl") && path.is_file())
+        .collect();
+    files.sort();
+    files
 }
 
 /// Reads what `read`'s file holds past its offset into its parse.

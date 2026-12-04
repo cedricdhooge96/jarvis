@@ -18,6 +18,8 @@ use serde_json::Value;
 use super::queue::Rater;
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, run_print};
 use crate::domain::cli_agent::SessionLock;
+use crate::domain::cli_agent::seen_after;
+use crate::domain::flow_step::BuiltInStep;
 use crate::domain::qa_run::{
     FOLDER_NOTE, FOLDER_NOTE_TEXT, MAX_SHOT_BYTES, QA_RUN_COST_CAP_STOP, QA_RUN_TIMEOUT, RanTest,
     RunAnswer, RunInput, ShotBytes, parse_run, run_call, run_folder, run_prompt, shot_asset,
@@ -143,9 +145,10 @@ async fn ask(
             tools: *tools,
             prompt,
             timeout: QA_RUN_TIMEOUT,
+            spent_on: Some((order.item.clone(), BuiltInStep::Qa)),
         };
         let (read, agent) = run_print(&client, &call).await;
-        seen = agent.or(seen);
+        seen = seen_after(agent, seen);
         let answers = match read {
             Ok(result) if result.stopped_at_cost_cap() => {
                 tracing::info!(item = %order.item, cost_usd = result.cost_usd, "the automated QA run stopped at its cost cap");

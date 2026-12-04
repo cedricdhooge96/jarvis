@@ -54,6 +54,7 @@ fn probe_read(percent: u64) -> WorkResult {
                     resets_at: at(RESETS),
                 }),
                 seven_day: None,
+                spent: None,
             })),
             failed: None,
         },

@@ -6,9 +6,15 @@
 //! their times, so only newer ones count). [`counted`] adds them to the step the Item is on
 //! ([`step_of`]): the turn ran there, as the rules read the row before they move the Item on.
 //! A tail counted from another time than the Item's (a read that raced a commit) counts
-//! nothing: the next read counts it from the right time. The one-shot `-p` calls (ratings,
-//! the plan reviewer, the QA author, a Claude review, the design check) are not counted here.
-//! The batch report shows the counts (`batch_report::ReportRow::tokens`).
+//! nothing: the next read counts it from the right time. The one-shot `-p` calls (ratings, the
+//! plan reviewer, the QA author, a Claude review, the design check, the automated QA run) are
+//! counted from their own result's `usage` ([`AgentResult::tokens`], [`Spent`]): the call
+//! says its Item and step, so a call's tokens go to that step whatever the Item is on, and add
+//! no time mark (they come from no transcript). A subagent's tokens come with its session's
+//! (`domain::transcript`). The batch report shows the counts
+//! (`batch_report::ReportRow::tokens`), and `token_budget` reads them against the usage window.
+//!
+//! [`AgentResult::tokens`]: super::cli_agent::AgentResult::tokens
 
 use std::collections::BTreeMap;
 
@@ -50,6 +56,12 @@ impl TokenUse {
         self.steps.values().copied().fold(0, u64::saturating_add)
     }
 
+    /// Adds `tokens` to `step`, a one-shot call's (no time mark moves).
+    pub fn add(&mut self, step: BuiltInStep, tokens: u64) {
+        let on_step = self.steps.entry(step).or_default();
+        *on_step = on_step.saturating_add(tokens);
+    }
+
     /// Takes `tail`'s count on `step`: only a found tail counted from this use's own time,
     /// with a newer message. Whether it changed.
     pub fn take(&mut self, tail: &TranscriptTail, step: BuiltInStep) -> bool {
@@ -59,11 +71,53 @@ impl TokenUse {
         let Some(to) = &tail.counted_to else {
             return false;
         };
-        let on_step = self.steps.entry(step).or_default();
-        *on_step = on_step.saturating_add(tail.tokens);
+        self.add(step, tail.tokens);
         self.counted_to = Some(to.clone());
         true
     }
+}
+
+/// The tokens of one one-shot `-p` call, for the step of the Item that asked it (issue #96).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spent {
+    /// The Item the call was for.
+    pub item: ItemId,
+    /// The step the call belongs to.
+    pub step: BuiltInStep,
+    /// Its tokens ([`AgentResult::tokens`](super::cli_agent::AgentResult::tokens)).
+    pub tokens: u64,
+}
+
+impl Spent {
+    /// This call's tokens and `earlier`'s, two calls of one step of one Item (a rating's second
+    /// try); a call of another Item or step keeps this one alone.
+    #[must_use]
+    pub fn and(self, earlier: Option<&Spent>) -> Self {
+        match earlier {
+            Some(earlier) if earlier.item == self.item && earlier.step == self.step => Self {
+                tokens: self.tokens.saturating_add(earlier.tokens),
+                ..self
+            },
+            _ => self,
+        }
+    }
+}
+
+/// Counts `spent` on its Item in `state` and in the token budget's open span; whether the Item
+/// is there (a call for an Item that is gone counts nothing).
+pub(crate) fn record(state: &mut HudState, spent: &Spent) -> bool {
+    if spent.tokens == 0 {
+        return false;
+    }
+    let Some(item) = state.items.get_mut(&spent.item) else {
+        return false;
+    };
+    item.tokens.add(spent.step, spent.tokens);
+    state
+        .workspace
+        .token_budget
+        .count(&spent.item, spent.step, spent.tokens);
+    true
 }
 
 /// One step's tokens, as the report shows them.
@@ -121,13 +175,15 @@ pub(crate) fn counted(
         return patch;
     };
     let mut tokens = item.tokens.clone();
-    if !tokens.take(tail, step_of(state, inbox, item)) {
+    let step = step_of(state, inbox, item);
+    if !tokens.take(tail, step) {
         return patch;
     }
     let mut patch = patch.unwrap_or_default();
     let mut next = patch.state.take().unwrap_or_else(|| state.clone());
     if let Some(item) = next.items.get_mut(id) {
         item.tokens = tokens;
+        next.workspace.token_budget.count(id, step, tail.tokens);
     }
     patch.state = Some(next);
     Some(patch)
@@ -184,5 +240,32 @@ mod tests {
         unfound.found = false;
         assert!(!use_.take(&unfound, BuiltInStep::Plan));
         assert_eq!(use_, before);
+    }
+
+    #[test]
+    fn a_one_shot_calls_tokens_add_to_its_step_and_move_no_time_mark() {
+        let mut use_ = TokenUse::default();
+        assert!(use_.take(&tail(None, 1200, Some(T1)), BuiltInStep::Plan));
+        use_.add(BuiltInStep::Rate, 300);
+        use_.add(BuiltInStep::Plan, 50);
+        assert_eq!(use_.total(), 1550);
+        assert_eq!(use_.counted_to.as_deref(), Some(T1));
+        assert_eq!(use_.steps.get(&BuiltInStep::Plan), Some(&1250));
+    }
+
+    #[test]
+    fn two_calls_of_one_item_and_step_sum_and_another_keeps_the_later_alone() {
+        use super::Spent;
+        use crate::domain::ids::ItemId;
+        let call = |item: &str, step, tokens| Spent {
+            item: ItemId::new(item).unwrap(),
+            step,
+            tokens,
+        };
+        let first = call("acme-demo-7", BuiltInStep::Rate, 400);
+        let again = call("acme-demo-7", BuiltInStep::Rate, 600).and(Some(&first));
+        assert_eq!(again.tokens, 1000);
+        let other = call("acme-demo-7", BuiltInStep::Qa, 600).and(Some(&first));
+        assert_eq!(other.tokens, 600);
     }
 }

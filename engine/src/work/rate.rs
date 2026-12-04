@@ -24,12 +24,15 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use crate::domain::cli_agent::SessionLock;
-use crate::domain::cli_agent::agent_seen;
+use crate::domain::cli_agent::{seen_after, seen_with};
+use crate::domain::flow_step::BuiltInStep;
 use crate::domain::routing::{self, BIG_REPO_ARGV, BIG_REPO_FILES, FenceId};
 use crate::domain::text::quote;
+use crate::domain::token_use::Spent;
 use crate::domain::{
-    AgentCall, AgentResult, BranchCheck, COST_CAP_STOP, CliAgent, HostTools, Rating, RatingRules,
-    RepoName, WorkOutcome, branch_check_argv, branch_listed, parse_rating, rating_object, validate,
+    AgentCall, AgentResult, BranchCheck, COST_CAP_STOP, CliAgent, HostTools, ItemId, Rating,
+    RatingRules, RepoName, WorkOutcome, branch_check_argv, branch_listed, parse_rating,
+    rating_object, validate,
 };
 use crate::host::protocol::{Exec, Stream};
 use crate::host::{ExecEvent, HostClient, HostError, HostTokens, RatingHost};
@@ -75,6 +78,8 @@ pub struct RateCall {
     pub rules: RatingRules,
     /// How long the call may run: `RATER_TIMEOUT`, shorter in tests.
     pub timeout: Duration,
+    /// The Item and step the call's tokens count on (issue #96).
+    pub spent_on: Option<(ItemId, BuiltInStep)>,
 }
 
 /// What one try came to.
@@ -132,7 +137,7 @@ pub fn fence_id() -> Result<FenceId, String> {
 /// client `host` gives, up to [`HOST_LOSSES`] times: the third loss ends the try as a
 /// failed one, so a helper that goes during every call cannot re-run a paid call forever.
 /// Beside the rating (or the last try's reason, or [`NO_CLONE`]): the `workspace.usage` of the last
-/// call whose stream carried the account's windows ([`agent_seen`]).
+/// call whose stream carried the account's windows (`cli_agent::seen_with`).
 pub async fn rate(
     mut host: impl AsyncFnMut() -> Option<HostClient>,
     make: impl Fn(Option<&str>) -> Result<RateCall, String>,
@@ -155,7 +160,7 @@ pub async fn rate(
                 return (Err(NO_CLONE.to_owned()), seen);
             };
             let (tried, agent) = rate_once(&client, &call).await;
-            seen = agent.or(seen);
+            seen = seen_after(agent, seen);
             match tried {
                 Try::Rated(rating) => return (Ok(rating), seen),
                 Try::Refused(reason) => break reason,
@@ -196,6 +201,10 @@ pub(crate) struct PrintCall {
     /// The agent's session lock the call runs under (a reviewer's, P2 Task 7): its variables
     /// over the call's own, and each it unsets. None for the other calls.
     pub lock: Option<SessionLock>,
+    /// The Item and step the call's tokens count on (issue #96): its result's `usage`, whether
+    /// the call passed or not. None for a call of no Item or no step (the probe, the setup
+    /// call, an issue draft, an Own step's calls).
+    pub spent_on: Option<(ItemId, BuiltInStep)>,
 }
 
 /// Why a [`run_print`] gave no result object.
@@ -211,7 +220,7 @@ pub(crate) enum PrintFailure {
 
 /// Runs `call` on `client`'s helper once, with [`AGENT`]'s argv and environment: the result
 /// object of its stdout, or the [`PrintFailure`] why there is none; and beside it, whichever
-/// way the call ended, the `workspace.usage` of the stdout that arrived ([`agent_seen`]: none
+/// way the call ended, the `workspace.usage` of the stdout that arrived (`cli_agent::seen_with`: none
 /// without the account's windows). What the object says (`is_error`, `structured`) is the
 /// caller's. The stdout cap stays 16 MiB: the `--verbose` stream holds every message and tool
 /// result of the call, and a rater reads a few files.
@@ -247,7 +256,15 @@ pub(crate) async fn run_print(
     let (stdout, stderr) = (out.stdout, out.stderr);
     let text = String::from_utf8_lossy(&stdout);
     let output = AGENT.read_output(&text);
-    let agent = agent_seen(&call.call, &output);
+    let spent = call.spent_on.as_ref().and_then(|(item, step)| {
+        let tokens = output.result.as_ref().ok()?.tokens();
+        Some(Spent {
+            item: item.clone(),
+            step: *step,
+            tokens,
+        })
+    });
+    let agent = seen_with(&call.call, &output, spent);
     if let (Ok((code, signal)), Err(reason)) = (&ended, &output.result) {
         tracing::warn!(
             cwd = %call.cwd.display(),
@@ -304,6 +321,7 @@ pub(super) async fn read_windows(
         prompt: routing::PROBE_PROMPT.to_owned(),
         timeout: PROBE_TIMEOUT,
         lock: None,
+        spent_on: None,
     };
     let (read, agent) = run_print(&client, &call).await;
     let week = matches!(
@@ -346,6 +364,7 @@ pub async fn rate_once(client: &HostClient, call: &RateCall) -> (Try, Option<Wor
         prompt: call.prompt.clone(),
         timeout: call.timeout,
         lock: None,
+        spent_on: call.spent_on.clone(),
     };
     let (read, agent) = run_print(client, &print).await;
     let result = match read {

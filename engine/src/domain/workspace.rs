@@ -507,6 +507,15 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "UsageHeld::is_empty")]
     #[ts(skip)]
     pub usage_held: UsageHeld,
+    /// Engine-only (issue #96, `domain::token_budget`): the tokens one percent of the five
+    /// hours costs, learned from the usage readings and the tokens counted over the same time.
+    /// Not written while empty; never on the wire (`protocol::to_wire` scrubs it).
+    #[serde(
+        default,
+        skip_serializing_if = "super::token_budget::TokenBudget::is_empty"
+    )]
+    #[ts(skip)]
+    pub token_budget: super::token_budget::TokenBudget,
 }
 
 impl Workspace {

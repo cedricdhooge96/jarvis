@@ -391,10 +391,10 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
 /// helper's stage folder too, for an automated QA run's screenshots), not a frame: engine 0.7.3,
 /// helper 8. Issue #74 changed what a `clone` does (a failed clone's half-made folder is removed
 /// before its `exit`), not a frame: engine 0.7.4, still helper 8. Helper 9 (issue #96: the
-/// `transcript` frame's `since`, its reply's `tokens`, `since` and `countedTo`) goes with engine 0.7.5.
+/// `transcript` frame's `since`, its reply's `tokens`, `since` and `countedTo`) goes with engine 0.7.5. Issue #96 (the same frame's tokens now count the subagents' files too) goes with engine 0.7.6, still helper 9.
 #[test]
-fn the_version_is_0_7_5_and_helper_9() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.5", 9));
+fn the_version_is_0_7_6_and_helper_9() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.6", 9));
 }
 
 #[test]
@@ -2229,6 +2229,53 @@ fn transcript_counts_the_tokens_after_since() {
     assert_eq!(
         (after["tokens"].clone(), after["since"].clone()),
         (json!(1000), json!(t1)),
+        "{after}"
+    );
+}
+
+/// Issue #96: the real tool keeps a subagent's messages in their own files, beside the
+/// session's: `<slug>/<sessionId>/subagents/agent-<id>.jsonl` (checked on a real folder on
+/// 2026-12-04: the session's own file holds none of them). The tail counts them with the
+/// session's, each file read from its own offset, and a file that grows is counted after `since`.
+#[test]
+fn transcript_counts_the_subagents_files_of_the_session() {
+    let host = Host::new();
+    let cwd = host.clone_dir();
+    let folder = format!("config/projects/{}", slug(&cwd));
+    let main = host.path(&format!("{folder}/sess-1.jsonl"));
+    let sub = host.path(&format!("{folder}/sess-1/subagents/agent-a1.jsonl"));
+    let used = |id: &str, at: &str, side: bool| {
+        json!({"type": "assistant", "isSidechain": side, "timestamp": at, "message": {"id": id,
+            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 90,
+                "cache_read_input_tokens": 800, "output_tokens": 100},
+            "content": [{"type": "text", "text": "x"}]}})
+    };
+    let (t1, t2, t3) = (
+        "2026-12-03T10:00:00.000Z",
+        "2026-12-03T10:05:00.000Z",
+        "2026-12-03T10:09:00.000Z",
+    );
+    put(&main, &format!("{}\n", used("m1", t1, false)));
+    put(
+        &sub,
+        &format!("{}\n{}\n", used("s1", t2, true), used("s1", t2, true)),
+    );
+    let mut helper = host.helper(&[]);
+
+    let all = helper.ask(&transcript("t1", "sess-1", &cwd));
+    assert_eq!(
+        (all["tokens"].clone(), all["countedTo"].clone()),
+        (json!(2000), json!(t2)),
+        "{all}"
+    );
+    let mut file = fs::OpenOptions::new().append(true).open(&sub).unwrap();
+    std::io::Write::write_all(&mut file, format!("{}\n", used("s2", t3, true)).as_bytes()).unwrap();
+    let mut since = transcript("t2", "sess-1", &cwd);
+    since["since"] = json!(t2);
+    let after = helper.ask(&since);
+    assert_eq!(
+        (after["tokens"].clone(), after["countedTo"].clone()),
+        (json!(1000), json!(t3)),
         "{after}"
     );
 }

@@ -112,6 +112,7 @@ pub mod step_strip;
 pub mod tailnet;
 mod template;
 pub(crate) mod text;
+pub mod token_budget;
 pub mod token_use;
 pub mod tools;
 pub(crate) mod transcript;

@@ -148,6 +148,7 @@ async fn read(
             prompt,
             timeout: SETUP_TIMEOUT,
             lock: None,
+            spent_on: None,
         };
         let (asked, agent) = run_print(&ready.client, &print).await;
         seen = agent.or(seen);

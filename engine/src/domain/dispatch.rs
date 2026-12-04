@@ -43,7 +43,10 @@
 //! `holdAbove` of either window starts wait with no card ([`Held::Usage`]; each strictly above,
 //! Ruling R44). Issue #96: above `holdNewAbove` of the five hours an Item that never started
 //! waits with no card ([`Held::NewWork`], `routing::holds_new_work`), so the usage that is left
-//! goes to the work already on its way to a PR. Why a start waits is a
+//! goes to the work already on its way to a PR. Issue #96, the token budget: a start that begins
+//! a step ([`start_step`]) waits, as [`Held::Usage`] at the threshold `100 - cost`, while the five
+//! hours are above it and the step's typical cost would pass the limit
+//! (`token_budget::holds_start`; no estimate, no hold). Why a start waits is a
 //! [`StartWait`] ([`Held::wait`], Ruling R34): a start card's rows ([`starts_now`]) and "What
 //! holds work now" ([`holds_now`], Ruling R43, the snapshot's `holds` and `itemViews[id].waits`).
 
@@ -84,6 +87,7 @@ use super::rules::Work;
 use super::rules::pause::PAUSED_LEAD;
 use super::start_card;
 use super::step_strip::enter_step;
+use super::token_budget;
 use super::worker::{Role, StartKind, WorkerName};
 use super::workspace::{BatchState, HoldLine, Workspace};
 
@@ -658,7 +662,7 @@ pub(crate) fn start_cell(item: &Item, kind: &StartKind, bounds: &Bounds) -> Opti
 /// What holds the start.
 pub(crate) fn window_room(
     state: &HudState,
-    item: &Item,
+    (item, kind): (&Item, &StartKind),
     tier: Tier,
     check: WindowCheck<'_>,
 ) -> Result<Option<String>, Held> {
@@ -676,6 +680,12 @@ pub(crate) fn window_room(
         routing::holds_new_work(check.rules, reading.as_ref(), now).filter(|_| never_started(item))
     {
         return Err(Held::NewWork(threshold));
+    }
+    // Issue #96: the step this start begins costs, as a rule, more than the five hours leave.
+    if let Some(threshold) = start_step(kind)
+        .and_then(|step| token_budget::holds_start(state, check.rules, reading.as_ref(), now, step))
+    {
+        return Err(Held::Usage(threshold));
     }
     let route = item.route.as_ref();
     if route.is_some_and(routing::Route::window_passed) {
@@ -702,6 +712,26 @@ pub(crate) fn window_room(
                 tier,
                 resets,
             })
+        }
+    }
+}
+
+/// The step a `kind` start begins, for the token budget's rule (issue #96): an Agent's own
+/// step (Research's investigation, design, plan, Brainstorm's questions) or the Worker's
+/// implement step at its first start. A start that goes on inside a step that began (an
+/// escalation, a message's branch start, a cherry-pick) begins none.
+#[must_use]
+pub(crate) fn start_step(kind: &StartKind) -> Option<BuiltInStep> {
+    match kind {
+        StartKind::First => Some(BuiltInStep::Implement),
+        StartKind::Agent { role } => Some(match role {
+            Role::Cause => BuiltInStep::Investigate,
+            Role::Design => BuiltInStep::Design,
+            Role::Plan => BuiltInStep::Plan,
+            Role::Brainstorm => BuiltInStep::Questions,
+        }),
+        StartKind::Escalation { .. } | StartKind::Branch { .. } | StartKind::CherryPick { .. } => {
+            None
         }
     }
 }
@@ -1326,7 +1356,7 @@ fn to_dispatch(
         let held = held.or_else(|| {
             let check = facts.window.filter(|_| facts.guarded.is_none())?;
             let cell = start_cell(item, &kind, &bounds_of(inbox, &item.repo))?;
-            window_room(state, item, cell, check).err()
+            window_room(state, (item, &kind), cell, check).err()
         });
         // The trust write last (final review 1): only a start that nothing else holds sends it.
         if let Some(held) = held.or_else(|| trust_hold(run, &item.repo)) {

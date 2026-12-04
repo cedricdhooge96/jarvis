@@ -23,17 +23,26 @@
 //!   rules send the same call again, which this router keeps until the reset. A Worker that
 //!   reports the limit (`BLOCKED: usage limit`, [`reports_the_limit`]) is resumed after the
 //!   reset ([`held_until_reset`]), with no On Hold proposal and no escalation.
+//! - The token budget (issue #96, `domain::token_budget`): a call that opens a step (a rating,
+//!   the QA author, the review: [`opens_step`]) is also held while the five-hour window is above
+//!   `100 - cost`, `cost` being the step's typical cost in percent of the window ([`budget_hold`]),
+//!   in the same words at that threshold. It holds one call, not all: each held call is judged
+//!   by itself and goes out once no hold applies to it, at the latest at the window's reset.
+//!   Starts of Workers and Agents are held by the dispatch's window rule the same way
+//!   (`dispatch::start_step`).
 //! - The write guard does not change the rule: the calls it lets run (the ratings, the design
 //!   check) cost usage all the same.
 //!
 //! [`Held::Usage`]: super::super::dispatch::Held::Usage
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::HudState;
-use super::super::ids::{InboxId, Timestamp};
+use super::super::flow_step::BuiltInStep;
+use super::super::ids::{InboxId, ItemId, Timestamp};
 use super::super::inbox::{InboxDoc, UsageRules};
 use super::super::routing::USAGE_HOLDS_LEAD;
+use super::super::token_budget;
 use super::super::workspace::UsageHeld;
 use super::pause::{HoldWords, hold_in, still_wanted};
 use super::{Patch, Work};
@@ -261,10 +270,50 @@ pub(crate) fn hit_the_limit(what: &str) -> String {
 /// The end of [`hit_the_limit`]'s line.
 pub(crate) const HIT_THE_LIMIT: &str = " hit the usage limit: it runs again after the reset";
 
+/// The step a one-shot `work` opens, for the token budget's rule (issue #96): a rating (step
+/// 2), the QA author (10) and the review (9). A call that goes on inside a step that began (the
+/// plan reviewer, the automated QA run, the design check) opens none, and neither does a call
+/// of no step (the setup call, an issue draft, an Own step's).
+#[must_use]
+fn opens_step(work: &Work) -> Option<BuiltInStep> {
+    match work {
+        Work::Rate { .. } => Some(BuiltInStep::Rate),
+        Work::Qa { .. } => Some(BuiltInStep::Qa),
+        Work::RunReview { .. } => Some(BuiltInStep::Review),
+        _ => None,
+    }
+}
+
+/// The five-hour window's reset when the token budget holds `work` in `state` at `now` (issue
+/// #96): its step's typical cost would pass the limit ([`token_budget::hold_threshold`]), so
+/// the window may be used up to the threshold only, strictly above it held, as the hold rule
+/// reads it; the threshold the words name and the reset. None with the usage rules off, with no
+/// estimate or typical cost, and with room enough.
+fn budget_hold(
+    state: &HudState,
+    rules: UsageRules,
+    work: &Work,
+    now: &Timestamp,
+) -> Option<(u8, Timestamp)> {
+    if rules.off() {
+        return None;
+    }
+    let threshold = token_budget::hold_threshold(state, opens_step(work)?)?;
+    let window = state.workspace.usage.as_ref()?.five_hour.as_ref()?;
+    (window.resets_at.epoch_millis() > now.epoch_millis()
+        && window
+            .used_percentage
+            .as_f64()
+            .is_some_and(|percent| percent > f64::from(threshold)))
+    .then(|| (threshold, window.resets_at.clone()))
+}
+
 /// `patch`, a commit on `state` whose inbox is `inbox` (the patch's own docs over it, so a
 /// `settings` doc taken in it counts), with the usage hold applied at `now` (see the module
-/// head): each one-shot call held while the rule holds, each held call handed out once it does
-/// not. Unchanged when there is nothing to hold or to hand out.
+/// head): each one-shot call held while a hold applies to it, each held call handed out once
+/// none does. A hold applies to a call when the rule holds every call ([`call_hold`]) or the
+/// token budget holds the step the call opens ([`budget_hold`]). Unchanged when there is
+/// nothing to hold or to hand out.
 #[must_use]
 pub(crate) fn held_for_usage(
     state: &HudState,
@@ -285,45 +334,63 @@ pub(crate) fn held_for_usage(
         docs.extend(patch.inbox.clone());
         UsageRules::of_inbox(&docs)
     };
-    let hold = call_hold(after, rules, now);
-    match (&hold, holds_any, holding) {
-        (None, _, false) | (Some(_), false, _) => return patch,
-        _ => {}
-    }
+    let rule_hold = call_hold(after, rules, now);
+    let hold_of = |work: &Work| {
+        rule_hold
+            .clone()
+            .or_else(|| budget_hold(after, rules, work, now))
+    };
     let mut next = after.clone();
-    if let Some((threshold, reset)) = hold {
-        let words = words(threshold);
-        let mut passing = Vec::new();
-        for work in std::mem::take(&mut patch.work) {
-            if one_shot_call(&work) {
+    // The calls held before: each stays while a hold applies to it, else it goes out.
+    let UsageHeld { held, mut before } = std::mem::take(&mut next.workspace.usage_held);
+    let (kept, released): (Vec<Work>, Vec<Work>) =
+        held.into_iter().partition(|work| hold_of(work).is_some());
+    let waiting: BTreeSet<ItemId> = kept
+        .iter()
+        .filter_map(|work| work.item().cloned())
+        .collect();
+    for id in before.keys().cloned().collect::<Vec<_>>() {
+        if waiting.contains(&id) {
+            continue;
+        }
+        let was = before.remove(&id).flatten();
+        if let Some(item) = next
+            .items
+            .get_mut(&id)
+            .filter(|item| item.next.as_deref().is_some_and(is_call_hold_line))
+        {
+            item.next = was;
+        }
+    }
+    next.workspace.usage_held = UsageHeld { held: kept, before };
+    // The calls of this commit: each held while a hold applies to it.
+    let mut wake: Option<Timestamp> = None;
+    let mut passing = Vec::new();
+    for work in std::mem::take(&mut patch.work) {
+        match one_shot_call(&work).then(|| hold_of(&work)).flatten() {
+            Some((threshold, reset)) => {
                 let HudState {
                     workspace, items, ..
                 } = &mut next;
                 let UsageHeld { held, before } = &mut workspace.usage_held;
-                hold_in((held, before), items, work, &words);
-            } else {
-                passing.push(work);
+                hold_in((held, before), items, work, &words(threshold));
+                if wake
+                    .as_ref()
+                    .is_none_or(|soonest| reset.epoch_millis() < soonest.epoch_millis())
+                {
+                    wake = Some(reset);
+                }
             }
+            None => passing.push(work),
         }
-        passing.push(Work::WakeAt { at: reset });
-        patch.work = passing;
-    } else {
-        let UsageHeld { held, before } = std::mem::take(&mut next.workspace.usage_held);
-        for (id, was) in before {
-            if let Some(item) = next
-                .items
-                .get_mut(&id)
-                .filter(|item| item.next.as_deref().is_some_and(is_call_hold_line))
-            {
-                item.next = was;
-            }
-        }
-        let released: Vec<Work> = held
-            .into_iter()
-            .filter(|work| still_wanted(&next, work))
-            .collect();
-        patch.work.splice(0..0, released);
     }
+    passing.extend(wake.map(|at| Work::WakeAt { at }));
+    patch.work = passing;
+    let released: Vec<Work> = released
+        .into_iter()
+        .filter(|work| still_wanted(&next, work))
+        .collect();
+    patch.work.splice(0..0, released);
     if next != *state {
         patch.state = Some(next);
     }
@@ -599,5 +666,112 @@ mod tests {
             repo: RepoName::new("acme/demo").unwrap()
         }));
         assert!(!one_shot_call(&Work::WakeAt { at: at(NOW) }));
+    }
+
+    /// `state` whose token budget is 100k tokens per percent, `items` Items having used 2M tokens
+    /// each on `step`: `step` costs a fifth of the five hours (issue #96).
+    fn costing_a_fifth(
+        mut state: HudState,
+        step: crate::domain::flow_step::BuiltInStep,
+        items: u32,
+    ) -> HudState {
+        let mut budget: crate::domain::token_budget::TokenBudget =
+            serde_json::from_value(json!({"tokens": 2_000_000, "tenths": 200})).unwrap();
+        for n in 30..30 + items {
+            budget.count(&item_id(&format!("acme-demo-{n}")), step, 2_000_000);
+        }
+        state.workspace.token_budget = budget;
+        state
+    }
+
+    /// Issue #96, the budget rule on a one-shot call that opens a step: a rating (step 2) whose
+    /// typical cost, a fifth of the five hours, would pass the limit waits above 80 %, in the
+    /// hold rule's words at that threshold and with a wake at the reset, while the hold rule
+    /// (95 %) holds nothing; a call that opens no step (an issue draft) goes. At 80 % itself the
+    /// rating goes.
+    #[test]
+    fn a_rating_whose_step_would_pass_the_limit_waits_for_the_reset() {
+        use crate::domain::flow_step::BuiltInStep;
+        let state = costing_a_fifth(at_usage(85, NOW), BuiltInStep::Rate, 3);
+
+        let patch = held_for_usage(
+            &state,
+            &BTreeMap::new(),
+            &at(NOW),
+            with(vec![rate(), draft()]),
+        );
+
+        assert_eq!(
+            patch.work,
+            vec![
+                draft(),
+                Work::WakeAt {
+                    at: Timestamp::new(RESET).unwrap()
+                }
+            ]
+        );
+        let after = patch.state.unwrap();
+        assert_eq!(after.workspace.usage_held.held, vec![rate()]);
+        assert_eq!(
+            next_of(&after),
+            Some("usage above 80 %: rates when usage drops")
+        );
+
+        let fits = costing_a_fifth(at_usage(80, NOW), BuiltInStep::Rate, 3);
+        let patch = held_for_usage(&fits, &BTreeMap::new(), &at(NOW), with(vec![rate()]));
+        assert_eq!(patch.work, vec![rate()]);
+        assert_eq!(patch.state, None);
+    }
+
+    /// Issue #96: the budget holds only a step with an estimate and a typical cost: with too few
+    /// readings (no tokens per percent) or too few Items that counted the step, a rating goes
+    /// whatever the reading, and the usage rules off turn the rule off.
+    #[test]
+    fn with_too_few_readings_the_budget_holds_no_call() {
+        use crate::domain::flow_step::BuiltInStep;
+        let costly = costing_a_fifth(at_usage(90, NOW), BuiltInStep::Rate, 3);
+
+        let mut no_estimate = costly.clone();
+        no_estimate.workspace.token_budget = crate::domain::token_budget::TokenBudget::default();
+        let patch = held_for_usage(&no_estimate, &BTreeMap::new(), &at(NOW), with(vec![rate()]));
+        assert_eq!(patch.work, vec![rate()]);
+
+        let two_items = costing_a_fifth(at_usage(90, NOW), BuiltInStep::Rate, 2);
+        let patch = held_for_usage(&two_items, &BTreeMap::new(), &at(NOW), with(vec![rate()]));
+        assert_eq!(patch.work, vec![rate()]);
+
+        let off: InboxDoc = serde_json::from_value(json!({"kind": "settings",
+            "usageRules": {"askAbove": null, "holdAbove": null, "holdNewAbove": null},
+            "at": NOW, "doneAt": NOW, "note": null}))
+        .unwrap();
+        let off = BTreeMap::from([(InboxId::new("1793353500000-settings-a").unwrap(), off)]);
+        let patch = held_for_usage(&costly, &off, &at(NOW), with(vec![rate()]));
+        assert_eq!(patch.work, vec![rate()]);
+    }
+
+    /// Issue #96: a call the budget held goes out, once, when the usage drops to the threshold
+    /// (not only at the reset), and the Item's `next` is put back.
+    #[test]
+    fn a_call_the_budget_held_goes_when_the_usage_drops_to_the_threshold() {
+        use crate::domain::flow_step::BuiltInStep;
+        let held = held_for_usage(
+            &costing_a_fifth(at_usage(85, NOW), BuiltInStep::Rate, 3),
+            &BTreeMap::new(),
+            &at(NOW),
+            with(vec![rate()]),
+        )
+        .state
+        .unwrap();
+        let mut dropped = held.clone();
+        dropped.workspace.usage = costing_a_fifth(at_usage(80, NOW), BuiltInStep::Rate, 3)
+            .workspace
+            .usage;
+
+        let patch = held_for_usage(&dropped, &BTreeMap::new(), &at(NOW), Patch::default());
+
+        assert_eq!(patch.work, vec![rate()]);
+        let after = patch.state.unwrap();
+        assert!(after.workspace.usage_held.is_empty());
+        assert_eq!(next_of(&after), Some("was"));
     }
 }

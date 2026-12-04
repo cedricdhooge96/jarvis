@@ -22,11 +22,13 @@ use serde_json::Value;
 use super::queue::Rater;
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, run_print};
 use super::workers::copies_folder_on;
+use crate::domain::cli_agent::seen_after;
 use crate::domain::design_check::{
     CHECK_COST_CAP_STOP, CHECK_TIMEOUT, CheckInput, CheckOutcome, Compared, CopyFile, CopyOrigin,
     DesignVerdict, MAX_SHOT_BYTES, ShotLine, ShotSource, check_call, copies_folder, fetched_file,
     image_links, is_fetchable, parse, prompt, shot_file, shot_source, shots_folder, shots_text,
 };
+use crate::domain::flow_step::BuiltInStep;
 use crate::domain::routing::{self, Bounds};
 use crate::domain::{AgentResult, CallKind, HostName, ItemId, RepoName, WorkOutcome};
 use crate::github::Url;
@@ -173,9 +175,10 @@ async fn run(
                 prompt,
                 timeout: CHECK_TIMEOUT,
                 lock: None,
+                spent_on: Some((order.item.clone(), BuiltInStep::Design)),
             };
             let (read, agent) = run_print(&client, &call).await;
-            seen = agent.or(seen);
+            seen = seen_after(agent, seen);
             match judge(&order.item, read) {
                 Judged::Verdict(verdict) => {
                     let outcome = CheckOutcome::Verdict(verdict);

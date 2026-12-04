@@ -18,7 +18,9 @@ use serde_json::Value;
 
 use super::queue::Rater;
 use super::rate::{PrintCall, PrintFailure, duration_words, fence_id, git_read, run_print};
+use crate::domain::cli_agent::seen_after;
 use crate::domain::flow::StepSettings;
+use crate::domain::flow_step::BuiltInStep;
 use crate::domain::qa::{
     EarlierRound, QA_COST_CAP_STOP, QA_TIMEOUT, QaAnswer, QaInput, QaOutcome, diffstat_argv,
     files_argv, parse_qa, qa_call, qa_prompt, since_diffstat_argv, since_files_argv,
@@ -142,6 +144,7 @@ async fn facts_of(rater: &Rater, order: &QaOrder) -> Result<String, String> {
 
 /// The author's tries on the host of the Item's clone, waited for while it is down; beside
 /// what they came to, the `workspace.usage` of the last call whose stream carried the windows.
+#[expect(clippy::too_many_lines, reason = "the try loop reads as one piece")]
 async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<WorkOutcome>) {
     let mut refused: Option<String> = None;
     let mut seen = None;
@@ -208,10 +211,11 @@ async fn ask(rater: &Rater, order: &QaOrder, facts: &str) -> (QaOutcome, Option<
                 prompt,
                 timeout: QA_TIMEOUT,
                 lock: None,
+                spent_on: Some((order.item.clone(), BuiltInStep::Qa)),
             };
             let (read, agent) = run_print(&client, &call).await;
             // Every arm: a stream cut short keeps the windows that arrived.
-            seen = agent.or(seen);
+            seen = seen_after(agent, seen);
             match read {
                 // Paid, so never tried again, as a rating's stop.
                 Ok(result) if result.stopped_at_cost_cap() => {

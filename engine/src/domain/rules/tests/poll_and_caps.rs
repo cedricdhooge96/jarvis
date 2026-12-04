@@ -412,6 +412,7 @@ fn a_print_calls_windows_write_run_agent_at_the_commits_clock() {
         effort: None,
         five_hour: Some(window(42)),
         seven_day: None,
+        spent: None,
     };
 
     let patch = apply_at(&state, &inbox, &result(START, seen)).unwrap();
@@ -431,8 +432,76 @@ fn a_print_calls_windows_write_run_agent_at_the_commits_clock() {
             five_hour_peak: Some(42),
             ..Default::default()
         });
+    // The five hours' reading opens the token budget's span (issue #96).
+    expected.workspace.token_budget.read(&window(42));
     assert_eq!(patch.state, Some(expected));
     assert!(patch.work.is_empty() && patch.asked.is_empty() && patch.inbox.is_empty());
+}
+
+/// Issue #96: a one-shot call's tokens go to its Item's step and to the token budget's open span,
+/// whether its stream named a window or not; a call with no window changes no reading, and a call
+/// of an Item that is gone counts nothing.
+#[test]
+fn a_one_shot_calls_tokens_count_on_its_items_step() {
+    use crate::domain::flow_step::BuiltInStep;
+    use crate::domain::token_use::Spent;
+    let (state, inbox) = waiting();
+    let id = item_id("acme-demo-15");
+    let window = |percent: u64| crate::domain::UsageWindow {
+        used_percentage: percent.into(),
+        resets_at: probed(),
+    };
+    let call = |five_hour, tokens, item: &crate::domain::ItemId| WorkOutcome::Agent {
+        model: "opus".to_owned(),
+        model_id: "claude-opus-5-5".to_owned(),
+        effort: None,
+        five_hour,
+        seven_day: None,
+        spent: Some(Spent {
+            item: item.clone(),
+            step: BuiltInStep::Plan,
+            tokens,
+        }),
+    };
+    // A reading opens the span; a window-less call adds its tokens and moves no reading.
+    let opened = apply_at(
+        &state,
+        &inbox,
+        &result(START, call(Some(window(40)), 100, &id)),
+    )
+    .unwrap();
+    let state = opened.state.unwrap();
+    let usage = state.workspace.usage.clone();
+    let tokens_only = apply_at(&state, &inbox, &result(START, call(None, 900, &id))).unwrap();
+    let next = tokens_only.state.unwrap();
+    assert_eq!(next.workspace.usage, usage, "no reading moved");
+    assert_eq!(
+        next.items[&id].tokens.steps.get(&BuiltInStep::Plan),
+        Some(&1000)
+    );
+    assert_eq!(
+        next.items[&id].tokens.counted_to, None,
+        "no transcript mark moves"
+    );
+    assert_eq!(tokens_only.events.len(), 0);
+
+    // A rise of 20 points settles the 900 tokens counted since the reading (the first call's 100
+    // came before any reading, so they belong to no span): 45 tokens per percent.
+    let later = apply_at(
+        &next,
+        &inbox,
+        &result(START, call(Some(window(60)), 0, &id)),
+    )
+    .unwrap();
+    let settled = later.state.unwrap();
+    assert_eq!(
+        settled.workspace.token_budget.tokens_per_percent(),
+        Some(45)
+    );
+
+    // An Item that is gone counts nothing and changes nothing.
+    let gone = item_id("acme-demo-999");
+    assert!(apply_at(&settled, &inbox, &result(START, call(None, 5, &gone))).is_none());
 }
 
 /// D7: a changed text rates the Item again; its unanswered rating Question goes, the

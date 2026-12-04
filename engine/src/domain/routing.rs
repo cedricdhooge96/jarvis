@@ -1764,6 +1764,17 @@ pub fn holds_new_work(
     (five_hour > threshold).then_some(threshold)
 }
 
+/// Whether the five hours of `reading` are strictly above `threshold` at `now` (issue #96's
+/// token budget: a step whose typical cost is `100 - threshold` percent would pass the limit);
+/// a reading that is not fresh, or whose five hours reset, is not above.
+#[must_use]
+pub fn five_hours_above(reading: Option<&UsageReading>, now: &Timestamp, threshold: u8) -> bool {
+    reading
+        .filter(|reading| reading.fresh_at(now))
+        .and_then(|reading| reading.five_hour)
+        .is_some_and(|five_hour| five_hour > threshold)
+}
+
 /// The threshold [`usage_holds`]'s or [`new_work_waits`]'s `line` names; none for any other
 /// line.
 #[must_use]
