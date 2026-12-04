@@ -249,7 +249,7 @@ to their artifacts; no repository file.
 ### Task 3: Every end of an item cleans up (gaps 4 and 5)
 
 **Files:**
-- Modify: `engine/src/domain/rules.rs` (`closed_read` `:3818`, the cherry-pick arm `:3903`, `merged_line_only` `:3982`, `start_failed` `:9797`), `engine/src/domain/answers.rs:1194-1204`, `engine/src/domain/clean_up.rs`
+- Modify: `engine/src/domain/rules.rs` (`closed_read` `:3818`, the cherry-pick arm `:3903`, `merged_line_only` `:3982`, `start_failed` `:9799`), `engine/src/domain/answers.rs:1194-1204`, `engine/src/domain/clean_up.rs`
 - Test: `engine/src/domain/rules/tests/` (a new file `end_paths.rs`)
 
 **Interfaces:**
@@ -510,7 +510,7 @@ access) or, without access, a board page beside the mock page.
 ### Task 11: The engine runs the QA dev server
 
 **Files:**
-- Modify: `engine/src/domain/rules.rs` (`qa_serve` `:8531`, the `QA:` arm `:11237`, the QA card's answer), `engine/src/domain/rules.rs` `enum Work` (two variants), `engine/src/work/workers.rs` (`DevServers`), `engine/src/work/executor.rs`, `engine/prompts/worker.frame.md:19`
+- Modify: `engine/src/domain/rules.rs` (`qa_serve` `:8533`, the `QA:` arm `:11239`, the QA card's answer), `engine/src/domain/rules.rs` `enum Work` (two variants), `engine/src/work/workers.rs` (`DevServers`), `engine/src/work/executor.rs`, `engine/prompts/worker.frame.md:19`
 - Test: `engine/src/domain/rules/tests/qa_server.rs` (new), `work/workers.rs` tests
 
 **Interfaces:**
