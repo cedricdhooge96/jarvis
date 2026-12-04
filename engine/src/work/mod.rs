@@ -31,8 +31,10 @@
 //! [`reads_the_source`] says which task performs a `Work`. What the machine has once is the
 //! [`Machine`], which the [`BoardRunner`] hands every task: the ratings' three places (a
 //! machine-wide limit of three paid calls, §10 rule 9, Ruling R18; each reader also keeps at most
-//! [`RATINGS_AT_ONCE`](crate::domain::RATINGS_AT_ONCE), three, ratings in flight), the newest
-//! usage reading, the dev servers, the Worker ports read last, each
+//! [`RATINGS_AT_ONCE`](crate::domain::RATINGS_AT_ONCE), three, ratings in flight), each host's
+//! build places and model places (`places`, bounded resources: its builds at once and model
+//! calls at once, which the executor's builds, Worker starts and resumes and one-shot model
+//! calls wait for), the newest usage reading, the dev servers, the Worker ports read last, each
 //! repository's facts a reader read, and each batch's board project.
 //!
 //! The actor answers every result of a task with one [`WorkCommand::Applied`] (Ruling B1), with
@@ -46,6 +48,7 @@ mod design_check;
 mod draft;
 mod executor;
 pub mod flow_file;
+mod places;
 mod plan_base;
 mod plan_review;
 mod poll;
@@ -126,6 +129,8 @@ pub struct Machine {
     /// [`RATINGS_AT_ONCE`](crate::domain::RATINGS_AT_ONCE) places: a rating holds one while it
     /// runs, whichever reader asked it (§10 rule 9: one count).
     ratings: Arc<Semaphore>,
+    /// Each host's build places and model places (bounded resources, `places`).
+    places: places::Places,
     /// The newest usage reading a call's stream carried.
     reading: Reading,
     /// The dev servers the executor checked and started (D19): a close stops none.
@@ -142,6 +147,7 @@ impl Default for Machine {
     fn default() -> Self {
         Self {
             ratings: Arc::new(Semaphore::new(crate::domain::RATINGS_AT_ONCE)),
+            places: places::Places::default(),
             reading: Reading::default(),
             dev_servers: Arc::default(),
             ports_seen: Arc::default(),

@@ -152,12 +152,14 @@ pub(crate) use github::{
     pr_reads_now, retry_after,
 };
 pub(crate) use hold::{HoldMove, HoldOutcome, needs_hold};
+pub(crate) use host::{
+    AUTO_BUILDS_UNREAD, DEFAULT_CALLS_AT_ONCE, Machine, builds_auto, next_retry, path_on,
+};
 pub use host::{
     AccountFit, GithubSignIn, HostConfig, HostKind, HostList, HostListRefusal, HostName,
     HostNameError, HostSettings, HostState, MAX_CLOCK_OFF, TestStep, TestStepName, account_fit,
     account_refusal, accounts_disagree, clock_off, test_passed, tick_refusals, workspace_account,
 };
-pub(crate) use host::{Machine, next_retry, path_on};
 pub use ids::{
     AssetId, BatchId, FlowId, IdError, InboxId, IssueNodeId, ItemId, OwnStepId, PrNodeId,
     QuestionId, RefNodeId, RepoName, ReviewerId, ThreadId, Timestamp,

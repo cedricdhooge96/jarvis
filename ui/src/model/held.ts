@@ -20,7 +20,9 @@ import type { StoredItem } from "./types";
  * none of them, so none is NO FREE MACHINE. A Tie with no machine up is the engine's `machineDown`: NO FREE MACHINE.
  * Issue #83 adds QA PORT, on no board: an Item at QA that waits for its turn on the fixed QA port (`waitsForQaPort`).
  * Bounded resources adds board 0.1's DISK FULL and LOW MEMORY (approved 4 Dec): the Item's machine has its free disk or
- * memory under the floor, so new work there waits (its line names the machine) and running work goes on.
+ * memory under the floor, so new work there waits (its line names the machine) and running work goes on; and BUILD PLACE
+ * and MODEL PLACE: every build place (checks, own commands, automated QA runs, busy Workers) or every model place
+ * (one-shot model calls) of the Item's machine is in use, so its build or call waits (its line names the machine).
  */
 export type HeldReason =
   | "NO FREE MACHINE"
@@ -34,7 +36,9 @@ export type HeldReason =
   | "OTHER PERSON"
   | "QA PORT"
   | "DISK FULL"
-  | "LOW MEMORY";
+  | "LOW MEMORY"
+  | "BUILD PLACE"
+  | "MODEL PLACE";
 
 const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   agent: "NO FREE MACHINE",
@@ -52,11 +56,20 @@ const WORDS: Readonly<Record<StartWait, HeldReason>> = {
   // Bounded resources: its machine's free disk or memory is under the floor (the line names the machine).
   disk: "DISK FULL",
   memory: "LOW MEMORY",
+  // Bounded resources: every build or model place of its machine is in use (the line names the machine).
+  buildPlace: "BUILD PLACE",
+  callPlace: "MODEL PLACE",
 };
 
-/** Whether `reason` is a hold for a machine's room (DISK FULL, LOW MEMORY): the engine holds new work, running or not. */
-export function isRoomHold(reason: HeldReason | null): reason is "DISK FULL" | "LOW MEMORY" {
-  return reason === "DISK FULL" || reason === "LOW MEMORY";
+/** The holds of a machine's room and places: the engine holds an Item's new work there, whether the Item runs or not. */
+const MACHINE_HOLDS: ReadonlySet<HeldReason> = new Set<HeldReason>(["DISK FULL", "LOW MEMORY", "BUILD PLACE", "MODEL PLACE"]);
+
+/**
+ * Whether `reason` is a hold for a machine's room (DISK FULL, LOW MEMORY) or its places (BUILD PLACE, MODEL PLACE): the
+ * engine holds new work, running or not.
+ */
+export function isMachineHold(reason: HeldReason | null): reason is "DISK FULL" | "LOW MEMORY" | "BUILD PLACE" | "MODEL PLACE" {
+  return reason !== null && MACHINE_HOLDS.has(reason);
 }
 
 /** The board's short word for the engine's reason `wait` (a cell's HELD reason, a line of "What holds work now"). */

@@ -122,6 +122,16 @@ pub(crate) const WAITS_FOR_DISK_ON: &str = "waits for free disk on ";
 /// [`Low::Memory`]): the machine's name follows. `fixtures/hud-lines.json`'s `waitsForMemory`.
 pub(crate) const WAITS_FOR_MEMORY_ON: &str = "waits for free memory on ";
 
+/// The lead of the line of an Item whose build waits for a build place on its machine
+/// (bounded resources, a live wait of the executor, `work::places`): the machine's name
+/// follows. `fixtures/hud-lines.json`'s `waitsForABuildPlaceOn`.
+pub(crate) const WAITS_FOR_A_BUILD_PLACE_ON: &str = "waits for a build place on ";
+
+/// The lead of the line of an Item whose model call waits for a model place on its machine
+/// (bounded resources, a live wait of the executor, `work::places`): the machine's name
+/// follows. `fixtures/hud-lines.json`'s `waitsForAModelPlaceOn`.
+pub(crate) const WAITS_FOR_A_MODEL_PLACE_ON: &str = "waits for a model place on ";
+
 /// What a start waits for on `machine` while its room is under a floor ([`Held::Room`]'s
 /// `next`): its [`StartWait`] (`disk` or `memory`) and the line.
 #[must_use]
@@ -135,13 +145,16 @@ pub(crate) fn room_wait(machine: &HostName, low: &Low) -> (StartWait, String) {
 
 /// The line "What holds work now" shows for Item `item`'s one-shot work that the executor
 /// holds with `wait` (bounded resources: its checks, an own command, an automated QA run, a dev
-/// server's or an agent's start, `Live.waits`): its machine's room line, as [`Held::Room`]'s.
-/// None for a wait the executor never holds.
+/// server's or an agent's start or resume, a model call, `Live.waits`): its machine's room
+/// line, as [`Held::Room`]'s, or its machine's build or model place line. None for a wait the
+/// executor never holds.
 #[must_use]
 pub(crate) fn live_hold(item: &Item, wait: StartWait) -> Option<String> {
     let lead = match wait {
         StartWait::Disk => WAITS_FOR_DISK_ON,
         StartWait::Memory => WAITS_FOR_MEMORY_ON,
+        StartWait::BuildPlace => WAITS_FOR_A_BUILD_PLACE_ON,
+        StartWait::CallPlace => WAITS_FOR_A_MODEL_PLACE_ON,
         _ => return None,
     };
     Some(item.machine().map_or_else(
@@ -2032,7 +2045,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        DispatchFacts, Dispatching, Held, Low, Places, PortFacts, Start, WAITS_FOR_A_PLACE_ON,
+        DispatchFacts, Dispatching, Held, Low, Places, PortFacts, Start,
+        WAITS_FOR_A_BUILD_PLACE_ON, WAITS_FOR_A_MODEL_PLACE_ON, WAITS_FOR_A_PLACE_ON,
         WAITS_FOR_ANSWER, WAITS_FOR_DISK_ON, WAITS_FOR_MEMORY_ON, WAITS_FOR_THE_SETUP,
         WAITS_FOR_THE_WINDOW, WAITS_FOR_THE_WINDOW_CARD, free_port, holds_now, is_held_line,
         is_place_line, is_window_line,
@@ -5079,5 +5093,42 @@ mod tests {
         assert_eq!(lines["waitsForMemory"], WAITS_FOR_MEMORY_ON);
         assert_eq!(lines["waitsForDisk"], "waits for free disk on ");
         assert_eq!(lines["waitsForMemory"], "waits for free memory on ");
+    }
+
+    /// Bounded resources: the HUD's HELD · BUILD PLACE and MODEL PLACE rows show the engine's
+    /// lines, from the shared `fixtures/hud-lines.json`, and a live wait for a place names the
+    /// Item's machine ("What holds work now", the maintainer's decision (a)).
+    #[test]
+    fn the_build_and_model_place_lines_are_the_huds() {
+        let lines: Value =
+            serde_json::from_str(include_str!("../../../fixtures/hud-lines.json")).unwrap();
+        assert_eq!(lines["waitsForABuildPlaceOn"], WAITS_FOR_A_BUILD_PLACE_ON);
+        assert_eq!(lines["waitsForAModelPlaceOn"], WAITS_FOR_A_MODEL_PLACE_ON);
+        assert_eq!(
+            lines["waitsForABuildPlaceOn"],
+            "waits for a build place on "
+        );
+        assert_eq!(
+            lines["waitsForAModelPlaceOn"],
+            "waits for a model place on "
+        );
+        let mut item = todo(7);
+        item.start_on = Some(crate::domain::item::StartChoice {
+            host: Some(HostName::new("build-box").unwrap()),
+            ..crate::domain::item::StartChoice::default()
+        });
+        assert_eq!(
+            super::live_hold(&item, StartWait::BuildPlace).as_deref(),
+            Some("waits for a build place on build-box")
+        );
+        assert_eq!(
+            super::live_hold(&item, StartWait::CallPlace).as_deref(),
+            Some("waits for a model place on build-box")
+        );
+        item.start_on = None;
+        assert_eq!(
+            super::live_hold(&item, StartWait::CallPlace).as_deref(),
+            Some("waits for a model place")
+        );
     }
 }

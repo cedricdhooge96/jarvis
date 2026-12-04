@@ -169,12 +169,12 @@ describe("FixtureTransport", () => {
     const transport = new FixtureTransport(loadFixture("working"));
     const frames = recorder(transport);
     const [local] = lastSnapshot(frames).hosts;
-    const settings = { claudePath: "/opt/acme/claude", ghPath: null, cloneRoots: ["/home/reviewer-a/code"], qaAddress: "acme-box.ts.net", agentsAtOnce: 2, agents: true };
+    const settings = { claudePath: "/opt/acme/claude", ghPath: null, cloneRoots: ["/home/reviewer-a/code"], qaAddress: "acme-box.ts.net", agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 };
     const reply = await transport.send({
       type: "hosts.set",
       req: "h1",
       hosts: [
-        { name: "globex", kind: { type: "wsl", distro: "globex" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true } },
+        { name: "globex", kind: { type: "wsl", distro: "globex" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 } },
         { name: "This machine", kind: { type: "local" }, settings },
       ],
     });
@@ -193,7 +193,7 @@ describe("FixtureTransport", () => {
   });
 
   describe("host.test", () => {
-    const NO_SETTINGS = { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true };
+    const NO_SETTINGS = { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 };
     const testOf = (alias: string, settings: HostSettings = NO_SETTINGS) =>
       new FixtureTransport(loadFixture("working")).send({ type: "host.test", req: "t1", kind: { type: "ssh", alias }, settings });
 
@@ -938,6 +938,20 @@ describe("a start card's holds of user-flow P5 on the fake engine (P5-C6, P5-C7)
     expect(waitsOf(transport, frames)).toEqual([[false, "disk"]]);
     expect(lastSnapshot(frames).holds).toEqual([{ item: "acme-demo-102", reason: line, wait: "disk" }]);
     expect(lastSnapshot(frames).itemViews["acme-demo-102"]?.waits).toBe("disk");
+  });
+
+  // Bounded resources: every build or model place of the machine is in use, so the Item's build or call waits.
+  test.each([
+    ["waits for a build place on This machine", "buildPlace"],
+    ["waits for a model place on This machine", "callPlace"],
+  ] as const)("an Item whose line is %s waits %s, and What holds work now lists it", (line, wait) => {
+    const full = { ...state, hud: { ...state.hud, items: { "acme-demo-102": { ...item, next: line } } } };
+    const transport = new FixtureTransport(full);
+    const frames = recorder(transport);
+    transport.setHosts([LOCAL_HOST]);
+    expect(waitsOf(transport, frames)).toEqual([[false, wait]]);
+    expect(lastSnapshot(frames).holds).toEqual([{ item: "acme-demo-102", reason: line, wait }]);
+    expect(lastSnapshot(frames).itemViews["acme-demo-102"]?.waits).toBe(wait);
   });
 
   test("while a ticked machine is on another GitHub account every row waits otherAccount", () => {

@@ -1005,6 +1005,16 @@ impl HostTokens {
         Ok((client, root, slot.config.settings.clone_roots.clone()))
     }
 
+    /// Each host's settings, in order: where `work::places` reads each machine's builds at once
+    /// and model calls at once (bounded resources).
+    #[must_use]
+    pub(crate) fn settings(&self) -> Vec<(HostName, HostSettings)> {
+        lock(&self.slots)
+            .iter()
+            .map(|slot| (slot.config.name.clone(), slot.config.settings.clone()))
+            .collect()
+    }
+
     /// Each connected host, in order, with its live client and the clone folders its last scan
     /// found: where `work::room` reads the room (bounded resources). A host down, closed or not
     /// scanned yet is left out: its room is unknown.

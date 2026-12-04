@@ -372,8 +372,8 @@ pub struct StartRow {
 /// (`StartRow.waits`), an Item's hold (`ItemView.waits`) and a line of "What holds work now"
 /// (`HoldLine.wait`). The HUD says each in its own words: board 0.1's HELD reason (NO FREE
 /// MACHINE for `agent` and `machineDown`, USAGE, PAUSED, SETUP, AGENTS OFF, TWO ACCOUNTS,
-/// CLONING, CLONE FAILED, OTHER PERSON, DISK FULL for `disk`, LOW MEMORY for `memory`) and the
-/// start card's footer.
+/// CLONING, CLONE FAILED, OTHER PERSON, DISK FULL for `disk`, LOW MEMORY for `memory`, BUILD
+/// PLACE for `buildPlace`, MODEL PLACE for `callPlace`) and the start card's footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -408,6 +408,13 @@ pub enum StartWait {
     /// Its machine's free memory is under the floor, or its memory pressure is high: the HUD's
     /// LOW MEMORY. New work waits; running work goes on.
     Memory,
+    /// Every build place of its machine is in use (bounded resources,
+    /// `HostSettings.buildsAtOnce`: checks, own commands, automated QA runs and busy Workers):
+    /// the HUD's BUILD PLACE. The build waits; running work goes on.
+    BuildPlace,
+    /// Every model place of its machine is in use (bounded resources,
+    /// `HostSettings.callsAtOnce`: one-shot model calls): the HUD's MODEL PLACE. The call waits.
+    CallPlace,
 }
 
 /// Something Jarvis asks the user.

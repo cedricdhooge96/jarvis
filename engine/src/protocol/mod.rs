@@ -526,6 +526,12 @@ fn host_view(host: &HostConfig, live: &Live, sign_ins: &[GithubSignIn]) -> HostV
         proposed: proposal_of(host, live).agents,
         proposed_why: proposal_of(host, live).why,
         room: facts.room.as_ref().map(room_view),
+        builds_auto: crate::domain::builds_auto(
+            facts
+                .room
+                .and_then(|room| room.memory)
+                .map(|memory| memory.total),
+        ),
     }
 }
 
@@ -993,7 +999,8 @@ mod tests {
             (
                 json!({"type":"hosts.set","req":"r","hosts":[{"name":"This PC",
                     "kind":{"type":"local"},
-                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":["/r"],"qaAddress":null,"agentsAtOnce":2,"agents":true}}]}),
+                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":["/r"],"qaAddress":null,"agentsAtOnce":2,"agents":true,
+                        "buildsAtOnce":null,"callsAtOnce":4}}]}),
                 "hosts.set",
             ),
             (
@@ -1002,7 +1009,8 @@ mod tests {
             ),
             (
                 json!({"type":"host.test","req":"r","kind":{"type":"ssh","alias":"acme-box"},
-                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":[],"qaAddress":null,"agentsAtOnce":2,"agents":true}}),
+                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":[],"qaAddress":null,"agentsAtOnce":2,"agents":true,
+                        "buildsAtOnce":3,"callsAtOnce":4}}),
                 "host.test",
             ),
             (
@@ -1909,6 +1917,8 @@ mod tests {
             qa_address: Some("acme-box".to_owned()),
             agents_at_once: 3,
             agents: true,
+            builds_at_once: Some(5),
+            calls_at_once: 2,
         };
         let local = HostConfig {
             settings: settings.clone(),
@@ -1961,6 +1971,8 @@ mod tests {
                 "qaAddress": "acme-box",
                 "agentsAtOnce": 3,
                 "agents": true,
+                "buildsAtOnce": 5,
+                "callsAtOnce": 2,
             })
         );
         Ok(())
@@ -2917,10 +2929,11 @@ mod tests {
             48,
             "b142e0efc2ee1305dfa4e009f17635a256433f9ad98c49ec66722560b2f8114c",
         ),
-        // Bounded resources: `StartWait` `disk` and `memory`, `HostView.room` (`RoomView`).
+        // Bounded resources: `StartWait` `disk`, `memory`, `buildPlace` and `callPlace`, `HostView.room`
+        // (`RoomView`) and `buildsAuto`, `HostSettings.buildsAtOnce` and `callsAtOnce`.
         (
             49,
-            "182a85fd70d2f553362eddf76f0ea255e255a890a4561bb70599b60f4470a1e4",
+            "192a54a841461bea846b4dcf2c19bf38307c57b882666e42206417fe6c1740d9",
         ),
     ];
 

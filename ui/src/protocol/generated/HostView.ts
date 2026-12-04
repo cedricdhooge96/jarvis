@@ -96,4 +96,10 @@ proposedWhy?: string,
  * snapshot changes rarely, and whether a floor holds new work on it. Absent before the
  * first read.
  */
-room?: RoomView, };
+room?: RoomView, 
+/**
+ * What builds at once's Auto is on it now (bounded resources): its memory over 4 GiB, from
+ * 1 to 8, from its last room read; 2 before a read (`HostSettings.buildsAtOnce` none). The
+ * HUD shows it as "Auto (3)". Always sent; optional for an older engine's snapshot.
+ */
+buildsAuto?: number, };

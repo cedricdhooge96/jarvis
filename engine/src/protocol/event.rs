@@ -510,6 +510,11 @@ pub struct HostView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub room: Option<RoomView>,
+    /// What builds at once's Auto is on it now (bounded resources): its memory over 4 GiB, from
+    /// 1 to 8, from its last room read; 2 before a read (`HostSettings.buildsAtOnce` none). The
+    /// HUD shows it as "Auto (3)". Always sent; optional for an older engine's snapshot.
+    #[ts(optional, as = "Option<u8>")]
+    pub builds_auto: u8,
 }
 
 /// A machine's room as the HUD shows it (bounded resources): rounded, so a read changes the

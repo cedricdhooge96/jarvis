@@ -1613,12 +1613,20 @@ const AGENTS_MAY_NOT_RUN_ON = "waits: agents may not run on ";
 /** The lead of `Held::CloneFailed`'s `next` (P5-R39): the engine holds such an Item until Try again. */
 const CLONE_FAILED_ON = "clone failed on ";
 
-/** The engine's `Held::Room` lines (bounded resources, `fixtures/hud-lines.json`): `disk` or `memory`; null for any other line. */
-function roomWaitOf(line: string | null | undefined): "disk" | "memory" | null {
-  if (line?.startsWith(linesJson.waitsForDisk)) {
-    return "disk";
-  }
-  return line?.startsWith(linesJson.waitsForMemory) ? "memory" : null;
+/** The engine's lines of a machine's room and places (bounded resources, `fixtures/hud-lines.json`), in that order. */
+const MACHINE_WAITS: readonly (readonly [string, "disk" | "memory" | "buildPlace" | "callPlace"])[] = [
+  [linesJson.waitsForDisk, "disk"],
+  [linesJson.waitsForMemory, "memory"],
+  [linesJson.waitsForABuildPlaceOn, "buildPlace"],
+  [linesJson.waitsForAModelPlaceOn, "callPlace"],
+];
+
+/**
+ * The engine's `Held::Room` lines and its place waits (bounded resources): `disk`, `memory`, `buildPlace` or
+ * `callPlace`; null for any other line.
+ */
+function roomWaitOf(line: string | null | undefined): "disk" | "memory" | "buildPlace" | "callPlace" | null {
+  return MACHINE_WAITS.find(([lead]) => line?.startsWith(lead) === true)?.[1] ?? null;
 }
 
 function withStartsNow(hud: HudState, hosts: readonly HostView[]): HudState {

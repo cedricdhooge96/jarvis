@@ -20,7 +20,13 @@
 //! Agent's start, the checks, an own command, an automated QA run and a dev server's start wait
 //! while their machine's free disk or memory is under a floor, and their Items' waits go to the
 //! actor as live facts (`EngineMessage::Waits`). [`room::follow`] reads each machine's room
-//! beside them. Running work is never stopped.
+//! beside them. Then a build waits for a build place of its machine, and a one-shot model call
+//! for a model place ([`places::PlaceGate`]): a Worker's start or resume (its place kept until
+//! the agents poll reads the session idle or gone), the checks, an own command and an automated
+//! QA run take a build place; the review, an own review, a fresh agent, the QA author, the plan
+//! reviewer, the design check, a setup read and an issue draft a model place. Their waits go to
+//! the actor the same way (BUILD PLACE, MODEL PLACE), in order through one channel. Running work
+//! is never stopped.
 //!
 //! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
 //! on the view that holds the Item now, and a workspace's on the first open view. It sends no
@@ -37,7 +43,7 @@ use tokio::task::{self, JoinSet};
 use super::queue::{BigRepos, Rater, Waiter, Waiting};
 use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
-    clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down,
+    clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down, places,
     plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, room, serve_work,
     setup, setup_work, shots, start, start_worker, stop, tunnel, window_work, workers, write_trust,
 };
@@ -46,8 +52,8 @@ use crate::domain::qa::TunnelKey;
 use crate::domain::review::ReviewerSpec;
 use crate::domain::worker::{FollowedWorker, WorkerName};
 use crate::domain::{
-    BatchId, HostName, InboxId, ItemId, QuestionId, RepoName, Timestamp, Work, WorkOutcome,
-    WorkerEvent,
+    BatchId, HostName, InboxId, ItemId, QuestionId, RepoName, StartWait, Timestamp, Work,
+    WorkOutcome, WorkerEvent,
 };
 use crate::github::GithubClient;
 use crate::host::HostTokens;
@@ -145,8 +151,12 @@ pub(super) async fn run(
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
-    // Bounded resources: new work waits while its machine's room is under a floor.
+    // Bounded resources: new work waits while its machine's room is under a floor, then for a
+    // build or model place; the places' waits reach the actor in order through `told`.
     let room = room::RoomGate::new(hosts.clone(), results.clone());
+    let (told, mut telling) = mpsc::unbounded_channel::<(Vec<ItemId>, Option<StartWait>)>();
+    let gate = places::PlaceGate::new(machine.places.clone(), hosts.clone(), room.clone(), told);
+    let tell = results.clone();
     let link = Arc::new(Link::new(
         BatchId::workspace(),
         results,
@@ -181,13 +191,30 @@ pub(super) async fn run(
         poll_out.clone(),
     ));
     polling.spawn(room::follow(room.clone(), followed.clone(), room_holds));
+    polling.spawn(places::follow(gate.clone()));
+    polling.spawn(async move {
+        while let Some((items, wait)) = telling.recv().await {
+            for item in items {
+                if !tell.waits(item, wait).await {
+                    return;
+                }
+            }
+        }
+    });
+    // Review Focus 5: after a restart the followed Workers count as busy until the first agents
+    // poll reads which are.
+    for (host, items) in followed_by_host(&followed.borrow()) {
+        machine
+            .places
+            .busy_workers(Some(&host), &items, items.clone());
+    }
     // A dev server's start names the Items whose QA it serves: the followed Workers there.
     let serving = followed.clone();
     polling.spawn(workers::poll(
         hosts.clone(),
         followed,
         poll_out.clone(),
-        sessions,
+        (sessions, machine.places.clone()),
     ));
     let (poll_work, jobs) = mpsc::unbounded_channel::<poll::PollWork>();
     let writes = poll::Poll::writes_only(github.clone(), hosts.clone(), setup_book.clone(), jobs);
@@ -307,13 +334,25 @@ pub(super) async fn run(
                     let repo = RepoName::new(order.facts.item.repo.as_str()).ok();
                     let facts = repo.and_then(|repo| machine.repo_facts(&repo));
                     let me = rater.hosts.github_login().unwrap_or_default();
-                    // Bounded resources: a start waits on its machine's room, read fresh first.
-                    let (gate, host) = (room.clone(), order.facts.item.machine().cloned());
+                    // Bounded resources: a start waits on its machine's room, read fresh first, then
+                    // for a build place, which it keeps once it landed.
+                    let host = order.facts.item.machine().cloned().or_else(|| {
+                        RepoName::new(order.facts.item.repo.as_str())
+                            .ok()
+                            .and_then(|repo| gate.machine_of(&repo, None))
+                    });
+                    let (room, places) = (room.clone(), gate.clone());
                     let start = start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me);
                     let waiting = item.clone();
                     let start = async move {
-                        gate.wait(host.as_ref(), &[waiting]).await;
-                        start.await
+                        room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                        let lease = places::Lease::Worker(waiting.clone());
+                        let place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                        let outcome = start.await;
+                        if landed(&outcome) {
+                            place.landed();
+                        }
+                        outcome
                     };
                     starting.insert(starts.spawn(start).id(), item);
                 }
@@ -321,9 +360,23 @@ pub(super) async fn run(
                     let item = order.item.clone();
                     starting.insert(starts.spawn(stop(rater.hosts.clone(), *order)).id(), item);
                 }
+                // Bounded resources: a resume takes a build place, kept once it landed.
                 Some(WorkCommand::Resume(order)) => {
                     let item = order.item.clone();
-                    starting.insert(starts.spawn(resume(rater.hosts.clone(), *order)).id(), item);
+                    let host = gate.machine_of(&order.repo, order.host.as_ref());
+                    let places = gate.clone();
+                    let resume = resume(rater.hosts.clone(), *order);
+                    let waiting = item.clone();
+                    let resume = async move {
+                        let lease = places::Lease::Worker(waiting.clone());
+                        let place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                        let outcome = resume.await;
+                        if landed(&outcome) {
+                            place.landed();
+                        }
+                        outcome
+                    };
+                    starting.insert(starts.spawn(resume).id(), item);
                 }
                 Some(WorkCommand::QaReady(order)) => {
                     let key = (order.item.clone(), order.question.clone(), order.at.clone());
@@ -359,7 +412,13 @@ pub(super) async fn run(
                     if !authoring.values().any(|running| running.same(&call))
                         && !qa_sent.holds(applied, |sent| sent.same(&call))
                     {
-                        let task = qas.spawn(qa::author(Arc::clone(&rater), *order));
+                        let (places, host) = (gate.clone(), gate.machine_of(&order.repo, order.host.as_ref()));
+                        let items = vec![order.item.clone()];
+                        let author = qa::author(Arc::clone(&rater), *order);
+                        let task = qas.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            author.await
+                        });
                         authoring.insert(task.id(), call);
                     }
                 }
@@ -369,11 +428,14 @@ pub(super) async fn run(
                         && !qa_run_sent.holds(applied, |sent| *sent == key)
                     {
                         let item = order.item.clone();
-                        let (gate, host) = (room.clone(), order.host.clone());
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
                         let run = qa_run::run(Arc::clone(&rater), *order);
                         let waiting = item.clone();
                         let task = qa_runs.spawn(async move {
-                            gate.wait(host.as_ref(), &[waiting]).await;
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("automated QA of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
                             run.await
                         });
                         running_qa.insert(task.id(), (item, key.0, key.1));
@@ -386,11 +448,14 @@ pub(super) async fn run(
                     if !running_checks.values().any(|running| *running == key)
                         && !checks_sent.holds(applied, |sent| *sent == key)
                     {
-                        let (gate, host) = (room.clone(), order.host.clone());
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
                         let run = checks::run_checks(rater.hosts.clone(), *order);
                         let waiting = key.0.clone();
                         let task = checks_runs.spawn(async move {
-                            gate.wait(host.as_ref(), &[waiting]).await;
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("checks of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
                             run.await
                         });
                         running_checks.insert(task.id(), key);
@@ -409,7 +474,14 @@ pub(super) async fn run(
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
                         let reviewers = order.reviewers.clone();
-                        let task = review_runs.spawn(review::run_review(rater.hosts.clone(), reading, *order));
+                        // One model place for the order: its reviewers run one after another.
+                        let (places, host) = (gate.clone(), gate.machine_of(&order.repo, order.host.as_ref()));
+                        let items = vec![order.item.clone()];
+                        let run = review::run_review(rater.hosts.clone(), reading, *order);
+                        let task = review_runs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            run.await
+                        });
                         running_reviews.insert(task.id(), (key.0, key.1, reviewers));
                     }
                 }
@@ -419,10 +491,13 @@ pub(super) async fn run(
                         && !own_sent.holds(applied, |sent| *sent == key)
                     {
                         let hosts = rater.hosts.clone();
-                        let gate = room.clone();
+                        let host = gate.machine_of(&order.checks.repo, order.checks.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
                         let task = own_runs.spawn(async move {
                             let waiting = order.checks.item.clone();
-                            gate.wait(order.checks.host.as_ref(), &[waiting]).await;
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("own command of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
                             (checks::run_own_command(hosts, *order).await, Vec::new())
                         });
                         running_own.insert(task.id(), key);
@@ -438,7 +513,13 @@ pub(super) async fn run(
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
-                        let task = own_runs.spawn(review::run_own_review(rater.hosts.clone(), reading, *order));
+                        let host = gate.machine_of(&order.review.repo, order.review.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.review.item.clone()]);
+                        let run = review::run_own_review(rater.hosts.clone(), reading, *order);
+                        let task = own_runs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            run.await
+                        });
                         running_own.insert(task.id(), key);
                     }
                 }
@@ -452,7 +533,13 @@ pub(super) async fn run(
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
-                        let task = own_runs.spawn(review::ask_fresh_agent(rater.hosts.clone(), reading, *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.item.clone()]);
+                        let ask = review::ask_fresh_agent(rater.hosts.clone(), reading, *order);
+                        let task = own_runs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            ask.await
+                        });
                         running_own.insert(task.id(), key);
                     }
                 }
@@ -484,7 +571,13 @@ pub(super) async fn run(
                     if !checking.values().any(|running| *running == call)
                         && !design_sent.holds(applied, |sent| *sent == call)
                     {
-                        let task = designs.spawn(design_check::check(Arc::clone(&rater), *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.item.clone()]);
+                        let check = design_check::check(Arc::clone(&rater), *order);
+                        let task = designs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            check.await
+                        });
                         checking.insert(task.id(), call);
                     }
                 }
@@ -493,7 +586,13 @@ pub(super) async fn run(
                     if !reviewing.values().any(|running| *running == call)
                         && !plan_sent.holds(applied, |sent| *sent == call)
                     {
-                        let task = reviews.spawn(plan_review::review(Arc::clone(&rater), *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.item.clone()]);
+                        let review = plan_review::review(Arc::clone(&rater), *order);
+                        let task = reviews.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            review.await
+                        });
                         reviewing.insert(task.id(), call);
                     }
                 }
@@ -570,7 +669,13 @@ pub(super) async fn run(
                                     let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host });
                                 }
                             };
-                            let task = setups.spawn(setup::read_setup(rater.hosts.clone(), order, says));
+                            // A model place on the machine the read picks; no Item to tell.
+                            let (places, host) = (gate.clone(), gate.tied_machine(&repo, &order.tie));
+                            let read = setup::read_setup(rater.hosts.clone(), order, says);
+                            let task = setups.spawn(async move {
+                                let _place = places.call(host.as_ref(), Vec::new()).await;
+                                read.await
+                            });
                             reading_setup.insert(task.id(), repo);
                         }
                     }
@@ -608,7 +713,13 @@ pub(super) async fn run(
                                         let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host });
                                     }
                                 };
-                                let task = drafts.spawn(draft::draft(rater.hosts.clone(), order, says));
+                                // A model place on the machine the call picks; no Item to tell.
+                                let (places, host) = (gate.clone(), gate.tied_machine(repo, &order.tie));
+                                let call = draft::draft(rater.hosts.clone(), order, says);
+                                let task = drafts.spawn(async move {
+                                    let _place = places.call(host.as_ref(), Vec::new()).await;
+                                    call.await
+                                });
                                 drafting.insert(task.id(), (request.clone(), repo.clone()));
                             }
                             Work::CreateIssue { request, draft: doc, repo, title, body }
@@ -1150,4 +1261,28 @@ impl OwnKey {
             },
         }
     }
+}
+
+/// Whether a Worker's start or resume `outcome` landed: its session runs, and its build place
+/// stays until the agents poll reads it idle or gone (`places::Place::landed`).
+fn landed(outcome: &WorkOutcome) -> bool {
+    matches!(
+        outcome,
+        WorkOutcome::Worker {
+            event: WorkerEvent::Started { .. } | WorkerEvent::Resumed { .. },
+            ..
+        }
+    )
+}
+
+/// The followed Workers `workers` by machine.
+fn followed_by_host(workers: &[FollowedWorker]) -> BTreeMap<HostName, BTreeSet<ItemId>> {
+    let mut by_host: BTreeMap<HostName, BTreeSet<ItemId>> = BTreeMap::new();
+    for worker in workers {
+        by_host
+            .entry(worker.host.clone())
+            .or_default()
+            .insert(worker.item.clone());
+    }
+    by_host
 }

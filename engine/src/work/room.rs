@@ -81,6 +81,15 @@ impl RoomGate {
         }
     }
 
+    /// Machine `host`'s memory size in bytes, as its last read found it: what builds at once's
+    /// Auto reads (`work::places`); none before a read, or after a read that failed.
+    pub(crate) fn memory_total(&self, host: &HostName) -> Option<u64> {
+        lock(&self.reads)
+            .get(host)
+            .and_then(|read| read.room.memory)
+            .map(|memory| memory.total)
+    }
+
     /// When machine `host` was last read, if it was.
     fn read_at(&self, host: &HostName) -> Option<Instant> {
         lock(&self.reads).get(host).map(|read| read.at)

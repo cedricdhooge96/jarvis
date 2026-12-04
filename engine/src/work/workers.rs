@@ -26,7 +26,9 @@
 //!
 //! The agents poll's memory of the sessions ([`SessionReads`], issues #102, #132): a followed
 //! Worker with no row in its host's list is gone and reads idle; a session read idle or gone at
-//! two polls in a row is stalled, takes no agent place and stops its try's clock.
+//! two polls in a row is stalled, takes no agent place and stops its try's clock. Each poll
+//! also tells the machine's build places which followed Workers it read and which run a turn
+//! (bounded resources, `places::Places::busy_workers`): a busy Worker holds a build place.
 //!
 //! What the prompt says is `domain::worker::start_prompt`'s, what each answer means is
 //! `domain::agents`' and `domain::worker`'s; this module does the I/O only.
@@ -2249,7 +2251,7 @@ pub(super) async fn poll(
     hosts: HostTokens,
     mut followed: tokio::sync::watch::Receiver<Vec<FollowedWorker>>,
     out: tokio::sync::mpsc::UnboundedSender<WorkOutcome>,
-    sessions: super::BatchResults,
+    (sessions, places): (super::BatchResults, super::places::Places),
 ) {
     let mut seen: HashMap<ItemId, RowWords> = HashMap::new();
     let mut unfound: HashSet<ItemId> = HashSet::new();
@@ -2260,6 +2262,10 @@ pub(super) async fn poll(
     // The sessions last told to the actor, and which stand idle or gone (issue #132).
     let mut reads = SessionReads::default();
     loop {
+        if followed.borrow().is_empty() {
+            // Bounded resources: no followed Worker holds a build place.
+            places.no_workers();
+        }
         if followed.borrow().is_empty()
             && reads.forget()
             && !sessions.sessions_read(reads.told(), reads.stalled()).await
@@ -2327,10 +2333,18 @@ pub(super) async fn poll(
             let config = hosts.claude_config(host);
             let place = (&client, clone.as_path(), config.as_deref());
             // A Worker with no row here is gone: its session reads idle (issue #132).
+            let mut busy = BTreeSet::new();
             for worker in &workers {
                 let row = followed_row(&rows, worker.id.as_deref(), Some(&worker.session_id));
-                read.insert(worker.item.clone(), session_activity(row));
+                let activity = session_activity(row);
+                if activity == SessionActivity::Busy {
+                    busy.insert(worker.item.clone());
+                }
+                read.insert(worker.item.clone(), activity);
             }
+            // Bounded resources: its busy Workers hold its build places.
+            let followed_here = workers.iter().map(|worker| worker.item.clone()).collect();
+            places.busy_workers(Some(host), &followed_here, busy);
             for worker in workers {
                 let row = followed_row(&rows, worker.id.as_deref(), Some(&worker.session_id));
                 let now = words(row);
@@ -2364,6 +2378,13 @@ pub(super) async fn poll(
                 if out.send(outcome).is_err() {
                     return;
                 }
+            }
+        }
+        // A machine with no followed Worker left has none busy.
+        let hosts_now = by_host(&workers);
+        for host in places.worker_hosts() {
+            if !hosts_now.contains_key(&host) {
+                places.busy_workers(Some(&host), &BTreeSet::new(), BTreeSet::new());
             }
         }
         if reads.polled(&workers, read)

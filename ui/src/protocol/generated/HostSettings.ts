@@ -31,4 +31,16 @@ agentsAtOnce: number,
  * clone, install or sign-in goes to it; only the local machine may be listed with it off.
  * A store written before it reads true.
  */
-agents: boolean, };
+agents: boolean, 
+/**
+ * How many builds run on this host at once (bounded resources): its checks, own commands,
+ * automated QA runs and busy Workers, 1 to 8; none is Auto, the machine's memory over
+ * 4 GiB ([`HostSettings::builds_at_once_with`]). A store written before it reads Auto.
+ */
+buildsAtOnce: number | null, 
+/**
+ * How many one-shot model calls (`claude -p`: a review, the QA author, the plan reviewer,
+ * the design check, a setup read, an issue draft, an own step's review or fresh agent) run
+ * on this host at once (bounded resources), 1 to 8. A store written before it reads 4.
+ */
+callsAtOnce: number, };

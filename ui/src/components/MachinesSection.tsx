@@ -414,6 +414,8 @@ export function MachinesSection({ hosts, candidates, send, shell, role, onNotice
                 tools={readOnly ? null : tools}
                 onTick={(ticked) => tick(row, ticked, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
                 onAgentsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ agentsAtOnce: value }))}
+                onBuildsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ buildsAtOnce: value }))}
+                onCallsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ callsAtOnce: value }))}
                 isTesting={tests.has(row.name)}
                 answer={answers.get(row.name) ?? null}
                 onTest={() => void test(hosts[index]!)}
@@ -452,12 +454,15 @@ export function MachinesSection({ hosts, candidates, send, shell, role, onNotice
 
 type HostCardViewProps = {
   row: HostRow;
-  /** Its machine card (board 3.9): the tick, the tool rows, agents at once. */
+  /** Its machine card (board 3.9): the tick, the tool rows, agents, builds and model calls at once. */
   card: Card;
   /** The tool rows' presses; null on a remote device. */
   tools: ToolActions | null;
   onTick(ticked: boolean): void;
   onAgentsAtOnce: ((value: number) => void) | undefined;
+  /** Bounded resources: builds at once (null is Auto) and model calls at once, sent at once; none on a remote device. */
+  onBuildsAtOnce: ((value: number | null) => void) | undefined;
+  onCallsAtOnce: ((value: number) => void) | undefined;
   /** Its Test is on its way. */
   isTesting: boolean;
   /** Its last Test's answer. */
@@ -486,7 +491,7 @@ type HostCardViewProps = {
  * Open, the fold holds the settings to edit, each value once in its own field, and the PATH folded to its first
  * folders. No Remove: an untick removes a WSL or SSH machine (D4, P5-R3).
  */
-function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, answer, onTest, place, isFirst, isLast, readOnly, expanded, onToggle, isRescanning, onSettings, onMove, onRescan }: HostCardViewProps) {
+function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, onBuildsAtOnce, onCallsAtOnce, isTesting, answer, onTest, place, isFirst, isLast, readOnly, expanded, onToggle, isRescanning, onSettings, onMove, onRescan }: HostCardViewProps) {
   const { name, roots } = row;
   const [draft, setDraft] = useState("");
   const newRootRef = useRef<HTMLInputElement>(null);
@@ -523,7 +528,15 @@ function HostCardView({ row, card, tools, onTick, onAgentsAtOnce, isTesting, ans
   );
 
   return (
-    <MachineCard card={card} tools={tools} readOnly={readOnly} onTick={onTick} {...(onAgentsAtOnce === undefined ? {} : { onAgentsAtOnce })}>
+    <MachineCard
+      card={card}
+      tools={tools}
+      readOnly={readOnly}
+      onTick={onTick}
+      {...(onAgentsAtOnce === undefined ? {} : { onAgentsAtOnce })}
+      {...(onBuildsAtOnce === undefined ? {} : { onBuildsAtOnce })}
+      {...(onCallsAtOnce === undefined ? {} : { onCallsAtOnce })}
+    >
       <HostCard frame="inset" tone={row.needsYou ? "danger" : "plain"} expanded={expanded} onToggle={onToggle} data-host={name} data-place={place}>
         <HostCard.Head toggle={{ label: `Details of ${name}`, word: "Details", "data-action": "toggle-host" }} actions={{ machine: name, buttons: actions }}>
           <span>

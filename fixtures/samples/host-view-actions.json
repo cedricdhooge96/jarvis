@@ -12,8 +12,11 @@
     ],
     "qaAddress": null,
     "agentsAtOnce": 2,
-    "agents": true
+    "agents": true,
+    "buildsAtOnce": null,
+    "callsAtOnce": 4
   },
+  "buildsAuto": 2,
   "state": {
     "type": "ok"
   },

@@ -3247,6 +3247,122 @@ for (const viewport of PARITY_VIEWPORTS) {
 }
 
 /*
+ * Bounded resources (boards 0.1, 3.9 and 5.16, approved 4 Dec): each machine bounds its builds at once (Auto, 1 … 8)
+ * and its model calls at once (1 to 8). A build or a call that finds no free place waits: its cell is HELD with board
+ * 0.1's BUILD PLACE or MODEL PLACE in the slate ring, no hatch, and "What holds work now" shows the Item's line under its
+ * title. Each machine card (board 3.9) steps both under agents at once, builds' Auto with its number, "Auto (3)", and
+ * its hint; Limits and usage (board 5.16) has a row of both per machine and the note under them. Each viewport saves
+ * `cell-held-build-place.png`, `cell-held-model-place.png`, `holds-places.png`, `machine-card-places.png`,
+ * `limits-places.png` and `limits-places-staged.png`.
+ */
+const PLACE_HOLDS = [
+  { item: "acme-demo-33", reason: "waits for a build place on Build box", wait: "buildPlace" },
+  { item: "acme-demo-34", reason: "waits for a model place on This machine", wait: "callPlace" },
+] as const;
+
+/** Board 3.9 and 5.16's machines: this one on Auto (3 for its memory), and the build box at 1 build at once. */
+const PLACE_HOSTS: HostView[] = [
+  { ...HOSTS[0]!, buildsAuto: 3 },
+  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, buildsAuto: 4, settings: { ...LOCAL_HOST.settings, buildsAtOnce: 1, callsAtOnce: 4 } },
+];
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the build and model places of boards 0.1, 3.9 and 5.16 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("BUILD PLACE and MODEL PLACE: HELD in the slate ring, no hatch, the line under the title", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "setHolds", [...PLACE_HOLDS]);
+      for (const [id, word, name] of [
+        ["acme-demo-33", "BUILD PLACE", "build-place"],
+        ["acme-demo-34", "MODEL PLACE", "model-place"],
+      ] as const) {
+        const hex = page.getByTestId(`hex-${id}`);
+        const cell = page.locator(".cell", { has: hex });
+        await expect(cell).toHaveAttribute("data-word", "HELD");
+        await expect(cell).toHaveAttribute("data-sub", word);
+        await expect(hex).toHaveAttribute("aria-label", new RegExp(`^HELD · ${word}, ${id}, `));
+        // Board 0.1: the slate ring, the muted word, no hatch, no motion.
+        await expect(cell.locator(".cell-ring")).toHaveCSS("stroke", SLATE);
+        await expect(cell.locator(".cell-hatch")).toHaveCount(0);
+        await expect(cell.locator("[data-part=sub]")).toHaveCSS("color", MUTED);
+        await expect(cell.locator("[data-part=sub]")).toHaveText(word, { useInnerText: true });
+        const [subBox, hexBox] = await Promise.all([cell.locator("[data-part=sub]").boundingBox(), hex.boundingBox()]);
+        expect(subBox!.height, "the word on one line").toBeLessThanOrEqual(16);
+        expect(subBox!.x).toBeGreaterThanOrEqual(hexBox!.x);
+        expect(subBox!.x + subBox!.width).toBeLessThanOrEqual(hexBox!.x + hexBox!.width);
+        await cell.scrollIntoViewIfNeeded();
+        await calm(page);
+        await checkAndSave(page, `cell ${word}`, `${shots}cell-held-${name}.png`, { part: cell });
+      }
+
+      await openSettings(page, "limits");
+      const holds = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=holds-now]");
+      await expect(holds.locator("[data-hold] [data-part=hold-line]")).toHaveText(["waits for a build place on Build box", "waits for a model place on This machine"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["BUILD PLACE", "MODEL PLACE"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-line]").first()).toHaveCSS("color", MUTED);
+      await holds.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "What holds work now, places", `${shots}holds-places.png`, { part: holds });
+    });
+
+    test("board 3.9: a machine card steps builds at once from Auto and model calls at once", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", PLACE_HOSTS);
+      await openSettings(page, "hosts");
+      const here = page.locator('[data-machine="This machine"]');
+      const box = page.locator('[data-machine="build-box"]');
+      await expect(here.getByRole("spinbutton", { name: "builds at once" })).toHaveValue("Auto (3)");
+      await expect(here.getByRole("spinbutton", { name: "model calls at once" })).toHaveValue("4");
+      await expect(here.locator("[data-part=builds-hint]")).toHaveText("Auto, 1 … 8");
+      await expect(box.getByRole("spinbutton", { name: "builds at once" })).toHaveValue("1");
+      await expect(box.locator("[data-part=builds-hint]")).toHaveText("at 1, − gives Auto (4)");
+      // Under agents at once, in board 3.9's order: agents, builds, model calls.
+      const tops = await Promise.all(["agents at once", "builds at once", "model calls at once"].map(async (name) => (await here.getByRole("spinbutton", { name }).boundingBox())!.y));
+      expect(tops, "agents, then builds, then model calls").toEqual([...tops].sort((a, b) => a - b));
+      // "Auto (3)" is whole in its box.
+      const fits = await here.getByRole("spinbutton", { name: "builds at once" }).evaluate((input) => input.scrollWidth <= input.clientWidth);
+      expect(fits, "Auto (3) fits its box").toBe(true);
+      await here.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a machine card's places", `${shots}machine-card-places.png`, { part: here });
+    });
+
+    test("board 5.16: builds and model calls at once, a row per machine, and the note", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", PLACE_HOSTS);
+      await openSettings(page, "limits");
+      const places = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=places-at-once]");
+      await expect(places.locator("[data-places]")).toHaveCount(2);
+      await expect(places.locator('[data-places="This machine"]').getByRole("spinbutton", { name: "builds at once" })).toHaveValue("Auto (3)");
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "builds at once" })).toHaveValue("1");
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "model calls at once" })).toHaveValue("4");
+      await expect(places.locator("[data-part=places-note]")).toHaveText(
+        "Builds at once: Auto, 1 … 8. Auto shows its number (memory ÷ 4 GB). At 1, − goes back to Auto. Model calls at once: 1 to 8.",
+      );
+      await expect(places.locator("[data-part=places-note]")).toHaveCSS("color", MUTED);
+      // Board 5.16 as drawn: this machine on Auto (3), the build box at 1.
+      await places.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "Limits and usage, places", `${shots}limits-places.png`, { part: places });
+      // At 1, − goes back to Auto, and the step waits for Apply: the value turns gold.
+      await places.locator('[data-places="build-box"]').getByRole("button", { name: "Fewer builds at once on build-box" }).click();
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "builds at once" })).toHaveValue("Auto (4)");
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "builds at once" })).toHaveCSS("color", GOLD);
+      await calm(page);
+      await checkAndSave(page, "Limits and usage, places staged", `${shots}limits-places-staged.png`, { part: places });
+    });
+  });
+}
+
+/*
  * User-flow P3 Task 17 (boards 5.16 and 6.6, D10, D16): Settings › Limits and usage (agents at once on each machine,
  * the two meters, the two rules with one off, the rate card's threshold, What holds work now) and the Item panel's Stop the agent. Each viewport
  * saves `settings-limits-<n>.png` (each screenful of the section) and `panel-stop-agent.png`.

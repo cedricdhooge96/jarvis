@@ -186,6 +186,9 @@ describe("Limits and usage (board 5.16)", () => {
     expect(lines()).toBe(4);
     await page.viewport(3440, 1440);
     expect(lines()).toBe(2);
+    // Bounded resources: builds and model calls at once sit under agents at once, in the same part.
+    const [agents, places] = ["agents-at-once", "places-at-once"].map((part) => section().querySelector<HTMLElement>(`[data-part=${part}]`)!.getBoundingClientRect());
+    expect([Math.round(places!.left), places!.top > agents!.bottom]).toEqual([Math.round(agents!.left), true]);
     await page.viewport(390, 844);
     expect(lines()).toBe(4);
   });
@@ -421,6 +424,67 @@ describe("Limits and usage (board 5.16)", () => {
       ["waits for free disk on build-box", "DISK FULL"],
       ["waits for free memory on This machine", "LOW MEMORY"],
     ]);
+  });
+
+  // Bounded resources, board 0.1's rows: every build or model place of the Item's machine is in use.
+  test("a held Item waiting for a place shows BUILD PLACE or MODEL PLACE under its line", async () => {
+    mountApp({
+      fixture: seeded({
+        items: HELD,
+        holds: [
+          { item: "acme-demo-31", reason: "waits for a build place on build-box", wait: "buildPlace" },
+          { item: "acme-demo-108", reason: "waits for a model place on This machine", wait: "callPlace" },
+        ],
+      }),
+    });
+    await openSettings("limits");
+
+    const rows = [...section().querySelectorAll<HTMLElement>("[data-part=holds-now] [data-hold]")];
+    expect(rows.map((row) => [row.querySelector("[data-part=hold-line]")?.textContent, row.querySelector("[data-part=hold-reason]")?.textContent])).toEqual([
+      ["waits for a build place on build-box", "BUILD PLACE"],
+      ["waits for a model place on This machine", "MODEL PLACE"],
+    ]);
+  });
+
+  // Bounded resources (board 5.16, the maintainer's decision): a row per machine with builds at once (Auto, 1 … 8) and
+  // model calls at once (1 to 8); each change waits for Apply, which sends them in one hosts.set.
+  test("builds and model calls at once per machine: Auto shows its number, and Apply sends hosts.set", async () => {
+    const app = mountApp({ fixture: seed() });
+    app.transport.setHosts([{ ...HOSTS[0]!, buildsAuto: 3 }, { ...HOSTS[1]!, settings: { ...HOSTS[1]!.settings, buildsAtOnce: 1, callsAtOnce: 4 } }]);
+    await page.viewport(1440, 900);
+    await openSettings("limits");
+
+    const places = (name: string) => section().querySelector<HTMLElement>(`[data-part=places-at-once] [data-places="${name}"]`)!;
+    await waitFor(() => expect(places("Build box")).toBeTruthy());
+    const value = (name: string, limit: string) => (within(places(name)).getByRole("spinbutton", { name: limit }) as HTMLInputElement).value;
+    expect([value("This machine", "builds at once"), value("This machine", "model calls at once")]).toEqual(["Auto (3)", "4"]);
+    expect([value("Build box", "builds at once"), value("Build box", "model calls at once")]).toEqual(["1", "4"]);
+    expect(section().querySelector("[data-part=places-note]")?.textContent).toBe(
+      "Builds at once: Auto, 1 … 8. Auto shows its number (memory ÷ 4 GB). At 1, − goes back to Auto. Model calls at once: 1 to 8.",
+    );
+
+    // At 1, − goes back to Auto; each change waits for Apply.
+    await userEvent.click(within(places("Build box")).getByRole("button", { name: "Fewer builds at once on Build box" }));
+    await userEvent.click(within(places("This machine")).getByRole("button", { name: "More model calls at once on This machine" }));
+    expect(value("Build box", "builds at once")).toBe("Auto (2)");
+    expect(sent(app.transport.sent, "hosts.set")).toHaveLength(0);
+    await apply();
+    await waitFor(() => expect(bar()?.querySelector("[data-part=heading]")?.textContent).toBe("2 changes applied"));
+    const [written] = sent(app.transport.sent, "hosts.set");
+    expect(written?.hosts.map(({ name, settings }) => [name, settings.buildsAtOnce, settings.callsAtOnce])).toEqual([
+      ["This machine", null, 5],
+      ["Build box", null, 4],
+    ]);
+  });
+
+  test("a remote tab reads each machine's builds and model calls at once", async () => {
+    const app = mountApp({ fixture: seed(), role: "remote" });
+    app.transport.setHosts([{ ...HOSTS[0]!, buildsAuto: 3 }]);
+    await openSettings("limits");
+
+    const row = await waitFor(() => section().querySelector<HTMLElement>("[data-part=places-at-once] [data-places]")!);
+    expect(within(row).queryByRole("spinbutton")).toBeNull();
+    expect(row.querySelector("[data-part=read-only-value]")?.textContent).toBe("Auto (3) builds at once · 4 model calls at once");
   });
 
   test("nothing held reads so", async () => {

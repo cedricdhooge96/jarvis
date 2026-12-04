@@ -68,3 +68,36 @@ test("an_unticked_card_says_nothing_is_installed_here", () => {
   expect(within(root).getByText("Not ticked: nothing is installed here.")).toBeTruthy();
   expect(within(root).queryByRole("button", { name: /agents on/ })).toBeNull();
 });
+
+// Bounded resources (board 3.9, the maintainer's decision): under agents at once, builds at once (Auto, 1 … 8) and model
+// calls at once (1 to 8), each sent at once.
+test("a ticked machine's card steps builds at once from Auto and model calls at once", async () => {
+  const host = { ...LOCAL_HOST, buildsAuto: 3, settings: { ...LOCAL_HOST.settings, buildsAtOnce: null, callsAtOnce: 4 } };
+  const card = machineCards([host], [], NO_PICKS)[0]!;
+  const builds: (number | null)[] = [];
+  const calls: number[] = [];
+  const { rerender } = render(
+    <ul>
+      <MachineCard card={card} tools={null} onTick={() => {}} onAgentsAtOnce={() => {}} onBuildsAtOnce={(value) => builds.push(value)} onCallsAtOnce={(value) => calls.push(value)} />
+    </ul>,
+  );
+  const root = document.querySelector<HTMLElement>(`[data-machine="${card.name}"]`)!;
+  const value = (name: string) => (within(root).getByRole("spinbutton", { name }) as HTMLInputElement).value;
+  expect([value("builds at once"), value("model calls at once")]).toEqual(["Auto (3)", "4"]);
+  expect(root.querySelector("[data-part=builds-hint]")!.textContent).toBe("Auto, 1 … 8");
+  expect((within(root).getByRole("button", { name: "Fewer builds at once on This machine" }) as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.click(within(root).getByRole("button", { name: "More builds at once on This machine" }));
+  await userEvent.click(within(root).getByRole("button", { name: "More model calls at once on This machine" }));
+  expect([builds, calls]).toEqual([[1], [5]]);
+
+  // At 1, − goes back to Auto.
+  const one = machineCards([{ ...host, settings: { ...host.settings, buildsAtOnce: 1 } }], [], NO_PICKS)[0]!;
+  rerender(
+    <ul>
+      <MachineCard card={one} tools={null} onTick={() => {}} onAgentsAtOnce={() => {}} onBuildsAtOnce={(value) => builds.push(value)} onCallsAtOnce={(value) => calls.push(value)} />
+    </ul>,
+  );
+  expect(root.querySelector("[data-part=builds-hint]")!.textContent).toBe("at 1, − gives Auto (3)");
+  await userEvent.click(within(root).getByRole("button", { name: "Fewer builds at once on This machine" }));
+  expect(builds).toEqual([1, null]);
+});

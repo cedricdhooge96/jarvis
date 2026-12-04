@@ -1878,6 +1878,9 @@ mod tests {
             host["settings"]["agentsAtOnce"] = json!(2);
             // Schema 10 writes each host's "agents may run here", on.
             host["settings"]["agents"] = json!(true);
+            // Bounded resources: a store without them reads builds at once Auto, model calls 4.
+            host["settings"]["buildsAtOnce"] = Value::Null;
+            host["settings"]["callsAtOnce"] = json!(4);
         }
         assert_eq!(saved["hosts"], hosts, "the hosts are kept");
     }

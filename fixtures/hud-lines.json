@@ -9,6 +9,8 @@
   "waitsForAPlaceOn": "waits for a free agent place on ",
   "waitsForDisk": "waits for free disk on ",
   "waitsForMemory": "waits for free memory on ",
+  "waitsForABuildPlaceOn": "waits for a build place on ",
+  "waitsForAModelPlaceOn": "waits for a model place on ",
   "emptyOrder": "Pick at least one machine, or All",
   "tieAtTheDesktop": "changing the machines a repository runs on is done at the desktop",
   "fixWaitsForASlot": "fix waits for a free slot",
