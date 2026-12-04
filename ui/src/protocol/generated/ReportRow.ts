@@ -2,6 +2,8 @@
 import type { ItemId } from "./ItemId";
 import type { ReportOutcome } from "./ReportOutcome";
 import type { ReportPr } from "./ReportPr";
+import type { StepTokens } from "./StepTokens";
+import type { Tier } from "./Tier";
 
 /**
  * One Item's line of the report.
@@ -32,4 +34,22 @@ reason: string | null,
  * Each write the Worker of an Item done without a PR reported (issue #90: an issue it
  * filed, by its URL), in its order; empty for the others.
  */
-writes: Array<string>, };
+writes: Array<string>, 
+/**
+ * The cell its own Worker's last session ran on (issue #107, `Route::ran_on`); `null` for
+ * an Item that never started.
+ */
+ranOn: Tier | null, 
+/**
+ * Whether `ranOn` is above its repository's ceiling as it stands now
+ * (`routing::above_ceiling`).
+ */
+aboveLimit: boolean, 
+/**
+ * The tokens its agent sessions used (issue #96, `token_use`); 0 when none was read.
+ */
+tokens: number, 
+/**
+ * Those tokens per step, in the flow's order, each step with some.
+ */
+steps: Array<StepTokens>, };

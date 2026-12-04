@@ -100,6 +100,7 @@ use super::{
 use crate::domain::CloneCandidate;
 use crate::domain::HudState;
 use crate::domain::Machine;
+use crate::domain::agent_hooks;
 use crate::domain::allow_list::SessionPermissions;
 use crate::domain::batch_view::{Focus, foci, focus_of, issues_elsewhere, loose_refs, view};
 use crate::domain::clean_up::IgnoredAtChecks;
@@ -1495,10 +1496,12 @@ fn resume_order(
         again,
         // Every resume passes the repository's mode and allow rules (P2 Task 5, F10), and its
         // role's deny rules (a Brainstorm session's, D7: a resume keeps them).
+        // Issue #107: the machine's "Agent tool hooks in Jarvis sessions" at this resume.
         permissions: SessionPermissions::of_session(
             &setup_of(store.state(), store.inbox(), it.repo.as_str()),
             worker.role,
-        ),
+        )
+        .with_hooks(agent_hooks(store.inbox())),
     })
 }
 
@@ -1570,6 +1573,7 @@ fn start_order(
         tier,
         flow,
         plan,
+        hooks: agent_hooks(store.inbox()),
     })
 }
 
@@ -5253,6 +5257,63 @@ mod tests {
             order.plan,
             Err(crate::domain::planner::WAITS_FOR_ITS_PLAN.to_owned())
         );
+    }
+
+    /// Issue #107: a start's and a resume's orders carry the machine's "Agent tool hooks in
+    /// Jarvis sessions": off with no `settings` doc, on once a taken doc turns them on.
+    #[test]
+    fn start_and_resume_orders_carry_the_machines_agent_hooks() {
+        use crate::domain::Worker;
+        use crate::domain::carry::examples::{item, rated};
+        use crate::domain::cli_agent::AgentHooks;
+        use crate::domain::{InboxDoc, InboxId};
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let mut entry = rated(
+            item("acme/demo", 7, "todo"),
+            "sonnet/high",
+            "standard",
+            None,
+        );
+        entry.worker = Some(Worker {
+            id: Some("fake-7".to_owned()),
+            session_id: Some("session-7".to_owned()),
+            ..Worker::new(crate::domain::WorkerState::Done, None)
+        });
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-demo-7": entry}}))
+            .unwrap();
+        let id = ItemId::new("acme-demo-7").unwrap();
+        let hooks = |store: &Store| {
+            let start = super::start_order(store, &id, None, None, false, StartKind::First)
+                .unwrap()
+                .hooks;
+            let resume = super::resume_order(
+                store,
+                &id,
+                "session-7".to_owned(),
+                "continue".to_owned(),
+                None,
+                None,
+                &[],
+                false,
+            )
+            .unwrap()
+            .permissions
+            .hooks;
+            (start, resume)
+        };
+        assert_eq!(hooks(&store), (AgentHooks::Off, AgentHooks::Off));
+        let on: InboxDoc = serde_json::from_value(serde_json::json!({"kind": "settings",
+            "agentHooks": true, "at": "2026-11-01T12:30:00.000Z",
+            "doneAt": "2026-11-01T12:30:00.000Z", "note": null}))
+        .unwrap();
+        store
+            .add_inbox(InboxId::new("1793534400905-settings-h").unwrap(), on)
+            .unwrap();
+        assert_eq!(hooks(&store), (AgentHooks::On, AgentHooks::On));
     }
 
     /// Without the guard a Worker start is handed to the Run apart, as its start.

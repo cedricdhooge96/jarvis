@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::HudState;
 use super::flow::{FlowKind, kind_of_item};
 use super::flow_step::BuiltInStep;
 use super::ids::{InboxId, ItemId};
@@ -23,7 +24,6 @@ use super::item::Item;
 use super::rules::Patch;
 use super::step_strip::step_now;
 use super::transcript::TranscriptTail;
-use super::HudState;
 
 /// Engine-only: an Item's tokens per step, and the time they are counted to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +132,6 @@ pub(crate) fn counted(
     patch.state = Some(next);
     Some(patch)
 }
-
 
 #[cfg(test)]
 mod tests {

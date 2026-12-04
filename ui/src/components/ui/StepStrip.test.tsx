@@ -275,4 +275,16 @@ describe("the box", () => {
 
     expect(getComputedStyle(document.querySelector("[data-part=step-box]")!).borderTopColor).toBe(colour);
   });
+
+  test("issue #107: a session above the limit says so on a red line of its own; within it, no line", () => {
+    const { unmount } = render(<StepStrip.Box mark="current" heading="Step 7 · Implement, tests first" facts="gh-12 · opus/high · 3 min on this step" limit="above" />);
+    const line = document.querySelector<HTMLElement>("[data-part=above-limit]")!;
+
+    expect(line.textContent).toBe("above the limit");
+    expect(getComputedStyle(line).color).toBe(RED);
+    unmount();
+
+    render(<StepStrip.Box mark="current" heading="Step 7 · Implement, tests first" facts="gh-12 · sonnet/high · 3 min on this step" limit="within" />);
+    expect(document.querySelector("[data-part=above-limit]")).toBeNull();
+  });
 });

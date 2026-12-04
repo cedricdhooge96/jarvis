@@ -1313,6 +1313,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         assigned_to_others: row.others.clone(),
         unfinished: row.unfinished,
         changed_paths: None,
+        qa_decision: None,
         left_blocked: false,
         route: None,
         plan: None,

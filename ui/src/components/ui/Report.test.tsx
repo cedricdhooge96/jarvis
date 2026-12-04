@@ -67,3 +67,10 @@ test("Report.Note's idle tone is muted: a report with nothing to do", () => {
   render(<Report.Note tone="idle">Nothing to do.</Report.Note>);
   expect(getComputedStyle(screen.getByText("Nothing to do.")).color).toBe("rgb(143, 166, 186)");
 });
+
+test("Report.Cell names the cell an Item's Worker ran on, muted; above the limit in red, saying so (issue #107)", () => {
+  render(<Report.Cell ranOn="sonnet, medium" limit="within" />);
+  expect(getComputedStyle(screen.getByText("ran on sonnet, medium")).color).toBe("rgb(143, 166, 186)");
+  render(<Report.Cell ranOn="opus, high" limit="above" />);
+  expect(getComputedStyle(screen.getByText("ran on opus, high · above the limit")).color).toBe("rgb(255, 90, 102)");
+});

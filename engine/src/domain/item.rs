@@ -1111,6 +1111,12 @@ pub struct Item {
     )]
     #[ts(skip)]
     pub changed_paths: Option<ChangedPaths>,
+    /// Engine-only (issue #77, `domain::qa_need`): whether the change at a commit needs manual
+    /// QA, why, its decision card and the user's answer to it; none while the rule left it to
+    /// the QA author. Kept by the carry with the Worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub qa_decision: Option<super::qa_need::QaDecision>,
     /// Engine-only (user-flow P3 Task 6, spec §5.6 "A batch is done"): the user answered
     /// "Leave it blocked" on the Item's end card (`batch_report::end_card`), so its batch
     /// counts it as ended, left blocked. Read only while the Item is `blocked` or `chained`

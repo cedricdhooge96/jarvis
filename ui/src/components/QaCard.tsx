@@ -3,7 +3,7 @@ import { ASK_WORDS } from "../model/ask";
 import { clockTime } from "../model/time";
 import { inboxAnswer, inboxCommand } from "../model/inboxDocs";
 import { QA_DESKTOP_ONLY, qaAddressOf, qaOpen } from "../model/qaLink";
-import { lacksReason, QA_SERVE_NOTES, qaAnswer, qaCheckDue, qaKeptWords, qaMarksOf, qaNextOpen, qaProgress, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
+import { lacksReason, QA_SERVE_NOTES, QA_SKIP, qaAnswer, qaByWords, qaCheckDue, qaKeptWords, qaMarksOf, qaNextOpen, qaProgress, qaRunnable, roundWords, type QaCard as Plan, type QaMark, type QaMarkVerdict } from "../model/questionCard";
 import { questionSubject } from "../model/questionColumn";
 import type { Role } from "../model/role";
 import type { StoredItem, StoredQuestion } from "../model/types";
@@ -44,6 +44,12 @@ export type QaCardProps = QuestionCardProps & { card: Plan };
  * Issue #95: a round after a fix keeps the earlier passes. A kept test is pre-filled Pass and its row says where it passed
  * (`qaKeptWords`); a press opens it, so the tester can run it again and change its mark. A test the round asks again says
  * why, in the open test (`QaTest.Why`).
+ *
+ * Issue #77: a card whose change Jarvis judged to need full QA names the decision and its reason in its facts, and its
+ * Skip QA answers the card with "Skip QA" (no test marked), which the Worker reads as no manual QA.
+ *
+ * Issue #139: a test the automated run cannot do (`by: "person"`) says "By hand" from the start (`qaByWords`), shut and
+ * open; the run skips it, and a card a person runs whole has Run automated QA off (`qaRunnable`).
  */
 export function QaCard({ question, card, item, hosts, role, isEntering, memory, answering, writable, send, now, onAnswered, onNotice }: QaCardProps) {
   const { isSending, reply } = useReply({ lock: answering, id: question.id, send, onNotice, onAnswered });
@@ -97,6 +103,11 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
       return;
     }
     fold(new Map(marks).set(testId, mark));
+  }
+
+  /** Skip QA (issue #77): the user overrides the QA decision; the Worker reads it as no manual QA. */
+  function skipQa() {
+    void reply(QA_SKIP, () => inboxAnswer(question, QA_SKIP, [], now()));
   }
 
   /** Send results: the card's files go up first, then the marks with their records. */
@@ -167,7 +178,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
           id={`qa-run-${card.id}`}
           data-action="qa-run"
           data-question={card.id}
-          disabled={isLocked || card.run.kind === "running" || !question.item}
+          disabled={isLocked || card.run.kind === "running" || !question.item || !qaRunnable(card.tests)}
           onClick={runAutomated}
         >
           Run automated QA
@@ -182,7 +193,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               key={test.id}
               testId={test.id}
               title={test.title}
-              meta={[test.criterion, test.role, qaKeptWords(test, marks)].filter(Boolean).join(" · ")}
+              meta={[test.criterion, test.role, qaByWords(test), qaKeptWords(test, marks)].filter(Boolean).join(" · ")}
               steps={test.steps}
               expected={test.expected}
             >
@@ -243,6 +254,7 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
               testId={test.id}
               title={test.title}
               verdict={mark?.verdict ?? null}
+              by={qaByWords(test)}
               kept={qaKeptWords(test, marks)}
               // The automated run's own evidence shows once, in its result under the row.
               note={mark?.note.trim() && mark.note.trim() !== test.automated?.evidence ? mark.note.trim() : null}
@@ -271,6 +283,12 @@ export function QaCard({ question, card, item, hosts, role, isEntering, memory, 
         >
           Send results
         </Button>
+        {/* Issue #77: Skip QA overrides Jarvis's decision, so it shows only with one. */}
+        {card.decision ? (
+          <Button id={`qa-skip-${card.id}`} data-action="qa-skip" data-question={card.id} disabled={isLocked} onClick={skipQa}>
+            {QA_SKIP}
+          </Button>
+        ) : null}
         {progress.canSend ? null : (
           <span className="text-fg-muted">
             {progress.rows.some(({ mark }) => lacksReason(mark)) ? "Give each Not testable test its reason to send." : "Mark every test, or fail one, to send."}
@@ -298,8 +316,13 @@ function PlanHead({ question, item, hosts, role, card }: PlanPartProps) {
     <>
       <Card.Head label={`${ASK_WORDS.qa} · ${questionSubject(question, item)}${round}`} time={`ready ${clockTime(question.askedAt)}`} />
       <Card.Title>{card.title}</Card.Title>
-      {open || sha || login || card.serve ? (
+      {open || sha || login || card.serve || card.decision ? (
         <FactList look="boxed">
+          {card.decision ? (
+            <FactList.Item term="QA" width="row">
+              <span data-part="qa-decision">{card.decision}</span>
+            </FactList.Item>
+          ) : null}
           {open ? <FactList.Item term="Open">{open.kind === "link" ? <TextLink href={open.href}>{open.text}</TextLink> : open.text}</FactList.Item> : null}
           {sha ? (
             <FactList.Item term="Build" kind="code">

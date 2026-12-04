@@ -236,16 +236,23 @@ export type StepBoxProps = {
   mark: "current" | "yours" | "failed";
   /** "Step 7 · Implement, tests first". */
   heading: string;
-  /** "gh-12 · sonnet · WSL Ubuntu · 14 min on this step". */
+  /** "gh-12 · sonnet/high · WSL Ubuntu · 14 min on this step". */
   facts: string;
+  /** Whether its session runs within the limit (the default) or above it: a red line says so (issue #107). */
+  limit?: "within" | "above";
 };
 
-/** The box of the current step (`.draft` with a coloured edge, board 5.14). */
-function StepBox({ mark, heading: title, facts }: StepBoxProps) {
+/** The box of the current step (`.draft` with a coloured edge, board 5.14); a session above the limit adds a red line under its facts. */
+function StepBox({ mark, heading: title, facts, limit = "within" }: StepBoxProps) {
   return (
     <div data-part="step-box" className={box({ mark })}>
       <span className={heading({ mark })}>{title}</span>
       <span className="font-mono text-xs">{facts}</span>
+      {limit === "above" ? (
+        <span data-part="above-limit" className="font-mono text-xs text-danger">
+          above the limit
+        </span>
+      ) : null}
     </div>
   );
 }

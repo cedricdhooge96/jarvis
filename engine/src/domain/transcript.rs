@@ -371,7 +371,11 @@ mod tests {
     /// transcripts; `max_tokens` is cut off mid-turn.
     #[test]
     fn a_stop_sequence_ends_the_turn_and_max_tokens_does_not() {
-        assert!(fed(&[said("Done.", Some("stop_sequence"))]).tail(None).ended);
+        assert!(
+            fed(&[said("Done.", Some("stop_sequence"))])
+                .tail(None)
+                .ended
+        );
         assert!(fed(&[said("Done.", Some("refusal"))]).tail(None).ended);
         assert!(!fed(&[said("Do", Some("max_tokens"))]).tail(None).ended);
         assert!(!fed(&[said("Do", None)]).tail(None).ended);
@@ -411,7 +415,10 @@ mod tests {
             json!({"type": "assistant", "isSidechain": true, "message": {"id": "m2",
                 "stop_reason": "end_turn", "content": [{"type": "text", "text": "Sub."}]}}),
         ]);
-        assert!(!side.tail(None).ended, "a sidechain's end is not the Worker's");
+        assert!(
+            !side.tail(None).ended,
+            "a sidechain's end is not the Worker's"
+        );
     }
 
     #[test]
@@ -424,7 +431,7 @@ mod tests {
 
     /// One assistant entry in the real format (claude, read 2026-12-03): each content block is
     /// its own entry under the message's id, and each carries the same `message.usage`.
-    fn used(id: &str, at: &str, usage: Value) -> Value {
+    fn used(id: &str, at: &str, usage: &Value) -> Value {
         json!({"type": "assistant", "timestamp": at, "message": {"id": id, "usage": usage,
             "content": [{"type": "text", "text": "x"}]}})
     }
@@ -439,9 +446,9 @@ mod tests {
     #[test]
     fn a_message_counts_its_tokens_once_whatever_its_blocks() {
         let state = fed(&[
-            used("m1", "2026-12-03T10:00:00.000Z", usage(3, 7)),
-            used("m1", "2026-12-03T10:00:01.000Z", usage(3, 7)),
-            used("m2", "2026-12-03T10:00:02.000Z", usage(1, 2)),
+            used("m1", "2026-12-03T10:00:00.000Z", &usage(3, 7)),
+            used("m1", "2026-12-03T10:00:01.000Z", &usage(3, 7)),
+            used("m2", "2026-12-03T10:00:02.000Z", &usage(1, 2)),
         ]);
         let tail = state.tail(None);
         assert_eq!(tail.tokens, (3 + 100 + 1000 + 7) + (1 + 100 + 1000 + 2));
@@ -453,8 +460,8 @@ mod tests {
     #[test]
     fn only_the_messages_after_since_count() {
         let state = fed(&[
-            used("m1", "2026-12-03T10:00:00.000Z", usage(3, 7)),
-            used("m2", "2026-12-03T10:05:00.000Z", usage(1, 2)),
+            used("m1", "2026-12-03T10:00:00.000Z", &usage(3, 7)),
+            used("m2", "2026-12-03T10:05:00.000Z", &usage(1, 2)),
         ]);
         let tail = state.tail(Some("2026-12-03T10:00:00.000Z"));
         assert_eq!(tail.tokens, 1 + 100 + 1000 + 2);

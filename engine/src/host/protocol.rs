@@ -1005,7 +1005,7 @@ mod tests {
             json!({"type": "started", "id": "s", "pid": 7}),
             json!({"type": "transcript", "id": "t", "found": true, "lastText": "PR: x",
                    "pending": {"tool": "Bash", "input": {"command": "ls"}, "cwd": null},
-                   "ended": false}),
+                   "ended": false, "tokens": 0}),
             json!({"type": "trust", "id": "t", "trusted": false}),
             json!({"type": "read", "id": "r", "found": false, "path": null, "base64": null}),
             json!({"type": "ports", "id": "p", "listening": []}),

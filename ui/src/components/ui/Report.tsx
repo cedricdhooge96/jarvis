@@ -152,10 +152,29 @@ function ReportWrites({ why, writes }: { why: string | null; writes: readonly st
   );
 }
 
-/** Under an Item's line (issue #96): its agent sessions' tokens and each step's, a muted mono line. */
+const cell = recipe({
+  base: "m-0 font-mono",
+  variants: { limit: { within: "text-fg-muted", above: "text-danger" } },
+  defaults: { limit: "within" },
+});
+
+/**
+ * Under an Item's line (issue #107): the cell its Worker ran on, "ran on sonnet, high", muted; red with "above the
+ * limit" after it when its session ran above the ceiling.
+ */
+function ReportCell({ ranOn, limit }: { ranOn: string; limit: "within" | "above" }) {
+  return (
+    <p className={cell({ limit })} data-part="ran-on" data-limit={limit}>
+      ran on {ranOn}
+      {limit === "above" ? " · above the limit" : null}
+    </p>
+  );
+}
+
+/** Under an Item's line (issue #96): its agent sessions' tokens and each step's, muted, on the cell's mono line. */
 function ReportTokens({ children }: { children: ReactNode }) {
   return (
-    <p className="m-0 font-mono text-fg-muted [overflow-wrap:anywhere]" data-part="tokens">
+    <p className={cell()} data-part="tokens">
       {children}
     </p>
   );
@@ -177,7 +196,7 @@ function ReportActions(props: Omit<ComponentProps<"div">, "className" | "style">
 
 /**
  * Board 6.3's batch report (D9): `Report.Head`, `.Tallies` and `.Tally`, the facts (a `FactList`), `.Rows` and `.Row`
- * (a blocked Item's `.Reason` under it, an Item done without a PR's `.Writes`, its `.Tokens`), `.Note`, `.Actions`.
+ * (a blocked Item's `.Reason` under it, an Item done without a PR's `.Writes`, its `.Cell` and `.Tokens`), `.Note`, `.Actions`.
  */
 export const Report = Object.assign(ReportRoot, {
   Head: ReportHead,
@@ -187,6 +206,7 @@ export const Report = Object.assign(ReportRoot, {
   Row: ReportRow,
   Reason: ReportReason,
   Writes: ReportWrites,
+  Cell: ReportCell,
   Tokens: ReportTokens,
   Note: ReportNote,
   Actions: ReportActions,

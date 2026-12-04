@@ -15,7 +15,12 @@
 //! - the test section ([`is_test_heading`]): the first heading whose words name a test, a QA or
 //!   a verification ("Test plan", "How has this been tested?", "QA", "Verification");
 //! - the footer: the template's last line, when it is no heading (with the thematic break
-//!   `---` directly above it, when the template has one there);
+//!   `---` directly above it, when the template has one there); the Setup's `prFooter` line
+//!   (issue #130) replaces that line, keeps the break, and is always put back
+//!   ([`without_footer`] for a repository with no template);
+//! - the summary (issue #130, [`NO_SUMMARY`]): text above the template's first heading, or under
+//!   a first template heading that names a summary ("Summary", "Description", "What …"); a
+//!   body with none is a misfit the fit never repairs;
 //! - the fit of a body to the outline ([`fit`]): the agent's sections in the template's order;
 //!   the sections the body has in front of the template's first heading stay as written (issue
 //!   #130: a repository's PR rules put its own Summary and How to test there, and nothing of
@@ -75,6 +80,10 @@ pub struct Fitted {
     pub misfits: Vec<String>,
 }
 
+/// The misfit of a body with no summary above the template's first heading (issue #130).
+pub const NO_SUMMARY: &str = "the body has no summary above the template's first heading: \
+     start it with a paragraph that says what changed and why";
+
 /// The outline of `template`'s text: its headings, its test section, its footer.
 #[must_use]
 pub fn outline(template: &str) -> Outline {
@@ -119,23 +128,29 @@ pub fn is_test_heading(title: &str) -> bool {
     })
 }
 
-/// `body` fitted to `outline`, with the issue's `link` line and Jarvis's `additions` (see the
+/// `body` fitted to `outline`, with the Setup's footer line `footer` (its `prFooter`, issue
+/// #130: none keeps the template's), the issue's `link` line and Jarvis's `additions` (see the
 /// module's doc).
 #[must_use]
 pub fn fit(
     outline: &Outline,
+    footer: Option<&str>,
     body: &str,
     link: Option<&str>,
     additions: &[Addition<'_>],
 ) -> Fitted {
     let mut misfits = Vec::new();
     let mut lines = read_lines(body);
-    let footer_kept = take_footer(outline, &mut lines, &mut misfits);
+    let footer = Footer::of(outline, footer);
+    let footer_kept = take_footer(&footer.lines, &mut lines, &mut misfits);
     let Sorted {
         preamble,
         leading,
         mut sections,
     } = sort(outline, lines, &mut misfits);
+    if !has_summary(outline, &preamble, &leading, &sections) {
+        misfits.push(NO_SUMMARY.to_owned());
+    }
     if sections.windows(2).any(|pair| pair[0].0 > pair[1].0) {
         misfits.push("the headings are not in the template's order".to_owned());
         sections.sort_by_key(|(index, ..)| *index);
@@ -197,18 +212,122 @@ pub fn fit(
         parts.extend(extra);
     }
     parts.extend(link.map(str::to_owned));
-    // A footer the body left out is a misfit; it is put back when the template marks it as a
-    // footer with a thematic break above it (a last line alone may be a checklist's).
-    if !footer_kept && !outline.footer.is_empty() {
-        misfits.push("the footer line is missing".to_owned());
+    // A footer the body left out is a misfit; it is put back when the Setup sets it or the
+    // template marks it as a footer with a thematic break above it (a last line alone may be a
+    // checklist's).
+    if !footer_kept && !footer.lines.is_empty() {
+        misfits.push(footer.missing());
     }
-    if footer_kept || outline.footer.len() > 1 {
-        parts.push(outline.footer.join("\n"));
+    if footer_kept || footer.put_back {
+        parts.push(footer.lines.join("\n"));
     }
     Fitted {
         body: parts.join("\n\n"),
         misfits,
     }
+}
+
+/// The body you get when the Setup sets a footer line `footer` and the repository has no PR
+/// template (issue #130): the body's own copy of the line taken out, and its misfits (the line
+/// missing, or text after it); the caller puts the line last.
+#[must_use]
+pub fn without_footer(body: &str, footer: &str) -> Fitted {
+    let mut misfits = Vec::new();
+    let mut lines = read_lines(body);
+    if !take_footer(&[footer.to_owned()], &mut lines, &mut misfits) {
+        misfits.push(Footer::set(footer).missing());
+    }
+    let body: Vec<String> = lines.into_iter().map(|line| line.raw).collect();
+    Fitted {
+        body: body.join("\n").trim().to_owned(),
+        misfits,
+    }
+}
+
+/// The footer a fitted body ends with ([`fit`]).
+struct Footer {
+    /// Its lines, its last the footer line; empty without one.
+    lines: Vec<String>,
+    /// Whether the fit puts it back when the body left it out.
+    put_back: bool,
+    /// Whether the Setup set it (`prFooter`), not the template.
+    set: bool,
+}
+
+impl Footer {
+    /// The Setup's footer line `set` (issue #130), with the template's thematic break above
+    /// it when the template has one; else the template's footer, put back only when a break
+    /// marks it.
+    fn of(outline: &Outline, set: Option<&str>) -> Self {
+        let Some(line) = set else {
+            return Self {
+                lines: outline.footer.clone(),
+                put_back: outline.footer.len() > 1,
+                set: false,
+            };
+        };
+        let mut footer = Self::set(line);
+        if let [above, _] = outline.footer.as_slice() {
+            footer.lines.insert(0, above.clone());
+        }
+        footer
+    }
+
+    /// The Setup's footer line alone.
+    fn set(line: &str) -> Self {
+        Self {
+            lines: vec![line.trim().to_owned()],
+            put_back: true,
+            set: true,
+        }
+    }
+
+    /// The misfit of a body that left it out: the Setup's line named, so the Worker can write
+    /// it.
+    fn missing(&self) -> String {
+        match self.lines.last() {
+            Some(line) if self.set => format!("the footer line '{line}' is missing"),
+            _ => "the footer line is missing".to_owned(),
+        }
+    }
+}
+
+/// Whether the body has a summary (issue #130): text above the template's first heading (its
+/// own text before any heading, or a section of its own in front), or text in the template's
+/// own first section when that heading names a summary ([`is_summary_heading`]).
+fn has_summary(
+    outline: &Outline,
+    preamble: &[String],
+    leading: &[(String, Vec<String>)],
+    sections: &[(usize, String, Vec<String>)],
+) -> bool {
+    let shows = |lines: &[String]| {
+        read_lines(&lines.join("\n"))
+            .iter()
+            .any(|line| line.visible)
+    };
+    let first_is_summary = outline
+        .headings
+        .first()
+        .and_then(|line| heading_of(line))
+        .is_some_and(|title| is_summary_heading(&title));
+    shows(preamble)
+        || leading.iter().any(|(_, lines)| shows(lines))
+        || (first_is_summary
+            && sections
+                .iter()
+                .any(|(index, _, lines)| *index == 0 && shows(lines)))
+}
+
+/// Whether a heading's `title` names a summary: a word `summary`, `description`, `overview`,
+/// `what` or `why`, in any case ("Summary", "What does this PR do?").
+fn is_summary_heading(title: &str) -> bool {
+    words(title).iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "summary" | "description" | "overview" | "what" | "why"
+        )
+    })
 }
 
 /// A body's lines sorted to the places of the fit ([`fit`]).
@@ -464,11 +583,11 @@ fn key(title: &str) -> String {
     words(title).join(" ")
 }
 
-/// Takes the outline's footer out of `lines` (its last line, the footer line, and the thematic
-/// break directly above it); whether the body held it. A footer line with text after it is a
+/// Takes the `footer` out of `lines` (its last line, the footer line, and the thematic break
+/// directly above it); whether the body held it. A footer line with text after it is a
 /// misfit.
-fn take_footer(outline: &Outline, lines: &mut Vec<Line>, misfits: &mut Vec<String>) -> bool {
-    let Some(footer) = outline.footer.last() else {
+fn take_footer(footer_lines: &[String], lines: &mut Vec<Line>, misfits: &mut Vec<String>) -> bool {
+    let Some(footer) = footer_lines.last() else {
         return false;
     };
     let Some(at) = lines
@@ -483,7 +602,7 @@ fn take_footer(outline: &Outline, lines: &mut Vec<Line>, misfits: &mut Vec<Strin
     {
         misfits.push("the footer line is not the last line".to_owned());
     }
-    let start = if outline.footer.len() > 1 {
+    let start = if footer_lines.len() > 1 {
         lines[..at]
             .iter()
             .rposition(|line| !line.raw.trim().is_empty())
@@ -515,7 +634,7 @@ mod tests {
     fn a_footer_the_body_left_out_is_put_back_when_a_break_marks_it() {
         let body = "## Summary\n\nIt sorts.";
 
-        let fitted = fit(&outline(TEMPLATE), body, Some("Closes #15"), &[]);
+        let fitted = fit(&outline(TEMPLATE), None, body, Some("Closes #15"), &[]);
         assert_eq!(
             fitted.body,
             "## Summary\n\nIt sorts.\n\nCloses #15\n\n---\nMade with care."
@@ -524,7 +643,7 @@ mod tests {
 
         // A last line with no break above it may be a checklist's: not put back.
         let checklist = outline("## Summary\n\n## Checklist\n\n- [ ] Tests pass");
-        let fitted = fit(&checklist, "## Summary\n\nIt sorts.", None, &[]);
+        let fitted = fit(&checklist, None, "## Summary\n\nIt sorts.", None, &[]);
         assert_eq!(fitted.body, "## Summary\n\nIt sorts.");
         assert_eq!(fitted.misfits, ["the footer line is missing"]);
     }
@@ -571,6 +690,7 @@ mod tests {
                     ---\nMade with care.";
         let fitted = fit(
             &outline(TEMPLATE),
+            None,
             body,
             Some("Closes #15"),
             &[
@@ -600,6 +720,7 @@ mod tests {
         let body = "## Summary\n\nIt sorts.\n\n## Testing\n\nUnit tests.\n\nMade with care.";
         let fitted = fit(
             &outline(template),
+            None,
             body,
             Some("Closes #15"),
             &[Addition {
@@ -618,7 +739,7 @@ mod tests {
     #[test]
     fn the_headings_go_in_the_templates_order_and_an_unknown_one_is_bold() {
         let body = "## Test plan\n\nUnit tests.\n\n## Summary\n\nIt sorts.\n\n### Why\n\nSpeed.";
-        let fitted = fit(&outline(PLAIN), body, None, &[]);
+        let fitted = fit(&outline(PLAIN), None, body, None, &[]);
 
         assert_eq!(
             fitted.body,
@@ -637,7 +758,7 @@ mod tests {
     #[test]
     fn text_after_the_footer_moves_above_it() {
         let body = "## Summary\n\nIt sorts.\n\n---\nMade with care.\n\nCloses #15";
-        let fitted = fit(&outline(TEMPLATE), body, None, &[]);
+        let fitted = fit(&outline(TEMPLATE), None, body, None, &[]);
 
         assert_eq!(
             fitted.body,
@@ -651,6 +772,7 @@ mod tests {
         let body = "## Summary\n\nIt sorts.\n\n## Notes\n\nNone.";
         let fitted = fit(
             &outline(PLAIN),
+            None,
             body,
             None,
             &[Addition {
@@ -675,7 +797,7 @@ mod tests {
     fn the_sections_the_body_has_in_front_of_the_templates_headings_stay() {
         let body = "## Summary\n\nIt sorts.\n\n## How to test\n\nOpen the list.\n\n\
                     ## Checklist\n\n- [ ] Tests pass\n\n## Test plan\n\nUnit tests.";
-        let fitted = fit(&outline(CHECKLIST), body, Some("Closes #15"), &[]);
+        let fitted = fit(&outline(CHECKLIST), None, body, Some("Closes #15"), &[]);
 
         assert_eq!(
             fitted.body,
@@ -687,7 +809,13 @@ mod tests {
 
     #[test]
     fn a_summary_with_no_template_heading_after_it_stays_a_heading() {
-        let fitted = fit(&outline(CHECKLIST), "## Summary\n\nIt sorts.", None, &[]);
+        let fitted = fit(
+            &outline(CHECKLIST),
+            None,
+            "## Summary\n\nIt sorts.",
+            None,
+            &[],
+        );
 
         assert_eq!(fitted.body, "## Summary\n\nIt sorts.");
         assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
@@ -700,6 +828,7 @@ mod tests {
                     ## Test plan\n\nUnit tests.";
         let fitted = fit(
             &outline(CHECKLIST),
+            None,
             body,
             None,
             &[Addition {
@@ -722,6 +851,7 @@ mod tests {
         let body = "## How to test\n\nOpen the list.\n\n## Checklist\n\n- [ ] x";
         let fitted = fit(
             &outline(CHECKLIST),
+            None,
             body,
             None,
             &[Addition {
@@ -740,7 +870,7 @@ mod tests {
     #[test]
     fn a_heading_jarvis_writes_itself_is_never_a_section_in_front() {
         let body = "## Manual QA\n\n- QA1 Sorts: PASS\n\n## Summary\n\nIt sorts.";
-        let fitted = fit(&outline(CHECKLIST), body, None, &[]);
+        let fitted = fit(&outline(CHECKLIST), None, body, None, &[]);
 
         assert_eq!(
             fitted.body,
@@ -755,7 +885,7 @@ mod tests {
     #[test]
     fn a_heading_after_the_first_template_heading_is_bold_and_the_ask_says_where_it_goes() {
         let body = "## Checklist\n\n- [ ] x\n\n## Summary\n\nIt sorts.";
-        let fitted = fit(&outline(CHECKLIST), body, None, &[]);
+        let fitted = fit(&outline(CHECKLIST), None, body, None, &[]);
 
         assert_eq!(
             fitted.body,
@@ -765,7 +895,8 @@ mod tests {
             fitted.misfits,
             [
                 "the heading 'Summary' is not in the template and comes after its first heading: \
-              a section of your own goes before the template's first heading"
+              a section of your own goes before the template's first heading",
+                NO_SUMMARY
             ]
         );
     }
@@ -776,6 +907,7 @@ mod tests {
         let body = "## Summary\n\nIt sorts.\n\nMade with care.";
         let fitted = fit(
             &outline(template),
+            None,
             body,
             None,
             &[Addition {
@@ -794,9 +926,98 @@ mod tests {
     #[test]
     fn a_heading_in_the_bodys_code_fence_stays_as_it_is() {
         let body = "## Summary\n\nRun:\n\n```bash\n# run tests\nnpm test\n```";
-        let fitted = fit(&outline(PLAIN), body, None, &[]);
+        let fitted = fit(&outline(PLAIN), None, body, None, &[]);
 
         assert_eq!(fitted.body, body);
         assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    // --- Issue #130: the Setup's footer line and the summary above the template ---
+
+    #[test]
+    fn the_setups_footer_line_replaces_the_templates_and_is_put_back_when_left_out() {
+        let fitted = fit(
+            &outline(TEMPLATE),
+            Some("Signed by the team."),
+            "## Summary\n\nIt sorts.",
+            Some("Closes #15"),
+            &[],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\nCloses #15\n\n---\nSigned by the team."
+        );
+        assert_eq!(
+            fitted.misfits,
+            ["the footer line 'Signed by the team.' is missing"]
+        );
+    }
+
+    #[test]
+    fn a_body_that_ends_with_the_setups_footer_line_fits() {
+        let body = "## Summary\n\nIt sorts.\n\n## Checklist\n\n- [ ] x\n\nSigned by the team.";
+
+        let fitted = fit(
+            &outline(CHECKLIST),
+            Some("Signed by the team."),
+            body,
+            Some("Closes #15"),
+            &[],
+        );
+
+        assert_eq!(
+            fitted.body,
+            "## Summary\n\nIt sorts.\n\n## Checklist\n\n- [ ] x\n\nCloses #15\n\n\
+             Signed by the team."
+        );
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    #[test]
+    fn a_body_with_no_summary_above_the_first_template_heading_is_a_misfit() {
+        let fitted = fit(
+            &outline(CHECKLIST),
+            None,
+            "## Checklist\n\n- [ ] x",
+            None,
+            &[],
+        );
+
+        assert_eq!(fitted.body, "## Checklist\n\n- [ ] x");
+        assert_eq!(fitted.misfits, [NO_SUMMARY]);
+    }
+
+    #[test]
+    fn a_section_in_front_with_only_a_comment_is_no_summary() {
+        let body = "## Summary\n\n<!-- What and why. -->\n\n## Checklist\n\n- [ ] x";
+
+        let fitted = fit(&outline(CHECKLIST), None, body, None, &[]);
+
+        assert_eq!(fitted.misfits, [NO_SUMMARY]);
+    }
+
+    #[test]
+    fn a_paragraph_above_the_first_template_heading_is_a_summary() {
+        let body = "It sorts the list by name.\n\n## Checklist\n\n- [ ] x";
+
+        let fitted = fit(&outline(CHECKLIST), None, body, None, &[]);
+
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+    }
+
+    #[test]
+    fn a_templates_own_summary_section_with_text_is_the_summary() {
+        let fitted = fit(&outline(PLAIN), None, "## Summary\n\nIt sorts.", None, &[]);
+        assert!(fitted.misfits.is_empty(), "{:?}", fitted.misfits);
+
+        let fitted = fit(
+            &outline(PLAIN),
+            None,
+            "## Test plan\n\nUnit tests.",
+            None,
+            &[],
+        );
+        assert_eq!(fitted.misfits, [NO_SUMMARY]);
     }
 }

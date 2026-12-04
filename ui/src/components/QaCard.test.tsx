@@ -566,6 +566,38 @@ describe("Run automated QA (issue #67)", () => {
   });
 });
 
+/**
+ * Issue #139: a test the author marked `by: "person"` is one the automated run skips. The card says "By hand" on it from
+ * the start, shut and open; a card whose every test a person runs has no run to ask.
+ */
+describe("tests a person runs (issue #139)", () => {
+  const sample = SAMPLES.qa as Extract<Question, { kind: "qa" }>;
+  const withBy = (ids: readonly string[]) =>
+    ({ ...sample, askedAt: SAMPLES.batch.lastWake, tests: sample.tests.map((test) => (ids.includes(test.id) ? { ...test, by: "person" } : test)) }) as Question;
+
+  test("a test a person runs says By hand, shut and open, and the run stays for the rest", async () => {
+    mountApp({ fixture: seedWith({ questions: { [ID]: withBy(["QA1", "QA3"]) } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(openTest().textContent).toContain("A1 · admin · By hand");
+    await act(async () => fireEvent.click(mark("Pass")));
+    const first = within(card()).getByRole("button", { name: /^QA1/ });
+    expect(first.querySelector("[data-part=qa-by]")?.textContent).toBe("By hand");
+    const second = within(card()).getByRole("button", { name: /^QA3/ });
+    expect(second.querySelector("[data-part=qa-by]")?.textContent).toBe("By hand");
+    expect(card().querySelectorAll("[data-part=qa-by]")).toHaveLength(2);
+    expect(runButton().disabled).toBe(false);
+  });
+
+  test("a card whose every test a person runs has no automated run to ask", async () => {
+    mountApp({ fixture: seedWith({ questions: { [ID]: withBy(sample.tests.map((test) => test.id)) } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(runButton().disabled).toBe(true);
+    expect(mark("Pass").disabled).toBe(false);
+  });
+});
+
 describe("the QA readiness check (issue #84)", () => {
   const LONG_AGO = new Date(FIXED_NOW - 60 * 60_000).toISOString();
   const JUST_NOW = new Date(FIXED_NOW - 5_000).toISOString();
@@ -676,5 +708,36 @@ describe("the QA plan's mode (issue #85)", () => {
     await screen.findByTestId(`question-${ID}`);
 
     expect(card().querySelector('[data-part="qa-serve"]')).toBeNull();
+  });
+});
+
+describe("the QA decision (issue #77)", () => {
+  const FULL = { ...SAMPLES.qa, askedAt: SAMPLES.batch.lastWake, qaDecision: "Full QA: a UI file changed: src/pages/SignIn.tsx" } as Question;
+
+  test("the card shows the decision and its reason", async () => {
+    mountApp({ fixture: seedWith({ questions: { [ID]: FULL } }) });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(card().querySelector('[data-part="qa-decision"]')?.textContent).toBe("Full QA: a UI file changed: src/pages/SignIn.tsx");
+  });
+
+  test("a card the QA author decided shows no decision and no Skip QA", async () => {
+    mountApp({ fixture: WITH_QA });
+    await screen.findByTestId(`question-${ID}`);
+
+    expect(card().querySelector('[data-part="qa-decision"]')).toBeNull();
+    expect(within(card()).queryByRole("button", { name: "Skip QA" })).toBeNull();
+  });
+
+  test("Skip QA answers the card with Skip QA, no test marked", async () => {
+    const app = mountApp({ fixture: seedWith({ questions: { [ID]: FULL } }) });
+    await screen.findByTestId(`question-${ID}`);
+    const skip = within(card()).getByRole("button", { name: "Skip QA" });
+    expect(skip.id).toBe(`qa-skip-${ID}`);
+
+    await act(async () => fireEvent.click(skip));
+
+    await waitFor(() => expect(answers(app)).toHaveLength(1));
+    expect(answers(app)[0]).toMatchObject({ question: ID, answer: "Skip QA" });
   });
 });

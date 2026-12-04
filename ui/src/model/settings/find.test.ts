@@ -82,10 +82,10 @@ describe("search", () => {
     // Its thirteen Setup rows (the permission mode, the allow list and the Tie too; the PR title pattern and the checks
     // on PR text since issue #32), then its floor and ceiling: the step-shaped rows, the five rules and the rater's
     // settings moved into the flows in user-flow P4.
-    expect(keys(search(view, "acme/tools").settings)).toHaveLength(20);
+    expect(keys(search(view, "acme/tools").settings)).toHaveLength(21);
     // "pr" starts "PR", never the "pr" inside "approvals": the PR template, and the rows whose help names the PR
     // (issue #6: Search reads a row's help too), but not the install, whose help says no "PR".
-    expect(keys(search(view, "tools pr").settings)).toEqual(["setup:acme/tools:checks", "setup:acme/tools:reviewers", "setup:acme/tools:prTemplate", "setup:acme/tools:prTitlePattern", "setup:acme/tools:prTextChecks", "setup:acme/tools:branchPattern", "setup:acme/tools:previewServer", "setup:acme/tools:board", "setup:acme/tools:allowList"]);
+    expect(keys(search(view, "tools pr").settings)).toEqual(["setup:acme/tools:checks", "setup:acme/tools:reviewers", "setup:acme/tools:prTemplate", "setup:acme/tools:prTitlePattern", "setup:acme/tools:prTextChecks", "setup:acme/tools:prFooter", "setup:acme/tools:branchPattern", "setup:acme/tools:previewServer", "setup:acme/tools:board", "setup:acme/tools:allowList"]);
     expect(SETUP_HELP.allowList).toMatch(/\bPERMISSION\b/);
   });
 

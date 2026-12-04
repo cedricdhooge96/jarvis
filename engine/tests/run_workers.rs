@@ -576,7 +576,9 @@ fn settings_with(site: &Site, effort: Option<&str>, allow: &[&str]) -> String {
     if let Some(effort) = effort {
         env["CLAUDE_CODE_EFFORT_LEVEL"] = json!(effort);
     }
+    // Issue #107: no `settings` doc turns the agent tool's hooks on, so they are off.
     json!({
+        "disableAllHooks": true,
         "env": env,
         "permissions": {"allow": allow, "deny": ["Bash(git push:*)", "Bash(gh pr:*)",
             "Bash(gh issue:*)", "Bash(gh api:*)", "Bash(gh repo:*)",
@@ -3863,6 +3865,8 @@ fn assert_advisor_off(call: &Value, effort: Option<&str>) {
         .collect();
     assert_eq!(Value::Object(claude), env, "{argv:?}");
     assert_eq!(settings["env"]["GIT_CONFIG_COUNT"], "5", "{argv:?}");
+    // Issue #107: no `settings` doc turns the agent tool's hooks on, so they are off.
+    assert_eq!(settings["disableAllHooks"], true, "{argv:?}");
     assert_eq!(call["settings"], settings, "the fake's read");
     assert_eq!(call["effort"], json!(effort), "the same word as --effort");
 }

@@ -246,6 +246,9 @@ export type PermissionCard = {
  * The card of a `qa` question: the QA agent's test plan for a worker's change, which the user runs by hand before
  * the PR opens. `env` says where (`url`, `sha`, `login`); each test is marked Pass or Fail on the card.
  */
+/** The QA card's Skip QA (issue #77): the answer the engine reads as no manual QA. */
+export const QA_SKIP = "Skip QA";
+
 export type QaCard = {
   id: QuestionId;
   kind: "qa";
@@ -260,6 +263,8 @@ export type QaCard = {
   ready: QaReadyState;
   /** How the plan is served (issue #85); null when the QA author named no mode. */
   serve: QaServeView | null;
+  /** Whether the change needs manual QA and why (issue #77), such as "Full QA: a UI file changed: <path>"; null when the QA author decided. */
+  decision: string | null;
   evidence: string | null;
   options: [];
   recommendedIndex: -1;
@@ -340,6 +345,7 @@ function qaTests(doc: Extract<QuestionDoc, { kind: "qa" }>): QaTest[] | null {
         ...keptField(test.kept),
         ...(typeof test.why === "string" && test.why.trim() ? { why: test.why.trim() } : {}),
         ...(runResultOf(test.automated) ? { automated: runResultOf(test.automated) } : {}),
+        ...(test.by === "person" ? { by: "person" as const } : {}),
       }),
     );
   return tests.length > 0 ? tests : null;
@@ -359,6 +365,7 @@ function qaCard(doc: Extract<QuestionDoc, { kind: "qa" }>, tests: QaTest[]): QaC
     run: qaRunOf(doc.automated),
     ready: qaReadyOf(doc.ready),
     serve: qaServeOf(doc.serve),
+    decision: text(doc.qaDecision),
     evidence: doc.evidence ?? null,
     options: [],
     recommendedIndex: -1,
@@ -458,6 +465,16 @@ export function qaKeptWords(test: QaTest, marks: ReadonlyMap<string, QaMark>): s
     return null;
   }
   return `Kept from round ${test.kept.round} · ${test.kept.sha.slice(0, 7)}`;
+}
+
+/** The word on a test a person runs (issue #139, `by: "person"`): the automated run skips it. Null for another test. */
+export function qaByWords(test: QaTest): string | null {
+  return test.by === "person" ? "By hand" : null;
+}
+
+/** Whether the automated QA run has a test to drive (issue #139): any test a person does not run. */
+export function qaRunnable(tests: readonly QaTest[]): boolean {
+  return tests.some((test) => test.by !== "person");
 }
 
 /** The mark the automated QA run pre-fills for `test`; none for a test it did not run or could not run. */

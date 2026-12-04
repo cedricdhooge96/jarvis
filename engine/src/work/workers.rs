@@ -55,7 +55,7 @@ use crate::domain::clean_up::{
     hardened, has_branch_argv, judge, numstat_argv, own_branch, remove_argv, rm_answer, rm_argv,
     rm_refused, status_argv,
 };
-use crate::domain::cli_agent::{CliAgent, SessionLock};
+use crate::domain::cli_agent::{AgentHooks, CliAgent, SessionLock};
 use crate::domain::design_check::{FOLDER_NOTE, FOLDER_NOTE_TEXT, copies_folder};
 use crate::domain::flow::ResolvedFlow;
 use crate::domain::flow_step::BuiltInStep;
@@ -116,6 +116,9 @@ pub struct StartOrder {
     /// never its text. None for any other start. `Err(reason)` for a start the plan's rule
     /// holds (a rule bug): the fill fails with it, and no Worker starts.
     pub plan: Result<Option<String>, String>,
+    /// Whether the agent tool's hooks run in the session (issue #107, `inbox::agent_hooks`,
+    /// read at the commit that made the start): `start_argv`'s `--settings`.
+    pub hooks: AgentHooks,
 }
 
 impl fmt::Debug for StartOrder {
@@ -142,6 +145,7 @@ impl fmt::Debug for StartOrder {
                     .as_ref()
                     .map(|plan| plan.as_ref().map(String::len)),
             )
+            .field("hooks", &self.hooks)
             .finish()
     }
 }
@@ -235,7 +239,8 @@ pub(super) async fn fill_start(
             kind: order.kind.clone(),
             timeout: START_TIMEOUT,
             lock,
-            permissions: SessionPermissions::of_session(read.setup, order.kind.role()),
+            permissions: SessionPermissions::of_session(read.setup, order.kind.role())
+                .with_hooks(order.hooks),
         });
     }
     // Issue #89: the Worker's worktree on the branch the Setup's pattern named, made before
@@ -302,7 +307,8 @@ pub(super) async fn fill_start(
         kind: order.kind.clone(),
         timeout: START_TIMEOUT,
         lock,
-        permissions: SessionPermissions::of_session(read.setup, order.kind.role()),
+        permissions: SessionPermissions::of_session(read.setup, order.kind.role())
+            .with_hooks(order.hooks),
     })
 }
 

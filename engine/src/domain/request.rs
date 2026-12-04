@@ -486,6 +486,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         assigned_to_others: Vec::new(),
         unfinished: None,
         changed_paths: None,
+        qa_decision: None,
         left_blocked: false,
         route: None,
         plan: None,

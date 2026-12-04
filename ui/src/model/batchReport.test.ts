@@ -14,11 +14,12 @@ const EPIC: BatchReport = {
   decisions: { starts: 9, plans: 5, qa: 4, merges: 3, medianWaitSecs: 360 },
   sessions: 11,
   escalations: 2,
+  aboveLimit: 0,
   usage: { fiveHour: 71, weekRise: 18 },
   tokens: 0,
   items: [
-    { item: "acme-demo-102", title: "Add CSV export", pr: { number: 118, url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [], tokens: 0, steps: [] },
-    { item: "acme-demo-110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [], tokens: 0, steps: [] },
+    { item: "acme-demo-102", title: "Add CSV export", pr: { number: 118, url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: 0, steps: [] },
+    { item: "acme-demo-110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: 0, steps: [] },
   ],
   leftBehind: [],
 };
@@ -43,8 +44,8 @@ describe("the batch report (board 6.3, D9)", () => {
     expect(view.agents).toBe("11 sessions, 2 escalations.");
     expect(view.usage).toBe("5h window peak 71 %, week +18 %.");
     expect(view.rows).toEqual([
-      { item: "acme-demo-102", name: "#102", title: "Add CSV export", pr: { label: "PR #118", url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [], tokens: null },
-      { item: "acme-demo-110", name: "#110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [], tokens: null },
+      { item: "acme-demo-102", name: "#102", title: "Add CSV export", pr: { label: "PR #118", url: "https://github.com/acme/demo/pull/118" }, outcome: "merged", reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: null },
+      { item: "acme-demo-110", name: "#110", title: "Archive old orders", pr: null, outcome: "skipped", reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: null },
     ]);
     expect(view.leftBehind).toEqual({ tone: "success", text: "Left behind: nothing. All worktrees and branches removed." });
   });
@@ -57,7 +58,7 @@ describe("the batch report (board 6.3, D9)", () => {
       decisions: { starts: 1, plans: 0, qa: 0, merges: 0, medianWaitSecs: null },
       sessions: 1,
       escalations: 0,
-      items: [{ item: "acme-demo-33", title: "Log slow queries", pr: null, outcome: "blocked", reason: "the migration conflicts with #29", writes: [], tokens: 0, steps: [] }],
+      items: [{ item: "acme-demo-33", title: "Log slow queries", pr: null, outcome: "blocked", reason: "the migration conflicts with #29", writes: [], ranOn: null, aboveLimit: false, tokens: 0, steps: [] }],
       leftBehind: ["~/worktrees/gh-33"],
     };
     const view = reportView(blocked, { name: "fixes list", state: "done" }, ITEMS);
@@ -70,7 +71,7 @@ describe("the batch report (board 6.3, D9)", () => {
 
   // Ruling R41: an Item someone else closed, with no PR, is "closed"; its count shows only when there is one.
   test("a closed Item has its own tally and no PR link", () => {
-    const view = reportView({ ...EPIC, closed: 1, items: [{ item: "acme-demo-7", title: "Closed elsewhere", pr: null, outcome: "closed", reason: null, writes: [], tokens: 0, steps: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
+    const view = reportView({ ...EPIC, closed: 1, items: [{ item: "acme-demo-7", title: "Closed elsewhere", pr: null, outcome: "closed", reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: 0, steps: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.tallies.at(-1)).toEqual({ count: 1, word: "closed", tone: "idle" });
     expect(view.rows[0]).toMatchObject({ outcome: "closed", pr: null });
     expect(reportView(EPIC, { name: "epic #40", state: "done" }, ITEMS).tallies.map((tally) => tally.word)).toEqual(["merged", "skipped", "blocked"]);
@@ -79,7 +80,7 @@ describe("the batch report (board 6.3, D9)", () => {
   // Issue #90: an Item done without a PR (a result that is not code) has its own tally, its why and each write.
   test("an Item done without a PR has its own tally, its why and each write, in the view and in its text", () => {
     const writes = ["https://github.com/acme/demo/issues/41", "https://github.com/acme/demo/issues/42"];
-    const row = { item: "acme-demo-7", title: "File the sub-issues", pr: null, outcome: "noPr" as const, reason: "only issues.", writes, tokens: 0, steps: [] };
+    const row = { item: "acme-demo-7", title: "File the sub-issues", pr: null, outcome: "noPr" as const, reason: "only issues.", writes, ranOn: null, aboveLimit: false, tokens: 0, steps: [] };
     const view = reportView({ ...EPIC, noPr: 1, items: [row] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.tallies.at(-1)).toEqual({ count: 1, word: "no PR", tone: "success" });
     expect(view.rows[0]).toMatchObject({ outcome: "noPr", pr: null, reason: "only issues.", writes });
@@ -98,6 +99,33 @@ describe("the batch report (board 6.3, D9)", () => {
 
   test("a growing source's batch is all done for now", () => {
     expect(reportView(EPIC, { name: "iteration 12", state: "open" }, ITEMS).title).toBe("BATCH iteration 12 · ALL DONE FOR NOW");
+  });
+
+  test("issue #107: a row names the cell its Worker ran on in the provider's words, marks one above the limit, and the Agents line counts them", () => {
+    const classes = { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" };
+    const view = reportView(
+      {
+        ...EPIC,
+        aboveLimit: 1,
+        items: [
+          { ...EPIC.items[0]!, ranOn: "c3/high", aboveLimit: true },
+          { ...EPIC.items[1]!, ranOn: "c2/medium", aboveLimit: false },
+        ],
+      },
+      { name: "epic #40", state: "done" },
+      ITEMS,
+      classes,
+    );
+
+    expect(view.rows.map(({ ranOn, aboveLimit }) => [ranOn, aboveLimit])).toEqual([
+      ["opus, high", true],
+      ["sonnet, medium", false],
+    ]);
+    expect(view.agents).toBe("11 sessions, 2 escalations, 1 above the limit.");
+    expect(reportText(view).split("\n").slice(5, 7)).toEqual([
+      "#102 Add CSV export · PR #118 · merged · ran on opus, high · above the limit",
+      "#110 Archive old orders · skipped · ran on sonnet, medium",
+    ]);
   });
 
   test("copy_as_text: the report as plain lines", () => {
@@ -134,7 +162,7 @@ describe("the batch report (board 6.3, D9)", () => {
   });
 
   test("a row whose Item the HUD does not hold keeps its PR's link (the engine's) and names it by its id", () => {
-    const view = reportView({ ...EPIC, items: [{ item: "acme-demo-7", title: "Gone", pr: { number: 70, url: "https://github.com/acme/demo/pull/70" }, outcome: "merged", reason: null, writes: [], tokens: 0, steps: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
+    const view = reportView({ ...EPIC, items: [{ item: "acme-demo-7", title: "Gone", pr: { number: 70, url: "https://github.com/acme/demo/pull/70" }, outcome: "merged", reason: null, writes: [], ranOn: null, aboveLimit: false, tokens: 0, steps: [] }] }, { name: "epic #40", state: "done" }, ITEMS);
     expect(view.rows[0]).toMatchObject({ name: "#7", pr: { label: "PR #70", url: "https://github.com/acme/demo/pull/70" } });
   });
 
