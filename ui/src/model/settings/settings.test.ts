@@ -65,6 +65,7 @@ describe("settingsOf", () => {
       ["usage.rateAskAbove", "Ask before rating more than", 10, "default"],
       ["usage.questionsAtOnce", "Rating questions at once", 4, "default"],
       ["workspace.keepWorktrees", "Keep worktrees after merge", false, "default"],
+      ["workspace.agentHooks", "Agent tool hooks in Jarvis sessions", false, "default"],
     ]);
     expect(limits.every((setting) => setting.crumb === "LIMITS AND USAGE")).toBe(true);
   });

@@ -913,7 +913,7 @@ mod tests {
     use crate::domain::agents::{Turn, WaitingFor};
     use crate::domain::allow_list::SessionPermissions;
     use crate::domain::carry::examples::{item, question, state};
-    use crate::domain::cli_agent::{CliAgent, SessionLock};
+    use crate::domain::cli_agent::{AgentHooks, CliAgent, SessionLock};
     use crate::domain::examples::{at, cell, item_id};
     use crate::domain::held_call::{Grant, HeldCall, from_needs, from_transcript};
     use crate::domain::transcript::PendingCall;
@@ -982,7 +982,8 @@ mod tests {
             ]
             .map(str::to_owned)
             .into();
-            let settings = CliAgent::Claude.session_settings(Some(tier), &lock(), &[], &[]);
+            let settings =
+                CliAgent::Claude.session_settings(Some(tier), &lock(), &[], &[], AgentHooks::Off);
             let start: Vec<String> = with_settings(start, &settings);
             let started = start_argv(&gh17(), tier, CliAgent::Claude, &lock(), &auto());
             assert_eq!(started, start, "{word}");
@@ -1321,7 +1322,13 @@ mod tests {
             &rules,
         )
         .unwrap();
-        let settings = CliAgent::Claude.session_settings(Some(cell("c2/high")), &lock(), &[], &[]);
+        let settings = CliAgent::Claude.session_settings(
+            Some(cell("c2/high")),
+            &lock(),
+            &[],
+            &[],
+            AgentHooks::Off,
+        );
         assert_eq!(
             argv,
             [
@@ -1409,6 +1416,7 @@ mod tests {
             mode: PermissionMode::Ask,
             rules: vec!["Bash(npm test)".to_owned()],
             deny: Vec::new(),
+            hooks: crate::domain::cli_agent::AgentHooks::Off,
         };
         let argv = relay_argv(
             "sess-1",

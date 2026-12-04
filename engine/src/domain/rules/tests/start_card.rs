@@ -453,6 +453,7 @@ fn boarded_over_with(n: u32, rate_ask_above: u16) -> Patch {
             rate_ask_above: Some(rate_ask_above),
             questions_at_once: None,
             keep_worktrees: None,
+            agent_hooks: None,
             at: at(NOW),
             done_at: Some(at(NOW)),
             note: None,

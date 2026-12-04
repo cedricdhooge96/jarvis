@@ -50,7 +50,8 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (44: issue #107, the model limit in the HUD: the strip box's `aboveLimit`, a report row's
+/// (45: issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
+/// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
 /// `ranOn` and `aboveLimit`, the report's `aboveLimit`; 43 was issue #114, the `settings` doc's
 /// `keepWorktrees`; 42 was issue #139, a QA test's `by`: `person` for a test the automated QA run cannot do, which
 /// it skips and the card shows as one a person runs; 41 was issue #130, the Setup row
@@ -72,7 +73,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 44;
+pub const PROTOCOL_VERSION: u32 = 45;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -2742,6 +2743,11 @@ mod tests {
         (
             44,
             "b82821d10b1bf220fbcfa518c726e9ec70506b5882e7826e6ff67388a0373be4",
+        ),
+        // Issue #107: the `settings` doc's `agentHooks`.
+        (
+            45,
+            "85a9d27cfdc5009598d61cf4e5355d0e2b5ace4567de2b43247ff03c4f7a2ae8",
         ),
     ];
 
