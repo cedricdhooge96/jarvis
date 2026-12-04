@@ -28,9 +28,8 @@ fn red() -> PrFacts {
     facts
 }
 
-/// `ready()` that GitHub holds (`BLOCKED`) with no check red or running and no review missing:
-/// a required check that never reported.
-fn missing() -> PrFacts {
+/// `ready()` that GitHub holds (`BLOCKED`) with no check red or running and no review missing.
+fn blocked() -> PrFacts {
     let mut facts = ready();
     facts.merge_state = MergeStateStatus::Blocked;
     facts.gates[0] = false;
@@ -135,38 +134,18 @@ fn a_wait_answer_merges_nothing_and_asks_nothing_more() {
     );
 }
 
+/// The engine cannot tell a missing required check from a merge queue or a branch rule, and
+/// GitHub would refuse the merge: a `BLOCKED` PR asks nothing and merges nothing.
 #[test]
-fn a_check_that_never_reported_asks_inside_the_merge_card() {
-    let facts = missing();
+fn a_blocked_pr_asks_nothing() {
     let (state, inbox) = in_review();
 
-    let (_, question) = asked_by(&state, &inbox, &facts);
+    let read = apply_at(&state, &inbox, &open(blocked()));
 
-    let Question::Choice {
-        question,
-        options,
-        merge: Some(merge),
-        ..
-    } = question
-    else {
-        panic!("a merge question carries the card's facts");
-    };
-    assert_eq!(question, "Merge #31 with a required check missing?");
-    assert_eq!(options, ["Wait", "Merge now"]);
-    assert_eq!(merge.pr, 31);
-}
-
-#[test]
-fn merge_now_merges_a_pr_with_a_check_missing() {
-    let facts = missing();
-    let (state, inbox) = in_review();
-
-    let (state, inbox, _) = answered(&state, &inbox, &facts, "Merge now");
-    let read = apply_at(&state, &inbox, &open(facts.clone())).unwrap();
-
-    assert_eq!(
-        merge_of(&read.work).map(|order| order.head.as_str()),
-        Some(facts.head_oid.as_str())
+    assert!(
+        read.as_ref()
+            .is_none_or(|patch| patch.asked.is_empty() && merge_of(&patch.work).is_none()),
+        "{read:?}"
     );
 }
 

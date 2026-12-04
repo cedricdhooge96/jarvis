@@ -141,10 +141,9 @@ describe("the MERGE? card (board 6.1)", () => {
     expect(card.answers.map(({ text }) => text)).toEqual(["Wait for a review", "Merge now"]);
   });
 
-  // Issue #134: a check that is red or missing, and a merge right after a conflict fix.
+  // Issue #134: a check that is red, and a merge right after a conflict fix.
   test.each([
     ["Merge #120 with lint red?", ["Wait", "Merge now"], ["Wait", "Merge"], "Wait"],
-    ["Merge #120 with a required check missing?", ["Wait", "Merge now"], ["Wait", "Merge"], "Wait"],
     ["Merge #120 after the conflict fix?", ["Merge now", "Wait"], ["Merge", "Wait"], "Merge now"],
   ])("%s shows in the merge card with its own answers", (words, options, labels, recommended) => {
     const { question, item } = withFacts({});
