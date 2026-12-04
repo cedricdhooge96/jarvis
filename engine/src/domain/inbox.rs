@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
 
+use super::cli_agent::AgentHooks;
 use super::flow::FlowLayer;
 use super::gateway::{DeviceId, DeviceName};
 use super::host::HostName;
@@ -316,6 +317,25 @@ pub(crate) fn keeps_worktrees(inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the agent tool's own hooks run in the sessions Jarvis starts (issue #107, "Agent
+/// tool hooks in Jarvis sessions"): the newest taken `settings` doc's `agentHooks` (the doc a
+/// whole layer, as for [`keeps_worktrees`]), else off, so no hook makes a model call Jarvis
+/// cannot see or limit unless the user turned them on.
+#[must_use]
+pub(crate) fn agent_hooks(inbox: &BTreeMap<InboxId, InboxDoc>) -> AgentHooks {
+    let on = inbox
+        .iter()
+        .filter(|(_, doc)| doc.done_at().is_some())
+        .filter_map(|(id, doc)| match doc {
+            InboxDoc::Settings { agent_hooks, .. } => Some((doc.taking_order(id), *agent_hooks)),
+            _ => None,
+        })
+        .max_by(|(left, _), (right, _)| left.cmp(right))
+        .and_then(|(_, on)| on)
+        .unwrap_or(false);
+    if on { AgentHooks::On } else { AgentHooks::Off }
+}
+
 impl UsageRules {
     /// A threshold outside [`USAGE_PERCENT`], if one is.
     fn percent_out_of_range(self) -> Option<u8> {
@@ -568,6 +588,13 @@ pub enum InboxDoc {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         keep_worktrees: Option<bool>,
+        /// Agent tool hooks in Jarvis sessions (issue #107): on, the agent tool's hooks (a
+        /// plugin's commit review among them) run in every session Jarvis starts or resumes;
+        /// absent or false: each session turns them off ([`agent_hooks`]). Part of the same
+        /// whole layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        agent_hooks: Option<bool>,
         /// When the HUD wrote it.
         at: Timestamp,
         /// When Jarvis took it.
@@ -1282,9 +1309,10 @@ mod rules {
     use std::collections::BTreeMap;
 
     use super::{
-        CommandType, InboxDoc, InboxDocError, QUESTIONS_AT_ONCE, RATE_ASK_ABOVE, inbox_names_asset,
-        keeps_worktrees, questions_at_once, rate_ask_above,
+        CommandType, InboxDoc, InboxDocError, QUESTIONS_AT_ONCE, RATE_ASK_ABOVE, agent_hooks,
+        inbox_names_asset, keeps_worktrees, questions_at_once, rate_ask_above,
     };
+    use crate::domain::cli_agent::AgentHooks;
     use crate::domain::{AssetId, InboxId, QuestionId, Timestamp};
     use serde_json::{Value, json};
 
@@ -1598,6 +1626,38 @@ mod rules {
             taken(Value::Null, "2026-11-20T11:00:00.000Z"),
         );
         assert_eq!(questions_at_once(&inbox), QUESTIONS_AT_ONCE);
+    }
+
+    /// Issue #107: "Agent tool hooks in Jarvis sessions" is off until the newest taken
+    /// `settings` doc turns it on; a newer doc that names none turns it off again (the doc is
+    /// a whole layer), and a doc not taken yet changes nothing.
+    #[test]
+    fn agent_hooks_are_off_until_the_newest_doc_turns_them_on() {
+        let doc = |on: Value, at: &str, taken: bool| {
+            let done = if taken { json!(at) } else { Value::Null };
+            let mut entry = json!({"kind": "settings", "at": at, "doneAt": done, "note": null});
+            if !on.is_null() {
+                entry["agentHooks"] = on;
+            }
+            serde_json::from_value::<InboxDoc>(entry).unwrap()
+        };
+        let mut inbox = BTreeMap::new();
+        assert_eq!(agent_hooks(&inbox), AgentHooks::Off);
+        inbox.insert(
+            InboxId::new("1793353500000-settings-a").unwrap(),
+            doc(json!(true), "2026-11-20T10:00:00.000Z", true),
+        );
+        assert_eq!(agent_hooks(&inbox), AgentHooks::On);
+        inbox.insert(
+            InboxId::new("1793353550000-settings-c").unwrap(),
+            doc(json!(false), "2026-11-20T10:30:00.000Z", false),
+        );
+        assert_eq!(agent_hooks(&inbox), AgentHooks::On);
+        inbox.insert(
+            InboxId::new("1793353600000-settings-b").unwrap(),
+            doc(Value::Null, "2026-11-20T11:00:00.000Z", true),
+        );
+        assert_eq!(agent_hooks(&inbox), AgentHooks::Off);
     }
 
     /// Issue #114: "Keep worktrees after merge" is off until the newest taken `settings` doc

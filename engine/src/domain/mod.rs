@@ -156,7 +156,7 @@ pub use ids::{
     AssetId, BatchId, FlowId, IdError, InboxId, IssueNodeId, ItemId, OwnStepId, PrNodeId,
     QuestionId, RefNodeId, RepoName, ReviewerId, ThreadId, Timestamp,
 };
-pub(crate) use inbox::{Attachment, CommandType, Decision, inbox_names_asset};
+pub(crate) use inbox::{Attachment, CommandType, Decision, agent_hooks, inbox_names_asset};
 pub use inbox::{InboxDoc, InboxEntry, RowChoice, UsageRules};
 pub(crate) use item::unread_rating;
 pub use item::{Class, Item, ItemNumber, SessionActivity, StartChoice};

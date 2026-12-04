@@ -1317,7 +1317,13 @@ fn session_flags(
     }
     flags.extend([
         "--settings".to_owned(),
-        agent.session_settings(tier, lock, &permissions.rules, &permissions.deny),
+        agent.session_settings(
+            tier,
+            lock,
+            &permissions.rules,
+            &permissions.deny,
+            permissions.hooks,
+        ),
         "--permission-mode".to_owned(),
         mode_flag(permissions.mode).to_owned(),
     ]);
@@ -2175,7 +2181,7 @@ mod tests {
     use crate::domain::allow_list::SessionPermissions;
     use crate::domain::carry::examples::{item, rating, request, state};
     use crate::domain::cli_agent::CliAgent;
-    use crate::domain::cli_agent::SessionLock;
+    use crate::domain::cli_agent::{AgentHooks, SessionLock};
     use crate::domain::examples::cell;
     use crate::domain::examples::{flow_with, setup_with};
     use crate::domain::item::Link;
@@ -2445,7 +2451,7 @@ mod tests {
 
     /// The session settings of `tier` with [`lock`].
     fn settings(tier: Option<Tier>) -> String {
-        CliAgent::Claude.session_settings(tier, &lock(), &[], &[])
+        CliAgent::Claude.session_settings(tier, &lock(), &[], &[], AgentHooks::Off)
     }
 
     /// Review Focus 1 (F9): every argv that starts or resumes a session holds `--settings`
@@ -2518,6 +2524,50 @@ mod tests {
                 settings["permissions"]["deny"][0], "Bash(git push:*)",
                 "{form}"
             );
+        }
+    }
+
+    /// Issue #107: with the machine's "Agent tool hooks in Jarvis sessions" off (the default),
+    /// every argv that starts or resumes a session turns the agent tool's hooks off in its
+    /// `--settings`, a plugin's commit review among them; on, it names no hooks key, so the
+    /// user's own settings decide.
+    #[test]
+    fn every_session_argv_turns_the_agent_tools_hooks_off_unless_the_setting_turns_them_on() {
+        let tier = cell("c2/high");
+        let worker = WorkerName::new("gh-17").unwrap();
+        let argvs = |permissions: &SessionPermissions| {
+            [
+                start_argv(&worker, tier, CliAgent::Claude, &lock(), permissions),
+                resume_argv(
+                    "s-1",
+                    &worker,
+                    Some(tier),
+                    CliAgent::Claude,
+                    &lock(),
+                    permissions,
+                )
+                .unwrap(),
+                relay_argv(
+                    "s-1",
+                    &worker,
+                    None,
+                    CliAgent::Claude,
+                    &lock(),
+                    permissions,
+                    &crate::domain::held_call::Grant::SafeAuto,
+                )
+                .unwrap(),
+            ]
+        };
+        let hooks_of = |argv: &[String]| {
+            let at = argv.iter().position(|arg| arg == "--settings").unwrap();
+            serde_json::from_str::<Value>(&argv[at + 1]).unwrap()["disableAllHooks"].clone()
+        };
+        for argv in argvs(&auto()) {
+            assert_eq!(hooks_of(&argv), Value::Bool(true), "{argv:?}");
+        }
+        for argv in argvs(&auto().with_hooks(AgentHooks::On)) {
+            assert_eq!(hooks_of(&argv), Value::Null, "{argv:?}");
         }
     }
 

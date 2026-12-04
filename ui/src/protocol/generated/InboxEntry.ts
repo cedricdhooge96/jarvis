@@ -279,6 +279,13 @@ questionsAtOnce?: number,
  */
 keepWorktrees?: boolean, 
 /**
+ * Agent tool hooks in Jarvis sessions (issue #107): on, the agent tool's hooks (a
+ * plugin's commit review among them) run in every session Jarvis starts or resumes;
+ * absent or false: each session turns them off ([`agent_hooks`]). Part of the same
+ * whole layer.
+ */
+agentHooks?: boolean, 
+/**
  * When the HUD wrote it.
  */
 at: Timestamp, 
