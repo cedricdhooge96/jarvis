@@ -19,7 +19,7 @@ use super::brainstorm::{self, BRAINSTORM_DONE};
 use super::claim::claimed_since;
 use super::commands::{OWNER_SKIP, stop_live};
 use super::design::has_pick;
-use super::follow::{MERGED, MERGED_SHOWN, PR_CLOSED};
+use super::follow::{MERGED, MERGED_ON_GITHUB, MERGED_SHOWN, PR_CLOSED};
 use super::hold::{answered, held_by_the_batch};
 use super::ids::{InboxId, ItemId, QuestionId};
 use super::inbox::InboxDoc;
@@ -644,11 +644,11 @@ fn keep_merged(item: &mut Item, was: &Item, live: &HudState, mode: CarryMode) ->
     true
 }
 
-/// Whether `was` is `done` on a merge of this batch: a [`MERGED`], [`MERGED_SHOWN`] or
-/// [`CHERRY_PICK_MERGED`] line at or after `began_at`.
+/// Whether `was` is `done` on a merge of this batch: a [`MERGED`], [`MERGED_SHOWN`],
+/// [`MERGED_ON_GITHUB`] or [`CHERRY_PICK_MERGED`] line at or after `began_at`.
 fn merged_in_the_batch(was: &Item, began_at: Option<u64>) -> bool {
     was.class == Class::Done
-        && [MERGED, MERGED_SHOWN, CHERRY_PICK_MERGED]
+        && [MERGED, MERGED_SHOWN, MERGED_ON_GITHUB, CHERRY_PICK_MERGED]
             .iter()
             .any(|line| was.has_line_since(line, began_at))
 }

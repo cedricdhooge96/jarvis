@@ -666,23 +666,23 @@ struct SubIssues {
 }
 
 impl EpicNode {
-    /// The sub-issues the token can see, in GitHub's order.
-    fn children(&self) -> impl Iterator<Item = &EpicNode> {
-        self.sub_issues
-            .iter()
-            .flat_map(|sub_issues| sub_issues.nodes.iter().flatten())
-    }
-
-    fn is_cut(&self) -> bool {
-        self.sub_issues
-            .as_ref()
-            .is_some_and(|sub_issues| sub_issues.page_info.has_next_page)
+    fn listed(&self) -> Listed {
+        Listed {
+            key: IssueKey {
+                repo: self.repository.name_with_owner.clone(),
+                number: self.number,
+            },
+            title: self.title.clone(),
+            state: self.state,
+            updated_at: self.updated_at.clone(),
+        }
     }
 }
 
-/// The epic, its sub-issues and theirs, each once, but those the token cannot see
-/// (`epicItems`). A level with more than one
-/// page fails the read: a silently cut epic would run part of the work.
+/// The epic and its own sub-issues, each once, but those the token cannot see (`epicItems`).
+/// One level only (issue #133): a sub-issue's own sub-issues, often in other repositories,
+/// are not the epic's work and never join its batch. More than one page of sub-issues fails
+/// the read: a silently cut epic would run part of the work.
 async fn read_epic(
     client: &GithubClient,
     reference: &str,
@@ -701,34 +701,20 @@ async fn read_epic(
     let Some(epic) = answer.data.and_then(|data| data.repository?.issue) else {
         return Err(ReadError::Permanent(format!("{reference} is not an issue")));
     };
-    let mut levels = std::iter::once(&epic).chain(epic.children());
-    if let Some(cut) = levels.find(|node| node.is_cut()) {
+    let Some(sub_issues) = epic.sub_issues.as_ref() else {
+        return Ok(vec![epic.listed()]);
+    };
+    if sub_issues.page_info.has_next_page {
         return Err(ReadError::Permanent(format!(
             "{}#{} has more than 50 sub-issues; use a project or list scope",
-            cut.repository.name_with_owner, cut.number
+            epic.repository.name_with_owner, epic.number
         )));
     }
-    let nodes = std::iter::once(&epic).chain(
-        epic.children()
-            .flat_map(|child| std::iter::once(child).chain(child.children())),
-    );
     let mut seen = BTreeSet::new();
-    Ok(nodes
-        .filter(|node| {
-            seen.insert(IssueKey {
-                repo: node.repository.name_with_owner.clone(),
-                number: node.number,
-            })
-        })
-        .map(|node| Listed {
-            key: IssueKey {
-                repo: node.repository.name_with_owner.clone(),
-                number: node.number,
-            },
-            title: node.title.clone(),
-            state: node.state,
-            updated_at: node.updated_at.clone(),
-        })
+    Ok(std::iter::once(&epic)
+        .chain(sub_issues.nodes.iter().flatten())
+        .map(EpicNode::listed)
+        .filter(|listed| seen.insert(listed.key.clone()))
         .collect())
 }
 

@@ -2,8 +2,8 @@ use super::*;
 use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::design_check::{CheckOutcome, Compared, CopyOrigin, DesignVerdict};
 use crate::domain::follow::{
-    BOARD_READS_DONE, MERGE_FOLLOW_UP_WAITS, MERGED, MERGED_SHOWN, PR_CLOSED, PR_CLOSED_ISSUE_DONE,
-    PR_IS_A_DRAFT, fix_round_ended,
+    BOARD_READS_DONE, MERGED, MERGED_SHOWN, PR_CLOSED, PR_CLOSED_ISSUE_DONE, PR_IS_A_DRAFT,
+    fix_round_ended,
 };
 use crate::domain::item::RoundCause;
 use crate::domain::item::{GateWord, Gates, Item, Pr, WaitOwner};
@@ -504,18 +504,16 @@ fn the_dispatch_writes_and_clears_a_pr_rows_gate_wait() {
     assert_eq!(item_of(&next).next.as_deref(), Some(""));
 }
 
-/// The dispatch's gate line never covers a line that says more: a draft, a follow-up
-/// that waits for its read.
+/// The dispatch's gate line never covers a line that says more: a draft.
 #[test]
 fn the_dispatch_keeps_a_pr_rows_own_line() {
     let (mut state, inbox) = unlisted();
-    state.items.get_mut(&item_id("acme-demo-15")).unwrap().next =
-        Some(MERGE_FOLLOW_UP_WAITS.to_owned());
+    state.items.get_mut(&item_id("acme-demo-15")).unwrap().next = Some(PR_IS_A_DRAFT.to_owned());
 
     let next = apply_at(&state, &inbox, &result(START, WorkOutcome::Settled))
         .map_or(state, |patch| patch.state.unwrap());
 
-    assert_eq!(item_of(&next).next.as_deref(), Some(MERGE_FOLLOW_UP_WAITS));
+    assert_eq!(item_of(&next).next.as_deref(), Some(PR_IS_A_DRAFT));
 }
 
 /// Ledger minor: a `repoSettings` doc before a resumed Run's Board commit sends no read:
@@ -1419,9 +1417,41 @@ fn a_closed_or_open_read_over_a_done_row_is_done() {
     }
 }
 
+/// Issue #133: a merge on GitHub ends the Item at once, with no question: the PR is read
+/// before the start card's Yes (or never listed), and the Item must not wait for a card that
+/// never comes. Nothing of GitHub is touched (no card move, no close, no cherry-pick).
 #[test]
-fn a_merged_read_before_the_gate_waits_for_it() {
+fn a_merged_read_before_the_gate_ends_the_item_with_no_question() {
     let (state, _) = in_review();
+    let inbox = BTreeMap::new();
+
+    let patch = apply_at(&state, &inbox, &case("merged")).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(item_of(&next).class, Class::Done);
+    assert_eq!(item_of(&next).next.as_deref(), Some(""));
+    let lines = lines_of(&next, "acme-demo-15");
+    assert!(
+        lines.contains(&"merged on GitHub: done".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.contains(&MERGED.to_owned()),
+        "no follow-up: {lines:?}"
+    );
+    assert_eq!(patch.work, Vec::<Work>::new(), "no card move, no Part of");
+    assert_eq!(apply_at(&next, &inbox, &case("merged")), None, "once");
+}
+
+/// Issue #133 (frontend-5493): an Item the batch blocked itself kept its block when its PR
+/// merged on GitHub, so it showed BLOCKED beside a merged PR.
+#[test]
+fn a_merged_read_of_a_blocked_item_before_the_gate_ends_it() {
+    let (mut state, _) = in_review();
+    let it = state.items.get_mut(&item_id("acme-demo-15")).unwrap();
+    it.class = Class::Blocked;
+    it.next = Some("PR closed without a merge".to_owned());
+    it.worker.as_mut().unwrap().state = WorkerState::Failed;
     let inbox = BTreeMap::new();
 
     let next = apply_at(&state, &inbox, &case("merged"))
@@ -1429,9 +1459,9 @@ fn a_merged_read_before_the_gate_waits_for_it() {
         .state
         .unwrap();
 
-    assert_eq!(item_of(&next).class, Class::InReview);
-    assert_eq!(item_of(&next).next.as_deref(), Some(MERGE_FOLLOW_UP_WAITS));
-    assert_eq!(apply_at(&next, &inbox, &case("merged")), None, "once");
+    assert_eq!(item_of(&next).class, Class::Done);
+    assert_eq!(item_of(&next).next.as_deref(), Some(""));
+    assert!(lines_of(&next, "acme-demo-15").contains(&"merged on GitHub: done".to_owned()));
 }
 
 #[test]
@@ -4606,7 +4636,12 @@ fn show_only_merged_is_done_with_no_follow_up() {
     it.worker.as_mut().unwrap().state = WorkerState::Working;
     it.worker.as_mut().unwrap().id = Some("job-1".to_owned());
 
-    let work = super::super::merged_line_only(&item_id("acme-demo-15"), &mut it, None, &now());
+    let work = super::super::merged_line_only(
+        (&item_id("acme-demo-15"), &mut it),
+        MERGED_SHOWN,
+        None,
+        &now(),
+    );
 
     assert_eq!(it.class, Class::Done);
     assert_eq!(it.cherry_pick_of, None);
@@ -5348,10 +5383,10 @@ fn settings_reads_name_a_run_blocked_items_pr() {
     );
 }
 
-/// Before the first Yes a merged read does not overwrite why the Item is blocked (which
-/// would stop its reads): the Yes reads it again.
+/// Issue #133: before the first Yes a merged read ends an Item the batch blocked itself (it
+/// used to keep the block and wait for a Yes that may never come), with its own line.
 #[test]
-fn a_merged_read_before_the_yes_keeps_the_block() {
+fn a_merged_read_before_the_yes_ends_the_block() {
     let (mut state, mut inbox) = blocked_on_pr_31();
     state
         .items
@@ -5360,7 +5395,12 @@ fn a_merged_read_before_the_yes_keeps_the_block() {
         .worker = None;
     inbox.retain(|_, doc| !matches!(doc, InboxDoc::Answer { .. }));
 
-    assert_eq!(on_board(&state, &inbox, &merged_of(31, &[15])), None);
+    let next = on_board(&state, &inbox, &merged_of(31, &[15]))
+        .and_then(|patch| patch.state)
+        .unwrap();
+
+    assert_eq!(item_of(&next).class, Class::Done);
+    assert!(lines_of(&next, "acme-demo-15").contains(&"merged on GitHub: done".to_owned()));
 }
 
 // Plan 3B Task 7, 3B-U3: an escalation in a fix round stays on its PR.

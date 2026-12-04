@@ -29,22 +29,6 @@
                     "state": "OPEN",
                     "repository": {
                       "nameWithOwner": "acme/demo"
-                    },
-                    "subIssues": {
-                      "pageInfo": {
-                        "hasNextPage": false
-                      },
-                      "nodes": [
-                        null,
-                        {
-                          "number": 302,
-                          "title": "Export headers",
-                          "state": "OPEN",
-                          "repository": {
-                            "nameWithOwner": "acme/demo"
-                          }
-                        }
-                      ]
                     }
                   }
                 ]
