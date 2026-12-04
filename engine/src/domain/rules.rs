@@ -4697,7 +4697,9 @@ fn followed(
         merge_method: flow.merge_method(),
         merge_ask: flow.merge_asks(),
         bound: bound.as_deref(),
-        asked: pr_merge::asked_on(&next, inbox, id, &facts.head),
+        // A "Merge without a reviewer" newer than the cards asked on the head asks MERGE? again.
+        asked: pr_merge::asked_on(&next, inbox, id, &facts.head)
+            && !pr_merge::waived_after_the_ask(&next, id, item, &facts.head),
         open_confirm: pr_merge::open_confirm_evidence(&next, inbox, id, &facts.head),
         no_checks_seen,
         nothing_tested: checks::nothing_tested(&setup),

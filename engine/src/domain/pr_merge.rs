@@ -213,6 +213,39 @@ pub(crate) fn waived_review(item: &Item, head12: &str) -> bool {
     item.has_line_since(&without_reviewer_line(head12), None)
 }
 
+/// Whether the user's newest "Merge without a reviewer" on `head12` of Item `id` (`item`) is
+/// newer than every merge card asked on that head (issue #141): a card asked before it (answered
+/// Wait, say) does not answer it, so its read asks MERGE? again. Each answer writes its own
+/// [`without_reviewer_line`] and the card it makes is asked after that line, so one answer asks
+/// one card and a later read asks none. No card on the head: false (the head is not asked yet).
+#[must_use]
+pub(crate) fn waived_after_the_ask(
+    state: &HudState,
+    id: &ItemId,
+    item: &Item,
+    head12: &str,
+) -> bool {
+    let line = without_reviewer_line(head12);
+    let Some(waived) = item
+        .history
+        .iter()
+        .rev()
+        .find_map(|(at, written)| (*written == line).then_some(*at))
+    else {
+        return false;
+    };
+    let base = ask_prefix(id, head12);
+    state
+        .questions
+        .iter()
+        .filter(|(qid, question)| {
+            is_merge_ask(qid, question) && ask_base(qid, id).as_deref() == Some(base.as_str())
+        })
+        .map(|(_, question)| u64::try_from(question.asked_at().epoch_millis()).unwrap_or_default())
+        .max()
+        .is_some_and(|asked| waived > asked)
+}
+
 /// The line of a merge the write guard held.
 #[must_use]
 pub(crate) fn would_merge(number: u32, head12: &str) -> String {
