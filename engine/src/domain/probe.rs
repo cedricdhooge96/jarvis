@@ -26,6 +26,11 @@ pub(crate) const GONE_CLOSED: &str = "closed";
 /// The `next` of an Item that left the scope while its issue is open.
 pub(crate) const GONE_LEFT_THE_SCOPE: &str = "left the scope";
 
+/// The lead of the line of an Item that ends because it left the board's rows, before how it
+/// ended (`done`, [`GONE_CLOSED`], [`GONE_LEFT_THE_SCOPE`]): its clean up counts from this line
+/// (`clean_up::sent_at`; bounded resources, Task 3).
+pub(crate) const GONE_FROM_THE_BOARD: &str = "gone from the board: ";
+
 /// What one probe line is about: an Item of the scope, or a blocker of an On Hold Item.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProbeKey {

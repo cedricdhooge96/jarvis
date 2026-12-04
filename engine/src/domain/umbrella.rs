@@ -162,6 +162,13 @@ pub(crate) fn closed_umbrella(n: u32) -> String {
     format!("closed umbrella #{n}")
 }
 
+/// Whether `line` is a [`closed_umbrella`] line, of any umbrella.
+#[must_use]
+pub(crate) fn is_closed_umbrella(line: &str) -> bool {
+    line.strip_prefix("closed umbrella #")
+        .is_some_and(|number| number.parse::<u32>().is_ok())
+}
+
 /// The line of an umbrella close the write guard held: "would close umbrella #<n>".
 #[must_use]
 pub(crate) fn would_close_umbrella(n: u32) -> String {

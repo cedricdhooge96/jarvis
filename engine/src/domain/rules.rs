@@ -180,7 +180,8 @@ use super::pr_facts::{MergeMethod, PrBasis, PrFacts, PrRead, hud_of_with};
 use super::pr_merge::{self, BranchDeletion, MergeAsk, MergeOrder, MergeOutcome};
 use super::pr_template;
 use super::probe::{
-    BoardChange, GONE_CLOSED, GONE_LEFT_THE_SCOPE, GoneAs, PrKey, followed_prs, reads_its_pr,
+    BoardChange, GONE_CLOSED, GONE_FROM_THE_BOARD, GONE_LEFT_THE_SCOPE, GoneAs, PrKey,
+    followed_prs, reads_its_pr,
 };
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
@@ -2325,22 +2326,44 @@ pub(crate) const COULD_NOT_START: &str = "worker could not start: ";
 const NOT_TRUSTED_LINE: &str = "worker could not start: Workspace not trusted";
 
 /// Whether Item `item`'s last start ended refused as not trusted ([`WorkerEvent::Untrusted`]:
-/// `claude` ran no session), with no start failed or taken back since (its line, or
+/// `claude` ran no session), with no start failed, taken back or landed since (its line, or
 /// `start_taken_back_at`): the one case where an end cleans up the Item's own worktree while it
 /// has no own Worker (Ruling R7, `clean_up::others_of`). A failed or taken-back start's `--bg`
 /// may have run; the sweep, which reads the real rows, takes those.
 pub(crate) fn refused_untrusted(item: &Item) -> bool {
     item.start_taken_back_at.is_none()
-        && item
-            .history
-            .values()
-            .rev()
-            .find(|line| {
-                line.starts_with(COULD_NOT_START)
+        && newest_start_outcome(item).is_some_and(|line| line == NOT_TRUSTED_LINE)
+}
+
+/// Whether Item `item`'s last start may have run a session Jarvis never saw (Ruling R7): it was
+/// taken back (`start_taken_back_at`), or its newest start outcome is a failed start, a stop
+/// that took it back or a dev server that took it back, not one `claude` refused as not trusted
+/// and not a start that landed since ([`worker_line`] or an adoption). Its `--bg` may have run,
+/// so no end cleans up its worktree: the sweep, which reads the real rows, does.
+pub(crate) fn start_may_have_run(item: &Item) -> bool {
+    item.start_taken_back_at.is_some()
+        || newest_start_outcome(item).is_some_and(|line| {
+            line != NOT_TRUSTED_LINE
+                && (line.starts_with(COULD_NOT_START)
                     || line.starts_with(STOP_TOOK_BACK)
-                    || line.starts_with(DEV_SERVER_DOWN)
+                    || line.starts_with(DEV_SERVER_DOWN))
+        })
+}
+
+/// The newest line of `item` that says how a start of its Worker ended: it could not start
+/// (refused as not trusted too), a stop or a down dev server took it back, or it landed
+/// (`worker <name> started`, `worker <name> adopted`).
+fn newest_start_outcome(item: &Item) -> Option<&String> {
+    item.history.values().rev().find(|line| {
+        line.starts_with(COULD_NOT_START)
+            || line.starts_with(STOP_TOOK_BACK)
+            || line.starts_with(DEV_SERVER_DOWN)
+            || line.strip_prefix("worker ").is_some_and(|rest| {
+                rest.ends_with(" started")
+                    || rest.contains(" started on :")
+                    || rest.ends_with(" adopted")
             })
-            .is_some_and(|line| line == NOT_TRUSTED_LINE)
+    })
 }
 
 /// A result of a batch's I/O, sent to the actor: the batch it belongs to and what it came to.
@@ -3610,7 +3633,9 @@ fn pr_read(
             }
             let mut work = Vec::new();
             if ends {
-                // Bounded resources, Task 3: this end cleans up too, a live Worker stopped first.
+                // Bounded resources, Task 3: this end cleans up too, a live Worker stopped first;
+                // its line is where the clean up counts from (`clean_up::sent_at`).
+                item.add_line(now, follow::PR_UNREAD_ISSUE_DONE.to_owned());
                 work.extend(skip_clean_up(state, id, item, ctx));
                 item.class = Class::Done;
                 item.next = Some(String::new());
@@ -3939,7 +3964,6 @@ fn merged_read(
             ));
         } else {
             // Bounded resources, Task 3: this end cleans up too.
-            item.add_once(now, pr_merge::CHERRY_PICK_MERGED.to_owned(), began_at);
             work.extend(ended_merge_clean_up((state, inbox), id, item, ctx));
         }
         item.add_once(now, pr_merge::CHERRY_PICK_MERGED.to_owned(), began_at);
@@ -4354,12 +4378,16 @@ fn workers_clean_up(
 /// Remove): its name (`gh-<n>`, or `gh-<n>-cherry-pick` on a cherry-pick: the Worker of the
 /// cherry-pick PR, P1 Task 16; never an Agent's), its job id when the Item's Worker is still
 /// that Worker, and the PR's last pushed head. None for an Item with no Worker of its own (an
-/// Agent's worktree is one of `clean_up::others_of`).
+/// Agent's worktree is one of `clean_up::others_of`), and for an own Worker that is not live
+/// whose last start may have run unseen ([`start_may_have_run`]: a failed or taken-back start
+/// it was kept `failed` after): its worktree is the sweep's, which reads the real rows
+/// (bounded resources, Ruling R7).
 pub(crate) fn clean_up_work(id: &ItemId, item: &Item, force: bool) -> Option<Work> {
     let worker = item
         .worker
         .as_ref()
-        .filter(|worker| worker.role.is_none())?;
+        .filter(|worker| worker.role.is_none())
+        .filter(|worker| worker.state.is_live() || !start_may_have_run(item))?;
     Some(Work::CleanUp {
         item: id.clone(),
         name: WorkerName::of_item_as(item, None)?,
@@ -13976,7 +14004,14 @@ fn end_gone(
             next.items.insert(id.clone(), item);
             continue;
         }
-        if gone.contains_key(id) {
+        if let Some(how) = gone.get(id) {
+            // The end's line, where its clean up counts from (`clean_up::sent_at`).
+            let ended = match how {
+                GoneAs::Done => "done",
+                GoneAs::Closed => GONE_CLOSED,
+                GoneAs::LeftScope => GONE_LEFT_THE_SCOPE,
+            };
+            item.add_line(now, format!("{GONE_FROM_THE_BOARD}{ended}"));
             // Before `start_taken_back_at` goes: a start taken back keeps its own worktree
             // for the sweep (Ruling R7).
             work.extend(skip_clean_up(state, id, &mut item, ctx));

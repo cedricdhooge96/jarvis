@@ -8,6 +8,7 @@ use super::*;
 use crate::domain::batch_remove;
 use crate::domain::batch_report::LEAVE_IT_BLOCKED;
 use crate::domain::clean_up::{self, CleanUp, leftovers};
+use crate::domain::flow_step::FlowStep;
 use crate::domain::follow::{BOARD_READS_DONE, MERGED_ON_GITHUB, MERGED_SHOWN};
 use crate::domain::item::Pr;
 use crate::domain::log_purge::SessionLogs;
@@ -749,4 +750,152 @@ fn an_item_gone_from_the_scope_cleans_up() {
         "{:?}",
         leftovers(&cleaned)
     );
+}
+
+/// `ended`, the state an end path committed (its clean up in flight), after an engine restart:
+/// the same batch's resumed Board commit with `rows`.
+fn resumed_after(ended: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, rows: Vec<Row>) -> Patch {
+    let board = resumed(rows, &[("acme-demo-15", "h1"), ("acme-demo-16", "h2")]);
+    apply_at(&reloaded(ended), inbox, &board).unwrap()
+}
+
+/// acme-demo-15's row read done, and acme-demo-16's.
+fn done_rows() -> Vec<Row> {
+    let mut done = row("acme/demo", 15);
+    done.class = Class::Done;
+    vec![done, row("acme/demo", 16)]
+}
+
+/// The engine died while `ended`'s clean up of `names` ran: the resumed batch sends it again,
+/// because the end's line says when it was sent (`clean_up::sent_at`).
+fn sent_again(
+    ended: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    rows: Vec<Row>,
+    names: &[&str],
+) {
+    assert_eq!(
+        ended.items[&item_id(ITEM)].step,
+        Some(FlowStep::CleanUp),
+        "its clean up runs"
+    );
+    let again = resumed_after(ended, inbox, rows);
+    let mut cleaned = cleaned_names(&again);
+    cleaned.sort_unstable();
+    assert_eq!(cleaned, names, "{:?}", again.work);
+}
+
+#[test]
+fn a_clean_up_the_engine_died_in_is_sent_again_after_a_failed_pr_read() {
+    let (state, inbox) = closed_while_done();
+    let ended = applied(&state, &inbox, &failed_read(), false)
+        .state
+        .unwrap();
+
+    sent_again(&ended, &inbox, done_rows(), &["gh-15"]);
+}
+
+#[test]
+fn a_clean_up_the_engine_died_in_is_sent_again_after_an_open_pr_whose_issue_is_done() {
+    let (state, inbox) = closed_while_done();
+    let read = super::pr_reads::open(super::pr_reads::open_case("a person's open thread"));
+    let ended = applied(&state, &inbox, &read, false).state.unwrap();
+
+    sent_again(&ended, &inbox, done_rows(), &["gh-15"]);
+}
+
+#[test]
+fn a_clean_up_the_engine_died_in_is_sent_again_after_a_cherry_pick_left_to_you() {
+    let (state, inbox) = cherry_picking();
+    let mut ended = state.clone();
+    in_agents_context(|ctx| {
+        let it = ended.items.get_mut(&item_id(ITEM)).unwrap();
+        super::super::left_to_you((&state, &inbox), (&item_id(ITEM), it), 38, ctx)
+    });
+
+    sent_again(&ended, &inbox, done_rows(), &["gh-15", "gh-15-cherry-pick"]);
+}
+
+#[test]
+fn a_clean_up_the_engine_died_in_is_sent_again_after_an_umbrella_close() {
+    let (mut state, inbox) = running();
+    let it = state.items.get_mut(&item_id(ITEM)).unwrap();
+    it.class = Class::Umbrella;
+    it.worker = None;
+    recorded(&mut state, "gh-15-plan");
+    let closed = result(
+        START,
+        WorkOutcome::IssueClosed {
+            item: item_id(ITEM),
+            number: 15,
+            outcome: Ok(crate::domain::WriteOutcome::Sent),
+        },
+    );
+    let ended = applied(&state, &inbox, &closed, false).state.unwrap();
+
+    sent_again(&ended, &inbox, done_rows(), &["gh-15-plan"]);
+}
+
+#[test]
+fn a_clean_up_the_engine_died_in_is_sent_again_after_an_item_left_the_board() {
+    let (state, inbox) = in_review();
+    let mut read = change(vec![row("acme/demo", 16)]);
+    read.gone = BTreeMap::from([(item_id(ITEM), GoneAs::LeftScope)]);
+    let ended = changed(&state, &inbox, read).state.unwrap();
+    assert!(
+        ended.items[&item_id(ITEM)]
+            .history
+            .values()
+            .any(|line| line == "gone from the board: left the scope")
+    );
+
+    sent_again(&ended, &inbox, vec![row("acme/demo", 16)], &["gh-15"]);
+}
+
+/// Ruling R7 (review I2): a fix start on an Item with a PR that failed keeps its Worker
+/// `failed` with no job id, and its `--bg` may have run. At any later end (a skip, a merge) its
+/// own worktree is left to the sweep: no clean up of it, and the Item still ends (no step
+/// waits for a clean up that is never sent). Once a later start lands, the end cleans it up
+/// again.
+#[test]
+fn a_failed_fix_start_on_an_item_with_a_pr_sends_no_clean_up_at_its_end() {
+    let (mut state, inbox) = in_review();
+    let it = state.items.get_mut(&item_id(ITEM)).unwrap();
+    let worker = it.worker.as_mut().unwrap();
+    worker.id = None;
+    worker.state = WorkerState::Working;
+    let failed = applied(&state, &inbox, &start_failed(), false)
+        .state
+        .unwrap();
+    let worker = failed.items[&item_id(ITEM)].worker.clone().unwrap();
+    assert_eq!((worker.state, worker.id), (WorkerState::Failed, None));
+
+    let skip = skipped(&failed, &inbox, false);
+    assert!(clean_ups(&skip).is_empty(), "{:?}", skip.work);
+    let ended = skip.state.unwrap();
+    let it = &ended.items[&item_id(ITEM)];
+    assert_eq!(it.class, Class::Skipped);
+    assert_ne!(it.step, Some(FlowStep::CleanUp));
+    assert!(super::super::clean_ups_ended(
+        &ended,
+        &item_id(ITEM),
+        it,
+        false
+    ));
+    assert_eq!(leftovers(&ended), [(item_id(ITEM), named("gh-15"))]);
+
+    let merge = applied(&failed, &inbox, &merged_of(31, &[15]), false);
+    assert!(clean_ups(&merge).is_empty(), "{:?}", merge.work);
+    let merged = merge.state.unwrap();
+    let it = &merged.items[&item_id(ITEM)];
+    assert_eq!(it.class, Class::Done);
+    assert_ne!(it.step, Some(FlowStep::CleanUp));
+
+    // A start that landed since: the end cleans its worktree up again.
+    let mut landed = failed.clone();
+    landed.items.get_mut(&item_id(ITEM)).unwrap().add_line(
+        &Timestamp::new("2026-11-01T12:30:00.000Z").unwrap(),
+        "worker gh-15 started".to_owned(),
+    );
+    assert_eq!(cleaned_names(&skipped(&landed, &inbox, false)), ["gh-15"]);
 }

@@ -6,7 +6,9 @@
 //! Item, with its Questions. An Item with a live Worker keeps more: the Run's own Class and
 //! what the Worker wrote (Review Focus 3). The step record (`step_strip::keep_step`) carries
 //! the Item's copy of its flow and its marks (P4 Task 4); a new batch that makes an Item a first
-//! start again drops them, so that start takes a new copy (D3).
+//! start again drops them, so that start takes a new copy (D3). An Item that ended while its
+//! clean up runs keeps itself whole over the same batch's read again, so a resumed batch can
+//! send that clean up again (`keep_cleaning_up`; bounded resources, Task 3).
 //! The previous Run is the store's own `hud` state. The text's hash decides, not
 //! `updatedAt <= ratedAt`, which a label change breaks.
 
@@ -19,6 +21,7 @@ use super::brainstorm::{self, BRAINSTORM_DONE};
 use super::claim::claimed_since;
 use super::commands::{OWNER_SKIP, stop_live};
 use super::design::has_pick;
+use super::flow_step::FlowStep;
 use super::follow::{MERGED, MERGED_ON_GITHUB, MERGED_SHOWN, PR_CLOSED};
 use super::hold::{answered, held_by_the_batch};
 use super::ids::{InboxId, ItemId, QuestionId};
@@ -548,7 +551,7 @@ fn waits_on_its_branch(was: &Item) -> bool {
 
 /// Whether `was` stands over the fresh `item` by a rule of its own, in this order, the rest of
 /// the carry not applying: the user's skip, a Research or Brainstorm end, the hold's Worker, a
-/// cherry-pick, a merge, an end without a PR (issue #90).
+/// cherry-pick, a merge, an end without a PR (issue #90), an end whose clean up runs.
 fn keep_whole(item: &mut Item, was: &Item, live: &HudState, mode: CarryMode) -> bool {
     keep_owner_skip(item, was, live, mode)
         || keep_research(item, was, live, mode)
@@ -557,6 +560,24 @@ fn keep_whole(item: &mut Item, was: &Item, live: &HudState, mode: CarryMode) -> 
         || keep_cherry_pick(item, was)
         || keep_merged(item, was, live, mode)
         || keep_done_without_pr(item, was, live, mode)
+        || keep_cleaning_up(item, was, mode)
+}
+
+/// An Item `was` that ended (`done`, `skipped` or left blocked) and whose clean up runs or waits
+/// for its card ([`FlowStep::CleanUp`]) over the fresh `item` ([`CarryMode::Live`] only, bounded
+/// resources Task 3): it keeps its Class, Worker, PR, step and history over any row, so a
+/// resumed batch sends again the clean up the engine died in (`rules::clean_ups_again` reads the
+/// Worker's worktree from it). Once the clean up ends the step goes, and the board's word holds.
+fn keep_cleaning_up(item: &mut Item, was: &Item, mode: CarryMode) -> bool {
+    let ended = matches!(was.class, Class::Done | Class::Skipped) || was.left_blocked;
+    if mode != CarryMode::Live || !ended || was.step != Some(FlowStep::CleanUp) {
+        return false;
+    }
+    if was.tier.is_some() {
+        keep_rating(item, was);
+    }
+    keep_worker(item, was);
+    true
 }
 
 /// An Item `was` this batch ended done without a PR (issue #90, `rules::no_commits`) over the

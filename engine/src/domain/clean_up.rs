@@ -59,6 +59,7 @@ use super::question::{CleanUpFacts, CleanUpFile, FileChange, Question};
 use super::rating::is_branch_name;
 use super::repo_setup::copied_in;
 use super::rules::Work;
+use super::umbrella;
 use super::worker::WorkerName;
 
 /// What the clean up of a worktree came to.
@@ -963,9 +964,11 @@ pub fn retried(name: &WorkerName) -> String {
 
 /// The key (epoch ms) of the newest line that sent worktree `name`'s clean up of `item`: a
 /// merge line (`merged`, the cherry-pick PR's, a merge only shown or one GitHub ended before
-/// the Yes), a skip's (P3 Task 6), a PR closed while its issue reads done, "left blocked by you"
-/// (bounded resources, Task 3) or a [`retried`] line of `name`; none before any. Its end is
-/// counted from there ([`ended_of`]), in any Run.
+/// the Yes), a skip's (P3 Task 6), each end line of bounded resources Task 3 (a PR closed or
+/// not read while its issue reads done, a PR that stays open, a cherry-pick PR left to you, a
+/// closed umbrella, an Item gone from the board, "left blocked by you") or a [`retried`] line
+/// of `name`; none before any. Its end is counted from there ([`ended_of`]), in any Run, and a
+/// resumed batch sends again a clean up sent since its start (`rules::clean_ups_again`).
 #[must_use]
 pub(crate) fn sent_at(item: &Item, name: &WorkerName) -> Option<u64> {
     let retry = retried(name);
@@ -978,11 +981,16 @@ pub(crate) fn sent_at(item: &Item, name: &WorkerName) -> Option<u64> {
                 follow::MERGED_SHOWN,
                 follow::MERGED_ON_GITHUB,
                 follow::PR_CLOSED_ISSUE_DONE,
+                follow::PR_UNREAD_ISSUE_DONE,
                 pr_merge::CHERRY_PICK_MERGED,
                 super::commands::OWNER_SKIP,
                 super::batch_report::LEFT_BLOCKED_LINE,
             ]
             .contains(&line.as_str())
+                || follow::is_pr_stays_open(line)
+                || pr_merge::is_left_to_you(line)
+                || umbrella::is_closed_umbrella(line)
+                || line.starts_with(super::probe::GONE_FROM_THE_BOARD)
                 || **line == retry
         })
         .map(|(key, _)| *key)
