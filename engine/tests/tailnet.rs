@@ -843,6 +843,46 @@ fn an_engine_that_starts_on_reads_tailscale() {
     });
 }
 
+/// Task 15: an engine that starts with the Remote HUD off removes Jarvis's own handler, the one
+/// a cut-off engine left in Tailscale (here its old loopback one: the port the store holds). The
+/// user's handler at another path stays. `remote.check` runs after the start's removal on the
+/// one Tailscale task, so its reply says the removal is done.
+#[test]
+fn an_engine_that_starts_off_removes_jarviss_own_leftover_handler() {
+    let site = Site::new();
+    drop(site.engine());
+    site.tailnet
+        .user_handler(443, "/", &format!("http://127.0.0.1:{}", site.port))
+        .user_handler(443, "/notes", "http://127.0.0.1:3000");
+    let mut engine = site.engine();
+
+    let reply = engine.call(json!({"type": "remote.check"}));
+
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(site.serve_writes(), [off_argv()]);
+    assert_eq!(
+        site.handlers(),
+        [("/notes".to_owned(), "http://127.0.0.1:3000".to_owned())]
+    );
+    assert_eq!(engine.gateway()["tailscale"]["serve"]["kind"], "off");
+}
+
+/// Task 15: a handler at `/` that is not Jarvis's stays at the start, and no `serve` call
+/// changes Tailscale.
+#[test]
+fn an_engine_that_starts_off_leaves_the_users_handler_at_root() {
+    let site = Site::new();
+    drop(site.engine());
+    site.tailnet.user_handler(443, "/", "http://127.0.0.1:3000");
+    let mut engine = site.engine();
+
+    let reply = engine.call(json!({"type": "remote.check"}));
+
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(site.serve_writes(), Vec::<Vec<String>>::new());
+    assert_eq!(site.handlers().len(), 1);
+}
+
 /// `GET /` through the fake's proxy: the body.
 #[cfg(unix)]
 fn get_index(port: u16) -> String {

@@ -1730,9 +1730,12 @@ impl Actor {
     /// the engine must stop.
     pub(super) fn run(mut self, mut requests: mpsc::Receiver<Inbound>) -> Ended {
         self.resume();
-        // D9: Tailscale is read at the start while the Remote HUD is on.
+        // D9: Tailscale is read at the start while the Remote HUD is on. With it off, a
+        // handler of Jarvis's own that a cut-off engine left there goes (Task 15).
         if self.store.gateway().settings.enabled {
             self.read_tailscale(None);
+        } else {
+            self.remove_our_old_handler();
         }
         while let Some(inbound) = requests.blocking_recv() {
             let handled = match inbound {
@@ -3205,6 +3208,14 @@ impl Actor {
             gateway_port: port,
             served: matches!(self.live.gateway.serve, ServeView::On { .. }),
         }
+    }
+
+    /// Asks the Tailscale task to remove Jarvis's own serve handler, when Tailscale holds one
+    /// while the Remote HUD is off. It judges the handler by the rule of `remote.off`.
+    fn remove_our_old_handler(&mut self) {
+        self.update_channel(self.tailnet.channel());
+        let judge = self.judge();
+        let _ = self.remote.send(RemoteCommand::RemoveOurs { judge });
     }
 
     /// Reads Tailscale (D9): its status, and Jarvis's serve handler while the Remote HUD is
