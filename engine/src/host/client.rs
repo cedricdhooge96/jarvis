@@ -36,9 +36,11 @@ use tokio::task::JoinHandle;
 use super::launcher::Launcher;
 use super::protocol::{
     Auth, CommandCall, Exec, HELPER_PROTOCOL, HelperErrorCode, HelperReply, HelperRequest,
-    LOGIN_ENV_WARNING, MAX_LINE_BYTES, Probe, StagedFile, Stream, TranscriptTail,
+    LOGIN_ENV_WARNING, MAX_LINE_BYTES, Probe, ProcInfo, StageInfo, StagedFile, Stream,
+    TranscriptTail,
 };
 use super::wsl::WslError;
+use crate::domain::room::Room;
 use crate::domain::tools::{SignInCode, Tool};
 use crate::helper::clones::CloneScan;
 use crate::helper::probe::ToolOverrides;
@@ -669,6 +671,74 @@ impl HostClient {
             .await?
         {
             HelperReply::Stage { paths, .. } => Ok(paths),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// What the host has free: the disk of each folder of `folders` (one left out when it
+    /// cannot be read; in WSL also the Windows drive of the distro's disk) and its memory.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`].
+    pub async fn room(&self, folders: &[PathBuf]) -> Result<Room, HostError> {
+        let folders = folders.to_vec();
+        match self.call(|id| HelperRequest::Room { id, folders }).await? {
+            HelperReply::Room { room, .. } => Ok(room),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// Each folder of the host's `<state dir>/attachments/`, with its bytes and newest change.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`].
+    pub async fn stages(&self) -> Result<Vec<StageInfo>, HostError> {
+        match self.call(|id| HelperRequest::Stages { id }).await? {
+            HelperReply::Stages { stages, .. } => Ok(stages),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// Deletes the host's `<state dir>/attachments/<folder>/` and all in it; a folder that is
+    /// not there is no error.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`]; refused for a folder outside `[A-Za-z0-9._-]` or a link.
+    pub async fn unstage(&self, folder: &str) -> Result<(), HostError> {
+        let folder = folder.to_owned();
+        match self
+            .call(|id| HelperRequest::Unstage { id, folder })
+            .await?
+        {
+            HelperReply::Purged { .. } => Ok(()),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// The bytes under each path of `paths`, in order, links never followed: none for a path
+    /// that is not there or whose walk ran past the request's 10 s.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`]; refused when a path is not in a scanned clone.
+    pub async fn sizes(&self, paths: &[PathBuf]) -> Result<Vec<Option<u64>>, HostError> {
+        let paths = paths.to_vec();
+        match self.call(|id| HelperRequest::Sizes { id, paths }).await? {
+            HelperReply::Sizes { bytes, .. } => Ok(bytes),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// The processes whose working folder is in one of `roots`, and whether the host could
+    /// look (a Windows host cannot: unknown, never none).
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`].
+    pub async fn procs(&self, roots: &[PathBuf]) -> Result<(Vec<ProcInfo>, bool), HostError> {
+        let roots = roots.to_vec();
+        match self.call(|id| HelperRequest::Procs { id, roots }).await? {
+            HelperReply::Procs {
+                procs, supported, ..
+            } => Ok((procs, supported)),
             other => Err(HostError::Unexpected(other.kind())),
         }
     }

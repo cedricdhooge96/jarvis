@@ -2,7 +2,8 @@
 //! on the Item's machine, in its Worker's worktree, that drives a headless browser with
 //! Playwright through the card's tests. Its work folder is made first in the helper's stage folder
 //! (`qa_run::run_folder`, as the design copies folder is), and each screenshot the answer names is
-//! read back from there (at most [`MAX_SHOT_BYTES`]) for the actor to store as an asset. The
+//! read back from there (at most [`MAX_SHOT_BYTES`]) for the actor to store as an asset; then the
+//! folder is deleted (`unstage`, helper 10), whatever the run came to. The
 //! prompt, schema, call and parse are `domain::qa_run`'s; this module makes the call and sends what
 //! it came to, as one [`WorkOutcome::QaRan`].
 //!
@@ -152,6 +153,7 @@ async fn ask(
         let answers = match read {
             Ok(result) if result.stopped_at_cost_cap() => {
                 tracing::info!(item = %order.item, cost_usd = result.cost_usd, "the automated QA run stopped at its cost cap");
+                unstage(&client, order).await;
                 return (Err(QA_RUN_COST_CAP_STOP.to_owned()), seen);
             }
             Ok(result) => answers_of(order, result),
@@ -174,10 +176,12 @@ async fn ask(
                 continue;
             }
         };
-        return match answers {
-            Ok(answers) => (Ok(with_shots(&client, order, &folder, answers).await), seen),
-            Err(reason) => (Err(reason), seen),
+        let ran = match answers {
+            Ok(answers) => Ok(with_shots(&client, order, &folder, answers).await),
+            Err(reason) => Err(reason),
         };
+        unstage(&client, order).await;
+        return (ran, seen);
     }
 }
 
@@ -196,6 +200,15 @@ async fn folder_on(client: &HostClient, order: &QaRunOrder) -> Result<PathBuf, S
         .and_then(|note| note.parent())
         .map(Path::to_path_buf)
         .ok_or_else(|| "the stage call named no path".to_owned())
+}
+
+/// Deletes the run's work folder on `client`'s host once its screenshots are read (bounded
+/// resources, Task 6): the screenshots are assets by now. A delete that fails is logged only:
+/// the run's result stands.
+async fn unstage(client: &HostClient, order: &QaRunOrder) {
+    if let Err(error) = client.unstage(&run_folder(&order.item, &order.at)).await {
+        tracing::info!(item = %order.item, %error, "the automated QA run's folder was not deleted");
+    }
 }
 
 /// The run's answers in `result`, logged with its cost as a rating's is; or why there are none:

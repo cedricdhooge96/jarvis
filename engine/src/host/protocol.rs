@@ -11,7 +11,9 @@
 //! and its later frames are still read), and a `clone`
 //! with one `exit` that carries the clone's `path`. Each runs an engine-owned recipe
 //! (`helper::install`, `helper::login`, `helper::clone`): the controller names only the tool,
-//! or the repository's owner and name, never an argv or an address. The helper protocol is versioned on its own ([`HELPER_PROTOCOL`]),
+//! or the repository's owner and name, never an argv or an address. Since helper 10 (bounded
+//! resources) `room`, `stages`, `sizes` and `procs` each answer one reply of their own name, and
+//! `unstage` a `purged`. The helper protocol is versioned on its own ([`HELPER_PROTOCOL`]),
 //! apart from the HUD's.
 
 use std::collections::BTreeMap;
@@ -22,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::Timestamp;
+use crate::domain::room::Room;
 use crate::domain::tools::{SignInCode, Tool};
 use crate::helper::clones::CloneScan;
 use crate::helper::probe::ToolOverrides;
@@ -41,8 +44,10 @@ use crate::helper::probe::ToolOverrides;
 /// `exit`'s `path`, the probe reply's `apiKey` and the auth reply's `claude.account`. 8 (issue
 /// #24): the probe looks on the interactive shell's `PATH`, and its reply's `pathFrom` and
 /// `startedWithoutShellPath`. 9 (issue #96): the `transcript` frame's `since`, and its reply's
-/// `tokens`, `since` and `countedTo`.
-pub const HELPER_PROTOCOL: u32 = 9;
+/// `tokens`, `since` and `countedTo`. 10 (bounded resources, Task 6): the `room`, `stages`,
+/// `unstage`, `sizes` and `procs` frames, what a machine has free and what Jarvis's folders and
+/// processes take.
+pub const HELPER_PROTOCOL: u32 = 10;
 
 /// What leads the warning of a helper whose login shell failed. The log's own time, level and
 /// target come before it on the line. It is the helper's note on its stderr, no reason its link
@@ -166,6 +171,43 @@ pub(crate) enum HelperRequest {
         folder: String,
         /// The files, written in order.
         files: Vec<StagedFile>,
+    },
+    /// The free disk under each folder and the machine's free memory. Answered `room`.
+    Room {
+        /// The controller's call id.
+        id: String,
+        /// The folders whose disks are read (the clone folders).
+        folders: Vec<PathBuf>,
+    },
+    /// Each folder under `<state dir>/attachments/`, with its size and last change. Answered
+    /// `stages`.
+    Stages {
+        /// The controller's call id.
+        id: String,
+    },
+    /// Deletes `<state dir>/attachments/<folder>` and all in it. Refused for a name `stage`
+    /// refuses and for a link; a folder that is not there is no error. Answered `purged`, with
+    /// the folder when it was there.
+    Unstage {
+        /// The controller's call id.
+        id: String,
+        /// The folder's name, `^[A-Za-z0-9._-]+$`, not `.` or `..`.
+        folder: String,
+    },
+    /// The bytes of the files under each path, links never followed. Refused unless every path
+    /// is absolute, has no `..` and is in a clone of the last scan. Answered `sizes`.
+    Sizes {
+        /// The controller's call id.
+        id: String,
+        /// The files or folders to measure.
+        paths: Vec<PathBuf>,
+    },
+    /// The processes whose working folder is one of `roots` or inside one. Answered `procs`.
+    Procs {
+        /// The controller's call id.
+        id: String,
+        /// The folders (Jarvis's worktrees).
+        roots: Vec<PathBuf>,
     },
     /// Starts a dev server (D19): any program, in a clone of the last scan, no shell. It is
     /// answered `started` once it runs and `exit` when it ends; its output is not streamed.
@@ -305,6 +347,41 @@ pub(crate) struct StagedFile {
     pub name: String,
     /// Its bytes, base64.
     pub base64: String,
+}
+
+/// One folder of the helper's stage folder, as a `stages` reply lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageInfo {
+    /// Its name.
+    pub folder: String,
+    /// The bytes of the files in it, links not followed.
+    pub bytes: u64,
+    /// The newest change of it or of anything in it, in milliseconds since 1970.
+    pub modified_ms: u64,
+}
+
+/// A process whose working folder is in a root, as a `procs` reply lists it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcInfo {
+    /// Its pid.
+    pub pid: u32,
+    /// The root its working folder is in, as the request named it.
+    pub root: PathBuf,
+    /// Its command line (Linux) or name (macOS). It can hold a secret: its `Debug` prints its
+    /// length only.
+    pub command: String,
+}
+
+impl std::fmt::Debug for ProcInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcInfo")
+            .field("pid", &self.pid)
+            .field("root", &self.root)
+            .field("command", &self.command.len())
+            .finish()
+    }
 }
 
 /// What a `transcript` reply says, and the call it names: the domain's, as the helper
@@ -503,6 +580,38 @@ pub(crate) enum HelperReply {
         /// The absolute path of each file, in the request's order.
         paths: Vec<PathBuf>,
     },
+    /// The answer to `room`.
+    Room {
+        /// The request's id.
+        id: String,
+        /// What the machine has free.
+        room: Room,
+    },
+    /// The answer to `stages`: each folder of the stage folder, in name order.
+    Stages {
+        /// The request's id.
+        id: String,
+        /// The folders.
+        stages: Vec<StageInfo>,
+    },
+    /// The answer to `sizes`, one per path in the request's order: none for a path that is not
+    /// there, cannot be read, or whose walk ran past the request's 10 s.
+    Sizes {
+        /// The request's id.
+        id: String,
+        /// The bytes under each path.
+        bytes: Vec<Option<u64>>,
+    },
+    /// The answer to `procs`.
+    Procs {
+        /// The request's id.
+        id: String,
+        /// Each process found, by pid.
+        procs: Vec<ProcInfo>,
+        /// The helper can read working folders on its OS (not on Windows): false means
+        /// unknown, never none.
+        supported: bool,
+    },
     /// The answer to `token`.
     Token {
         /// The request's id.
@@ -539,6 +648,11 @@ impl HelperRequest {
             | Self::Read { id, .. }
             | Self::Ports { id, .. }
             | Self::Stage { id, .. }
+            | Self::Room { id, .. }
+            | Self::Stages { id }
+            | Self::Unstage { id, .. }
+            | Self::Sizes { id, .. }
+            | Self::Procs { id, .. }
             | Self::Serve { id, .. }
             | Self::Command { id, .. }
             | Self::Install { id, .. }
@@ -569,6 +683,10 @@ impl HelperReply {
             Self::Read { .. } => "read",
             Self::Ports { .. } => "ports",
             Self::Stage { .. } => "stage",
+            Self::Room { .. } => "room",
+            Self::Stages { .. } => "stages",
+            Self::Sizes { .. } => "sizes",
+            Self::Procs { .. } => "procs",
             Self::Error { .. } => "error",
         }
     }
@@ -592,6 +710,10 @@ impl HelperReply {
             | Self::Read { id, .. }
             | Self::Ports { id, .. }
             | Self::Stage { id, .. }
+            | Self::Room { id, .. }
+            | Self::Stages { id, .. }
+            | Self::Sizes { id, .. }
+            | Self::Procs { id, .. }
             | Self::Token { id, .. }
             | Self::Error { id: Some(id), .. } => Some(id),
             Self::Error { id: None, .. } => None,
@@ -710,6 +832,31 @@ impl std::fmt::Debug for HelperReply {
                 .debug_struct("Stage")
                 .field("id", id)
                 .field("paths", paths)
+                .finish(),
+            Self::Room { id, room } => f
+                .debug_struct("Room")
+                .field("id", id)
+                .field("room", room)
+                .finish(),
+            Self::Stages { id, stages } => f
+                .debug_struct("Stages")
+                .field("id", id)
+                .field("stages", &stages.len())
+                .finish(),
+            Self::Sizes { id, bytes } => f
+                .debug_struct("Sizes")
+                .field("id", id)
+                .field("bytes", bytes)
+                .finish(),
+            Self::Procs {
+                id,
+                procs,
+                supported,
+            } => f
+                .debug_struct("Procs")
+                .field("id", id)
+                .field("procs", &procs.len())
+                .field("supported", supported)
                 .finish(),
             Self::Token { id, .. } => f
                 .debug_struct("Token")
@@ -1196,6 +1343,54 @@ mod tests {
             serde_json::from_value(json!({"claude": null, "gh": null, "git": null, "home": null}))
                 .unwrap();
         assert!(!old.api_key);
+    }
+
+    /// Helper 10 (bounded resources): the `room`, `stages`, `unstage`, `sizes` and `procs`
+    /// requests and replies, each read and written back as it came; `unstage` is answered
+    /// `purged`.
+    #[test]
+    fn the_helper_10_frames_round_trip() {
+        for wire in [
+            json!({"type": "room", "id": "r", "folders": ["/home/user/code"]}),
+            json!({"type": "stages", "id": "s"}),
+            json!({"type": "unstage", "id": "u", "folder": "qa-run-acme-demo-7-1"}),
+            json!({"type": "sizes", "id": "z", "paths": ["/home/user/code/acme-demo"]}),
+            json!({"type": "procs", "id": "p", "roots": ["/home/user/code/acme-demo"]}),
+        ] {
+            let request: HelperRequest = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+            assert_eq!(request.reply_id(), wire["id"].as_str());
+        }
+        for wire in [
+            json!({"type": "room", "id": "r", "room": {
+                "disks": [{"folder": "/home/user/code", "free": 10, "total": 20}],
+                "memory": {"available": 1, "total": 2, "pressureHigh": true}}}),
+            json!({"type": "room", "id": "r", "room": {"disks": [], "memory": null}}),
+            json!({"type": "stages", "id": "s", "stages": [
+                {"folder": "plan-acme-demo-7", "bytes": 8, "modifiedMs": 1_793_534_400_000_u64}]}),
+            json!({"type": "sizes", "id": "z", "bytes": [12, null]}),
+            json!({"type": "procs", "id": "p", "procs": [
+                {"pid": 7, "root": "/home/user/code/acme-demo", "command": "npm run dev"}],
+                "supported": true}),
+            json!({"type": "purged", "id": "u", "removed": []}),
+        ] {
+            let reply: HelperReply = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&reply).unwrap(), wire);
+            assert_eq!(
+                (reply.kind(), reply.call_id()),
+                (wire["type"].as_str().unwrap(), wire["id"].as_str())
+            );
+        }
+    }
+
+    /// A process's command line can hold a secret: a `{:?}` prints a count.
+    #[test]
+    fn a_procs_reply_never_shows_a_command_in_debug() {
+        let reply: HelperReply = serde_json::from_value(json!({"type": "procs", "id": "p",
+            "procs": [{"pid": 7, "root": "/r", "command": "deploy --token=abc123"}],
+            "supported": true}))
+        .unwrap();
+        assert!(!format!("{reply:?}").contains("abc123"), "{reply:?}");
     }
 
     /// Fix round 1 (M2): the pasted code of an `input` is never in a `{:?}`.

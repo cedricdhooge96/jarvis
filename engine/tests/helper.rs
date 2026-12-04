@@ -392,20 +392,22 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
 /// helper 8. Issue #74 changed what a `clone` does (a failed clone's half-made folder is removed
 /// before its `exit`), not a frame: engine 0.7.4, still helper 8. Helper 9 (issue #96: the
 /// `transcript` frame's `since`, its reply's `tokens`, `since` and `countedTo`) goes with engine 0.7.5. Issue #96 (the same frame's tokens now count the subagents' files too) goes with engine 0.7.6, still helper 9.
+/// Helper 10 (bounded resources: the `room`, `stages`, `unstage`, `sizes` and `procs` frames)
+/// keeps engine 0.7.6 until its release bumps it (the plan's Global Constraints).
 #[test]
-fn the_version_is_0_7_6_and_helper_9() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.6", 9));
+fn the_version_is_0_7_6_and_helper_10() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.6", 10));
 }
 
 #[test]
-fn hello_answers_protocol_9() {
+fn hello_answers_protocol_10() {
     let host = Host::new();
     let mut helper = host.helper(&[]);
     let reply = helper.ask(&json!({"type": "hello", "id": "h", "protocol": HELPER_PROTOCOL}));
     assert_eq!(
         reply,
         json!({
-            "type": "hello", "id": "h", "protocol": 9,
+            "type": "hello", "id": "h", "protocol": 10,
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH
         })

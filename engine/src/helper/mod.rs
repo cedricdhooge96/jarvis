@@ -9,7 +9,9 @@
 //! reviewer's too) the handlers of those frames (helper protocol 6), and `server` the stdio loop
 //! (whose probe also finds the command reviewers on the command `PATH`). Helper protocol 7
 //! (user-flow P5) adds `install`, `login` (with `input`) and `clone`, each an engine-owned
-//! recipe; they answer `refused` until P5 Tasks 3 to 5.
+//! recipe; they answer `refused` until P5 Tasks 3 to 5. Helper protocol 10 (bounded
+//! resources) adds `room` (`room`: free disk and memory, and `sizes`, what a folder takes),
+//! `stages` and `unstage` (`stage`) and `procs` (`procs`: the processes in Jarvis's folders).
 
 pub(crate) mod clone;
 pub mod clones;
@@ -21,7 +23,9 @@ pub(crate) mod login;
 pub mod login_env;
 pub(crate) mod ports;
 pub mod probe;
+pub(crate) mod procs;
 pub(crate) mod read;
+pub(crate) mod room;
 pub(crate) mod serve;
 pub mod server;
 #[cfg(unix)]

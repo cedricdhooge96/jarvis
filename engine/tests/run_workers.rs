@@ -4508,6 +4508,45 @@ fn run_automated_qa_prefills_the_card_and_the_answer_stays_the_users() {
     );
 }
 
+/// Bounded resources, Task 6: once the run's screenshots are read into assets, its work folder
+/// in the helper's stage folder is deleted.
+#[test]
+fn a_qa_run_folder_is_gone_after_its_shots_are_read() {
+    let site = Site::new();
+    let dev = DevServer::new(&site);
+    dev.on_every_serve();
+    let fake = fake();
+    site.qa_run_as("acme-demo-17", &json!({"tests": {}}));
+    let (mut engine, _) = planned(&site, &fake);
+
+    command(&mut engine, "1793534400020-command-r", "runAutomatedQa");
+
+    let ran = engine.until(|frame| newest_qa(frame).1["automated"]["kind"] == "done");
+    let (_, card) = newest_qa(&ran);
+    let shot = &card["tests"][0]["automated"]["screenshot"];
+    engine.send(&json!({"type": "asset.get", "req": "shot", "id": shot["id"]}));
+    let read = engine.reply_to("shot");
+    assert_eq!(
+        STANDARD
+            .decode(read["result"]["base64"].as_str().unwrap())
+            .unwrap(),
+        testkit_shot(),
+        "the screenshot was read before the folder went: {read}"
+    );
+    let attachments = site.path("state").join("jarvis-app").join("attachments");
+    let left: Vec<String> = std::fs::read_dir(&attachments)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("qa-run-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(site.qa_run_calls().len(), 1, "the run happened");
+}
+
 /// The bytes the fake writes as a screenshot (`fake-claude`'s `qa_run::SHOT`).
 fn testkit_shot() -> Vec<u8> {
     b"\xff\xd8fake-jpeg\xff\xd9".to_vec()

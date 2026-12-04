@@ -1,5 +1,7 @@
 //! The `stage` frame: attachment bytes written under
-//! `<state dir>/attachments/<folder>/<name>`, for a Worker's prompt to name (spec Section 8).
+//! `<state dir>/attachments/<folder>/<name>`, for a Worker's prompt to name (spec Section 8);
+//! since helper 10 (bounded resources) `stages`, each folder there with its size and last
+//! change, and `unstage`, one folder deleted (a QA run's once its screenshots are read).
 //!
 //! `<state dir>` is `$XDG_STATE_HOME/jarvis-app`, else `<home>/.local/state/jarvis-app`, on
 //! every host OS: the helper's own folder, not the engine's data folder.
@@ -13,7 +15,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use super::exec::Refusal;
-use crate::host::protocol::{HelperErrorCode, StagedFile};
+use super::room::walk;
+use crate::host::protocol::{HelperErrorCode, StageInfo, StagedFile};
 
 /// The helper's state folder: `$XDG_STATE_HOME/jarvis-app` when it is absolute (the XDG
 /// spec ignores a relative one), else `<home>/.local/state/jarvis-app`; none without either.
@@ -95,6 +98,76 @@ pub(crate) fn stage(
         .collect()
 }
 
+/// Answers a `stages` frame: each folder under `<state>/attachments`, in name order, with the
+/// bytes of its files and its newest change. A link, a file, or a name that is not UTF-8 is
+/// passed over; no stage folder is no folder.
+#[must_use]
+pub(crate) fn stages(state: &Path) -> Vec<StageInfo> {
+    let Ok(entries) = fs::read_dir(state.join("attachments")) else {
+        return Vec::new();
+    };
+    let mut stages: Vec<StageInfo> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let folder = entry.file_name().into_string().ok()?;
+            let walked = walk(&entry.path(), None)?;
+            let modified_ms = walked
+                .modified
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |since| {
+                    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+                });
+            Some(StageInfo {
+                folder,
+                bytes: walked.bytes,
+                modified_ms,
+            })
+        })
+        .collect();
+    stages.sort_by(|a, b| a.folder.cmp(&b.folder));
+    stages
+}
+
+/// Answers an `unstage` frame: deletes `<state>/attachments/<folder>` and all in it (a link
+/// inside is removed, never followed); the folder deleted, none when it was not there.
+///
+/// # Errors
+/// `refused` for a name `stage` refuses or a folder that is a link (or no folder); `io` when
+/// the delete fails.
+pub(crate) fn unstage(state: &Path, folder: &str) -> Result<Vec<PathBuf>, Refusal> {
+    if !is_stage_name(folder) {
+        return Err(Refusal::new(
+            HelperErrorCode::Refused,
+            format!("{folder:?} is not a name of [A-Za-z0-9._-]"),
+        ));
+    }
+    let path = state.join("attachments").join(folder);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(Refusal::new(
+                HelperErrorCode::Io,
+                format!("{}: {error}", path.display()),
+            ));
+        }
+        Ok(meta) if !meta.file_type().is_dir() => {
+            return Err(Refusal::new(
+                HelperErrorCode::Refused,
+                format!(
+                    "{}: not a folder (a link is never followed)",
+                    path.display()
+                ),
+            ));
+        }
+        Ok(_) => {}
+    }
+    fs::remove_dir_all(&path).map_err(|error| {
+        Refusal::new(HelperErrorCode::Io, format!("{}: {error}", path.display()))
+    })?;
+    Ok(vec![path])
+}
+
 /// Writes `bytes` as a new file at `path`, removing what is there first (a link itself,
 /// never its target). `create_new` refuses a link planted again in between, so a write
 /// never goes through one.
@@ -114,7 +187,8 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use std::ffi::OsStr;
 
-    use super::{is_stage_name, state_dir};
+    use super::{is_stage_name, stage, stages, state_dir, unstage};
+    use crate::host::protocol::{HelperErrorCode, StagedFile};
 
     #[test]
     fn the_state_dir_is_xdg_state_home_else_home_local_state() {
@@ -142,6 +216,88 @@ mod tests {
         }
         for bad in ["", ".", "..", "a/b", "a b", "ä", "a\\b"] {
             assert!(!is_stage_name(bad), "{bad}");
+        }
+    }
+
+    fn file(name: &str, base64: &str) -> StagedFile {
+        StagedFile {
+            name: name.to_owned(),
+            base64: base64.to_owned(),
+        }
+    }
+
+    #[test]
+    fn stages_lists_each_folder_with_its_size() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(stages(state.path()).is_empty(), "no stage folder yet");
+        // "aGVsbG8=" is 5 bytes, "eHl6" 3.
+        stage(
+            state.path(),
+            "qa-run-acme-demo-7-1",
+            &[file("a.png", "aGVsbG8=")],
+        )
+        .unwrap();
+        stage(
+            state.path(),
+            "plan-acme-demo-7",
+            &[file("p.md", "eHl6"), file("q.md", "aGVsbG8=")],
+        )
+        .unwrap();
+        std::fs::write(state.path().join("attachments").join("loose.txt"), b"x").unwrap();
+
+        let listed = stages(state.path());
+        let named: Vec<(&str, u64)> = listed
+            .iter()
+            .map(|info| (info.folder.as_str(), info.bytes))
+            .collect();
+        assert_eq!(
+            named,
+            [("plan-acme-demo-7", 8), ("qa-run-acme-demo-7-1", 5)]
+        );
+        assert!(listed.iter().all(|info| info.modified_ms > 0), "{listed:?}");
+    }
+
+    #[test]
+    fn unstage_deletes_the_folder_and_a_missing_one_is_no_error() {
+        let state = tempfile::tempdir().unwrap();
+        let paths = stage(
+            state.path(),
+            "qa-run-acme-demo-7-1",
+            &[file("a.png", "aGVsbG8=")],
+        )
+        .unwrap();
+        let folder = paths[0].parent().unwrap().to_path_buf();
+        assert_eq!(
+            unstage(state.path(), "qa-run-acme-demo-7-1").unwrap(),
+            std::slice::from_ref(&folder)
+        );
+        assert!(!folder.exists());
+        assert_eq!(
+            unstage(state.path(), "qa-run-acme-demo-7-1").unwrap(),
+            Vec::<std::path::PathBuf>::new(),
+            "nothing was there"
+        );
+    }
+
+    #[test]
+    fn unstage_refuses_a_name_outside_the_stage_folder() {
+        let state = tempfile::tempdir().unwrap();
+        let attachments = state.path().join("attachments");
+        std::fs::create_dir_all(attachments.join("a").join("b")).unwrap();
+        for bad in ["..", "a/b", "", "."] {
+            let error = unstage(state.path(), bad).unwrap_err();
+            assert_eq!(error.code, HelperErrorCode::Refused, "{bad:?}");
+        }
+        assert!(attachments.join("a").join("b").is_dir(), "nothing deleted");
+        #[cfg(unix)]
+        {
+            let kept = state.path().join("kept");
+            std::fs::create_dir(&kept).unwrap();
+            std::fs::write(kept.join("x"), b"x").unwrap();
+            std::os::unix::fs::symlink(&kept, attachments.join("linked")).unwrap();
+            let error = unstage(state.path(), "linked").unwrap_err();
+            assert_eq!(error.code, HelperErrorCode::Refused);
+            assert!(kept.join("x").is_file(), "a link is never followed");
         }
     }
 }

@@ -4,7 +4,7 @@
 //! scan's clones, the command `PATH` (read once, from `hello` on, `command::command_env`, with whether an API key is set there; a
 //! probe waits for it, as it looks for the tools and the command reviewers `codex` and
 //! `gemini` there, issue #24: the `PATH` it searched is the one their versions, login checks,
-//! token and sign-ins run with) and the running calls. It starts each `exec`, `serve` and `command` itself, so a `cancel` always
+//! token and sign-ins run with), in WSL the Windows drive of the distro's disk (found once, at the first `room`) and the running calls. It starts each `exec`, `serve` and `command` itself, so a `cancel` always
 //! finds a call that was started (a `command` or `serve` that waits for the command `PATH` is
 //! a pending request until then), each `install`'s recipe (`install`), each `login`'s sign-in (`login`, which takes the `input`s of its id) and each `clone`'s (`clone`, user-flow P5 D11). Slow work (a probe, a scan, a login check, a call) runs on
 //! its own task and comes back to the loop, which updates the state before the reply is
@@ -36,7 +36,7 @@ use super::command::{self, Begun};
 use super::exec::{self, Group, KillOnDrop, Limits, Refusal, Sink};
 use super::probe::{self, ProbedTool, ToolOverrides};
 use super::transcript::Transcripts;
-use super::{clone, install, login, ports, read, serve, stage, trust};
+use super::{clone, install, login, ports, procs, read, room, serve, stage, trust};
 use crate::domain::tools::{SignInCode, Tool};
 use crate::host::protocol::{
     Auth, ClaudeAuth, CommandCall, Exec, GhAuth, HELPER_PROTOCOL, HelperErrorCode, HelperReply,
@@ -118,6 +118,7 @@ where
         tasks: JoinSet::new(),
         transcripts: Arc::default(),
         command_path: Arc::default(),
+        windows_drive: Arc::default(),
     };
     let mut lines = LineReader::new(input, MAX_LINE_BYTES);
     let (result, writer) = loop {
@@ -226,6 +227,8 @@ struct Server {
     transcripts: Arc<Mutex<Transcripts>>,
     /// The command `PATH`, read once: from `hello` on, or at the first `command`.
     command_path: Arc<OnceCell<command::CommandEnv>>,
+    /// In WSL, the Windows drive of the distro's disk, read once at the first `room`.
+    windows_drive: Arc<OnceCell<Option<PathBuf>>>,
 }
 
 impl Server {
@@ -327,6 +330,11 @@ impl Server {
             } => self.read(id, path, max_bytes),
             HelperRequest::Ports { id, ports } => self.ports(id, ports),
             HelperRequest::Stage { id, folder, files } => self.stage(id, folder, files),
+            HelperRequest::Room { id, folders } => self.room(id, folders),
+            HelperRequest::Stages { id } => self.stages(id),
+            HelperRequest::Unstage { id, folder } => self.unstage(id, folder),
+            HelperRequest::Sizes { id, paths } => self.sizes(id, paths),
+            HelperRequest::Procs { id, roots } => self.procs(id, roots),
             HelperRequest::Transcript {
                 id,
                 session_id,
@@ -524,10 +532,7 @@ impl Server {
     /// `stage`: on the blocking pool, under this helper's state folder.
     fn stage(&mut self, id: String, folder: String, files: Vec<StagedFile>) {
         tracing::debug!(id, files = files.len(), "stage");
-        let state = stage::state_dir(
-            std::env::var_os("XDG_STATE_HOME").as_deref(),
-            std::env::home_dir().as_deref(),
-        );
+        let state = helper_state_dir();
         self.spawn_blocking_reply(id, move |id| {
             let Some(state) = state.filter(|state| state.to_str().is_some()) else {
                 // A reply carries paths as text.
@@ -540,6 +545,94 @@ impl Server {
             match stage::stage(&state, &folder, &files) {
                 Ok(paths) => HelperReply::Stage { id, paths },
                 Err(refusal) => refused(id, &refusal),
+            }
+        });
+    }
+
+    /// `room`: on a task a `cancel` can abort; in WSL the Windows drive of the distro's disk is
+    /// found once (`room::wsl_windows_drive`) and its room read at each request.
+    fn room(&mut self, id: String, folders: Vec<PathBuf>) {
+        tracing::debug!(id, folders = folders.len(), "room");
+        let drive = Arc::clone(&self.windows_drive);
+        self.spawn_pending(id.clone(), async move {
+            let drive = drive
+                .get_or_init(|| async {
+                    if in_wsl_at(Path::new(WSL_INTEROP)) {
+                        room::wsl_windows_drive().await
+                    } else {
+                        None
+                    }
+                })
+                .await
+                .clone();
+            let read =
+                tokio::task::spawn_blocking(move || room::room(&folders, drive.as_deref())).await;
+            let reply = match read {
+                Ok(room) => HelperReply::Room {
+                    id: id.clone(),
+                    room,
+                },
+                Err(failure) => error(
+                    Some(id.clone()),
+                    HelperErrorCode::Io,
+                    &format!("the room read failed: {failure}"),
+                ),
+            };
+            Finished::Reply { id, reply }
+        });
+    }
+
+    /// `stages`: on the blocking pool, under this helper's state folder.
+    fn stages(&mut self, id: String) {
+        tracing::debug!(id, "stages");
+        let state = helper_state_dir();
+        self.spawn_blocking_reply(id, move |id| {
+            let stages = state.as_deref().map(stage::stages).unwrap_or_default();
+            HelperReply::Stages { id, stages }
+        });
+    }
+
+    /// `unstage`: on the blocking pool, under this helper's state folder; answered `purged`.
+    fn unstage(&mut self, id: String, folder: String) {
+        tracing::debug!(id, "unstage");
+        let state = helper_state_dir();
+        self.spawn_blocking_reply(id, move |id| {
+            let Some(state) = state.filter(|state| state.to_str().is_some()) else {
+                return error(
+                    Some(id),
+                    HelperErrorCode::Io,
+                    "the helper has no state folder in UTF-8",
+                );
+            };
+            match stage::unstage(&state, &folder) {
+                Ok(removed) => HelperReply::Purged { id, removed },
+                Err(refusal) => refused(id, &refusal),
+            }
+        });
+    }
+
+    /// `sizes`: on the blocking pool, inside the last scan's clones, the walks sharing
+    /// [`room::SIZES_LIMIT`].
+    fn sizes(&mut self, id: String, paths: Vec<PathBuf>) {
+        tracing::debug!(id, paths = paths.len(), "sizes");
+        let clones = self.clones.clone();
+        self.spawn_blocking_reply(id, move |id| {
+            match room::sizes(&paths, &clones, room::SIZES_LIMIT) {
+                Ok(bytes) => HelperReply::Sizes { id, bytes },
+                Err(refusal) => refused(id, &refusal),
+            }
+        });
+    }
+
+    /// `procs`: on the blocking pool.
+    fn procs(&mut self, id: String, roots: Vec<PathBuf>) {
+        tracing::debug!(id, roots = roots.len(), "procs");
+        self.spawn_blocking_reply(id, move |id| {
+            let (procs, supported) = procs::procs(&roots);
+            HelperReply::Procs {
+                id,
+                procs,
+                supported,
             }
         });
     }
@@ -986,6 +1079,14 @@ impl Server {
             }
         }
     }
+}
+
+/// This helper's state folder (`stage::state_dir` of its environment).
+fn helper_state_dir() -> Option<PathBuf> {
+    stage::state_dir(
+        std::env::var_os("XDG_STATE_HOME").as_deref(),
+        std::env::home_dir().as_deref(),
+    )
 }
 
 /// A line as a request, or why it is none, with the line's `id` when it has one: the

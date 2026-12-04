@@ -74,10 +74,12 @@ workspace = true
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 directories = "6"
 
-# The helper kills a call's whole process group: std has no `killpg`, rustix has a safe one.
+# The helper kills a call's whole process group: std has no `killpg`, rustix has a safe one;
+# `fs` for `statvfs`, a disk's free room (helper 10).
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", features = ["process"] }
+rustix = { version = "1.1.6", features = ["fs", "process"] }
 
-# On Windows a call runs in a job object, which takes its children with it.
+# On Windows a call runs in a job object, which takes its children with it; the storage and
+# system-information features read a disk's and the memory's free room (helper 10).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
