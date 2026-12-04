@@ -5158,12 +5158,18 @@ fn merge_asked(
             approval_facts(number, facts, merge_method, ask, &next, inbox, id),
             now,
         ),
+        MergeAsk::CheckHeld(red) => pr_merge::check_held_choice(
+            id,
+            red,
+            approval_facts(number, facts, merge_method, ask, &next, inbox, id),
+            now,
+        ),
         MergeAsk::CherryPick => {
             let item = next.items.get(id)?;
             let branch = pr_merge::cherry_pick_branch_of(item).unwrap_or_default();
             pr_merge::cherry_pick_confirm(id, number, branch, &facts.head, now)
         }
-        MergeAsk::Confirm { .. } => {
+        MergeAsk::Confirm { .. } | MergeAsk::AfterConflictFix { .. } => {
             let method = pr_merge::method_of(merge_method, facts.merge_methods).ok()?;
             let qa = qa::facts_of(&next, inbox, id);
             pr_merge::confirm_choice(id, number, facts, method, ask, qa, now)

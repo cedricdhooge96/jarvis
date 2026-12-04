@@ -6,8 +6,14 @@
 //! [`ci_card`] in its place, issue #152, which also asks an approved PR that waited on CI for over
 //! an hour, [`CiCause`]; an open card whose words changed is asked again,
 //! [`open_confirm_evidence`]; one whose words hold takes a later read's facts in place,
-//! [`refresh_open_confirm`]), the missing-approvals and no-review `choice`s bound to a head, each carrying the same facts so the HUD shows it in the MERGE? card (issue #134)
-//! (Rulings 3A-P4, 3A-P10), the merge method ([`method_of`]), the order the poll's merge job runs
+//! [`refresh_open_confirm`], which refreshes any open merge `choice` of the head), the
+//! missing-approvals and no-review `choice`s bound to a head, each carrying the same facts so the
+//! HUD shows it in the MERGE? card (issue #134) (Rulings 3A-P4, 3A-P10), and, with the same
+//! facts, the question about a check that holds a merge the reviews allow ([`check_held_choice`]:
+//! "Merge #n with <check> red?" for a check GitHub does not require, `UNSTABLE`; "Merge #n with a
+//! required check missing?" for `BLOCKED` with checks that ran and no review missing) and MERGE?
+//! worded "after the conflict fix" ([`MergeAsk::AfterConflictFix`]: the Setup's merge ask off
+//! does not merge a head Jarvis's own conflict fix made, unwatched), the merge method ([`method_of`]), the order the poll's merge job runs
 //! ([`MergeOrder`], [`recheck`]) and its lines.
 //!
 //! The engine merges nothing the user did not allow on that head (spec, Anti-goals; §5.6):
@@ -85,6 +91,18 @@ pub(crate) enum MergeAsk {
     /// A cherry-pick PR ready under `cherryPickMerge: ask` (3A-U1): the `confirm`
     /// [`cherry_pick_confirm`].
     CherryPick,
+    /// A check holds the merge although the reviews pass (issue #134): these checks are red and
+    /// GitHub does not require them (`UNSTABLE`), or, with none named, GitHub holds the PR
+    /// (`BLOCKED`) with no check red or running and no review missing: a required check that
+    /// never reported. The `choice` [`check_held_choice`].
+    CheckHeld(Vec<String>),
+    /// The head is a conflict fix's own result, so a merge ask that is off still asks (issue
+    /// #134): MERGE? worded [`AFTER_CONFLICT_FIX`], with the flags of [`MergeAsk::Confirm`] all
+    /// off but "Nothing tested this change.".
+    AfterConflictFix {
+        /// As [`MergeAsk::Confirm`]'s.
+        nothing_tested: bool,
+    },
     /// MERGE? (spec §5.6): every head the rules read ready asks [`confirm_choice`] first.
     Confirm {
         /// No review decision, no approval on the head, nobody awaited: "You are the only
@@ -232,6 +250,13 @@ pub(crate) fn readiness(
 ) -> Readiness {
     let no_checks = ran_no_checks(facts);
     let green = facts.gates[1] || no_checks;
+    if let Some(held) = check_held(facts, design) {
+        return if bound == Some(facts.head.as_str()) {
+            Readiness::Ready
+        } else {
+            Readiness::Ask(MergeAsk::CheckHeld(held))
+        };
+    }
     if facts.draft
         || facts.mergeable != Mergeable::Mergeable
         || facts.merge_state == MergeStateStatus::Dirty
@@ -267,11 +292,7 @@ pub(crate) fn readiness(
             MissingApprovals::Wait | MissingApprovals::GithubRules => Readiness::Wait,
         };
     }
-    let settled = facts.unresolved.is_empty()
-        && facts.answered.is_empty()
-        && facts.resolvable.is_empty()
-        && !facts.threads_truncated
-        && facts.changes_requested.is_empty();
+    let settled = threads_settled(facts);
     // A reviewer still awaited holds it, however many others approved.
     if facts.review.is_none() && facts.awaiting.is_empty() && settled {
         if facts.approved_on_head.is_empty() {
@@ -289,6 +310,43 @@ pub(crate) fn readiness(
         };
     }
     Readiness::Wait
+}
+
+/// Whether no thread and no requested change is left on the PR of `facts`.
+fn threads_settled(facts: &PrFacts) -> bool {
+    facts.unresolved.is_empty()
+        && facts.answered.is_empty()
+        && facts.resolvable.is_empty()
+        && !facts.threads_truncated
+        && facts.changes_requested.is_empty()
+}
+
+/// The checks that hold a merge GitHub itself would take (issue #134): `Some` with the red
+/// checks' names (`UNSTABLE`: they are not required) or with none (`BLOCKED` by a branch rule
+/// with checks that ran, none red or running, and no review missing: a required check that never
+/// reported), for a PR that is not a draft, `MERGEABLE`, with no check running and its reviews settled (an
+/// approved head, or a repository that asks no review and awaits nobody). The user decides on
+/// it: [`MergeAsk::CheckHeld`]. None for any other PR.
+fn check_held(facts: &PrFacts, design: GateWord) -> Option<Vec<String>> {
+    let reviewed = (facts.gates[2] && facts.review.is_some())
+        || (facts.review.is_none() && facts.awaiting.is_empty() && threads_settled(facts));
+    if facts.draft
+        || facts.mergeable != Mergeable::Mergeable
+        || facts.checks.pending > 0
+        || facts.checks_truncated
+        || !matches!(design, GateWord::Ok | GateWord::Na)
+        || !reviewed
+    {
+        return None;
+    }
+    match facts.merge_state {
+        MergeStateStatus::Unstable if !facts.failing.is_empty() => Some(facts.failing.clone()),
+        // Zero checks are the CI card's and "No checks ran."'s, read twice before they ask.
+        MergeStateStatus::Blocked if facts.failing.is_empty() && !ran_no_checks(facts) => {
+            Some(Vec::new())
+        }
+        _ => None,
+    }
 }
 
 /// `method`'s word, as the Setup writes it and the [`no_method`] line names it.
@@ -399,6 +457,13 @@ pub(crate) fn drop_open_asks(
     });
 }
 
+/// At most this many red checks are named in [`check_held_choice`]'s question; more read
+/// "<n> checks".
+const MAX_NAMED_RED: usize = 3;
+
+/// The words after "Merge #<p> " of a MERGE? card on a conflict fix's own result (issue #134).
+pub(crate) const AFTER_CONFLICT_FIX: &str = "after the conflict fix";
+
 /// The "Merge #<p> without the approval of <who>?" `choice` of Item `item` (spec "The merge"):
 /// wait or merge now, recommended wait; the evidence names who approved the head. It carries
 /// the MERGE? card's facts (`merge`, issue #134), so the HUD shows it inside that card.
@@ -410,13 +475,16 @@ pub(crate) fn missing_approvals_choice(
     now: &Timestamp,
 ) -> Question {
     let who: Vec<&str> = who.iter().map(String::as_str).collect();
-    choice(
+    let names: Vec<&str> = merge.approved_by.iter().map(String::as_str).collect();
+    let evidence = format!("{} approved {}", listed(&names), merge.head);
+    merge_choice(
         item,
         format!(
             "Merge #{} without the approval of {}?",
             merge.pr,
             listed(&who)
         ),
+        evidence,
         ["Wait for their approval", "Merge now without them"],
         merge,
         now,
@@ -429,34 +497,76 @@ pub(crate) fn missing_approvals_choice(
 #[must_use]
 pub(crate) fn no_review_choice(item: &ItemId, merge: MergeFacts, now: &Timestamp) -> Question {
     let names: Vec<&str> = merge.approved_by.iter().map(String::as_str).collect();
-    choice(
+    let evidence = format!("{} approved {}", listed(&names), merge.head);
+    merge_choice(
         item,
         format!(
             "#{} needs no review here. Merge it with {}' approval?",
             merge.pr,
             listed(&names)
         ),
+        evidence,
         ["Wait for a review", "Merge now"],
         merge,
         now,
     )
 }
 
-fn choice(
+/// The "Merge #<p> with <checks> red?" `choice` of Item `item` (issue #134), or, with no check
+/// named (`red` empty), "Merge #<p> with a required check missing?": wait (recommended) or merge
+/// now; the evidence says what GitHub reports. It carries the MERGE? card's facts, as the asks
+/// about an approval do.
+#[must_use]
+pub(crate) fn check_held_choice(
+    item: &ItemId,
+    red: &[String],
+    merge: MergeFacts,
+    now: &Timestamp,
+) -> Question {
+    let names: Vec<&str> = red.iter().map(String::as_str).collect();
+    let (question, evidence) = if names.is_empty() {
+        (
+            format!("Merge #{} with a required check missing?", merge.pr),
+            format!(
+                "GitHub holds #{} on {}: no check is red or running and no review is missing.",
+                merge.pr, merge.head
+            ),
+        )
+    } else {
+        let said = if names.len() > MAX_NAMED_RED {
+            format!("{} checks", names.len())
+        } else {
+            listed(&names)
+        };
+        (
+            format!("Merge #{} with {said} red?", merge.pr),
+            format!(
+                "{} red on {}; GitHub does not require {}.",
+                listed(&names),
+                merge.head,
+                if names.len() == 1 { "it" } else { "them" }
+            ),
+        )
+    };
+    merge_choice(item, question, evidence, [WAIT, MERGE_NOW], merge, now)
+}
+
+/// A merge `choice` whose first option is the recommended one.
+fn merge_choice(
     item: &ItemId,
     question: String,
+    evidence: String,
     options: [&str; 2],
     merge: MergeFacts,
     now: &Timestamp,
 ) -> Question {
-    let names: Vec<&str> = merge.approved_by.iter().map(String::as_str).collect();
     Question::Choice {
         item: Some(item.clone()),
         repo: None,
         question,
         recommended: Some(options[0].to_owned()),
         why: None,
-        evidence: format!("{} approved {}", listed(&names), merge.head),
+        evidence,
         options: options.map(str::to_owned).to_vec(),
         notes: None,
         draft: None,
@@ -490,7 +600,10 @@ pub(crate) fn confirm_choice(
     Question::Choice {
         item: Some(item.clone()),
         repo: None,
-        question: format!("Merge #{pr}?"),
+        question: match ask {
+            MergeAsk::AfterConflictFix { .. } => format!("Merge #{pr} {AFTER_CONFLICT_FIX}?"),
+            _ => format!("Merge #{pr}?"),
+        },
         recommended: Some(MERGE_NOW.to_owned()),
         why: None,
         evidence: confirm_evidence(&facts.head, method, ask),
@@ -549,9 +662,11 @@ pub(crate) fn confirm_evidence(head12: &str, method: MergeMethod, ask: &MergeAsk
             no_checks,
             nothing_tested,
         } => (*only_check, *no_checks, *nothing_tested),
-        MergeAsk::MissingApprovals(_) | MergeAsk::NoReview | MergeAsk::CherryPick => {
-            (false, false, false)
-        }
+        MergeAsk::AfterConflictFix { nothing_tested } => (false, false, *nothing_tested),
+        MergeAsk::MissingApprovals(_)
+        | MergeAsk::NoReview
+        | MergeAsk::CherryPick
+        | MergeAsk::CheckHeld(_) => (false, false, false),
     };
     let lead = if no_checks {
         "No conflict on"
@@ -610,8 +725,28 @@ fn open_confirm<'a>(
         })
 }
 
-/// Final review 1: the open MERGE? card of Item `item` on `head12` (the one
-/// [`open_confirm_evidence`] reads) takes the facts a later read of the same head brings in
+/// The id of Item `item`'s open merge `choice` on `head12` that carries the card's facts and no
+/// answer was taken for: MERGE?, or a question about an approval, a check or a conflict fix
+/// (issue #134).
+fn open_merge_choice(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &ItemId,
+    head12: &str,
+) -> Option<QuestionId> {
+    let base = ask_prefix(item, head12);
+    state.questions.iter().find_map(|(id, question)| {
+        (matches!(question, Question::Choice { merge: Some(_), .. })
+            && is_merge_ask(id, question)
+            && ask_base(id, item).as_deref() == Some(base.as_str())
+            && !answered(id, question, inbox))
+        .then(|| id.clone())
+    })
+}
+
+/// Final review 1, issue #134: the open merge card of Item `item` on `head12` (MERGE?, the one
+/// [`open_confirm_evidence`] reads, or a question about an approval, a check or a conflict fix)
+/// takes the facts a later read of the same head brings in
 /// place: the size of the change, the passed checks, who approved, and `qa`, where the Item's
 /// manual QA stands now. Its id, its words and its method stay, so nothing is asked again and
 /// no notify goes out; the card's evidence still decides a re-ask ([`confirm_evidence`]).
@@ -623,7 +758,7 @@ pub(crate) fn refresh_open_confirm(
     facts: &PrFacts,
     qa: Option<QaFacts>,
 ) -> bool {
-    let Some(id) = open_confirm(state, inbox, item, &facts.head).map(|(id, _)| id.clone()) else {
+    let Some(id) = open_merge_choice(state, inbox, item, &facts.head) else {
         return false;
     };
     let Some(Question::Choice {
@@ -1356,8 +1491,8 @@ mod tests {
     use super::*;
     use crate::domain::flow::FollowSettings;
     use crate::domain::item::History;
-    use crate::domain::pr_facts::PrRead;
     use crate::domain::pr_facts::examples::read_of_case;
+    use crate::domain::pr_facts::{CheckCounts, PrRead};
     use crate::domain::question::QaState;
 
     fn open(name: &str) -> PrFacts {
@@ -1447,8 +1582,8 @@ mod tests {
         blocked.gates[0] = false;
         assert_eq!(
             readiness(&blocked, GateWord::Na, defaults(), None),
-            Readiness::Wait,
-            "GitHub's rules block it"
+            Readiness::Ask(MergeAsk::CheckHeld(Vec::new())),
+            "GitHub's rules block it: a required check that never reported (issue #134)"
         );
     }
 
@@ -1692,6 +1827,135 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    /// `facts` as GitHub reads a PR whose red check `lint` is not required.
+    fn unstable(facts: &mut PrFacts) {
+        facts.merge_state = MergeStateStatus::Unstable;
+        facts.failing = vec!["lint".to_owned()];
+        facts.checks.fail = 1;
+        facts.gates[1] = false;
+    }
+
+    /// Issue #134: a red check GitHub does not require asks the user; a "Merge now" bound to the
+    /// head merges; nothing asks while a check runs, on a draft or a PR with no review yet.
+    #[test]
+    fn a_red_check_github_does_not_require_asks_and_a_bound_head_merges() {
+        let mut facts = open("ready to merge");
+        unstable(&mut facts);
+        assert_eq!(
+            readiness(&facts, GateWord::Na, defaults(), None),
+            Readiness::Ask(MergeAsk::CheckHeld(vec!["lint".to_owned()]))
+        );
+        assert_eq!(
+            readiness(&facts, GateWord::Na, defaults(), Some("aaaaaaaaaaaa")),
+            Readiness::Ask(MergeAsk::CheckHeld(vec!["lint".to_owned()])),
+            "another head's answer binds nothing"
+        );
+        assert_eq!(
+            readiness(&facts, GateWord::Na, defaults(), Some(&facts.head)),
+            Readiness::Ready
+        );
+        let mut running = facts.clone();
+        running.checks.pending = 1;
+        let mut draft = facts.clone();
+        draft.draft = true;
+        let mut unreviewed = facts.clone();
+        unreviewed.gates[2] = false;
+        let mut conflicting = facts;
+        conflicting.mergeable = Mergeable::Conflicting;
+        for (why, facts) in [
+            ("a check runs", running),
+            ("a draft", draft),
+            ("no approval", unreviewed),
+            ("a conflict", conflicting),
+        ] {
+            assert_eq!(
+                readiness(&facts, GateWord::Na, defaults(), Some(&facts.head)),
+                Readiness::Wait,
+                "{why}"
+            );
+        }
+    }
+
+    /// Issue #134: `BLOCKED` with the reviews done and no check red or running is a check that
+    /// never reported; a head with a check red stays with the Worker.
+    #[test]
+    fn a_blocked_pr_with_the_reviews_done_asks_about_the_missing_check() {
+        let mut facts = open("ready to merge");
+        facts.merge_state = MergeStateStatus::Blocked;
+        facts.gates[0] = false;
+        assert_eq!(
+            readiness(&facts, GateWord::Na, defaults(), None),
+            Readiness::Ask(MergeAsk::CheckHeld(Vec::new()))
+        );
+        assert_eq!(
+            readiness(&facts, GateWord::Na, defaults(), Some(&facts.head)),
+            Readiness::Ready
+        );
+        let mut red = facts.clone();
+        red.failing = vec!["lint".to_owned()];
+        red.gates[1] = false;
+        assert_eq!(
+            readiness(&red, GateWord::Na, defaults(), None),
+            Readiness::Wait,
+            "a red check GitHub requires waits for its fix"
+        );
+        let mut none_ran = facts.clone();
+        none_ran.checks = CheckCounts::default();
+        assert_eq!(
+            readiness(&none_ran, GateWord::Na, defaults(), None),
+            Readiness::Wait,
+            "zero checks are the CI card's, and \"No checks ran.\"'s"
+        );
+        let mut review_missing = facts;
+        review_missing.gates[2] = false;
+        assert_eq!(
+            readiness(&review_missing, GateWord::Na, defaults(), None),
+            Readiness::Wait
+        );
+    }
+
+    #[test]
+    fn the_check_choices_name_the_check_and_carry_the_cards_facts() {
+        let item = ItemId::new("acme-demo-15").unwrap();
+        let now = Timestamp::from_epoch_millis(0);
+        let ask = |red: &[&str]| {
+            let red: Vec<String> = red.iter().map(|name| (*name).to_owned()).collect();
+            check_held_choice(&item, &red, approved_facts(31, "313131313131"), &now)
+        };
+        let Question::Choice {
+            question,
+            options,
+            recommended,
+            evidence,
+            merge,
+            ..
+        } = ask(&["lint"])
+        else {
+            panic!()
+        };
+        assert_eq!(question, "Merge #31 with lint red?");
+        assert_eq!(options, ["Wait", "Merge now"]);
+        assert_eq!(recommended.as_deref(), Some("Wait"));
+        assert_eq!(
+            evidence,
+            "lint red on 313131313131; GitHub does not require it."
+        );
+        assert_eq!(merge.map(|facts| facts.pr), Some(31));
+        let question = |red: &[&str]| match ask(red) {
+            Question::Choice { question, .. } => question,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            question(&["lint", "build"]),
+            "Merge #31 with lint and build red?"
+        );
+        assert_eq!(
+            question(&["a", "b", "c", "d"]),
+            "Merge #31 with 4 checks red?"
+        );
+        assert_eq!(question(&[]), "Merge #31 with a required check missing?");
     }
 
     #[test]

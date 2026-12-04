@@ -140,4 +140,20 @@ describe("the MERGE? card (board 6.1)", () => {
     expect(card.answers.map(({ label }) => label)).toEqual(["Wait for a review", "Merge"]);
     expect(card.answers.map(({ text }) => text)).toEqual(["Wait for a review", "Merge now"]);
   });
+
+  // Issue #134: a check that is red or missing, and a merge right after a conflict fix.
+  test.each([
+    ["Merge #120 with lint red?", ["Wait", "Merge now"], ["Wait", "Merge"], "Wait"],
+    ["Merge #120 with a required check missing?", ["Wait", "Merge now"], ["Wait", "Merge"], "Wait"],
+    ["Merge #120 after the conflict fix?", ["Merge now", "Wait"], ["Merge", "Wait"], "Merge now"],
+  ])("%s shows in the merge card with its own answers", (words, options, labels, recommended) => {
+    const { question, item } = withFacts({});
+    const ask = { ...question, question: words, recommended, options } as StoredQuestion;
+    const card = mergeCard(ask, item)!;
+
+    expect(card.ask).toBe(words);
+    expect(card.answers.map(({ text }) => text)).toEqual(options);
+    expect(card.answers.map(({ label }) => label)).toEqual(labels);
+    expect(card.answers.find(({ recommended: primary }) => primary)?.text).toBe(recommended);
+  });
 });
