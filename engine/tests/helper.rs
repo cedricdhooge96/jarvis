@@ -392,11 +392,12 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
 /// helper 8. Issue #74 changed what a `clone` does (a failed clone's half-made folder is removed
 /// before its `exit`), not a frame: engine 0.7.4, still helper 8. Helper 9 (issue #96: the
 /// `transcript` frame's `since`, its reply's `tokens`, `since` and `countedTo`) goes with engine 0.7.5. Issue #96 (the same frame's tokens now count the subagents' files too) goes with engine 0.7.6, still helper 9.
-/// Helper 10 (bounded resources: the `room`, `stages`, `unstage`, `sizes` and `procs` frames)
-/// keeps engine 0.7.6 until its release bumps it (the plan's Global Constraints).
+/// Helper 10 (bounded resources: the `room`, `stages`, `unstage`, `sizes` and `procs` frames, and
+/// the `--owner` argument) goes with engine 0.7.7: a host whose helper is 0.7.6 refuses `--owner`,
+/// so only the version bump gets it the new build at its next `hello`.
 #[test]
-fn the_version_is_0_7_6_and_helper_10() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.6", 10));
+fn the_version_is_0_7_7_and_helper_10() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.7", 10));
 }
 
 #[test]

@@ -28,8 +28,9 @@ The map: <https://claude.ai/artifact/6AitY5nLiLfGc8EK8hph9F>. The canvas: "Jarvi
 - **Store schema 12, once** (Task 2). A store of schema 11 opens; an engine of schema 11 refuses a
   store of schema 12, as today.
 - **`HELPER_PROTOCOL` 10, once** (Task 6). WSL and ssh machines get the new helper through the
-  existing reinstall (`wsl::ensure_helper`, `ssh::ready_helper`). The engine's crate version stays
-  `0.7.6` unless a release bumps it.
+  existing reinstall (`wsl::ensure_helper`, `ssh::ready_helper`). This plan bumps the engine's
+  crate version to `0.7.7` because the helper changed (the new frames and `--owner`): the helper is
+  replaced by its version only, so a machine with the 0.7.6 helper would keep it (Ruling R22).
 - **`PROTOCOL_VERSION` 49, once** (Task 9 bumps it and adds row 49 to `BINDINGS_BY_PROTOCOL`).
   Tasks 10 and 13 change exported types and update row 49's hash. The merged branch adds one row.
   Tasks 2 to 8, 11, 12 and 15 change no frame: a task that finds it must change one stops and asks.
