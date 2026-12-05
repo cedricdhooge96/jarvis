@@ -519,6 +519,18 @@ impl PlaceGate {
         place
     }
 
+    /// Tells the actor that `items` wait no more, in order after every wait this gate told: a
+    /// wait dropped before it ended (a start taken back while it waited, final review I8) leaves
+    /// no BUILD PLACE, DISK FULL or LOW MEMORY behind.
+    pub(super) fn clear(&self, items: Vec<ItemId>) {
+        // The executor gone: the engine is ending.
+        let _ = self.told.send(Told {
+            items,
+            wait: None,
+            done: None,
+        });
+    }
+
     /// A model place on `host`, Items `items` told MODEL PLACE while it waits.
     pub(super) async fn call(&self, host: Option<&HostName>, items: Vec<ItemId>) -> Place {
         self.refresh();

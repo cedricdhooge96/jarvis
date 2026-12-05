@@ -2326,6 +2326,11 @@ pub enum WorkerEvent {
         /// Why.
         reason: String,
     },
+    /// The start waited for room or a build place, and the state no longer wanted it when the
+    /// wait ended (a Skip, a Stop, a close's take-back or the Item's end meanwhile,
+    /// `dispatch::starts_wanted`): nothing ran, no worktree and no session were made (final
+    /// review I8). The rules change nothing: what took the start back already said so.
+    TakenBack,
     /// The Worker's stop is confirmed (its row shows no live process, or it is gone): `then`
     /// is handed out ([`Work::Stop`]).
     Stopped {
@@ -10115,6 +10120,7 @@ fn worker_event(
         WorkerEvent::StartFailed { reason } => {
             start_failed(next.items.get_mut(id)?, reason, now)?;
         }
+        WorkerEvent::TakenBack => return None,
         WorkerEvent::Row { row, tail, needs } => {
             let seen = RowRead {
                 row: row.as_ref(),

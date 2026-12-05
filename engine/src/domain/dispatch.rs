@@ -187,6 +187,25 @@ pub(crate) fn room_holds(state: &HudState) -> BTreeSet<HostName> {
         .collect()
 }
 
+/// The Items whose Worker's start the state still wants: a start in flight (a live Worker with
+/// no job id yet, as `rules::land_start` reads it) on an Item that has not ended. A start that
+/// waited for room or a build place runs only while its Item is here; a Skip, a Stop, a close's
+/// take-back or an end meanwhile takes it out (final review I8, `work::executor`).
+#[must_use]
+pub(crate) fn starts_wanted(state: &HudState) -> BTreeSet<ItemId> {
+    state
+        .items
+        .iter()
+        .filter(|(_, item)| !super::clean_up::ended(item))
+        .filter(|(_, item)| {
+            item.worker
+                .as_ref()
+                .is_some_and(|worker| worker.state.is_live() && worker.id.is_none())
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
 /// The lead of the `next` of an Item whose machines may take no agent (user-flow P5): its
 /// machine is not ticked ([`Held::Unticked`]).
 const MACHINE_WAITS: &str = "waits: ";
@@ -5081,6 +5100,33 @@ mod tests {
             Some(WorkerState::Working)
         );
         assert_eq!(super::room_holds(&started), BTreeSet::new());
+        // The start the dispatch hands out is one the state wants (final review I8).
+        let wanted = super::starts_wanted(&started);
+        assert_eq!(wanted, BTreeSet::from([item_id("acme-demo-2")]));
+
+        // A Stop's take-back, a skip and a landed start each take it out.
+        let mut taken_back = started.clone();
+        crate::domain::rules::take_back_start(
+            taken_back.items.get_mut(&item_id("acme-demo-2")).unwrap(),
+        );
+        assert_eq!(super::starts_wanted(&taken_back), BTreeSet::new());
+        let mut skipped = started.clone();
+        skipped
+            .items
+            .get_mut(&item_id("acme-demo-2"))
+            .unwrap()
+            .class = Class::Skipped;
+        assert_eq!(super::starts_wanted(&skipped), BTreeSet::new());
+        let mut landed = started;
+        landed
+            .items
+            .get_mut(&item_id("acme-demo-2"))
+            .unwrap()
+            .worker
+            .as_mut()
+            .unwrap()
+            .id = Some("j1".to_owned());
+        assert_eq!(super::starts_wanted(&landed), BTreeSet::new());
     }
 
     /// The HUD's HELD · DISK FULL and LOW MEMORY rows show the engine's lines, from the shared

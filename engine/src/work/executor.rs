@@ -28,7 +28,10 @@
 //! QA run take a build place (a QA server takes none: it is no build); the review, an own review, a fresh agent, the QA author, the plan
 //! reviewer, the design check, a setup read and an issue draft a model place. Their waits go to
 //! the actor the same way (BUILD PLACE, MODEL PLACE), in order through one channel. Running work
-//! is never stopped.
+//! is never stopped. A Worker's start runs only while the state still wants it
+//! (`ExecutorStart::starts`, `dispatch::starts_wanted`, final review I8): one a Skip, a Stop, a
+//! close or an end took back while it waited ends at once as `WorkerEvent::TakenBack`, nothing
+//! run, and its waits are cleared.
 //!
 //! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
 //! on the view that holds the Item now, and a workspace's on the first open view. It sends no
@@ -85,6 +88,10 @@ pub struct ExecutorStart {
     /// The Items whose QA server the state wants (`qa_port::qa_servers_wanted`): the server of
     /// any other stops (bounded resources, Task 11); none under the write guard.
     pub qa_servers: watch::Receiver<BTreeSet<ItemId>>,
+    /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`), told
+    /// before each start is sent: a start that waited for room or a build place runs only while
+    /// its Item is here (final review I8).
+    pub starts: watch::Receiver<BTreeSet<ItemId>>,
 }
 
 /// The model call of no Item `waiter` names (a setup read, an issue draft, whose repository
@@ -179,6 +186,7 @@ pub(super) async fn run(
         repos: mut in_use,
         room_holds,
         qa_servers: mut qa_wanted,
+        starts: starts_wanted,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
@@ -261,7 +269,7 @@ pub(super) async fn run(
     // The machine each queued trust write goes to, when its card named one (P3 Task 7).
     let mut trust_hosts: HashMap<RepoName, HostName> = HashMap::new();
     let mut starts: JoinSet<WorkOutcome> = JoinSet::new();
-    let mut starting: HashMap<task::Id, ItemId> = HashMap::new();
+    let mut starting: HashMap<task::Id, Starting> = HashMap::new();
     let mut tails: JoinSet<Option<WorkOutcome>> = JoinSet::new();
     let mut qas: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
     let mut authoring: HashMap<task::Id, Authoring> = HashMap::new();
@@ -391,24 +399,37 @@ pub(super) async fn run(
                             .ok()
                             .and_then(|repo| gate.machine_of(&repo, None))
                     });
+                    // Final review I8: a Skip, a Stop or an end while it waits takes it back, and
+                    // nothing runs.
                     let (room, places) = (room.clone(), gate.clone());
                     let start = start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me);
-                    let waiting = item.clone();
+                    let (waiting, wanted) = (item.clone(), starts_wanted.clone());
                     let start = async move {
-                        room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
-                        let lease = places::Lease::Worker(waiting.clone());
-                        let place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                        let waits = async {
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Worker(waiting.clone());
+                            places.build(host.as_ref(), lease, vec![waiting.clone()]).await
+                        };
+                        let Some(place) = when_wanted(&waiting, wanted, waits).await else {
+                            tracing::info!(item = %waiting, "a start was taken back while it waited: nothing runs");
+                            places.clear(vec![waiting.clone()]);
+                            return WorkOutcome::Worker { item: waiting, event: WorkerEvent::TakenBack };
+                        };
                         let outcome = start.await;
                         if landed(&outcome) {
                             place.landed();
                         }
                         outcome
                     };
-                    starting.insert(starts.spawn(start).id(), item);
+                    starting.insert(starts.spawn(start).id(), Starting::Start(item));
                 }
                 Some(WorkCommand::Stop(order)) => {
-                    let item = order.item.clone();
-                    starting.insert(starts.spawn(stop(rater.hosts.clone(), *order)).id(), item);
+                    let stopping = Starting::Stop {
+                        item: order.item.clone(),
+                        id: order.id.clone(),
+                        then: order.then.clone(),
+                    };
+                    starting.insert(starts.spawn(stop(rater.hosts.clone(), *order)).id(), stopping);
                 }
                 // Bounded resources: a resume takes a build place, kept once it landed.
                 Some(WorkCommand::Resume(order)) => {
@@ -426,7 +447,7 @@ pub(super) async fn run(
                         }
                         outcome
                     };
-                    starting.insert(starts.spawn(resume).id(), item);
+                    starting.insert(starts.spawn(resume).id(), Starting::Start(item));
                 }
                 Some(WorkCommand::QaReady(order)) => {
                     let key = (order.item.clone(), order.question.clone(), order.at.clone());
@@ -889,13 +910,8 @@ pub(super) async fn run(
                         (error.id(), None)
                     }
                 };
-                let Some(item) = starting.remove(&id) else { continue };
-                let outcome = outcome.unwrap_or_else(|| WorkOutcome::Worker {
-                    item,
-                    event: WorkerEvent::StartFailed {
-                        reason: "the start stopped".to_owned(),
-                    },
-                });
+                let Some(started) = starting.remove(&id) else { continue };
+                let outcome = outcome.unwrap_or_else(|| started.lost());
                 // A start checks the whole repository's server alone.
                 note_down(&mut down, &outcome, &[]);
                 if !link.send(outcome).await {
@@ -1392,6 +1408,69 @@ impl OwnKey {
     }
 }
 
+/// What a task of the starts is, so one that ends with no result (a panic) lands as the right
+/// failure (final review I5): a start's or a resume's as `StartFailed`, a stop's as
+/// `StopFailed`, which keeps a healthy Worker as it is.
+#[derive(Debug)]
+enum Starting {
+    /// Item's Worker's start or resume.
+    Start(ItemId),
+    /// Item's Worker's stop of job `id`, and the work that waited on it.
+    Stop {
+        item: ItemId,
+        id: String,
+        then: Option<Box<Work>>,
+    },
+}
+
+impl Starting {
+    /// The outcome of this task when it ended with no result.
+    fn lost(self) -> WorkOutcome {
+        match self {
+            Self::Start(item) => WorkOutcome::Worker {
+                item,
+                event: WorkerEvent::StartFailed {
+                    reason: "the start stopped".to_owned(),
+                },
+            },
+            Self::Stop { item, id, then } => WorkOutcome::Worker {
+                item,
+                event: WorkerEvent::StopFailed {
+                    id,
+                    reason: "the stop ended with no result".to_owned(),
+                    then,
+                },
+            },
+        }
+    }
+}
+
+/// What a start of Item `item` waits on (`waits`: its machine's room, then a build place) gives,
+/// while the state still wants the start (`wanted`, `dispatch::starts_wanted`); none once it no
+/// longer does, at once (the waits dropped) or when they end (final review I8). An actor gone
+/// takes nothing back: the engine is ending.
+async fn when_wanted<P>(
+    item: &ItemId,
+    mut wanted: watch::Receiver<BTreeSet<ItemId>>,
+    waits: impl std::future::Future<Output = P>,
+) -> Option<P> {
+    let taken_back = async {
+        if wanted
+            .wait_for(|items| !items.contains(item))
+            .await
+            .is_err()
+        {
+            std::future::pending::<()>().await;
+        }
+    };
+    let place = tokio::select! {
+        biased;
+        () = taken_back => None,
+        place = waits => Some(place),
+    };
+    place.filter(|_| wanted.borrow().contains(item))
+}
+
 /// Whether a Worker's start or resume `outcome` landed: its session runs, and its build place
 /// stays until the agents poll reads it idle or gone (`places::Place::landed`).
 fn landed(outcome: &WorkOutcome) -> bool {
@@ -1414,4 +1493,73 @@ fn followed_by_host(workers: &[FollowedWorker]) -> BTreeMap<HostName, BTreeSet<I
             .insert(worker.item.clone());
     }
     by_host
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str) -> ItemId {
+        ItemId::new(id).unwrap()
+    }
+
+    /// Final review I8: a start whose Item leaves the wanted set while it waits ends at once,
+    /// its waits dropped; one still wanted gets what it waited for.
+    #[tokio::test]
+    async fn a_start_taken_back_while_it_waits_gets_no_place() {
+        let one = item("acme-demo-1");
+        let (tell, wanted) = watch::channel(BTreeSet::from([one.clone()]));
+        let still = when_wanted(&one, wanted.clone(), async { "place" }).await;
+        assert_eq!(still, Some("place"));
+
+        let waiting = tokio::spawn({
+            let (one, wanted) = (one.clone(), wanted.clone());
+            async move { when_wanted(&one, wanted, std::future::pending::<&str>()).await }
+        });
+        tokio::task::yield_now().await;
+        tell.send_replace(BTreeSet::new());
+        let taken = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("the wait ends at the take-back")
+            .unwrap();
+        assert_eq!(taken, None);
+
+        // Taken back at the very end of its wait: the place goes back, nothing runs.
+        let (tell, wanted) = watch::channel(BTreeSet::from([one.clone()]));
+        let late = when_wanted(&one, wanted, async {
+            tell.send_replace(BTreeSet::new());
+            "place"
+        })
+        .await;
+        assert_eq!(late, None);
+    }
+
+    /// Final review I5: a stop that ends with no result lands as a stop that failed, never as a
+    /// start that failed (which would keep a healthy Worker `failed`).
+    #[test]
+    fn a_lost_stop_is_a_stop_failed() {
+        let lost = Starting::Stop {
+            item: item("acme-demo-1"),
+            id: "j1".to_owned(),
+            then: None,
+        }
+        .lost();
+        assert!(
+            matches!(
+                &lost,
+                WorkOutcome::Worker {
+                    event: WorkerEvent::StopFailed { id, then: None, .. },
+                    ..
+                } if id == "j1"
+            ),
+            "{lost:?}"
+        );
+        assert!(matches!(
+            Starting::Start(item("acme-demo-1")).lost(),
+            WorkOutcome::Worker {
+                event: WorkerEvent::StartFailed { .. },
+                ..
+            }
+        ));
+    }
 }

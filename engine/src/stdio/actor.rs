@@ -245,6 +245,9 @@ struct LiveExecutor {
     /// The Items whose QA server the state wants (bounded resources Task 11,
     /// `qa_port::qa_servers_wanted`).
     qa_servers: watch::Sender<BTreeSet<ItemId>>,
+    /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`, final
+    /// review I8): told before each start is sent, and after each commit.
+    starts: watch::Sender<BTreeSet<ItemId>>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -350,6 +353,8 @@ impl Batches {
         let (holding_room, room_holds) =
             watch::channel(crate::domain::dispatch::room_holds(store.state()));
         let (serving_qa, qa_servers) = watch::channel(self.qa_servers(store.state()));
+        let (wanting, starts) =
+            watch::channel(crate::domain::dispatch::starts_wanted(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -361,6 +366,7 @@ impl Batches {
                 repos,
                 room_holds,
                 qa_servers,
+                starts,
             },
             results.clone(),
             received,
@@ -379,6 +385,7 @@ impl Batches {
             repos: holding,
             room_holds: holding_room,
             qa_servers: serving_qa,
+            starts: wanting,
         });
     }
 
@@ -456,6 +463,10 @@ impl Batches {
                 crate::domain::dispatch::room_holds(state),
             );
             tell_if_changed(&executor.qa_servers, self.qa_servers(state));
+            tell_if_changed(
+                &executor.starts,
+                crate::domain::dispatch::starts_wanted(state),
+            );
         }
     }
 
@@ -588,6 +599,14 @@ impl Batches {
             other => (other, Vec::new()),
         };
         let commands = if batch.is_workspace() {
+            // The starts the state wants, before any start it sends (final review I8): a commit
+            // that handed one out may not have told them yet.
+            if let Some(executor) = &self.executor {
+                tell_if_changed(
+                    &executor.starts,
+                    crate::domain::dispatch::starts_wanted(store.state()),
+                );
+            }
             self.executor.as_ref().map(|executor| &executor.commands)
         } else {
             self.tasks.get(batch).map(|live| &live.commands)
