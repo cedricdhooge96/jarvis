@@ -664,8 +664,9 @@ pub enum MachineResources {
         host: Option<HostName>,
         /// When the sweep read it.
         read_at: Timestamp,
-        /// Sessions: the rows the record names, of Items in use.
-        sessions: Vec<ResourceSession>,
+        /// Sessions: the rows the record names, of Items in use; none when the rows were not
+        /// read (the machine has no clone to read them in): unknown, never none.
+        sessions: Option<Vec<ResourceSession>>,
         /// Worktrees: the ones the record names in use, and the kept ones with their age.
         worktrees: Vec<ResourceWorktree>,
         /// Servers and ports: the setups' ports that listen.
@@ -822,14 +823,17 @@ pub struct ResourceLeftover {
     pub ended_days: Option<u32>,
     /// Its worktree, when the machine holds it.
     pub path: Option<String>,
+    /// Whether a clone of its repository was read there: only then does no `path` mean the
+    /// machine holds none of it; else its worktree is unknown.
+    pub worktree_read: bool,
     /// Its worktree's size in MB, when measured.
     pub mb: Option<u32>,
-    /// Its sessions' job ids that are still listed.
-    pub sessions: Vec<String>,
+    /// Its sessions' job ids that are still listed; none when the rows were not read.
+    pub sessions: Option<Vec<String>>,
     /// Its stage folders that are there.
     pub stages: Vec<String>,
-    /// The processes in its worktree.
-    pub processes: Vec<ResourceProcess>,
-    /// The containers in its worktree.
-    pub containers: Vec<String>,
+    /// The processes in its worktree; none when they were not read (Windows).
+    pub processes: Option<Vec<ResourceProcess>>,
+    /// The containers in its worktree; none when Docker's list was not read.
+    pub containers: Option<Vec<String>>,
 }

@@ -32,9 +32,10 @@ host: HostName | null,
  */
 readAt: Timestamp, 
 /**
- * Sessions: the rows the record names, of Items in use.
+ * Sessions: the rows the record names, of Items in use; none when the rows were not
+ * read (the machine has no clone to read them in): unknown, never none.
  */
-sessions: Array<ResourceSession>, 
+sessions: Array<ResourceSession> | null, 
 /**
  * Worktrees: the ones the record names in use, and the kept ones with their age.
  */

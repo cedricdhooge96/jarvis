@@ -29,22 +29,27 @@ endedDays: number | null,
  */
 path: string | null, 
 /**
+ * Whether a clone of its repository was read there: only then does no `path` mean the
+ * machine holds none of it; else its worktree is unknown.
+ */
+worktreeRead: boolean, 
+/**
  * Its worktree's size in MB, when measured.
  */
 mb: number | null, 
 /**
- * Its sessions' job ids that are still listed.
+ * Its sessions' job ids that are still listed; none when the rows were not read.
  */
-sessions: Array<string>, 
+sessions: Array<string> | null, 
 /**
  * Its stage folders that are there.
  */
 stages: Array<string>, 
 /**
- * The processes in its worktree.
+ * The processes in its worktree; none when they were not read (Windows).
  */
-processes: Array<ResourceProcess>, 
+processes: Array<ResourceProcess> | null, 
 /**
- * The containers in its worktree.
+ * The containers in its worktree; none when Docker's list was not read.
  */
-containers: Array<string>, };
+containers: Array<string> | null, };

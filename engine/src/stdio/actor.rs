@@ -780,8 +780,9 @@ fn repos_with_flows(
 /// connected repository and every one a taken `repoSetup` doc names.
 /// What the sweep reads besides the machines (bounded resources, Task 13): each repository
 /// with a setup, with the ports its setup names (each dev server's port and Worker ports, the
-/// fixed QA port).
-fn sweep_targets(book: &SetupBook) -> crate::work::sweep::SweepTargets {
+/// fixed QA port), and each repository a record of `state` names whose clean up has not
+/// landed (its worktrees are listed too, fix round 1, I2).
+fn sweep_targets(book: &SetupBook, state: &HudState) -> crate::work::sweep::SweepTargets {
     let ports = book
         .by_repo
         .iter()
@@ -795,7 +796,13 @@ fn sweep_targets(book: &SetupBook) -> crate::work::sweep::SweepTargets {
             (repo.clone(), ports)
         })
         .collect();
-    crate::work::sweep::SweepTargets { ports }
+    let recorded = state
+        .session_logs
+        .iter()
+        .filter(|record| record.cleaned_at.is_none())
+        .map(|record| record.repo.clone())
+        .collect();
+    crate::work::sweep::SweepTargets { ports, recorded }
 }
 
 fn setup_book(store: &Store) -> SetupBook {
@@ -1868,7 +1875,7 @@ impl Actor {
             return;
         }
         self.sweeping = true;
-        let targets = sweep_targets(&setup_book(&self.store));
+        let targets = sweep_targets(&setup_book(&self.store), self.store.state());
         let hosts = self.hosts.tokens();
         let queue = self.batches.queue.clone();
         tokio::spawn(async move {

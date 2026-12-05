@@ -8,12 +8,17 @@
 //! `sizes` of the Jarvis-looking worktrees (`.claude/worktrees/gh-*`), the `procs` whose
 //! folder is in one of them, the `ports` of the setups (each dev server's port, its Worker
 //! ports and the fixed QA port) and, through the helper's `command` (whose `PATH` is the
-//! user's), `docker ps -a --format json`. A machine that is down, or one of whose reads fails,
-//! is [`Seen::Unknown`]; two reads are not the machine's answer and do not make it unknown:
-//! `docker` not on its path (no containers: [`Docker::Absent`]) or its list failing (a daemon
-//! that does not run: [`Docker::Unread`]), and a helper that cannot read processes' folders
-//! on its system (`procs` unsupported, Windows: `Reality::procs_read` false). A machine with
-//! no clone has no row read: Jarvis's sessions run in its clones.
+//! user's), `docker ps -a --format json`. The worktrees are listed in each clone of a
+//! repository with a setup or with a record whose clean up has not landed; the repositories
+//! read are kept (`Reality::repos_read`), so a record of another one has its worktree unknown.
+//! The machines are read at the same time, each within [`READ_LIMIT`]: a machine that is down,
+//! one of whose reads fails, or one that does not answer in time (a half-open link) is
+//! [`Seen::Unknown`], and the next sweep can run. Two reads are not the machine's answer and do
+//! not make it unknown: `docker` not on its path (no containers: [`Docker::Absent`]) or its
+//! list failing (a daemon that does not run: [`Docker::Unread`]), and a helper that cannot read
+//! processes' folders on its system (`procs` unsupported, Windows: `Reality::procs_read`
+//! false). A machine with no clone has no row read (`Reality::rows_read` false: Jarvis's
+//! sessions run in its clones) and no Docker list asked ([`Docker::NoClone`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -37,36 +42,68 @@ const DOCKER_ARGV: [&str; 5] = ["docker", "ps", "-a", "--format", "json"];
 /// How long `docker ps` may take.
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long one machine's reads may take in all: past it the machine is unknown this sweep.
+/// Well under `domain::sweep::SWEEP_EVERY`, so a machine that hangs never holds the next sweep.
+pub(crate) const READ_LIMIT: Duration = Duration::from_mins(2);
+
 /// What the sweep reads besides the machines: the repositories with a setup, each with the
-/// ports its setup names (the dev servers' ports, their Worker ports and the fixed QA port).
+/// ports its setup names (the dev servers' ports, their Worker ports and the fixed QA port),
+/// and the repositories a record names whose clean up has not landed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SweepTargets {
     /// Each repository with a setup, and its setup's ports.
     pub ports: BTreeMap<RepoName, BTreeSet<u16>>,
+    /// Each repository a record names whose clean up has not landed.
+    pub recorded: BTreeSet<RepoName>,
 }
 
-/// Reads each machine that is up now: what it holds, or [`Seen::Unknown`]. A machine left out
-/// is down (or not scanned yet): unknown too.
+impl SweepTargets {
+    /// Whether the worktrees of a clone of `repo` are listed.
+    fn lists(&self, repo: &RepoName) -> bool {
+        self.ports.contains_key(repo) || self.recorded.contains(repo)
+    }
+}
+
+/// Reads each machine that is up now, all at the same time: what it holds, or
+/// [`Seen::Unknown`] (a read failed, or the machine did not answer within [`READ_LIMIT`]). A
+/// machine left out is down (or not scanned yet): unknown too.
 pub(crate) async fn read(
     hosts: &HostTokens,
     targets: &SweepTargets,
 ) -> BTreeMap<Option<HostName>, Seen> {
-    let mut seen = BTreeMap::new();
+    let mut reads = tokio::task::JoinSet::new();
     for (host, client, _) in hosts.room_targets() {
         let clones: Vec<(RepoName, PathBuf)> = hosts
             .every_clone_on(&host)
             .into_iter()
-            .filter(|(repo, _)| targets.ports.contains_key(repo))
+            .filter(|(repo, _)| targets.lists(repo))
             .collect();
         let any_clone = hosts.host_with_clone(&host, &[]).map(|(_, clone)| clone);
-        let read = match reality(&client, &clones, any_clone, targets).await {
-            Ok(reality) => Seen::Known(reality),
-            Err(why) => {
-                tracing::warn!(%host, why, "the sweep could not read the machine: unknown");
-                Seen::Unknown
-            }
-        };
-        seen.insert(Some(host), read);
+        let targets = targets.clone();
+        reads.spawn(async move {
+            let read =
+                tokio::time::timeout(READ_LIMIT, reality(&client, &clones, any_clone, &targets))
+                    .await;
+            let seen = match read {
+                Ok(Ok(reality)) => Seen::Known(reality),
+                Ok(Err(why)) => {
+                    tracing::warn!(%host, why, "the sweep could not read the machine: unknown");
+                    Seen::Unknown
+                }
+                Err(_) => {
+                    tracing::warn!(%host, "the machine did not answer the sweep in time: unknown");
+                    Seen::Unknown
+                }
+            };
+            (host, seen)
+        });
+    }
+    let mut seen = BTreeMap::new();
+    while let Some(done) = reads.join_next().await {
+        // A read that panicked leaves its machine out: unknown, as a machine down.
+        if let Ok((host, read)) = done {
+            seen.insert(Some(host), read);
+        }
     }
     seen
 }
@@ -86,6 +123,7 @@ async fn reality(
             .await
             .ok_or_else(|| format!("git worktree list did not read in {}", clone.display()))?;
         reality.worktrees.extend(worktrees_of(repo, &text));
+        reality.repos_read.insert(repo.clone());
     }
     let measured: Vec<usize> = (0..reality.worktrees.len())
         .filter(|at| is_jarvis_looking(&reality.worktrees[*at]))
@@ -126,7 +164,9 @@ async fn reality(
             .await
             .map_err(|error| error.to_string())?;
     }
+    reality.docker = Docker::NoClone;
     if let Some(clone) = any_clone {
+        reality.rows_read = true;
         reality.rows = workers::agents(client, &clone)
             .await
             .map_err(|ran| match ran {

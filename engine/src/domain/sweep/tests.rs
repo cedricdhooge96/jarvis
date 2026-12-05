@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
+use crate::domain::flow_step::FlowStep;
 use crate::domain::host::{HostConfig, HostKind, HostSettings};
 use crate::domain::item::{Item, Worker, WorkerState};
 
@@ -50,10 +51,11 @@ fn hosts() -> HostList {
     .unwrap()
 }
 
-/// Item #`n` of acme/demo in `class`, its newest line at `THEN`.
+/// Item #`n` of acme/demo in `class`, its newest line a day before `THEN`.
 fn item(n: u32, class: &str) -> Item {
     let mut item = crate::domain::carry::examples::item("acme/demo", n, class);
-    item.history.insert(THEN, "the newest line".to_owned());
+    item.history
+        .insert(THEN - DAY, "the newest line".to_owned());
     item
 }
 
@@ -96,9 +98,21 @@ fn worktree_path(clone: &str, name: &str) -> PathBuf {
     PathBuf::from(clone).join(".claude/worktrees").join(name)
 }
 
-/// `this-computer` answered with `reality`; `build-box` is left out.
+/// `this-computer` answered with `reality` ([`answered`]); `build-box` is left out.
 fn seen_here(reality: Reality) -> BTreeMap<Option<HostName>, Seen> {
-    BTreeMap::from([(Some(host("this-computer")), Seen::Known(reality))])
+    BTreeMap::from([(Some(host("this-computer")), answered(reality))])
+}
+
+/// A machine that answered with `reality`, its rows read and each clone its worktrees name.
+fn answered(mut reality: Reality) -> Seen {
+    reality.rows_read = true;
+    let repos: Vec<RepoName> = reality
+        .worktrees
+        .iter()
+        .map(|tree| tree.repo.clone())
+        .collect();
+    reality.repos_read.extend(repos);
+    Seen::Known(reality)
 }
 
 /// The report of `host` in `report`, which must be known.
@@ -188,8 +202,16 @@ fn a_worktree_the_record_does_not_name_is_never_a_leftover() {
     assert!(
         leftovers
             .iter()
-            .all(|left| left.worktree.is_none() && left.rows.is_empty()),
+            .all(|left| left.worktree.is_none() && left.rows == Some(Vec::new())),
         "{leftovers:?}"
+    );
+    // No clone of acme/api was read: its worktree is unknown, never none.
+    assert_eq!(
+        leftovers
+            .iter()
+            .map(|left| (left.repo.as_str(), left.worktree_read))
+            .collect::<Vec<_>>(),
+        [("acme/api", false), ("acme/demo", true)]
     );
     assert_eq!(
         unnamed,
@@ -237,12 +259,85 @@ fn a_start_younger_than_ten_minutes_is_left_alone() {
         leftovers[0].worktree.as_ref().map(|tree| &tree.path),
         Some(&worktree_path(CLONE, "gh-21"))
     );
-    assert_eq!(leftovers[0].ended_at, Some(THEN));
+    assert_eq!(leftovers[0].ended_at, Some(THEN - DAY));
     assert_eq!(live.worktrees.len(), 0);
 
     // A record stored before its age was kept is from an earlier release: old enough.
     let ageless = compare(&skipped_21(None), &hosts(), &seen, &at(THEN));
     assert_eq!(known(&ageless, "this-computer").0.len(), 1);
+}
+
+/// Fix round 1 (I1): the record keeps its first making across a new start, so a record made a
+/// day ago whose Item's newest start ended 5 minutes ago (a Retry that failed fast, then Leave
+/// it blocked) is left alone: a late session may still be starting. Ten minutes after that
+/// line it is a leftover.
+#[test]
+fn a_retry_that_ended_minutes_ago_is_left_alone_however_old_its_record() {
+    let mut state = skipped_21(Some(THEN - DAY));
+    if let Some(item) = state.items.get_mut(&id("acme-demo-21")) {
+        item.history
+            .insert(THEN - 5 * MINUTE, "left blocked".to_owned());
+    }
+    let seen = seen_here(Reality {
+        worktrees: worktrees("acme/demo", CLONE, &["gh-21"]),
+        ..Reality::default()
+    });
+
+    let soon = compare(&state, &hosts(), &seen, &at(THEN));
+    let (leftovers, _, _, live) = known(&soon, "this-computer");
+    assert_eq!(leftovers.len(), 0);
+    assert_eq!(live.worktrees.len(), 1);
+
+    let later = compare(&state, &hosts(), &seen, &at(THEN + 5 * MINUTE));
+    assert_eq!(known(&later, "this-computer").0.len(), 1);
+}
+
+/// Fix round 1 (I4, Ruling R13): an Item in its clean up (which runs, or waits for its card's
+/// answer) is in use, never a leftover, however old its end.
+#[test]
+fn an_item_in_its_clean_up_is_in_use_never_a_leftover() {
+    let mut state = skipped_21(Some(THEN - DAY));
+    if let Some(item) = state.items.get_mut(&id("acme-demo-21")) {
+        item.step = Some(FlowStep::CleanUp);
+    }
+    let seen = seen_here(Reality {
+        worktrees: worktrees("acme/demo", CLONE, &["gh-21"]),
+        ..Reality::default()
+    });
+
+    let report = compare(&state, &hosts(), &seen, &at(THEN + DAY));
+
+    let (leftovers, _, unnamed, live) = known(&report, "this-computer");
+    assert_eq!(leftovers.len(), 0);
+    assert_eq!(unnamed.len(), 0, "its record names it");
+    assert_eq!(live.worktrees.len(), 1);
+}
+
+/// Fix round 1 (I2): within a machine that answered, what was not read is unknown, never
+/// none: a leftover whose repository's clone was not read, rows a machine with no clone did
+/// not read, processes a helper cannot read and a Docker list not asked.
+#[test]
+fn what_a_machine_did_not_read_is_unknown_never_none() {
+    let state = skipped_21(Some(THEN - DAY));
+    let reality = Reality {
+        procs_read: false,
+        docker: Docker::NoClone,
+        ..Reality::default()
+    };
+    let seen = BTreeMap::from([(Some(host("this-computer")), Seen::Known(reality))]);
+
+    let report = compare(&state, &hosts(), &seen, &at(THEN));
+
+    let (leftovers, _, _, live) = known(&report, "this-computer");
+    assert_eq!(leftovers.len(), 1);
+    let left = &leftovers[0];
+    assert!(!left.worktree_read);
+    assert_eq!(
+        (&left.rows, &left.procs, &left.containers),
+        (&None, &None, &None)
+    );
+    assert!(!live.rows_read);
+    assert_eq!(live.docker, Docker::NoClone);
 }
 
 /// A worktree the card's Keep kept is listed as kept from its fourteenth day, with its age;
@@ -326,18 +421,18 @@ fn a_process_in_a_leftover_worktree_is_named_by_it() {
     };
     assert_eq!(
         leftovers[0].procs,
-        [NamedProc {
+        Some(vec![NamedProc {
             owner: owner.clone(),
             pid: 4100,
             program: "node".to_owned(),
-        }]
+        }])
     );
     assert_eq!(
         leftovers[0].containers,
-        [NamedContainer {
+        Some(vec![NamedContainer {
             owner,
             name: "demo-db-1".to_owned(),
-        }]
+        }])
     );
     assert!(unnamed.contains(&Unnamed::Proc {
         pid: 4200,
@@ -375,7 +470,7 @@ fn a_late_row_of_a_failed_start_is_named_by_its_record() {
     let report = compare(&state, &hosts(), &seen_here(reality), &at(THEN));
 
     let (leftovers, _, unnamed, _) = known(&report, "this-computer");
-    assert_eq!(leftovers[0].rows, ["job-late"]);
+    assert_eq!(leftovers[0].rows, Some(vec!["job-late".to_owned()]));
     assert_eq!(
         unnamed,
         [Unnamed::Row {
@@ -394,7 +489,7 @@ fn a_record_with_no_machine_goes_to_the_first_machine_with_the_clone() {
     let mut seen = seen_here(Reality::default());
     seen.insert(
         Some(host("build-box")),
-        Seen::Known(Reality {
+        answered(Reality {
             worktrees: worktrees("acme/demo", CLONE, &[]),
             ..Reality::default()
         }),

@@ -3,4 +3,4 @@
 /**
  * What the sweep knows of Docker on a machine.
  */
-export type Docker = "absent" | "unread" | "read";
+export type Docker = "absent" | "unread" | "noClone" | "read";

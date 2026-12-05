@@ -13,9 +13,13 @@
 //! - **kept** ([`MachineReport::Known::kept`]): a worktree the clean-up card's Keep kept
 //!   [`KEPT_DAYS`] ago or more;
 //! - **leftover** ([`Leftover`]): each record of `clean_up::leftovers` (an ended Item whose
-//!   clean up never landed and that no Keep kept) older than [`SWEEP_MIN_AGE`], with what of it
-//!   the machine still holds; listed even when the machine holds none of it, so the record can
-//!   be closed by itself (Ruling R6, R7);
+//!   clean up never landed and that no Keep kept) older than [`SWEEP_MIN_AGE`], whose Item's
+//!   newest line (its end, after any start) is that old too and which is not in its clean up
+//!   (`FlowStep::CleanUp`, Ruling R13: a clean up that runs or waits for its card's answer is in
+//!   use), with what of it the machine still holds; listed even when the machine holds none of
+//!   it. What of it was not read is said so, never shown as none: [`Leftover::worktree_read`]
+//!   (no clone of its repository was read there), and its rows, processes and containers as
+//!   `None` when those reads did not run;
 //! - **not in the record** ([`Unnamed`]): a `gh-*` row, a `.claude/worktrees/gh-*` worktree or a
 //!   stage folder that no record names, and the processes and containers in such a worktree.
 //!   A person's own `claude --worktree` lives in the same folder (anti-goal 7): it is listed
@@ -46,6 +50,7 @@ use serde::{Deserialize, Serialize};
 use super::HudState;
 use super::agents::AgentRow;
 use super::clean_up;
+use super::flow_step::FlowStep;
 use super::host::{HostList, HostName};
 use super::ids::{ItemId, RepoName, Timestamp};
 use super::log_purge::SessionLogs;
@@ -147,6 +152,8 @@ pub enum Docker {
     /// `docker` is there but its list did not read (its daemon is not running, say): its
     /// containers are unknown.
     Unread,
+    /// Not asked: the machine has no clone to run it in, so its containers are unknown.
+    NoClone,
     /// Its containers were read.
     Read,
 }
@@ -156,8 +163,14 @@ pub enum Docker {
 pub(crate) struct Reality {
     /// `claude agents --json --all`.
     pub rows: Vec<AgentRow>,
-    /// Every worktree of each clone of a repository with a setup, its main one too.
+    /// Whether the rows were read: false when the machine has no clone to read them in, so
+    /// they are unknown, never none.
+    pub rows_read: bool,
+    /// Every worktree of each clone of a repository with a setup or a record, its main one too.
     pub worktrees: Vec<WorktreeSeen>,
+    /// The repositories whose clones' worktrees were read there: a record of another
+    /// repository has its worktree unknown.
+    pub repos_read: BTreeSet<RepoName>,
     /// The helper's stage folders.
     pub stages: Vec<StageInfo>,
     /// The processes in Jarvis-looking worktrees.
@@ -257,6 +270,8 @@ pub(crate) struct PortSeen {
 pub(crate) struct InUse {
     /// Its sessions.
     pub sessions: Vec<NamedRow>,
+    /// Whether the rows were read ([`Reality::rows_read`]).
+    pub rows_read: bool,
     /// Its worktrees (a kept one younger than [`KEPT_DAYS`] too).
     pub worktrees: Vec<NamedWorktree>,
     /// The setups' listening ports.
@@ -283,14 +298,17 @@ pub(crate) struct Leftover {
     pub ended_at: Option<u64>,
     /// Its worktree, when the machine holds it.
     pub worktree: Option<NamedWorktree>,
-    /// Its rows' job ids.
-    pub rows: Vec<String>,
+    /// Whether a clone of its repository was read there: only then does no `worktree` mean
+    /// the machine holds none of it.
+    pub worktree_read: bool,
+    /// Its rows' job ids; none when the rows were not read.
+    pub rows: Option<Vec<String>>,
     /// Its stage folders that are there.
     pub stages: Vec<StageInfo>,
-    /// The processes in its worktree.
-    pub procs: Vec<NamedProc>,
-    /// The containers in its worktree.
-    pub containers: Vec<NamedContainer>,
+    /// The processes in its worktree; none when they were not read.
+    pub procs: Option<Vec<NamedProc>>,
+    /// The containers in its worktree; none when Docker's list was not read.
+    pub containers: Option<Vec<NamedContainer>>,
 }
 
 /// A thing on a machine that no record names.
@@ -419,12 +437,9 @@ pub(crate) fn compare(
     SweepReport { machines }
 }
 
-/// Whether `reality` holds a clone of `repo`.
+/// Whether `reality` holds a clone of `repo` it read.
 fn holds_clone(reality: &Reality, repo: &RepoName) -> bool {
-    reality
-        .worktrees
-        .iter()
-        .any(|worktree| worktree.repo == *repo)
+    reality.repos_read.contains(repo)
 }
 
 /// The name of `worktree` when it is a Jarvis-looking one, `<clone>/.claude/worktrees/gh-*`.
@@ -598,6 +613,7 @@ impl Machine<'_> {
             kept: Vec::new(),
             unnamed: Vec::new(),
             live: InUse {
+                rows_read: self.reality.rows_read,
                 procs_read: self.reality.procs_read,
                 docker: self.reality.docker,
                 ..InUse::default()
@@ -606,16 +622,22 @@ impl Machine<'_> {
         };
         for record in self.records {
             let owner = owner_of(record);
-            let heading = if self.ended.contains(&owner) && self.old_enough(record) {
+            let heading = if self.ended.contains(&owner)
+                && !self.cleaning_up(&record.item)
+                && self.old_enough(record)
+            {
+                let reality = self.reality;
                 found.leftovers.push(Leftover {
                     owner: owner.clone(),
                     repo: record.repo.clone(),
                     ended_at: self.ended_at(&record.item),
                     worktree: None,
-                    rows: Vec::new(),
+                    worktree_read: holds_clone(reality, &record.repo),
+                    rows: reality.rows_read.then(Vec::new),
                     stages: Vec::new(),
-                    procs: Vec::new(),
-                    containers: Vec::new(),
+                    procs: reality.procs_read.then(Vec::new),
+                    containers: matches!(reality.docker, Docker::Read | Docker::Absent)
+                        .then(Vec::new),
                 });
                 Heading::Leftover(found.leftovers.len() - 1)
             } else if let Some(days) = self.kept_days(record) {
@@ -676,8 +698,8 @@ impl Machine<'_> {
                 Some(owner) => match found.headings.get(&owner) {
                     Some(Heading::Leftover(at)) => {
                         let at = *at;
-                        if let Some(left) = found.leftover(at) {
-                            left.rows.push(row.id.clone());
+                        if let Some(rows) = found.leftover(at).and_then(|left| left.rows.as_mut()) {
+                            rows.push(row.id.clone());
                         }
                     }
                     _ => found.live.sessions.push(NamedRow {
@@ -749,8 +771,8 @@ impl Machine<'_> {
             match found.headings.get(&owner) {
                 Some(Heading::Leftover(at)) => {
                     let at = *at;
-                    if let Some(left) = found.leftover(at) {
-                        left.procs.push(named);
+                    if let Some(procs) = found.leftover(at).and_then(|left| left.procs.as_mut()) {
+                        procs.push(named);
                     }
                 }
                 _ => found.live.procs.push(named),
@@ -784,8 +806,10 @@ impl Machine<'_> {
             match found.headings.get(&owner) {
                 Some(Heading::Leftover(at)) => {
                     let at = *at;
-                    if let Some(left) = found.leftover(at) {
-                        left.containers.push(named);
+                    if let Some(containers) =
+                        found.leftover(at).and_then(|left| left.containers.as_mut())
+                    {
+                        containers.push(named);
                     }
                 }
                 _ => found.live.containers.push(named),
@@ -793,13 +817,24 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether `record` is older than [`SWEEP_MIN_AGE`]; one stored before schema 12 (no
-    /// `made_at`) is from an earlier release, so it is.
+    /// Whether `record` and its Item's newest line are older than [`SWEEP_MIN_AGE`]. The
+    /// record keeps its first making across a new start (`made_by`), so the Item's newest line
+    /// (its end, after any start) counts too: a start made minutes ago may still land a session.
+    /// A record stored before schema 12 (no `made_at`) is from an earlier release, and an Item
+    /// that left the state has no line: both are old enough.
     fn old_enough(&self, record: &SessionLogs) -> bool {
         let min = u64::try_from(SWEEP_MIN_AGE.as_millis()).unwrap_or(u64::MAX);
-        record
-            .made_at
-            .is_none_or(|made| self.now_ms.saturating_sub(made) >= min)
+        let old = |at: u64| self.now_ms.saturating_sub(at) >= min;
+        record.made_at.is_none_or(old) && self.ended_at(&record.item).is_none_or(old)
+    }
+
+    /// Whether Item `item` is in its clean up (Ruling R13): it runs, or waits for its card's
+    /// answer, so what it names is in use.
+    fn cleaning_up(&self, item: &ItemId) -> bool {
+        self.state
+            .items
+            .get(item)
+            .is_some_and(|item| item.step == Some(FlowStep::CleanUp))
     }
 
     /// The whole days since `record`'s keep, when its worktree was kept [`KEPT_DAYS`] ago or

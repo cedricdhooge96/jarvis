@@ -456,7 +456,7 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
         resources: live
             .sweep
             .as_ref()
-            .map(|swept| resources(&snapshot.hosts, swept))
+            .map(|swept| resources(&snapshot.hosts, &live.hosts, swept))
             .unwrap_or_default(),
     }
 }
@@ -743,9 +743,15 @@ fn holds(snapshot: &Snapshot, live: &Live) -> Vec<HoldLine> {
 }
 
 /// The snapshot's `resources` (bounded resources, Task 13; board 3.13): each machine of
-/// `hosts` in order, unknown until the sweep read it, then each machine the report names that
-/// is no longer listed (and the records that name no machine), as unknown.
-fn resources(hosts: &HostList, swept: &Swept) -> Vec<MachineResources> {
+/// `hosts` in order, unknown until the sweep read it and while it is not up now (`facts`: a
+/// machine that went since the last sweep is unknown with its `lastRead`, fix round 1, I3),
+/// then each machine the report names that is no longer listed (and the records that name no
+/// machine), as unknown.
+fn resources(
+    hosts: &HostList,
+    facts: &BTreeMap<HostName, HostFacts>,
+    swept: &Swept,
+) -> Vec<MachineResources> {
     let listed: Vec<Option<HostName>> = hosts
         .as_slice()
         .iter()
@@ -766,8 +772,12 @@ fn resources(hosts: &HostList, swept: &Swept) -> Vec<MachineResources> {
     };
     let mut out: Vec<MachineResources> = listed
         .iter()
-        .map(
-            |host| match (swept.report.machines.get(host), &swept.read_at) {
+        .map(|host| {
+            let up = host
+                .as_ref()
+                .and_then(|host| facts.get(host))
+                .is_some_and(|facts| facts.state == HostState::Ok);
+            match (swept.report.machines.get(host), &swept.read_at) {
                 (
                     Some(MachineReport::Known {
                         leftovers,
@@ -776,10 +786,10 @@ fn resources(hosts: &HostList, swept: &Swept) -> Vec<MachineResources> {
                         live,
                     }),
                     Some(at),
-                ) => known_resources(host.clone(), at, (leftovers, kept, unnamed, live)),
+                ) if up => known_resources(host.clone(), at, (leftovers, kept, unnamed, live)),
                 _ => unknown(host),
-            },
-        )
+            }
+        })
         .collect();
     out.extend(others.map(|host| unknown(&host)));
     out
@@ -817,15 +827,16 @@ fn known_resources(
     MachineResources::Known {
         host,
         read_at: at.clone(),
-        sessions: live
-            .sessions
-            .iter()
-            .map(|row| ResourceSession {
-                item: row.owner.item.clone(),
-                name: row.owner.name.clone(),
-                state: row.state.clone(),
-            })
-            .collect(),
+        sessions: live.rows_read.then(|| {
+            live.sessions
+                .iter()
+                .map(|row| ResourceSession {
+                    item: row.owner.item.clone(),
+                    name: row.owner.name.clone(),
+                    state: row.state.clone(),
+                })
+                .collect()
+        }),
         worktrees: live
             .worktrees
             .iter()
@@ -911,6 +922,7 @@ fn leftover_resource(left: &Leftover, at: &Timestamp) -> ResourceLeftover {
         repo: left.repo.clone(),
         ended_days: left.ended_at.map(|ended| days_since(ended, at)),
         path: left.worktree.as_ref().map(|tree| shown(&tree.path)),
+        worktree_read: left.worktree_read,
         mb: left.worktree.as_ref().and_then(|tree| tree.bytes).map(mb),
         sessions: left.rows.clone(),
         stages: left
@@ -918,12 +930,16 @@ fn leftover_resource(left: &Leftover, at: &Timestamp) -> ResourceLeftover {
             .iter()
             .map(|stage| stage.folder.clone())
             .collect(),
-        processes: left.procs.iter().map(process_resource).collect(),
-        containers: left
-            .containers
-            .iter()
-            .map(|container| container.name.clone())
-            .collect(),
+        processes: left
+            .procs
+            .as_ref()
+            .map(|procs| procs.iter().map(process_resource).collect()),
+        containers: left.containers.as_ref().map(|containers| {
+            containers
+                .iter()
+                .map(|container| container.name.clone())
+                .collect()
+        }),
     }
 }
 
@@ -2023,16 +2039,41 @@ mod tests {
         Ok(())
     }
 
+    /// acme-demo-99's leftover `gh-99`, its Item ended at `ended`: its worktree there (2.5 MB),
+    /// its rows and Docker read, its processes not.
+    fn gh_99_leftover(ended: u64) -> Result<crate::domain::sweep::Leftover, Box<dyn Error>> {
+        use crate::domain::RepoName;
+        use crate::domain::sweep::{Leftover, NamedWorktree, Owner};
+        let owner = Owner {
+            item: ItemId::new("acme-demo-99")?,
+            name: "gh-99".to_owned(),
+        };
+        Ok(Leftover {
+            owner: owner.clone(),
+            repo: RepoName::new("acme/demo")?,
+            ended_at: Some(ended),
+            worktree: Some(NamedWorktree {
+                owner,
+                path: "/home/user/code/demo/.claude/worktrees/gh-99".into(),
+                bytes: Some(2_500_000),
+            }),
+            worktree_read: true,
+            rows: Some(Vec::new()),
+            stages: Vec::new(),
+            procs: None,
+            containers: Some(Vec::new()),
+        })
+    }
+
     /// Bounded resources, Task 13 (Review Focus 1): the snapshot's `resources` lists every
     /// machine in host order, unknown until the sweep read it, then a machine a record names
     /// that is no longer listed, unknown; a read machine shows its leftovers, sizes in MB and
-    /// ages in days. No sweep (the write guard): left out.
+    /// ages in days, and what it did not read as null. No sweep (the write guard): left out. A
+    /// machine that went since the sweep read it is unknown, with its last read (fix round 1,
+    /// I3).
     #[test]
     fn the_resources_list_each_machine_unknown_until_the_sweep_read_it() -> TestResult {
-        use crate::domain::RepoName;
-        use crate::domain::sweep::{
-            InUse, Leftover, MachineReport, NamedWorktree, Owner, SweepReport,
-        };
+        use crate::domain::sweep::{InUse, MachineReport, SweepReport};
         let dir = TempDir::new()?;
         let store = Store::seed(dir.path(), fixture("working")?)?;
         let snapshot = store.snapshot();
@@ -2060,24 +2101,7 @@ mod tests {
             json!([{"kind": "unknown", "host": here.as_str()}])
         );
 
-        let owner = Owner {
-            item: ItemId::new("acme-demo-99")?,
-            name: "gh-99".to_owned(),
-        };
-        let leftover = Leftover {
-            owner: owner.clone(),
-            repo: RepoName::new("acme/demo")?,
-            ended_at: Some(ended),
-            worktree: Some(NamedWorktree {
-                owner,
-                path: "/home/user/code/demo/.claude/worktrees/gh-99".into(),
-                bytes: Some(2_500_000),
-            }),
-            rows: Vec::new(),
-            stages: Vec::new(),
-            procs: Vec::new(),
-            containers: Vec::new(),
-        };
+        let leftover = gh_99_leftover(ended)?;
         let mut swept = super::Swept::default();
         swept.took(
             SweepReport {
@@ -2100,22 +2124,45 @@ mod tests {
             },
             read_at.clone(),
         );
+        let mut up = HostFacts::default();
+        up.apply(HostEvent::StateChanged(here.clone(), HostState::Ok));
         let read = Live {
-            sweep: Some(swept),
+            hosts: [(here.clone(), up)].into(),
+            sweep: Some(swept.clone()),
             ..Live::default()
         };
-        let frame = serde_json::to_value(to_wire(snapshot, &read))?;
+        let frame = serde_json::to_value(to_wire(snapshot.clone(), &read))?;
         assert_eq!(
             frame["resources"],
             json!([
-                {"kind": "known", "host": here.as_str(), "readAt": read_at, "sessions": [],
+                {"kind": "known", "host": here.as_str(), "readAt": read_at, "sessions": null,
                  "worktrees": [], "ports": [], "processes": [], "docker": "absent",
                  "containers": [], "unnamed": [], "leftovers": [{"item": "acme-demo-99",
                  "name": "gh-99", "repo": "acme/demo", "endedDays": 2,
-                 "path": "/home/user/code/demo/.claude/worktrees/gh-99", "mb": 2,
-                 "sessions": [], "stages": [], "processes": [], "containers": []}]},
+                 "path": "/home/user/code/demo/.claude/worktrees/gh-99", "worktreeRead": true,
+                 "mb": 2, "sessions": [], "stages": [], "processes": null,
+                 "containers": []}]},
                 {"kind": "unknown", "host": gone.as_str()},
             ])
+        );
+
+        // The machine went since the sweep read it: unknown, with its last read.
+        let mut down = HostFacts::default();
+        down.apply(HostEvent::StateChanged(
+            here.clone(),
+            HostState::Unreachable {
+                since: read_at.clone(),
+                reason: "the link went".to_owned(),
+            },
+        ));
+        let went = Live {
+            hosts: [(here.clone(), down)].into(),
+            sweep: Some(swept),
+            ..Live::default()
+        };
+        assert_eq!(
+            serde_json::to_value(to_wire(snapshot, &went))?["resources"][0],
+            json!({"kind": "unknown", "host": here.as_str(), "lastRead": read_at})
         );
         Ok(())
     }
@@ -3406,7 +3453,7 @@ mod tests {
         // `resources` (`MachineResources`, `Docker`, `UnnamedResource` and the `Resource*` rows).
         (
             49,
-            "24b1145f5b8ae6bb9119b0af282e490150b99ecd39dc05a32b7fdd8f0f6c6778",
+            "f6fae6c76fd4537804ea7ba923a6daf31e87dd5011b8bd9a0e120642830882f4",
         ),
     ];
 
