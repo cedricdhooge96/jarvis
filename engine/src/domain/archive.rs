@@ -16,7 +16,8 @@
 //!     held work is handed out later, never lost silently.
 //!
 //!   A batch is due when it is done, every Item of it is ready, no open card of the batch
-//!   itself (its start or rate card, `batch_remove::goes_with`) stays, and its newest line is
+//!   itself (its start or rate card, `batch_remove::goes_with`, that no inbox doc answered)
+//!   stays, and its newest line is
 //!   [`ARCHIVE_DAYS`] old: the newest history line of its Items, or its `doneAt` when that is
 //!   newer. A loose Item is due when it is ready and its own newest line is that old. An Item
 //!   with no history line has no age, and stays. A batch that is not done (open, booting or
@@ -96,9 +97,10 @@ impl Entry {
     }
 }
 
-/// The work of `state` that is due at `now` (see the module head).
+/// The work of `state` that is due at `now` (see the module head), a card judged open or
+/// answered by `inbox`.
 #[must_use]
-pub(crate) fn due(state: &HudState, now: &Timestamp) -> Due {
+pub(crate) fn due(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, now: &Timestamp) -> Due {
     let Ok(now_ms) = u64::try_from(now.epoch_millis()) else {
         return Due::default();
     };
@@ -118,13 +120,12 @@ pub(crate) fn due(state: &HudState, now: &Timestamp) -> Due {
             continue;
         }
         // A card of the batch itself (its start or rate card) is open: the move would delete
-        // it with the batch (final review I2).
+        // it with the batch (final review I2). An answered one goes with it, as at a Remove.
         let items: BTreeSet<ItemId> = own.iter().map(|(id, _)| (*id).clone()).collect();
-        if state
-            .questions
-            .iter()
-            .any(|(id, question)| batch_remove::goes_with(id, question, &batch.id, &items))
-        {
+        if state.questions.iter().any(|(id, question)| {
+            batch_remove::goes_with(id, question, &batch.id, &items)
+                && !super::hold::answered(id, question, inbox)
+        }) {
             continue;
         }
         let done = batch
@@ -326,8 +327,11 @@ mod tests {
     #[test]
     fn a_done_batch_moves_whole_after_thirty_days() {
         let state = done_batch();
-        assert_eq!(due(&state, &now_after(29)), Due::default());
-        let late = due(&state, &now_after(30));
+        assert_eq!(
+            due(&state, &BTreeMap::new(), &now_after(29)),
+            Due::default()
+        );
+        let late = due(&state, &BTreeMap::new(), &now_after(30));
         assert_eq!(
             late,
             Due {
@@ -356,7 +360,7 @@ mod tests {
         let blocked = |change: &dyn Fn(&mut HudState)| {
             let mut state = done_batch();
             change(&mut state);
-            assert_eq!(due(&state, &late), Due::default());
+            assert_eq!(due(&state, &BTreeMap::new(), &late), Due::default());
         };
         blocked(&|state| {
             state.items[&id("acme-demo-2")].worker = Some(Worker::new(WorkerState::Working, None));
@@ -385,8 +389,14 @@ mod tests {
         fresh.items[&id("acme-demo-2")]
             .history
             .insert(u64::try_from(THEN + 20 * DAY).unwrap(), "later".to_owned());
-        assert_eq!(due(&fresh, &now_after(40)), Due::default());
-        assert_eq!(due(&fresh, &now_after(50)).batches, [batch_id()]);
+        assert_eq!(
+            due(&fresh, &BTreeMap::new(), &now_after(40)),
+            Due::default()
+        );
+        assert_eq!(
+            due(&fresh, &BTreeMap::new(), &now_after(50)).batches,
+            [batch_id()]
+        );
     }
 
     /// An open card of the batch itself (its start or rate card, `<batch>-<k>`) keeps the batch:
@@ -398,14 +408,30 @@ mod tests {
             crate::domain::QuestionId::new("b1-3").unwrap(),
             crate::domain::carry::examples::question(None),
         );
-        assert_eq!(due(&state, &now_after(60)), Due::default());
+        assert_eq!(
+            due(&state, &BTreeMap::new(), &now_after(60)),
+            Due::default()
+        );
 
         let mut rate = done_batch();
         rate.questions.insert(
             crate::domain::QuestionId::new("b1-rate-2").unwrap(),
             crate::domain::carry::examples::question(None),
         );
-        assert_eq!(due(&rate, &now_after(60)), Due::default());
+        assert_eq!(due(&rate, &BTreeMap::new(), &now_after(60)), Due::default());
+
+        // A card the user answered goes with the batch, as at its Remove.
+        let asked = state.questions[&crate::domain::QuestionId::new("b1-3").unwrap()]
+            .asked_at()
+            .clone();
+        let answer: InboxDoc = serde_json::from_value(serde_json::json!({
+            "kind": "answer", "question": "b1-3", "questionAskedAt": asked,
+            "answer": "Yes", "clarify": false, "attachments": [],
+            "at": "2026-10-01T00:01:00.000Z", "doneAt": "2026-10-01T00:01:01.000Z",
+            "note": null}))
+        .unwrap();
+        let answered = BTreeMap::from([(InboxId::new("1793534400000-answer-a1").unwrap(), answer)]);
+        assert_eq!(due(&state, &answered, &now_after(60)).batches, [batch_id()]);
     }
 
     /// Work the pause or the usage hold holds for an Item keeps it, and its batch: the move
@@ -423,11 +449,17 @@ mod tests {
             held: held(),
             before: BTreeMap::new(),
         });
-        assert_eq!(due(&paused, &now_after(60)), Due::default());
+        assert_eq!(
+            due(&paused, &BTreeMap::new(), &now_after(60)),
+            Due::default()
+        );
 
         let mut usage = done_batch();
         usage.workspace.usage_held.held = held();
-        assert_eq!(due(&usage, &now_after(60)), Due::default());
+        assert_eq!(
+            due(&usage, &BTreeMap::new(), &now_after(60)),
+            Due::default()
+        );
 
         let mut loose = done_batch();
         loose.items.insert(id("acme-demo-3"), item(3, "done", None));
@@ -435,7 +467,10 @@ mod tests {
         loose.workspace.usage_held.held = vec![crate::domain::rules::Work::StopQa {
             item: id("acme-demo-3"),
         }];
-        assert_eq!(due(&loose, &now_after(60)).items, Vec::<ItemId>::new());
+        assert_eq!(
+            due(&loose, &BTreeMap::new(), &now_after(60)).items,
+            Vec::<ItemId>::new()
+        );
     }
 
     /// A loose Item that ended moves alone, and one that has not ended stays.
@@ -447,7 +482,7 @@ mod tests {
         state.session_logs.push(record("acme-demo-3", true));
         // The batch is open: only the loose Item is due.
         state.workspace.batches[&batch_id()].state = BatchState::Open;
-        let late = due(&state, &now_after(31));
+        let late = due(&state, &BTreeMap::new(), &now_after(31));
         assert_eq!(
             late,
             Due {
@@ -464,9 +499,12 @@ mod tests {
 
         // An Item that left blocked ended too; one with no line has no age.
         state.items[&id("acme-demo-4")].left_blocked = true;
-        assert_eq!(due(&state, &now_after(31)).items.len(), 2);
+        assert_eq!(due(&state, &BTreeMap::new(), &now_after(31)).items.len(), 2);
         state.items[&id("acme-demo-3")].history.clear();
-        assert_eq!(due(&state, &now_after(31)).items, [id("acme-demo-4")]);
+        assert_eq!(
+            due(&state, &BTreeMap::new(), &now_after(31)).items,
+            [id("acme-demo-4")]
+        );
     }
 
     /// A kept worktree keeps its Item (and its batch): it stays visible.
@@ -477,15 +515,24 @@ mod tests {
         let mut kept = record("acme-demo-3", false);
         kept.kept_at = Some(5);
         state.session_logs.push(kept);
-        assert_eq!(due(&state, &now_after(90)).items, Vec::<ItemId>::new());
+        assert_eq!(
+            due(&state, &BTreeMap::new(), &now_after(90)).items,
+            Vec::<ItemId>::new()
+        );
         // A kept record that is also cleaned up (a second record landed) still blocks.
         state.session_logs[2].cleaned_at = Some(6);
-        assert_eq!(due(&state, &now_after(90)).items, Vec::<ItemId>::new());
+        assert_eq!(
+            due(&state, &BTreeMap::new(), &now_after(90)).items,
+            Vec::<ItemId>::new()
+        );
 
         let mut in_batch = done_batch();
         let mut kept = record("acme-demo-2", false);
         kept.kept_at = Some(5);
         in_batch.session_logs[1] = kept;
-        assert_eq!(due(&in_batch, &now_after(90)), Due::default());
+        assert_eq!(
+            due(&in_batch, &BTreeMap::new(), &now_after(90)),
+            Due::default()
+        );
     }
 }

@@ -787,7 +787,10 @@ pub(crate) fn apply_with(
     // its archive line first and takes it out of the state in the same commit.
     if matches!(outcome, WorkOutcome::Board(_)) {
         let after = patch.state.as_ref().unwrap_or(state);
-        patch.archive.extend(archive::due(after, ctx.wake.now));
+        let docs = super::with_patch_docs(inbox, &patch).into_owned();
+        patch
+            .archive
+            .extend(archive::due(after, &docs, ctx.wake.now));
     }
     (patch != Patch::default()).then_some(patch)
 }
