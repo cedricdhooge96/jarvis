@@ -4138,8 +4138,12 @@ fn a_gone_rows_resume_is_a_named_copy_in_its_worktree() {
         json!(site.clone_path("demo").join(".claude/worktrees/gh-17"))
     );
     assert_advisor_off(&resume, Some("high"));
+    // The copy's own turn end stops its session (bounded resources, Task 12), so only a stop
+    // of the gone row's id would be the resume's.
     assert!(
-        !argvs(&site).iter().any(|argv| argv[0] == "stop"),
+        !argvs(&site)
+            .iter()
+            .any(|argv| argv[0] == "stop" && argv.get(1).is_some_and(|id| *id == old)),
         "a gone row is not stopped"
     );
     let it = item(&done, "acme-demo-17");

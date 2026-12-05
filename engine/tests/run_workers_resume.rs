@@ -1121,13 +1121,16 @@ fn a_kill_after_the_copy_printed_its_id_adopts_it() {
         "no second --resume: {:#?}",
         resumes(&site)
     );
+    // The copy's turn end stops its session (bounded resources, Task 12), so "not stopped" is
+    // no row state any more: the one `--resume` above and the Worker's id being the copy's
+    // show it was adopted, never stopped as a stray and resumed again.
     let rows = testkit::workers::read_rows(site.claude_config()).unwrap();
     let copies: Vec<&Value> = rows
         .iter()
-        .filter(|row| row["name"] == "gh-17" && row["_stopped"] != true)
+        .filter(|row| row["id"] == item(&done, "acme-demo-17")["worker"]["id"])
         .collect();
     assert_eq!(copies.len(), 1, "{rows:#?}");
-    assert_eq!(item(&done, "acme-demo-17")["worker"]["id"], copies[0]["id"]);
+    assert_eq!(copies[0]["name"], "gh-17", "{rows:#?}");
 }
 
 /// Ruling P5-R53: a host lost right after a first hand-out's `--resume` ran, before the
@@ -1169,10 +1172,11 @@ fn a_host_lost_after_a_first_resume_ran_adopts_its_copy_on_the_retry() {
     );
     assert_eq!(item(&done, "acme-demo-17")["worker"]["id"], copy);
     let rows = testkit::workers::read_rows(site.claude_config()).unwrap();
-    let row = rows.iter().find(|row| row["id"] == copy).unwrap();
-    assert_ne!(
-        row["_stopped"], true,
-        "the copy is adopted, not stopped: {rows:#?}"
+    // The copy's turn end stops its session (bounded resources, Task 12): its row is no proof
+    // of an adoption; the Worker's id above and the one `--resume` are.
+    assert!(
+        rows.iter().any(|row| row["id"] == copy),
+        "the copy is adopted, not replaced: {rows:#?}"
     );
 }
 
