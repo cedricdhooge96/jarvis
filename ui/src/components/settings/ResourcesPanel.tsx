@@ -4,6 +4,7 @@ import type { HostView } from "../../protocol/generated/HostView";
 import type { MachineResources } from "../../protocol/generated/MachineResources";
 import { Pane } from "../ui/Pane";
 import { ResourceList } from "../ui/ResourceList";
+import { RoomLine } from "../ui/RoomLine";
 import { Stack } from "../ui/Stack";
 
 /** What the panel says while the engine sends no `resources` (before its first sweep, and under the write guard). */
@@ -56,9 +57,9 @@ export function ResourcesPanel({ resources, hosts, items, callHolds, now }: Reso
           ) : (
             <ResourceList.Machine key={row.name} tone="known" aria-label={row.name} data-part="resource-machine" data-machine={row.name}>
               <ResourceList.Head name={row.name} platform={row.platform}>
-                {row.room === null ? undefined : <ResourceList.Room disk={row.room.disk} memory={row.room.memory} low={row.room.low} />}
+                {row.room === null ? undefined : <RoomLine disk={row.room.disk} memory={row.room.memory} low={row.room.low} />}
               </ResourceList.Head>
-              {row.room?.note ? <ResourceList.Note data-part="room-note">{row.room.note}</ResourceList.Note> : null}
+              {row.room?.note ? <RoomLine.Note>{row.room.note}</RoomLine.Note> : null}
               <ResourceList.Groups>
                 {row.groups.map((group) => (
                   <ResourceList.Group key={group.kind} label={group.label} empty={group.empty} note={group.note} data-group={group.kind}>

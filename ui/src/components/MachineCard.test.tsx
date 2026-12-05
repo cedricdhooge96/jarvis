@@ -2,7 +2,7 @@ import { render, within } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../index.css";
-import { machineCards, NO_PICKS } from "../model/machines";
+import { hostCard, machineCards, NO_PICKS } from "../model/machines";
 import { LOCAL_HOST } from "../transport/localHost";
 import { MachineCard } from "./MachineCard";
 import { unmountAll } from "./test-support";
@@ -100,4 +100,40 @@ test("a ticked machine's card steps builds at once from Auto and model calls at 
   expect(root.querySelector("[data-part=builds-hint]")!.textContent).toBe("at 1, − gives Auto (3)");
   await userEvent.click(within(root).getByRole("button", { name: "Fewer builds at once on This machine" }));
   expect(builds).toEqual([1, null]);
+});
+
+// Fix round 1 of bounded resources Task 14 (I2, board 3.9's DECIDED note): every machine shows its room line in
+// Settings, ticked or not: beside the steppers of a ticked machine, on its own ruled row under an unticked one's lines.
+test("in Settings every machine shows its room line, ticked or not, red under a floor with why", () => {
+  const box = { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh" as const, alias: "build-box" }, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: "disk" as const, floorTenthsGb: 100 } };
+  const here = { ...LOCAL_HOST, settings: { ...LOCAL_HOST.settings, agents: false }, room: { diskFreeGb: 310, memoryFreeTenthsGb: 64, low: null, floorTenthsGb: null } };
+  render(
+    <ul>
+      <MachineCard card={hostCard(here, false, true, null, "settings")} tools={null} onTick={() => {}} onAgentsAtOnce={() => {}} onBuildsAtOnce={() => {}} onCallsAtOnce={() => {}} />
+      <MachineCard card={hostCard(box, true, true, null, "settings")} tools={null} onTick={() => {}} onAgentsAtOnce={() => {}} onBuildsAtOnce={() => {}} onCallsAtOnce={() => {}} />
+    </ul>,
+  );
+  const card = (name: string) => document.querySelector<HTMLElement>(`[data-machine="${name}"]`)!;
+
+  // Unticked: no stepper; the room line on its own row under a rule, after the card's line.
+  const unticked = card(LOCAL_HOST.name);
+  expect(unticked.querySelector("[data-part=machine-columns]")).toBeNull();
+  const ruled = unticked.querySelector<HTMLElement>("[data-part=room]")!;
+  expect(ruled.textContent).toBe("Room310 GB free · 6.4 GB memory free");
+  expect(getComputedStyle(ruled).borderTopWidth).toBe("1px");
+  expect(unticked.querySelector("[data-part=room-note]")).toBeNull();
+
+  // Ticked: the room line in the column beside the steppers, the disk red, the note under it with the engine's floor.
+  const ticked = card("build-box");
+  const columns = ticked.querySelector<HTMLElement>("[data-part=machine-columns]")!;
+  const [steppers, room] = [...columns.children] as HTMLElement[];
+  expect(within(steppers!).getAllByRole("spinbutton")).toHaveLength(3);
+  expect(room!.querySelector("[data-part=room]")!.textContent).toBe("Room8 GB free · 5.2 GB memory free");
+  expect(getComputedStyle(room!.querySelector("[data-part=room-disk]")!).color).toBe("rgb(255, 90, 102)");
+  expect(room!.querySelector("[data-part=room-note]")!.textContent).toBe("Free disk is under the floor (10 GB). New work on build-box waits: DISK FULL. Running work goes on.");
+});
+
+test("the first launch's cards show no room line (board 3.1)", () => {
+  const { root } = renderCard(0);
+  expect(root.querySelector("[data-part=room]")).toBeNull();
 });

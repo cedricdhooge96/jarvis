@@ -3405,8 +3405,8 @@ for (const viewport of PARITY_VIEWPORTS) {
  * page a screenful at a time from its top (board 3.13's phone frames), and `resources-model-calls.png`.
  */
 const RESOURCE_HOSTS: HostView[] = [
-  { ...HOSTS[0]!, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: false } },
-  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: true } },
+  { ...HOSTS[0]!, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: null, floorTenthsGb: null } },
+  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: "disk", floorTenthsGb: 100 } },
   {
     ...LOCAL_HOST,
     name: "nas",
@@ -3453,10 +3453,15 @@ for (const viewport of PARITY_VIEWPORTS) {
       await expect(machine("This machine").locator("[data-part=room]")).toHaveText("Room120 GB free · 9.1 GB memory free");
       // Board 3.13's cyan word on a session at work; the kept worktree's chip, size and folder.
       await expect(machine("This machine").locator("[data-group=sessions] [data-part=word]").first()).toHaveCSS("color", "rgb(79, 216, 255)");
-      const kept = machine("This machine").locator('[data-group=worktrees] [data-line="gh-206"]');
+      const kept = machine("This machine").locator('[data-group=worktrees] [data-line="/home/user/src/demo/.claude/worktrees/gh-206"]');
       await expect(kept.locator("[data-part=chip]")).toHaveText("kept · 16 days");
       await expect(kept.locator("[data-part=size]")).toHaveText("2.3 GB");
       await expect(kept.locator("[data-part=path]")).toHaveText("/home/user/src/demo/.claude/worktrees/gh-206");
+      // Fix round 1 (Ruling R18): each port's server by its kind; a container's image and state from Docker.
+      await expect(machine("This machine").locator("[data-group=ports] [data-part=text]")).toHaveText(["dev server", "QA server"]);
+      const container = machine("This machine").locator("[data-group=containers] [data-line]");
+      await expect(container.locator("[data-part=text], [data-part=aside], [data-part=word]")).toHaveText(["demo-db-1 postgres", "gh-12 · #12", "running"]);
+      await expect(container.locator("[data-part=note]")).toHaveCSS("color", MUTED);
       await expect(machine("This machine").locator("[data-group=unnamed] [data-part=group-note]")).toHaveText("Listed only. Jarvis never removes a thing that its record does not name.");
       await expect(machine("This machine").locator("[data-group=leftovers] [data-part=chip]")).toHaveText("ended 2 days ago");
       // build-box: its free disk under the floor in red, and why; each empty group in the board's words.
@@ -3491,7 +3496,7 @@ for (const viewport of PARITY_VIEWPORTS) {
       }
 
       // Ruling R11: a setup read that waits for a model place on build-box, under its sessions with MODEL PLACE.
-      await devHook(page, "setCallHolds", [{ what: "setup", repo: "acme/site", reason: "waits for a model place on build-box", wait: "callPlace" }]);
+      await devHook(page, "setCallHolds", [{ what: "setup", repo: "acme/site", host: "build-box", reason: "waits for a model place on build-box", wait: "callPlace" }]);
       const calls = machine("build-box").locator("[data-group=calls]");
       await expect(calls.locator("[data-part=group-label]")).toHaveText("Model calls · 1");
       await expect(calls.locator("[data-part=lead], [data-part=text], [data-part=word]")).toHaveText(["setup", "acme/site", "MODEL PLACE"]);
@@ -3499,6 +3504,72 @@ for (const viewport of PARITY_VIEWPORTS) {
       await machine("build-box").scrollIntoViewIfNeeded();
       await calm(page);
       await checkAndSave(page, "resources, a model call that waits", `${shots}resources-model-calls.png`, { part: machine("build-box") });
+    });
+  });
+}
+
+/*
+ * Bounded resources Task 14, fix round 1 (I2; board 3.9's DECIDED note of 4 Dec): every machine card in Settings
+ * shows its room line, ticked or not. This machine, unticked, has it on its own ruled row under "Jarvis runs here";
+ * build-box, ticked, has it in the column beside its steppers, its free disk red under the floor and why under it; nas,
+ * never read, says "Not read yet". Each viewport saves `machine-cards-<n>.png` (each screenful of the cards) and
+ * `machine-card-room.png` (build-box's card).
+ */
+const ROOM_CARD_HOSTS: HostView[] = [
+  { ...RESOURCE_HOSTS[0]!, settings: { ...RESOURCE_HOSTS[0]!.settings, agents: false }, room: { diskFreeGb: 310, memoryFreeTenthsGb: 64, low: null, floorTenthsGb: null } },
+  RESOURCE_HOSTS[1]!,
+  RESOURCE_HOSTS[2]!,
+];
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the machine cards' room lines of board 3.9 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("every machine shows its room line, ticked or not, red under a floor with why", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", ROOM_CARD_HOSTS);
+      await openSettings(page, "hosts");
+      const dialog = page.locator("[data-part=settings-dialog]");
+      const card = (name: string) => dialog.locator(`[data-kind=host][data-machine="${name}"]`);
+      // Unticked: its own row under a rule, after its line.
+      const here = card("This machine");
+      await expect(here.locator("[data-part=machine-columns]")).toHaveCount(0);
+      await expect(here.locator("[data-part=room]")).toHaveText("Room310 GB free · 6.4 GB memory free");
+      await expect(here.locator("[data-part=room]")).toHaveCSS("border-top-width", "1px");
+      // Ticked: beside its steppers on a desktop, under them on a phone; the disk red, and why.
+      const box = card("build-box");
+      const columns = box.locator("[data-part=machine-columns]");
+      await expect(columns.locator("[data-part=room]")).toHaveText("Room8 GB free · 5.2 GB memory free");
+      await expect(columns.locator("[data-part=room-disk]")).toHaveCSS("color", RED);
+      await expect(columns.locator("[data-part=room-memory]")).not.toHaveCSS("color", RED);
+      await expect(columns.locator("[data-part=room-note]")).toHaveText("Free disk is under the floor (10 GB). New work on build-box waits: DISK FULL. Running work goes on.");
+      await expect(columns.locator("[data-part=room-note]")).toHaveCSS("color", MUTED);
+      const [steppers, room] = await columns.locator(":scope > div").evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().toJSON() as DOMRect));
+      if (narrow) {
+        expect(room!.top, "the room line under the steppers").toBeGreaterThanOrEqual(steppers!.bottom);
+      } else {
+        expect(room!.left, "the room line beside the steppers").toBeGreaterThan(steppers!.right);
+      }
+      // nas: never read.
+      await expect(card("nas").locator("[data-part=room]")).toHaveText("RoomNot read yet");
+      await calm(page);
+      await scrollOn(dialog, true);
+      for (let screenful = 1; screenful <= 6; screenful += 1) {
+        await checkAndSave(page, `machine cards ${screenful}`, `${shots}machine-cards-${screenful}.png`, { view: true });
+        if (!(await scrollOn(dialog, false))) {
+          break;
+        }
+      }
+      await box.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a machine card's room line", `${shots}machine-card-room.png`, { part: box });
     });
   });
 }

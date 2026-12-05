@@ -2223,10 +2223,12 @@
       "ports": [
         {
           "port": 5173,
+          "kind": "devServer",
           "item": "acme-demo-116"
         },
         {
           "port": 5180,
+          "kind": "qaServer",
           "item": "acme-demo-12"
         }
       ],
@@ -2249,7 +2251,9 @@
         {
           "item": "acme-demo-12",
           "name": "gh-12",
-          "container": "demo-db-1"
+          "container": "demo-db-1",
+          "image": "postgres",
+          "state": "running"
         }
       ],
       "unnamed": [

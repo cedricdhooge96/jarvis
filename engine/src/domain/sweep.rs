@@ -19,7 +19,8 @@
 //!   use), with what of it the machine still holds; listed even when the machine holds none of
 //!   it. What of it was not read is said so, never shown as none: [`Leftover::worktree_read`]
 //!   (no clone of its repository was read there), and its rows, processes and containers as
-//!   `None` when those reads did not run;
+//!   `None` when those reads did not run (its processes and containers too when its worktree
+//!   was not read);
 //! - **not in the record** ([`Unnamed`]): a `gh-*` row, a `.claude/worktrees/gh-*` worktree or a
 //!   stage folder that no record names, and the processes and containers in such a worktree.
 //!   A person's own `claude --worktree` lives in the same folder (anti-goal 7): it is listed
@@ -38,7 +39,11 @@
 //! that names none (stored before user-flow P3 Task 7) belongs to the first machine in order
 //! whose read holds a clone of its repository, else to no machine (`None`), unknown.
 //!
-//! [`containers_of`] reads `docker ps -a --format json`'s lines; [`program_of`] keeps a
+//! A listening port is the QA server's when it is a setup's fixed QA port
+//! ([`Reality::qa_ports`]), else a dev server's ([`PortKind`]).
+//!
+//! [`containers_of`] reads `docker ps -a --format json`'s lines (with each container's image
+//! and state); [`program_of`] keeps a
 //! process's program name only, never its arguments (they can hold a secret).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,6 +144,21 @@ pub(crate) struct ContainerSeen {
     pub name: String,
     /// Its Compose project's folder (`com.docker.compose.project.working_dir`).
     pub working_dir: PathBuf,
+    /// Its image.
+    pub image: String,
+    /// Its state (`running`, `exited`, ...); none when the line did not say.
+    pub state: Option<String>,
+}
+
+/// What a setup serves on a listening port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PortKind {
+    /// A dev server: a repository's own or a Worker's.
+    DevServer,
+    /// The QA server, on the setup's fixed QA port.
+    QaServer,
 }
 
 /// What the sweep knows of Docker on a machine.
@@ -181,6 +201,8 @@ pub(crate) struct Reality {
     /// The setups' ports (each dev server's, its Worker ports and the fixed QA port) that
     /// accept a connect.
     pub listening: Vec<u16>,
+    /// The setups' fixed QA ports: a listening port among them is the QA server's.
+    pub qa_ports: BTreeSet<u16>,
     /// The containers with a Compose project folder.
     pub containers: Vec<ContainerSeen>,
     /// What is known of Docker there.
@@ -254,6 +276,10 @@ pub(crate) struct NamedContainer {
     pub owner: Owner,
     /// Its name.
     pub name: String,
+    /// Its image.
+    pub image: String,
+    /// Its state, when Docker said it.
+    pub state: Option<String>,
 }
 
 /// A listening port of a setup, with the Item whose Worker serves on it, when one does.
@@ -263,6 +289,8 @@ pub(crate) struct PortSeen {
     pub port: u16,
     /// The Item whose Worker's dev server port it is.
     pub item: Option<ItemId>,
+    /// What the setup serves on it.
+    pub kind: PortKind,
 }
 
 /// The things a record names that are in use, and what is known of the machine's reads.
@@ -305,9 +333,11 @@ pub(crate) struct Leftover {
     pub rows: Option<Vec<String>>,
     /// Its stage folders that are there.
     pub stages: Vec<StageInfo>,
-    /// The processes in its worktree; none when they were not read.
+    /// The processes in its worktree; none when they were not read, or when its worktree was
+    /// not read (`worktree_read`).
     pub procs: Option<Vec<NamedProc>>,
-    /// The containers in its worktree; none when Docker's list was not read.
+    /// The containers in its worktree; none when Docker's list was not read, or when its
+    /// worktree was not read.
     pub containers: Option<Vec<NamedContainer>>,
 }
 
@@ -525,6 +555,10 @@ pub(crate) fn containers_of(text: &str) -> Vec<ContainerSeen> {
         names: String,
         #[serde(default)]
         labels: String,
+        #[serde(default)]
+        image: String,
+        #[serde(default)]
+        state: Option<String>,
     }
     text.lines()
         .filter_map(|line| serde_json::from_str::<Line>(line.trim()).ok())
@@ -537,6 +571,8 @@ pub(crate) fn containers_of(text: &str) -> Vec<ContainerSeen> {
                 id: line.id,
                 name: line.names,
                 working_dir: dir,
+                image: line.image,
+                state: line.state.filter(|state| !state.is_empty()),
             })
         })
         .collect()
@@ -594,6 +630,11 @@ impl Machine<'_> {
             .map(|port| PortSeen {
                 port: *port,
                 item: self.item_on_port(*port),
+                kind: if self.reality.qa_ports.contains(port) {
+                    PortKind::QaServer
+                } else {
+                    PortKind::DevServer
+                },
             })
             .collect();
         MachineReport::Known {
@@ -627,17 +668,20 @@ impl Machine<'_> {
                 && self.old_enough(record)
             {
                 let reality = self.reality;
+                // A worktree that was not read has its processes and containers unknown too.
+                let worktree_read = holds_clone(reality, &record.repo);
                 found.leftovers.push(Leftover {
                     owner: owner.clone(),
                     repo: record.repo.clone(),
                     ended_at: self.ended_at(&record.item),
                     worktree: None,
-                    worktree_read: holds_clone(reality, &record.repo),
+                    worktree_read,
                     rows: reality.rows_read.then(Vec::new),
                     stages: Vec::new(),
-                    procs: reality.procs_read.then(Vec::new),
-                    containers: matches!(reality.docker, Docker::Read | Docker::Absent)
-                        .then(Vec::new),
+                    procs: (worktree_read && reality.procs_read).then(Vec::new),
+                    containers: (worktree_read
+                        && matches!(reality.docker, Docker::Read | Docker::Absent))
+                    .then(Vec::new),
                 });
                 Heading::Leftover(found.leftovers.len() - 1)
             } else if let Some(days) = self.kept_days(record) {
@@ -802,6 +846,8 @@ impl Machine<'_> {
             let named = NamedContainer {
                 owner: owner.clone(),
                 name: container.name.clone(),
+                image: container.image.clone(),
+                state: container.state.clone(),
             };
             match found.headings.get(&owner) {
                 Some(Heading::Leftover(at)) => {

@@ -3,7 +3,7 @@ import type { CallHold } from "../protocol/generated/CallHold";
 import type { HostView } from "../protocol/generated/HostView";
 import type { MachineResources } from "../protocol/generated/MachineResources";
 import { LOCAL_HOST } from "../transport/localHost";
-import { lastReadWords, readWords, resourceRows, roomOf, sizeWords, type ResourceGroup, type ResourceLine, type ResourceRow } from "./resources";
+import { lastReadWords, readWords, resourceRows, sizeWords, type ResourceGroup, type ResourceLine, type ResourceRow } from "./resources";
 
 /** A line's parts without its React key. */
 function partsOf({ key, ...parts }: ResourceLine): Omit<ResourceLine, "key"> {
@@ -68,8 +68,8 @@ describe("resourceRows", () => {
   test("a session row names its worktree, its Item and its state, working in the working tone", () => {
     const [row] = resourceRows([known("This machine", { sessions: [{ item: "acme-demo-31", name: "gh-31", state: "working" }, { item: "acme-demo-12", name: "gh-12", state: "stopped" }] })], { items: ITEMS });
     expect(groupOf(row, "sessions").lines).toEqual([
-      { key: "gh-31", lead: "gh-31", text: "#31 Cache the token", word: { text: "working", tone: "working" } },
-      { key: "gh-12", lead: "gh-12", text: "#12 Retry failed exports", word: { text: "stopped", tone: "idle" } },
+      { key: "acme-demo-31", lead: "gh-31", text: "#31 Cache the token", word: { text: "working", tone: "working" } },
+      { key: "acme-demo-12", lead: "gh-12", text: "#12 Retry failed exports", word: { text: "stopped", tone: "idle" } },
     ]);
   });
 
@@ -87,7 +87,7 @@ describe("resourceRows", () => {
     );
     const worktrees = groupOf(row, "worktrees");
     expect(worktrees.label).toBe("Worktrees · 2 · 3.7 GB");
-    expect(worktrees.lines[1]).toEqual({ key: "gh-12", text: "#12 Retry failed exports", chip: "kept · 16 days", size: "2.3 GB", path: "/home/user/src/demo/.claude/worktrees/gh-12" });
+    expect(worktrees.lines[1]).toEqual({ key: "/home/user/src/demo/.claude/worktrees/gh-12", text: "#12 Retry failed exports", chip: "kept · 16 days", size: "2.3 GB", path: "/home/user/src/demo/.claude/worktrees/gh-12" });
     expect(worktrees.lines[0]).not.toHaveProperty("chip");
   });
 
@@ -105,7 +105,7 @@ describe("resourceRows", () => {
       }),
     ]);
     // Not among the record's worktrees.
-    expect(groupOf(row, "worktrees").lines.map((line) => line.key)).toEqual(["gh-31"]);
+    expect(groupOf(row, "worktrees").lines.map((line) => line.text)).toEqual(["gh-31"]);
     const unnamed = groupOf(row, "unnamed");
     expect(unnamed.label).toBe("Not in Jarvis's record · 5");
     expect(unnamed.note).toBe("Listed only. Jarvis never removes a thing that its record does not name.");
@@ -127,19 +127,26 @@ describe("resourceRows", () => {
     const [row] = resourceRows(
       [
         known("This machine", {
-          ports: [{ port: 5173, item: "acme-demo-31" }, { port: 3000 }],
+          ports: [{ port: 5173, kind: "devServer", item: "acme-demo-31" }, { port: 5180, kind: "qaServer" }],
           processes: [{ item: "acme-demo-31", name: "gh-31", pid: 48211, program: "node" }],
-          containers: [{ item: "acme-demo-31", name: "gh-31", container: "demo-db-1" }],
+          containers: [
+            { item: "acme-demo-31", name: "gh-31", container: "demo-db-1", image: "postgres", state: "running" },
+            { item: "acme-demo-31", name: "gh-31", container: "demo-cache-1", image: "", state: null },
+          ],
         }),
       ],
       { items: ITEMS },
     );
     expect(groupOf(row, "ports").lines.map(partsOf)).toEqual([
-      { lead: "port 5173", text: "server", aside: "#31" },
-      { lead: "port 3000", text: "server" },
+      { lead: "port 5173", text: "dev server", aside: "#31" },
+      { lead: "port 5180", text: "QA server" },
     ]);
     expect(groupOf(row, "processes").lines.map(partsOf)).toEqual([{ lead: "pid 48211", text: "node", aside: "gh-31 · #31" }]);
-    expect(groupOf(row, "containers").lines.map(partsOf)).toEqual([{ text: "demo-db-1", face: "mono", aside: "gh-31 · #31" }]);
+    // Board 3.13: the name, its image muted, its worktree and Item, its state; an image or a state Docker did not say is left out.
+    expect(groupOf(row, "containers").lines.map(partsOf)).toEqual([
+      { text: "demo-db-1", face: "mono", note: "postgres", aside: "gh-31 · #31", word: { text: "running", tone: "idle" } },
+      { text: "demo-cache-1", face: "mono", aside: "gh-31 · #31" },
+    ]);
   });
 
   test("what was not read says not read, never none", () => {
@@ -184,9 +191,10 @@ describe("resourceRows", () => {
 
   test("a machine's model calls that wait for a place are listed with the MODEL PLACE word, after its sessions", () => {
     const holds: CallHold[] = [
-      { what: "setup", repo: "acme/demo", reason: "waits for a model place on build-box", wait: "callPlace" },
-      { what: "draft", repo: "acme/api", request: "req-7", reason: "waits for a model place on build-box", wait: "callPlace" },
-      { what: "setup", repo: "acme/site", reason: "waits for a model place on This machine", wait: "callPlace" },
+      { what: "setup", repo: "acme/demo", host: "build-box", reason: "waits for a model place on build-box", wait: "callPlace" },
+      { what: "draft", repo: "acme/api", request: "req-7", host: "build-box", reason: "waits for a model place on build-box", wait: "callPlace" },
+      // The machine is the hold's `host`, never read from its reason (Ruling R18).
+      { what: "setup", repo: "acme/site", host: "This machine", reason: "another reason", wait: "callPlace" },
     ];
     const [here, box] = resourceRows([known("This machine"), known("build-box")], { callHolds: holds });
     const calls = groupOf(box, "calls");
@@ -199,13 +207,35 @@ describe("resourceRows", () => {
     expect(here?.kind === "known" && here.groups.map((group) => group.kind).slice(0, 2)).toEqual(["sessions", "calls"]);
   });
 
+  test("Fix round 1 (I3): two repositories' Workers of one number on one machine get keys of their own", () => {
+    const twelve = (repo: string) => ({ item: `acme-${repo}-12`, name: "gh-12" });
+    const [row] = resourceRows([
+      known("This machine", {
+        sessions: [
+          { ...twelve("demo"), state: "working" },
+          { ...twelve("api"), state: "working" },
+          // A second row of one Item: its key is still its own.
+          { ...twelve("api"), state: "stopped" },
+        ],
+        worktrees: ["demo", "api"].map((repo) => ({ ...twelve(repo), path: `/home/user/src/${repo}/.claude/worktrees/gh-12`, mb: 100 })),
+        leftovers: ["demo", "api"].map((repo) => ({ ...twelve(repo), repo: `acme/${repo}`, endedDays: 1, path: null, worktreeRead: true, mb: null, sessions: [], stages: [], processes: [], containers: [] })),
+      }),
+    ]);
+    expect(groupOf(row, "sessions").lines.map((line) => line.key)).toEqual(["acme-demo-12", "acme-api-12", "acme-api-12~2"]);
+    expect(groupOf(row, "worktrees").lines.map((line) => line.key)).toEqual(["/home/user/src/demo/.claude/worktrees/gh-12", "/home/user/src/api/.claude/worktrees/gh-12"]);
+    expect(groupOf(row, "leftovers").lines.map((line) => line.key)).toEqual(["acme-demo-12", "acme-api-12"]);
+  });
+
   test("a machine with no model call waiting has no model call group", () => {
     const [row] = resourceRows([known("This machine")], { callHolds: [] });
     expect(row?.kind === "known" && row.groups.some((group) => group.kind === "calls")).toBe(false);
   });
 
   test("each machine carries its place and its room from its host view, in the panel's order", () => {
-    const hosts = [{ ...LOCAL_HOST, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: false } }, { ...BUILD_BOX, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: true } }];
+    const hosts: HostView[] = [
+      { ...LOCAL_HOST, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: null, floorTenthsGb: null } },
+      { ...BUILD_BOX, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: "disk", floorTenthsGb: 100 } },
+    ];
     const rows = resourceRows([known("This machine"), known("build-box"), known("gone")], { hosts });
     expect(rows.map((row) => [row.name, row.platform])).toEqual([
       ["This machine", "Local"],
@@ -214,26 +244,6 @@ describe("resourceRows", () => {
     ]);
     expect(rows[1]?.room).toEqual({ disk: "8 GB free", memory: "5.2 GB memory free", low: "disk", note: "Free disk is under the floor (10 GB). New work on build-box waits: DISK FULL. Running work goes on." });
     expect(rows[2]?.room).toBeNull();
-  });
-});
-
-describe("roomOf", () => {
-  test("a room above the floors has no note", () => {
-    expect(roomOf({ diskFreeGb: 120, memoryFreeTenthsGb: 91, low: false }, "m")).toEqual({ disk: "120 GB free", memory: "9.1 GB memory free", low: null, note: null });
-  });
-
-  test("low with the disk above 10 GB is the memory", () => {
-    expect(roomOf({ diskFreeGb: 40, memoryFreeTenthsGb: 12, low: true }, "m")).toEqual({
-      disk: "40 GB free",
-      memory: "1.2 GB memory free",
-      low: "memory",
-      note: "Free memory is under the floor (2 GB). New work on m waits: LOW MEMORY. Running work goes on.",
-    });
-  });
-
-  test("what a read left out is not read; no read at all is not read yet", () => {
-    expect(roomOf({ diskFreeGb: null, memoryFreeTenthsGb: null, low: false }, "m")).toMatchObject({ disk: "disk not read", memory: "memory not read" });
-    expect(roomOf(undefined, "m")).toEqual({ disk: "Not read yet", memory: null, low: null, note: null });
   });
 });
 

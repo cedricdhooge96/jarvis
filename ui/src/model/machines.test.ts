@@ -604,6 +604,9 @@ describe("the first launch's machine cards (board 3.1, D3, P5-R2)", () => {
     expect(JARVIS_RUNS_HERE).toBe("Jarvis runs here. No agents run here, so Jarvis installs nothing here.");
     // The first launch keeps board 3.1's line.
     expect(hostCard(local, false, true).lines).toEqual([NOTHING_INSTALLED]);
+    // Board 3.9 (bounded resources): every Settings card has its room line; the first launch's none.
+    expect(hostCard(local, false, true, null, "settings")).toMatchObject({ room: { disk: "Not read yet", memory: null, low: null, note: null } });
+    expect(hostCard(local, false, true)).toMatchObject({ room: null });
   });
 
   test("this machine is named by its system, the engine's word (P5-R25, boards 3.1 and 3.2)", () => {

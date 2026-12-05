@@ -1,5 +1,5 @@
 import { render, within } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import "../../index.css";
 import type { HostView } from "../../protocol/generated/HostView";
 import type { MachineResources } from "../../protocol/generated/MachineResources";
@@ -20,10 +20,10 @@ const RESOURCES: MachineResources[] = [
     readAt: new Date(2026, 9, 30, 9, 41).toISOString(),
     sessions: [{ item: "acme-demo-31", name: "gh-31", state: "working" }],
     worktrees: [{ item: "acme-demo-12", name: "gh-12", path: `${WORKTREES}/gh-12`, mb: 2300, keptDays: 16 }],
-    ports: [{ port: 5173, item: "acme-demo-31" }],
+    ports: [{ port: 5173, kind: "devServer", item: "acme-demo-31" }],
     processes: [{ item: "acme-demo-31", name: "gh-31", pid: 48211, program: "node" }],
     docker: "read",
-    containers: [{ item: "acme-demo-31", name: "gh-31", container: "demo-db-1" }],
+    containers: [{ item: "acme-demo-31", name: "gh-31", container: "demo-db-1", image: "postgres", state: "running" }],
     unnamed: [{ kind: "worktree", path: `${WORKTREES}/gh-7`, mb: 600 }],
     leftovers: [{ item: "acme-demo-18", name: "gh-18", repo: "acme/demo", endedDays: 2, path: `${WORKTREES}/gh-18`, worktreeRead: true, mb: 800, sessions: [], stages: [], processes: [], containers: [] }],
   },
@@ -32,8 +32,8 @@ const RESOURCES: MachineResources[] = [
 ];
 
 const HOSTS: HostView[] = [
-  { ...LOCAL_HOST, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: false } },
-  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: true } },
+  { ...LOCAL_HOST, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: null, floorTenthsGb: null } },
+  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: "disk", floorTenthsGb: 100 } },
   { ...LOCAL_HOST, name: "nas", kind: { type: "ssh", alias: "nas" } },
 ];
 
@@ -65,7 +65,7 @@ test("the panel renders each group of the board, in its order, for each machine 
   ]);
   const here = machine("This machine");
   expect(within(here).getByText("#31 Cache the token")).toBeTruthy();
-  const kept = here.querySelector('[data-group=worktrees] [data-line="gh-12"]')!;
+  const kept = here.querySelector(`[data-group=worktrees] [data-line="${WORKTREES}/gh-12"]`)!;
   expect([...kept.querySelectorAll("[data-part=chip], [data-part=size], [data-part=path]")].map((part) => part.textContent)).toEqual(["kept · 16 days", "2.3 GB", `${WORKTREES}/gh-12`]);
   expect(here.querySelector("[data-group=unnamed] [data-part=group-note]")?.textContent).toBe("Listed only. Jarvis never removes a thing that its record does not name.");
   expect(here.querySelector("[data-group=leftovers] [data-part=chip]")?.textContent).toBe("ended 2 days ago");
@@ -97,11 +97,40 @@ test("the panel only reports: it holds no button", () => {
 });
 
 test("a model call that waits for a model place shows under its machine with MODEL PLACE", () => {
-  const { machine } = renderPanel({ callHolds: [{ what: "setup", repo: "acme/site", reason: "waits for a model place on build-box", wait: "callPlace" }] });
+  const { machine } = renderPanel({ callHolds: [{ what: "setup", repo: "acme/site", host: "build-box", reason: "waits for a model place on build-box", wait: "callPlace" }] });
   const calls = machine("build-box").querySelector("[data-group=calls]")!;
   expect(calls.querySelector("[data-part=group-label]")?.textContent).toBe("Model calls · 1");
   expect([...calls.querySelectorAll("[data-part=lead], [data-part=text], [data-part=word]")].map((part) => part.textContent)).toEqual(["setup", "acme/site", "MODEL PLACE"]);
   expect(machine("This machine").querySelector("[data-group=calls]")).toBeNull();
+});
+
+test("Fix round 1 (I3): issue 12 of two repositories on one machine are two lines, each with its own key", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const twelve = (repo: string) => ({ item: `acme-${repo}-12`, name: "gh-12" });
+  const machine: MachineResources = {
+    kind: "known",
+    host: "This machine",
+    readAt: new Date(2026, 9, 30, 9, 41).toISOString(),
+    sessions: [
+      { ...twelve("demo"), state: "working" },
+      { ...twelve("api"), state: "working" },
+    ],
+    worktrees: ["demo", "api"].map((repo) => ({ ...twelve(repo), path: `/home/user/src/${repo}/.claude/worktrees/gh-12`, mb: 100 })),
+    ports: [],
+    processes: [],
+    docker: "read",
+    containers: [],
+    unnamed: [],
+    leftovers: ["demo", "api"].map((repo) => ({ ...twelve(repo), repo: `acme/${repo}`, endedDays: 1, path: null, worktreeRead: true, mb: null, sessions: [], stages: [], processes: [], containers: [] })),
+  };
+  render(<ResourcesPanel resources={[machine]} hosts={HOSTS} items={[]} callHolds={[]} now={NOW} />);
+  for (const group of ["sessions", "worktrees", "leftovers"]) {
+    const lines = [...document.querySelectorAll(`[data-group=${group}] [data-line]`)].map((line) => line.getAttribute("data-line"));
+    expect(lines, group).toHaveLength(2);
+    expect(new Set(lines).size, group).toBe(2);
+  }
+  expect(errors.mock.calls.filter(([message]) => String(message).includes("same key"))).toEqual([]);
+  errors.mockRestore();
 });
 
 test("before the first read the panel says so", () => {

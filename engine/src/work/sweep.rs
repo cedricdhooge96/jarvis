@@ -55,6 +55,8 @@ pub(crate) struct SweepTargets {
     pub ports: BTreeMap<RepoName, BTreeSet<u16>>,
     /// Each repository a record names whose clean up has not landed.
     pub recorded: BTreeSet<RepoName>,
+    /// The setups' fixed QA ports, among `ports`: a listening one is the QA server's.
+    pub qa_ports: BTreeSet<u16>,
 }
 
 impl SweepTargets {
@@ -158,6 +160,7 @@ async fn reality(
         .collect::<BTreeSet<u16>>()
         .into_iter()
         .collect();
+    reality.qa_ports = targets.qa_ports.clone();
     if !ports.is_empty() {
         reality.listening = client
             .ports(&ports)

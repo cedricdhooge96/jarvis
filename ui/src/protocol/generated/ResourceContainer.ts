@@ -16,4 +16,12 @@ name: string,
 /**
  * The container's name.
  */
-container: string, };
+container: string, 
+/**
+ * Its image, as `docker ps` names it.
+ */
+image: string, 
+/**
+ * Its state, as `docker ps` says it (`running`, `exited`, ...); none when it did not say.
+ */
+state: string | null, };

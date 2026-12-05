@@ -3,7 +3,7 @@ import { useState } from "react";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import "../../index.css";
-import { atWindow, PHONE_WINDOW, unmountAll } from "../test-support";
+import { atWindow, DESKTOP_WINDOW, PHONE_WINDOW, unmountAll } from "../test-support";
 import { TickCard } from "./TickCard";
 
 afterEach(unmountAll);
@@ -86,4 +86,25 @@ test("the row frame is a ruled row with no box of its own (board 3.4)", () => {
   const row = getComputedStyle(screen.getByTestId("row"));
   expect([row.borderTopWidth, row.borderLeftWidth]).toEqual(["1px", "0px"]);
   expect(screen.getByRole("checkbox", { name: "Connect acme/demo" })).toBeTruthy();
+});
+
+test("`.Columns`: two columns side by side under a rule (board 3.9); one under the other on a phone", async () => {
+  render(
+    <ul>
+      <TickCard ticked>
+        <TickCard.Columns data-testid="columns">
+          <TickCard.Column data-testid="left">steppers</TickCard.Column>
+          <TickCard.Column data-testid="right">room</TickCard.Column>
+        </TickCard.Columns>
+      </TickCard>
+    </ul>,
+  );
+  const [columns, left, right] = ["columns", "left", "right"].map((id) => screen.getByTestId(id));
+  expect(getComputedStyle(columns!).borderTopWidth).toBe("1px");
+  await atWindow(DESKTOP_WINDOW, () => {
+    expect(right!.getBoundingClientRect().left).toBeGreaterThan(left!.getBoundingClientRect().right);
+  });
+  await atWindow(PHONE_WINDOW, () => {
+    expect(right!.getBoundingClientRect().top).toBeGreaterThanOrEqual(left!.getBoundingClientRect().bottom);
+  });
 });

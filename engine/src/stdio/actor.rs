@@ -780,8 +780,9 @@ fn repos_with_flows(
 /// connected repository and every one a taken `repoSetup` doc names.
 /// What the sweep reads besides the machines (bounded resources, Task 13): each repository
 /// with a setup, with the ports its setup names (each dev server's port and Worker ports, the
-/// fixed QA port), and each repository a record of `state` names whose clean up has not
-/// landed (its worktrees are listed too, fix round 1, I2).
+/// fixed QA port, which `qa_ports` names again, so a port's kind shows), and each repository
+/// a record of `state` names whose clean up has not landed (its worktrees are listed too, fix
+/// round 1, I2).
 fn sweep_targets(book: &SetupBook, state: &HudState) -> crate::work::sweep::SweepTargets {
     let ports = book
         .by_repo
@@ -802,7 +803,16 @@ fn sweep_targets(book: &SetupBook, state: &HudState) -> crate::work::sweep::Swee
         .filter(|record| record.cleaned_at.is_none())
         .map(|record| record.repo.clone())
         .collect();
-    crate::work::sweep::SweepTargets { ports, recorded }
+    let qa_ports = book
+        .by_repo
+        .values()
+        .filter_map(|setup| setup.qa_port.value)
+        .collect();
+    crate::work::sweep::SweepTargets {
+        ports,
+        recorded,
+        qa_ports,
+    }
 }
 
 fn setup_book(store: &Store) -> SetupBook {

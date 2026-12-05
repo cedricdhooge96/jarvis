@@ -11,7 +11,7 @@ use crate::domain::flow::{MyDefaultsView, RepoFlows};
 use crate::domain::remote_edit::RemoteChange;
 use crate::domain::repo_setup::{AllowEntry, RepoAccess, ResolvedSetup, SetupState};
 use crate::domain::step_strip::StepStrip;
-use crate::domain::sweep::Docker;
+use crate::domain::sweep::{Docker, PortKind};
 use crate::domain::tailnet::{Channel, TailnetState};
 use crate::domain::tools::{ToolAction, ToolCommand};
 use crate::domain::{
@@ -540,9 +540,25 @@ pub struct RoomView {
     pub disk_free_gb: Option<u32>,
     /// Its available memory, in tenths of a GB; none when the memory was not read.
     pub memory_free_tenths_gb: Option<u32>,
-    /// Whether its disk or its memory is under a floor: new work on it waits (DISK FULL, LOW
-    /// MEMORY).
-    pub low: bool,
+    /// Which floor holds new work on it (`room::low`): its disk (DISK FULL), its memory or its
+    /// memory's pressure (LOW MEMORY); none while no floor holds.
+    pub low: Option<RoomLow>,
+    /// The floor that holds, in tenths of a GB: the low disk's (the smaller of 10 GB and 5 % of
+    /// the disk) or the memory's (2 GB); none under memory pressure and while no floor holds.
+    pub floor_tenths_gb: Option<u32>,
+}
+
+/// Which floor holds new work on a machine ([`RoomView::low`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub enum RoomLow {
+    /// A disk has less free than its floor.
+    Disk,
+    /// The memory has less available than its floor.
+    Memory,
+    /// The memory's pressure is high, though it has its floor available.
+    Pressure,
 }
 
 /// What the first launch's Machines screen reads of the engine (user-flow P5, P5-C6): whether
@@ -724,6 +740,9 @@ pub struct ResourceWorktree {
 pub struct ResourcePort {
     /// The port.
     pub port: u16,
+    /// What its setup serves on it: a dev server (its own port or a Worker port) or the QA
+    /// server (the fixed QA port).
+    pub kind: PortKind,
     /// The Item whose Worker serves on it; none for a repository's own dev server or a port
     /// no Worker names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -757,6 +776,10 @@ pub struct ResourceContainer {
     pub name: String,
     /// The container's name.
     pub container: String,
+    /// Its image, as `docker ps` names it.
+    pub image: String,
+    /// Its state, as `docker ps` says it (`running`, `exited`, ...); none when it did not say.
+    pub state: Option<String>,
 }
 
 /// A thing on the machine that no record names: listed, never removed (anti-goal 7).
@@ -832,8 +855,10 @@ pub struct ResourceLeftover {
     pub sessions: Option<Vec<String>>,
     /// Its stage folders that are there.
     pub stages: Vec<String>,
-    /// The processes in its worktree; none when they were not read (Windows).
+    /// The processes in its worktree; none when they were not read (Windows), or when its
+    /// worktree was not read (`worktree_read`).
     pub processes: Option<Vec<ResourceProcess>>,
-    /// The containers in its worktree; none when Docker's list was not read.
+    /// The containers in its worktree; none when Docker's list was not read, or when its
+    /// worktree was not read (`worktree_read`).
     pub containers: Option<Vec<String>>,
 }

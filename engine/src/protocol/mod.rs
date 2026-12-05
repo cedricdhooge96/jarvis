@@ -50,7 +50,7 @@ pub use event::{
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
     MachineResources, PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView,
     ResourceContainer, ResourceLeftover, ResourcePort, ResourceProcess, ResourceSession,
-    ResourceWorktree, RoomView, ServeView, SnapshotFrame, SourcePreview, TailscaleView,
+    ResourceWorktree, RoomLow, RoomView, ServeView, SnapshotFrame, SourcePreview, TailscaleView,
     UnnamedResource,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
@@ -60,7 +60,8 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
 /// (49: bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
-/// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`); 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
+/// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
+/// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
 /// (`StepTokens`), read from the agent sessions' transcripts; 45 was issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
 /// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
@@ -853,6 +854,7 @@ fn known_resources(
             .iter()
             .map(|port| ResourcePort {
                 port: port.port,
+                kind: port.kind,
                 item: port.item.clone(),
             })
             .collect(),
@@ -867,6 +869,8 @@ fn known_resources(
                 item: container.owner.item.clone(),
                 name: container.owner.name.clone(),
                 container: container.name.clone(),
+                image: container.image.clone(),
+                state: container.state.clone(),
             })
             .collect(),
         unnamed: unnamed.iter().map(unnamed_resource).collect(),
@@ -952,6 +956,7 @@ fn call_holds(live: &Live) -> Vec<CallHold> {
             what: waiter.what,
             repo: waiter.repo.clone(),
             request: waiter.request.clone(),
+            host: host.clone(),
             reason: format!("{}{host}", dispatch::WAITS_FOR_A_MODEL_PLACE_ON),
             wait: StartWait::CallPlace,
         })
@@ -959,11 +964,26 @@ fn call_holds(live: &Live) -> Vec<CallHold> {
 }
 
 /// A machine's room as the HUD shows it ([`RoomView`]): the free disk of its fullest folder in
-/// whole GB, its available memory in tenths of a GB, and whether a floor holds new work.
+/// whole GB, its available memory in tenths of a GB, and which floor holds new work
+/// (`room::low`) with its value.
 #[must_use]
 pub(crate) fn room_view(room: &Room) -> RoomView {
     let rounded =
         |bytes: u64, unit: u64| u32::try_from((bytes + unit / 2) / unit).unwrap_or(u32::MAX);
+    let (low, floor) = match room::low(room) {
+        Some(room::Low::Disk { folder, .. }) => (
+            Some(RoomLow::Disk),
+            room.disks
+                .iter()
+                .find(|disk| disk.folder == folder)
+                .map(|disk| room::disk_floor(disk.total)),
+        ),
+        Some(room::Low::Memory { available }) if available < room::MEMORY_FLOOR_BYTES => {
+            (Some(RoomLow::Memory), Some(room::MEMORY_FLOOR_BYTES))
+        }
+        Some(room::Low::Memory { .. }) => (Some(RoomLow::Pressure), None),
+        None => (None, None),
+    };
     RoomView {
         disk_free_gb: room
             .disks
@@ -974,7 +994,8 @@ pub(crate) fn room_view(room: &Room) -> RoomView {
         memory_free_tenths_gb: room
             .memory
             .map(|memory| rounded(memory.available, 100_000_000)),
-        low: room::low(room).is_some(),
+        low,
+        floor_tenths_gb: floor.map(|bytes| rounded(bytes, 100_000_000)),
     }
 }
 
@@ -2219,8 +2240,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&frame)?["callHolds"],
             json!([
-                {"what": "setup", "repo": repo.as_str(), "reason": reason, "wait": "callPlace"},
-                {"what": "draft", "repo": repo.as_str(), "request": request.as_str(), "reason": reason, "wait": "callPlace"},
+                {"what": "setup", "repo": repo.as_str(), "host": host.as_str(), "reason": reason, "wait": "callPlace"},
+                {"what": "draft", "repo": repo.as_str(), "request": request.as_str(), "host": host.as_str(), "reason": reason, "wait": "callPlace"},
             ])
         );
         let line = frame
@@ -2310,12 +2331,14 @@ mod tests {
             Some(super::RoomView {
                 disk_free_gb: Some(9),
                 memory_free_tenths_gb: Some(63),
-                low: true
+                low: Some(super::RoomLow::Disk),
+                floor_tenths_gb: Some(100),
             })
         );
         assert_eq!(
             serde_json::to_value(frame.hosts[0].room)?,
-            serde_json::json!({"diskFreeGb": 9, "memoryFreeTenthsGb": 63, "low": true})
+            serde_json::json!({"diskFreeGb": 9, "memoryFreeTenthsGb": 63, "low": "disk",
+                "floorTenthsGb": 100})
         );
         assert_eq!(
             frame.holds,
@@ -2334,7 +2357,8 @@ mod tests {
             super::RoomView {
                 disk_free_gb: None,
                 memory_free_tenths_gb: None,
-                low: false
+                low: None,
+                floor_tenths_gb: None,
             }
         );
         // I1: a read that failed is unknown, as before any read.
@@ -2345,6 +2369,57 @@ mod tests {
         assert_eq!(unread.hosts[0].room, None, "no read yet");
         assert_eq!(unread.holds, Vec::new());
         Ok(())
+    }
+
+    /// Fix round 1 of Task 14 (Ruling R18): the view names the floor `room::low` holds, never a
+    /// guess from the rounded free disk: a small disk is low under 5 % of it, a disk above its
+    /// floor leaves the memory's floor or its pressure, and a disk that rounds to its floor is
+    /// still low.
+    #[test]
+    fn a_room_view_names_the_floor_that_holds() {
+        use crate::domain::room::{DiskRoom, MemoryRoom, Room};
+        let room = |free: u64, total: u64, available: u64, pressure_high: bool| Room {
+            disks: vec![DiskRoom {
+                folder: "/home/user/Repositories".into(),
+                free,
+                total,
+            }],
+            memory: Some(MemoryRoom {
+                available,
+                total: 16_000_000_000,
+                pressure_high,
+            }),
+        };
+        let shown = |room: &Room| {
+            let view = super::room_view(room);
+            (view.disk_free_gb, view.low, view.floor_tenths_gb)
+        };
+        let (gb, tb) = (1_000_000_000, 1_000_000_000_000);
+        let plenty = 8 * gb;
+        assert_eq!(
+            shown(&room(9_600_000_000, 2 * tb, plenty, false)),
+            (Some(10), Some(super::RoomLow::Disk), Some(100)),
+            "9.6 GB free on 2 TB rounds to the floor and is still under it"
+        );
+        assert_eq!(
+            shown(&room(6 * gb, 128 * gb, plenty, false)),
+            (Some(6), Some(super::RoomLow::Disk), Some(64)),
+            "a 128 GB disk's floor is 5 % of it"
+        );
+        assert_eq!(
+            shown(&room(8 * gb, 128 * gb, 1_500_000_000, false)),
+            (Some(8), Some(super::RoomLow::Memory), Some(20)),
+            "8 GB free is above a 128 GB disk's floor: the memory holds"
+        );
+        assert_eq!(
+            shown(&room(50 * gb, 2 * tb, 3 * gb, true)),
+            (Some(50), Some(super::RoomLow::Pressure), None),
+            "high pressure with more than 2 GB available"
+        );
+        assert_eq!(
+            shown(&room(50 * gb, 2 * tb, plenty, false)),
+            (Some(50), None, None)
+        );
     }
 
     /// The whole inbox of `store`.
@@ -3128,7 +3203,8 @@ mod tests {
     /// left its unmerged branch while its Tasks 4a and 4b built it, so 4a added the row and 4b
     /// replaced its hash and pinned it. From Task 4b on, row 5 is edited no more. Row 6 is the
     /// same case: the user-flow MVP's Task 12 added it and Part 2's final fix wave replaced it.
-    /// Row 7 too: the user-flow P1's Task 1 adds it and its later tasks replace it.
+    /// Row 7 too: the user-flow P1's Task 1 adds it and its later tasks replace it. Row 49 too:
+    /// the bounded resources plan's Task 14 fix round replaced it (Ruling R18).
     const BINDINGS_BY_PROTOCOL: &[(u32, &str)] = &[
         (
             3,
@@ -3451,9 +3527,12 @@ mod tests {
         // (`RoomView`) and `buildsAuto`, `HostSettings.buildsAtOnce` and `callsAtOnce`, and the
         // snapshot's `callHolds` (`CallHold`, `CallOf`); the sweep's report, the snapshot's
         // `resources` (`MachineResources`, `Docker`, `UnnamedResource` and the `Resource*` rows).
+        // Edited once under the same number (Ruling R18, Task 14's fix round 1: protocol 49 never
+        // left its branch): `RoomView.low` names its floor (`RoomLow`) with `floorTenthsGb`,
+        // `CallHold.host`, `ResourcePort.kind` (`PortKind`), `ResourceContainer.image` and `state`.
         (
             49,
-            "f6fae6c76fd4537804ea7ba923a6daf31e87dd5011b8bd9a0e120642830882f4",
+            "7193d9f3485faf60ef96e5ea06d939f4ffeab1dfa4e7fd15d641b7821595187f",
         ),
     ];
 

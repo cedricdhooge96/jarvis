@@ -20,6 +20,7 @@ import type { HostView } from "../protocol/generated/HostView";
 import type { TestStep } from "../protocol/generated/TestStep";
 import type { TestStepName } from "../protocol/generated/TestStepName";
 import { homePath } from "./connectRepos";
+import { roomOf, type RoomLineView } from "./room";
 import { clockTime } from "./time";
 import { apiKeySet, toolRows, toolsNeedYou, type ToolRowView } from "./toolRows";
 import type { Tone } from "./types";
@@ -601,6 +602,8 @@ export type MachineCard =
       buildsAuto: number;
       callsAtOnce: number;
       lines: string[];
+      /** Its room line in Settings (board 3.9: every machine, ticked or not); none on the first launch. */
+      room: RoomLineView | null;
     }
   | {
       kind: "candidate";
@@ -659,7 +662,8 @@ function dimmedWhenDown(view: HostView, rows: ToolRowView[] | null): ToolRowView
 /**
  * A machine's card: its tick as `ticked` says, its tool rows (presses only on a ticked machine where `act`), its lines.
  * Unticked, board 3.1's line on the first launch; in Settings (`screen`), the local machine says board 3.9's
- * "Jarvis runs here" (P5-R29), and its rows stay: they show what a tick would find (D3).
+ * "Jarvis runs here" (P5-R29), and its rows stay: they show what a tick would find (D3); and in Settings every machine
+ * has its room line (board 3.9, bounded resources: `roomOf`, the same line as the resource panel's).
  */
 export function hostCard(view: HostView, ticked: boolean, act: boolean, why: string | null = null, screen: "firstLaunch" | "settings" = "firstLaunch"): MachineCard {
   const unticked = screen === "settings" && view.kind.type === "local" ? JARVIS_RUNS_HERE : NOTHING_INSTALLED;
@@ -679,6 +683,7 @@ export function hostCard(view: HostView, ticked: boolean, act: boolean, why: str
     buildsAuto: view.buildsAuto ?? AUTO_BUILDS_UNREAD,
     callsAtOnce: view.settings.callsAtOnce ?? DEFAULT_CALLS_AT_ONCE,
     lines: ticked ? [] : why === null ? [unticked] : [why, unticked],
+    room: screen === "settings" ? roomOf(view.room, view.name) : null,
   };
 }
 

@@ -86,7 +86,7 @@ describe("FixtureTransport", () => {
       ["known", "build-box"],
       ["unknown", "nas"],
     ]);
-    const hold = { what: "setup", repo: "acme/demo", reason: "waits for a model place on build-box", wait: "callPlace" } as const;
+    const hold = { what: "setup", repo: "acme/demo", host: "build-box", reason: "waits for a model place on build-box", wait: "callPlace" } as const;
     transport.setCallHolds([hold]);
     transport.setResources(null);
     expect([lastSnapshot(frames).callHolds, lastSnapshot(frames).resources]).toEqual([[hold], undefined]);

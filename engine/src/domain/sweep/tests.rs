@@ -340,6 +340,26 @@ fn what_a_machine_did_not_read_is_unknown_never_none() {
     assert_eq!(live.docker, Docker::NoClone);
 }
 
+/// Fix round 1 of Task 14 (Ruling R18): a leftover whose worktree was not read has its
+/// processes and containers unknown, even where the machine read both.
+#[test]
+fn an_unread_worktree_has_its_processes_and_containers_unknown() {
+    let state = skipped_21(Some(THEN - DAY));
+    let reality = Reality {
+        procs_read: true,
+        docker: Docker::Read,
+        ..Reality::default()
+    };
+
+    let report = compare(&state, &hosts(), &seen_here(reality), &at(THEN));
+
+    let (leftovers, _, _, live) = known(&report, "this-computer");
+    let left = &leftovers[0];
+    assert!(!left.worktree_read);
+    assert_eq!((&left.procs, &left.containers), (&None, &None));
+    assert!(live.procs_read);
+}
+
 /// A worktree the card's Keep kept is listed as kept from its fourteenth day, with its age;
 /// before that it is in use.
 #[test]
@@ -407,6 +427,8 @@ fn a_process_in_a_leftover_worktree_is_named_by_it() {
             id: "c1".to_owned(),
             name: "demo-db-1".to_owned(),
             working_dir: worktree_path(CLONE, "gh-21"),
+            image: "postgres:16".to_owned(),
+            state: Some("running".to_owned()),
         }],
         docker: Docker::Read,
         ..Reality::default()
@@ -432,6 +454,8 @@ fn a_process_in_a_leftover_worktree_is_named_by_it() {
         Some(vec![NamedContainer {
             owner,
             name: "demo-db-1".to_owned(),
+            image: "postgres:16".to_owned(),
+            state: Some("running".to_owned()),
         }])
     );
     assert!(unnamed.contains(&Unnamed::Proc {
@@ -543,7 +567,8 @@ fn a_live_items_things_are_in_use() {
             staged("plan-acme-demo-17"),
             staged("1793534400001-request-r1"),
         ],
-        listening: vec![5173, 5180],
+        listening: vec![5173, 5180, 5300],
+        qa_ports: [5300].into(),
         ..Reality::default()
     };
 
@@ -558,11 +583,18 @@ fn a_live_items_things_are_in_use() {
         [
             PortSeen {
                 port: 5173,
-                item: None
+                item: None,
+                kind: PortKind::DevServer,
             },
             PortSeen {
                 port: 5180,
-                item: Some(id("acme-demo-17"))
+                item: Some(id("acme-demo-17")),
+                kind: PortKind::DevServer,
+            },
+            PortSeen {
+                port: 5300,
+                item: None,
+                kind: PortKind::QaServer,
             },
         ]
     );
@@ -580,15 +612,28 @@ fn the_containers_are_read_from_dockers_lines() {
         r#"{"Command":"\"docker-entrypoint.s…\"","ID":"c1","Image":"postgres","Labels":"com.docker.compose.project=demo,com.docker.compose.project.working_dir=/home/user/code/demo/.claude/worktrees/gh-21,com.docker.compose.service=db","Names":"demo-db-1","State":"running"}"#,
         "\n",
         r#"{"ID":"c2","Labels":"","Names":"loose"}"#,
+        "\n",
+        r#"{"ID":"c3","Labels":"com.docker.compose.project.working_dir=/home/user/code/demo","Names":"old"}"#,
         "\nnot json\n"
     );
     assert_eq!(
         containers_of(text),
-        [ContainerSeen {
-            id: "c1".to_owned(),
-            name: "demo-db-1".to_owned(),
-            working_dir: worktree_path(CLONE, "gh-21"),
-        }]
+        [
+            ContainerSeen {
+                id: "c1".to_owned(),
+                name: "demo-db-1".to_owned(),
+                working_dir: worktree_path(CLONE, "gh-21"),
+                image: "postgres".to_owned(),
+                state: Some("running".to_owned()),
+            },
+            ContainerSeen {
+                id: "c3".to_owned(),
+                name: "old".to_owned(),
+                working_dir: PathBuf::from("/home/user/code/demo"),
+                image: String::new(),
+                state: None,
+            }
+        ]
     );
     assert_eq!(program_of("/usr/bin/node vite --port 5180"), "node");
     assert_eq!(program_of(""), "");

@@ -1,20 +1,22 @@
 /**
  * The resource panel (bounded resources, Task 14; board 3.13, Settings › Machines › Resources): what Jarvis made on
  * each machine and what the sweep finds there, from the snapshot's `resources` (`MachineResources`, Task 13), in the
- * board's groups and order, with each machine's room line (`HostView.room`, never read from `resources`) and the
- * model calls of no Item that wait for a model place there (the snapshot's `callHolds`, Ruling R11). It only reports:
- * nothing here removes a thing. What was not read is "Not read", never none. Pure: no React, no transport.
+ * board's groups and order, with each machine's room line (`HostView.room`, never read from `resources`; `room.ts`,
+ * shared with the machine cards) and the model calls of no Item that wait for a model place there (the snapshot's
+ * `callHolds`, by their `host`, Ruling R11). It only reports: nothing here removes a thing. What was not read is "Not
+ * read", never none. A line's key is unique in its group: an Item id or a path, never a Worker's name, which repeats
+ * across repositories (`gh-12` of two repositories on one machine). Pure: no React, no transport.
  */
-import linesJson from "../../../fixtures/hud-lines.json" with { type: "json" };
 import type { CallHold } from "../protocol/generated/CallHold";
 import type { HostView } from "../protocol/generated/HostView";
 import type { ItemNumber } from "../protocol/generated/ItemNumber";
 import type { MachineResources } from "../protocol/generated/MachineResources";
+import type { PortKind } from "../protocol/generated/PortKind";
 import type { ResourceLeftover } from "../protocol/generated/ResourceLeftover";
-import type { RoomView } from "../protocol/generated/RoomView";
 import type { Timestamp } from "../protocol/generated/Timestamp";
 import type { UnnamedResource } from "../protocol/generated/UnnamedResource";
 import { heldWord } from "./held";
+import { roomOf, type RoomLineView } from "./room";
 import { clockTime, historyTime } from "./time";
 
 /** How the sweep's own pace reads on the panel's head (the engine's `SWEEP_EVERY`, 15 minutes). */
@@ -32,8 +34,8 @@ const NO_MACHINE = "A machine the record does not name";
 /** The machine's kind as the panel's chip says it (board 3.13: Local, SSH; WSL beside them). */
 const PLATFORM: Readonly<Record<HostView["kind"]["type"], string>> = { local: "Local", wsl: "WSL", ssh: "SSH" };
 
-/** The disk floor at its largest, in GB: under it a machine's free disk may hold new work (`domain::room`). */
-const DISK_FLOOR_GB = 10;
+/** What a setup serves on a port, as board 3.13 says it. */
+const SERVER: Readonly<Record<PortKind, string>> = { devServer: "dev server", qaServer: "QA server" };
 
 /** One line of a group: the board's ruled row. Every part but `key` and `text` is left out when it says nothing. */
 export type ResourceLine = {
@@ -44,6 +46,8 @@ export type ResourceLine = {
   text: string;
   /** `mono`: the words are a name a machine gave (a container). */
   face?: "mono";
+  /** Muted, right after the words: a container's image. */
+  note?: string;
   /** Mono, right after the words: a session's or a stage folder's name. */
   name?: string;
   /** A chip after the words: "kept · 16 days", "ended 2 days ago". */
@@ -74,24 +78,13 @@ export type ResourceGroup = {
   note: string | null;
 };
 
-/** A machine's room line (boards 3.9 and 3.13): free disk and memory, the one under a floor red, and why. */
-export type RoomLine = {
-  disk: string;
-  /** None with no read at all: `disk` then says "Not read yet". */
-  memory: string | null;
-  /** The part under its floor, red; none above both. */
-  low: "disk" | "memory" | null;
-  /** "Free disk is under the floor (10 GB). New work on build-box waits: DISK FULL. Running work goes on." */
-  note: string | null;
-};
-
 type MachineHead = {
   /** The machine's name, its `data-machine`. */
   name: string;
   /** Its kind's chip (Local, SSH, WSL); none for a machine no longer listed. */
   platform: string | null;
   /** Its room line; none for a machine no longer listed, and on an unknown machine with no read. */
-  room: RoomLine | null;
+  room: RoomLineView | null;
 };
 
 /** One machine of the panel: read, with its groups; or unknown (board 3.13's nas). */
@@ -164,35 +157,19 @@ export function lastReadWords(at: Timestamp | null, now: number): string {
   return `Last read: ${historyTime(at, now)}.`;
 }
 
-/**
- * A machine's room line from its `RoomView`. `low` names no floor, so the line reads it as the dispatch checks them:
- * the disk first, under the floor only below 10 GB free (the floor is the smaller of 10 GB and 5 % of the disk), else
- * the memory (under 2 GB, or high memory pressure).
- */
-export function roomOf(room: RoomView | undefined, machine: string): RoomLine {
-  if (room === undefined) {
-    return { disk: "Not read yet", memory: null, low: null, note: null };
-  }
-  const disk = room.diskFreeGb === null ? "disk not read" : `${room.diskFreeGb} GB free`;
-  const memory = room.memoryFreeTenthsGb === null ? "memory not read" : `${(room.memoryFreeTenthsGb / 10).toFixed(1)} GB memory free`;
-  if (!room.low) {
-    return { disk, memory, low: null, note: null };
-  }
-  const isDisk = room.diskFreeGb !== null && room.diskFreeGb < DISK_FLOOR_GB;
-  const note = isDisk
-    ? `Free disk is under the floor (${DISK_FLOOR_GB} GB). New work on ${machine} waits: ${heldWord("disk")}. Running work goes on.`
-    : `Free memory is under the floor (2 GB). New work on ${machine} waits: ${heldWord("memory")}. Running work goes on.`;
-  return { disk, memory, low: isDisk ? "disk" : "memory", note };
-}
-
-/** The machine a model call waits on, from its reason (`hud-lines.json`'s `waitsForAModelPlaceOn`); none for another reason. */
-function callMachine(hold: CallHold): string | null {
-  return hold.reason.startsWith(linesJson.waitsForAModelPlaceOn) ? hold.reason.slice(linesJson.waitsForAModelPlaceOn.length) : null;
-}
-
 /** Leaves out the parts that say nothing, so a line holds only what it shows. */
 function line(parts: ResourceLine): ResourceLine {
   return Object.fromEntries(Object.entries(parts).filter(([, value]) => value !== undefined)) as ResourceLine;
+}
+
+/** The group's lines with each key once: a second line of the same key (two sessions of one Item) gets "~2". */
+function keyed(lines: readonly ResourceLine[]): ResourceLine[] {
+  const seen = new Map<string, number>();
+  return lines.map((each) => {
+    const times = (seen.get(each.key) ?? 0) + 1;
+    seen.set(each.key, times);
+    return times === 1 ? each : { ...each, key: `${each.key}~${times}` };
+  });
 }
 
 /** A session's state word: `working` in the working tone, any other muted; none when the row named none. */
@@ -251,7 +228,7 @@ function knownGroups(machine: Extract<MachineResources, { kind: "known" }>, name
   const where = (worktree: string, id: string) => [worktree, number(id)].filter((part) => part !== null).join(" · ");
 
   const sessions = machine.sessions;
-  const calls = (facts.callHolds ?? []).filter((hold) => callMachine(hold) === name);
+  const calls = (facts.callHolds ?? []).filter((hold) => hold.host === name);
   const measured = machine.worktrees.flatMap((worktree) => (worktree.mb === null ? [] : [worktree.mb]));
   const total = measured.length === 0 ? "" : ` · ${sizeWords(measured.reduce((sum, mb) => sum + mb, 0))}`;
   const containersRead = machine.docker === "read" || machine.docker === "absent";
@@ -260,7 +237,7 @@ function knownGroups(machine: Extract<MachineResources, { kind: "known" }>, name
     {
       kind: "sessions",
       label: caption("Sessions", sessions),
-      lines: (sessions ?? []).map((session) => line({ key: session.name, lead: session.name, text: title(session.item, session.name), word: stateWord(session.state) })),
+      lines: (sessions ?? []).map((session) => line({ key: session.item, lead: session.name, text: title(session.item, session.name), word: stateWord(session.state) })),
       empty: sessions === null ? NOT_READ : "None",
       note: null,
     },
@@ -279,7 +256,7 @@ function knownGroups(machine: Extract<MachineResources, { kind: "known" }>, name
       kind: "worktrees",
       label: `${caption("Worktrees", machine.worktrees)}${total}`,
       lines: machine.worktrees.map((worktree) =>
-        line({ key: worktree.name, text: title(worktree.item, worktree.name), chip: worktree.keptDays === undefined ? undefined : `kept · ${days(worktree.keptDays)}`, size: sizeWords(worktree.mb), path: worktree.path }),
+        line({ key: worktree.path, text: title(worktree.item, worktree.name), chip: worktree.keptDays === undefined ? undefined : `kept · ${days(worktree.keptDays)}`, size: sizeWords(worktree.mb), path: worktree.path }),
       ),
       empty: "None",
       note: null,
@@ -287,7 +264,7 @@ function knownGroups(machine: Extract<MachineResources, { kind: "known" }>, name
     {
       kind: "ports",
       label: caption("Servers and ports", machine.ports),
-      lines: machine.ports.map((port) => line({ key: String(port.port), lead: `port ${port.port}`, text: "server", aside: port.item === undefined ? undefined : (number(port.item) ?? port.item) })),
+      lines: machine.ports.map((port) => line({ key: String(port.port), lead: `port ${port.port}`, text: SERVER[port.kind], aside: port.item === undefined ? undefined : (number(port.item) ?? port.item) })),
       empty: "None",
       note: null,
     },
@@ -301,7 +278,16 @@ function knownGroups(machine: Extract<MachineResources, { kind: "known" }>, name
     {
       kind: "containers",
       label: caption("Containers", containersRead ? machine.containers : null),
-      lines: machine.containers.map((container) => line({ key: container.container, text: container.container, face: "mono", aside: where(container.name, container.item) })),
+      lines: machine.containers.map((container) =>
+        line({
+          key: container.container,
+          text: container.container,
+          face: "mono",
+          note: container.image === "" ? undefined : container.image,
+          aside: where(container.name, container.item),
+          word: container.state === null ? undefined : { text: container.state, tone: "idle" },
+        }),
+      ),
       empty: !containersRead ? NOT_READ : machine.docker === "absent" ? "Docker is not on this machine." : "None",
       note: null,
     },
@@ -317,7 +303,7 @@ function knownGroups(machine: Extract<MachineResources, { kind: "known" }>, name
       label: caption("Leftovers", machine.leftovers),
       lines: machine.leftovers.map((leftover) =>
         line({
-          key: leftover.name,
+          key: leftover.item,
           text: title(leftover.item, leftover.name),
           chip: endedWords(leftover.endedDays),
           size: leftover.mb === null ? undefined : sizeWords(leftover.mb),
@@ -329,7 +315,7 @@ function knownGroups(machine: Extract<MachineResources, { kind: "known" }>, name
       note: machine.leftovers.length === 0 ? null : "The record names these, and their item ended.",
     },
   );
-  return groups;
+  return groups.map((group) => ({ ...group, lines: keyed(group.lines) }));
 }
 
 /**

@@ -162,7 +162,7 @@ describe("createStore", () => {
     expect(store.getSnapshot().snapshot).not.toHaveProperty("resources");
     expect(store.getSnapshot().snapshot).not.toHaveProperty("callHolds");
     const resources = [{ kind: "unknown" as const, host: "nas" }];
-    const callHolds = [{ what: "setup" as const, repo: "acme/demo", reason: "waits for a model place on nas", wait: "callPlace" as const }];
+    const callHolds = [{ what: "setup" as const, repo: "acme/demo", host: "nas", reason: "waits for a model place on nas", wait: "callPlace" as const }];
     transport.snapshot(1, 2, EMPTY_HUD, { state: "ok" }, GATEWAY_OFF, { resources, callHolds });
     expect([store.getSnapshot().snapshot?.resources, store.getSnapshot().snapshot?.callHolds]).toEqual([resources, callHolds]);
   });

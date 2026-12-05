@@ -603,6 +603,8 @@ pub struct CallHold {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, as = "Option<super::InboxId>")]
     pub request: Option<super::InboxId>,
+    /// The machine whose model places are full.
+    pub host: super::HostName,
     /// Why, as a sentence: "waits for a model place on <machine>".
     pub reason: String,
     /// Why, as one of the board's reasons: `callPlace`.

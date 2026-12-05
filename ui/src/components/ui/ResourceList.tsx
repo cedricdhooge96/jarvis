@@ -88,36 +88,6 @@ function ResourceHead({ name, platform, children }: HeadProps) {
   );
 }
 
-type RoomProps = {
-  disk: string;
-  memory: string | null;
-  /** The part under its floor: red. */
-  low: "disk" | "memory" | null;
-};
-
-/** Boards 3.9 and 3.13's room line: "ROOM 120 GB free · 9.1 GB memory free", the part under a floor red. */
-function ResourceRoom({ disk, memory, low }: RoomProps) {
-  const part = (words: string, which: "disk" | "memory") => (
-    <span data-part={`room-${which}`} className={low === which ? "text-danger" : undefined}>
-      {words}
-    </span>
-  );
-  return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5" data-part="room">
-      <Label>Room</Label>
-      <span>
-        {part(disk, "disk")}
-        {memory === null ? null : (
-          <>
-            {" · "}
-            {part(memory, "memory")}
-          </>
-        )}
-      </span>
-    </span>
-  );
-}
-
 /** Board 3.13's red line on a machine Jarvis cannot reach (board 0.1's MACHINE DOWN red). */
 function ResourceUnreachable(props: Omit<ComponentProps<"span">, "className" | "style">) {
   return <span {...props} className="text-danger" />;
@@ -177,6 +147,8 @@ export type ResourceLineProps = {
   leadWidth?: "short" | "wide";
   text: string;
   face?: "mono";
+  /** Muted, in the body face, right after the words: a container's image. */
+  note?: string;
   /** Mono, right after the words. */
   name?: string;
   /** A muted chip after the words: "kept · 16 days". */
@@ -195,7 +167,7 @@ export type ResourceLineProps = {
 };
 
 /** One ruled line of a group (board 3.13): its parts on one line that wraps, then its folder and detail under it. */
-function ResourceLine({ lead: leadText, leadWidth = "short", text: words, face, name, chip, size, aside, word: state, path, detail, ...data }: ResourceLineProps) {
+function ResourceLine({ lead: leadText, leadWidth = "short", text: words, face, note, name, chip, size, aside, word: state, path, detail, ...data }: ResourceLineProps) {
   return (
     <li {...data} className={`flex min-w-0 flex-col gap-px ${RULED}`}>
       <div className={ROW}>
@@ -206,6 +178,14 @@ function ResourceLine({ lead: leadText, leadWidth = "short", text: words, face, 
         )}
         <span className={text({ face: face ?? "body", basis: chip === undefined ? "fill" : "room" })} data-part="text">
           {words}
+          {note === undefined ? null : (
+            <>
+              {" "}
+              <span className="font-body text-fg-muted" data-part="note">
+                {note}
+              </span>
+            </>
+          )}
           {name === undefined ? null : (
             <>
               {" "}
@@ -257,13 +237,12 @@ function ResourceListRoot(props: Omit<ComponentProps<"ul">, "className" | "style
 
 /**
  * Board 3.13's resource panel (bounded resources, Task 14): a list of machines (`ResourceList.Machine`), each with its
- * head (`.Head`, with `.Room` or `.Unreachable` at its end), its notes (`.Note`), and its groups (`.Groups` of `.Group`,
+ * head (`.Head`, with the room line (`RoomLine`) or `.Unreachable` at its end), its notes (`.Note`), and its groups (`.Groups` of `.Group`,
  * each of `.Line`s). It reports only: it holds no control.
  */
 export const ResourceList = Object.assign(ResourceListRoot, {
   Machine: ResourceMachine,
   Head: ResourceHead,
-  Room: ResourceRoom,
   Unreachable: ResourceUnreachable,
   Note: ResourceNote,
   Groups: ResourceGroups,

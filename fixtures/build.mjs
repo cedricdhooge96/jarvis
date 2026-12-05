@@ -536,15 +536,15 @@ function parityResources() {
                 { item: "acme-demo-206", name: "gh-206", path: worktreeOf("demo", "gh-206"), mb: 2300, keptDays: 16 },
             ],
             ports: [
-                { port: 5173, item: "acme-demo-116" },
-                { port: 5180, item: "acme-demo-12" },
+                { port: 5173, kind: "devServer", item: "acme-demo-116" },
+                { port: 5180, kind: "qaServer", item: "acme-demo-12" },
             ],
             processes: [
                 { item: "acme-demo-116", name: "gh-116", pid: 48211, program: "node" },
                 { item: "acme-demo-12", name: "gh-12", pid: 48390, program: "npm" },
             ],
             docker: "read",
-            containers: [{ item: "acme-demo-12", name: "gh-12", container: "demo-db-1" }],
+            containers: [{ item: "acme-demo-12", name: "gh-12", container: "demo-db-1", image: "postgres", state: "running" }],
             unnamed: [
                 { kind: "worktree", path: worktreeOf("demo", "gh-7"), mb: 600 },
                 { kind: "session", name: "gh-7", state: "stopped" },

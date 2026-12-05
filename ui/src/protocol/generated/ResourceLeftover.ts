@@ -46,10 +46,12 @@ sessions: Array<string> | null,
  */
 stages: Array<string>, 
 /**
- * The processes in its worktree; none when they were not read (Windows).
+ * The processes in its worktree; none when they were not read (Windows), or when its
+ * worktree was not read (`worktree_read`).
  */
 processes: Array<ResourceProcess> | null, 
 /**
- * The containers in its worktree; none when Docker's list was not read.
+ * The containers in its worktree; none when Docker's list was not read, or when its
+ * worktree was not read (`worktree_read`).
  */
 containers: Array<string> | null, };
