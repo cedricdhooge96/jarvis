@@ -334,8 +334,11 @@ pub(crate) fn held_out(
     let mut patch = super::ask_me::asked_out(state, inbox, now, patch);
     draft_words(state, inbox, now, &mut patch);
     // Last: the work that is left goes out, so it is the work the record names (the record of
-    // what Jarvis makes is written in the commit that hands it out, before it runs).
-    super::super::log_purge::made_by(state, inbox, &mut patch, now);
+    // what Jarvis makes is written in the commit that hands it out, before it runs). It reads
+    // the inbox as the commit leaves it, as the start does once the commit lands (residual
+    // I6): an answer this commit takes is a taken answer whose attachments the start stages.
+    let docs = super::with_patch_docs(inbox, &patch);
+    super::super::log_purge::made_by(state, &docs, &mut patch, now);
     patch
 }
 

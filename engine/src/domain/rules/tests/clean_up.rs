@@ -1572,3 +1572,43 @@ fn a_skip_while_a_planner_runs_cleans_up_its_worktree() {
         Some(FlowStep::CleanUp)
     );
 }
+
+/// Residual I6 (Ruling R23): the user's answer to the last rating Question of acme-demo-15
+/// carries an attachment and, past the gate, starts the Item in the same commit. The start
+/// stages that answer's attachment folder, so the record of gh-15 names it in that commit:
+/// the record reads the answer as the commit leaves it (taken), as the start does.
+#[test]
+fn a_start_names_the_attachment_folder_of_the_answer_taken_in_its_commit() {
+    let (mut state, mut inbox) = waiting();
+    gate_passed(&mut state, &mut inbox);
+    let first = state.questions[&qid("acme-demo-15-1")].clone();
+    inbox.insert(
+        id("1793534400005-answer-a"),
+        taken_answer("acme-demo-15-1", &first, "Name"),
+    );
+    let last = &state.questions[&qid("acme-demo-15-2")];
+    let doc_id = id("1793534400006-answer-b");
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "answer", "question": "acme-demo-15-2", "questionAskedAt": last.asked_at(),
+        "answer": "Cards", "attachments": [{"id": "a1b2", "name": "log.txt",
+            "contentType": "text/plain", "sizeBytes": 12}],
+        "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert!(
+        patch.work.iter().any(|work| matches!(work,
+            Work::Dispatch { item, kind: StartKind::First, .. } if item.as_str() == ITEM)),
+        "{:?}",
+        patch.work
+    );
+    let after = patch.state.unwrap();
+    let record = after
+        .session_logs
+        .iter()
+        .find(|record| record.name == "gh-15")
+        .unwrap();
+    assert_eq!(record.stages, vec![doc_id.as_str()]);
+}

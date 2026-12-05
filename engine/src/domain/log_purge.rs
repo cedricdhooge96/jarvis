@@ -235,7 +235,9 @@ pub(crate) fn closed(state: &mut HudState, id: &ItemId, name: &WorkerName, at: u
 /// only the work that goes out is named: a start the pause, the usage hold or an Ask me card
 /// holds is named when it leaves them. The commit is written before the work runs, so a start
 /// that fails, or a restart that cuts it off, still leaves its name. `state` is the state the
-/// commit is made on, the one `patch` leaves when it holds none.
+/// commit is made on, the one `patch` leaves when it holds none; `inbox` is the inbox as the
+/// commit leaves it (`rules::held_out` passes `patch`'s docs over it), the one the start reads
+/// once the commit lands, so an answer the commit takes is a taken answer (residual I6).
 pub(crate) fn made_by(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
