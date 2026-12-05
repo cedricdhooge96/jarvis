@@ -111,6 +111,7 @@ mod slice;
 pub mod split;
 pub(crate) mod start_card;
 pub mod step_strip;
+pub mod sweep;
 pub mod tailnet;
 mod template;
 pub(crate) mod text;

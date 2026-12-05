@@ -1158,10 +1158,6 @@ fn owned(words: &[&str]) -> Vec<String> {
 /// no clean up (an undone seed, a carry, a store from before schema 12) stays on it until the
 /// sweep closes it by its record.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the sweep (bounded resources Task 13) reads it")
-)]
 pub(crate) fn leftovers(state: &HudState) -> Vec<(ItemId, WorkerName)> {
     state
         .session_logs

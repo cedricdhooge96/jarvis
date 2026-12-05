@@ -349,40 +349,9 @@ pub(crate) struct StagedFile {
     pub base64: String,
 }
 
-/// One folder of the helper's stage folder, as a `stages` reply lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StageInfo {
-    /// Its name.
-    pub folder: String,
-    /// The bytes of the files in it, links not followed.
-    pub bytes: u64,
-    /// The newest change of it or of anything in it, in milliseconds since 1970.
-    pub modified_ms: u64,
-}
-
-/// A process whose working folder is in a root, as a `procs` reply lists it.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProcInfo {
-    /// Its pid.
-    pub pid: u32,
-    /// The root its working folder is in, as the request named it.
-    pub root: PathBuf,
-    /// Its command line (Linux) or name (macOS). It can hold a secret: its `Debug` prints its
-    /// length only.
-    pub command: String,
-}
-
-impl std::fmt::Debug for ProcInfo {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProcInfo")
-            .field("pid", &self.pid)
-            .field("root", &self.root)
-            .field("command", &self.command.len())
-            .finish()
-    }
-}
+/// A stage folder and a process in a worktree, as the `stages` and `procs` replies list them:
+/// the sweep's (`domain::sweep`), which reads them.
+pub use crate::domain::sweep::{ProcInfo, StageInfo};
 
 /// What a `transcript` reply says, and the call it names: the domain's, as the helper
 /// parses it (`domain::transcript`).

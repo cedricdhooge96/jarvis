@@ -877,7 +877,7 @@ fn row_ids(row: &AgentRow) -> Option<(String, String)> {
 }
 
 /// Why a call gave no answer.
-enum Ran {
+pub(super) enum Ran {
     /// The host went.
     Lost,
     /// The call failed, with why.
@@ -911,8 +911,12 @@ async fn rows_within(
     }
 }
 
-/// One read of `claude agents --json --all` in `clone`.
-async fn agents(client: &HostClient, clone: &std::path::Path) -> Result<Vec<AgentRow>, Ran> {
+/// One read of `claude agents --json --all` in `clone` (the agents poll's, and the sweep's,
+/// `work::sweep`).
+pub(super) async fn agents(
+    client: &HostClient,
+    clone: &std::path::Path,
+) -> Result<Vec<AgentRow>, Ran> {
     let argv = AGENTS_ARGV.iter().map(|arg| (*arg).to_owned()).collect();
     let out = run(client, Exec::fixed(argv, clone, AGENTS_TIMEOUT)).await?;
     if out.late || out.code != Some(0) {

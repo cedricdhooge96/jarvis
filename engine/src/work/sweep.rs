@@ -1,0 +1,173 @@
+//! The sweep's reads (bounded resources, Task 13): what really exists on each machine that is
+//! up, for `domain::sweep::compare`. Reads only: nothing is removed and no history line is
+//! written.
+//!
+//! On each connected machine whose clones were scanned ([`HostTokens::room_targets`]) it reads
+//! `claude agents --json --all` (the agents poll's own read, `workers::agents`), `git worktree
+//! list --porcelain` in each clone of a repository with a setup, the helper's `stages`, the
+//! `sizes` of the Jarvis-looking worktrees (`.claude/worktrees/gh-*`), the `procs` whose
+//! folder is in one of them, the `ports` of the setups (each dev server's port, its Worker
+//! ports and the fixed QA port) and, through the helper's `command` (whose `PATH` is the
+//! user's), `docker ps -a --format json`. A machine that is down, or one of whose reads fails,
+//! is [`Seen::Unknown`]; two reads are not the machine's answer and do not make it unknown:
+//! `docker` not on its path (no containers: [`Docker::Absent`]) or its list failing (a daemon
+//! that does not run: [`Docker::Unread`]), and a helper that cannot read processes' folders
+//! on its system (`procs` unsupported, Windows: `Reality::procs_read` false). A machine with
+//! no clone has no row read: Jarvis's sessions run in its clones.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::rate::git_read;
+use super::workers;
+use crate::domain::sweep::{
+    ContainerSeen, Docker, Reality, Seen, containers_of, is_jarvis_looking, worktrees_of,
+};
+use crate::domain::{HostName, RepoName};
+use crate::host::protocol::{CommandCall, OutputKeep};
+use crate::host::{HostClient, HostTokens};
+
+/// `git worktree list --porcelain`: each worktree of a clone, its branch and its folder.
+const WORKTREES_ARGV: [&str; 4] = ["git", "worktree", "list", "--porcelain"];
+
+/// `docker ps -a --format json`: every container, one JSON object per line.
+const DOCKER_ARGV: [&str; 5] = ["docker", "ps", "-a", "--format", "json"];
+
+/// How long `docker ps` may take.
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What the sweep reads besides the machines: the repositories with a setup, each with the
+/// ports its setup names (the dev servers' ports, their Worker ports and the fixed QA port).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SweepTargets {
+    /// Each repository with a setup, and its setup's ports.
+    pub ports: BTreeMap<RepoName, BTreeSet<u16>>,
+}
+
+/// Reads each machine that is up now: what it holds, or [`Seen::Unknown`]. A machine left out
+/// is down (or not scanned yet): unknown too.
+pub(crate) async fn read(
+    hosts: &HostTokens,
+    targets: &SweepTargets,
+) -> BTreeMap<Option<HostName>, Seen> {
+    let mut seen = BTreeMap::new();
+    for (host, client, _) in hosts.room_targets() {
+        let clones: Vec<(RepoName, PathBuf)> = hosts
+            .every_clone_on(&host)
+            .into_iter()
+            .filter(|(repo, _)| targets.ports.contains_key(repo))
+            .collect();
+        let any_clone = hosts.host_with_clone(&host, &[]).map(|(_, clone)| clone);
+        let read = match reality(&client, &clones, any_clone, targets).await {
+            Ok(reality) => Seen::Known(reality),
+            Err(why) => {
+                tracing::warn!(%host, why, "the sweep could not read the machine: unknown");
+                Seen::Unknown
+            }
+        };
+        seen.insert(Some(host), read);
+    }
+    seen
+}
+
+/// What `client`'s machine holds: the worktrees of `clones` (each a clone of a repository
+/// with a setup), the rows and Docker read in `any_clone`; why not, when a read failed.
+async fn reality(
+    client: &HostClient,
+    clones: &[(RepoName, PathBuf)],
+    any_clone: Option<PathBuf>,
+    targets: &SweepTargets,
+) -> Result<Reality, String> {
+    let mut reality = Reality::default();
+    for (repo, clone) in clones {
+        let argv = WORKTREES_ARGV.iter().map(|arg| (*arg).to_owned()).collect();
+        let text = git_read(client, clone, argv)
+            .await
+            .ok_or_else(|| format!("git worktree list did not read in {}", clone.display()))?;
+        reality.worktrees.extend(worktrees_of(repo, &text));
+    }
+    let measured: Vec<usize> = (0..reality.worktrees.len())
+        .filter(|at| is_jarvis_looking(&reality.worktrees[*at]))
+        .collect();
+    let roots: Vec<PathBuf> = measured
+        .iter()
+        .map(|at| reality.worktrees[*at].path.clone())
+        .collect();
+    if roots.is_empty() {
+        reality.procs_read = true;
+    } else {
+        let sizes = client
+            .sizes(&roots)
+            .await
+            .map_err(|error| error.to_string())?;
+        for (at, bytes) in measured.iter().zip(sizes) {
+            reality.worktrees[*at].bytes = bytes;
+        }
+        let (procs, supported) = client
+            .procs(&roots)
+            .await
+            .map_err(|error| error.to_string())?;
+        reality.procs = procs;
+        reality.procs_read = supported;
+    }
+    reality.stages = client.stages().await.map_err(|error| error.to_string())?;
+    let ports: Vec<u16> = clones
+        .iter()
+        .filter_map(|(repo, _)| targets.ports.get(repo))
+        .flatten()
+        .copied()
+        .collect::<BTreeSet<u16>>()
+        .into_iter()
+        .collect();
+    if !ports.is_empty() {
+        reality.listening = client
+            .ports(&ports)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    if let Some(clone) = any_clone {
+        reality.rows = workers::agents(client, &clone)
+            .await
+            .map_err(|ran| match ran {
+                workers::Ran::Lost => "the machine went".to_owned(),
+                workers::Ran::Failed(why) => why,
+            })?;
+        let (docker, containers) = docker(client, clone).await?;
+        reality.docker = docker;
+        reality.containers = containers;
+    }
+    Ok(reality)
+}
+
+/// `docker ps -a --format json` in `clone` through the helper's `command`: absent when no
+/// `docker` is on the machine's path, unread when it did not answer well; an error only when
+/// the machine did not answer.
+async fn docker(
+    client: &HostClient,
+    clone: PathBuf,
+) -> Result<(Docker, Vec<ContainerSeen>), String> {
+    let call = CommandCall {
+        argv: DOCKER_ARGV.iter().map(|arg| (*arg).to_owned()).collect(),
+        cwd: clone,
+        timeout_ms: u64::try_from(DOCKER_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+        env: BTreeMap::new(),
+        env_remove: Vec::new(),
+        stdin: None,
+        output: OutputKeep::Whole {
+            max_bytes: OutputKeep::MAX_WHOLE_BYTES,
+        },
+    };
+    let exit = client
+        .command(call)
+        .await
+        .map_err(|error| error.to_string())?;
+    if exit.not_run.is_some() {
+        return Ok((Docker::Absent, Vec::new()));
+    }
+    if exit.code != Some(0) || exit.timed_out || exit.truncated {
+        return Ok((Docker::Unread, Vec::new()));
+    }
+    let text = exit.stdout.unwrap_or_default();
+    Ok((Docker::Read, containers_of(&text)))
+}

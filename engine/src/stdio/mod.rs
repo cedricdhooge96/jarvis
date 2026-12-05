@@ -203,6 +203,11 @@ enum EngineMessage {
         /// What it waits for; none: it goes on.
         wait: Option<StartWait>,
     },
+    /// The sweep is due (bounded resources, Task 13): every `domain::sweep::SWEEP_EVERY`.
+    SweepDue,
+    /// What a sweep read on each machine that is up (`work::sweep::read`): the actor compares
+    /// it with the record (`domain::sweep::compare`), a live fact, `Live::sweep`.
+    Swept(BTreeMap<Option<HostName>, crate::domain::sweep::Seen>),
     /// A model call of no Item (a setup read, an issue draft) waits for a model place on
     /// `host`, or (`None`) no more (bounded resources): a live fact, `Live::call_waits`.
     CallWaits {

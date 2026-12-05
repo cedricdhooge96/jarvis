@@ -343,6 +343,7 @@ mod tests {
             reports: std::collections::BTreeMap::new(),
             holds: Vec::new(),
             call_holds: Vec::new(),
+            resources: Vec::new(),
         })
     }
 

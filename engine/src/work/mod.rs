@@ -64,6 +64,7 @@ mod room;
 pub mod setup;
 pub mod shots;
 mod start;
+pub(crate) mod sweep;
 mod tunnel;
 mod workers;
 mod writes;

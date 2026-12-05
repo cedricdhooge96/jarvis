@@ -14,6 +14,7 @@ import type { HudState } from "./HudState";
 import type { InboxEntry } from "./InboxEntry";
 import type { ItemId } from "./ItemId";
 import type { ItemView } from "./ItemView";
+import type { MachineResources } from "./MachineResources";
 import type { MyDefaultsView } from "./MyDefaultsView";
 import type { RepoFlows } from "./RepoFlows";
 import type { RepoName } from "./RepoName";
@@ -112,4 +113,10 @@ holds: Array<HoldLine>,
  * The model calls of no Item (a setup read, an issue draft) that wait for a model place
  * (bounded resources): left out when none waits.
  */
-callHolds?: Array<CallHold>, };
+callHolds?: Array<CallHold>, 
+/**
+ * What the sweep found on each machine (bounded resources, Task 13; board 3.13): every
+ * listed machine in order, unknown until the sweep read it, then each machine a record
+ * names that is no longer listed. Left out under the write guard, where no sweep runs.
+ */
+resources?: Array<MachineResources>, };

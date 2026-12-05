@@ -1047,6 +1047,23 @@ impl HostTokens {
         clones
     }
 
+    /// Every clone of host `host`'s last scan, with its repository, in the scan's order: where
+    /// the sweep lists the worktrees (bounded resources, `work::sweep`), in each clone of a
+    /// repository, not only the first. Empty for an unknown host.
+    #[must_use]
+    pub(crate) fn every_clone_on(&self, host: &HostName) -> Vec<(RepoName, PathBuf)> {
+        lock(&self.slots)
+            .iter()
+            .find(|slot| slot.config.name == *host)
+            .map(|slot| {
+                slot.clones
+                    .iter()
+                    .map(|clone| (clone.repo.clone(), clone.path.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// The live client of host `host` and a clone of its last scan to run a call in: the
     /// clone of the first of `repos` it holds, else its first clone. None while the host is
     /// down, closed, unknown or holds no clone. The agents poll reads a Worker's host by its
