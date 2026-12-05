@@ -21,8 +21,9 @@
 //! (`rules::dispatched`, on every view, with the whole workspace's Items) hands a free port to
 //! the Item that waited longest ([`turns`]), the same commit when the port is free; the
 //! QA server then starts as it would have at its pass, through the pause's router. The port
-//! goes free at the holder's next `READY:` (after `qa: pass`, or after a QA fail's fix), or when
-//! the holder is blocked, stopped or ended.
+//! goes free at the holder's next `READY:` (after `qa: pass`, or after a QA fail's fix), at the
+//! answer of a QA card the engine served (the line `QA answered at <sha12>`,
+//! `checks::qa_answered`, ruling R19), or when the holder is blocked, stopped or ended.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -193,10 +194,13 @@ pub fn serve_port(setup: &ResolvedSetup, worker_port: u16) -> u16 {
 }
 
 /// Whether `item` holds the QA port it serves on: the engine started its QA server (or a
-/// `qa-serve:` went to its Worker) since its newest `READY:` (`checks::qa_serving`), its Worker lives, and it is not blocked or ended.
+/// `qa-serve:` went to its Worker) since its newest `READY:` (`checks::qa_serving`), its QA
+/// card that the engine served is not answered (`checks::qa_answered`, ruling R19), its Worker
+/// lives, and it is not blocked or ended.
 #[must_use]
 pub(crate) fn holds_the_port(item: &Item) -> bool {
     qa_serving(item)
+        && !super::checks::qa_answered(item)
         && has_live_worker(item)
         && !matches!(item.class, Class::Blocked | Class::Done | Class::Skipped)
 }

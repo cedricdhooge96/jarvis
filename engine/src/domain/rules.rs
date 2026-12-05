@@ -8790,6 +8790,21 @@ fn stop_qa(id: &ItemId) -> Work {
     Work::StopQa { item: id.clone() }
 }
 
+/// The QA card of Item `id` answered at the `QA:` line `at_qa` (its URL and commit): when the
+/// engine runs its QA server, the line "QA answered at <sha12>" (`checks::qa_answered_line`,
+/// ruling R19: the one fact that the Item no longer wants that server, `qa_port::holds_the_port`
+/// and `checks::engine_qa_line` read it) and the server's stop. None otherwise.
+fn answered_qa(
+    id: &ItemId,
+    item: &mut Item,
+    at_qa: Option<(String, String)>,
+    now: &Timestamp,
+) -> Option<Work> {
+    let (_, sha) = at_qa.filter(|_| checks::engine_serves_qa(item))?;
+    item.add_line(now, checks::qa_answered_line(&sha));
+    Some(stop_qa(id))
+}
+
 /// What a [`Work::ServeQa`] of Item `id` at `sha` came to (bounded resources, Task 11); none
 /// when the Item no longer waits for that server (`checks::qa_server_starts_at`: a message, a
 /// stop, a newer commit), so a late outcome changes nothing.
@@ -11186,7 +11201,7 @@ impl WorkerRead<'_> {
             .work
             .retain(|work| !matches!(work, Work::Resume { .. } | Work::Stop { then: Some(_), .. }));
         // Bounded resources, Task 11: the QA card is answered, so its QA server stops.
-        let stop = (qa.is_some() && checks::engine_serves_qa(item)).then(|| stop_qa(self.id));
+        let stop = answered_qa(self.id, item, at_qa.filter(|_| qa.is_some()), self.now);
         patch.work.extend(work.into_iter().chain(stop));
         item.next = Some(String::new());
         let note = if ended {

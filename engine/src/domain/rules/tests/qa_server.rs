@@ -508,3 +508,139 @@ fn a_dev_command_with_no_port_word_asks_the_session() {
         1
     );
 }
+
+/// The engine-served QA card of acme-demo-15 answered with `verdict`: the state once the answer
+/// reached the Worker.
+fn answered(verdict: &str) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (state, mut inbox, asked) = card_with(plan(None), json!({}));
+    let (doc, answer) = answer_to(&state, &asked.asked[0], verdict);
+    inbox.insert(doc, answer);
+    let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
+    assert!(stops_the_qa_server(&patch.work), "{:?}", patch.work);
+    // The answer is taken.
+    inbox.extend(patch.inbox.clone());
+    (patch.state.unwrap(), inbox)
+}
+
+/// The reconcile of `host` with acme/demo's clone.
+fn reconcile_on(host: HostName) -> WorkResult {
+    result(
+        START,
+        WorkOutcome::Reconciled {
+            host,
+            rows: Vec::new(),
+            clones: BTreeMap::from([(
+                RepoName::new("acme/demo").unwrap(),
+                PathBuf::from("/code/demo"),
+            )]),
+            again: true,
+        },
+    )
+}
+
+/// Fix round 2, I5 (ruling R19): the answer writes the line "QA answered at <sha12>", so a
+/// reconcile before the Worker's `READY:` starts no QA server for the answered card.
+#[test]
+fn a_reconcile_starts_no_qa_server_for_an_answered_qa_card() {
+    let (state, inbox) = answered("QA1 FAIL: the names are not sorted");
+    assert_eq!(lines_of(&state, ITEM, "QA answered at 3f9a2c1"), 1);
+
+    let work = apply_at(&state, &inbox, &reconcile())
+        .map(|patch| patch.work)
+        .unwrap_or_default();
+
+    assert!(!serves_again(&work), "{work:?}");
+}
+
+/// Fix round 2, I5 (ruling R19): an answered card's QA server is no longer wanted, so the
+/// executor stops it whatever stopped first.
+#[test]
+fn an_answered_qa_card_is_not_a_wanted_qa_server() {
+    let (open, _, _) = card_with(plan(None), json!({}));
+    assert!(qa_servers_wanted(&open).contains(&item_id(ITEM)));
+
+    let (state, _) = answered("QA1 PASS");
+
+    assert!(!qa_servers_wanted(&state).contains(&item_id(ITEM)));
+}
+
+/// Fix round 2 (ruling R19): after the fix round, the new commit's QA server is wanted again,
+/// and a reconcile starts it again.
+#[test]
+fn a_new_qa_line_after_the_fix_round_is_wanted_again() {
+    const FIXED: &str = "5a6b7c8";
+    let (state, inbox) = answered("QA1 FAIL: the names are not sorted");
+    // The fix round's resume landed and runs, then ends `READY:` at the fixed commit.
+    let mut state = state;
+    let worker = state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.pending = None;
+    worker.state = WorkerState::Working;
+    let fixed = polled(
+        ended_row(),
+        &format!("Title: Sort the list\n\nIt sorts by name.\nREADY: {FIXED}"),
+        None,
+    );
+    // The card's Setup sets no Check: the `READY:` goes to the QA at once.
+    let passed = apply_at(&state, &inbox, &fixed).unwrap();
+    assert!(
+        passed
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ServeQa { sha, .. } if sha == FIXED)),
+        "{:?}",
+        passed.work
+    );
+    let served = result(
+        START,
+        WorkOutcome::QaServed {
+            item: item_id(ITEM),
+            sha: FIXED.to_owned(),
+            outcome: Ok(URL.to_owned()),
+        },
+    );
+    let state = apply_at(&passed.state.unwrap(), &inbox, &served)
+        .unwrap()
+        .state
+        .unwrap();
+
+    assert!(qa_servers_wanted(&state).contains(&item_id(ITEM)));
+    let work = apply_at(&state, &inbox, &reconcile()).unwrap().work;
+    assert!(
+        work.iter()
+            .any(|work| matches!(work, Work::ServeQa { sha, .. } if sha == FIXED)),
+        "{work:?}"
+    );
+}
+
+/// Minor 3: a Worker on another machine gets its QA server again on that machine.
+#[test]
+fn a_remote_workers_reconcile_starts_its_qa_server_there() {
+    let remote = HostName::new("acme-box").unwrap();
+    let (state, inbox, _) = card_with(plan(None), json!({}));
+    let mut state = state;
+    state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap()
+        .host = Some(remote.clone());
+
+    let work = apply_at(&state, &inbox, &reconcile_on(remote.clone()))
+        .unwrap()
+        .work;
+
+    assert!(
+        work.iter().any(|work| matches!(work,
+            Work::ServeQa { item, host, port: 4111, .. }
+                if *item == item_id(ITEM) && host.as_ref() == Some(&remote))),
+        "{work:?}"
+    );
+}

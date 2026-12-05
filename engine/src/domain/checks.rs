@@ -65,6 +65,10 @@ pub const QA_SERVE_SENT: &str = "qa-serve sent at ";
 /// again: <reason>".
 pub const QA_SERVER_NOT_AGAIN: &str = "the QA server did not start again: ";
 
+/// The lead of the line the answer of a QA card writes while the engine runs the QA server
+/// (bounded resources Task 11, ruling R19): "QA answered at <sha12>" ([`qa_answered_line`]).
+pub const QA_ANSWERED: &str = "QA answered at ";
+
 /// The lead of the line the engine's QA server start writes: "QA server starts at <sha12>"
 /// ([`qa_server_line`]).
 pub const QA_SERVER_STARTS: &str = "QA server starts at ";
@@ -423,16 +427,40 @@ pub fn qa_server_starts_at(item: &Item) -> Option<&str> {
 /// The `QA: <url> @ <sha>` line the engine's QA server wrote for `item`'s QA now (bounded
 /// resources, Task 11): its newest QA line since its newest `READY:` is a `QA:` line, after the
 /// engine's start ([`engine_serves_qa`]); its URL and commit. None at any other time (the start
-/// still runs, a session's `qa-serve:`, a newer `READY:`).
+/// still runs, a session's `qa-serve:`, a newer `READY:`, the card's answer: [`qa_answered`]).
 #[must_use]
 pub fn engine_qa_line(item: &Item) -> Option<(String, String)> {
     let newest = item.history.values().rev().find(|line| {
-        is_qa_serve_line(line) || line.starts_with("ready at ") || line.starts_with("QA: ")
+        is_qa_serve_line(line)
+            || line.starts_with("ready at ")
+            || line.starts_with("QA: ")
+            || line.starts_with(QA_ANSWERED)
     })?;
     if !newest.starts_with("QA: ") || !engine_serves_qa(item) {
         return None;
     }
     super::qa::qa_line_of(item)
+}
+
+/// The line of the QA card's answer at `sha` while the engine runs the QA server: "QA answered
+/// at <sha12>".
+#[must_use]
+pub fn qa_answered_line(sha: &str) -> String {
+    format!("{QA_ANSWERED}{}", sha12(sha))
+}
+
+/// Whether `item`'s QA card was answered (ruling R19): its newest QA line since its newest
+/// `READY:` is the answer's ([`qa_answered_line`]), so the engine's QA server is no longer
+/// wanted. A new round's start (its next `READY:`, then [`qa_server_line`]) ends it.
+#[must_use]
+pub fn qa_answered(item: &Item) -> bool {
+    item.history
+        .values()
+        .rev()
+        .find(|line| {
+            is_qa_serve_line(line) || line.starts_with("ready at ") || line.starts_with(QA_ANSWERED)
+        })
+        .is_some_and(|line| line.starts_with(QA_ANSWERED))
 }
 
 /// The line of the engine's QA server start at `sha`: "QA server starts at <sha12>".

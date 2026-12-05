@@ -1132,11 +1132,11 @@ fn ended(outcome: Result<CleanUp, String>) -> Cleaned {
     Cleaned::Done(outcome, Vec::new())
 }
 
-/// How long one call of the clean up may take.
 /// Why the engine's QA server did not start when its order has no command: the Setup no longer
 /// runs a dev server for the change (bounded resources, Task 11).
 pub(super) const NO_QA_SERVER: &str = "the Setup runs no dev server for this change";
 
+/// How long one call of the clean up may take.
 const CLEAN_UP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The wait before an `rm` that refused for another reason is sent once more (fact F11: a relay
