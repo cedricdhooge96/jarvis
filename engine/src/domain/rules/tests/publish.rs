@@ -604,12 +604,15 @@ fn a_cherry_pick_ready_opens_onto_its_base() {
 
     assert_eq!(
         patch.work,
-        vec![Work::Push {
-            item: item_id(ITEM),
-            sha: SHA.to_owned(),
-            expect: None,
-            onto: "worktree-gh-15-cherry-pick".to_owned(),
-        }],
+        vec![
+            Work::Push {
+                item: item_id(ITEM),
+                sha: SHA.to_owned(),
+                expect: None,
+                onto: "worktree-gh-15-cherry-pick".to_owned(),
+            },
+            turn_end_stop()
+        ],
         "no qa-serve for a cherry-pick; onto the cherry-pick Worker's own branch"
     );
     let open = apply_at(&patch.state.unwrap(), &inbox, &pushed(landed())).unwrap();
@@ -1309,7 +1312,11 @@ fn the_first_push_goes_onto_the_items_own_branch() {
 
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
 
-    let [Work::Push { onto, expect, .. }] = patch.work.as_slice() else {
+    let [
+        Work::Push { onto, expect, .. },
+        Work::Stop { then: None, .. },
+    ] = patch.work.as_slice()
+    else {
         panic!("{:?}", patch.work);
     };
     assert_eq!(onto, "worktree-gh-15");
@@ -1381,7 +1388,7 @@ fn a_resumed_item_publishes_onto_its_prs_branch() {
 
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
 
-    let [Work::Push { onto, .. }] = patch.work.as_slice() else {
+    let [Work::Push { onto, .. }, Work::Stop { then: None, .. }] = patch.work.as_slice() else {
         panic!("{:?}", patch.work);
     };
     assert_eq!(onto, "gh-15-draft");
@@ -1449,7 +1456,7 @@ fn a_fork_pr_from_main_publishes_onto_the_items_own_branch() {
         let it = state.items.get_mut(&item_id(ITEM)).unwrap();
         it.rating.as_mut().unwrap().resume_branch = resume_branch_of(facts).unwrap_or_default();
         let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
-        let [Work::Push { onto, .. }] = patch.work.as_slice() else {
+        let [Work::Push { onto, .. }, Work::Stop { then: None, .. }] = patch.work.as_slice() else {
             panic!("{:?}", patch.work);
         };
         onto.clone()
@@ -1474,7 +1481,7 @@ fn a_push_onto_the_default_branch_blocks_with_retry() {
     let text = "FIXED: 3f9a2c1";
     let fixed = apply_at(&state, &inbox, &polled(ended_row(), text, None)).unwrap();
     assert!(
-        matches!(fixed.work.as_slice(), [Work::Push { onto, .. }] if onto == "main"),
+        matches!(fixed.work.as_slice(), [Work::Push { onto, .. }, Work::Stop { then: None, .. }] if onto == "main"),
         "{:?}",
         fixed.work
     );
@@ -1648,7 +1655,11 @@ fn a_title_that_fails_the_rule_asks_the_worker_then_opens_with_its_new_title() {
     );
     let again = apply_at(&waits, &inbox, &answer).unwrap();
 
-    assert_eq!(again.work, vec![push()], "no second checks run");
+    assert_eq!(
+        again.work,
+        vec![push(), turn_end_stop()],
+        "no second checks run"
+    );
     let open = apply_at(&again.state.unwrap(), &inbox, &pushed(landed())).unwrap();
     let (_, _, _, title, body) = open_of(&open);
     assert_eq!(
@@ -1890,7 +1901,7 @@ fn headings_out_of_the_templates_order_ask_for_the_pr_text_once() {
         None,
     );
     let republish = apply_at(&again, &inbox, &answered).unwrap();
-    assert_eq!(republish.work, vec![push()]);
+    assert_eq!(republish.work, vec![push(), turn_end_stop()]);
     let opened = apply_at(
         &republish.state.unwrap(),
         &inbox,
@@ -1991,7 +2002,7 @@ fn a_body_with_no_summary_above_the_template_asks_for_the_pr_text_once() {
         None,
     );
     let republish = apply_at(&again, &inbox, &answered).unwrap();
-    assert_eq!(republish.work, vec![push()]);
+    assert_eq!(republish.work, vec![push(), turn_end_stop()]);
     let opened = apply_at(
         &republish.state.unwrap(),
         &inbox,

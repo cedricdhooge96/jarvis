@@ -195,7 +195,7 @@ fn a_failing_command_is_a_fix_round_first() {
     )]));
 
     let ready = apply_at(&state, &inbox, &super::checks::ready(SHA)).unwrap();
-    assert_eq!(ready.work, [own_command("o1", SHA)]);
+    assert_eq!(ready.work, [own_command("o1", SHA), turn_end_stop()]);
     let running = ready.state.unwrap();
     assert_eq!(
         item_of(&running).next.as_deref(),
@@ -218,7 +218,7 @@ fn a_failing_command_is_a_fix_round_first() {
 
     // The session's fix runs the command again, at its commit; its pass goes on to the Checks.
     let again = apply_at(&resumed(fixing), &inbox, &ended(&format!("FIXED: {FIXED}"))).unwrap();
-    assert_eq!(again.work, [own_command("o1", FIXED)]);
+    assert_eq!(again.work, [own_command("o1", FIXED), turn_end_stop()]);
     let passed = apply_at(
         &again.state.unwrap(),
         &inbox,
@@ -261,7 +261,7 @@ fn an_own_command_step_that_fails_stops_the_pr() {
             &ended(&format!("FIXED: {next_sha}")),
         )
         .unwrap();
-        assert_eq!(patch.work, [own_command("o1", next_sha)]);
+        assert_eq!(patch.work, [own_command("o1", next_sha), turn_end_stop()]);
         at = next_sha;
     }
 
@@ -445,7 +445,7 @@ fn a_session_agent_step_sends_step_and_waits_for_ready() {
     )
     .unwrap();
 
-    assert_eq!(done.work, [run_checks(FIXED)]);
+    assert_eq!(done.work, [run_checks(FIXED), turn_end_stop()]);
     assert_eq!(lines_of(&done.state.unwrap(), ITEM, "Docs passed"), 1);
 }
 
@@ -492,7 +492,7 @@ fn a_fresh_agent_fail_becomes_a_fix_round() {
         &ended(&format!("FIXED: {FIXED}")),
     )
     .unwrap();
-    assert_eq!(fixed.work, [run_checks(FIXED)]);
+    assert_eq!(fixed.work, [run_checks(FIXED), turn_end_stop()]);
     let checked = apply_at(
         &fixed.state.unwrap(),
         &inbox,
@@ -681,7 +681,7 @@ fn own_steps_at_one_point_run_in_order() {
     ]));
 
     let first = apply_at(&state, &inbox, &super::checks::ready(SHA)).unwrap();
-    assert_eq!(first.work, [own_command("o1", SHA)]);
+    assert_eq!(first.work, [own_command("o1", SHA), turn_end_stop()]);
     let second = apply_at(
         &first.state.unwrap(),
         &inbox,
@@ -712,7 +712,7 @@ fn an_own_command_waits_while_paused() {
 
     let held = apply_at(&paused, &inbox, &super::checks::ready(SHA)).unwrap();
 
-    assert!(held.work.is_empty(), "{:?}", held.work);
+    assert_eq!(held.work, [turn_end_stop()]);
     let waiting = held.state.unwrap();
     assert_eq!(
         waiting.workspace.paused.as_ref().unwrap().held,
@@ -784,7 +784,7 @@ fn an_own_command_runs_under_the_guard() {
         apply(&state, &inbox, &super::checks::ready(SHA), ctx)
     })
     .unwrap();
-    assert_eq!(ready.work, [own_command("o1", SHA)]);
+    assert_eq!(ready.work, [own_command("o1", SHA), turn_end_stop()]);
     let passed = in_context_guarded(&now(), &[], true, |ctx| {
         apply(
             &ready.state.unwrap(),
@@ -813,7 +813,7 @@ fn ask_me_on_an_own_step_asks_before_it_runs() {
 
     let ready = apply_at(&state, &inbox, &super::checks::ready(SHA)).unwrap();
 
-    assert!(ready.work.is_empty(), "{:?}", ready.work);
+    assert_eq!(ready.work, [turn_end_stop()]);
     let [qid] = ready.asked.as_slice() else {
         panic!("one card: {:?}", ready.asked)
     };
@@ -1492,7 +1492,7 @@ fn an_own_step_escalates_like_the_checks() {
         .state
         .unwrap();
     let again = apply_at(&resumed(landed), &inbox, &ended(&format!("READY: {FIXED}"))).unwrap();
-    assert_eq!(again.work, [own_command("o1", FIXED)]);
+    assert_eq!(again.work, [own_command("o1", FIXED), turn_end_stop()]);
     // Its next spent rounds take If it fails (Stop): no second escalation.
     let stopped = apply_at(
         &again.state.unwrap(),
@@ -1662,7 +1662,7 @@ fn after_implement_runs_on_a_prs_fix_round_commit() {
 
     let fixed = apply_at(&state, &inbox, &ended(&format!("FIXED: {SHA}"))).unwrap();
 
-    assert_eq!(fixed.work, [own_command("o1", SHA)]);
+    assert_eq!(fixed.work, [own_command("o1", SHA), turn_end_stop()]);
     let checking = apply_at(
         &fixed.state.unwrap(),
         &inbox,

@@ -181,6 +181,8 @@ mod split;
 mod strip;
 /// Task 6e (spec §8.9): a try's wall-clock budget, its clock and the stop at twice it.
 mod try_clock;
+/// Bounded resources, Task 12: a session stops when its turn ends.
+mod turn_end;
 /// Issue #78: a Worker that reports the usage limit waits for the reset.
 mod usage_limit;
 mod window;

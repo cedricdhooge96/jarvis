@@ -1589,7 +1589,13 @@ fn a_fix_rounds_pr_line_keeps_the_gates_and_reads_again() {
     .unwrap();
     // P1 Task 11: the engine pushes the round's commit first.
     assert!(
-        matches!(fixed.work.as_slice(), [Work::Push { expect: None, .. }]),
+        matches!(
+            fixed.work.as_slice(),
+            [
+                Work::Push { expect: None, .. },
+                Work::Stop { then: None, .. }
+            ]
+        ),
         "{:?}",
         fixed.work
     );
@@ -6820,10 +6826,10 @@ fn a_fix_workers_blocked_takes_the_prs_one_escalation_then_blocks() {
     assert_eq!(fix_escalated(&ran), Some(31));
     let again = apply_at(&ran, &inbox, &polled(ended_row(), text, None)).unwrap();
     assert!(
-        again
-            .work
-            .iter()
-            .all(|work| !matches!(work, Work::Stop { .. } | Work::Dispatch { .. })),
+        again.work.iter().all(|work| !matches!(
+            work,
+            Work::Stop { then: Some(_), .. } | Work::Dispatch { .. }
+        )),
         "{:?}",
         again.work
     );
@@ -7235,7 +7241,7 @@ fn fixed_runs_checks_then_pushes_then_replies_then_rerequests() {
     );
 
     assert!(
-        matches!(ended.work.as_slice(), [Work::RunChecks { sha, .. }] if sha == FIXED_SHA),
+        matches!(ended.work.as_slice(), [Work::RunChecks { sha, .. }, Work::Stop { then: None, .. }] if sha == FIXED_SHA),
         "the checks first: {:?}",
         ended.work
     );
@@ -7488,12 +7494,12 @@ fn a_conflict_round_pushes_with_a_lease() {
 
     assert_eq!(
         pushed_after(ConflictWay::Rebase),
-        vec![push(Some(conflict.head_oid.clone()))],
+        vec![push(Some(conflict.head_oid.clone())), turn_end_stop()],
         "no Check set: the push at once"
     );
     assert_eq!(
         pushed_after(ConflictWay::Merge),
-        vec![push(None)],
+        vec![push(None), turn_end_stop()],
         "merge: a plain push"
     );
 }
@@ -7617,12 +7623,15 @@ fn a_push_refused_for_new_commits_on_the_pr_branch_merges_them_once() {
     );
     assert_eq!(
         merged.work,
-        vec![Work::Push {
-            item: item_id(ITEM_15),
-            sha: MERGED_SHA.to_owned(),
-            expect: None,
-            onto: "gh-12".to_owned(),
-        }],
+        vec![
+            Work::Push {
+                item: item_id(ITEM_15),
+                sha: MERGED_SHA.to_owned(),
+                expect: None,
+                onto: "gh-12".to_owned(),
+            },
+            turn_end_stop()
+        ],
         "no Check set: the push again at once, a plain push"
     );
     let pushing = merged.state.unwrap();
@@ -8965,13 +8974,16 @@ fn a_red_check_on_the_pr_text_edits_the_pr_not_the_code() {
     };
     assert_eq!(
         edit.work,
-        vec![Work::EditPr {
-            item: item_id("acme-demo-15"),
-            key: key.clone(),
-            head: "gh-12".to_owned(),
-            title: "feat: sort the list".to_owned(),
-            body: "It sorts.\n\nCloses #15".to_owned(),
-        }]
+        vec![
+            Work::EditPr {
+                item: item_id("acme-demo-15"),
+                key: key.clone(),
+                head: "gh-12".to_owned(),
+                title: "feat: sort the list".to_owned(),
+                body: "It sorts.\n\nCloses #15".to_owned(),
+            },
+            turn_end_stop()
+        ]
     );
     let editing = edit.state.unwrap();
     assert_eq!(

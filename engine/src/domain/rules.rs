@@ -41,6 +41,12 @@
 //! the QA card's answer; a production preview or more instances still ask the session
 //! (`qa_preview`).
 //!
+//! A Worker's session stops when its turn ends (bounded resources Task 12): the `READY:`,
+//! `QA:`, `FIXED:`, `QUESTION:` or `BLOCKED:` end lands with one [`Work::Stop`] of its job, after
+//! the queue's delivery ([`commands::turn_end_stop`]); the next round resumes it by its
+//! sessionId as before. Not for a usage cut, an open permission card, a resume in flight, nor a
+//! session that serves QA ([`commands::serves_qa_from_its_session`]).
+//!
 //! The Review step (user-flow P2 Task 7, `review`): the checks' pass sends [`Work::RunReview`]
 //! (none set: skipped; under the write guard a "would review" line), and
 //! [`WorkOutcome::Reviewed`] goes on (the QA, the publish, a PR's push), sends the blocking
@@ -140,7 +146,8 @@ use super::clean_up::{self, CleanUp, IgnoredAtChecks, IgnoredRead};
 use super::cli_agent::CliAgent;
 use super::commands::{
     ITEM_SKIPPED, escalate, held_line, idle_session_stop, may_escalate, of_a_skipped_item,
-    pending_work, queue_ended, restart, restart_room, stop_live, take_command, waits_for_its_plan,
+    pending_work, queue_ended, restart, restart_room, stop_live, take_command, turn_end_stop,
+    waits_for_its_plan,
 };
 use super::design_check::{self, CheckOutcome, Compared, DesignVerdict};
 use super::dispatch::{
@@ -11293,13 +11300,7 @@ impl WorkerRead<'_> {
         {
             return false;
         }
-        let waits_again = match result {
-            None => true,
-            Some(WorkerResult::Qa { url, sha, .. }) => {
-                qa::qa_line_of(item).is_some_and(|(at, of)| at == *url && of == *sha)
-            }
-            Some(_) => false,
-        };
+        let waits_again = replies_at_its_card(item, result);
         let Some(worker) = item.worker.as_mut() else {
             return false;
         };
@@ -11316,6 +11317,62 @@ impl WorkerRead<'_> {
         );
         item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
         true
+    }
+
+    /// Whether the turn that ended with the last text `text` ended on a Worker's result line
+    /// that stops its session (bounded resources, Task 12): the Item's own Worker (no Agent), a
+    /// result line ([`WorkerResult::parse`]) that is no reply at its open QA card
+    /// ([`replies_at_its_card`]) and no usage cut (the agent tool's own message, or a
+    /// `BLOCKED: usage limit`: the Worker is resumed after the reset).
+    fn ends_on_a_result(&self, text: &str) -> bool {
+        if self.worker.role.is_some() || usage_hold::cut_at_the_limit(text) {
+            return false;
+        }
+        let Some(result) = WorkerResult::parse(text) else {
+            return false;
+        };
+        let at_its_card = self.worker.answers_at_qa
+            && self
+                .state
+                .items
+                .get(self.id)
+                .is_some_and(|item| replies_at_its_card(item, Some(&result)));
+        let limit = matches!(&result, WorkerResult::Blocked(reason) if usage_hold::reports_the_limit(reason));
+        !at_its_card && !limit
+    }
+
+    /// `patch`, the commit of a turn that ended on a result line ([`Self::ends_on_a_result`]),
+    /// with the stop of the Worker's session ([`turn_end_stop`]) added: so an idle session holds
+    /// no memory, and the next round resumes it by its session id as before. Not while one of
+    /// the Item's permission cards is open (the call it holds is the user's to decide), nor
+    /// when the commit already stops, restarts or resumes the Worker (an escalation, a send-back,
+    /// a delivery, the checks' own message): those carry the session on.
+    fn stopped_at_turn_end(&self, mut patch: Patch) -> Patch {
+        let carried_on = patch.work.iter().any(|work| {
+            matches!(
+                work,
+                Work::Stop { .. } | Work::Dispatch { .. } | Work::Resume { .. }
+            )
+        });
+        let permission_open = open_waits(self.state, self.inbox, self.id)
+            .iter()
+            .any(|qid| {
+                matches!(
+                    self.state.questions.get(qid),
+                    Some(Question::Permission { .. })
+                )
+            });
+        if carried_on || permission_open {
+            return patch;
+        }
+        let stop = self
+            .state
+            .items
+            .get(self.id)
+            .zip(self.item_after(&patch))
+            .and_then(|(was, item)| turn_end_stop(self.id, was, item));
+        patch.work.extend(stop);
+        patch
     }
 
     /// Whether the Item (in `patch`, else in the state) runs its checks
@@ -11549,9 +11606,17 @@ impl WorkerRead<'_> {
         {
             // The result rule first, then the queue (spec §4): a tail with nothing new still
             // delivers what waits.
-            let patch = self.ended(text, row).unwrap_or_default();
-            return Some(self.delivered(patch, row, tail))
-                .filter(|patch| *patch != Patch::default());
+            let landed = self.ended(text, row);
+            let result_ends_it = landed.is_some() && self.ends_on_a_result(text);
+            let patch = self.delivered(landed.unwrap_or_default(), row, tail);
+            // The stop comes after the delivery: a bare stop among the work would read as a
+            // restart, and the queue would wait.
+            let patch = if result_ends_it {
+                self.stopped_at_turn_end(patch)
+            } else {
+                patch
+            };
+            return Some(patch).filter(|patch| *patch != Patch::default());
         }
         if self.worker.pending.is_some() {
             return None;
@@ -12784,6 +12849,19 @@ impl WorkerRead<'_> {
             }
         }
         patch
+    }
+}
+
+/// Whether a Worker's turn, that ended on `result` (none: no result line), is a reply at the
+/// open QA card of `item` (issue #86): no result line, or the same `QA:` line as the Item's
+/// last (`qa::qa_line_of`). Any other result line goes the result rules.
+fn replies_at_its_card(item: &Item, result: Option<&WorkerResult>) -> bool {
+    match result {
+        None => true,
+        Some(WorkerResult::Qa { url, sha, .. }) => {
+            qa::qa_line_of(item).is_some_and(|(at, of)| at == *url && of == *sha)
+        }
+        Some(_) => false,
     }
 }
 

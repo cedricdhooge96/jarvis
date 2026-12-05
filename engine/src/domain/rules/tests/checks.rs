@@ -109,7 +109,7 @@ fn ready_runs_the_checks() {
 
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
 
-    assert_eq!(patch.work, vec![run_checks(SHA, 0)]);
+    assert_eq!(patch.work, vec![run_checks(SHA, 0), turn_end_stop()]);
     let next = patch.state.unwrap();
     let item = item_of(&next);
     assert_eq!(item.step, Some(FlowStep::Checks));
@@ -160,7 +160,7 @@ fn a_pass_after_a_fix_goes_on() {
 
     let again = apply_at(&resumed_fix(fixing), &inbox, &fixed).unwrap();
 
-    assert_eq!(again.work, vec![run_checks(FIXED_SHA, 1)]);
+    assert_eq!(again.work, vec![run_checks(FIXED_SHA, 1), turn_end_stop()]);
     let checking_again = again.state.unwrap();
     let passed = apply_at(
         &checking_again,
@@ -235,12 +235,15 @@ fn no_checks_says_nothing_tested_and_goes_on() {
 
     assert_eq!(
         patch.work,
-        vec![Work::Push {
-            item: item_id(ITEM),
-            sha: SHA.to_owned(),
-            expect: None,
-            onto: "worktree-gh-15".to_owned(),
-        }]
+        vec![
+            Work::Push {
+                item: item_id(ITEM),
+                sha: SHA.to_owned(),
+                expect: None,
+                onto: "worktree-gh-15".to_owned(),
+            },
+            turn_end_stop()
+        ]
     );
     let next = patch.state.unwrap();
     assert_eq!(lines_of(&next, ITEM, NO_CHECKS_SET), 1);
@@ -281,7 +284,7 @@ fn under_the_guard_checks_still_run() {
     })
     .unwrap();
 
-    assert_eq!(patch.work, vec![run_checks(SHA, 0)]);
+    assert_eq!(patch.work, vec![run_checks(SHA, 0), turn_end_stop()]);
     assert!(!patch.work[0].held_by_the_guard());
     assert!(patch.work[0].runs_a_worker());
     // A fail under the guard is a "would send fix" line, no resume.
@@ -352,12 +355,15 @@ fn ready_after_a_passed_commit_goes_on() {
 
     assert_eq!(
         patch.work,
-        vec![Work::Push {
-            item: item_id(ITEM),
-            sha: SHA.to_owned(),
-            expect: None,
-            onto: "worktree-gh-15".to_owned(),
-        }]
+        vec![
+            Work::Push {
+                item: item_id(ITEM),
+                sha: SHA.to_owned(),
+                expect: None,
+                onto: "worktree-gh-15".to_owned(),
+            },
+            turn_end_stop()
+        ]
     );
     assert_eq!(item_of(&patch.state.unwrap()).step, Some(FlowStep::Publish));
 }
@@ -485,7 +491,7 @@ fn the_queue_waits_for_the_checks() {
     inbox.insert(id("1793534400500-message-m"), message);
 
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
-    assert_eq!(patch.work, vec![run_checks(SHA, 0)]);
+    assert_eq!(patch.work, vec![run_checks(SHA, 0), turn_end_stop()]);
     let checking = patch.state.unwrap();
     assert_eq!(apply_at(&checking, &inbox, &ready(SHA)), None, "still held");
 
@@ -810,7 +816,7 @@ fn a_moved_sha_runs_the_checks_again_first() {
     let qa = polled(ended_row(), &format!("QA: {URL} @ {FIXED_SHA}"), None);
 
     let moved = apply_at(&served, &inbox, &qa).unwrap();
-    assert_eq!(moved.work, vec![run_checks(FIXED_SHA, 0)]);
+    assert_eq!(moved.work, vec![run_checks(FIXED_SHA, 0), turn_end_stop()]);
     let passed = apply_at(
         &moved.state.unwrap(),
         &inbox,
@@ -840,7 +846,7 @@ fn a_qa_end_without_a_serve_reads_as_ready() {
 
     let patch = apply_at(&state, &inbox, &qa).unwrap();
 
-    assert_eq!(patch.work, vec![run_checks(SHA, 0)]);
+    assert_eq!(patch.work, vec![run_checks(SHA, 0), turn_end_stop()]);
     let next = patch.state.unwrap();
     assert_eq!(lines_of(&next, ITEM, "ready at 3f9a2c1"), 1);
     assert_eq!(lines_of(&next, ITEM, &format!("QA: {URL} @ {SHA}")), 0);
@@ -867,12 +873,15 @@ fn ready_after_its_qa_goes_to_the_publish() {
 
     assert_eq!(
         done.work,
-        vec![Work::Push {
-            item: item_id(ITEM),
-            sha: SHA.to_owned(),
-            expect: None,
-            onto: "worktree-gh-15".to_owned(),
-        }]
+        vec![
+            Work::Push {
+                item: item_id(ITEM),
+                sha: SHA.to_owned(),
+                expect: None,
+                onto: "worktree-gh-15".to_owned(),
+            },
+            turn_end_stop()
+        ]
     );
     assert_eq!(item_of(&done.state.unwrap()).step, Some(FlowStep::Publish));
 }
@@ -952,7 +961,10 @@ fn a_qa_fail_ready_runs_the_checks_then_serves_again() {
     );
 
     let checking = apply_at(&asked, &inbox, &after_fail).unwrap();
-    assert_eq!(checking.work, vec![run_checks(FIXED_SHA, 0)]);
+    assert_eq!(
+        checking.work,
+        vec![run_checks(FIXED_SHA, 0), turn_end_stop()]
+    );
     let passed = apply_at(
         &checking.state.unwrap(),
         &inbox,

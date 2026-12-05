@@ -94,10 +94,10 @@ fn the_third_try_is_the_last_then_the_item_stops() {
             .collect::<Vec<_>>(),
         [(Some(cell("c2/high")), 1), (Some(cell("c3/high")), 2)]
     );
-    assert!(
-        third.work.is_empty(),
-        "no third escalation: {:?}",
-        third.work
+    assert_eq!(
+        third.work,
+        [turn_end_stop()],
+        "no third escalation, the turn end's stop only"
     );
     assert!(third.asked.is_empty(), "no card: {:?}", third.asked);
     let next = third.state.unwrap();

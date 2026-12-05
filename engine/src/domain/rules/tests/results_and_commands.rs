@@ -1080,7 +1080,7 @@ fn a_fixed_end_in_a_pr_pushes_then_ends_the_fix_round_and_reads_the_pr() {
     let fixed = apply_at(&state, &inbox, &polled(ended_row(), text, None)).unwrap();
 
     assert!(
-        matches!(fixed.work.as_slice(), [Work::Push { sha, .. }] if sha == "3f9a2c1"),
+        matches!(fixed.work.as_slice(), [Work::Push { sha, .. }, Work::Stop { then: None, .. }] if sha == "3f9a2c1"),
         "{:?}",
         fixed.work
     );
