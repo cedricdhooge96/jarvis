@@ -4631,7 +4631,12 @@ fn clean_ups_again(
 /// list of ignored files with it (R46, user-flow P2 Task 10): the worktree a later start makes
 /// under the same name starts with none, so an old list never judges it. A removal closes the
 /// worktree's record by itself (its `cleaned_at`, the key of its line; bounded resources,
-/// Ruling R6): a record whose Item left the state (a leftover) is closed too, at `now`.
+/// Ruling R6): a record whose Item left the state (a leftover) is closed too, at `now`. A
+/// removal that left something it made (`refused`: a session row, a stage folder; final review
+/// I7, Ruling R24) is the line [`clean_up::could_not`] with [`clean_up::left_over`] in place of
+/// the cleaned-up line: the step ends, the record stays open (the sweep lists it as a
+/// leftover, the purge keeps it, a batch's Remove and the archive wait for it), and a `retry`
+/// runs the clean up again.
 fn cleaned_up(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -4642,7 +4647,7 @@ fn cleaned_up(
 ) -> Option<Patch> {
     let mut next = state.clone();
     let Some(item) = next.items.get_mut(id) else {
-        if matches!(outcome, Ok(CleanUp::Removed)) {
+        if matches!(outcome, Ok(CleanUp::Removed)) && refused.is_empty() {
             let at = u64::try_from(now.epoch_millis()).unwrap_or_default();
             log_purge::closed(&mut next, id, name, at);
         }
@@ -4657,14 +4662,6 @@ fn cleaned_up(
     }
     match outcome {
         Ok(CleanUp::Removed) => {
-            let line = clean_up::cleaned_up(name);
-            item.add_line(now, line.clone());
-            let at = item
-                .history
-                .iter()
-                .rev()
-                .find(|(_, written)| **written == line)
-                .map(|(key, _)| *key);
             if item
                 .checked_ignored
                 .as_ref()
@@ -4672,8 +4669,23 @@ fn cleaned_up(
             {
                 item.checked_ignored = None;
             }
-            if let Some(at) = at {
-                log_purge::closed(&mut next, id, name, at);
+            // Something it made stayed (Ruling R24): its record stays open, the step ends.
+            if refused.is_empty() {
+                let line = clean_up::cleaned_up(name);
+                item.add_line(now, line.clone());
+                let at = item
+                    .history
+                    .iter()
+                    .rev()
+                    .find(|(_, written)| **written == line)
+                    .map(|(key, _)| *key);
+                if let Some(at) = at {
+                    log_purge::closed(&mut next, id, name, at);
+                }
+            } else {
+                let sent = clean_up::sent_at(item, name);
+                let reason = clean_up::left_over(refused.len());
+                item.add_once(now, clean_up::could_not(name, &reason), sent);
             }
         }
         Ok(CleanUp::NotPushed {

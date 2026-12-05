@@ -468,6 +468,23 @@ pub fn rm_refused(id: &str, first_line: &str) -> String {
     format!("claude rm {id}{RM_REFUSED}{first_line}")
 }
 
+/// The line of a stage folder the clean up's unstage left (bounded resources, final review
+/// I7): "stage folder <folder> stayed: <why>"; the worktree is gone all the same.
+#[must_use]
+pub fn stage_stayed(folder: &str, why: &str) -> String {
+    format!("stage folder {folder} stayed: {why}")
+}
+
+/// The reason of the [`could_not`] line of a clean up that removed the worktree but left
+/// `count` things it made (session rows, stage folders; final review I7, Ruling R24): "the
+/// worktree is removed, but <count> thing(s) it made stayed". The record stays open, so the
+/// sweep lists them and the purge keeps it; a `retry` runs the clean up again.
+#[must_use]
+pub fn left_over(count: usize) -> String {
+    let things = if count == 1 { "thing" } else { "things" };
+    format!("the worktree is removed, but {count} {things} it made stayed")
+}
+
 /// The job ids whose rows the clean up of Item `item`'s worktree `name` stops and removes:
 /// each its record in the session logs holds (`log_purge`: every start, resume copy and relay
 /// copy), then `live` (the Item's Worker's own id, which a record from before Task 10 lacks),

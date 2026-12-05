@@ -1339,7 +1339,81 @@ fn a_row_that_stayed_is_its_line() {
 
     let lines = lines(&next);
     let at = |wanted: &str| lines.iter().position(|line| line == wanted).unwrap();
-    assert!(at(&line) < at("cleaned up gh-15"), "{lines:?}");
+    let left = "could not clean up gh-15: the worktree is removed, but 1 thing it made stayed";
+    assert!(at(&line) < at(left), "{lines:?}");
+    assert!(!lines.contains(&"cleaned up gh-15".to_owned()), "{lines:?}");
+}
+
+/// Final review I7 (Ruling R24): a clean up that leaves something behind (a session row that
+/// stayed, a stage folder that did not unstage) keeps its record open (`cleaned_at` none), so
+/// the sweep lists it as a leftover and the purge never drops it; the clean up step still ends,
+/// so no Item stays in it. A clean up that left nothing closes it, as before.
+#[test]
+fn a_clean_up_that_leaves_something_keeps_its_record_open() {
+    let (state, inbox) = merged();
+    let record = |state: &HudState| {
+        state
+            .session_logs
+            .iter()
+            .find(|record| record.name == "gh-15")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(record(&state).cleaned_at, None);
+    let with = |refused: Vec<String>| {
+        apply_at(
+            &state,
+            &inbox,
+            &result(
+                START,
+                WorkOutcome::CleanedUp {
+                    item: item_id(ITEM),
+                    name: name(),
+                    outcome: Ok(CleanUp::Removed),
+                    refused,
+                },
+            ),
+        )
+        .unwrap()
+        .state
+        .unwrap()
+    };
+
+    let stayed = with(vec![
+        clean_up::rm_refused(JOB, "kept it — the session may be restarting."),
+        clean_up::stage_stayed("plan-acme-demo-15", "the helper went"),
+    ]);
+
+    assert_eq!(record(&stayed).cleaned_at, None, "the record stays open");
+    assert_eq!(stayed.items[&item_id(ITEM)].step, None, "the step ended");
+    assert!(
+        lines(&stayed).contains(
+            &"could not clean up gh-15: the worktree is removed, but 2 things it made stayed"
+                .to_owned()
+        ),
+        "{:?}",
+        lines(&stayed)
+    );
+    let leftovers = clean_up::leftovers(&stayed);
+    assert!(
+        leftovers
+            .iter()
+            .any(|(item, name)| item.as_str() == ITEM && name.as_str() == "gh-15"),
+        "{leftovers:?}"
+    );
+    let mut purged = stayed.clone();
+    let late = at("2027-03-01T12:00:00.000Z");
+    assert_eq!(
+        crate::domain::log_purge::due(&mut purged, &late, false, None),
+        Vec::<Work>::new()
+    );
+    assert_eq!(record(&purged).cleaned_at, None, "never purged");
+
+    let clean = with(Vec::new());
+    assert!(
+        record(&clean).cleaned_at.is_some(),
+        "nothing stayed: closed"
+    );
 }
 
 /// The list of [`a_start_that_may_make_the_worktree_clears_the_ignored_list`].

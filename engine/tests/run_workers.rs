@@ -7508,7 +7508,8 @@ fn keep_never_discards_or_resets() {
 
 /// Any other refusal (here the fake's "may be restarting") is sent once more after 5 s; a row
 /// that still stays after the git steps is its line, and the worktree goes with git all the
-/// same.
+/// same. Something it made stayed, so the clean up is "could not" and its record stays open
+/// (final review I7, Ruling R24).
 #[test]
 fn another_refusal_is_tried_once_more_then_a_line() {
     let site = Site::new();
@@ -7517,7 +7518,18 @@ fn another_refusal_is_tried_once_more_then_a_line() {
     plant_stopped_row(&site, "job-gh-21", "gh-21", 3);
 
     let (mut engine, _) = gh_21_merged(&site, &fake, &head);
-    let cleaned = engine.until(|frame| has_line(frame, "acme-demo-21", "cleaned up gh-21"));
+    let cleaned = engine.until(|frame| {
+        has_line(
+            frame,
+            "acme-demo-21",
+            "could not clean up gh-21: the worktree is removed, but 1 thing it made stayed",
+        )
+    });
+    assert!(
+        !has_line(&cleaned, "acme-demo-21", "cleaned up gh-21"),
+        "{:?}",
+        history(&cleaned, "acme-demo-21")
+    );
 
     assert_eq!(
         claude_calls(&site, "rm").len(),

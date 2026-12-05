@@ -1184,7 +1184,8 @@ async fn asks(
 /// "not found" counts as done), `git worktree prune`; any of the git steps failing is `Err`. A row that
 /// stayed is sent `rm` once more after them (it drops the job row once the worktree is gone,
 /// fact F8); one that stays still is its line (`rm_refused`). Last, each stage folder the record
-/// names for it is unstaged ([`unstaged`], bounded resources Ruling R1). Every git call of it runs
+/// names for it is unstaged ([`unstaged`], bounded resources Ruling R1), one that stays its line
+/// too: a removal with such lines keeps the record open (`rules::cleaned_up`, Ruling R24). Every git call of it runs
 /// [`hardened`] with `hooks` (the host's no-hooks folder): no hook and no file monitor of the
 /// agent's (final review I5).
 pub(super) async fn clean_up_worktree(
@@ -1288,26 +1289,33 @@ pub(super) async fn clean_up_worktree(
         tracing::warn!(item = %order.item, id, why = last, "a session row stayed");
         refused.push(rm_refused(id, &last));
     }
-    if unstaged(client, order).await.is_err() {
-        return Cleaned::Lost;
+    match unstaged(client, order).await {
+        Ok(stayed) => refused.extend(stayed),
+        Err(()) => return Cleaned::Lost,
     }
     Cleaned::Done(Ok(CleanUp::Removed), refused)
 }
 
 /// Each stage folder of `order` unstaged on `client`'s host (bounded resources, Ruling R1),
 /// once its worktree is gone: a folder that is not there is no error, and one that does not go
-/// is logged and left (the worktree is removed all the same; the sweep finds the folder).
-/// `Err` when the host went: the clean up runs again, and finds the worktree gone.
-async fn unstaged(client: &HostClient, order: &CleanUpOrder) -> Result<(), ()> {
+/// is logged and is its line (`clean_up::stage_stayed`), so the record stays open (final review
+/// I7, Ruling R24: the worktree is removed all the same; the sweep lists the folder). `Err` when
+/// the host went: the clean up runs again, and finds the worktree gone.
+async fn unstaged(client: &HostClient, order: &CleanUpOrder) -> Result<Vec<String>, ()> {
+    let mut stayed = Vec::new();
     for folder in &order.stages {
         if let Err(error) = client.unstage(folder).await {
             if client.is_closed() {
                 return Err(());
             }
             tracing::warn!(item = %order.item, folder, %error, "a stage folder stayed");
+            stayed.push(crate::domain::clean_up::stage_stayed(
+                folder,
+                &error.to_string(),
+            ));
         }
     }
-    Ok(())
+    Ok(stayed)
 }
 
 /// Whether `worktree`'s `.git` is there; `Err` with what to send when it did not read.

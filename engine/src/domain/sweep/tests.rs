@@ -553,7 +553,11 @@ fn a_live_items_things_are_in_use() {
         Some(THEN),
     );
     named.ids = vec!["job-17".to_owned()];
-    named.stages = vec!["plan-acme-demo-17".to_owned()];
+    // An inbox doc's attachment folder the record names (final review I6) is in use too.
+    named.stages = vec![
+        "plan-acme-demo-17".to_owned(),
+        "1793534400000-message-m1".to_owned(),
+    ];
     state.session_logs = vec![named];
     let staged = |folder: &str| StageInfo {
         folder: folder.to_owned(),
@@ -565,6 +569,7 @@ fn a_live_items_things_are_in_use() {
         rows: vec![row("job-17", "gh-17", CLONE)],
         stages: vec![
             staged("plan-acme-demo-17"),
+            staged("1793534400000-message-m1"),
             staged("1793534400001-request-r1"),
         ],
         listening: vec![5173, 5180, 5300],
