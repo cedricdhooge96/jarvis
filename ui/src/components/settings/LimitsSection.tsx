@@ -127,7 +127,7 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
               const liveCalls = host.settings.callsAtOnce ?? DEFAULT_CALLS;
               return (
                 <Cluster key={host.name} look="ruled" data-places={host.name}>
-                  <span className="w-30 text-sm">{host.name}</span>
+                  <Cluster.Name>{host.name}</Cluster.Name>
                   {builds === undefined || calls === undefined ? (
                     // A remote tab reads them: they are limits, set at the desktop (§10 rule 7).
                     <ReadOnlyValue>{`${buildsWordsWith(auto)(buildsStepOf(host.settings.buildsAtOnce ?? null))} builds at once · ${String(liveCalls)} model calls at once`}</ReadOnlyValue>

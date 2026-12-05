@@ -52,3 +52,21 @@ test("a Stack with inset row takes a setting row's inset (parity M8)", () => {
   const style = getComputedStyle(screen.getByTestId("inset"));
   expect([style.paddingLeft, style.paddingTop]).toEqual(["12px", "10px"]);
 });
+
+test("a Cluster's Name starts its line at one width, so the parts after it line up row under row", () => {
+  render(
+    <>
+      <Cluster look="ruled">
+        <Cluster.Name>This machine</Cluster.Name>
+      </Cluster>
+      <Cluster look="ruled">
+        <Cluster.Name>Build box</Cluster.Name>
+      </Cluster>
+    </>,
+  );
+
+  const [first, second] = [screen.getByText("This machine"), screen.getByText("Build box")];
+  expect(first.dataset.part).toBe("cluster-name");
+  expect([getComputedStyle(first).width, getComputedStyle(first).fontSize]).toEqual(["120px", "14px"]);
+  expect(getComputedStyle(second).width).toBe(getComputedStyle(first).width);
+});
