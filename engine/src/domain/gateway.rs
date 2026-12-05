@@ -407,6 +407,13 @@ pub struct Gateway {
     /// store that never turned it on keeps its bytes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub devices_change_what_runs: bool,
+    /// Whether the Remote HUD was ever turned on with this store (final review, Task 15 M1):
+    /// set by every store of the gateway on, never cleared. Only then does a start with it off
+    /// remove a handler at `/` of 443 that proxies to the gateway's port ([`Gateway::was_ever_on`]),
+    /// so a handler of the user's own on that port, in a store that never served, stays. Stored
+    /// only while on, so a store that never turned it on keeps its bytes (no schema bump).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ever_on: bool,
     /// The paired devices.
     pub devices: Vec<Device>,
     /// The changes of what runs paired devices made (issue #10), oldest first, at most
@@ -428,9 +435,19 @@ impl Default for Gateway {
             settings: GatewaySettings::default(),
             pair_by_itself: PAIR_BY_ITSELF_DEFAULT,
             devices_change_what_runs: false,
+            ever_on: false,
             devices: Vec::new(),
             changes: Vec::new(),
         }
+    }
+}
+
+impl Gateway {
+    /// Whether the store shows the Remote HUD was ever on: its mark ([`Gateway::ever_on`]), the
+    /// gateway on now, or a paired device (a pairing needs it on: a store from before the mark).
+    #[must_use]
+    pub fn was_ever_on(&self) -> bool {
+        self.ever_on || self.settings.enabled || !self.devices.is_empty()
     }
 }
 
@@ -1428,6 +1445,10 @@ mod tests {
             .remove("pairedBy");
         let read: Gateway = serde_json::from_value(old).unwrap();
         assert_eq!(read.pair_by_itself, PAIR_BY_ITSELF_DEFAULT);
+        // No `everOn` (final review, Task 15 M1): a paired device shows it was on all the same.
+        assert!(!read.ever_on);
+        assert!(read.was_ever_on());
+        assert!(!Gateway::default().was_ever_on());
         assert_eq!(read.devices[0].paired_by, PairedBy::Code);
         assert_eq!(
             serde_json::to_value([PairedBy::Code, PairedBy::Itself]).unwrap(),

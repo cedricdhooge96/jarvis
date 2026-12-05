@@ -1893,11 +1893,15 @@ impl Actor {
         self.resume();
         self.begin_sweeps();
         // D9: Tailscale is read at the start while the Remote HUD is on. With it off, a
-        // handler of Jarvis's own that a cut-off engine left there goes (Task 15).
+        // handler of Jarvis's own that a cut-off engine left there goes (Task 15), only when
+        // the store shows it was ever on: in a store that never served, a handler at the
+        // gateway's port is the user's own (final review, Task 15 M1).
         if self.store.gateway().settings.enabled {
             self.read_tailscale(None);
-        } else {
+        } else if self.store.gateway().was_ever_on() {
             self.remove_our_old_handler();
+        } else {
+            self.update_channel(self.tailnet.channel());
         }
         while let Some(inbound) = requests.blocking_recv() {
             // The queue is never quiet for a day while the app is open (every poll lands here),

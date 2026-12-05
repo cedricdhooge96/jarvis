@@ -572,7 +572,8 @@ impl Store {
     }
 
     /// Replaces the gateway's settings, and "pair by itself" when `pair_by_itself` is some, in
-    /// one commit; the same settings again commit too.
+    /// one commit; the same settings again commit too. Settings on mark the store
+    /// (`Gateway::ever_on`).
     ///
     /// # Errors
     /// [`StoreError::Io`].
@@ -583,6 +584,7 @@ impl Store {
     ) -> Result<Commit, StoreError> {
         self.commit(|data| {
             data.gateway.settings = settings;
+            data.gateway.ever_on |= settings.enabled;
             if let Some(on) = pair_by_itself {
                 data.gateway.pair_by_itself = on;
             }
@@ -603,6 +605,7 @@ impl Store {
         if !change(&mut gateway) {
             return Ok(None);
         }
+        gateway.ever_on |= gateway.settings.enabled;
         self.commit(|data| data.gateway = gateway).map(Some)
     }
 
@@ -2883,6 +2886,25 @@ mod tests {
         store.set_gateway(settings, None).unwrap();
         assert!(!store.gateway().pair_by_itself);
         assert_eq!(committed(dir.path())["gateway"]["pairByItself"], false);
+    }
+
+    /// Final review, Task 15 M1: a store marks that the Remote HUD was ever on when its
+    /// settings go on, and keeps the mark after it goes off; a store that never turned it on
+    /// writes no mark.
+    #[test]
+    fn the_gateway_on_marks_the_store_for_good() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), Arc::new(SystemClock)).unwrap();
+        let off = super::GatewaySettings::new(false, 18800).unwrap();
+        store.set_gateway(off, None).unwrap();
+        assert!(!store.gateway().was_ever_on());
+        assert_eq!(committed(dir.path())["gateway"].get("everOn"), None);
+
+        let on = super::GatewaySettings::new(true, 18800).unwrap();
+        store.set_gateway(on, None).unwrap();
+        store.set_gateway(off, None).unwrap();
+        assert!(store.gateway().was_ever_on());
+        assert_eq!(committed(dir.path())["gateway"]["everOn"], true);
     }
 
     /// D1: a new data folder shows the first launch.
