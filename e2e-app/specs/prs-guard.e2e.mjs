@@ -165,7 +165,7 @@ describe("following PRs under the write guard: each step is one would line, noth
   });
 
   it("no Worker started, the fake applied no mutation, and the log holds the mutations of each line the client held", async () => {
-    const calls = claudeLog().filter(({ argv }) => argv.includes("--bg") || argv.includes("--resume") || argv[0] === "stop");
+    const calls = claudeLog().filter(({ argv }) => argv.includes("--bg") || argv.includes("--resume") || argv[1] === "stop");
     expect(calls).toEqual([]);
     expect((await fakeRecorded()).mutations).toEqual([]);
     expect(engineLogLines().filter((line) => line.includes(REFUSED))).toEqual([]);
