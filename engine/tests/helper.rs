@@ -2846,8 +2846,13 @@ fn a_helper_with_no_owner_records_nothing() {
     let host = Host::new();
     let mut helper = host.helper(&[]);
     helper.ready(&host);
-    start_spawn(&host, &mut helper, "x", "spawn");
+    let (stub, sleep) = start_spawn(&host, &mut helper, "x", "spawn");
     assert!(!host.path("state/jarvis-app/calls").exists());
+    // The call's group ends with the test (final review minor): no `sleep` outlives it.
+    helper.send(&json!({"type": "cancel", "id": "x"}));
+    helper.call("x");
+    wait_gone(&stub);
+    wait_gone(&sleep);
 }
 
 #[test]
