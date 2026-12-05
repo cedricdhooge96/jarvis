@@ -1376,7 +1376,14 @@ pub(crate) fn resume_argv(
 #[must_use]
 pub(crate) fn worktree_of(clone: &Path, name: &WorkerName) -> PathBuf {
     // P5-R39: a WSL or ssh machine's clone is a POSIX path, whatever the controller's system.
-    super::host::path_on(clone, &format!(".claude/worktrees/{name}"))
+    super::host::path_on(clone, &worktree_folder(name))
+}
+
+/// The worktree of `name` relative to its clone: `.claude/worktrees/<name>`
+/// ([`worktree_of`]).
+#[must_use]
+pub(crate) fn worktree_folder(name: &WorkerName) -> String {
+    format!(".claude/worktrees/{name}")
 }
 
 /// The id a `--bg` printed: its first stdout line is `backgrounded · <id> · <name>` (a copy's
@@ -2107,6 +2114,10 @@ pub struct FollowedWorker {
     /// The time the Item's tokens are counted to (`TokenUse::counted_to`, issue #96): the tail
     /// counts the messages written after it.
     pub tokens_since: Option<String>,
+    /// Whether its session serves its QA plan's production preview or more instances now
+    /// (`qa_preview::serves_the_plans_mode`, bounded resources Task 11): it holds a build
+    /// place, busy or idle, while it serves.
+    pub serves_qa: bool,
 }
 
 /// The Workers the agents poll follows in `state`: each Item's live Worker (`working` or
@@ -2133,6 +2144,7 @@ pub(crate) fn followed_workers(state: &HudState) -> Vec<FollowedWorker> {
                 session_id,
                 over_at,
                 tokens_since: it.tokens.counted_to.clone(),
+                serves_qa: super::qa_preview::serves_the_plans_mode(it),
             })
         })
         .collect()
@@ -2153,6 +2165,7 @@ pub(crate) fn tail_of(state: &HudState, item: &ItemId) -> Option<FollowedWorker>
         session_id: worker.session_id.clone().filter(|id| is_claude_id(id))?,
         over_at: None,
         tokens_since: it.tokens.counted_to.clone(),
+        serves_qa: false,
     })
 }
 
@@ -2866,12 +2879,17 @@ mod tests {
              your commit): fix it, commit, stop every dev server you started, and end with \
              'READY: <sha>', the PR text above it again."
         ));
-        // Ruling R28: the implement step ends `READY:`; the QA's serve is a later message.
+        // Ruling R28: the implement step ends `READY:`; bounded resources Task 11: Jarvis runs
+        // the QA's dev server, and a `qa-serve:` message is the preview's exception only.
         assert!(text.contains(
             "When your change is done and its tests pass, commit, stop every dev server you \
              started, and end with the line 'READY: <short commit SHA>'."
         ));
-        assert!(text.contains("a message that starts with 'qa-serve:' asks you"));
+        assert!(text.contains(
+            "Jarvis itself runs the dev server for manual QA, so a message that starts with \
+             'qa-serve:' comes only when the QA needs a production preview or more than one \
+             instance of your commit."
+        ));
         // Issue #90: a result that is not code ends on its report, which `NoCodeReport` reads.
         assert!(text.contains(
             "a line 'No code: <why the result is not code>', then one line 'Wrote: <its URL>' \
@@ -2888,9 +2906,9 @@ mod tests {
         ));
         // Ruling R30: a QA fail's fix ends `READY:` with the dev server stopped.
         assert!(text.contains(
-            "Fix it, commit, stop your dev server, and end with 'READY: \
+            "Fix it, commit, stop any dev server you started, and end with 'READY: \
              <short commit SHA>', the PR text above it again: Jarvis runs the checks on the new \
-             commit, then sends 'qa-serve:' again."
+             commit, then serves it for QA again."
         ));
         // The first-time QA paragraph still works.
         assert!(text.contains("'QA: <the URL a person opens to see the change, on that port> @"));

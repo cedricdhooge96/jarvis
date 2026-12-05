@@ -18,7 +18,7 @@
 //! the helper's own clean-up and leave its calls' process groups running. A throwaway connection
 //! ([`HostClient::connect_throwaway`]) gives it a grace for that, then kills it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -747,12 +747,25 @@ impl HostClient {
     /// the call before its exit stops the server, as an [`ExecStream`]'s drop does.
     #[must_use]
     pub fn serve(&self, argv: Vec<String>, cwd: PathBuf) -> ServeCall {
+        self.serve_with(argv, cwd, BTreeMap::new())
+    }
+
+    /// [`HostClient::serve`] with `env` set in the program's environment (bounded resources,
+    /// Task 11: the engine's QA server).
+    #[must_use]
+    pub fn serve_with(
+        &self,
+        argv: Vec<String>,
+        cwd: PathBuf,
+        env: BTreeMap<String, String>,
+    ) -> ServeCall {
         let (frames, received) = mpsc::unbounded_channel();
         let id = self.next_id();
         let sent = line_of(&HelperRequest::Serve {
             id: id.clone(),
             argv,
             cwd,
+            env,
         })
         .and_then(|line| {
             self.register(&id, Route::Frames(frames.clone()))?;

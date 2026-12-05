@@ -10,9 +10,10 @@
 //!   `preview`, the number of instances (1 to [`MAX_INSTANCES`]) and one sentence why. The QA
 //!   card shows it ([`mode_words`], the card's `serve`). An answer with no `serve` is the dev
 //!   server, one instance, as before.
-//! - The author runs on the dev server the `qa-serve:` message started, so a plan that needs
-//!   more ([`needs_serving`]: a preview, or more than one instance) is served at the card's
-//!   commit ([`after_plan`]): the same session is resumed with [`serve_text`] (the build, the
+//! - The author runs on the QA server the engine started (bounded resources, Task 11:
+//!   `rules::Work::ServeQa`), so a plan that needs more ([`needs_serving`]: a preview, or more
+//!   than one instance) is served at the card's commit ([`after_plan`]). This is the one QA
+//!   serve the session still does: the same session is resumed with [`serve_text`] (the build, the
 //!   start, the port, the environment values) while its card is open, the card's `serve.state`
 //!   [`PreviewState::Serving`], `next` [`serving_next`]. The Worker's reply at its card ends
 //!   that turn ([`served`]): [`PreviewState::Served`], and the card's readiness check runs then
@@ -32,9 +33,10 @@ use ts_rs::TS;
 
 use super::HudState;
 use super::commands::pending_work;
+use super::flow_step::FlowStep;
 use super::ids::{InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::InboxDoc;
-use super::item::{PendingWork, WorkerState};
+use super::item::{Class, Item, PendingWork, WorkerState, has_live_worker};
 use super::qa_port::{ServerEnvValue, filled, port_of_qa};
 use super::qa_ready::QaReady;
 use super::qa_run::open_card;
@@ -223,7 +225,9 @@ pub fn author_sentence(preview: Option<&PreviewServer>) -> String {
 }
 
 /// The `qa-serve:` message that serves `serve` at the open card `(url, sha)` on `port`: the
-/// production preview's build and start (`preview`), or the dev server kept; the instances
+/// production preview's build and start (`preview`) in place of the engine's QA server, which
+/// [`after_plan`] stops first, or the engine's QA server kept (bounded resources, Task 11); the
+/// instances
 /// after the first on free ports the Worker picks, sharing the same data; the Setup's
 /// environment values `env` filled with `port`. The Worker commits nothing and ends with the
 /// card's own `QA:` line, so its turn is a reply at its card.
@@ -254,8 +258,9 @@ pub fn serve_text(
             String::new()
         };
         sentences.push(format!(
-            "qa-serve: the QA plan needs a {} ({}). Stop your dev server on port {port}. Build \
-             commit {sha} with `{}`, then start it with `{}` on port {port}{others}.",
+            "qa-serve: the QA plan needs a {} ({}). Jarvis stopped its dev server on port \
+             {port}; stop any dev server you started on it. Build commit {sha} with `{}`, then \
+             start it with `{}` on port {port}{others}.",
             mode_words(serve),
             serve.why,
             preview.build,
@@ -263,9 +268,9 @@ pub fn serve_text(
         ));
     } else {
         sentences.push(format!(
-            "qa-serve: the QA plan needs the {} ({}). Keep your dev server on port {port} serving \
-             commit {sha}, and start {more} more {instances} of it on {ports} of your choice, so \
-             that every instance shares the same data.",
+            "qa-serve: the QA plan needs the {} ({}). The dev server on port {port} serves \
+             commit {sha} and stays: start {more} more {instances} of it on {ports} of your \
+             choice, so that every instance shares the same data.",
             mode_words(serve),
             serve.why
         ));
@@ -305,7 +310,8 @@ fn serve_of(question: &mut Question) -> Option<&mut QaServe> {
 ///   check runs on the dev server as before (`None` too);
 /// - under the write guard: the line [`WOULD_SERVE`], nothing sent (`Some`, empty);
 /// - else the Worker's session resumed with [`serve_text`] (it waits at its card: it answers
-///   there, `answers_at_qa`), the card [`PreviewState::Serving`] and, with a readiness check,
+///   there, `answers_at_qa`), after the stop of the engine's QA server for a preview
+///   ([`Work::StopQa`], bounded resources Task 11: the preview takes its port), the card [`PreviewState::Serving`] and, with a readiness check,
 ///   `ready` [`QaReady::Restarting`], so the check runs after the serve; `next`
 ///   [`serving_next`] and the line [`SERVE_SENT`]. A Worker with no session: the line and
 ///   nothing sent, as a restart's.
@@ -344,6 +350,9 @@ pub(crate) fn after_plan(
         port,
         &setup.server_env.value,
     );
+    // Bounded resources, Task 11: a production preview takes the port of the engine's QA
+    // server, so that server stops first; more dev instances keep it.
+    let stops = serve.mode == QaServeMode::Preview && super::checks::engine_serves_qa(it);
     let worker = it.worker.as_mut()?;
     let session_id = worker.session_id.clone()?;
     worker.pending = Some(PendingWork::Resume {
@@ -357,7 +366,11 @@ pub(crate) fn after_plan(
     worker.state = WorkerState::Working;
     worker.delivered = true;
     worker.answers_at_qa = true;
-    let work: Vec<Work> = pending_work(item, worker, false).into_iter().collect();
+    let mut work = Vec::new();
+    if stops {
+        work.push(Work::StopQa { item: item.clone() });
+    }
+    work.extend(pending_work(item, worker, false));
     it.next = Some(serving_next(&serve));
     it.add_line(
         now,
@@ -393,6 +406,24 @@ pub(crate) fn served(
     {
         serve.state = Some(PreviewState::Served { at: now.clone() });
     }
+}
+
+/// Whether `item`'s Worker serves its QA plan's mode now (bounded resources, Task 11: the
+/// exception, a production preview or more instances, that its session runs): a serve went to
+/// it ([`SERVE_SENT`]) since its newest `READY:`, its Worker lives, and the Item is in its QA
+/// step and neither blocked nor ended. Such a session keeps its Worker's build place while it
+/// serves (`worker::FollowedWorker::serves_qa`).
+#[must_use]
+pub fn serves_the_plans_mode(item: &Item) -> bool {
+    let sent = item
+        .history
+        .values()
+        .rev()
+        .find(|line| line.starts_with(SERVE_SENT) || line.starts_with("ready at "))
+        .is_some_and(|line| line.starts_with(SERVE_SENT));
+    sent && has_live_worker(item)
+        && item.step == Some(FlowStep::Qa)
+        && !matches!(item.class, Class::Blocked | Class::Done | Class::Skipped)
 }
 
 /// The words a restart of the QA server adds for a card whose plan's mode was served (issue

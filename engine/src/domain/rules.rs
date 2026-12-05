@@ -34,9 +34,12 @@
 //! connects its repository, or confirms a `proposed` one.
 //!
 //! The Checks step (user-flow P1 Task 9, `checks`): a Worker's `READY:`, `FIXED:` or `QA:` end
-//! sends [`Work::RunChecks`], and [`WorkOutcome::ChecksRan`] goes on (the `qa-serve:` resume or
-//! the QA, the publish, a PR's follow), resumes the same session with a fix round, escalates, or
-//! blocks.
+//! sends [`Work::RunChecks`], and [`WorkOutcome::ChecksRan`] goes on (the engine's QA server,
+//! [`Work::ServeQa`], or the QA, the publish, a PR's follow), resumes the same session with a
+//! fix round, escalates, or blocks. Bounded resources Task 11: the engine runs the QA's dev
+//! server ([`WorkOutcome::QaServed`] writes the `QA:` line), and stops it ([`Work::StopQa`]) at
+//! the QA card's answer; a production preview or more instances still ask the session
+//! (`qa_preview`).
 //!
 //! The Review step (user-flow P2 Task 7, `review`): the checks' pass sends [`Work::RunReview`]
 //! (none set: skipped; under the write guard a "would review" line), and
@@ -641,6 +644,38 @@ pub enum Work {
         /// written before issue #7).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         parts: Vec<String>,
+    },
+    /// Start the QA server of an Item whose checks passed at `sha` (bounded resources, Task
+    /// 11): the repository's dev server command (`qa_server_of`), run by the engine through the
+    /// helper's `serve` in the Item's worktree on `port` (its Worker's, or the fixed QA port,
+    /// `qa_port::serve_port`), with the Setup's environment values `env` filled with `port`. The
+    /// executor keeps the server under the Item (`workers::DevServers`) until a
+    /// [`Work::StopQa`], until the Item leaves its QA step (`qa_port::qa_servers_wanted`), or
+    /// its clean up; a second one for the same Item replaces it. It sends
+    /// [`WorkOutcome::QaServed`]. A Worker's work: the actor hands it with the Item's
+    /// repository and server.
+    ServeQa {
+        /// The Item.
+        item: ItemId,
+        /// The machine it runs on: the Item's (`Item::machine`); none: the first machine that
+        /// holds the clone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<HostName>,
+        /// The Item's worktree, relative to the clone (`worker::worktree_of`).
+        worktree: PathBuf,
+        /// The port the server listens on.
+        port: u16,
+        /// The commit it serves.
+        sha: String,
+        /// The Setup's environment values (`qa_port::ServerEnvValue`), `{port}` still in them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env: Vec<qa_port::ServerEnvValue>,
+    },
+    /// Stop the QA server the engine started for an Item ([`Work::ServeQa`]): at the answer of
+    /// its QA card, and before a production preview takes its port. Nothing when none runs.
+    StopQa {
+        /// The Item.
+        item: ItemId,
     },
     /// Run the QA author for a Worker's `QA:` line (spec §4, Manual QA): one `claude -p` on
     /// Sonnet in the Worker's worktree on its host (`work/qa.rs`), answered with
@@ -1310,6 +1345,8 @@ impl Work {
             | Self::Relay { item, .. }
             | Self::Tail { item, .. }
             | Self::Qa { item, .. }
+            | Self::ServeQa { item, .. }
+            | Self::StopQa { item }
             | Self::RunQa { item, .. }
             | Self::CheckQaReady { item, .. }
             | Self::ReadReport { item, .. }
@@ -1393,6 +1430,10 @@ impl Work {
             | Self::Tail { .. }
             | Self::Relay { .. }
             | Self::Qa { .. }
+            // Bounded resources, Task 11: a server in the Item's worktree, which the actor
+            // hands with the Item's repository and server.
+            | Self::ServeQa { .. }
+            | Self::StopQa { .. }
             | Self::RunQa { .. }
             // It reads the Worker's worktree (the saved session): the Worker side's.
             | Self::CheckQaReady { .. }
@@ -1476,6 +1517,9 @@ impl Work {
             | Self::Tail { .. }
             | Self::Relay { .. }
             | Self::Qa { .. }
+            // No dev server runs under the write guard (Ruling 3B-P7); its rule writes "would
+            // send" instead.
+            | Self::ServeQa { .. }
             | Self::RunQa { .. }
             | Self::Trust { .. }
             | Self::TrustAtConnect { .. }
@@ -1492,6 +1536,8 @@ impl Work {
             Self::DesignCheck { .. }
             // Issue #84: the QA readiness check is a read.
             | Self::CheckQaReady { .. }
+            // A stop starts nothing.
+            | Self::StopQa { .. }
             // A clone and the push right's read are reads of the code host (user-flow P5, D11,
             // D13).
             | Self::CloneRepo { .. }
@@ -1701,6 +1747,17 @@ pub enum WorkOutcome {
         repo: RepoName,
         /// Its port, or why it did not start.
         outcome: Result<u16, String>,
+    },
+    /// What a [`Work::ServeQa`] of Item `item` at `sha` came to (bounded resources, Task 11):
+    /// the address a person opens once the server listens, or why it did not start (its last
+    /// output in it).
+    QaServed {
+        /// The Item.
+        item: ItemId,
+        /// The commit it serves.
+        sha: String,
+        /// The server's address, or why it did not start.
+        outcome: Result<String, String>,
     },
     /// What a [`Work::RunReview`] came to at the commit `sha` (P2 Task 7).
     Reviewed {
@@ -3176,6 +3233,9 @@ pub(crate) fn apply_in_view(
             state: Some(next),
             ..Patch::default()
         }),
+        WorkOutcome::QaServed { item, sha, outcome } => {
+            qa_served(state, inbox, (item, sha), outcome, ctx)
+        }
         WorkOutcome::ChecksRan {
             item,
             sha,
@@ -8669,13 +8729,15 @@ fn step_block(item: &mut Item, reason: &str, now: &Timestamp) {
     item.add_line(now, reason.to_owned());
 }
 
-/// The QA's serve after the checks passed at `sha` (Ruling R28): the same session resumed
-/// with `checks::qa_serve_text` on `port` (its Worker's, or the fixed QA port, issue #83) and
-/// the Setup's server environment values `env` filled with it (`qa_port::env_sentence`), the
-/// line "qa-serve sent at <sha12>",
-/// the Item at [`FlowStep::Qa`]; its `QA:` end then leads to the QA. Under the write guard the
-/// line "would send qa-serve at <sha12>" and `next` [`checks::HELD_BY_THE_GUARD`], no work
-/// (`retry` once the guard is off runs the checks again). None when the Worker has no session.
+/// The QA's serve after the checks passed at `sha` (Ruling R28; bounded resources, Task 11):
+/// the engine starts the QA server itself ([`Work::ServeQa`]) in the Item's worktree on `port`
+/// (its Worker's, or the fixed QA port, issue #83) with the Setup's server environment values
+/// `env`; no message goes to the session. The line "QA server starts at <sha12>"
+/// (`checks::qa_server_line`), the Item at [`FlowStep::Qa`], `next`
+/// [`relay::WAITS_FOR_QA_PLAN`] (the HUD's WORKING · QA PLAN); the server's [`WorkOutcome::QaServed`] then writes its `QA:` line
+/// ([`qa_served`]). Under the write guard the line "would start the QA server at <sha12>" and
+/// `next` [`checks::HELD_BY_THE_GUARD`], no work (`retry` once the guard is off runs the checks
+/// again). None when the Worker has no session (the QA's answer goes to it) or no name.
 fn qa_serve(
     id: &ItemId,
     item: &mut Item,
@@ -8686,23 +8748,94 @@ fn qa_serve(
     if guarded {
         enter_step(item, Some(FlowStep::Qa), now);
         item.next = Some(checks::HELD_BY_THE_GUARD.to_owned());
-        item.add_line(now, format!("would send {}", checks::qa_serve_line(sha)));
+        item.add_line(
+            now,
+            format!("would start the QA server at {}", worker::sha12(sha)),
+        );
         return Some(Vec::new());
     }
-    let text = match qa_port::env_sentence(env, port) {
-        Some(sentence) => format!("{} {sentence}", checks::qa_serve_text(sha, port)),
-        None => checks::qa_serve_text(sha, port),
+    let worker = item.worker.as_ref()?;
+    worker.session_id.as_ref()?;
+    let name = WorkerName::of_item(item)?;
+    let work = Work::ServeQa {
+        item: id.clone(),
+        host: item.machine().cloned(),
+        worktree: PathBuf::from(worker::worktree_folder(&name)),
+        port,
+        sha: worker::sha12(sha).to_owned(),
+        env: env.to_vec(),
     };
-    let work = resume_for_checks(id, item, text, now)?;
-    item.add_line(now, checks::qa_serve_line(sha));
+    item.add_line(now, checks::qa_server_line(sha));
     enter_step(item, Some(FlowStep::Qa), now);
-    Some(work)
+    // The HUD's WORKING · QA PLAN: Jarvis prepares the QA (its server, then the author).
+    item.next = Some(relay::WAITS_FOR_QA_PLAN.to_owned());
+    Some(vec![work])
+}
+
+/// The stop of Item `id`'s QA server (bounded resources, Task 11).
+fn stop_qa(id: &ItemId) -> Work {
+    Work::StopQa { item: id.clone() }
+}
+
+/// What a [`Work::ServeQa`] of Item `id` at `sha` came to (bounded resources, Task 11); none
+/// when the Item no longer waits for that server (`checks::qa_server_starts_at`: a message, a
+/// stop, a newer commit), so a late outcome changes nothing.
+///
+/// - `Ok(url)`: the line `QA: <url> @ <sha>`, the same line a Worker's `QA:` end writes, and on
+///   from it as that end goes ([`to_checks_at`]: the checks passed at `sha`, so the QA's
+///   dev servers' check and its author, [`qa_asks`]).
+/// - `Err(reason)`: the way a Worker's `BLOCKED:` end of its QA serve goes ([`blocked_end`],
+///   [`Trigger::Blocked`]): the line "blocked: the QA server did not start: <reason>", then the
+///   escalation, or the block at the ceiling.
+fn qa_served(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, sha): (&ItemId, &str),
+    outcome: &Result<String, String>,
+    ctx: &WorkContext<'_>,
+) -> Option<Patch> {
+    let now = ctx.wake.now;
+    let item = state.items.get(id)?;
+    let waits = checks::qa_server_starts_at(item)
+        .is_some_and(|at| checks::same_commit(at, sha) && has_live_worker(item));
+    if !waits {
+        return None;
+    }
+    let mut next = state.clone();
+    match outcome {
+        Ok(url) => {
+            let item = next.items.get_mut(id)?;
+            item.add_line(now, format!("QA: {url} @ {sha}"));
+            let work = to_checks_at(state, inbox, (id, item), sha, (ctx.write_guard, now));
+            Some(Patch {
+                state: Some(next),
+                work,
+                ..Patch::default()
+            })
+        }
+        Err(reason) => {
+            let reason = checks::qa_server_failed(reason);
+            let item = next.items.get_mut(id)?;
+            item.add_line(now, format!("{}{reason}", hold::BLOCKED_LINE));
+            let mut patch = blocked_end(
+                state,
+                inbox,
+                id,
+                &mut next,
+                (Trigger::Blocked, &reason),
+                now,
+                ctx.write_guard,
+            );
+            patch.state = Some(next);
+            Some(patch)
+        }
+    }
 }
 
 /// Issue #83: each Item of the view `next` that waits for a fixed QA port (`qa_port::turns`,
-/// over the whole `workspace`): the one whose turn it is gets its `qa-serve:` ([`qa_serve`] on
-/// the fixed port, which the pause's router holds as it holds every `qa-serve:`); each other one
-/// waits on, its `next` naming the Item that holds the port.
+/// over the whole `workspace`): the one whose turn it is gets its QA server ([`qa_serve`] on
+/// the fixed port, which the pause's router holds as it holds a step's next work); each other
+/// one waits on, its `next` naming the Item that holds the port.
 fn qa_port_turns(
     next: &mut HudState,
     (docs, workspace): (&BTreeMap<InboxId, InboxDoc>, Option<&HudState>),
@@ -9513,11 +9646,14 @@ fn keep_pr_text(item: &mut Item, text: String) {
     }
 }
 
-/// Whether `item`'s Worker waits at its `QA:` line for the author's plan.
+/// Whether `item`'s Worker waits at its `QA:` line for the author's plan. An Item whose QA
+/// server the engine still starts (`checks::qa_server_starts_at`, bounded resources Task 11)
+/// has no `QA:` line of this round yet: it waits for that server, not for a plan.
 fn waits_for_the_plan(item: &Item) -> bool {
     item.next
         .as_deref()
         .is_some_and(|next| next == relay::WAITS_FOR_QA_PLAN || qa::waits_for_server(next))
+        && checks::qa_server_starts_at(item).is_none()
         && item
             .worker
             .as_ref()
@@ -10216,6 +10352,8 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Relay { .. }
         | Work::Serve { .. }
         | Work::Qa { .. }
+        | Work::ServeQa { .. }
+        | Work::StopQa { .. }
         | Work::RunQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
@@ -10296,8 +10434,8 @@ struct RowRead<'a> {
 ///   Ruling R28), make the Worker `blocked` and go to the Checks step (P1 Task 9,
 ///   [`checks_begin`]): one [`Work::RunChecks`], whose pass ([`checks_go_on`]) asks a `QA:`
 ///   end's QA ([`Work::Serve`] of its repository and, with no dev server or a URL `n/a`,
-///   [`Work::Qa`] at once; `next` [`relay::WAITS_FOR_QA_PLAN`]), resumes the session with
-///   `qa-serve:` ([`qa_serve`]), goes to the publish, or ends a PR's fix round. Any other end
+///   [`Work::Qa`] at once; `next` [`relay::WAITS_FOR_QA_PLAN`]), starts the engine's QA server
+///   ([`qa_serve`]), goes to the publish, or ends a PR's fix round. Any other end
 ///   (`BLOCKED:`, none) is Task 13's: nothing, nothing stored.
 /// - **Waits on the user** with no `waitingFor` word and no pending call in the tail: the turn
 ///   ended (claude 2.1.318 shows an ended turn `blocked`/`idle`), read as an end.
@@ -10841,7 +10979,8 @@ impl WorkerRead<'_> {
     /// one stop and one resume. A turn ended on `QA:` holds the queue (Ruling 2B-U1) until
     /// that plan's `qa` answer waits (`relay::qa_relay`, Task 8): then the resume's text is
     /// `relay::qa_answer_text` of its lines, the queue after it, the answer taken
-    /// `relay::sent_to` and any other answer to the plan that waited `SUPERSEDED`; the `qa`
+    /// `relay::sent_to` and any other answer to the plan that waited `SUPERSEDED`, and the
+    /// engine's QA server stopped ([`Work::StopQa`], bounded resources Task 11); the `qa`
     /// Question stays in the state (answered, as `qa::round_of` counts it). Once that `qa`
     /// Question is asked and no answer waits (issue #86), the queue goes at once behind
     /// `relay::qa_wait_text`, the Worker marked `answers_at_qa`: its reply ends at that card
@@ -10956,7 +11095,9 @@ impl WorkerRead<'_> {
         patch
             .work
             .retain(|work| !matches!(work, Work::Resume { .. } | Work::Stop { then: Some(_), .. }));
-        patch.work.extend(work);
+        // Bounded resources, Task 11: the QA card is answered, so its QA server stops.
+        let stop = (qa.is_some() && checks::engine_serves_qa(item)).then(|| stop_qa(self.id));
+        patch.work.extend(work.into_iter().chain(stop));
         item.next = Some(String::new());
         let note = if ended {
             relay::resumed(&self.name)
@@ -13707,6 +13848,8 @@ fn changed(
             | Work::Relay { .. }
             | Work::Serve { .. }
             | Work::Qa { .. }
+            | Work::ServeQa { .. }
+            | Work::StopQa { .. }
             | Work::RunQa { .. }
             | Work::CheckQaReady { .. }
             | Work::ReadReport { .. }

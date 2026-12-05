@@ -109,8 +109,8 @@ fn the_serve_text_names_the_build_the_start_the_port_and_the_values() {
     assert_eq!(
         text,
         "qa-serve: the QA plan needs a production preview, 2 instances (the rate limit runs \
-         only in a production build). Stop your dev server on port 3010. Build commit 4f2c1ab \
-         with `npm run build`, then start it with `npm run start` on port 3010, and 1 more \
+         only in a production build). Jarvis stopped its dev server on port 3010; stop any dev \
+         server you started on it. Build commit 4f2c1ab with `npm run build`, then start it with `npm run start` on port 3010, and 1 more \
          instance of the same build on a free port of your choice, so that every instance \
          shares the same data. Set these environment values in each instance's environment, \
          over any value a copied file holds: `BASE_URL=http://localhost:3010`. Keep every \
@@ -132,7 +132,7 @@ fn a_dev_plan_with_more_instances_starts_more_dev_servers() {
     assert_eq!(
         text,
         "qa-serve: the QA plan needs the dev server, 3 instances (the rate limit runs only in \
-         a production build). Keep your dev server on port 3010 serving commit 4f2c1ab, and \
+         a production build). The dev server on port 3010 serves commit 4f2c1ab and stays: \
          start 2 more instances of it on free ports of your choice, so that every instance \
          shares the same data. Keep every instance running: the QA card stays open. Commit \
          nothing, and end with the same line 'QA: http://localhost:3010/ @ 4f2c1ab'."

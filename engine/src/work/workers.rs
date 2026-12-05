@@ -2341,7 +2341,7 @@ pub(super) async fn poll(
             for worker in &workers {
                 let row = followed_row(&rows, worker.id.as_deref(), Some(&worker.session_id));
                 let activity = session_activity(row);
-                if activity == SessionActivity::Busy {
+                if holds_a_build_place(worker, activity) {
                     busy.insert(worker.item.clone());
                 }
                 read.insert(worker.item.clone(), activity);
@@ -2812,6 +2812,13 @@ fn board_adopted(
     adopted(rows, name, clone, host, tail.as_ref())
 }
 
+/// Whether `worker`, its session read `activity`, holds a build place (bounded resources): it
+/// runs a turn now, or (Task 11's exception) its session serves its QA plan's production
+/// preview or more instances, idle or not.
+fn holds_a_build_place(worker: &FollowedWorker, activity: SessionActivity) -> bool {
+    activity == SessionActivity::Busy || worker.serves_qa
+}
+
 /// The live client of `host` and a clone of its last scan (one of its `workers`'
 /// repositories when it holds one): the Worker's stored host, wherever a rating of its
 /// repository would run now (Task 12 review). None while it is down.
@@ -2838,12 +2845,46 @@ const SERVE_POLL: Duration = Duration::from_millis(500);
 /// check names, else the first that holds the clone ([`DevServers::machine_of`]). A Part's
 /// server (issue #7) is one more server of its repository: checked at a `QA:` line and a
 /// reconcile ([`DevServers::ensure_all`]), stopped as the whole repository's is.
+///
+/// And each Item's own QA server (bounded resources, Task 11, [`DevServers::serve_qa`]): the
+/// repository's dev server command run in the Item's worktree on its QA port, one per Item,
+/// stopped at its QA card's answer ([`DevServers::stop_qa`]), when the Item leaves its QA
+/// ([`DevServers::release_qa`]) and before its clean up removes the worktree.
 #[derive(Debug, Default)]
 pub(super) struct DevServers {
     slots: std::sync::Mutex<BTreeMap<ServerKey, Arc<tokio::sync::Mutex<Option<ServeCall>>>>>,
     checked: std::sync::Mutex<BTreeSet<Checked>>,
     /// The repositories whose check found or started each server.
     users: std::sync::Mutex<BTreeMap<ServerKey, BTreeSet<RepoName>>>,
+    /// Each Item's QA server: a stop waits for a start in flight.
+    qa: std::sync::Mutex<BTreeMap<ItemId, Arc<tokio::sync::Mutex<Option<ServeCall>>>>>,
+}
+
+/// The engine's QA server of an Item (bounded resources, Task 11; [`Work::ServeQa`]): the
+/// dev server's command (`qa_port::qa_server_argv`) and environment (`qa_port::qa_server_env`)
+/// on the QA port, in the Item's worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QaServeOrder {
+    /// The Item.
+    pub item: ItemId,
+    /// Its repository.
+    pub repo: RepoName,
+    /// Its machine (`Item::machine`); none: the first that holds the clone.
+    pub host: Option<HostName>,
+    /// Its worktree, under the clone (`worker::worktree_folder`).
+    pub worktree: PathBuf,
+    /// The QA port: the Worker's own, or the fixed QA port.
+    pub port: u16,
+    /// The commit it serves.
+    pub sha: String,
+    /// The program and its arguments.
+    pub argv: Vec<String>,
+    /// Its environment values.
+    pub env: BTreeMap<String, String>,
+    /// How long the start waits for it to listen ([`DevServer::start_timeout`]).
+    pub start_timeout: Duration,
+    /// The Part whose server it is; none: the whole repository's.
+    pub part: Option<String>,
 }
 
 /// One dev server: its port on its machine.
@@ -2974,6 +3015,185 @@ impl DevServers {
             }
         }
     }
+
+    fn qa_slot(&self, item: &ItemId) -> Arc<tokio::sync::Mutex<Option<ServeCall>>> {
+        let mut qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(qa.entry(item.clone()).or_default())
+    }
+
+    /// Starts Item `order.item`'s QA server (bounded resources, Task 11): its old one stopped
+    /// first, then, when nothing listens on the QA port, `serve {argv, cwd: the worktree, env}`
+    /// and its port read every [`SERVE_POLL`] for up to its start timeout, as
+    /// [`DevServers::ensure`] does. Its address (`checks::qa_server_url`) once it listens, else
+    /// why not (the reason names its Part, [`DevServerAt::why`]); a server that never listened
+    /// is stopped, and its end waited for.
+    pub(super) async fn serve_qa(
+        &self,
+        hosts: &HostTokens,
+        order: &QaServeOrder,
+    ) -> Result<String, String> {
+        let ready = ready_item_host(hosts, &order.repo, order.host.as_ref()).await?;
+        self.serve_qa_on(&ready.client, &ready.clone, order).await
+    }
+
+    /// [`DevServers::serve_qa`] through `client`, whose clone of the repository is `clone`.
+    async fn serve_qa_on(
+        &self,
+        client: &HostClient,
+        clone: &Path,
+        order: &QaServeOrder,
+    ) -> Result<String, String> {
+        let slot = self.qa_slot(&order.item);
+        let mut held = slot.lock().await;
+        if let Some(mut old) = held.take() {
+            old.stop(crate::helper::server::GRACE + SERVE_POLL).await;
+        }
+        let why = |reason: String| match &order.part {
+            Some(part) => format!("{reason} (the part {part})"),
+            None => reason,
+        };
+        let port = order.port;
+        let listens = client
+            .ports(&[port])
+            .await
+            .map_err(|error| format!("the ports read failed: {error}"))?;
+        if listens.contains(&port) {
+            return Err(why(format!("something already listens on port {port}")));
+        }
+        let worktree = order.worktree.to_string_lossy();
+        let cwd = crate::domain::path_on(clone, &worktree);
+        let mut call = client.serve_with(order.argv.clone(), cwd, order.env.clone());
+        let pid = call.started().await.map_err(|error| {
+            why(match error {
+                HostError::Refused { message, .. } => format!("dev server command: {message}"),
+                other => other.to_string(),
+            })
+        })?;
+        tracing::info!(item = %order.item, pid, port, "the QA server started");
+        match listening(&mut call, client, port, order.start_timeout, &order.argv).await {
+            Ok(()) => {
+                *held = Some(call);
+                Ok(crate::domain::checks::qa_server_url(port))
+            }
+            Err(reason) => {
+                tracing::warn!(item = %order.item, reason, "the QA server did not start");
+                Err(why(reason))
+            }
+        }
+    }
+
+    /// Stops Item `item`'s QA server, once a start in flight ended; nothing when it has none.
+    pub(super) async fn stop_qa(&self, item: &ItemId) {
+        let slot = {
+            let qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
+            qa.get(item).map(Arc::clone)
+        };
+        let Some(slot) = slot else { return };
+        let server = slot.lock().await.take();
+        if let Some(mut server) = server {
+            tracing::info!(%item, "the QA server stops");
+            server.stop(crate::helper::server::GRACE + SERVE_POLL).await;
+        }
+        // Forgotten unless a start took the slot meanwhile (the map's and this one are the
+        // only holders then), so a start never holds a slot no stop finds.
+        let mut qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
+        if qa.get(item).is_some_and(|held| Arc::ptr_eq(held, &slot))
+            && Arc::strong_count(&slot) == 2
+        {
+            qa.remove(item);
+        }
+    }
+
+    /// `then` (an Item's clean up) after Item `item`'s QA server stopped: the server runs in
+    /// the worktree the clean up removes.
+    pub(super) async fn after_the_qa_server<T>(
+        &self,
+        item: &ItemId,
+        then: impl std::future::Future<Output = T>,
+    ) -> T {
+        self.stop_qa(item).await;
+        then.await
+    }
+
+    /// Stops the QA server of each Item that is not in `wanted` (`qa_port::qa_servers_wanted`:
+    /// it left its QA step, was blocked, stopped or ended).
+    pub(super) async fn release_qa(&self, wanted: &BTreeSet<ItemId>) {
+        let idle: Vec<ItemId> = {
+            let qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
+            qa.keys()
+                .filter(|item| !wanted.contains(*item))
+                .cloned()
+                .collect()
+        };
+        for item in idle {
+            self.stop_qa(&item).await;
+        }
+    }
+
+    /// Whether Item `item` holds a QA server now (a start in flight does not count).
+    #[cfg(test)]
+    fn serves_qa(&self, item: &ItemId) -> bool {
+        let qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
+        qa.get(item)
+            .is_some_and(|slot| slot.try_lock().is_ok_and(|held| held.is_some()))
+    }
+}
+
+/// Waits until something listens on `port` after `call` started (`argv`), reading the port
+/// every [`SERVE_POLL`] for up to `wait`: why not when the server ended or nothing listened in
+/// time (then stopped, and its end waited for), each with its last output
+/// ([`with_last_output`]).
+async fn listening(
+    call: &mut ServeCall,
+    client: &HostClient,
+    port: u16,
+    wait: Duration,
+    argv: &[String],
+) -> Result<(), String> {
+    let listens = |listening: Result<Vec<u16>, HostError>| {
+        listening
+            .map(|ports| ports.contains(&port))
+            .map_err(|error| format!("the ports read failed: {error}"))
+    };
+    let deadline = Instant::now() + wait;
+    let up = {
+        let exit = call.exit();
+        tokio::pin!(exit);
+        loop {
+            tokio::select! {
+                ended = &mut exit => break Err(match ended {
+                    Ok(exit) => Ended::Exited(exit),
+                    Err(error) => Ended::Lost(error.to_string()),
+                }),
+                () = sleep(SERVE_POLL) => {
+                    if listens(client.ports(&[port]).await)? {
+                        break Ok(());
+                    }
+                    if Instant::now() >= deadline {
+                        break Err(Ended::TimedOut);
+                    }
+                }
+            }
+        }
+    };
+    Err(match up {
+        Ok(()) => return Ok(()),
+        Err(Ended::Exited(exit)) => ended_why(argv, &exit),
+        Err(Ended::Lost(reason)) => reason,
+        // Issue #9: stopped here, and its end waited for, so its output is read (dropping
+        // the call would stop it unread).
+        Err(Ended::TimedOut) => {
+            let stopped = call.stop(crate::helper::server::GRACE + SERVE_POLL).await;
+            let reason = format!(
+                "nothing listens on port {port} {} s after the start",
+                wait.as_secs()
+            );
+            match stopped {
+                Some(exit) => with_last_output(&reason, output_of(argv, &exit)),
+                None => reason,
+            }
+        }
+    })
 }
 
 async fn serve_if_down(
@@ -3010,51 +3230,24 @@ async fn serve_if_down(
         other => other.to_string(),
     })?;
     tracing::info!(%repo, %host, pid, port, "serve: the dev server started");
-    let wait = dev.start_timeout();
-    let deadline = Instant::now() + wait;
-    let up = {
-        let exit = call.exit();
-        tokio::pin!(exit);
-        loop {
-            tokio::select! {
-                ended = &mut exit => break Err(match ended {
-                    Ok(exit) => Ended::Exited(exit),
-                    Err(error) => Ended::Lost(error.to_string()),
-                }),
-                () = sleep(SERVE_POLL) => {
-                    if listens(client.ports(&[port]).await)? {
-                        break Ok(port);
-                    }
-                    if Instant::now() >= deadline {
-                        break Err(Ended::TimedOut);
-                    }
-                }
-            }
-        }
-    };
-    let reason = match up {
-        Ok(port) => {
+    match listening(
+        &mut call,
+        &client,
+        port,
+        dev.start_timeout(),
+        dev.command.words(),
+    )
+    .await
+    {
+        Ok(()) => {
             *slot = Some(call);
-            return Ok(port);
+            Ok(port)
         }
-        Err(Ended::Exited(exit)) => ended_why(dev.command.words(), &exit),
-        Err(Ended::Lost(reason)) => reason,
-        // Issue #9: stopped here, and its end waited for, so its output is read (dropping
-        // the call would stop it unread).
-        Err(Ended::TimedOut) => {
-            let stopped = call.stop(crate::helper::server::GRACE + SERVE_POLL).await;
-            let reason = format!(
-                "nothing listens on port {port} {} s after the start",
-                wait.as_secs()
-            );
-            match stopped {
-                Some(exit) => with_last_output(&reason, output_of(dev.command.words(), &exit)),
-                None => reason,
-            }
+        Err(reason) => {
+            tracing::warn!(%repo, reason, "serve: the dev server did not start");
+            Err(reason)
         }
-    };
-    tracing::warn!(%repo, reason, "serve: the dev server did not start");
-    Err(reason)
+    }
 }
 
 /// How a dev server that did not listen ended its wait.
@@ -3230,7 +3423,23 @@ mod tests {
             session_id: format!("s-{item}"),
             over_at: None,
             tokens_since: None,
+            serves_qa: false,
         }
+    }
+
+    /// Bounded resources Task 11 (Task 10's review carry): a Worker whose session serves a
+    /// production preview QA holds its build place, idle or not; another holds it only while
+    /// its session runs a turn.
+    #[test]
+    fn a_worker_that_serves_a_preview_holds_its_build_place_while_idle() {
+        use crate::domain::SessionActivity::{Busy, Idle};
+        let mut worker = followed_worker("acme-demo-15");
+        assert!(super::holds_a_build_place(&worker, Busy));
+        assert!(!super::holds_a_build_place(&worker, Idle));
+
+        worker.serves_qa = true;
+
+        assert!(super::holds_a_build_place(&worker, Idle));
     }
 
     /// One poll's read: each Worker of a host that read, by its row in that host's list
@@ -3344,6 +3553,7 @@ mod tests {
             session_id: session.to_owned(),
             over_at: None,
             tokens_since: None,
+            serves_qa: false,
         };
         let mut unwritten = Unwritten::new();
         let first = Instant::now();
@@ -3548,5 +3758,165 @@ done
         );
         assert_eq!(sent[0]["type"], "purge");
         assert_eq!(sent[1]["sessionId"], "s-2");
+    }
+
+    /// A fake helper (a `sh` script) that serves one dev server: `ports` answers the QA port
+    /// once a `serve` started it and until its `cancel`; each request is logged to `log`.
+    #[cfg(unix)]
+    async fn serving_helper(dir: &std::path::Path) -> crate::host::HostClient {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use crate::host::protocol::HELPER_PROTOCOL;
+        use crate::host::{HostClient, Launcher};
+
+        let fake = dir.join("fake-helper");
+        let id_of = r#"id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')"#;
+        let script = format!(
+            r#"#!/bin/sh
+read -r line
+{id_of}
+printf '{{"type":"hello","id":"%s","protocol":{HELPER_PROTOCOL},"version":"{version}","os":"linux","arch":"x86_64"}}\n' "$id"
+while read -r line; do
+  {id_of}
+  printf '%s\n' "$line" >> '{log}'
+  case "$line" in
+    *'"type":"ports"'*)
+      if [ -f '{up}' ]; then listening='[4111]'; else listening='[]'; fi
+      printf '{{"type":"ports","id":"%s","listening":%s}}\n' "$id" "$listening" ;;
+    *'"type":"serve"'*)
+      printf '%s' "$id" > '{up}'
+      printf '{{"type":"started","id":"%s","pid":4242}}\n' "$id" ;;
+    *'"type":"cancel"'*)
+      rm -f '{up}'
+      printf '{{"type":"exit","id":"%s","code":null,"signal":15,"timedOut":false}}\n' "$id" ;;
+  esac
+done
+"#,
+            version = env!("CARGO_PKG_VERSION"),
+            log = dir.join("requests").display(),
+            up = dir.join("up").display(),
+        );
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        HostClient::connect(&Launcher::local_at(&fake))
+            .await
+            .unwrap()
+    }
+
+    /// The helper's requests the fake logged, in order.
+    #[cfg(unix)]
+    fn requests(dir: &std::path::Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(dir.join("requests"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// acme-demo-15's QA server on port 4111 in its worktree.
+    fn qa_order() -> super::QaServeOrder {
+        super::QaServeOrder {
+            item: crate::domain::ItemId::new("acme-demo-15").unwrap(),
+            repo: RepoName::new("acme/demo").unwrap(),
+            host: None,
+            worktree: std::path::PathBuf::from(".claude/worktrees/gh-15"),
+            port: 4111,
+            sha: "3f9a2c1".to_owned(),
+            argv: vec![
+                "node".to_owned(),
+                "server.mjs".to_owned(),
+                "4111".to_owned(),
+            ],
+            env: std::collections::BTreeMap::from([("PORT".to_owned(), "4111".to_owned())]),
+            start_timeout: std::time::Duration::from_secs(5),
+            part: None,
+        }
+    }
+
+    /// Bounded resources, Task 11: the engine's QA server runs the command in the Item's
+    /// worktree with its environment, gives its address once the port listens, stays while
+    /// the Item is wanted, and stops (a `cancel`) once the Item is no longer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_qa_server_stops_on_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = serving_helper(dir.path()).await;
+        let servers = super::DevServers::default();
+        let order = qa_order();
+
+        let served = servers
+            .serve_qa_on(&client, std::path::Path::new("/code/demo"), &order)
+            .await;
+
+        assert_eq!(served.as_deref(), Ok("http://localhost:4111/"));
+        let sent = requests(dir.path());
+        let serve = sent.iter().find(|frame| frame["type"] == "serve").unwrap();
+        assert_eq!(serve["cwd"], "/code/demo/.claude/worktrees/gh-15");
+        assert_eq!(
+            serve["argv"],
+            serde_json::json!(["node", "server.mjs", "4111"])
+        );
+        assert_eq!(serve["env"], serde_json::json!({"PORT": "4111"}));
+        servers
+            .release_qa(&BTreeSet::from([order.item.clone()]))
+            .await;
+        assert!(servers.serves_qa(&order.item), "wanted: it stays");
+
+        servers.release_qa(&BTreeSet::new()).await;
+
+        assert!(!servers.serves_qa(&order.item));
+        let sent = requests(dir.path());
+        let cancel = sent.iter().find(|frame| frame["type"] == "cancel").unwrap();
+        assert_eq!(cancel["id"], serve["id"]);
+    }
+
+    /// Bounded resources, Task 11: an Item's clean up runs once its QA server stopped, as the
+    /// server runs in the worktree the clean up removes.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_qa_server_stops_before_the_clean_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = serving_helper(dir.path()).await;
+        let servers = super::DevServers::default();
+        let order = qa_order();
+        servers
+            .serve_qa_on(&client, std::path::Path::new("/code/demo"), &order)
+            .await
+            .unwrap();
+
+        let stopped_first = servers
+            .after_the_qa_server(&order.item, async {
+                requests(dir.path())
+                    .iter()
+                    .any(|frame| frame["type"] == "cancel")
+            })
+            .await;
+
+        assert!(stopped_first);
+        assert!(!servers.serves_qa(&order.item));
+    }
+
+    /// A QA port something else listens on already: no start, and the reason says so.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_qa_port_in_use_starts_no_qa_server() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("up"), "x").unwrap();
+        let client = serving_helper(dir.path()).await;
+        let servers = super::DevServers::default();
+
+        let served = servers
+            .serve_qa_on(&client, std::path::Path::new("/code/demo"), &qa_order())
+            .await;
+
+        assert_eq!(
+            served,
+            Err("something already listens on port 4111".to_owned())
+        );
+        assert!(
+            !requests(dir.path())
+                .iter()
+                .any(|frame| frame["type"] == "serve")
+        );
     }
 }

@@ -1366,12 +1366,25 @@ impl<'a> DevServer<'a> {
     }
 
     /// [`test_setup`]'s rows with a dev server on this set-up's ports, its command
-    /// `node <script> <port>` (`script`, `server.mjs` or one that is not there).
+    /// `node <script> <port>` (`script`, `server.mjs` or one that is not there), the script by
+    /// its path in acme/demo's clone: the engine's QA server (bounded resources Task 11) runs
+    /// the command in an Item's worktree, which holds no copy.
     pub fn setup(&self, script: &str) -> Value {
         let mut rows = test_setup();
-        rows["devServer"] = json!({"command": format!("node {script} {}", self.port),
+        rows["devServer"] = json!({"command": format!("node {} {}", self.script(script), self.port),
             "port": self.port, "workerPorts": self.worker_ports});
         rows
+    }
+
+    /// The path of the script `name` in acme/demo's clone, as a dev server's command names it
+    /// (bounded resources Task 11: the engine's QA server runs it from an Item's worktree).
+    pub fn script(&self, name: &str) -> String {
+        self.site
+            .path("code")
+            .join("demo")
+            .join(name)
+            .display()
+            .to_string()
     }
 
     /// The pid of every server that started, in both clones.
@@ -1500,7 +1513,8 @@ pub fn without_reviewers(rows: &Value) -> Value {
 impl DevServer<'_> {
     /// Every engine served on the site from now on sets its repositories up with this dev
     /// server ([`DevServer::setup`] of `server.mjs`): a Worker's QA runs only with a dev server
-    /// (user-flow P1 Ruling R28: the checks pass, then `qa-serve:`).
+    /// (user-flow P1 Ruling R28: the checks pass, then the engine's QA server, bounded
+    /// resources Task 11).
     pub fn on_every_serve(&self) {
         self.site.set_up_on_every_serve(&self.setup("server.mjs"));
     }

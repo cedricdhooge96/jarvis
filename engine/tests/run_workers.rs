@@ -1136,11 +1136,10 @@ fn ends_on(text: &str) -> Value {
     json!({"turns": [{"delayMs": 500, "text": text}]})
 }
 
-/// A Worker whose turn ends `READY: <sha>` and whose reply to the `qa-serve:` message ends on
-/// `qa` (its `QA:` line): user-flow P1 Ruling R28, the QA after the checks.
-fn serves_qa(sha: &str, qa: &str) -> Value {
-    json!({"turns": [{"delayMs": 500, "text": format!("Title: Add it\n\nIt works.\nREADY: {sha}")}],
-        "replies": [{"startsWith": "qa-serve", "turns": [{"delayMs": 500, "text": qa}]}]})
+/// A Worker whose turn ends `READY: <sha>`: user-flow P1 Ruling R28, the QA after the checks,
+/// which the engine's QA server serves (bounded resources Task 11).
+fn ready_for_qa(sha: &str) -> Value {
+    json!({"turns": [{"delayMs": 500, "text": format!("Title: Add it\n\nIt works.\nREADY: {sha}")}]})
 }
 
 /// The `text` Questions and the `permission` Questions with no rule (user-flow P2 Task 6: a
@@ -1725,12 +1724,7 @@ fn a_qa_line_runs_the_author_and_asks_the_qa_question() {
     let dev = DevServer::new(&site);
     dev.on_every_serve();
     let sha = worktree_with_a_change(&site);
-    let url = "http://127.0.0.1:4110/audit";
-    let mut engine = started_on(
-        &site,
-        &fake,
-        &serves_qa(&sha, &format!("Ready for a hand test.\nQA: {url} @ {sha}")),
-    );
+    let mut engine = started_on(&site, &fake, &ready_for_qa(&sha));
 
     let asked = engine.until(|frame| item(frame, "acme-demo-17")["next"] == WAITS_FOR_YOUR_QA);
 
@@ -1758,6 +1752,11 @@ fn a_qa_line_runs_the_author_and_asks_the_qa_question() {
     assert_eq!(questions.len(), 1);
     let q = &questions[0].1;
     assert_eq!(q["round"], 1);
+    // Bounded resources Task 11: the engine's QA server, on the Worker's port.
+    let port = item(&asked, "acme-demo-17")["worker"]["port"]
+        .as_u64()
+        .unwrap();
+    let url = format!("http://localhost:{port}/");
     assert_eq!(q["env"], json!({"url": url, "sha": sha, "login": ""}));
     assert_eq!(q["tests"].as_array().unwrap().len(), 2);
     let it = item(&asked, "acme-demo-17");
@@ -1795,7 +1794,7 @@ fn a_bad_once_plan_costs_the_one_retry_with_the_reason() {
     site.qa_as("acme-demo-17", Some(&json!({"mode": "bad-once"})));
     let dev = DevServer::new(&site);
     dev.on_every_serve();
-    let mut engine = started_on(&site, &fake, &serves_qa("abc1234", "QA: n/a @ abc1234"));
+    let mut engine = started_on(&site, &fake, &ready_for_qa("abc1234"));
 
     let asked = engine.until(|frame| item(frame, "acme-demo-17")["next"] == WAITS_FOR_YOUR_QA);
 
@@ -1827,8 +1826,10 @@ fn a_bad_once_plan_costs_the_one_retry_with_the_reason() {
     );
 }
 
+/// Bounded resources Task 11: the engine's QA server's address is the plan's, never the
+/// Worker's own `QA: n/a` (no `qa-serve:` message reaches it).
 #[test]
-fn a_qa_line_with_n_a_asks_a_plan_whose_env_url_is_n_a() {
+fn the_qa_servers_address_is_the_plans_env_url() {
     let site = Site::new();
     let fake = fake();
     let fixture: Value =
@@ -1836,10 +1837,7 @@ fn a_qa_line_with_n_a_asks_a_plan_whose_env_url_is_n_a() {
     site.qa_as("acme-api-5", Some(&fixture));
     let dev = DevServer::new(&site);
     dev.on_every_serve();
-    site.worker_as(
-        "gh-5",
-        Some(&serves_qa("5f06c59", "Done.\nQA: n/a @ 5f06c59")),
-    );
+    site.worker_as("gh-5", Some(&ready_for_qa("5f06c59")));
     site.worker_as("gh-17", Some(&ends_on(PR_171)));
     let (mut engine, answered) = answered(&site, &fake, 2);
     // Feature's manual QA (the fake rates acme/api#5 Quick fix, which has none).
@@ -1859,13 +1857,17 @@ fn a_qa_line_with_n_a_asks_a_plan_whose_env_url_is_n_a() {
         .unwrap();
     let stdin = call["stdin"].as_str().unwrap();
     let worktree = site.clone_path("api").join(".claude/worktrees/gh-5");
-    assert!(stdin.contains("serves it at n/a"), "{stdin}");
+    let port = item(&asked, "acme-api-5")["worker"]["port"]
+        .as_u64()
+        .unwrap();
+    let url = format!("http://localhost:{port}/");
+    assert!(stdin.contains(&format!("serves it at {url}")), "{stdin}");
     assert!(
         stdin.contains(&format!("in the worktree {}", worktree.display())),
         "{stdin}"
     );
     let (_, q) = qa_questions(&asked, "acme-api-5").remove(0);
-    assert_eq!(q["env"]["url"], "n/a");
+    assert_eq!(q["env"]["url"], url.as_str());
     let tests = q["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1);
     assert_eq!(tests[0]["steps"], json!(["Run `npm test` in the worktree"]));
@@ -1930,11 +1932,11 @@ fn a_none_plan_resumes_the_worker_with_qa_none() {
         "the request's text is its facts"
     );
     let sentence = fixture["none"].as_str().unwrap();
-    // The `qa-serve:` resume, then the `qa: none` one.
-    let resumes = resumes_at_least(&site, 2);
-    assert_eq!(resumes.len(), 2, "{resumes:#?}");
+    // The `qa: none` resume alone: the engine served the QA (bounded resources Task 11).
+    let resumes = resumes_at_least(&site, 1);
+    assert_eq!(resumes.len(), 1, "{resumes:#?}");
     assert_eq!(
-        resumes[1]["stdin"].as_str().unwrap(),
+        resumes[0]["stdin"].as_str().unwrap(),
         format!("qa: none, {sentence}")
     );
     assert_eq!(qa_questions(&done, "acme-api-req-1").len(), 0);
@@ -1952,7 +1954,7 @@ fn an_author_that_fails_twice_blocks_the_item_and_retry_runs_it_again() {
     site.qa_as("acme-demo-17", Some(&json!({"mode": "error"})));
     let dev = DevServer::new(&site);
     dev.on_every_serve();
-    let mut engine = started_on(&site, &fake, &serves_qa("abc1234", "QA: n/a @ abc1234"));
+    let mut engine = started_on(&site, &fake, &ready_for_qa("abc1234"));
     let line = "QA author failed: claude reported an error: the fake QA author failed";
 
     let failed = engine.until(|frame| item(frame, "acme-demo-17")["next"] == line);
@@ -1987,7 +1989,7 @@ fn a_qa_authors_cost_cap_stop_fails_it_with_no_second_try() {
     site.qa_as("acme-demo-17", Some(&json!({"mode": "budget"})));
     let dev = DevServer::new(&site);
     dev.on_every_serve();
-    let mut engine = started_on(&site, &fake, &serves_qa("abc1234", "QA: n/a @ abc1234"));
+    let mut engine = started_on(&site, &fake, &ready_for_qa("abc1234"));
     let line = "QA author failed: QA author stopped at its cost cap";
 
     let failed = engine.until(|frame| item(frame, "acme-demo-17")["next"] == line);
@@ -2411,14 +2413,11 @@ fn a_qa_line_starts_a_dev_server_that_died() {
     let site = Site::new();
     let fake = fake();
     let dev = DevServer::new(&site);
-    let url = format!("http://127.0.0.1:{}/list", dev.worker_ports);
+    // The engine's QA server on the Worker's port (bounded resources Task 11).
+    let url = format!("http://localhost:{}/", dev.worker_ports);
     site.worker_as(
         "gh-17",
-        Some(
-            &json!({"turns": [{"delayMs": 6000, "text": "READY: abc1234"}],
-            "replies": [{"startsWith": "qa-serve", "turns": [
-                {"delayMs": 500, "text": format!("QA: {url} @ abc1234")}]}]}),
-        ),
+        Some(&json!({"turns": [{"delayMs": 6000, "text": "READY: abc1234"}]})),
     );
     let mut engine = dev_run(&site, &fake, &dev, "server.mjs", 1);
     engine.until(|frame| has_worker_id(frame, "acme-demo-17"));
@@ -2463,7 +2462,7 @@ fn a_qa_line_starts_a_dev_server_that_died() {
 fn part_server_rows(dev: &DevServer<'_>, script: &str) -> Value {
     let mut rows = common::test_setup();
     rows["parts"] = json!([{"path": "packages/ui", "checks": [],
-        "devServer": {"command": format!("node {script} {}", dev.port),
+        "devServer": {"command": format!("node {} {}", dev.script(script), dev.port),
             "port": dev.port, "workerPorts": dev.worker_ports}}]);
     rows
 }
@@ -2478,12 +2477,12 @@ fn a_parts_dev_server_gives_the_worker_its_port_and_serves_its_qa() {
     let site = Site::new();
     let fake = fake();
     let dev = DevServer::new(&site);
-    let url = format!("http://127.0.0.1:{}/button", dev.worker_ports);
+    // The engine's QA server runs the Part's server on the Worker's port (bounded resources
+    // Task 11).
+    let url = format!("http://localhost:{}/", dev.worker_ports);
     site.worker_as(
         "gh-17",
-        Some(&json!({"turns": [{"delayMs": 3000, "text": "Title: Add it\n\nIt works.\nREADY: abc1234"}],
-            "replies": [{"startsWith": "qa-serve", "turns": [
-                {"delayMs": 500, "text": format!("QA: {url} @ abc1234")}]}]})),
+        Some(&json!({"turns": [{"delayMs": 3000, "text": "Title: Add it\n\nIt works.\nREADY: abc1234"}]})),
     );
     let mut engine = Engine::serve(&site, &fake);
     engine.set_up(&part_server_rows(&dev, "server.mjs"));
@@ -2516,87 +2515,75 @@ fn a_parts_dev_server_gives_the_worker_its_port_and_serves_its_qa() {
     assert_eq!(site.qa_calls().len(), 1);
 }
 
-/// Issue #7: a Part's server that does not come up holds the QA plan with the reason, which
-/// names the Part.
+/// The first history line of acme-demo-17 in the frames `engine` reads that starts `lead`.
+fn first_line_led(engine: &mut Engine, lead: &str) -> String {
+    let frame = engine.until(|frame| {
+        history(frame, "acme-demo-17")
+            .iter()
+            .any(|line| line.starts_with(lead))
+    });
+    history(&frame, "acme-demo-17")
+        .into_iter()
+        .find(|line| line.starts_with(lead))
+        .unwrap()
+}
+
+/// Issue #7, bounded resources Task 11: a Part's server that does not come up as the Item's
+/// QA server blocks its round with the reason, which names the Part; no author runs.
 #[test]
-fn a_parts_dev_server_that_does_not_come_up_holds_the_qa_plan_naming_the_part() {
+fn a_parts_qa_server_that_does_not_come_up_blocks_naming_the_part() {
     let site = Site::new();
     let fake = fake();
     let dev = DevServer::new(&site);
-    site.worker_as(
-        "gh-17",
-        Some(&serves_qa("abc1234", "QA: http://127.0.0.1:1/ @ abc1234")),
-    );
+    site.worker_as("gh-17", Some(&ready_for_qa("abc1234")));
     let mut engine = Engine::serve(&site, &fake);
     engine.set_up(&part_server_rows(&dev, "missing.mjs"));
     engine.start_with(START_ID, 1);
     let settled = engine.settled(START_ID);
     engine.yes_as(&settled, "1793534400005-answer-g", "feature");
 
-    let held = engine.until(|frame| {
-        item(frame, "acme-demo-17")["next"]
-            .as_str()
-            .is_some_and(|next| next.starts_with("dev server did not start: exited 1"))
-    });
-
-    let next = item(&held, "acme-demo-17")["next"].as_str().unwrap();
-    assert!(next.contains("(the part packages/ui)"), "{next}");
-    assert!(next.ends_with("; the QA plan waits for it"), "{next}");
-    assert_eq!(
-        site.qa_calls().len(),
-        0,
-        "no author before the server is up"
+    let line = first_line_led(
+        &mut engine,
+        "blocked: the QA server did not start: exited 1",
     );
 
-    // The user starts the Part's server by hand: the Run's next read of its port lets the
-    // plan go (Task 15 review), with no other commit to wake it.
-    let by_hand = std::net::TcpListener::bind(("127.0.0.1", dev.port)).unwrap();
-    engine.until(|frame| item(frame, "acme-demo-17")["next"] == WAITS_FOR_YOUR_QA);
-    assert_eq!(site.qa_calls().len(), 1);
-    drop(by_hand);
+    assert!(line.ends_with("(the part packages/ui)"), "{line}");
+    assert_eq!(site.qa_calls().len(), 0, "no author with no server");
 }
 
-/// Issue #9: a Part's server waits the Part's own start timeout, and its hold names the Part
-/// and what the server printed last.
+/// Issue #9, bounded resources Task 11: the QA server waits the Part's own start timeout, and
+/// its block names what the server printed last and the Part.
 #[test]
-fn a_parts_dev_server_past_its_start_timeout_holds_the_qa_plan_with_its_last_output() {
+fn a_parts_qa_server_past_its_start_timeout_blocks_with_its_last_output() {
     let site = Site::new();
     let fake = fake();
     let dev = DevServer::new(&site);
-    site.worker_as(
-        "gh-17",
-        Some(&serves_qa("abc1234", "QA: http://127.0.0.1:1/ @ abc1234")),
-    );
+    site.worker_as("gh-17", Some(&ready_for_qa("abc1234")));
     let mut engine = Engine::serve(&site, &fake);
     let mut rows = part_server_rows(&dev, "server.mjs");
-    rows["parts"][0]["devServer"]["command"] = json!(format!("node server.mjs {} never", dev.port));
+    rows["parts"][0]["devServer"]["command"] = json!(format!(
+        "node {} {} never",
+        dev.script("server.mjs"),
+        dev.port
+    ));
     rows["parts"][0]["devServer"]["startTimeoutSecs"] = json!(5);
     engine.set_up(&rows);
     engine.start_with(START_ID, 1);
     let settled = engine.settled(START_ID);
     engine.yes_as(&settled, "1793534400005-answer-g", "feature");
 
-    let held = engine.until(|frame| {
-        item(frame, "acme-demo-17")["next"]
-            .as_str()
-            .is_some_and(|next| next.ends_with("; the QA plan waits for it"))
-    });
+    let line = first_line_led(&mut engine, "blocked: the QA server did not start: ");
 
-    let next = item(&held, "acme-demo-17")["next"].as_str().unwrap();
     assert!(
-        next.starts_with(&format!(
-            "dev server did not start: nothing listens on port {} 5 s after the start; \
-             last output: ",
-            dev.port
-        )) && next.contains("[INFO] Compiling 12 source files")
-            && next.contains("(the part packages/ui)"),
-        "{next}"
+        line.starts_with(&format!(
+            "blocked: the QA server did not start: nothing listens on port {} 5 s after the \
+             start; last output: ",
+            dev.worker_ports
+        )) && line.contains("[INFO] Compiling 12 source files")
+            && line.ends_with("(the part packages/ui)"),
+        "{line}"
     );
-    assert_eq!(
-        site.qa_calls().len(),
-        0,
-        "no author before the server is up"
-    );
+    assert_eq!(site.qa_calls().len(), 0, "no author with no server");
 }
 
 /// The fake Worker of `fixtures/claude/workers/gh-20.json`: its turn holds a Bash call an
@@ -2840,22 +2827,26 @@ fn allow_relays_a_copy_whose_new_id_and_session_land_on_the_item() {
     );
     let lines = history(&qa, "acme-demo-17");
     assert!(lines.contains(&format!("allowed: {INSTALL}")), "{lines:?}");
+    // The engine's QA server on the Worker's port (bounded resources Task 11).
+    let port = worker["port"].as_u64().unwrap();
     assert!(
-        lines.contains(&"gh-17: QA: http://127.0.0.1:4110/migrations @ 5f06c59".to_owned()),
+        lines.contains(&format!("QA: http://localhost:{port}/ @ 5f06c59")),
         "{lines:?}"
     );
-    // The answered Question stays while the relay's copy runs; the `qa-serve:` resume is a
-    // later copy without the Allow's rule (F1), whose landing forgets it (final review I1).
+    // The answered Question stays while the relay's copy runs (F1: the rule lives only there),
+    // and the engine's QA server starts no later copy (bounded resources Task 11): the copy
+    // still runs at the QA card, so the Question stays. A later copy's landing forgets it
+    // (final review I1).
     assert!(
         lines
             .iter()
-            .any(|line| line.starts_with("qa-serve sent at ")),
+            .any(|line| line.starts_with("QA server starts at ")),
         "{lines:?}"
     );
     assert_eq!(
         permission_questions(&qa, "acme-demo-17").len(),
-        0,
-        "a later session forgets the answered Question"
+        1,
+        "the relay's copy is still the session"
     );
 }
 
@@ -4370,10 +4361,10 @@ fn a_pass_answer_relays_qa_pass_and_the_pr_line_lands() {
     let calls = resumes_of(&site, "gh-17");
     assert_eq!(
         calls.len(),
-        3,
-        "the Allow's copy, the qa-serve, then the qa relay: {calls:#?}"
+        2,
+        "the Allow's copy, then the qa relay (the engine served the QA): {calls:#?}"
     );
-    let relay = &calls[2];
+    let relay = &calls[1];
     let stdin = relay["stdin"].as_str().unwrap();
     assert!(stdin.starts_with("qa: pass\nQA1 PASS\nQA2 PASS"), "{stdin}");
     let argv: Vec<&str> = relay["argv"]
@@ -4482,10 +4473,8 @@ fn run_automated_qa_prefills_the_card_and_the_answer_stays_the_users() {
     let worktree = site.clone_path("demo").join(".claude/worktrees/gh-17");
     assert_eq!(calls[0]["cwd"], json!(worktree));
     let stdin = calls[0]["stdin"].as_str().unwrap();
-    assert!(
-        stdin.contains("against http://127.0.0.1:4110/migrations"),
-        "{stdin}"
-    );
+    // The engine's QA server's address (bounded resources Task 11).
+    assert!(stdin.contains("against http://localhost:"), "{stdin}");
     assert!(stdin.contains("playwright@1.64.1"), "{stdin}");
 
     // The user changes QA1 and sends, as today: the relay is the user's answer.
@@ -4499,7 +4488,8 @@ fn run_automated_qa_prefills_the_card_and_the_answer_stays_the_users() {
         taken_doc(&mut engine, &site, QA_ANSWER)["note"],
         "sent to gh-17"
     );
-    let resumes = resumes_of_at_least(&site, "gh-17", 3);
+    // The Allow's copy, then the relay (the engine served the QA, bounded resources Task 11).
+    let resumes = resumes_of_at_least(&site, "gh-17", 2);
     assert!(
         resumes.iter().any(|call| call["stdin"]
             .as_str()
@@ -4607,7 +4597,9 @@ fn a_fail_answer_starts_round_2_with_the_earlier_round_in_the_prompt() {
         second.contains(r#""note":"the failed row names no column""#),
         "{second}"
     );
-    let relay = &resumes_of(&site, "gh-17")[2];
+    // The Allow's copy, then the `qa:` relay: the engine served both rounds (bounded
+    // resources Task 11).
+    let relay = &resumes_of(&site, "gh-17")[1];
     assert!(
         relay["stdin"]
             .as_str()

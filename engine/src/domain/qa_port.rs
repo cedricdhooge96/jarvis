@@ -5,12 +5,13 @@
 //!
 //! - `serverEnv` ([`ServerEnvValue`]): environment values a Worker's dev server runs with, each
 //!   value with a `{port}` placeholder ([`PORT`]) that is the server's port: the Worker's own
-//!   port in its start prompt (`worker::extras_text`), the QA port in the `qa-serve:` message and
-//!   a restart of the QA server ([`env_sentence`]), and the QA author reads them as data
+//!   port in its start prompt (`worker::extras_text`), the QA port in the engine's QA server
+//!   (`rules::Work::ServeQa`, bounded resources Task 11), a preview's `qa-serve:` message and a
+//!   restart of the QA server ([`env_sentence`]), and the QA author reads them as data
 //!   ([`filled`], `qa::QaInput::server_env`).
 //! - `qaPort` ("QA needs a fixed port"): the QA serves on that port and not on the Worker's own
-//!   ([`serve_port`]). One Item at a time holds it ([`holds_the_port`]: a `qa-serve:` went to its
-//!   Worker since its newest `READY:`, and the Item is not blocked or ended), counted over the
+//!   ([`serve_port`]). One Item at a time holds it ([`holds_the_port`]: the engine started its QA
+//!   server since its newest `READY:`, and the Item is not blocked or ended), counted over the
 //!   whole workspace (a remote machine's QA reaches the user's machine through a tunnel on the
 //!   same port). The fixed port is never a Worker's own port (`ResolvedSetup::worker_ports`).
 //!
@@ -18,21 +19,22 @@
 //! the QA step: the line [`wait_line`] (its commit) and `next` [`waits_next`]. Each commit
 //! (`rules::dispatched`, on every view, with the whole workspace's Items) hands a free port to
 //! the Item that waited longest ([`turns`]), the same commit when the port is free; the
-//! `qa-serve:` message then goes as it would have at its pass, through the pause's router. The port
+//! QA server then starts as it would have at its pass, through the pause's router. The port
 //! goes free at the holder's next `READY:` (after `qa: pass`, or after a QA fail's fix), or when
 //! the holder is blocked, stopped or ended.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::HudState;
-use super::checks::{QA_SERVE_SENT, qa_serving};
+use super::checks::{is_qa_serve_line, qa_serving};
+use super::flow_step::FlowStep;
 use super::ids::{InboxId, ItemId};
 use super::inbox::InboxDoc;
 use super::item::{Class, Item, WorkerState, has_live_worker};
-use super::repo_setup::{ResolvedSetup, setup_of};
+use super::repo_setup::{DevServer, DevServerAt, ResolvedSetup, setup_of};
 use super::worker::sha12;
 
 /// The placeholder of a value that is the server's port.
@@ -189,13 +191,27 @@ pub fn serve_port(setup: &ResolvedSetup, worker_port: u16) -> u16 {
     fixed_port(setup).unwrap_or(worker_port)
 }
 
-/// Whether `item` holds the QA port it serves on: a `qa-serve:` went to its Worker since its
-/// newest `READY:` (`checks::qa_serving`), its Worker lives, and it is not blocked or ended.
+/// Whether `item` holds the QA port it serves on: the engine started its QA server (or a
+/// `qa-serve:` went to its Worker) since its newest `READY:` (`checks::qa_serving`), its Worker lives, and it is not blocked or ended.
 #[must_use]
 pub(crate) fn holds_the_port(item: &Item) -> bool {
     qa_serving(item)
         && has_live_worker(item)
         && !matches!(item.class, Class::Blocked | Class::Done | Class::Skipped)
+}
+
+/// The Items whose QA server the engine may keep running (bounded resources, Task 11): each in
+/// its QA step that holds its QA port ([`holds_the_port`]: the server started since its newest
+/// `READY:`, its Worker lives, and it is not blocked or ended). The executor stops the QA
+/// server of every other Item: one that left its QA step, was blocked, stopped or ended.
+#[must_use]
+pub fn qa_servers_wanted(state: &HudState) -> BTreeSet<ItemId> {
+    state
+        .items
+        .iter()
+        .filter(|(_, item)| item.step == Some(FlowStep::Qa) && holds_the_port(item))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// Every Item of the workspace: the view's (as this commit leaves them), then those of
@@ -245,7 +261,7 @@ pub(crate) fn waits_next(port: u16, holder: Option<&Item>) -> String {
 }
 
 /// The port and commit `item` waits at, with the line's key (when it began to wait): its newest
-/// line of a `qa-serve:`, a `READY:` or a wait is a [`wait_line`], its `next` still
+/// line of a QA server start (or a `qa-serve:`), a `READY:` or a wait is a [`wait_line`], its `next` still
 /// [`waits_next`] (a `retry` or the write guard changed it), and its Worker waits idle (a
 /// session, its turn ended, nothing pending) on an Item that is not blocked or ended.
 #[must_use]
@@ -263,9 +279,7 @@ pub(crate) fn waiting_at(item: &Item) -> Option<(u64, u16, String)> {
         return None;
     }
     let (at, line) = item.history.iter().rev().find(|(_, line)| {
-        line.starts_with(QA_SERVE_SENT)
-            || line.starts_with("ready at ")
-            || line.starts_with(WAIT_LEAD)
+        is_qa_serve_line(line) || line.starts_with("ready at ") || line.starts_with(WAIT_LEAD)
     })?;
     let (port, sha) = line.strip_prefix(WAIT_LEAD)?.split_once(WAIT_AT)?;
     Some((*at, port.parse().ok()?, sha.to_owned()))
@@ -310,6 +324,56 @@ pub(crate) fn turns(
             Some((id.clone(), port, sha, turn))
         })
         .collect()
+}
+
+/// The program and arguments of the engine's QA server on `port` (bounded resources, Task 11):
+/// the dev server's command with the QA port in place of the server's own one, a word that is
+/// that port or ends `=<port>` or `:<port>` (`--port 4100`, `--host=localhost:4100`), and in
+/// place of each `{port}` ([`PORT`]). A command that names no port reads it from `PORT`
+/// ([`qa_server_env`]).
+#[must_use]
+pub fn qa_server_argv(dev: &DevServer, port: u16) -> Vec<String> {
+    let (own, qa) = (dev.port.to_string(), port.to_string());
+    dev.command
+        .words()
+        .iter()
+        .map(|word| {
+            let word = word.replace(PORT, &qa);
+            if word == own {
+                return qa.clone();
+            }
+            for sign in ['=', ':'] {
+                if let Some(lead) = word.strip_suffix(&format!("{sign}{own}")) {
+                    return format!("{lead}{sign}{qa}");
+                }
+            }
+            word
+        })
+        .collect()
+}
+
+/// The environment of the engine's QA server on `port`: `PORT`, then the Setup's `values`
+/// filled with that port ([`ServerEnvValue::filled`]), a value named `PORT` over the first.
+#[must_use]
+pub fn qa_server_env(values: &[ServerEnvValue], port: u16) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::from([("PORT".to_owned(), port.to_string())]);
+    for value in values {
+        env.insert(
+            value.name.clone(),
+            value.value.replace(PORT, &port.to_string()),
+        );
+    }
+    env
+}
+
+/// The dev server the engine's QA server runs for a change that touches the Parts `parts`
+/// (`ResolvedSetup::qa_parts`): the first such Part's, the server of the code the change
+/// touches, else the whole repository's; none without a dev server.
+#[must_use]
+pub fn qa_server_of(setup: &ResolvedSetup, parts: &[String]) -> Option<DevServerAt> {
+    let servers = setup.qa_servers(parts);
+    let part = servers.iter().position(|at| at.part.is_some());
+    servers.into_iter().nth(part.unwrap_or(0))
 }
 
 #[cfg(test)]

@@ -148,6 +148,15 @@ fn samples() -> Vec<Work> {
             host: None,
             parts: Vec::new(),
         },
+        Work::ServeQa {
+            item: item.clone(),
+            host: None,
+            worktree: std::path::PathBuf::from(".claude/worktrees/gh-15"),
+            port: 5174,
+            sha: "3f9a2c1d4e5f".to_owned(),
+            env: Vec::new(),
+        },
+        Work::StopQa { item: item.clone() },
         Work::Qa {
             item: item.clone(),
             url: "n/a".to_owned(),
@@ -404,6 +413,8 @@ fn kind(work: &Work) -> &'static str {
         Work::Relay { .. } => "relay",
         Work::Tail { .. } => "tail",
         Work::Serve { .. } => "serve",
+        Work::ServeQa { .. } => "serveQa",
+        Work::StopQa { .. } => "stopQa",
         Work::Qa { .. } => "qa",
         Work::RunQa { .. } => "runQa",
         Work::CheckQaReady { .. } => "checkQaReady",
@@ -538,6 +549,7 @@ fn a_steps_next_work_waits_while_paused() {
             "reviewPlan",
             "qa",
             "serve",
+            "serveQa",
             "designCheck",
             "rate",
             "classifyAgain",
@@ -546,6 +558,24 @@ fn a_steps_next_work_waits_while_paused() {
         ],
         true,
     );
+}
+
+/// Bounded resources, Task 11: the stop of the engine's QA server passes the pause, the usage
+/// hold and the write guard; the Worker side runs it.
+#[test]
+fn a_qa_servers_stop_passes_the_pause_the_usage_hold_and_the_guard() {
+    use crate::domain::rules::usage_hold::one_shot_call;
+    assert_table(&["stopQa"], false);
+    for work in of_kinds(&["stopQa"]) {
+        assert!(!one_shot_call(&work), "{work:?}");
+        assert!(!work.held_by_the_guard(), "{work:?}");
+        assert!(work.runs_a_worker(), "{work:?}");
+    }
+    for work in of_kinds(&["serveQa"]) {
+        assert!(!one_shot_call(&work), "{work:?}");
+        assert!(work.held_by_the_guard(), "{work:?}");
+        assert!(work.runs_a_worker(), "{work:?}");
+    }
 }
 
 /// Issue #84: the QA readiness check is a read: neither the pause, the usage hold nor the write
@@ -706,7 +736,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 60, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 62, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1483,9 +1513,9 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // The own steps' work (P4 Task 5), Make issues' (Task 7) and the flow file's read (Task 11)
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
-    // #37's split, issue #67's automated QA run, issue #131's screenshots' push and issue
-    // #152's start of CI.
-    const OWN_STEP_KINDS: [&str; 16] = [
+    // #37's split, issue #67's automated QA run, issue #131's screenshots' push, issue
+    // #152's start of CI and bounded resources' QA server (Task 11).
+    const OWN_STEP_KINDS: [&str; 18] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1502,6 +1532,8 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "checkQaReady",
         "pushShots",
         "startCi",
+        "serveQa",
+        "stopQa",
     ];
     filled_samples()
         .into_iter()

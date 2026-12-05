@@ -697,28 +697,32 @@ fn asked_to_serve() -> (Patch, BTreeMap<InboxId, InboxDoc>) {
     )
 }
 
-/// Ruling R28 (spec §6.2: step 8, then 10): with a dev server, the pass asks the same session
-/// to serve the commit.
+/// The port and commit of the engine's QA server `patch` starts (bounded resources, Task 11).
+fn serves_qa_at(patch: &Patch) -> Option<(u16, &str)> {
+    patch.work.iter().find_map(|work| match work {
+        Work::ServeQa { port, sha, .. } => Some((*port, sha.as_str())),
+        _ => None,
+    })
+}
+
+/// Ruling R28 (spec §6.2: step 8, then 10): with a dev server, the pass serves the commit; the
+/// engine starts the QA server itself (bounded resources, Task 11), the session waits.
 #[test]
-fn a_pass_with_a_dev_server_asks_the_session_to_serve() {
+fn a_pass_with_a_dev_server_starts_the_qa_server() {
     let (patch, _) = asked_to_serve();
 
-    assert_eq!(
-        resumed_with(&patch),
-        "qa-serve: the checks passed at 3f9a2c1. Start your dev server on port 4111 serving \
-         this commit and end with 'QA: <url> @ <sha>'."
-    );
+    assert_eq!(serves_qa_at(&patch), Some((4111, SHA)));
     let next = patch.state.unwrap();
-    assert_eq!(lines_of(&next, ITEM, "qa-serve sent at 3f9a2c1"), 1);
+    assert_eq!(lines_of(&next, ITEM, "QA server starts at 3f9a2c1"), 1);
     assert_eq!(item_of(&next).step, Some(FlowStep::Qa));
-    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Working);
+    assert_eq!(worker_of(&next, ITEM).state, WorkerState::Blocked);
 }
 
 /// Issue #7: in a repository whose only dev server is the Part `packages/ui`'s, a pass whose
-/// change touches the Part asks the session to serve it on its port; one whose change touches
-/// no Part with a server skips the QA and goes to the publish.
+/// change touches the Part serves it on its port; one whose change touches no Part with a
+/// server skips the QA and goes to the publish.
 #[test]
-fn a_pass_that_touches_a_part_with_a_dev_server_asks_the_session_to_serve() {
+fn a_pass_that_touches_a_part_with_a_dev_server_starts_the_qa_server() {
     let (state, inbox) = running();
     let mut state = with_rows(
         &state,
@@ -751,11 +755,7 @@ fn a_pass_that_touches_a_part_with_a_dev_server_asks_the_session_to_serve() {
     };
 
     let in_part = apply_at(&checking, &inbox, &ran_on(&["packages/ui/Button.tsx"])).unwrap();
-    assert_eq!(
-        resumed_with(&in_part),
-        "qa-serve: the checks passed at 3f9a2c1. Start your dev server on port 6106 serving \
-         this commit and end with 'QA: <url> @ <sha>'."
-    );
+    assert_eq!(serves_qa_at(&in_part), Some((6106, SHA)));
 
     let outside = apply_at(&checking, &inbox, &ran_on(&["README.md"])).unwrap();
     assert!(
@@ -767,7 +767,7 @@ fn a_pass_that_touches_a_part_with_a_dev_server_asks_the_session_to_serve() {
         outside.work
     );
     assert_eq!(
-        lines_of(&outside.state.unwrap(), ITEM, "qa-serve sent at 3f9a2c1"),
+        lines_of(&outside.state.unwrap(), ITEM, "QA server starts at 3f9a2c1"),
         0
     );
 }
@@ -934,8 +934,8 @@ fn failing_checks_escalate_at_most_once() {
     assert!(starts_a_worker(&escalated), "{:?}", escalated.work);
 }
 
-/// Ruling R30: after a QA fail the agent commits, stops its dev server and ends `READY:`; the
-/// checks run on the new commit (no serve before them), then `qa-serve:` asks it again.
+/// Ruling R30: after a QA fail the agent commits and ends `READY:`; the checks run on the new
+/// commit (no serve before them), then the engine's QA server serves it.
 #[test]
 fn a_qa_fail_ready_runs_the_checks_then_serves_again() {
     let (patch, inbox) = asked_to_serve();
@@ -960,8 +960,9 @@ fn a_qa_fail_ready_runs_the_checks_then_serves_again() {
     )
     .unwrap();
 
-    assert!(
-        resumed_with(&passed).starts_with("qa-serve: the checks passed at 4b5c6d7."),
+    assert_eq!(
+        serves_qa_at(&passed),
+        Some((4111, FIXED_SHA)),
         "{:?}",
         passed.work
     );

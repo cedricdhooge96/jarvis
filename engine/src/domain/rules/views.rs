@@ -633,6 +633,7 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::Worker { item, .. }
         | WorkOutcome::Reviewed { item, .. }
         | WorkOutcome::ChecksRan { item, .. }
+        | WorkOutcome::QaServed { item, .. }
         | WorkOutcome::OwnCommandRan { item, .. }
         | WorkOutcome::FreshAgentAnswered { item, .. }
         | WorkOutcome::OwnReviewed { item, .. }

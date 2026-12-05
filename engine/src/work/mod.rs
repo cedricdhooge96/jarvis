@@ -107,7 +107,8 @@ pub(crate) use qa_ready::QaReadyOrder;
 pub(crate) use qa_run::QaRunOrder;
 pub use start::BoardRunner;
 pub(crate) use workers::{
-    CleanUpOrder, PurgeOrder, QueuedDoc, RelayOrder, ResumeOrder, StartOrder, Started, StopOrder,
+    CleanUpOrder, PurgeOrder, QaServeOrder, QueuedDoc, RelayOrder, ResumeOrder, StartOrder,
+    Started, StopOrder,
 };
 
 use queue::{Next, Rater, RatingQueue, Waiter, Waiting};
@@ -213,6 +214,8 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::Relay { .. }
         | Work::Tail { .. }
         | Work::Qa { .. }
+        | Work::ServeQa { .. }
+        | Work::StopQa { .. }
         | Work::RunQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
@@ -437,6 +440,11 @@ pub enum WorkCommand {
     Relay(Box<RelayOrder>),
     /// The QA author's call for a Worker's `QA:` line ([`Work::Qa`]), sent as a start is.
     Qa(Box<QaOrder>),
+    /// The start of an Item's QA server ([`Work::ServeQa`], bounded resources Task 11), sent as
+    /// a start is.
+    ServeQa(Box<QaServeOrder>),
+    /// The stop of an Item's QA server ([`Work::StopQa`]), sent as a start is.
+    StopQa(ItemId),
     /// An automated QA run of a `qa` card ([`Work::RunQa`], issue #67), sent as a start is.
     QaRun(Box<QaRunOrder>),
     /// A QA card's readiness check ([`Work::CheckQaReady`], issue #84), sent as a start is.

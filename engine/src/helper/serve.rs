@@ -9,6 +9,7 @@
 //! and `cancel` and the helper's exit stop it the same way (TERM, the grace, KILL): the
 //! server dies with the helper, so with the app (I8), while a Worker outlives both.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -50,14 +51,15 @@ pub(crate) struct Served {
 /// Starts `argv` in `cwd` (canonical, inside one of the real `clones`): `argv[0]` found as a
 /// `command`'s is (`command::program_of`: on the command `PATH`, `path_var`, without the
 /// `/mnt` folders when `in_wsl`; or, when it is a relative path, under `cwd`), and run with that
-/// `PATH` (Ruling R22: nvm's `npm run dev`); no tool mapping and no shell.
+/// `PATH` (Ruling R22: nvm's `npm run dev`) and the values `env` (bounded resources, Task 11:
+/// the engine's QA server; `PATH` stays the helper's); no tool mapping and no shell.
 ///
 /// # Errors
 /// A [`Refusal`]: `refused` for an empty `argv` or a `cwd` outside the clones, `not_found`
 /// for a first word that is no program (`<program> not found on this machine's PATH`), `io`
 /// for any other spawn failure.
 pub(crate) fn start(
-    argv: &[String],
+    (argv, env): (&[String], &BTreeMap<String, String>),
     cwd: &Path,
     clones: &[PathBuf],
     path_var: &OsStr,
@@ -89,6 +91,7 @@ pub(crate) fn start(
     command
         .args(argv.iter().skip(1))
         .current_dir(command::start_dir(&cwd))
+        .envs(env)
         .env("PATH", command::child_path(path_var, in_wsl))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

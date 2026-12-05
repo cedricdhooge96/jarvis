@@ -162,3 +162,77 @@ fn the_huds_lead_is_the_engines() {
         json!(super::WAITS_FOR_THE_QA_PORT)
     );
 }
+
+// Bounded resources, Task 11: the engine's QA server.
+
+fn server(command: &str, port: u16) -> crate::domain::repo_setup::DevServer {
+    serde_json::from_value(json!({"command": command, "port": port, "workerPorts": 4111})).unwrap()
+}
+
+/// The command runs on the QA port: a word that is the server's own port, or ends `=<port>` or
+/// `:<port>`, and each `{port}`, name the QA port in its place; other words stay.
+#[test]
+fn the_qa_servers_command_names_the_qa_port() {
+    let dev = server(
+        "npx vite --port 4100 --host=localhost:4100 --strictPort",
+        4100,
+    );
+    assert_eq!(
+        super::qa_server_argv(&dev, 4111),
+        [
+            "npx",
+            "vite",
+            "--port",
+            "4111",
+            "--host=localhost:4111",
+            "--strictPort"
+        ]
+    );
+    let placeholder = server("node server.mjs {port} --name=a14100", 4100);
+    assert_eq!(
+        super::qa_server_argv(&placeholder, 3000),
+        ["node", "server.mjs", "3000", "--name=a14100"]
+    );
+}
+
+/// The environment: `PORT`, then the Setup's values filled with the QA port, over it.
+#[test]
+fn the_qa_servers_environment_holds_the_port_and_the_values() {
+    let env = super::qa_server_env(
+        &[
+            value("BASE_URL", "http://localhost:{port}"),
+            value("PORT", "{port}0"),
+        ],
+        4111,
+    );
+    assert_eq!(
+        env.into_iter().collect::<Vec<_>>(),
+        [
+            ("BASE_URL".to_owned(), "http://localhost:4111".to_owned()),
+            ("PORT".to_owned(), "41110".to_owned()),
+        ]
+    );
+    assert_eq!(
+        super::qa_server_env(&[], 3000)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [("PORT".to_owned(), "3000".to_owned())]
+    );
+}
+
+/// The server the QA runs: a touched Part's, else the whole repository's.
+#[test]
+fn the_qa_server_is_a_touched_parts_else_the_whole_repositorys() {
+    let rows = json!({
+        "devServer": {"command": "npm run dev", "port": 4100, "workerPorts": 4111},
+        "parts": [{"path": "packages/ui", "checks": [],
+            "devServer": {"command": "npm run ui", "port": 6100, "workerPorts": 6106}}]
+    });
+    let setup = resolved(rows);
+    let part = super::qa_server_of(&setup, &["packages/ui".to_owned()]).unwrap();
+    assert_eq!(part.part.as_deref(), Some("packages/ui"));
+    let whole = super::qa_server_of(&setup, &[]).unwrap();
+    assert_eq!(whole.part, None);
+    assert_eq!(whole.server.port, 4100);
+    assert!(super::qa_server_of(&resolved(json!({})), &[]).is_none());
+}

@@ -4,8 +4,10 @@
 //! through a claim, and no check run, push or review runs twice in one worktree: its dedupe
 //! maps are the machine's one.
 //!
-//! It performs a Worker's start, stop and resume, its tail and relay reads, the QA author, a QA
-//! card's automated QA run (issue #67), the
+//! It performs a Worker's start, stop and resume, its tail and relay reads, the QA author, each
+//! Item's QA server (bounded resources Task 11: started in its worktree, stopped at its QA
+//! card's answer, when it leaves its QA, `ExecutorStart::qa_servers`, and before its clean up),
+//! a QA card's automated QA run (issue #67), the
 //! design check, the plan reviewer, the checks, the Review step, the push and the base fetch,
 //! the clean up and the purge, each dev server's check (the machine's [`super::Machine`]
 //! `DevServers`: a close never stops a server another batch's Worker uses), each repository's
@@ -17,13 +19,13 @@
 //! tunnels.
 //!
 //! New work waits for room first (bounded resources, [`room::RoomGate`]): a Worker's or an
-//! Agent's start, the checks, an own command, an automated QA run and a dev server's start wait
-//! while their machine's free disk or memory is under a floor, and their Items' waits go to the
+//! Agent's start, the checks, an own command, an automated QA run, a dev server's start and an
+//! Item's QA server's start wait while their machine's free disk or memory is under a floor, and their Items' waits go to the
 //! actor as live facts (`EngineMessage::Waits`). [`room::follow`] reads each machine's room
 //! beside them. Then a build waits for a build place of its machine, and a one-shot model call
 //! for a model place ([`places::PlaceGate`]): a Worker's start or resume (its place kept until
 //! the agents poll reads the session idle or gone), the checks, an own command and an automated
-//! QA run take a build place; the review, an own review, a fresh agent, the QA author, the plan
+//! QA run take a build place (a QA server takes none: it is no build); the review, an own review, a fresh agent, the QA author, the plan
 //! reviewer, the design check, a setup read and an issue draft a model place. Their waits go to
 //! the actor the same way (BUILD PLACE, MODEL PLACE), in order through one channel. Running work
 //! is never stopped.
@@ -80,6 +82,9 @@ pub struct ExecutorStart {
     /// The machines whose room holds an Item's start (`dispatch::room_holds`): their room is
     /// read every 15 s (bounded resources, `room::follow`).
     pub room_holds: watch::Receiver<BTreeSet<HostName>>,
+    /// The Items whose QA server the state wants (`qa_port::qa_servers_wanted`): the server of
+    /// any other stops (bounded resources, Task 11); none under the write guard.
+    pub qa_servers: watch::Receiver<BTreeSet<ItemId>>,
 }
 
 /// The model call of no Item `waiter` names (a setup read, an issue draft, whose repository
@@ -173,6 +178,7 @@ pub(super) async fn run(
         write_guard,
         repos: mut in_use,
         room_holds,
+        qa_servers: mut qa_wanted,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
@@ -281,8 +287,13 @@ pub(super) async fn run(
     // their servers' ports read again at each tick: once each listens (started by hand) it is
     // sent as up, and its Items go (Task 15 review).
     let mut down: BTreeMap<RepoName, Vec<String>> = BTreeMap::new();
-    // The stops of servers no open work uses any more (Ruling R24).
+    // The stops of servers no open work uses any more (Ruling R24), and of QA servers.
     let mut releases: JoinSet<()> = JoinSet::new();
+    // The Items' QA servers' starts (bounded resources, Task 11), one per Item and commit at a
+    // time: a second for one in flight is the same start.
+    let mut qa_serves: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut serving_qa: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    let mut qa_serve_sent: Unanswered<(ItemId, String)> = Unanswered::default();
     let mut recheck = tokio::time::interval_at(
         tokio::time::Instant::now() + workers::DEV_SERVER_RECHECK,
         workers::DEV_SERVER_RECHECK,
@@ -424,9 +435,42 @@ pub(super) async fn run(
                         checking_ready.insert(task.id(), key);
                     }
                 }
+                // The Item's QA server runs in the worktree: it stops first.
                 Some(WorkCommand::CleanUp(order)) => {
                     let names = (order.item.clone(), order.name.clone());
-                    cleaning.insert(cleans.spawn(clean_up(rater.hosts.clone(), *order)).id(), names);
+                    let dev_servers = Arc::clone(&machine.dev_servers);
+                    let clean = clean_up(rater.hosts.clone(), *order);
+                    let item = names.0.clone();
+                    let clean = async move { dev_servers.after_the_qa_server(&item, clean).await };
+                    cleaning.insert(cleans.spawn(clean).id(), names);
+                }
+                // Bounded resources, Task 11: a QA server's start waits on its machine's room, and
+                // takes no build place (a long-lived server, no build). An Item that left its QA
+                // while it started has it stopped at once.
+                Some(WorkCommand::ServeQa(order)) => {
+                    let key = (order.item.clone(), order.sha.clone());
+                    if !serving_qa.values().any(|running| *running == key)
+                        && !qa_serve_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let room = room.clone();
+                        let (hosts, dev_servers) = (rater.hosts.clone(), Arc::clone(&machine.dev_servers));
+                        let wanted = qa_wanted.clone();
+                        let task = qa_serves.spawn(async move {
+                            room.wait(host.as_ref(), std::slice::from_ref(&order.item)).await;
+                            let outcome = dev_servers.serve_qa(&hosts, &order).await;
+                            let left = !wanted.borrow().contains(&order.item);
+                            if outcome.is_ok() && left {
+                                dev_servers.stop_qa(&order.item).await;
+                            }
+                            WorkOutcome::QaServed { item: order.item, sha: order.sha, outcome }
+                        });
+                        serving_qa.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::StopQa(item)) => {
+                    let dev_servers = Arc::clone(&machine.dev_servers);
+                    releases.spawn(async move { dev_servers.stop_qa(&item).await });
                 }
                 Some(WorkCommand::PurgeLog(order)) => {
                     tracing::info!(
@@ -652,6 +696,7 @@ pub(super) async fn run(
                         review_sent.answered(applied);
                         own_sent.answered(applied);
                         push_sent.answered(applied);
+                        qa_serve_sent.answered(applied);
                     }
                     let (WorkCommand::Applied(work) | WorkCommand::Work(work)) = &command else {
                         continue;
@@ -805,7 +850,32 @@ pub(super) async fn run(
                 let dev_servers = Arc::clone(&machine.dev_servers);
                 releases.spawn(async move { dev_servers.release(&repos).await });
             },
+            Ok(()) = qa_wanted.changed() => {
+                let wanted = qa_wanted.borrow_and_update().clone();
+                let dev_servers = Arc::clone(&machine.dev_servers);
+                releases.spawn(async move { dev_servers.release_qa(&wanted).await });
+            },
             Some(_) = releases.join_next(), if !releases.is_empty() => {},
+            Some(joined) = qa_serves.join_next_with_id(), if !qa_serves.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a QA server's start ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, sha)) = serving_qa.remove(&id) else { continue };
+                let key = (item.clone(), sha.clone());
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaServed {
+                    item,
+                    sha,
+                    outcome: Err("the QA server's start stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                qa_serve_sent.sent(key, link.sent());
+            },
             Some(outcome) = polled.recv() => {
                 if !link.send(outcome).await {
                     return;

@@ -161,6 +161,8 @@ impl RatingQueue {
             | WorkCommand::Tail(_)
             | WorkCommand::Relay(_)
             | WorkCommand::Qa(_)
+            | WorkCommand::ServeQa(_)
+            | WorkCommand::StopQa(_)
             | WorkCommand::QaRun(_)
             | WorkCommand::QaReady(_)
             | WorkCommand::Checks(_)
@@ -219,6 +221,8 @@ impl RatingQueue {
                 | Work::Tail { .. }
                 | Work::Relay { .. }
                 | Work::Qa { .. }
+                | Work::ServeQa { .. }
+                | Work::StopQa { .. }
                 | Work::RunQa { .. }
                 | Work::CheckQaReady { .. }
                 | Work::Serve { .. }

@@ -217,7 +217,11 @@ enum Waiting {
     /// A `command`.
     Command(CommandCall),
     /// A `serve`.
-    Serve { argv: Vec<String>, cwd: PathBuf },
+    Serve {
+        argv: Vec<String>,
+        cwd: PathBuf,
+        env: BTreeMap<String, String>,
+    },
 }
 
 /// A running call, as the loop holds it.
@@ -389,8 +393,9 @@ impl Server {
                 session_id,
                 cwd,
             } => self.purge(id, session_id, cwd),
-            HelperRequest::Serve { id, argv, cwd } => {
-                self.on_command_path(id, Waiting::Serve { argv, cwd }).await;
+            HelperRequest::Serve { id, argv, cwd, env } => {
+                self.on_command_path(id, Waiting::Serve { argv, cwd, env })
+                    .await;
             }
             HelperRequest::Command { id, command } => {
                 self.on_command_path(id, Waiting::Command(command)).await;
@@ -674,9 +679,15 @@ impl Server {
 
     /// `serve` (D19): the program started in its own group, answered `started` at once and
     /// `exit` when it ends; held as a running call, so `cancel` and the exit stop it.
-    async fn serve(&mut self, id: String, argv: &[String], cwd: &Path, path: &OsString) {
+    async fn serve(
+        &mut self,
+        id: String,
+        (argv, env): (&[String], &BTreeMap<String, String>),
+        cwd: &Path,
+        path: &OsString,
+    ) {
         let in_wsl = in_wsl_at(Path::new(WSL_INTEROP));
-        let served = match serve::start(argv, cwd, &self.clones, path, in_wsl) {
+        let served = match serve::start((argv, env), cwd, &self.clones, path, in_wsl) {
             Ok(served) => served,
             Err(refusal) => {
                 tracing::debug!(id, message = refusal.message, "serve refused");
@@ -737,7 +748,7 @@ impl Server {
     async fn start_waiting(&mut self, id: String, waiting: Waiting, path: &OsString) {
         match waiting {
             Waiting::Command(call) => self.start_command(id, &call, path).await,
-            Waiting::Serve { argv, cwd } => self.serve(id, &argv, &cwd, path).await,
+            Waiting::Serve { argv, cwd, env } => self.serve(id, (&argv, &env), &cwd, path).await,
         }
     }
 

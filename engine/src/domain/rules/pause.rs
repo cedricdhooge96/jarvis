@@ -82,6 +82,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::RunOwnReview { .. }
         | Work::ReviewPlan { .. }
         | Work::Qa { .. }
+        | Work::ServeQa { .. }
         | Work::RunQa { .. }
         | Work::Serve { .. }
         | Work::DesignCheck { .. }
@@ -116,6 +117,8 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         Work::Relay { .. }
         // Issue #84: the QA readiness check is a read.
         | Work::CheckQaReady { .. }
+        // A stop of the QA server (bounded resources, Task 11).
+        | Work::StopQa { .. }
         // User-flow P5: a clone and the trust at a connect the user made pass (D11, D12).
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }
@@ -181,6 +184,7 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         }
         Work::ReviewPlan { .. } => "reviews the plan",
         Work::Qa { .. } => "writes the QA plan",
+        Work::ServeQa { .. } => "starts the QA server",
         Work::RunQa { .. } => "runs automated QA",
         Work::DesignCheck { .. } => "checks the design",
         Work::Rate { .. } => "rates",

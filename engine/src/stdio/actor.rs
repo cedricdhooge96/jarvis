@@ -163,8 +163,8 @@ use crate::store::{AssetMeta, Store, StoreError};
 use crate::tailnet::Tailnet;
 use crate::work::{
     BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, PlanReviewOrder,
-    PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QueuedDoc, RaterBook, RaterSetup, RelayOrder,
-    ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
+    PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QaServeOrder, QueuedDoc, RaterBook, RaterSetup,
+    RelayOrder, ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
     checks::{ChecksOrder, OwnCommandOrder, own_command_setup},
     publish::{FetchOrder, PushOrder},
     reads_the_source,
@@ -242,6 +242,9 @@ struct LiveExecutor {
     /// The machines whose room holds an Item's start (bounded resources,
     /// `dispatch::room_holds`).
     room_holds: watch::Sender<BTreeSet<HostName>>,
+    /// The Items whose QA server the state wants (bounded resources Task 11,
+    /// `qa_port::qa_servers_wanted`).
+    qa_servers: watch::Sender<BTreeSet<ItemId>>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -346,6 +349,7 @@ impl Batches {
         let (holding, repos) = watch::channel(repos_in_use(store.state()));
         let (holding_room, room_holds) =
             watch::channel(crate::domain::dispatch::room_holds(store.state()));
+        let (serving_qa, qa_servers) = watch::channel(self.qa_servers(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -356,6 +360,7 @@ impl Batches {
                 write_guard: self.write_guard,
                 repos,
                 room_holds,
+                qa_servers,
             },
             results.clone(),
             received,
@@ -373,7 +378,18 @@ impl Batches {
             setups: setting_up,
             repos: holding,
             room_holds: holding_room,
+            qa_servers: serving_qa,
         });
+    }
+
+    /// The Items of `state` whose QA server the engine keeps (`qa_port::qa_servers_wanted`);
+    /// none under the write guard, where none starts.
+    fn qa_servers(&self, state: &HudState) -> BTreeSet<ItemId> {
+        if self.write_guard {
+            BTreeSet::new()
+        } else {
+            crate::domain::qa_port::qa_servers_wanted(state)
+        }
     }
 
     /// The Workers of `state` the executor's agents poll follows: every Item's; none under the
@@ -439,6 +455,7 @@ impl Batches {
                 &executor.room_holds,
                 crate::domain::dispatch::room_holds(state),
             );
+            tell_if_changed(&executor.qa_servers, self.qa_servers(state));
         }
     }
 
@@ -1057,6 +1074,10 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         Work::Qa { item, url, sha } => {
             qa_order(store, &item, url, sha).map(|order| WorkCommand::Qa(Box::new(order)))
         }
+        serve @ Work::ServeQa { .. } => {
+            qa_serve_order(store, serve).map(|order| WorkCommand::ServeQa(Box::new(order)))
+        }
+        Work::StopQa { item } => Some(WorkCommand::StopQa(item)),
         Work::RunQa { item, question, at } => qa_run_order(store, &item, question, at)
             .map(|order| WorkCommand::QaRun(Box::new(order))),
         Work::CheckQaReady { item, question, at } => qa_ready_order(store, &item, question, at)
@@ -1105,6 +1126,41 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         tracing::warn!("a Worker's work names no Item or Worker the store holds: dropped");
     }
     order
+}
+
+/// The [`QaServeOrder`] of a [`Work::ServeQa`] (bounded resources, Task 11): the dev server
+/// the change's QA runs (`qa_port::qa_server_of`, a touched Part's, else the whole
+/// repository's), its command and environment on the QA port; none without a dev server.
+fn qa_serve_order(store: &Store, work: Work) -> Option<QaServeOrder> {
+    let Work::ServeQa {
+        item,
+        host,
+        worktree,
+        port,
+        sha,
+        env,
+    } = work
+    else {
+        return None;
+    };
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(&item)?;
+    let repo = it.repo_name()?;
+    let setup = setup_of(state, inbox, repo.as_str());
+    let parts = crate::domain::dispatch::qa_parts(state, inbox, it, &sha);
+    let at = crate::domain::qa_port::qa_server_of(&setup, &parts)?;
+    Some(QaServeOrder {
+        argv: crate::domain::qa_port::qa_server_argv(&at.server, port),
+        env: crate::domain::qa_port::qa_server_env(&env, port),
+        start_timeout: at.server.start_timeout(),
+        part: at.part,
+        item,
+        repo,
+        host,
+        worktree,
+        port,
+        sha,
+    })
 }
 
 /// The [`ChecksOrder`] of Item `item`'s change at `sha` (P1 Task 9): its repository, its

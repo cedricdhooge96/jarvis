@@ -19,7 +19,8 @@
 //!   while the Worker waits at its card: the same session is resumed with
 //!   [`relay::qa_wait_text`] and [`restart_words`] (issue #86's way: the Worker acts, commits
 //!   nothing and ends its turn with a short reply), the card [`QaReady::Restarting`]. That turn's
-//!   end ([`after_restart`]) checks again.
+//!   end ([`after_restart`]) checks again. A QA the engine serves (bounded resources, Task 11)
+//!   stops its QA server first ([`Work::StopQa`]), so the session finds the port free.
 //!
 //! The check is a read: the pause, the usage hold and the write guard let it pass. Under the
 //! write guard a restart is the line [`WOULD_RESTART`] and nothing is sent.
@@ -484,6 +485,9 @@ pub(crate) fn take_restart(
     if !waits || ready.as_ref().is_some_and(QaReady::in_flight) {
         return Err(WORKER_BUSY);
     }
+    // Bounded resources, Task 11: the engine's QA server stops first, so the session's restart
+    // finds the card's port free.
+    let stops = super::checks::engine_serves_qa(it);
     let it = next.items.get_mut(item).ok_or(NO_CHECK)?;
     if guarded {
         it.add_line(now, WOULD_RESTART.to_owned());
@@ -522,7 +526,11 @@ pub(crate) fn take_restart(
     worker.state = WorkerState::Working;
     worker.delivered = true;
     worker.answers_at_qa = true;
-    let work: Vec<Work> = pending_work(item, worker, false).into_iter().collect();
+    let stop = stops.then(|| Work::StopQa { item: item.clone() });
+    let work: Vec<Work> = stop
+        .into_iter()
+        .chain(pending_work(item, worker, false))
+        .collect();
     it.next = Some(RESTARTING.to_owned());
     it.add_line(now, RESTART_SENT.to_owned());
     if let Some(question) = next.questions.get_mut(id) {

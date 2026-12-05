@@ -218,6 +218,11 @@ pub(crate) enum HelperRequest {
         argv: Vec<String>,
         /// A clone of the last `clones` reply, or a folder inside one.
         cwd: PathBuf,
+        /// Values set in the program's environment, over the helper's own (bounded resources,
+        /// Task 11: the engine's QA server, `PORT` and the Setup's `serverEnv`). An optional
+        /// field: a helper before it reads the frame without it.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
     },
     /// Installs `tool` with its official installer (user-flow P5, D8, P5-R15): the helper's own
     /// recipe, stdin closed. Answered with `out` frames, then one `exit` with its tail.

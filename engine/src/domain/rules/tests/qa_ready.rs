@@ -213,6 +213,33 @@ fn opening_the_card_checks_again_and_not_twice_at_once() {
     );
 }
 
+/// Bounded resources Task 11: a QA the engine serves stops its QA server first, so the
+/// session's restart finds the card's port free; a QA the session served stops nothing.
+#[test]
+fn restart_of_an_engine_served_qa_stops_its_qa_server_first() {
+    let (state, inbox, _) = checked(QaReadyRead::Answered {
+        status: 500,
+        with_session: true,
+    });
+    let stops = |state: &HudState| {
+        let patch = taken_patch(state, &inbox, &id(RESTART_DOC), &command("restartQaServer"));
+        let first = patch.work.first().cloned();
+        (
+            matches!(first, Some(Work::StopQa { item }) if item == item_id(ITEM)),
+            patch.work.len(),
+        )
+    };
+    let mut served = state.clone();
+    served
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .add_line(&now(), crate::domain::checks::qa_server_line(SHA));
+
+    assert_eq!(stops(&served), (true, 2));
+    assert_eq!(stops(&state), (false, 1));
+}
+
 /// Acceptance: the restart button works while the Worker waits.
 #[test]
 fn restart_resumes_the_waiting_worker_and_its_reply_checks_again() {
