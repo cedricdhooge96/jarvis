@@ -1102,7 +1102,9 @@ fn a_kill_between_the_relays_stop_and_resume_runs_it_once() {
 fn a_kill_after_the_copy_printed_its_id_adopts_it() {
     let site = Site::new();
     let fake = fake();
-    let engine = allowed(&site, &fake, None);
+    let mut engine = allowed(&site, &fake, None);
+    let stored = engine.until(|frame| item(frame, "acme-demo-17")["worker"]["pending"].is_object());
+    let stored = item(&stored, "acme-demo-17")["worker"]["id"].clone();
     logged_until(&site, |site| !resumes(site).is_empty());
     // The engine dies before the copy's `Resumed` lands.
     let helper = helper_of(&engine);
@@ -1122,15 +1124,17 @@ fn a_kill_after_the_copy_printed_its_id_adopts_it() {
         resumes(&site)
     );
     // The copy's turn end stops its session (bounded resources, Task 12), so "not stopped" is
-    // no row state any more: the one `--resume` above and the Worker's id being the copy's
-    // show it was adopted, never stopped as a stray and resumed again.
+    // no row state any more: the Worker's id is the copy's, not the stored row's, and is the
+    // one gh-17 row besides the stored one.
+    let worker = item(&done, "acme-demo-17")["worker"]["id"].clone();
+    assert_ne!(worker, stored, "the copy is adopted, not the stored row");
     let rows = testkit::workers::read_rows(site.claude_config()).unwrap();
     let copies: Vec<&Value> = rows
         .iter()
-        .filter(|row| row["id"] == item(&done, "acme-demo-17")["worker"]["id"])
+        .filter(|row| row["name"] == "gh-17" && row["id"] != stored)
         .collect();
     assert_eq!(copies.len(), 1, "{rows:#?}");
-    assert_eq!(copies[0]["name"], "gh-17", "{rows:#?}");
+    assert_eq!(copies[0]["id"], worker, "{rows:#?}");
 }
 
 /// Ruling P5-R53: a host lost right after a first hand-out's `--resume` ran, before the
@@ -1173,11 +1177,12 @@ fn a_host_lost_after_a_first_resume_ran_adopts_its_copy_on_the_retry() {
     assert_eq!(item(&done, "acme-demo-17")["worker"]["id"], copy);
     let rows = testkit::workers::read_rows(site.claude_config()).unwrap();
     // The copy's turn end stops its session (bounded resources, Task 12): its row is no proof
-    // of an adoption; the Worker's id above and the one `--resume` are.
-    assert!(
-        rows.iter().any(|row| row["id"] == copy),
-        "the copy is adopted, not replaced: {rows:#?}"
-    );
+    // of an adoption; the Worker's id above, the one `--resume` and no other copy row are.
+    let others = rows
+        .iter()
+        .filter(|row| row["name"] == "gh-17" && row["id"] != stored)
+        .count();
+    assert_eq!(others, 1, "the copy is adopted, not replaced: {rows:#?}");
 }
 
 /// Review of 09b944b9, M1: a host lost before a first hand-out's `--resume` ran (here during

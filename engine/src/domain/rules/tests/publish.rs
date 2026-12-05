@@ -308,7 +308,7 @@ fn qa_pass_then_publish() {
 
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
 
-    assert_eq!(patch.work, vec![push()]);
+    assert_eq!(patch.work, vec![push(), turn_end_stop()]);
     let open = apply_at(&patch.state.unwrap(), &inbox, &pushed(landed())).unwrap();
     let (_, _, _, _, body) = open_of(&open);
     assert_eq!(

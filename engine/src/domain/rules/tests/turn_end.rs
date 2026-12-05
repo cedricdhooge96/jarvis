@@ -132,7 +132,7 @@ fn a_session_that_serves_a_preview_is_not_stopped() {
 }
 
 #[test]
-fn a_session_that_serves_the_qa_by_its_own_message_is_not_stopped() {
+fn a_session_that_serves_the_qa_by_its_own_message_is_not_stopped_when_its_card_opens() {
     // Ruling R15: a dev command with no port word keeps the session path (`qa-serve:`).
     let (state, inbox) = serving_qa();
     let qa = "Ready for a hand test.\nQA: http://127.0.0.1:4110/sign-in @ 4f2c1ab";
@@ -146,6 +146,34 @@ fn a_session_that_serves_the_qa_by_its_own_message_is_not_stopped() {
             .values()
             .any(|line| line == &qa_serve_line("4f2c1ab"))
     );
+}
+
+#[test]
+fn a_session_that_serves_its_own_qa_is_not_stopped_while_its_card_is_open() {
+    // Ruling R21: its QA card is open (`next` waits for the user's QA), so it may be asked to
+    // restart its server: no result line stops it.
+    let (mut state, inbox) = serving_qa();
+    state.items.get_mut(&item_id(ITEM)).unwrap().next =
+        Some(crate::domain::relay::WAITS_FOR_YOUR_QA.to_owned());
+
+    for text in [READY_TAIL, QUESTION] {
+        let patch = lands(&state, &inbox, text);
+
+        assert_eq!(bare_stops(&patch.work), 0, "{text}: {:?}", patch.work);
+    }
+}
+
+#[test]
+fn a_session_that_served_its_own_qa_is_stopped_at_a_later_result_line() {
+    // Ruling R21: the card is answered (`next` is no longer the card's): the session stops at
+    // its next end, a review's fix round `FIXED:` as a `READY:`.
+    let (state, inbox) = serving_qa();
+
+    for text in [READY_TAIL, "Fixed it.\nFIXED: 4b5c6d7"] {
+        let patch = lands(&state, &inbox, text);
+
+        assert_eq!(bare_stops(&patch.work), 1, "{text}: {:?}", patch.work);
+    }
 }
 
 #[test]

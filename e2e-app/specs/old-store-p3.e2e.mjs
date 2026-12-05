@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { OLD_STORE_P3_CAUSE, OLD_STORE_P3_WORKER } from "../scenarios.mjs";
 import { batchOf, bgStarts, claudeLog, closeSettings, openRepository, openSettings, readStore as store, waitForItem, waitInPage, waitUntil } from "../support.mjs";
 
@@ -75,7 +78,12 @@ describe("an old store in the app: a schema-8 store opens with its moved values 
   it("blocks acme-demo-20 'hand-off is now Research', on Research, and stops its cause Agent", async () => {
     const item = await waitForItem("acme-demo-20", (found) => found.class === "blocked", { message: "acme-demo-20 blocked" });
     expect(item).toMatchObject({ flow: "research", next: "hand-off is now Research" });
-    await waitUntil(() => claudeLog().some(({ argv }) => argv[1] === "stop"), { timeout: 60_000, message: "the cause Agent stopped" });
+    // A Worker's turn end stops its own session too (bounded resources, Task 12): only the cause Agent's id counts.
+    const causeIds = JSON.parse(readFileSync(join(process.env.JARVIS_E2E_CLAUDE_CONFIG, "fake-agents.json"), "utf8"))
+      .filter((row) => row.name === OLD_STORE_P3_CAUSE)
+      .map((row) => row.id);
+    expect(causeIds).not.toEqual([]);
+    await waitUntil(() => claudeLog().some(({ argv }) => argv[1] === "stop" && causeIds.includes(argv[2])), { timeout: 60_000, message: "the cause Agent stopped" });
     expect(bgStarts(OLD_STORE_P3_CAUSE)).toHaveLength(1);
     await expect($("[data-testid='hex-acme-demo-20']")).toBeDisplayed();
   });

@@ -1344,31 +1344,41 @@ pub(crate) const STOPPED_THE_IDLE_SESSION: &str = "stopped the idle agent sessio
 
 /// Whether the session of `item`'s Worker serves its QA now, so no turn end stops it (bounded
 /// resources, Task 12; fact F1: `claude stop` keeps a session's background shells, but the
-/// session could not answer a restart): it serves the plan's production preview or more
-/// instances ([`qa_preview::serves_the_plans_mode`]), or the QA is its own, a `qa-serve:`
+/// session could not answer a restart). Two cases. It serves the plan's production preview or
+/// more instances ([`qa_preview::serves_the_plans_mode`]). Or the QA is its own, a `qa-serve:`
 /// message's (ruling R15: a dev command with no port word, or an old store's;
-/// [`checks::qa_serving`] with no engine start, [`checks::engine_serves_qa`]).
+/// [`checks::qa_serving`] with no engine start, [`checks::engine_serves_qa`]) and its QA card
+/// is open (ruling R21: `next` [`WAITS_FOR_YOUR_QA`]), or the line that ends the turn opens it
+/// (`opens_the_card`: its `QA:` line). After the card's answer the session is stopped at its
+/// next result line.
 #[must_use]
-pub(super) fn serves_qa_from_its_session(item: &Item) -> bool {
+pub(super) fn serves_qa_from_its_session(item: &Item, opens_the_card: bool) -> bool {
     qa_preview::serves_the_plans_mode(item)
-        || (checks::qa_serving(item) && !checks::engine_serves_qa(item))
+        || (checks::qa_serving(item)
+            && !checks::engine_serves_qa(item)
+            && (opens_the_card || item.next.as_deref() == Some(WAITS_FOR_YOUR_QA)))
 }
 
 /// The stop of the session of Item `id`'s Worker whose turn ended with a result line (bounded
-/// resources, Task 12): `was` the Item before the line, `item` after it. An idle session holds
-/// memory for nothing, and the next round resumes it by its `session_id` as before, so the
-/// Worker keeps its id and its session. `None` while a resume is in flight
-/// (`worker.pending`), for a Worker held On Hold (its continue resumes it), and for a session
-/// that serves QA ([`serves_qa_from_its_session`], judged before the line: the QA it serves
-/// needs it). The caller adds the other cases: no usage cut, no open permission card, no
-/// restart or resume among the commit's work.
+/// resources, Task 12): `was` the Item before the line, `item` after it, `opens_the_card`
+/// whether the line is the `QA:` line that opens its QA card. An idle session holds memory for
+/// nothing, and the next round resumes it by its `session_id` as before, so the Worker keeps
+/// its id and its session. `None` while a resume is in flight (`worker.pending`), for a Worker
+/// held On Hold (its continue resumes it), and for a session that serves QA
+/// ([`serves_qa_from_its_session`], judged before the line: the QA it serves needs it). The
+/// caller adds the other cases: no usage cut, no open permission card, no restart or resume
+/// among the commit's work.
 #[must_use]
-pub(super) fn turn_end_stop(id: &ItemId, was: &Item, item: &Item) -> Option<Work> {
+pub(super) fn turn_end_stop(
+    id: &ItemId,
+    (was, item): (&Item, &Item),
+    opens_the_card: bool,
+) -> Option<Work> {
     let worker = item
         .worker
         .as_ref()
         .filter(|worker| worker.pending.is_none() && !worker.held)?;
-    if serves_qa_from_its_session(was) {
+    if serves_qa_from_its_session(was, opens_the_card) {
         return None;
     }
     worker.id.clone().map(|job| Work::Stop {

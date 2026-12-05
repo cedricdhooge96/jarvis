@@ -45,7 +45,8 @@
 //! `QA:`, `FIXED:`, `QUESTION:` or `BLOCKED:` end lands with one [`Work::Stop`] of its job, after
 //! the queue's delivery ([`commands::turn_end_stop`]); the next round resumes it by its
 //! sessionId as before. Not for a usage cut, an open permission card, a resume in flight, nor a
-//! session that serves QA ([`commands::serves_qa_from_its_session`]).
+//! session that serves QA ([`commands::serves_qa_from_its_session`]: a preview, or its own QA card
+//! open, ruling R21).
 //!
 //! The Review step (user-flow P2 Task 7, `review`): the checks' pass sends [`Work::RunReview`]
 //! (none set: skipped; under the write guard a "would review" line), and
@@ -11319,18 +11320,16 @@ impl WorkerRead<'_> {
         true
     }
 
-    /// Whether the turn that ended with the last text `text` ended on a Worker's result line
-    /// that stops its session (bounded resources, Task 12): the Item's own Worker (no Agent), a
+    /// The result line the turn that ended with the last text `text` ended on, when it stops
+    /// its session (bounded resources, Task 12): the Item's own Worker (no Agent), a
     /// result line ([`WorkerResult::parse`]) that is no reply at its open QA card
     /// ([`replies_at_its_card`]) and no usage cut (the agent tool's own message, or a
     /// `BLOCKED: usage limit`: the Worker is resumed after the reset).
-    fn ends_on_a_result(&self, text: &str) -> bool {
+    fn ends_on_a_result(&self, text: &str) -> Option<WorkerResult> {
         if self.worker.role.is_some() || usage_hold::cut_at_the_limit(text) {
-            return false;
+            return None;
         }
-        let Some(result) = WorkerResult::parse(text) else {
-            return false;
-        };
+        let result = WorkerResult::parse(text)?;
         let at_its_card = self.worker.answers_at_qa
             && self
                 .state
@@ -11338,7 +11337,7 @@ impl WorkerRead<'_> {
                 .get(self.id)
                 .is_some_and(|item| replies_at_its_card(item, Some(&result)));
         let limit = matches!(&result, WorkerResult::Blocked(reason) if usage_hold::reports_the_limit(reason));
-        !at_its_card && !limit
+        (!at_its_card && !limit).then_some(result)
     }
 
     /// `patch`, the commit of a turn that ended on a result line ([`Self::ends_on_a_result`]),
@@ -11347,7 +11346,7 @@ impl WorkerRead<'_> {
     /// the Item's permission cards is open (the call it holds is the user's to decide), nor
     /// when the commit already stops, restarts or resumes the Worker (an escalation, a send-back,
     /// a delivery, the checks' own message): those carry the session on.
-    fn stopped_at_turn_end(&self, mut patch: Patch) -> Patch {
+    fn stopped_at_turn_end(&self, mut patch: Patch, result: &WorkerResult) -> Patch {
         let carried_on = patch.work.iter().any(|work| {
             matches!(
                 work,
@@ -11370,7 +11369,9 @@ impl WorkerRead<'_> {
             .items
             .get(self.id)
             .zip(self.item_after(&patch))
-            .and_then(|(was, item)| turn_end_stop(self.id, was, item));
+            .and_then(|pair| {
+                turn_end_stop(self.id, pair, matches!(result, WorkerResult::Qa { .. }))
+            });
         patch.work.extend(stop);
         patch
     }
@@ -11607,14 +11608,13 @@ impl WorkerRead<'_> {
             // The result rule first, then the queue (spec §4): a tail with nothing new still
             // delivers what waits.
             let landed = self.ended(text, row);
-            let result_ends_it = landed.is_some() && self.ends_on_a_result(text);
+            let result_ends_it = landed.as_ref().and_then(|_| self.ends_on_a_result(text));
             let patch = self.delivered(landed.unwrap_or_default(), row, tail);
             // The stop comes after the delivery: a bare stop among the work would read as a
             // restart, and the queue would wait.
-            let patch = if result_ends_it {
-                self.stopped_at_turn_end(patch)
-            } else {
-                patch
+            let patch = match &result_ends_it {
+                Some(result) => self.stopped_at_turn_end(patch, result),
+                None => patch,
             };
             return Some(patch).filter(|patch| *patch != Patch::default());
         }
