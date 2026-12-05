@@ -1513,6 +1513,19 @@ pub struct StartFacts {
     pub(crate) design_rounds: Vec<design::Round>,
 }
 
+impl StartFacts {
+    /// The docs whose attachments the start stages, each under its id: its taken answers' and
+    /// its message's with an attachment (`work::workers`' fill; the record names each folder,
+    /// `log_purge::made_by`).
+    pub(crate) fn attachment_docs(&self) -> impl Iterator<Item = &InboxId> {
+        self.answers
+            .iter()
+            .chain(&self.message)
+            .filter(|answer| !answer.attachments.is_empty())
+            .filter_map(|answer| answer.doc.as_ref())
+    }
+}
+
 /// The [`StartFacts`] of Item `id` with `port` (a `Work::Dispatch`'s), with the taken answers
 /// to its rating `choice`s and, for a [`StartKind::Branch`] `kind`, its `message` doc; none
 /// when the state holds no such Item.

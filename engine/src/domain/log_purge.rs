@@ -7,7 +7,9 @@
 //! start, a resume copy, a relay copy: user-flow P2 Task 10), whose rows the clean up stops and
 //! removes (`clean_up::session_ids`); since schema 12 (bounded resources, Task 2) also when the
 //! record was made (`made_at`), its keep (`kept_at`), the Item's own branch and each helper
-//! stage folder (`stages`). [`made_by`] writes a name before the thing it names is made: it runs
+//! stage folder (`stages`: the plan's, the QA run's, the design check's and, final review I6,
+//! each inbox doc's attachment folder a start or resume stages). [`made_by`] writes a name
+//! before the thing it names is made: it runs
 //! last in `rules::held_out`, so a [`Work`] that starts, resumes or pins a worktree, or stages a
 //! folder, makes or refreshes the record in the commit that hands the work out (never for work a
 //! pause, the usage hold or an Ask me card holds: that is named when it leaves them), and a
@@ -41,6 +43,8 @@
 //! deletes, in the worktree's slug folder, only each named session's file and its own folder
 //! (`helper::transcript`).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::HudState;
@@ -48,10 +52,11 @@ use super::agents::is_claude_id;
 use super::clean_up;
 use super::guard::WOULD;
 use super::host::HostName;
-use super::ids::{ItemId, RepoName, Timestamp};
+use super::ids::{InboxId, ItemId, RepoName, Timestamp};
+use super::inbox::InboxDoc;
 use super::item::Item;
 use super::rules::{Patch, Work};
-use super::worker::{Role, StartKind, WorkerName};
+use super::worker::{self, Role, StartKind, WorkerName};
 use super::{design_check, planner, qa_run};
 
 /// How many days a session's log is kept after its worktree's clean up.
@@ -231,7 +236,12 @@ pub(crate) fn closed(state: &mut HudState, id: &ItemId, name: &WorkerName, at: u
 /// holds is named when it leaves them. The commit is written before the work runs, so a start
 /// that fails, or a restart that cuts it off, still leaves its name. `state` is the state the
 /// commit is made on, the one `patch` leaves when it holds none.
-pub(crate) fn made_by(state: &HudState, patch: &mut Patch, now: &Timestamp) {
+pub(crate) fn made_by(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    patch: &mut Patch,
+    now: &Timestamp,
+) {
     if patch.work.is_empty() {
         return;
     }
@@ -239,7 +249,7 @@ pub(crate) fn made_by(state: &HudState, patch: &mut Patch, now: &Timestamp) {
     let after = patch.state.as_ref().unwrap_or(state);
     let mut logs = after.session_logs.clone();
     for work in &patch.work {
-        made(&mut logs, after, work, now_ms);
+        made(&mut logs, (after, inbox), work, now_ms);
     }
     if logs != after.session_logs {
         let mut next = after.clone();
@@ -257,10 +267,20 @@ pub(crate) fn made_by(state: &HudState, patch: &mut Patch, now: &Timestamp) {
 /// start's own role (a start), as [`session_of`] names it. A stage folder is attached to the
 /// worktree of the Worker or Agent that reads it: the plan's folder, the QA run's folder and the
 /// design check's folders to the Item's Worker, the design copies of a design Agent's start to
-/// that Agent.
-fn made(logs: &mut Vec<SessionLogs>, state: &HudState, work: &Work, now_ms: u64) {
+/// that Agent. An inbox doc's attachment folder (`<inbox id>`, final review I6, Ruling R23) to
+/// the Worker or Agent whose start or resume stages it: each answer and message doc with
+/// attachments a start carries (`worker::start_facts`), and each such doc a resume delivers.
+/// So the clean up of that record unstages it on the Item's machine, and the sweep names it.
+fn made(
+    logs: &mut Vec<SessionLogs>,
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    work: &Work,
+    now_ms: u64,
+) {
     match work {
-        Work::Dispatch { item, kind, .. } => {
+        Work::Dispatch {
+            item, kind, port, ..
+        } => {
             let Some(found) = state.items.get(item) else {
                 return;
             };
@@ -283,8 +303,30 @@ fn made(logs: &mut Vec<SessionLogs>, state: &HudState, work: &Work, now_ms: u64)
             if plan_taken {
                 stage(record, planner::plan_folder(item));
             }
+            if let Some(facts) = worker::start_facts(state, inbox, item, *port, kind) {
+                for doc in facts.attachment_docs() {
+                    stage(record, doc.as_str().to_owned());
+                }
+            }
         }
-        Work::Resume { item, .. } | Work::Relay { item, .. } => {
+        Work::Resume { item, docs, .. } => {
+            let Some(found) = state.items.get(item) else {
+                return;
+            };
+            if let Some(worker) = &found.worker
+                && let Some(record) = record_of(logs, (item, found), worker.role, now_ms)
+            {
+                let staged = docs.iter().filter(|doc| {
+                    inbox
+                        .get(*doc)
+                        .is_some_and(|doc| !doc.attachments().is_empty())
+                });
+                for doc in staged {
+                    stage(record, doc.as_str().to_owned());
+                }
+            }
+        }
+        Work::Relay { item, .. } => {
             let Some(found) = state.items.get(item) else {
                 return;
             };
@@ -294,7 +336,7 @@ fn made(logs: &mut Vec<SessionLogs>, state: &HudState, work: &Work, now_ms: u64)
         }
         Work::Stop {
             then: Some(then), ..
-        } => made(logs, state, then, now_ms),
+        } => made(logs, (state, inbox), then, now_ms),
         Work::RunQa { item, at, .. } => {
             if let Some(found) = state.items.get(item)
                 && let Some(record) = record_of(logs, (item, found), None, now_ms)
@@ -543,6 +585,16 @@ mod tests {
         work: &[Work],
         change: impl FnOnce(&mut HudState),
     ) -> HudState {
+        noted_in(before, &BTreeMap::new(), work, change)
+    }
+
+    /// [`noted_with`] with the inbox `inbox`.
+    fn noted_in(
+        before: &HudState,
+        inbox: &BTreeMap<InboxId, InboxDoc>,
+        work: &[Work],
+        change: impl FnOnce(&mut HudState),
+    ) -> HudState {
         let mut next = before.clone();
         change(&mut next);
         let mut patch = Patch {
@@ -550,7 +602,7 @@ mod tests {
             work: work.to_vec(),
             ..Patch::default()
         };
-        made_by(before, &mut patch, &at(NOW));
+        made_by(before, inbox, &mut patch, &at(NOW));
         patch.state.unwrap()
     }
 
@@ -897,6 +949,77 @@ mod tests {
             Some(serde_json::from_value::<WorkPlan>(json!({"text": "the plan"})).unwrap());
         let held = noted_with(&unapproved, &[dispatch(None)], |_| {});
         assert_eq!(held.session_logs[0].stages, Vec::<String>::new());
+    }
+
+    /// Final review I6 (Ruling R23): each inbox doc's attachment folder (`<inbox id>`) that a
+    /// start or a resume stages is named by the record of the Worker that reads it, so its
+    /// clean up unstages it on the Item's machine and the sweep names it. A doc with no
+    /// attachment stages nothing.
+    #[test]
+    fn a_docs_attachment_folder_is_recorded_where_it_is_staged() {
+        let message = |id: &str, attached: bool| {
+            let mut doc: serde_json::Value =
+                serde_json::from_str(include_str!("../../../fixtures/samples/inbox-message.json"))
+                    .unwrap();
+            doc["item"] = json!("acme-demo-7");
+            if attached {
+                doc["attachments"] = json!([{"id": "a1b2", "name": "log.txt",
+                    "contentType": "text/plain", "sizeBytes": 12}]);
+            }
+            (
+                InboxId::new(id).unwrap(),
+                serde_json::from_value::<InboxDoc>(doc).unwrap(),
+            )
+        };
+        let inbox = BTreeMap::from([
+            message("1793534400000-message-m1", true),
+            message("1793534400001-message-m2", false),
+        ]);
+        let branch_start = |doc: &str| Work::Dispatch {
+            item: item_id("acme-demo-7"),
+            port: None,
+            stored: None,
+            orphan: false,
+            kind: StartKind::Branch {
+                branch: "feat/7".to_owned(),
+                text: "Look at the log.".to_owned(),
+                doc: Some(InboxId::new(doc).unwrap()),
+                fork: None,
+            },
+        };
+        let started = noted_in(
+            &with(None),
+            &inbox,
+            &[branch_start("1793534400000-message-m1")],
+            |_| {},
+        );
+        assert_eq!(
+            started.session_logs[0].stages,
+            vec!["1793534400000-message-m1"]
+        );
+        let bare = noted_in(
+            &with(None),
+            &inbox,
+            &[branch_start("1793534400001-message-m2")],
+            |_| {},
+        );
+        assert_eq!(bare.session_logs[0].stages, Vec::<String>::new());
+
+        let resume = Work::Resume {
+            item: item_id("acme-demo-7"),
+            session_id: "s-7".to_owned(),
+            text: String::new(),
+            since: None,
+            rule: None,
+            docs: inbox.keys().cloned().collect(),
+            orphan: false,
+        };
+        let resumed = noted_in(&with(Some(worker("s-7", None))), &inbox, &[resume], |_| {});
+        assert_eq!(resumed.session_logs[0].name, "gh-7");
+        assert_eq!(
+            resumed.session_logs[0].stages,
+            vec!["1793534400000-message-m1"]
+        );
     }
 
     #[test]
