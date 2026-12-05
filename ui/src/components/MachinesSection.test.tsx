@@ -126,6 +126,26 @@ const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-host=
 const reasons = () => [...document.querySelectorAll<HTMLElement>("[data-part=host-reasons] li")].map((item) => item.textContent);
 const hostsSets = (sent: readonly Request[]) => sent.flatMap((request) => (request.type === "hosts.set" ? [request.hosts] : []));
 
+describe("Settings, Machines: the resource panel (board 3.13)", () => {
+  test("the switch shows the resource panel in place of the cards, and back", async () => {
+    const resources = { resources: [{ kind: "unknown" as const, host: "This PC" }], items: [], callHolds: [], now: 0 };
+    render(<Hosts role="remote" hosts={[LOCAL]} candidates={[]} send={recordingSend().send} onNotice={() => {}} resources={resources} />);
+    const view = screen.getByRole("radiogroup", { name: "Machines view" });
+    expect(within(view).getByRole("radio", { name: "Machine cards" }).getAttribute("aria-checked")).toBe("true");
+    expect(document.querySelector("[data-part=resources]")).toBeNull();
+
+    await userEvent.click(within(view).getByRole("radio", { name: /Resources/ }));
+    expect(document.querySelector('[data-part=resource-machine][data-machine="This PC"] [data-part=unreachable]')?.textContent).toBe("Jarvis cannot reach this machine");
+    expect(document.querySelector("[data-machine=\"This PC\"][data-part=machine-tick]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Re-check all" })).toBeNull();
+    expect(screen.getByText("What Jarvis made on each machine, and what it finds there. This panel only reports. It removes nothing.")).toBeTruthy();
+
+    await userEvent.click(within(view).getByRole("radio", { name: /Machine cards/ }));
+    expect(document.querySelector("[data-part=resources]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Re-check all" })).toBeTruthy();
+  });
+});
+
 describe("Settings, Machines: the same cards as the first launch (board 3.9)", () => {
   const machine = (name: string) => document.querySelector<HTMLElement>(`[data-machine="${name}"]`)!;
 
@@ -944,7 +964,8 @@ describe("on a remote client", () => {
     mountRemote();
     // Help's About (issue #6) reads, so a remote tab has it too.
     const controls = [...section().querySelectorAll<HTMLElement>("button:not([data-action=toggle-help]), input, textarea")].filter((control) => control.closest("dialog") === null && !(control as HTMLInputElement).disabled);
-    expect(controls.map((control) => control.dataset["action"])).toEqual(["rescan-all", "toggle-host", "rescan-host", "toggle-host", "rescan-host"]);
+    // Board 3.13's switch first: the resource panel only reports, so a remote tab reads it too.
+    expect(controls.map((control) => control.dataset["action"] ?? control.textContent)).toEqual(["Machine cards ✓", "Resources", "rescan-all", "toggle-host", "rescan-host", "toggle-host", "rescan-host"]);
     // Each machine's tick shows, and takes no press.
     expect([...section().querySelectorAll<HTMLInputElement>("[data-action=tick-machine]")].map((box) => box.disabled)).toEqual([true, true]);
     expect(section().querySelector("[data-action=open-add-ssh]")).toBeNull();

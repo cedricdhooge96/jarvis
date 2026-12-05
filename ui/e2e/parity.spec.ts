@@ -3396,6 +3396,114 @@ for (const viewport of PARITY_VIEWPORTS) {
 }
 
 /*
+ * Bounded resources Task 14 (board 3.13, approved 4 Dec): Settings › Machines › Resources, what Jarvis made on each
+ * machine and what the sweep finds there (the parity fixture's `resources`). This machine has a thing in each of the
+ * seven groups (a kept worktree, a thing not in the record, a leftover), build-box is read with one kept worktree, no
+ * Docker and its free disk under the floor (its room line red, and why), and nas is unknown on a dashed red edge. The
+ * panel holds no button: it only reports. A model call of no Item that waits for a model place (`callHolds`, Ruling R11)
+ * shows under its machine with board 0.1's MODEL PLACE in the held word. Each viewport saves `resources-<n>.png`, the
+ * page a screenful at a time from its top (board 3.13's phone frames), and `resources-model-calls.png`.
+ */
+const RESOURCE_HOSTS: HostView[] = [
+  { ...HOSTS[0]!, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: false } },
+  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: true } },
+  {
+    ...LOCAL_HOST,
+    name: "nas",
+    kind: { type: "ssh", alias: "nas" },
+    state: { type: "unreachable", since: "2026-10-29T18:02:00.000Z", reason: "ssh: connect to host nas port 22: Connection timed out" },
+    probe: null,
+    auth: null,
+    clones: [],
+    cloneRoots: [],
+  },
+];
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the resource panel of board 3.13 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("each machine's groups in the board's order, its room line, an unknown machine, and no button", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", RESOURCE_HOSTS);
+      await openSettings(page, "hosts");
+      const dialog = page.locator("[data-part=settings-dialog]");
+      const section = dialog.locator("[data-part=hosts]");
+      await section.getByRole("radio", { name: /Resources/ }).click();
+      await expect(section.getByText("What Jarvis made on each machine, and what it finds there. This panel only reports. It removes nothing.")).toBeVisible();
+      const panel = section.locator("[data-part=resources]");
+      await expect(panel.locator("[data-part=resources-read]")).toHaveText(/^Read \d\d:\d\d · Jarvis reads each machine again every 15 min$/);
+      const machine = (name: string) => panel.locator(`[data-part=resource-machine][data-machine="${name}"]`);
+      await expect(machine("This machine").locator("[data-part=group-label]")).toHaveText([
+        "Sessions · 2",
+        "Worktrees · 3 · 4.6 GB",
+        "Servers and ports · 2",
+        "Processes in worktrees · 2",
+        "Containers · 1",
+        "Not in Jarvis's record · 2",
+        "Leftovers · 1",
+      ]);
+      await expect(machine("This machine").locator("[data-part=room]")).toHaveText("Room120 GB free · 9.1 GB memory free");
+      // Board 3.13's cyan word on a session at work; the kept worktree's chip, size and folder.
+      await expect(machine("This machine").locator("[data-group=sessions] [data-part=word]").first()).toHaveCSS("color", "rgb(79, 216, 255)");
+      const kept = machine("This machine").locator('[data-group=worktrees] [data-line="gh-206"]');
+      await expect(kept.locator("[data-part=chip]")).toHaveText("kept · 16 days");
+      await expect(kept.locator("[data-part=size]")).toHaveText("2.3 GB");
+      await expect(kept.locator("[data-part=path]")).toHaveText("/home/user/src/demo/.claude/worktrees/gh-206");
+      await expect(machine("This machine").locator("[data-group=unnamed] [data-part=group-note]")).toHaveText("Listed only. Jarvis never removes a thing that its record does not name.");
+      await expect(machine("This machine").locator("[data-group=leftovers] [data-part=chip]")).toHaveText("ended 2 days ago");
+      // build-box: its free disk under the floor in red, and why; each empty group in the board's words.
+      await expect(machine("build-box").locator("[data-part=room-disk]")).toHaveCSS("color", RED);
+      await expect(machine("build-box").locator("[data-part=room-note]")).toHaveText("Free disk is under the floor (10 GB). New work on build-box waits: DISK FULL. Running work goes on.");
+      await expect(machine("build-box").locator("[data-part=group-empty]")).toHaveText(["None", "None", "None", "Docker is not on this machine.", "Nothing", "Nothing left behind"]);
+      // nas: unknown, never absent, on board 0.1's MACHINE DOWN red-dim edge, dashed.
+      await expect(machine("nas").locator("[data-part=unreachable]")).toHaveText("Jarvis cannot reach this machine");
+      await expect(machine("nas").locator("[data-part=unreachable]")).toHaveCSS("color", RED);
+      await expect(machine("nas")).toHaveCSS("border-top-style", "dashed");
+      await expect(machine("nas")).toHaveCSS("border-top-color", "rgb(184, 67, 77)");
+      await expect(machine("nas").locator("[data-part=unknown-detail]")).toHaveText(/^What Jarvis made on nas is unknown until it answers\. Jarvis tries again by itself\. Last read: yesterday \d\d:\d\d\.$/);
+      await expect(machine("nas").locator("[data-part=group-label]")).toHaveCount(0);
+      // It only reports (Task 16 adds the removal).
+      await expect(panel.getByRole("button")).toHaveCount(0);
+      // Four groups abreast on a desktop, one under the other on a phone (board 3.13).
+      const tops = await machine("This machine").locator("[data-part=group-label]").evaluateAll((labels) => labels.slice(0, 4).map((label) => Math.round(label.getBoundingClientRect().top)));
+      if (narrow) {
+        expect(tops, "one group under the other").toEqual([...tops].sort((a, b) => a - b));
+        expect(new Set(tops).size, "one group under the other").toBe(4);
+      } else {
+        expect(new Set(tops).size, "four groups abreast").toBe(1);
+      }
+      await calm(page);
+      // The page a screenful at a time, from its top: the dialog scrolls inside itself.
+      await scrollOn(dialog, true);
+      for (let screenful = 1; screenful <= 6; screenful += 1) {
+        await checkAndSave(page, `resources ${screenful}`, `${shots}resources-${screenful}.png`, { view: true });
+        if (!(await scrollOn(dialog, false))) {
+          break;
+        }
+      }
+
+      // Ruling R11: a setup read that waits for a model place on build-box, under its sessions with MODEL PLACE.
+      await devHook(page, "setCallHolds", [{ what: "setup", repo: "acme/site", reason: "waits for a model place on build-box", wait: "callPlace" }]);
+      const calls = machine("build-box").locator("[data-group=calls]");
+      await expect(calls.locator("[data-part=group-label]")).toHaveText("Model calls · 1");
+      await expect(calls.locator("[data-part=lead], [data-part=text], [data-part=word]")).toHaveText(["setup", "acme/site", "MODEL PLACE"]);
+      await expect(calls.locator("[data-part=word]")).toHaveCSS("color", MUTED);
+      await machine("build-box").scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "resources, a model call that waits", `${shots}resources-model-calls.png`, { part: machine("build-box") });
+    });
+  });
+}
+
+/*
  * User-flow P3 Task 17 (boards 5.16 and 6.6, D10, D16): Settings › Limits and usage (agents at once on each machine,
  * the two meters, the two rules with one off, the rate card's threshold, What holds work now) and the Item panel's Stop the agent. Each viewport
  * saves `settings-limits-<n>.png` (each screenful of the section) and `panel-stop-agent.png`.

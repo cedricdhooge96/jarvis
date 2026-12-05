@@ -58,6 +58,8 @@ export function viewOf(fields: Partial<SettingsView> = {}): SettingsView {
     holds: [],
     inbox: [],
     hosts: [hostOf("local")],
+    resources: null,
+    callHolds: [],
     repos: [],
     repoEntries: {},
     gateway: gatewayOf(),

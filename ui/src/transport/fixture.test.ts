@@ -76,6 +76,22 @@ describe("FixtureTransport", () => {
     expect(parity["acme-demo-12"]?.current?.step).toBe("implement");
   });
 
+  test("a snapshot carries the sweep's resources and the model calls that wait only when given (board 3.13)", () => {
+    const working = lastSnapshot(recorder(new FixtureTransport(loadFixture("working"))));
+    expect([working.resources, working.callHolds]).toEqual([undefined, undefined]);
+    const transport = new FixtureTransport(loadFixture("parity"));
+    const frames = recorder(transport);
+    expect(lastSnapshot(frames).resources?.map((machine) => [machine.kind, machine.host])).toEqual([
+      ["known", "This machine"],
+      ["known", "build-box"],
+      ["unknown", "nas"],
+    ]);
+    const hold = { what: "setup", repo: "acme/demo", reason: "waits for a model place on build-box", wait: "callPlace" } as const;
+    transport.setCallHolds([hold]);
+    transport.setResources(null);
+    expect([lastSnapshot(frames).callHolds, lastSnapshot(frames).resources]).toEqual([[hold], undefined]);
+  });
+
   test("fixture transport snapshots carry the local host and github ok", () => {
     const transport = new FixtureTransport(loadFixture("working"));
     const snapshot = lastSnapshot(recorder(transport));

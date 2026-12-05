@@ -30,6 +30,7 @@ import type { StepStrip } from "../protocol/generated/StepStrip";
 import type { StartWait } from "../protocol/generated/StartWait";
 import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { GithubState } from "../protocol/generated/GithubState";
+import type { CallHold } from "../protocol/generated/CallHold";
 import type { HoldLine } from "../protocol/generated/HoldLine";
 import type { HostCandidate } from "../protocol/generated/HostCandidate";
 import type { HostConfig } from "../protocol/generated/HostConfig";
@@ -37,6 +38,7 @@ import type { HostSettings } from "../protocol/generated/HostSettings";
 import type { HostState } from "../protocol/generated/HostState";
 import type { HostTestResult } from "../protocol/generated/HostTestResult";
 import type { HostView } from "../protocol/generated/HostView";
+import type { MachineResources } from "../protocol/generated/MachineResources";
 import { LOCAL_HOST } from "./localHost";
 import type { FirstLaunchView } from "../protocol/generated/FirstLaunchView";
 import type { ToolCommand } from "../protocol/generated/ToolCommand";
@@ -123,6 +125,13 @@ export type StripFixture = Fixture & {
   reports?: Record<string, ReportFacts>;
   /** "What holds work now" (board 5.16): the engine derives it (`holds_now`, P3 Task 7); a fixture says which Items are held, and why. */
   holds?: HoldLine[];
+  /**
+   * What the sweep found on each machine (the snapshot's `resources`, bounded resources, board 3.13): the engine reads
+   * each machine; a fixture says what it found. None: left out, as before the engine's first sweep.
+   */
+  resources?: MachineResources[];
+  /** The model calls of no Item that wait for a model place (the snapshot's `callHolds`): a fixture says which. */
+  callHolds?: CallHold[];
   /** The Items whose start is in flight (`itemViews[id].startInFlight`, D7, Ruling R14): the engine knows when its start is sent and its row has not shown; a fixture says which. */
   startsInFlight?: string[];
   /**
@@ -414,6 +423,10 @@ export class FixtureTransport implements Transport {
   /** The Items whose rating is sent: the fixture's, or a driver's (`setRatingsInFlight`); this fake engine runs no rater. */
   #ratingsInFlight: ReadonlySet<string>;
   #sessions: Readonly<Record<string, SessionActivity>>;
+  /** What the sweep found: the fixture's, or a driver's (`setResources`); null leaves the snapshot's `resources` out. */
+  #resources: MachineResources[] | null;
+  /** The model calls that wait for a model place: the fixture's, or a driver's (`setCallHolds`); left out while none. */
+  #callHolds: CallHold[];
   readonly #listeners = new Set<(frame: RelayFrame) => void>();
   #queue: Queued[] = [];
 
@@ -428,6 +441,8 @@ export class FixtureTransport implements Transport {
     this.#startsInFlight = new Set(fixture.startsInFlight ?? []);
     this.#ratingsInFlight = new Set(fixture.ratingsInFlight ?? []);
     this.#sessions = { ...fixture.sessions };
+    this.#resources = fixture.resources === undefined ? null : structuredClone(fixture.resources);
+    this.#callHolds = structuredClone(fixture.callHolds ?? []);
     this.#hud = structuredClone(fixture.hud);
     this.#inbox = new Map(fixture.inbox.map((entry) => [entry.id, structuredClone(entry)]));
     this.#takenAt = Math.max(0, ...fixture.inbox.map((entry) => Date.parse(entry.doneAt ?? "") || 0));
@@ -619,6 +634,18 @@ export class FixtureTransport implements Transport {
   /** Sets "What holds work now", as the engine's `holds_now` would derive it (P3 Task 7), at a new rev. */
   setHolds(holds: readonly HoldLine[]): void {
     this.#holds = structuredClone([...holds]);
+    this.#commit();
+  }
+
+  /** Sets what the sweep found on each machine (the snapshot's `resources`, board 3.13), at a new rev; null leaves it out. */
+  setResources(resources: readonly MachineResources[] | null): void {
+    this.#resources = resources === null ? null : structuredClone([...resources]);
+    this.#commit();
+  }
+
+  /** Sets the model calls of no Item that wait for a model place (the snapshot's `callHolds`), at a new rev. */
+  setCallHolds(holds: readonly CallHold[]): void {
+    this.#callHolds = structuredClone([...holds]);
     this.#commit();
   }
 
@@ -1487,6 +1514,9 @@ export class FixtureTransport implements Transport {
       batchViews: views,
       reports: this.#reports(views),
       holds,
+      // The engine leaves both out while it has none (bounded resources).
+      ...(this.#callHolds.length > 0 && { callHolds: structuredClone(this.#callHolds) }),
+      ...(this.#resources !== null && { resources: structuredClone(this.#resources) }),
     };
   }
 

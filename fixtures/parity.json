@@ -2182,6 +2182,131 @@
       ]
     }
   },
+  "resources": [
+    {
+      "kind": "known",
+      "host": "This machine",
+      "readAt": "2026-10-30T09:41:00.000Z",
+      "sessions": [
+        {
+          "item": "acme-demo-12",
+          "name": "gh-12",
+          "state": "working"
+        },
+        {
+          "item": "acme-demo-116",
+          "name": "gh-116",
+          "state": "working"
+        }
+      ],
+      "worktrees": [
+        {
+          "item": "acme-demo-12",
+          "name": "gh-12",
+          "path": "/home/user/src/demo/.claude/worktrees/gh-12",
+          "mb": 1400
+        },
+        {
+          "item": "acme-demo-116",
+          "name": "gh-116",
+          "path": "/home/user/src/demo/.claude/worktrees/gh-116",
+          "mb": 900
+        },
+        {
+          "item": "acme-demo-206",
+          "name": "gh-206",
+          "path": "/home/user/src/demo/.claude/worktrees/gh-206",
+          "mb": 2300,
+          "keptDays": 16
+        }
+      ],
+      "ports": [
+        {
+          "port": 5173,
+          "item": "acme-demo-116"
+        },
+        {
+          "port": 5180,
+          "item": "acme-demo-12"
+        }
+      ],
+      "processes": [
+        {
+          "item": "acme-demo-116",
+          "name": "gh-116",
+          "pid": 48211,
+          "program": "node"
+        },
+        {
+          "item": "acme-demo-12",
+          "name": "gh-12",
+          "pid": 48390,
+          "program": "npm"
+        }
+      ],
+      "docker": "read",
+      "containers": [
+        {
+          "item": "acme-demo-12",
+          "name": "gh-12",
+          "container": "demo-db-1"
+        }
+      ],
+      "unnamed": [
+        {
+          "kind": "worktree",
+          "path": "/home/user/src/demo/.claude/worktrees/gh-7",
+          "mb": 600
+        },
+        {
+          "kind": "session",
+          "name": "gh-7",
+          "state": "stopped"
+        }
+      ],
+      "leftovers": [
+        {
+          "item": "acme-demo-108",
+          "name": "gh-108",
+          "repo": "acme/demo",
+          "endedDays": 2,
+          "path": "/home/user/src/demo/.claude/worktrees/gh-108",
+          "worktreeRead": true,
+          "mb": 800,
+          "sessions": [],
+          "stages": [],
+          "processes": [],
+          "containers": []
+        }
+      ]
+    },
+    {
+      "kind": "known",
+      "host": "build-box",
+      "readAt": "2026-10-30T09:41:00.000Z",
+      "sessions": [],
+      "worktrees": [
+        {
+          "item": "acme-api-31",
+          "name": "gh-31",
+          "path": "/home/user/src/api/.claude/worktrees/gh-31",
+          "mb": 3100,
+          "keptDays": 21
+        }
+      ],
+      "ports": [],
+      "processes": [],
+      "docker": "absent",
+      "containers": [],
+      "unnamed": [],
+      "leftovers": []
+    },
+    {
+      "kind": "unknown",
+      "host": "nas",
+      "lastRead": "2026-10-29T18:02:00.000Z"
+    }
+  ],
   "startsInFlight": [
     "acme-demo-13",
     "acme-demo-125"

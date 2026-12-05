@@ -590,7 +590,19 @@ function SectionBody({ section, view, settings, staged, repo, onChooseRepo, flow
         />
       );
     case "hosts":
-      return <MachinesSection hosts={view.hosts} candidates={candidates} send={send} shell={shell} role={view.role} onNotice={onNotice} sshAdd={sshAdd} />;
+      return (
+        <MachinesSection
+          hosts={view.hosts}
+          candidates={candidates}
+          send={send}
+          shell={shell}
+          role={view.role}
+          onNotice={onNotice}
+          sshAdd={sshAdd}
+          // Board 3.13's resource panel: what the sweep found, the Items it names, the model calls that wait.
+          resources={{ resources: view.resources, items: view.items, callHolds: view.callHolds, now: clock.now() }}
+        />
+      );
     case "remote":
       return view.gateway === null ? (
         <Dialog.Section look="page" title="Remote HUD" lead={sectionLead("remote")} help={sectionHelp("remote")}>

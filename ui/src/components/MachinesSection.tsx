@@ -52,6 +52,8 @@ import { MonoChip } from "./ui/MonoChip";
 import { Pane } from "./ui/Pane";
 import { ReasonList } from "./ui/ReasonList";
 import { AddSshStep } from "./AddSshStep";
+import { ResourcesPanel, type ResourcesPanelProps } from "./settings/ResourcesPanel";
+import { Segmented } from "./ui/Segmented";
 import { TextField } from "./ui/TextField";
 
 /** Settings' line beside a QA address (spec §4.8), whose link needs a dev server that others can reach. */
@@ -59,6 +61,19 @@ const QA_ADDRESS_NOTE = "The dev server must listen beyond localhost, such as wi
 
 /** A host's row with no clone folder set: its helper scans these, and a folder set takes their place. */
 const USUAL_FOLDERS_NOTE = "With no clone folder set, the scan looks in the usual folders of this machine's home.";
+
+/** Board 3.13's switch at the section's top: the machine cards, or what Jarvis made on each machine. */
+type MachinesView = "cards" | "resources";
+const VIEWS = [
+  { value: "cards", label: "Machine cards" },
+  { value: "resources", label: "Resources" },
+] as const;
+
+/** The resource panel's lead (board 3.13), in place of the section's. */
+const RESOURCES_LEAD = "What Jarvis made on each machine, and what it finds there. This panel only reports. It removes nothing.";
+
+/** The resource panel's facts beyond the hosts, for a section shown with none (a test of the cards alone). */
+const NO_REPORT: Omit<ResourcesPanelProps, "hosts"> = { resources: null, items: [], callHolds: [], now: 0 };
 
 /** Rescan all's one key in its own send lock. */
 const RESCAN_ALL = "all";
@@ -96,6 +111,8 @@ export type MachinesSectionProps = {
   onNotice(text: string | null): void;
   /** Add SSH machine, the section's second step, held by the HUD so an alias and its test outlive a section switch. */
   sshAdd: SshAddStep;
+  /** The resource panel's facts (board 3.13): the sweep's `resources`, the Items, the model calls that wait, the clock. */
+  resources?: Omit<ResourcesPanelProps, "hosts">;
 };
 
 /**
@@ -115,6 +132,10 @@ export type MachinesSectionProps = {
  * whole list, built from the snapshot's saved settings (Ruling T13a); a refusal lists the engine's
  * reasons, one per line.
  *
+ * A switch at its top (board 3.13, bounded resources Task 14) shows the resource panel (`ResourcesPanel`) in place of the
+ * actions and the cards: what Jarvis made on each machine and what the sweep finds there; it only reports, so a remote
+ * client reads it too. The section opens on the cards.
+ *
  * Add SSH machine is the section's second step (`sshAdd`): in place of the actions, above the cards, at
  * the wide breakpoint; a screen of its own with Back below it.
  *
@@ -125,8 +146,10 @@ export type MachinesSectionProps = {
  * (the engine allows them from anywhere) and the lock's line; no field, Up, Down, Add WSL
  * distro or Add SSH machine.
  */
-export function MachinesSection({ hosts, candidates, send, shell, role, onNotice, sshAdd }: MachinesSectionProps) {
+export function MachinesSection({ hosts, candidates, send, shell, role, onNotice, sshAdd, resources = NO_REPORT }: MachinesSectionProps) {
   const reqPrefix = useId();
+  // Board 3.13: the machine cards, or the resource panel; the cards when the section opens.
+  const [shows, setShows] = useState<MachinesView>("cards");
   const sends = useRef(0);
   const wide = useWide();
   const [reasons, setReasons] = useState<string[]>([]);
@@ -361,7 +384,7 @@ export function MachinesSection({ hosts, candidates, send, shell, role, onNotice
       look="page"
       // The step has its own head: where it is, and what to do (S-e).
       title={stepShown ? STEP_HEADS["add-ssh"].title : "Machines"}
-      lead={stepShown ? STEP_HEADS["add-ssh"].lead : sectionLead("hosts")}
+      lead={stepShown ? STEP_HEADS["add-ssh"].lead : shows === "resources" ? RESOURCES_LEAD : sectionLead("hosts")}
       help={stepShown ? undefined : sectionHelp("hosts")}
       data-part="hosts"
       readOnly={readOnlyNote(role, "hosts")}
@@ -374,67 +397,75 @@ export function MachinesSection({ hosts, candidates, send, shell, role, onNotice
         </>
       ) : (
         <>
-          {step ?? (
-            <ActionsRow>
-              <Button ref={homeRef} aria-disabled={rescanningAll || undefined} data-action="rescan-all" onClick={() => void rescanAll()}>
-                {rescanningAll ? "Re-checking…" : "Re-check all"}
-              </Button>
-              {readOnly
-                ? null
-                : distros.map(({ distro, hasClaude }) => (
-                    <Button key={distro} data-part="add-distro" data-action="add-distro" onClick={() => void apply((list) => withDistro(list, distro))}>
-                      {`Add WSL distro ${hasClaude ? distro : `${distro} (no Claude Code)`}`}
+          {/* Board 3.13: the switch over the section; the panel only reports, so a remote tab shows it too. */}
+          {stepShown ? null : <Segmented<MachinesView> label="Machines view" labelLook="hidden" look="joined" value={shows} options={VIEWS} onValueChange={setShows} data-part="machines-view" />}
+          {!stepShown && shows === "resources" ? (
+            <ResourcesPanel hosts={hosts} {...resources} />
+          ) : (
+            <>
+              {step ?? (
+                <ActionsRow>
+                  <Button ref={homeRef} aria-disabled={rescanningAll || undefined} data-action="rescan-all" onClick={() => void rescanAll()}>
+                    {rescanningAll ? "Re-checking…" : "Re-check all"}
+                  </Button>
+                  {readOnly
+                    ? null
+                    : distros.map(({ distro, hasClaude }) => (
+                        <Button key={distro} data-part="add-distro" data-action="add-distro" onClick={() => void apply((list) => withDistro(list, distro))}>
+                          {`Add WSL distro ${hasClaude ? distro : `${distro} (no Claude Code)`}`}
+                        </Button>
+                      ))}
+                  {readOnly ? null : (
+                    <Button ref={openAddRef} variant="primary" data-action="open-add-ssh" onClick={sshAdd.show}>
+                      Add SSH machine
                     </Button>
-                  ))}
-              {readOnly ? null : (
-                <Button ref={openAddRef} variant="primary" data-action="open-add-ssh" onClick={sshAdd.show}>
-                  Add SSH machine
-                </Button>
+                  )}
+                </ActionsRow>
               )}
-            </ActionsRow>
+              {needing === null ? null : (
+                <Banner as="div" tone={needing.tone} data-part="hosts-need-you">
+                  <Banner.Row>
+                    <span>{needing.text}</span>
+                    <Button variant="link" data-action="show-host" onClick={() => showCard(needing.first)}>
+                      {`Show ${needing.first}`}
+                    </Button>
+                  </Banner.Row>
+                </Banner>
+              )}
+              {hostReasons}
+              {/* The cards side by side as the width grows (issue #60): one on a phone, two at 1440, more on a wider window. */}
+              <Pane.List ref={listRef} columns="fit">
+                {rows.map((row, index) => (
+                  <HostCardView
+                    key={row.name}
+                    row={row}
+                    card={hostCard(hosts[index]!, hosts[index]!.settings.agents, !readOnly, null, "settings")}
+                    tools={readOnly ? null : tools}
+                    onTick={(ticked) => tick(row, ticked, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
+                    onAgentsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ agentsAtOnce: value }))}
+                    onBuildsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ buildsAtOnce: value }))}
+                    onCallsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ callsAtOnce: value }))}
+                    isTesting={tests.has(row.name)}
+                    answer={answers.get(row.name) ?? null}
+                    onTest={() => void test(hosts[index]!)}
+                    place={index + 1}
+                    isFirst={index === 0}
+                    isLast={index === rows.length - 1}
+                    readOnly={readOnly}
+                    expanded={isCardOpen(cards, row.name)}
+                    onToggle={() => setCards((before) => toggledCard(before, row.name))}
+                    isRescanning={rescans.has(row.name)}
+                    onSettings={(change) => editSettings(row.name, change)}
+                    onMove={(by) => {
+                      moving.current = { name: row.name, from: index, by };
+                      void apply((list) => moved(list, row.name, by));
+                    }}
+                    onRescan={() => void rescan(row.name)}
+                  />
+                ))}
+              </Pane.List>
+            </>
           )}
-          {needing === null ? null : (
-            <Banner as="div" tone={needing.tone} data-part="hosts-need-you">
-              <Banner.Row>
-                <span>{needing.text}</span>
-                <Button variant="link" data-action="show-host" onClick={() => showCard(needing.first)}>
-                  {`Show ${needing.first}`}
-                </Button>
-              </Banner.Row>
-            </Banner>
-          )}
-          {hostReasons}
-          {/* The cards side by side as the width grows (issue #60): one on a phone, two at 1440, more on a wider window. */}
-          <Pane.List ref={listRef} columns="fit">
-            {rows.map((row, index) => (
-              <HostCardView
-                key={row.name}
-                row={row}
-                card={hostCard(hosts[index]!, hosts[index]!.settings.agents, !readOnly, null, "settings")}
-                tools={readOnly ? null : tools}
-                onTick={(ticked) => tick(row, ticked, document.activeElement instanceof HTMLElement ? document.activeElement : null)}
-                onAgentsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ agentsAtOnce: value }))}
-                onBuildsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ buildsAtOnce: value }))}
-                onCallsAtOnce={readOnly ? undefined : (value) => void editSettings(row.name, () => ({ callsAtOnce: value }))}
-                isTesting={tests.has(row.name)}
-                answer={answers.get(row.name) ?? null}
-                onTest={() => void test(hosts[index]!)}
-                place={index + 1}
-                isFirst={index === 0}
-                isLast={index === rows.length - 1}
-                readOnly={readOnly}
-                expanded={isCardOpen(cards, row.name)}
-                onToggle={() => setCards((before) => toggledCard(before, row.name))}
-                isRescanning={rescans.has(row.name)}
-                onSettings={(change) => editSettings(row.name, change)}
-                onMove={(by) => {
-                  moving.current = { name: row.name, from: index, by };
-                  void apply((list) => moved(list, row.name, by));
-                }}
-                onRescan={() => void rescan(row.name)}
-              />
-            ))}
-          </Pane.List>
         </>
       )}
       <ConfirmDialog
