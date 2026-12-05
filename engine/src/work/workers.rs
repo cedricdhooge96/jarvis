@@ -1133,6 +1133,10 @@ fn ended(outcome: Result<CleanUp, String>) -> Cleaned {
 }
 
 /// How long one call of the clean up may take.
+/// Why the engine's QA server did not start when its order has no command: the Setup no longer
+/// runs a dev server for the change (bounded resources, Task 11).
+pub(super) const NO_QA_SERVER: &str = "the Setup runs no dev server for this change";
+
 const CLEAN_UP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The wait before an `rm` that refused for another reason is sent once more (fact F11: a relay
@@ -3021,7 +3025,9 @@ impl DevServers {
         Arc::clone(qa.entry(item.clone()).or_default())
     }
 
-    /// Starts Item `order.item`'s QA server (bounded resources, Task 11): its old one stopped
+    /// Starts Item `order.item`'s QA server (bounded resources, Task 11; an order with no
+    /// command, a Setup that no longer runs a dev server for the change, is [`NO_QA_SERVER`]):
+    /// its old one stopped
     /// first, then, when nothing listens on the QA port, `serve {argv, cwd: the worktree, env}`
     /// and its port read every [`SERVE_POLL`] for up to its start timeout, as
     /// [`DevServers::ensure`] does. Its address (`checks::qa_server_url`) once it listens, else
@@ -3043,6 +3049,9 @@ impl DevServers {
         clone: &Path,
         order: &QaServeOrder,
     ) -> Result<String, String> {
+        if order.argv.is_empty() {
+            return Err(NO_QA_SERVER.to_owned());
+        }
         let slot = self.qa_slot(&order.item);
         let mut held = slot.lock().await;
         if let Some(mut old) = held.take() {
@@ -3913,6 +3922,31 @@ done
             served,
             Err("something already listens on port 4111".to_owned())
         );
+        assert!(
+            !requests(dir.path())
+                .iter()
+                .any(|frame| frame["type"] == "serve")
+        );
+    }
+
+    /// Fix round 1, C1: an order with no command (the Setup no longer runs a dev server for the
+    /// change) answers why, so the Item does not wait for a start that never goes.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_qa_order_with_no_dev_server_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = serving_helper(dir.path()).await;
+        let servers = super::DevServers::default();
+        let order = super::QaServeOrder {
+            argv: Vec::new(),
+            ..qa_order()
+        };
+
+        let served = servers
+            .serve_qa_on(&client, std::path::Path::new("/code/demo"), &order)
+            .await;
+
+        assert_eq!(served, Err(super::NO_QA_SERVER.to_owned()));
         assert!(
             !requests(dir.path())
                 .iter()

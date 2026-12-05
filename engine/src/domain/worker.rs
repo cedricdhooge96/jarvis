@@ -2880,7 +2880,8 @@ mod tests {
              'READY: <sha>', the PR text above it again."
         ));
         // Ruling R28: the implement step ends `READY:`; bounded resources Task 11: Jarvis runs
-        // the QA's dev server, and a `qa-serve:` message is the preview's exception only.
+        // the QA's dev server, and a `qa-serve:` message is the exception only (a preview, more
+        // instances, a command with no port word: ruling R15).
         assert!(text.contains(
             "When your change is done and its tests pass, commit, stop every dev server you \
              started, and end with the line 'READY: <short commit SHA>'."
@@ -2888,7 +2889,8 @@ mod tests {
         assert!(text.contains(
             "Jarvis itself runs the dev server for manual QA, so a message that starts with \
              'qa-serve:' comes only when the QA needs a production preview or more than one \
-             instance of your commit."
+             instance of your commit, or when the repository's dev server command names no \
+             port Jarvis can set."
         ));
         // Issue #90: a result that is not code ends on its report, which `NoCodeReport` reads.
         assert!(text.contains(

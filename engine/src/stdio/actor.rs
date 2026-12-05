@@ -1148,12 +1148,18 @@ fn qa_serve_order(store: &Store, work: Work) -> Option<QaServeOrder> {
     let repo = it.repo_name()?;
     let setup = setup_of(state, inbox, repo.as_str());
     let parts = crate::domain::dispatch::qa_parts(state, inbox, it, &sha);
-    let at = crate::domain::qa_port::qa_server_of(&setup, &parts)?;
+    // A Setup that no longer runs a dev server for the change: an empty command, which the
+    // executor answers with `QaServed` `Err` (no Item waits for an order that never goes).
+    let at = crate::domain::qa_port::qa_server_of(&setup, &parts);
     Some(QaServeOrder {
-        argv: crate::domain::qa_port::qa_server_argv(&at.server, port),
+        argv: at.as_ref().map_or_else(Vec::new, |at| {
+            crate::domain::qa_port::qa_server_argv(&at.server, port)
+        }),
         env: crate::domain::qa_port::qa_server_env(&env, port),
-        start_timeout: at.server.start_timeout(),
-        part: at.part,
+        start_timeout: at
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |at| at.server.start_timeout()),
+        part: at.and_then(|at| at.part),
         item,
         repo,
         host,

@@ -136,7 +136,7 @@ fn running_full() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let state = with_rows(
         &state,
         json!({"checks": ["npm test"],
-            "devServer": {"command": "node server.mjs", "port": 4100, "workerPorts": 4}}),
+            "devServer": {"command": "node server.mjs --port 4100", "port": 4100, "workerPorts": 4}}),
     );
     (state, inbox)
 }

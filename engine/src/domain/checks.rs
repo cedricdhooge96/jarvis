@@ -60,6 +60,11 @@ pub const DIRTY_PATHS: usize = 20;
 /// QA's first serve.
 pub const QA_SERVE_SENT: &str = "qa-serve sent at ";
 
+/// The lead of the line of an engine's QA server that did not start again (an engine restart,
+/// a restart from the QA card) while its Item is still in its QA: "the QA server did not start
+/// again: <reason>".
+pub const QA_SERVER_NOT_AGAIN: &str = "the QA server did not start again: ";
+
 /// The lead of the line the engine's QA server start writes: "QA server starts at <sha12>"
 /// ([`qa_server_line`]).
 pub const QA_SERVER_STARTS: &str = "QA server starts at ";
@@ -413,6 +418,21 @@ pub fn qa_server_starts_at(item: &Item) -> Option<&str> {
             is_qa_serve_line(line) || line.starts_with("ready at ") || line.starts_with("QA: ")
         })?
         .strip_prefix(QA_SERVER_STARTS)
+}
+
+/// The `QA: <url> @ <sha>` line the engine's QA server wrote for `item`'s QA now (bounded
+/// resources, Task 11): its newest QA line since its newest `READY:` is a `QA:` line, after the
+/// engine's start ([`engine_serves_qa`]); its URL and commit. None at any other time (the start
+/// still runs, a session's `qa-serve:`, a newer `READY:`).
+#[must_use]
+pub fn engine_qa_line(item: &Item) -> Option<(String, String)> {
+    let newest = item.history.values().rev().find(|line| {
+        is_qa_serve_line(line) || line.starts_with("ready at ") || line.starts_with("QA: ")
+    })?;
+    if !newest.starts_with("QA: ") || !engine_serves_qa(item) {
+        return None;
+    }
+    super::qa::qa_line_of(item)
 }
 
 /// The line of the engine's QA server start at `sha`: "QA server starts at <sha12>".

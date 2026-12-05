@@ -1043,11 +1043,16 @@ function sshHost(ctx, { cut = false } = {}) {
   symlinkSync(ctx.engine, join(site.helpers, triple, "jarvis-engine"));
   writeFileSync(join(site.clone, ".git", "config"), `[remote "origin"]\n\turl = git@github.com:acme/demo.git\n`);
   // A dev server on the host (user-flow P1 Ruling R28: a Worker's QA runs only with one): the
-  // engine's dev-server fixture in the clone, `node` on the host's pinned PATH.
+  // engine's dev-server fixture in the clone, `node` on the host's pinned PATH, started by a
+  // script that holds its port, as a server with its port in its own config does. Its command
+  // names no port, so the session serves the QA (`qa-serve:`, ruling R15 of bounded resources
+  // Task 11): on the stub's one machine the engine's QA server and the QA tunnel would take the
+  // same local port, while a real ssh host serves on its own.
   const node = (process.env.PATH ?? "").split(delimiter).map((folder) => join(folder, "node")).find((path) => existsSync(path));
   symlinkSync(node, join(site.bin, "node"));
   writeFileSync(join(site.clone, "server.mjs"), readFileSync(fileURLToPath(new URL("../fixtures/dev-server/server.mjs", import.meta.url))));
-  const devServer = { command: `node server.mjs ${SSH_DEV_PORT}`, port: SSH_DEV_PORT, workerPorts: SSH_DEV_PORT + 1 };
+  writeFileSync(join(site.clone, "serve-dev"), `#!/bin/sh\nexec node server.mjs ${SSH_DEV_PORT}\n`, { mode: 0o755 });
+  const devServer = { command: join(site.clone, "serve-dev"), port: SSH_DEV_PORT, workerPorts: SSH_DEV_PORT + 1 };
   const local = { claudePath: ctx.claudePath, ghPath: ctx.ghPath, cloneRoots: ctx.cloneRoots.filter((root) => root !== ctx.repoRoots["acme/demo"]) };
   return {
     engineArgs: `--github-url ${ctx.githubUrl} --helpers-dir ${site.helpers}`,

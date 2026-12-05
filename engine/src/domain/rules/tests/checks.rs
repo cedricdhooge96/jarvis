@@ -727,7 +727,7 @@ fn a_pass_that_touches_a_part_with_a_dev_server_starts_the_qa_server() {
     let mut state = with_rows(
         &state,
         json!({"parts": [{"path": "packages/ui", "checks": ["npm test"],
-            "devServer": {"command": "node server.mjs", "port": 6006, "workerPorts": 6106}}]}),
+            "devServer": {"command": "node server.mjs --port 6006", "port": 6006, "workerPorts": 6106}}]}),
     );
     state
         .items

@@ -395,3 +395,116 @@ fn a_starting_qa_server_asks_no_author_for_an_earlier_qa_line() {
         patch.work
     );
 }
+
+/// The reconcile of the local machine with acme/demo's clone (an engine restart's first
+/// connect).
+fn reconcile() -> WorkResult {
+    result(
+        START,
+        WorkOutcome::Reconciled {
+            host: local(),
+            rows: Vec::new(),
+            clones: BTreeMap::from([(
+                RepoName::new("acme/demo").unwrap(),
+                PathBuf::from("/code/demo"),
+            )]),
+            again: false,
+        },
+    )
+}
+
+fn serves_again(work: &[Work]) -> bool {
+    work.iter().any(|work| {
+        matches!(work, Work::ServeQa { item, port: 4111, sha, .. }
+            if *item == item_id(ITEM) && sha == SHA)
+    })
+}
+
+/// Fix round 1, C1: the engine died while it started the QA server (the line "QA server starts
+/// at", no `QA:` line yet): the reconcile starts it again, so the Item does not wait for ever.
+#[test]
+fn a_reconcile_starts_again_a_qa_server_whose_start_the_engine_died_in() {
+    let (passed, inbox) = passed_with(json!({}), false);
+    let state = passed.state.unwrap();
+
+    let patch = apply_at(&state, &inbox, &reconcile()).unwrap();
+
+    assert!(serves_again(&patch.work), "{:?}", patch.work);
+    let served = apply_at(&state, &inbox, &served(Ok(URL.to_owned()))).unwrap();
+    assert_eq!(
+        lines_of(&served.state.unwrap(), ITEM, &format!("QA: {URL} @ {SHA}")),
+        1
+    );
+}
+
+/// Fix round 1, I1: an engine restart ended the QA server of an open QA card: the reconcile
+/// starts it again on the card's port. Once it listens nothing changes (no second `QA:` line,
+/// no author); a start that fails writes a line the user sees.
+#[test]
+fn a_reconcile_starts_the_qa_server_of_an_open_card_again_quietly() {
+    let (state, inbox, _) = card_with(plan(None), json!({}));
+
+    let patch = apply_at(&state, &inbox, &reconcile()).unwrap();
+
+    assert!(serves_again(&patch.work), "{:?}", patch.work);
+    assert!(
+        apply_at(&state, &inbox, &served(Ok(URL.to_owned()))).is_none(),
+        "a quiet restore"
+    );
+    let failed = apply_at(&state, &inbox, &served(Err("exited 1".to_owned()))).unwrap();
+    assert!(failed.work.is_empty(), "{:?}", failed.work);
+    let failed = failed.state.unwrap();
+    assert_eq!(
+        lines_of(&failed, ITEM, "the QA server did not start again: exited 1"),
+        1
+    );
+    assert_eq!(
+        failed.items[&item_id(ITEM)].next.as_deref(),
+        Some(WAITS_FOR_YOUR_QA)
+    );
+}
+
+/// Fix round 1, I1: an Item that left its QA gets no QA server again at a reconcile.
+#[test]
+fn a_reconcile_starts_no_qa_server_for_an_item_past_its_qa() {
+    let (state, inbox, _) = card_with(plan(None), json!({}));
+    let mut state = state;
+    state
+        .items
+        .get_mut(&item_id(ITEM))
+        .unwrap()
+        .add_line(&now(), format!("ready at {SHA}"));
+
+    let work = apply_at(&state, &inbox, &reconcile())
+        .map(|patch| patch.work)
+        .unwrap_or_default();
+
+    assert!(!serves_again(&work), "{work:?}");
+}
+
+/// Fix round 1, I4 (ruling R15): a dev command that names no port (its port in its own
+/// config) cannot be put on the QA port by the engine: the session serves the QA, as before.
+#[test]
+fn a_dev_command_with_no_port_word_asks_the_session() {
+    let rows = json!({"devServer": {"command": "npm run dev", "port": 4100, "workerPorts": 4111}});
+
+    let (patch, _) = passed_with(rows, false);
+
+    assert!(
+        !patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ServeQa { .. })),
+        "{:?}",
+        patch.work
+    );
+    assert!(
+        resume_text(&patch.work).is_some_and(|text| text.starts_with("qa-serve:")),
+        "{:?}",
+        patch.work
+    );
+    assert_eq!(
+        lines_of(&patch.state.unwrap(), ITEM, "qa-serve sent at 3f9a2c1"),
+        1
+    );
+}

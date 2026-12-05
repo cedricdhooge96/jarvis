@@ -6,7 +6,8 @@
 //! - `serverEnv` ([`ServerEnvValue`]): environment values a Worker's dev server runs with, each
 //!   value with a `{port}` placeholder ([`PORT`]) that is the server's port: the Worker's own
 //!   port in its start prompt (`worker::extras_text`), the QA port in the engine's QA server
-//!   (`rules::Work::ServeQa`, bounded resources Task 11), a preview's `qa-serve:` message and a
+//!   (`rules::Work::ServeQa`, bounded resources Task 11: only for a command that names its port,
+//!   [`names_its_port`], ruling R15), a preview's or such a command's `qa-serve:` message and a
 //!   restart of the QA server ([`env_sentence`]), and the QA author reads them as data
 //!   ([`filled`], `qa::QaInput::server_env`).
 //! - `qaPort` ("QA needs a fixed port"): the QA serves on that port and not on the Worker's own
@@ -350,6 +351,59 @@ pub fn qa_server_argv(dev: &DevServer, port: u16) -> Vec<String> {
             word
         })
         .collect()
+}
+
+/// Whether the engine can put its QA server on the QA port (bounded resources, Task 11; ruling
+/// R15): the dev server's command names its own port (a word that is it, or ends `=<port>` or
+/// `:<port>`) or holds `{port}` ([`qa_server_argv`]). A command that names no port (a port in
+/// the server's own config) may not read `PORT` either, so its QA is served by the session's
+/// `qa-serve:` message, as a production preview's is.
+#[must_use]
+pub fn names_its_port(dev: &DevServer) -> bool {
+    let own = dev.port.to_string();
+    dev.command.words().iter().any(|word| {
+        word.contains(PORT)
+            || *word == own
+            || word.ends_with(&format!("={own}"))
+            || word.ends_with(&format!(":{own}"))
+    })
+}
+
+/// Whether the engine serves the QA of `item`'s change at `sha` itself (ruling R15): the dev
+/// server its QA runs ([`qa_server_of`], with the Parts the change touches) names its port
+/// ([`names_its_port`]).
+#[must_use]
+pub(crate) fn engine_serves(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    item: &Item,
+    sha: &str,
+) -> bool {
+    let setup = setup_of(state, inbox, item.repo.as_str());
+    let parts = super::dispatch::qa_parts(state, inbox, item, sha);
+    qa_server_of(&setup, &parts).is_some_and(|at| names_its_port(&at.server))
+}
+
+/// The engine's start of Item `id`'s QA server at `sha` on `port` with the Setup's server
+/// environment values `env` ([`Work::ServeQa`](super::rules::Work::ServeQa)), in its Worker's
+/// worktree on its machine; none without a Worker name.
+#[must_use]
+pub(crate) fn serve_qa_work(
+    id: &ItemId,
+    item: &Item,
+    sha: &str,
+    port: u16,
+    env: &[ServerEnvValue],
+) -> Option<super::rules::Work> {
+    let name = super::worker::WorkerName::of_item(item)?;
+    Some(super::rules::Work::ServeQa {
+        item: id.clone(),
+        host: item.machine().cloned(),
+        worktree: std::path::PathBuf::from(super::worker::worktree_folder(&name)),
+        port,
+        sha: sha12(sha).to_owned(),
+        env: env.to_vec(),
+    })
 }
 
 /// The environment of the engine's QA server on `port`: `PORT`, then the Setup's `values`

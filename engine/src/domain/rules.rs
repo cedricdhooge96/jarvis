@@ -7400,11 +7400,12 @@ fn checks_go_on(
                     item.add_line(now, qa_port::wait_line(fixed, sha));
                     return Vec::new();
                 }
+                let by_engine = qa_port::engine_serves(state, inbox, item, sha);
                 match qa_serve(
                     id,
                     item,
                     sha,
-                    (port, &setup.server_env.value),
+                    (port, &setup.server_env.value, by_engine),
                     (guarded, now),
                 ) {
                     Some(work) => return work,
@@ -8730,41 +8731,53 @@ fn step_block(item: &mut Item, reason: &str, now: &Timestamp) {
 }
 
 /// The QA's serve after the checks passed at `sha` (Ruling R28; bounded resources, Task 11):
-/// the engine starts the QA server itself ([`Work::ServeQa`]) in the Item's worktree on `port`
-/// (its Worker's, or the fixed QA port, issue #83) with the Setup's server environment values
-/// `env`; no message goes to the session. The line "QA server starts at <sha12>"
-/// (`checks::qa_server_line`), the Item at [`FlowStep::Qa`], `next`
-/// [`relay::WAITS_FOR_QA_PLAN`] (the HUD's WORKING · QA PLAN); the server's [`WorkOutcome::QaServed`] then writes its `QA:` line
-/// ([`qa_served`]). Under the write guard the line "would start the QA server at <sha12>" and
-/// `next` [`checks::HELD_BY_THE_GUARD`], no work (`retry` once the guard is off runs the checks
-/// again). None when the Worker has no session (the QA's answer goes to it) or no name.
+/// on `port` (its Worker's, or the fixed QA port, issue #83) with the Setup's server
+/// environment values `env`, the Item at [`FlowStep::Qa`]. None when the Worker has no session
+/// (the QA's answer goes to it) or no name.
+///
+/// - `by_engine` (`qa_port::engine_serves`: its dev server's command names its port): the
+///   engine starts the QA server itself ([`Work::ServeQa`] in the Item's worktree); no message
+///   goes to the session. The line "QA server starts at <sha12>" (`checks::qa_server_line`),
+///   `next` [`relay::WAITS_FOR_QA_PLAN`] (the HUD's WORKING · QA PLAN); the server's
+///   [`WorkOutcome::QaServed`] then writes its `QA:` line ([`qa_served`]). Under the write
+///   guard the line "would start the QA server at <sha12>".
+/// - Else (ruling R15: a command with no port word, whose port the engine cannot set) the
+///   session is resumed with `checks::qa_serve_text` and the values filled with the port
+///   (`qa_port::env_sentence`), the line "qa-serve sent at <sha12>"; its `QA:` end then leads
+///   to the QA. Under the write guard the line "would send qa-serve at <sha12>".
+///
+/// Under the write guard `next` is [`checks::HELD_BY_THE_GUARD`] and no work goes (`retry` once
+/// the guard is off runs the checks again).
 fn qa_serve(
     id: &ItemId,
     item: &mut Item,
     sha: &str,
-    (port, env): (u16, &[qa_port::ServerEnvValue]),
+    (port, env, by_engine): (u16, &[qa_port::ServerEnvValue], bool),
     (guarded, now): (bool, &Timestamp),
 ) -> Option<Vec<Work>> {
     if guarded {
         enter_step(item, Some(FlowStep::Qa), now);
         item.next = Some(checks::HELD_BY_THE_GUARD.to_owned());
-        item.add_line(
-            now,
-            format!("would start the QA server at {}", worker::sha12(sha)),
-        );
+        let line = if by_engine {
+            format!("would start the QA server at {}", worker::sha12(sha))
+        } else {
+            format!("would send {}", checks::qa_serve_line(sha))
+        };
+        item.add_line(now, line);
         return Some(Vec::new());
     }
-    let worker = item.worker.as_ref()?;
-    worker.session_id.as_ref()?;
-    let name = WorkerName::of_item(item)?;
-    let work = Work::ServeQa {
-        item: id.clone(),
-        host: item.machine().cloned(),
-        worktree: PathBuf::from(worker::worktree_folder(&name)),
-        port,
-        sha: worker::sha12(sha).to_owned(),
-        env: env.to_vec(),
-    };
+    if !by_engine {
+        let text = match qa_port::env_sentence(env, port) {
+            Some(sentence) => format!("{} {sentence}", checks::qa_serve_text(sha, port)),
+            None => checks::qa_serve_text(sha, port),
+        };
+        let work = resume_for_checks(id, item, text, now)?;
+        item.add_line(now, checks::qa_serve_line(sha));
+        enter_step(item, Some(FlowStep::Qa), now);
+        return Some(work);
+    }
+    item.worker.as_ref()?.session_id.as_ref()?;
+    let work = qa_port::serve_qa_work(id, item, sha, port, env)?;
     item.add_line(now, checks::qa_server_line(sha));
     enter_step(item, Some(FlowStep::Qa), now);
     // The HUD's WORKING · QA PLAN: Jarvis prepares the QA (its server, then the author).
@@ -8799,7 +8812,7 @@ fn qa_served(
     let waits = checks::qa_server_starts_at(item)
         .is_some_and(|at| checks::same_commit(at, sha) && has_live_worker(item));
     if !waits {
-        return None;
+        return qa_served_again(state, inbox, (id, sha), outcome, now);
     }
     let mut next = state.clone();
     match outcome {
@@ -8832,6 +8845,75 @@ fn qa_served(
     }
 }
 
+/// What a [`Work::ServeQa`] of Item `id` at `sha` came to when its QA server already had its
+/// `QA:` line (`checks::engine_qa_line` at `sha`; [`qa_server_again`]: an engine restart or a
+/// helper's loss ended it, or the QA card's Restart the QA server), while the Item is still in
+/// its QA. A quiet restore: no second `QA:` line and no author. `Err(reason)` writes the line
+/// "the QA server did not start again: <reason>" (`checks::QA_SERVER_NOT_AGAIN`). A QA card
+/// whose restart waited ([`qa_ready::after_restart`]) is checked again. None when nothing
+/// changes: an `Ok` with no card to check, or an Item that left its QA.
+fn qa_served_again(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, sha): (&ItemId, &str),
+    outcome: &Result<String, String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let item = state.items.get(id)?;
+    let again = checks::engine_qa_line(item).is_some_and(|(_, at)| checks::same_commit(&at, sha))
+        && in_its_qa(item);
+    if !again {
+        return None;
+    }
+    let mut next = state.clone();
+    if let Err(reason) = outcome {
+        next.items
+            .get_mut(id)?
+            .add_line(now, format!("{}{reason}", checks::QA_SERVER_NOT_AGAIN));
+    }
+    let work: Vec<Work> = qa_ready::after_restart(&mut next, inbox, id, now)
+        .into_iter()
+        .collect();
+    (outcome.is_err() || !work.is_empty()).then(|| Patch {
+        state: Some(next),
+        work,
+        ..Patch::default()
+    })
+}
+
+/// Whether `item` is in its QA with its QA port held (`qa_port::qa_servers_wanted`).
+fn in_its_qa(item: &Item) -> bool {
+    item.step == Some(FlowStep::Qa) && qa_port::holds_the_port(item) && has_live_worker(item)
+}
+
+/// The start again of Item `id`'s QA server (bounded resources, Task 11), for a reconcile (an
+/// engine restart or a helper's loss ended the servers it ran): an Item whose start ran
+/// (`checks::qa_server_starts_at`) starts it again on its QA port (`qa_port::serve_port`), and
+/// so does one in its QA whose server had its `QA:` line (`checks::engine_qa_line`), on that
+/// line's port. None for any other Item, and for an Agent's.
+fn qa_server_again(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    item: &Item,
+) -> Option<Work> {
+    // An Agent runs no dev server (2C-U8).
+    let worker = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.role.is_none())?;
+    let setup = setup_of(state, inbox, item.repo.as_str());
+    let worker_port = worker.port;
+    let env = &setup.server_env.value;
+    if let Some(sha) = checks::qa_server_starts_at(item) {
+        let port = qa_port::serve_port(&setup, worker_port?);
+        return qa_port::serve_qa_work(id, item, sha, port, env);
+    }
+    let (url, sha) = checks::engine_qa_line(item).filter(|_| in_its_qa(item))?;
+    let port = qa_port::port_of_qa(&setup, &url, worker_port)?;
+    qa_port::serve_qa_work(id, item, &sha, port, env)
+}
+
 /// Issue #83: each Item of the view `next` that waits for a fixed QA port (`qa_port::turns`,
 /// over the whole `workspace`): the one whose turn it is gets its QA server ([`qa_serve`] on
 /// the fixed port, which the pause's router holds as it holds a step's next work); each other
@@ -8847,6 +8929,10 @@ fn qa_port_turns(
             continue;
         };
         let setup = setup_of(next, docs, repo.as_str());
+        let by_engine = next
+            .items
+            .get(&id)
+            .is_some_and(|item| qa_port::engine_serves(next, docs, item, &sha));
         let Some(item) = next.items.get_mut(&id) else {
             continue;
         };
@@ -8861,7 +8947,7 @@ fn qa_port_turns(
                     &id,
                     item,
                     &sha,
-                    (port, &setup.server_env.value),
+                    (port, &setup.server_env.value, by_engine),
                     (guarded, now),
                 ) {
                     Some(served) => work.extend(served),
@@ -9812,8 +9898,10 @@ fn serve_once(
 /// (`lastResult` kept: a copy's tail starts with the original's), but never for a Worker whose
 /// resume is pending: that resume's executor decides (Ruling P5-R53). Each such Worker's tail is
 /// read now ([`Work::Tail`]), as a poll's, so a result that landed while the engine was down
-/// goes through the result rules at once; a gone row's is the resume once. Rows no Item
-/// names are left alone. None when no Item's Worker runs on `host`.
+/// goes through the result rules at once; a gone row's is the resume once. The QA server the
+/// engine started or ran for an Item in its QA starts again ([`qa_server_again`], bounded
+/// resources Task 11): the old helper ended it. Rows no Item names are left alone. None when no
+/// Item's Worker runs on `host`.
 fn reconciled(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -9909,8 +9997,10 @@ fn reconciled(
                 sha,
             });
         }
-        // An automated QA run the engine died in runs again (issue #67).
+        // An automated QA run the engine died in runs again (issue #67); so does the QA server
+        // the engine started or ran (bounded resources, Task 11), gone with the old helper.
         authors.extend(qa_run::running_again(state, inbox, id));
+        authors.extend(qa_server_again(state, inbox, id, item));
         // An Agent runs no dev server (2C-U8): only a Worker's repository is checked, on the
         // machine its Worker runs on (P3 Task 7), with the Parts whose servers its QA uses
         // while it is in its QA (issue #7).
