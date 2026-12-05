@@ -1256,14 +1256,17 @@ impl History {
     }
 
     /// Drops the oldest lines of an ended Item's history, keeping the newest
-    /// [`ENDED_HISTORY_LINES`] (bounded resources, Task 4). The caller decides that the Item
-    /// ended ([`clean_up::trim_ended_histories`](crate::domain::clean_up::trim_ended_histories)):
-    /// a live Item still reads its old lines.
-    pub(crate) fn trim_ended(&mut self) {
+    /// [`ENDED_HISTORY_LINES`] and each older line `keep` names (bounded resources, Task 4). The
+    /// caller decides that the Item ended
+    /// ([`clean_up::trim_ended_histories`](crate::domain::clean_up::trim_ended_histories)): a
+    /// live Item still reads its old lines.
+    pub(crate) fn trim_ended(&mut self, keep: impl Fn(&str) -> bool) {
         let Some(&oldest_kept) = self.lines.keys().rev().nth(ENDED_HISTORY_LINES - 1) else {
             return;
         };
-        self.lines = self.lines.split_off(&oldest_kept);
+        let newest = self.lines.split_off(&oldest_kept);
+        self.lines.retain(|_, line| keep(line));
+        self.lines.extend(newest);
     }
 }
 
@@ -1793,7 +1796,7 @@ mod tests {
                 .map(|at| (at, format!("line {at}")))
                 .collect::<BTreeMap<_, _>>(),
         );
-        history.trim_ended();
+        history.trim_ended(|_| false);
         assert_eq!(history.len(), ENDED_HISTORY_LINES);
         assert_eq!(history.keys().next(), Some(&121));
         assert_eq!(history.keys().next_back(), Some(&620));
@@ -1801,12 +1804,25 @@ mod tests {
 
         // Exactly 500 lines, and fewer, stay whole.
         let before = history.clone();
-        history.trim_ended();
+        history.trim_ended(|_| false);
         assert_eq!(history, before);
         let mut short = History::from(BTreeMap::from([(7, "only".to_owned())]));
-        short.trim_ended();
+        short.trim_ended(|_| false);
         assert_eq!(short.len(), 1);
-        History::default().trim_ended();
+        History::default().trim_ended(|_| false);
+    }
+
+    /// An older line the caller names stays (a claim line, final review I1), beside the newest.
+    #[test]
+    fn a_trim_keeps_the_older_lines_it_is_told_to_keep() {
+        let mut history = History::from(
+            (1..=620_u64)
+                .map(|at| (at, format!("line {at}")))
+                .collect::<BTreeMap<_, _>>(),
+        );
+        history.trim_ended(|line| line == "line 3");
+        assert_eq!(history.len(), ENDED_HISTORY_LINES + 1);
+        assert_eq!(history.keys().take(2).collect::<Vec<_>>(), [&3, &121]);
     }
 
     /// A frame is internally tagged, so serde buffers the doc and every map key becomes text

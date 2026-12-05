@@ -1175,12 +1175,15 @@ pub(crate) fn leftovers(state: &HudState) -> Vec<(ItemId, WorkerName)> {
 /// `start_may_have_run`), and each record of it is cleaned up (`cleaned_at`), or it has none. A
 /// kept worktree (`kept_at`, `cleaned_at` none) keeps its Item's history whole. A live Item is
 /// never trimmed: it still reads its old lines. The newest lines stay, and the lines those
-/// reads need are the newest.
+/// reads need are the newest; each claim line stays too, so an Item a new batch reads again
+/// still reads as claimed (final review I1).
 pub(crate) fn trim_ended_histories(state: &mut HudState) {
     let records = &state.session_logs;
     for (id, item) in &mut state.items {
         if over(records, id, item) {
-            item.history.trim_ended();
+            // A claim line stays (final review I1): an Item that comes back reads it
+            // (`carry::first_start_again`, `claim::ran_to_the_move`), and there are few.
+            item.history.trim_ended(super::claim::is_claim_line);
         }
     }
 }

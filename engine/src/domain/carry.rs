@@ -391,13 +391,15 @@ fn taken_back_by_a_new_run(live: &HudState, mode: CarryMode) -> Cow<'_, HudState
 /// has one) and starts as a first start; the same Run read again keeps its own Class by the
 /// rules below.
 /// Whether it made the Item a first start again: the start a new batch sends then takes a new
-/// copy of the flow (D3, P4 Task 4, [`forget_the_run`]).
+/// copy of the flow (D3, P4 Task 4, [`forget_the_run`]). An Item that ended (Done or Skipped)
+/// and comes back is one too, claim line or not (final review I1, Ruling R10): its ended run's
+/// copy, grants and own steps passed must not carry into the new run.
 fn first_start_again(item: &mut Item, was: &Item, mode: CarryMode) -> bool {
     let again = mode == CarryMode::NewBatch
         && matches!(item.class, Class::Resume | Class::Todo)
         && item.pr.is_none()
         && !has_live_worker(was)
-        && claimed_since(was, None);
+        && (claimed_since(was, None) || matches!(was.class, Class::Done | Class::Skipped));
     if again {
         item.class = Class::Todo;
     }
