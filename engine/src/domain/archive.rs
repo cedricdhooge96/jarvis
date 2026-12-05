@@ -10,9 +10,13 @@
 //!   - no record of it has a `kept_at` (a kept worktree stays visible),
 //!   - its own Worker does not have `start_unconfirmed` (its worktree is the sweep's, which
 //!     must still see the Item), and
-//!   - no open Question names it (a card the user never answered is never deleted silently).
+//!   - no open Question names it (a card the user never answered is never deleted silently),
+//!     and
+//!   - no work of it waits in the pause or the usage hold (`Paused.held`, `UsageHeld.held`):
+//!     held work is handed out later, never lost silently.
 //!
-//!   A batch is due when it is done, every Item of it is ready, and its newest line is
+//!   A batch is due when it is done, every Item of it is ready, no open card of the batch
+//!   itself (its start or rate card, `batch_remove::goes_with`) stays, and its newest line is
 //!   [`ARCHIVE_DAYS`] old: the newest history line of its Items, or its `doneAt` when that is
 //!   newer. A loose Item is due when it is ready and its own newest line is that old. An Item
 //!   with no history line has no age, and stays. A batch that is not done (open, booting or
@@ -113,6 +117,16 @@ pub(crate) fn due(state: &HudState, now: &Timestamp) -> Due {
         if !own.iter().all(|(id, item)| ready(state, id, item)) {
             continue;
         }
+        // A card of the batch itself (its start or rate card) is open: the move would delete
+        // it with the batch (final review I2).
+        let items: BTreeSet<ItemId> = own.iter().map(|(id, _)| (*id).clone()).collect();
+        if state
+            .questions
+            .iter()
+            .any(|(id, question)| batch_remove::goes_with(id, question, &batch.id, &items))
+        {
+            continue;
+        }
         let done = batch
             .done_at
             .as_ref()
@@ -154,6 +168,19 @@ fn ready(state: &HudState, id: &ItemId, item: &Item) -> bool {
             .questions
             .values()
             .any(|question| question.item() == Some(id))
+        && !holds_work_of(state, id)
+}
+
+/// Whether the pause or the usage hold holds work of Item `id` (final review I3): it is handed
+/// out later, so the Item must still be there.
+fn holds_work_of(state: &HudState, id: &ItemId) -> bool {
+    let workspace = &state.workspace;
+    workspace
+        .paused
+        .iter()
+        .flat_map(|paused| &paused.held)
+        .chain(&workspace.usage_held.held)
+        .any(|work| work.item() == Some(id))
 }
 
 /// The archive lines of `due` on `state`, one per batch, then one for the loose Items (none when
@@ -360,6 +387,55 @@ mod tests {
             .insert(u64::try_from(THEN + 20 * DAY).unwrap(), "later".to_owned());
         assert_eq!(due(&fresh, &now_after(40)), Due::default());
         assert_eq!(due(&fresh, &now_after(50)).batches, [batch_id()]);
+    }
+
+    /// An open card of the batch itself (its start or rate card, `<batch>-<k>`) keeps the batch:
+    /// the move would delete it with the batch (final review I2).
+    #[test]
+    fn an_open_card_of_the_batch_keeps_it() {
+        let mut state = done_batch();
+        state.questions.insert(
+            crate::domain::QuestionId::new("b1-3").unwrap(),
+            crate::domain::carry::examples::question(None),
+        );
+        assert_eq!(due(&state, &now_after(60)), Due::default());
+
+        let mut rate = done_batch();
+        rate.questions.insert(
+            crate::domain::QuestionId::new("b1-rate-2").unwrap(),
+            crate::domain::carry::examples::question(None),
+        );
+        assert_eq!(due(&rate, &now_after(60)), Due::default());
+    }
+
+    /// Work the pause or the usage hold holds for an Item keeps it, and its batch: the move
+    /// would lose the work silently (final review I3).
+    #[test]
+    fn held_work_keeps_its_item() {
+        let held = || {
+            vec![crate::domain::rules::Work::StopQa {
+                item: id("acme-demo-2"),
+            }]
+        };
+        let mut paused = done_batch();
+        paused.workspace.paused = Some(crate::domain::workspace::Paused {
+            at: now_after(1),
+            held: held(),
+            before: BTreeMap::new(),
+        });
+        assert_eq!(due(&paused, &now_after(60)), Due::default());
+
+        let mut usage = done_batch();
+        usage.workspace.usage_held.held = held();
+        assert_eq!(due(&usage, &now_after(60)), Due::default());
+
+        let mut loose = done_batch();
+        loose.items.insert(id("acme-demo-3"), item(3, "done", None));
+        loose.session_logs.push(record("acme-demo-3", true));
+        loose.workspace.usage_held.held = vec![crate::domain::rules::Work::StopQa {
+            item: id("acme-demo-3"),
+        }];
+        assert_eq!(due(&loose, &now_after(60)).items, Vec::<ItemId>::new());
     }
 
     /// A loose Item that ended moves alone, and one that has not ended stays.

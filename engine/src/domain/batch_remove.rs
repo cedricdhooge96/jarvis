@@ -88,8 +88,9 @@ fn is_card_of(id: &str, batch: &BatchId) -> bool {
 }
 
 /// Whether `question` (`id`) goes with batch `batch` and the Items `items`: one of the batch's
-/// cards, a start card naming it, or a Question of one of the Items.
-fn goes_with(
+/// cards, a start card naming it, or a Question of one of the Items. The archive reads it too
+/// (`archive::due`): a batch with such an open card does not move.
+pub(crate) fn goes_with(
     id: &QuestionId,
     question: &Question,
     batch: &BatchId,
