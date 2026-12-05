@@ -18,6 +18,13 @@
 //! (`Room::after`) only while the data kept is younger than [`KEEP_LIMIT`]. A read that fails
 //! or does not answer forgets the machine's last read and tells the actor (`Roomed` with no
 //! room): the dispatch then treats the room as unknown, as the gate does.
+//!
+//! One read of a machine at a time (final review I4): reads asked while one runs share its
+//! answer, and [`follow`] asks no read of a machine whose read runs. [`follow`] reads the
+//! machines at the same time, so a machine that does not answer delays no other. The helper
+//! client sends no second `room` frame while the first has not answered
+//! (`HostClient::room`'s [`HostError::Busy`](crate::host::HostError::Busy)): such a machine's
+//! room is unknown meanwhile, never absent.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -63,10 +70,13 @@ struct Read {
     kept_from: Instant,
 }
 
-/// The machines' last reads, shared by [`follow`] and the executor's waits.
+/// The machines' last reads, shared by [`follow`] and the executor's waits, and each machine's
+/// one read at a time.
 #[derive(Clone)]
 pub(crate) struct RoomGate {
     reads: Arc<Mutex<BTreeMap<HostName, Read>>>,
+    /// Each machine's one read at a time, with the count of its reads made.
+    reading: Arc<Mutex<BTreeMap<HostName, Arc<tokio::sync::Mutex<u64>>>>>,
     hosts: HostTokens,
     results: BatchResults,
 }
@@ -76,9 +86,26 @@ impl RoomGate {
     pub(crate) fn new(hosts: HostTokens, results: BatchResults) -> Self {
         Self {
             reads: Arc::default(),
+            reading: Arc::default(),
             hosts,
             results,
         }
+    }
+
+    /// Machine `host`'s one read at a time, with the count of its reads made.
+    fn one_read(&self, host: &HostName) -> Arc<tokio::sync::Mutex<u64>> {
+        Arc::clone(
+            self.reading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(host.clone())
+                .or_default(),
+        )
+    }
+
+    /// Whether a read of machine `host` runs now.
+    fn reads_now(&self, host: &HostName) -> bool {
+        self.one_read(host).try_lock().is_err()
     }
 
     /// Machine `host`'s memory size in bytes, as its last read found it: what builds at once's
@@ -114,8 +141,30 @@ impl RoomGate {
         client: &HostClient,
         folders: Vec<PathBuf>,
     ) -> Option<Room> {
+        self.read_within(host, client, folders, READ_LIMIT).await
+    }
+
+    /// [`RoomGate::read_on`], the call given `limit`. A read of the machine that runs is waited
+    /// for, and its answer taken when it came after this read was asked: one `room` frame
+    /// serves every read asked while it ran.
+    async fn read_within(
+        &self,
+        host: &HostName,
+        client: &HostClient,
+        folders: Vec<PathBuf>,
+        limit: Duration,
+    ) -> Option<Room> {
+        let one = self.one_read(host);
+        // None: a read runs now, and its answer serves this one too.
+        let made_before = one.try_lock().ok().map(|made| *made);
+        let mut made = one.lock().await;
+        if made_before != Some(*made) {
+            // A read was made since this one was asked: what it found (none: it failed).
+            return lock(&self.reads).get(host).map(|read| read.room.clone());
+        }
+        *made += 1;
         let at = Instant::now();
-        let read = match tokio::time::timeout(READ_LIMIT, client.room(&folders)).await {
+        let read = match tokio::time::timeout(limit, client.room(&folders)).await {
             Ok(Ok(read)) => read,
             Ok(Err(error)) => {
                 tracing::debug!(%host, %error, "the room read failed");
@@ -246,19 +295,35 @@ pub(crate) async fn follow(
 ) {
     let mut tick = tokio::time::interval(OFTEN);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The reads in flight, one per machine at most, dropped with this task.
+    let mut reads = tokio::task::JoinSet::new();
     loop {
         tick.tick().await;
+        while reads.try_join_next().is_some() {}
         let busy: BTreeSet<HostName> = followed
             .borrow()
             .iter()
             .map(|worker| worker.host.clone())
             .chain(held.borrow().iter().cloned())
             .collect();
-        for (host, client, folders) in gate.hosts.room_targets() {
-            let every = if busy.contains(&host) { OFTEN } else { SELDOM };
-            if is_due(gate.read_at(&host), every, Instant::now()) {
-                gate.read_on(&host, &client, folders).await;
-            }
+        read_due(&gate, gate.hosts.room_targets(), &busy, &mut reads);
+    }
+}
+
+/// Starts on `reads` a read of each machine of `targets` that is due (every [`OFTEN`] for one
+/// in `busy`, else every [`SELDOM`]) and whose read does not run now: the machines are read at
+/// the same time, so one that does not answer delays no other (final review I4).
+fn read_due(
+    gate: &RoomGate,
+    targets: Vec<(HostName, HostClient, Vec<PathBuf>)>,
+    busy: &BTreeSet<HostName>,
+    reads: &mut tokio::task::JoinSet<Option<Room>>,
+) {
+    for (host, client, folders) in targets {
+        let every = if busy.contains(&host) { OFTEN } else { SELDOM };
+        if is_due(gate.read_at(&host), every, Instant::now()) && !gate.reads_now(&host) {
+            let gate = gate.clone();
+            reads.spawn(async move { gate.read_on(&host, &client, folders).await });
         }
     }
 }
@@ -309,6 +374,90 @@ mod tests {
         assert!(may_keep(at, at + Duration::from_secs(45)));
         assert!(!may_keep(at, at + KEEP_LIMIT));
         assert!(!may_keep(at, at + SELDOM));
+    }
+
+    /// A gate with no machine of its own, and what the actor heard.
+    fn gate() -> (RoomGate, crate::stdio::HeardWaits) {
+        let (results, heard) = crate::stdio::HeardWaits::new();
+        let (events, _events) = tokio::sync::mpsc::channel(8);
+        let hosts = crate::host::Hosts::with_options(
+            Vec::new(),
+            events,
+            crate::host::HostsOptions::default(),
+        );
+        (RoomGate::new(hosts.tokens(), results), heard)
+    }
+
+    /// Final review I4: reads of a machine asked while one runs share its one `room` frame.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_asked_together_share_one_room_frame() {
+        use crate::host::client::quiet_helper;
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = quiet_helper::connect(dir.path(), Some("0.3")).await;
+        let (gate, _heard) = gate();
+        let host = HostName::new("build-box").unwrap();
+        let limit = Duration::from_secs(5);
+
+        let (first, second, third) = tokio::join!(
+            gate.read_within(&host, &client, Vec::new(), limit),
+            gate.read_within(&host, &client, Vec::new(), limit),
+            gate.read_within(&host, &client, Vec::new(), limit),
+        );
+
+        assert!(first.is_some() && second == first && third == first);
+        assert_eq!(quiet_helper::sent(dir.path()), ["room"]);
+    }
+
+    /// Final review I4: the machines are read at the same time, so one that never answers its
+    /// `room` delays no other; it gets no second frame while it has not answered, its room
+    /// unknown meanwhile, never absent.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_machine_that_never_answers_gets_one_room_frame_and_delays_no_other() {
+        use crate::host::client::quiet_helper;
+
+        let (hung_dir, up_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let hung = quiet_helper::connect(hung_dir.path(), None).await;
+        let up = quiet_helper::connect(up_dir.path(), Some("0")).await;
+        let (gate, _heard) = gate();
+        let (stuck, fine) = (
+            HostName::new("stuck-box").unwrap(),
+            HostName::new("build-box").unwrap(),
+        );
+        let targets = || {
+            vec![
+                (stuck.clone(), hung.clone(), Vec::new()),
+                (fine.clone(), up.clone(), Vec::new()),
+            ]
+        };
+        let busy = BTreeSet::from([stuck.clone(), fine.clone()]);
+        let mut reads = tokio::task::JoinSet::new();
+
+        read_due(&gate, targets(), &busy, &mut reads);
+        let first = tokio::time::timeout(Duration::from_secs(5), reads.join_next())
+            .await
+            .expect("the machine that answers is not held up")
+            .unwrap()
+            .unwrap();
+
+        assert!(first.is_some(), "the machine that answers was read");
+        // The stuck machine's read still runs, and the other is not due: nothing more starts.
+        read_due(&gate, targets(), &busy, &mut reads);
+        assert_eq!(reads.len(), 1);
+        // Its read given up (as at its limit): a read asked now sends no frame and finds the
+        // room unknown, never absent.
+        reads.abort_all();
+        while reads.join_next().await.is_some() {}
+        for _ in 0..3 {
+            let again = gate
+                .read_within(&stuck, &hung, Vec::new(), Duration::from_millis(300))
+                .await;
+            assert_eq!(again, None);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(quiet_helper::sent(hung_dir.path()), ["room"]);
     }
 
     /// Fix round 1 (I1): a read that fails forgets the machine's last read, so the dispatch

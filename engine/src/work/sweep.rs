@@ -19,6 +19,11 @@
 //! processes' folders on its system (`procs` unsupported, Windows: `Reality::procs_read`
 //! false). A machine with no clone has no row read (`Reality::rows_read` false: Jarvis's
 //! sessions run in its clones) and no Docker list asked ([`Docker::NoClone`]).
+//!
+//! The helper's `stages`, `sizes` and `procs` run on its blocking pool, which no `cancel`
+//! stops: the client sends no second of a kind while the first has not answered (final review
+//! I4, `HostClient`'s `HostError::Busy`), so a sweep after one that a machine left unanswered
+//! finds it unknown at once and adds no stuck thread there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -213,4 +218,37 @@ async fn docker(
     }
     let text = exit.stdout.unwrap_or_default();
     Ok((Docker::Read, containers_of(&text)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Final review I4: a machine whose `stages` never answers is unknown to the sweep, and the
+    /// next sweep sends it no second `stages`: it is unknown at once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_second_sweep_sends_no_second_stages_to_a_machine_that_never_answered() {
+        use crate::host::client::quiet_helper;
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = quiet_helper::connect(dir.path(), None).await;
+        let targets = SweepTargets::default();
+        let short = Duration::from_millis(300);
+
+        let first = tokio::time::timeout(short, reality(&client, &[], None, &targets)).await;
+        assert!(
+            first.is_err(),
+            "the first sweep's read did not answer: unknown"
+        );
+        for _ in 0..2 {
+            let again = tokio::time::timeout(short, reality(&client, &[], None, &targets))
+                .await
+                .expect("a later sweep does not wait on it");
+            assert!(again.is_err(), "unknown again, never absent");
+        }
+
+        tokio::time::sleep(short).await;
+        assert_eq!(quiet_helper::sent(dir.path()), ["stages"]);
+    }
 }
