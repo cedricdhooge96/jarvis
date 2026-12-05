@@ -109,12 +109,28 @@ function TickCardNote(props: Omit<ComponentProps<"p">, "className" | "style">) {
   return <p {...props} className={note()} />;
 }
 
+/** Board 3.9's two columns under a ruled edge (a machine's steppers, its room line beside them); one under the other on a phone. */
+const COLUMNS = "grid min-w-0 grid-cols-1 gap-x-5 gap-y-2 border-t border-edge pt-2 wide:grid-cols-2";
+/** A column: its parts 6px apart (board 3.9). */
+const COLUMN = "flex min-w-0 flex-col gap-1.5";
+
+function TickCardColumns(props: Omit<ComponentProps<"div">, "className" | "style">) {
+  return <div {...props} className={COLUMNS} />;
+}
+
+function TickCardColumn(props: Omit<ComponentProps<"div">, "className" | "style">) {
+  return <div {...props} className={COLUMN} />;
+}
+
 /**
  * A card to tick (board 3.1's machine card, user-flow P5 Task 7): a head line that is one check box (`.Head`), the
- * card's own rows as children, and its small lines (`.Note`). Ticked, the accent's edge; unticked, dimmed. Neither
+ * card's own rows as children, its two columns under a rule (`.Columns` of `.Column`, board 3.9), and its small lines
+ * (`.Note`). Ticked, the accent's edge; unticked, dimmed. Neither
  * `TickList` (rows of words only) nor `HostCard` (a fold, no tick) carries it.
  */
 export const TickCard = Object.assign(TickCardRoot, {
   Head: TickCardHead,
   Note: TickCardNote,
+  Columns: TickCardColumns,
+  Column: TickCardColumn,
 });

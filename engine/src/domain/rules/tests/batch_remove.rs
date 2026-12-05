@@ -166,11 +166,16 @@ fn a_close_keeps_the_questions_by_default() {
 }
 
 /// `state` with batch `b1` closed by a `dropQuestions` close: #16, #17 and #18 stay in it, and
-/// #15's Worker went on as loose work.
+/// #15's Worker went on as loose work. The worktrees of #15 and #16 are cleaned up.
 fn closed() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, inbox) = with_a_question_and_a_done_item();
     let doc = settings(&json!({"close": true, "dropQuestions": true}));
-    let (next, inbox, _) = taken_into(&state, &inbox, SETTINGS, &doc);
+    let (mut next, inbox, _) = taken_into(&state, &inbox, SETTINGS, &doc);
+    // The record made with each start (bounded resources, Task 2) names a worktree that stands
+    // until its clean up: these Items' were cleaned up, so they keep none.
+    for record in &mut next.session_logs {
+        record.cleaned_at = Some(1);
+    }
     (next, inbox)
 }
 
@@ -312,6 +317,10 @@ fn a_remove_refuses_while_an_item_keeps_a_worktree() {
         ids: Vec::new(),
         cleaned_at: None,
         host: None,
+        made_at: None,
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
     });
     let (next, after, patch) = taken_into(&state, &inbox, REMOVE, &remove_doc());
     assert_eq!(
@@ -336,6 +345,10 @@ fn a_cleaned_up_worktree_lets_the_remove_go_and_keeps_its_record() {
         ids: Vec::new(),
         cleaned_at: Some(1),
         host: None,
+        made_at: None,
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
     };
     state.session_logs.push(record.clone());
     let (next, _, patch) = taken_into(&state, &inbox, REMOVE, &remove_doc());
@@ -343,6 +356,53 @@ fn a_cleaned_up_worktree_lets_the_remove_go_and_keeps_its_record() {
     assert!(
         next.session_logs.contains(&record),
         "its record keeps its clock"
+    );
+}
+
+/// Ruling R7 (bounded resources): a record with no landed session of an Item that ended (a
+/// failed or taken-back start's, which the rules leave to the sweep) does not refuse the Remove;
+/// the record stays, and the sweep's `leftovers` still lists it. One of an Item that did not end
+/// still refuses it.
+#[test]
+fn a_record_without_a_landed_session_does_not_block_the_remove() {
+    let (mut state, inbox) = closed();
+    assert_eq!(state.items[&item_id("acme-demo-18")].class, Class::Done);
+    let record = |n: u32| SessionLogs {
+        item: item_id(&format!("acme-demo-{n}")),
+        repo: RepoName::new("acme/demo").unwrap(),
+        name: format!("gh-{n}"),
+        sessions: Vec::new(),
+        ids: Vec::new(),
+        cleaned_at: None,
+        host: None,
+        made_at: Some(1),
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
+    };
+    state.session_logs.push(record(18));
+
+    let (next, _, patch) = taken_into(&state, &inbox, REMOVE, &remove_doc());
+
+    assert_eq!(note_of(&patch.inbox[&id(REMOVE)]), None);
+    assert!(next.session_logs.contains(&record(18)), "the record stays");
+    assert!(
+        crate::domain::clean_up::leftovers(&next)
+            .contains(&(item_id("acme-demo-18"), WorkerName::new("gh-18").unwrap())),
+        "the sweep still sees it"
+    );
+
+    let not_ended = state.items[&item_id("acme-demo-17")].clone();
+    assert!(
+        !crate::domain::clean_up::ended(&not_ended),
+        "{:?}",
+        not_ended.class
+    );
+    state.session_logs.push(record(17));
+    let (_, _, refused) = taken_into(&state, &inbox, REMOVE, &remove_doc());
+    assert_eq!(
+        note_of(&refused.inbox[&id(REMOVE)]),
+        Some(format!("#17{KEEPS_A_WORKTREE_END}").as_str())
     );
 }
 

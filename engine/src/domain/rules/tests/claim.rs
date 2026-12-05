@@ -513,6 +513,73 @@ fn a_new_batchs_first_start_takes_a_new_copy_of_the_flow() {
     );
 }
 
+/// Final review I1 (Ruling R10): an Item that ended, whose history a trim cut past its claim
+/// line, and that a new batch reads `todo` starts with a new copy of the flow and no grant of
+/// its ended run (D3).
+#[test]
+fn an_ended_item_trimmed_past_its_claim_takes_a_new_copy_in_a_new_batch() {
+    let (mut before, _) = stopped_with(None);
+    let old = crate::domain::flow::flow_of(
+        &before,
+        &BTreeMap::new(),
+        "acme/demo",
+        &crate::domain::FlowId::feature(),
+    );
+    let item = before.items.get_mut(&item_id(ITEM)).unwrap();
+    item.class = Class::Done;
+    for k in 0..600 {
+        item.add_line(&at("2026-11-02T00:00:00.000Z"), format!("line {k}"));
+    }
+    item.history.trim_ended(|_| false);
+    assert!(!claim::claimed_since(item, None), "the trim cut the claim");
+    item.flow_run = Some(std::sync::Arc::new(old.clone()));
+    item.granted_steps = vec![crate::domain::flow_step::BuiltInStep::Checks];
+    let (state, mut inbox) = begin(&before, "2-start-b");
+    let read = read_of(vec![row("acme/demo", 15)], &[(ITEM, "h1")]);
+
+    let boarded = apply_at(&state, &inbox, &result("2-start-b", read))
+        .unwrap()
+        .state
+        .unwrap();
+
+    let item = &boarded.items[&item_id(ITEM)];
+    assert_eq!(item.class, Class::Todo);
+    assert_eq!(item.flow_run, None, "the ended run's copy goes");
+    assert_eq!(item.granted_steps, [], "and its grants");
+    let mut waiting = boarded;
+    waiting.workspace.last_mut().unwrap().state = BatchState::Open;
+    gate_passed(&mut waiting, &mut inbox);
+    let started = apply_at(&waiting, &inbox, &result("2-start-b", WorkOutcome::Settled))
+        .unwrap()
+        .state
+        .unwrap();
+    let item = &started.items[&item_id(ITEM)];
+    assert!(item.flow_run.is_some(), "the start takes a copy afresh");
+    assert_eq!(item.granted_steps, []);
+}
+
+/// Final review I1: the trim of an ended history keeps its claim line, so an Item a new batch
+/// reads again still reads as claimed.
+#[test]
+fn the_trim_of_an_ended_history_keeps_its_claim_line() {
+    let (mut state, _) = stopped_with(Some(claim::assigned(LOGIN)));
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    item.class = Class::Done;
+    for k in 0..600 {
+        item.add_line(&at("2026-11-02T00:00:00.000Z"), format!("line {k}"));
+    }
+
+    crate::domain::clean_up::trim_ended_histories(&mut state);
+
+    let item = &state.items[&item_id(ITEM)];
+    assert_eq!(
+        item.history.len(),
+        crate::domain::item::ENDED_HISTORY_LINES + 1
+    );
+    assert!(claim::claimed_since(item, None));
+    assert!(claim::ran_to_the_move(item));
+}
+
 // Issue #12: the claim asks before it adds the user to another person's issue.
 
 /// The claim card of `ITEM` the claim of `state` asked, with the patch that asked it.

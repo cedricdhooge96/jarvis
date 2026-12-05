@@ -66,6 +66,8 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::ReadSetup { .. }
         | Work::DraftIssue { .. } => true,
         Work::Dispatch { .. }
+        | Work::ServeQa { .. }
+        | Work::StopQa { .. }
         | Work::CheckQaReady { .. }
         | Work::Stop { .. }
         | Work::Resume { .. }

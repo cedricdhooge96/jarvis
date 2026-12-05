@@ -5,7 +5,13 @@ import {
   AGENT_HOOKS_KEY,
   agentHooksOf,
   agentsKey,
+  buildsKey,
+  buildsWordsWith,
+  buildsStepOf,
+  callsKey,
   DEFAULT_AGENTS,
+  DEFAULT_CALLS,
+  PLACES_NOTE,
   holdRows,
   KEEP_WORKTREES_KEY,
   keepWorktreesOf,
@@ -42,6 +48,7 @@ import { Stepper } from "../ui/Stepper";
 import { Switch } from "../ui/Switch";
 import { TextField } from "../ui/TextField";
 import { ShownSettingRow } from "./ShownSettingRow";
+import { BuildsStepper, CallsStepper } from "../MachineCard";
 
 export type LimitsSectionProps = {
   view: Pick<SettingsView, "hosts" | "usage" | "holds" | "items" | "batchNames" | "role" | "inbox" | "repos">;
@@ -54,12 +61,16 @@ export type LimitsSectionProps = {
   onCloneAgain?: ((repo: string, host: string) => void) | null;
 };
 
+/** Auto's number of builds at once before the engine read the machine's memory (the engine's `AUTO_BUILDS_UNREAD`). */
+const AUTO_BUILDS_UNREAD = 2;
+
 /** "1 agent at once", "2 agents at once". */
 const agentsWords = (count: number) => `${count} ${count === 1 ? "agent" : "agents"} at once`;
 
 /**
  * Settings' Limits and usage (board 5.16, user-flow P3 Task 17): agents at once on each machine (a stepper per machine
- * on a desktop; a remote tab reads them, §10 rule 7), the two usage meters with their reset times ("unknown" while the
+ * on a desktop; a remote tab reads them, §10 rule 7), builds and model calls at once on each machine under them (bounded
+ * resources: builds' first value is Auto, shown with its number, "Auto (3)"; a remote tab reads them too), the two usage meters with their reset times ("unknown" while the
  * usage cannot be read, and the rules hold nothing), the two usage rules (each its on switch, its threshold and its
  * DEFAULT or SET HERE chip; a remote tab reads them, Ruling R30), the rate card's threshold in the same row shape ("Ask
  * before rating more than [10] Items", spec §5.4; a remote tab reads it too), keep worktrees after merge (issue #114, a
@@ -73,37 +84,77 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
     <Dialog.Section look="page" title="Limits and usage" lead={sectionLead("limits")} help={sectionHelp("limits")} data-part="limits">
       {/* Its four parts side by side as the width grows (issue #60): two at 1440, all four on an ultra-wide window. */}
       <Columns>
-        <Stack gap="tight" data-part="agents-at-once">
-          <Label>Agents at once · per machine</Label>
-          {view.hosts.map((host) => {
-            const shown = shownOf(agentsKey(host.name));
-            const live = host.settings.agentsAtOnce ?? DEFAULT_AGENTS;
-            return (
-              <div key={host.name} data-machine={host.name}>
-                {shown === undefined ? (
-                  <SettingRow label={host.name} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.agents}>
-                    <ReadOnlyValue>{agentsWords(live)}</ReadOnlyValue>
-                  </SettingRow>
-                ) : (
-                  <ShownSettingRow shown={shown} label={host.name}>
-                    <Stepper
-                      value={typeof shown.value === "number" ? shown.value : live}
-                      min={MIN_AGENTS}
-                      max={MAX_AGENTS}
-                      label={`Agents at once on ${host.name}`}
-                      labelLook="hidden"
-                      tone={shown.tone === "staged" ? "staged" : "live"}
-                      onChange={(next) => onStage(shown.setting.key, next)}
-                    >
-                      <Stepper.Minus aria-label={`Fewer agents on ${host.name}`} data-action="step-machine-agents" data-step="-1" />
-                      <Stepper.Value name={`agentsAtOnce-${host.name}`} />
-                      <Stepper.Plus aria-label={`More agents on ${host.name}`} data-action="step-machine-agents" data-step="1" />
-                    </Stepper>
-                  </ShownSettingRow>
-                )}
-              </div>
-            );
-          })}
+        {/* The machines' limits in one part: agents at once, then builds and model calls at once (board 5.16). */}
+        <Stack gap="loose">
+          <Stack gap="tight" data-part="agents-at-once">
+            <Label>Agents at once · per machine</Label>
+            {view.hosts.map((host) => {
+              const shown = shownOf(agentsKey(host.name));
+              const live = host.settings.agentsAtOnce ?? DEFAULT_AGENTS;
+              return (
+                <div key={host.name} data-machine={host.name}>
+                  {shown === undefined ? (
+                    <SettingRow label={host.name} mark={READ_ONLY_REPO_NOTE} tone="default" help={LIMITS_HELP.agents}>
+                      <ReadOnlyValue>{agentsWords(live)}</ReadOnlyValue>
+                    </SettingRow>
+                  ) : (
+                    <ShownSettingRow shown={shown} label={host.name}>
+                      <Stepper
+                        value={typeof shown.value === "number" ? shown.value : live}
+                        min={MIN_AGENTS}
+                        max={MAX_AGENTS}
+                        label={`Agents at once on ${host.name}`}
+                        labelLook="hidden"
+                        tone={shown.tone === "staged" ? "staged" : "live"}
+                        onChange={(next) => onStage(shown.setting.key, next)}
+                      >
+                        <Stepper.Minus aria-label={`Fewer agents on ${host.name}`} data-action="step-machine-agents" data-step="-1" />
+                        <Stepper.Value name={`agentsAtOnce-${host.name}`} />
+                        <Stepper.Plus aria-label={`More agents on ${host.name}`} data-action="step-machine-agents" data-step="1" />
+                      </Stepper>
+                    </ShownSettingRow>
+                  )}
+                </div>
+              );
+            })}
+          </Stack>
+          <Stack gap="tight" data-part="places-at-once">
+            <Label>Builds and model calls · at once, per machine</Label>
+            {view.hosts.map((host) => {
+              const builds = shownOf(buildsKey(host.name));
+              const calls = shownOf(callsKey(host.name));
+              const auto = host.buildsAuto ?? AUTO_BUILDS_UNREAD;
+              const liveCalls = host.settings.callsAtOnce ?? DEFAULT_CALLS;
+              return (
+                <Cluster key={host.name} look="ruled" data-places={host.name}>
+                  <Cluster.Name>{host.name}</Cluster.Name>
+                  {builds === undefined || calls === undefined ? (
+                    // A remote tab reads them: they are limits, set at the desktop (§10 rule 7).
+                    <ReadOnlyValue>{`${buildsWordsWith(auto)(buildsStepOf(host.settings.buildsAtOnce ?? null))} builds at once · ${String(liveCalls)} model calls at once`}</ReadOnlyValue>
+                  ) : (
+                    <>
+                      <BuildsStepper
+                        name={host.name}
+                        value={typeof builds.value === "number" ? builds.value : null}
+                        auto={auto}
+                        tone={builds.tone === "staged" ? "staged" : "live"}
+                        onChange={(next) => onStage(builds.setting.key, next)}
+                      />
+                      <CallsStepper
+                        name={host.name}
+                        value={typeof calls.value === "number" ? calls.value : liveCalls}
+                        tone={calls.tone === "staged" ? "staged" : "live"}
+                        onChange={(next) => onStage(calls.setting.key, next)}
+                      />
+                    </>
+                  )}
+                </Cluster>
+              );
+            })}
+            <Pane.Note tone="muted" size="small" data-part="places-note">
+              {PLACES_NOTE}
+            </Pane.Note>
+          </Stack>
         </Stack>
         <Stack gap="tight" data-part="usage">
           <Label>Usage · of the agent tool&apos;s plan</Label>
@@ -178,9 +229,16 @@ export function LimitsSection({ view, settings, onStage, now, onCloneAgain = nul
                     <span>{hold.n}</span>
                   </HexCell.Face>
                 </HexCell>
-                <span data-part="hold-title" className="min-w-0 grow text-sm">
-                  {hold.title === "" ? hold.n : `${hold.n} ${hold.title}`}
-                </span>
+                {/* Board 0.1's rows of "What holds work now" (bounded resources, the maintainer's decision (a)): the Item's
+                    title, and under it the engine's own line for what holds it, for every HELD word. */}
+                <div className="flex min-w-0 grow flex-col">
+                  <span data-part="hold-title" className="text-sm">
+                    {hold.title === "" ? hold.n : `${hold.n} ${hold.title}`}
+                  </span>
+                  <Pane.Note tone="muted" size="small" data-part="hold-line">
+                    {hold.reason}
+                  </Pane.Note>
+                </div>
                 {hold.batch === null ? null : <MonoChip.Tag data-part="hold-batch">{hold.batch}</MonoChip.Tag>}
                 {/* The board's word for the engine's reason (Task 17 M1, Ruling R43); its sentence rides as data. */}
                 <Label data-part="hold-reason" data-reason={hold.reason}>

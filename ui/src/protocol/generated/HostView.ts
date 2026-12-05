@@ -8,6 +8,7 @@ import type { HostName } from "./HostName";
 import type { HostSettings } from "./HostSettings";
 import type { HostState } from "./HostState";
 import type { Probe } from "./Probe";
+import type { RoomView } from "./RoomView";
 import type { ToolAction } from "./ToolAction";
 import type { ToolCommand } from "./ToolCommand";
 
@@ -89,4 +90,16 @@ proposed?: boolean,
 /**
  * Why the proposal is no tick, when it is not; left out when it is a tick.
  */
-proposedWhy?: string, };
+proposedWhy?: string, 
+/**
+ * Its room as last read (bounded resources): its free disk and memory, rounded so the
+ * snapshot changes rarely, and whether a floor holds new work on it. Absent before the
+ * first read.
+ */
+room?: RoomView, 
+/**
+ * What builds at once's Auto is on it now (bounded resources): its memory over 4 GiB, from
+ * 1 to 8, from its last room read; 2 before a read (`HostSettings.buildsAtOnce` none). The
+ * HUD shows it as "Auto (3)". Always sent; optional for an older engine's snapshot.
+ */
+buildsAuto?: number, };

@@ -856,7 +856,11 @@ test("the ssh-host scenario: an ssh first on the app's PATH that pins the stub's
   const qa = new RegExp(`\\nQA: http://127\\.0\\.0\\.1:${SSH_QA_PORT}/audit @ \\w+$`);
   assert.match(gh17.turns[0].text, /\nQUESTION: Which time zone [^|]+\| recommended: UTC$/);
   const reply = (prefix) => gh17.replies.find((entry) => prefix.startsWith(entry.startsWith))?.turns[0].text;
-  // User-flow P1 Ruling R28: the work ends `READY:`; the QA's `QA:` line answers the `qa-serve:` message.
+  // User-flow P1 Ruling R28: the work ends `READY:`; the QA's `QA:` line answers the `qa-serve:` message, which the
+  // dev server's command asks: it names no port the engine could set (bounded resources Task 11, ruling R15).
+  const devServer = JSON.parse(made.store).hud.repos["acme/demo"].proposal.setup.devServer;
+  assert.deepEqual(devServer, { command: join(site.clone, "serve-dev"), port: 4340, workerPorts: 4341 });
+  assert.equal(readFileSync(join(site.clone, "serve-dev"), "utf8"), "#!/bin/sh\nexec node server.mjs 4340\n");
   assert.match(reply('The user answered your question "Which time zone do the audit entries use?" on the HUD: "UTC"'), /\nREADY: 5f06c59$/);
   assert.match(reply("qa-serve: the checks passed at 5f06c59."), qa);
   assert.match(reply("qa: pass"), /\nQUESTION: Shall I check [^|]+\| recommended: Yes$/);

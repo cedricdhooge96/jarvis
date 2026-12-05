@@ -363,7 +363,18 @@ fn a_merged_read_of_a_left_out_item_still_ends_it() {
         !lines.contains(&MERGED.to_owned()),
         "not this Run's merge: {lines:?}"
     );
-    assert_eq!(patch.work, Vec::<Work>::new(), "no card move, no Part of");
+    // Bounded resources Task 3: only the clean up, as at every end.
+    assert_eq!(
+        patch.work,
+        [Work::CleanUp {
+            item: item_id("acme-demo-15"),
+            name: WorkerName::new("gh-15").unwrap(),
+            id: Some("fake-acme-demo-15".to_owned()),
+            base: crate::domain::clean_up::Base::PrHead(String::new()),
+            force: false,
+        }],
+        "no card move, no Part of"
+    );
     // A resumed Board commit sends no half of a follow-up that never ran, and the
     // umbrella's "merged by this Run" does not count it (3B-P10: the line decides).
     assert_eq!(
@@ -1516,7 +1527,18 @@ fn a_merged_read_before_the_gate_ends_the_item_with_no_question() {
         !lines.contains(&MERGED.to_owned()),
         "no follow-up: {lines:?}"
     );
-    assert_eq!(patch.work, Vec::<Work>::new(), "no card move, no Part of");
+    // Bounded resources Task 3: only the clean up, as at every end.
+    assert_eq!(
+        patch.work,
+        [Work::CleanUp {
+            item: item_id("acme-demo-15"),
+            name: WorkerName::new("gh-15").unwrap(),
+            id: Some("fake-acme-demo-15".to_owned()),
+            base: crate::domain::clean_up::Base::PrHead(String::new()),
+            force: false,
+        }],
+        "no card move, no Part of"
+    );
     assert_eq!(apply_at(&next, &inbox, &case("merged")), None, "once");
 }
 
@@ -1567,7 +1589,13 @@ fn a_fix_rounds_pr_line_keeps_the_gates_and_reads_again() {
     .unwrap();
     // P1 Task 11: the engine pushes the round's commit first.
     assert!(
-        matches!(fixed.work.as_slice(), [Work::Push { expect: None, .. }]),
+        matches!(
+            fixed.work.as_slice(),
+            [
+                Work::Push { expect: None, .. },
+                Work::Stop { then: None, .. }
+            ]
+        ),
         "{:?}",
         fixed.work
     );
@@ -1803,8 +1831,10 @@ fn a_failed_read_over_a_done_row_ends_an_in_review_item() {
     )
     .unwrap();
 
+    // Bounded resources, Task 3: the end cleans up its worktree after the stop.
     assert!(
-        matches!(patch.work.as_slice(), [Work::Stop { then: None, .. }]),
+        matches!(patch.work.as_slice(), [Work::Stop { then: Some(then), .. }]
+            if matches!(then.as_ref(), Work::CleanUp { name, .. } if name.as_str() == "gh-15")),
         "{:?}",
         patch.work
     );
@@ -4739,11 +4769,19 @@ fn the_cherry_pick_pr_asks_before_its_merge_under_ask() {
 fn never_is_done_once_the_cherry_pick_pr_is_green() {
     let (state, _) = on_the_cherry_pick_pr();
     let mut next = state.clone();
-    let it = next.items.get_mut(&item_id("acme-demo-15")).unwrap();
+    let inbox = BTreeMap::new();
 
-    let work = super::super::left_to_you(&item_id("acme-demo-15"), it, 38, &now());
+    let work = in_agents_context(|ctx| {
+        let it = next.items.get_mut(&item_id("acme-demo-15")).unwrap();
+        super::super::left_to_you((&state, &inbox), (&item_id("acme-demo-15"), it), 38, ctx)
+    });
 
-    assert!(work.is_empty(), "its Worker ended");
+    // Its Worker ended: nothing to stop; its worktrees are cleaned up (bounded resources,
+    // Task 3).
+    assert!(
+        work.iter().all(|work| matches!(work, Work::CleanUp { .. })),
+        "{work:?}"
+    );
     assert_eq!(item_of(&next).class, Class::Done);
     assert!(lines_of(&next, "acme-demo-15").contains(&pr_merge::left_to_you(38)));
 }
@@ -4759,7 +4797,9 @@ fn a_cherry_pick_item_whose_issue_left_the_probe_stays() {
     };
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
-    let (work, _) = crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, &now());
+    let (work, _) = in_agents_context(|ctx| {
+        crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx)
+    });
 
     assert_eq!(work, Vec::<Work>::new());
     assert_eq!(item_of(&next).class, Class::CherryPick);
@@ -4779,7 +4819,7 @@ fn a_blocked_cherry_pick_whose_issue_left_the_probe_stays() {
     };
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
-    crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, &now());
+    in_agents_context(|ctx| crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx));
 
     let kept = item_of(&next);
     assert_eq!(kept.class, Class::Blocked);
@@ -4787,7 +4827,8 @@ fn a_blocked_cherry_pick_whose_issue_left_the_probe_stays() {
 }
 
 /// 3A-U1: another's merged PR under `showOnly` is its own line and `done`, the
-/// Worker stopped, and nothing else: no card move, no follow-up, no cherry-pick.
+/// Worker stopped, and nothing else: no card move, no follow-up, no cherry-pick. Since bounded
+/// resources Task 3 its worktree is cleaned up after the stop, as at every end.
 #[test]
 fn show_only_merged_is_done_with_no_follow_up() {
     let (state, _) = in_review();
@@ -4795,12 +4836,14 @@ fn show_only_merged_is_done_with_no_follow_up() {
     it.worker.as_mut().unwrap().state = WorkerState::Working;
     it.worker.as_mut().unwrap().id = Some("job-1".to_owned());
 
-    let work = super::super::merged_line_only(
-        (&item_id("acme-demo-15"), &mut it),
-        MERGED_SHOWN,
-        None,
-        &now(),
-    );
+    let work = in_agents_context(|ctx| {
+        super::super::merged_line_only(
+            (&state, &BTreeMap::new()),
+            (&item_id("acme-demo-15"), &mut it),
+            MERGED_SHOWN,
+            ctx,
+        )
+    });
 
     assert_eq!(it.class, Class::Done);
     assert_eq!(it.cherry_pick_of, None);
@@ -4819,7 +4862,8 @@ fn show_only_merged_is_done_with_no_follow_up() {
     );
     assert_eq!(it.worker.as_ref().unwrap().state, WorkerState::Failed);
     assert!(
-        matches!(work, Some(Work::Stop { then: None, .. })),
+        matches!(work.as_slice(), [Work::Stop { then: Some(then), .. }]
+            if matches!(then.as_ref(), Work::CleanUp { name, .. } if name.as_str() == "gh-15")),
         "{work:?}"
     );
 }
@@ -6782,10 +6826,10 @@ fn a_fix_workers_blocked_takes_the_prs_one_escalation_then_blocks() {
     assert_eq!(fix_escalated(&ran), Some(31));
     let again = apply_at(&ran, &inbox, &polled(ended_row(), text, None)).unwrap();
     assert!(
-        again
-            .work
-            .iter()
-            .all(|work| !matches!(work, Work::Stop { .. } | Work::Dispatch { .. })),
+        again.work.iter().all(|work| !matches!(
+            work,
+            Work::Stop { then: Some(_), .. } | Work::Dispatch { .. }
+        )),
         "{:?}",
         again.work
     );
@@ -7197,7 +7241,7 @@ fn fixed_runs_checks_then_pushes_then_replies_then_rerequests() {
     );
 
     assert!(
-        matches!(ended.work.as_slice(), [Work::RunChecks { sha, .. }] if sha == FIXED_SHA),
+        matches!(ended.work.as_slice(), [Work::RunChecks { sha, .. }, Work::Stop { then: None, .. }] if sha == FIXED_SHA),
         "the checks first: {:?}",
         ended.work
     );
@@ -7450,12 +7494,12 @@ fn a_conflict_round_pushes_with_a_lease() {
 
     assert_eq!(
         pushed_after(ConflictWay::Rebase),
-        vec![push(Some(conflict.head_oid.clone()))],
+        vec![push(Some(conflict.head_oid.clone())), turn_end_stop()],
         "no Check set: the push at once"
     );
     assert_eq!(
         pushed_after(ConflictWay::Merge),
-        vec![push(None)],
+        vec![push(None), turn_end_stop()],
         "merge: a plain push"
     );
 }
@@ -7579,12 +7623,15 @@ fn a_push_refused_for_new_commits_on_the_pr_branch_merges_them_once() {
     );
     assert_eq!(
         merged.work,
-        vec![Work::Push {
-            item: item_id(ITEM_15),
-            sha: MERGED_SHA.to_owned(),
-            expect: None,
-            onto: "gh-12".to_owned(),
-        }],
+        vec![
+            Work::Push {
+                item: item_id(ITEM_15),
+                sha: MERGED_SHA.to_owned(),
+                expect: None,
+                onto: "gh-12".to_owned(),
+            },
+            turn_end_stop()
+        ],
         "no Check set: the push again at once, a plain push"
     );
     let pushing = merged.state.unwrap();
@@ -8927,13 +8974,16 @@ fn a_red_check_on_the_pr_text_edits_the_pr_not_the_code() {
     };
     assert_eq!(
         edit.work,
-        vec![Work::EditPr {
-            item: item_id("acme-demo-15"),
-            key: key.clone(),
-            head: "gh-12".to_owned(),
-            title: "feat: sort the list".to_owned(),
-            body: "It sorts.\n\nCloses #15".to_owned(),
-        }]
+        vec![
+            Work::EditPr {
+                item: item_id("acme-demo-15"),
+                key: key.clone(),
+                head: "gh-12".to_owned(),
+                title: "feat: sort the list".to_owned(),
+                body: "It sorts.\n\nCloses #15".to_owned(),
+            },
+            turn_end_stop()
+        ]
     );
     let editing = edit.state.unwrap();
     assert_eq!(

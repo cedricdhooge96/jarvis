@@ -5,7 +5,9 @@
 //! frames, without their engine-only fields but a few named ones (`scrub_engine_only`). The
 //! frames are the DTO layer, and this module holds the only two translations: [`to_wire`] turns
 //! a store [`Snapshot`] and the [`Live`] facts into a [`SnapshotFrame`], and [`ProtocolError`]
-//! is made from a [`StoreError`].
+//! is made from a [`StoreError`]. Among the live facts is the sweep's last report
+//! ([`Swept`], bounded resources Task 13), which `to_wire` shows as the snapshot's `resources`,
+//! sizes in MB and ages in days.
 
 #[cfg(test)]
 mod engine_only_tests;
@@ -24,15 +26,20 @@ use crate::domain::flow::{self, RepoFlows};
 use crate::domain::machine_setup;
 use crate::domain::park;
 use crate::domain::repo_setup;
+use crate::domain::room::{self, Room};
 use crate::domain::routing::ModelClass;
 use crate::domain::rules;
 use crate::domain::step_strip::{self, StepStrip};
+use crate::domain::sweep::{
+    InUse, KeptWorktree, Leftover, MachineReport, NamedProc, NamedWorktree, SweepReport, Unnamed,
+};
 use crate::domain::tailnet::{Channel, TailnetFacts};
 use crate::domain::tools::ToolAction;
 use crate::domain::{
-    BatchId, BatchState, CliAgent, DeviceId, GatewayStatus, GithubSignIn, GithubState, HoldLine,
-    HostConfig, HostKind, HostList, HostName, HostState, HudState, InboxDoc, InboxEntry, ItemId,
-    Machine, PairingAsk, RepoName, SessionActivity, account_fit,
+    BatchId, BatchState, CallHold, CallOf, CliAgent, DeviceId, GatewayStatus, GithubSignIn,
+    GithubState, HoldLine, HostConfig, HostKind, HostList, HostName, HostState, HudState, InboxDoc,
+    InboxEntry, InboxId, ItemId, Machine, PairingAsk, RepoName, SessionActivity, StartWait,
+    Timestamp, account_fit,
 };
 use crate::host::protocol::Probe;
 use crate::host::{HostCandidate, HostFacts};
@@ -41,8 +48,10 @@ use crate::store::{Snapshot, StoreError};
 pub use event::{
     BatchView, ClassLabels, CloneState, CloneView, DeviceView, ErrorCode, Event, FirstLaunchView,
     GatewayPairResult, GatewayView, HostTestResult, HostView, IssueList, IssueRow, ItemView,
-    PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView, ServeView,
-    SnapshotFrame, SourcePreview, TailscaleView,
+    MachineResources, PairingAskView, PrReadView, ProtocolError, Reply, RepoChoice, RepoView,
+    ResourceContainer, ResourceLeftover, ResourcePort, ResourceProcess, ResourceSession,
+    ResourceWorktree, RoomLow, RoomView, ServeView, SnapshotFrame, SourcePreview, TailscaleView,
+    UnnamedResource,
 };
 pub use gate::{MAX_LINE_BYTES, SEND_LIMIT, SHELL_REQ_PREFIX};
 pub use gateway_req::GatewayReqId;
@@ -50,7 +59,9 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (48: issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
+/// (49: bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
+/// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
 /// (`StepTokens`), read from the agent sessions' transcripts; 45 was issue #107, the `settings` doc's `agentHooks`, "Agent tool hooks in Jarvis sessions";
 /// 44 was issue #107's model limit in the HUD: the strip box's `aboveLimit`, a report row's
@@ -75,7 +86,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 48;
+pub const PROTOCOL_VERSION: u32 = 49;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -107,6 +118,56 @@ pub(crate) struct Live {
     pub sessions: BTreeMap<ItemId, SessionActivity>,
     /// The newest read of each Item's PR (issue #128): `ItemView.prRead`.
     pub pr_reads: BTreeMap<ItemId, PrReadView>,
+    /// What each Item's one-shot work waits for now, as the executor last said (bounded
+    /// resources, `work::room`: checks, an own command, an automated QA run, a dev server's or
+    /// an agent's start waiting for room): "What holds work now" and `ItemView.waits` list it
+    /// beside the dispatch's holds. An Item left out waits for nothing the executor holds.
+    pub waits: BTreeMap<ItemId, StartWait>,
+    /// The model calls of no Item (a setup read, an issue draft) that wait for a model place,
+    /// each with the machine it waits on, as the executor last said (bounded resources, fix
+    /// round 1, I1): the snapshot's `callHolds`, and a setup read's Items say MODEL PLACE.
+    pub call_waits: BTreeMap<CallWaiter, HostName>,
+    /// What the sweep found (bounded resources, Task 13): the snapshot's `resources`. None
+    /// under the write guard, where no sweep runs; a default one before the first sweep, which
+    /// shows every machine unknown.
+    pub sweep: Option<Swept>,
+}
+
+/// The sweep's last report, when it was made, and when each machine was last read (bounded
+/// resources, Task 13): live facts, never stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Swept {
+    /// The last report.
+    pub report: SweepReport,
+    /// When the last sweep's report was made; none before the first.
+    pub read_at: Option<Timestamp>,
+    /// When the sweep last found each machine answering, in this engine's run.
+    pub last_read: BTreeMap<HostName, Timestamp>,
+}
+
+impl Swept {
+    /// Takes the report `report` made at `at`: each machine it knows was read then.
+    pub(crate) fn took(&mut self, report: SweepReport, at: Timestamp) {
+        for (host, machine) in &report.machines {
+            if let (Some(host), MachineReport::Known { .. }) = (host, machine) {
+                self.last_read.insert(host.clone(), at.clone());
+            }
+        }
+        self.report = report;
+        self.read_at = Some(at);
+    }
+}
+
+/// A model call of no Item (bounded resources): what it is, its repository, and a draft's
+/// request.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CallWaiter {
+    /// A setup read or an issue draft.
+    pub what: CallOf,
+    /// The repository.
+    pub repo: RepoName,
+    /// A draft's request; none for a setup read.
+    pub request: Option<InboxId>,
 }
 
 /// The gateway's listener as its task reports each try to bind: live, never stored.
@@ -392,6 +453,12 @@ pub(crate) fn to_wire(mut snapshot: Snapshot, live: &Live) -> SnapshotFrame {
         batch_views,
         reports,
         holds,
+        call_holds: call_holds(live),
+        resources: live
+            .sweep
+            .as_ref()
+            .map(|swept| resources(&snapshot.hosts, &live.hosts, swept))
+            .unwrap_or_default(),
     }
 }
 
@@ -518,6 +585,13 @@ fn host_view(host: &HostConfig, live: &Live, sign_ins: &[GithubSignIn]) -> HostV
         account: account_fit(sign_ins, &host.name),
         proposed: proposal_of(host, live).agents,
         proposed_why: proposal_of(host, live).why,
+        room: facts.room.as_ref().map(room_view),
+        builds_auto: crate::domain::builds_auto(
+            facts
+                .room
+                .and_then(|room| room.memory)
+                .map(|memory| memory.total),
+        ),
     }
 }
 
@@ -610,16 +684,319 @@ pub(crate) fn machines(hosts: &HostList, live: &Live) -> Vec<Machine> {
                 .is_none_or(|facts| facts.state.takes_starts()),
             ticked: host.settings.agents,
             account: account_fit(&sign_ins, &host.name),
+            low: live
+                .hosts
+                .get(&host.name)
+                .and_then(|facts| facts.room.as_ref())
+                .and_then(room::low),
         })
         .collect()
 }
 
 /// "What holds work now" (Ruling R43, `dispatch::holds_now`): over the [`machines`], and the
-/// Items the inbox slice parks.
+/// Items the inbox slice parks; then each Item's one-shot work the executor holds for room
+/// (`Live::waits`, `dispatch::live_hold`) that the dispatch does not list, in id order. An Item
+/// held for its repository's setup while the setup read waits for a model place waits for that
+/// place (`Live::call_waits`, fix round 1, I1): its line names the machine.
 fn holds(snapshot: &Snapshot, live: &Live) -> Vec<HoldLine> {
     let machines = machines(&snapshot.hosts, live);
     let parked = park::parked(&snapshot.state, &snapshot.inbox);
-    dispatch::holds_now(&snapshot.state, &parked, &machines)
+    let mut lines = dispatch::holds_now(&snapshot.state, &parked, &machines);
+    for line in lines
+        .iter_mut()
+        .filter(|line| line.wait == StartWait::Setup)
+    {
+        let repo = snapshot
+            .state
+            .items
+            .get(&line.item)
+            .and_then(|item| RepoName::new(item.repo.as_str()).ok());
+        let place = repo.and_then(|repo| {
+            live.call_waits.get(&CallWaiter {
+                what: CallOf::Setup,
+                repo,
+                request: None,
+            })
+        });
+        if let Some(host) = place {
+            line.wait = StartWait::CallPlace;
+            line.reason = format!("{}{host}", dispatch::WAITS_FOR_A_MODEL_PLACE_ON);
+        }
+    }
+    let live_lines: Vec<HoldLine> = live
+        .waits
+        .iter()
+        .filter(|(id, _)| !parked.contains(*id) && !lines.iter().any(|line| line.item == **id))
+        .filter_map(|(id, wait)| {
+            let item = snapshot.state.items.get(id)?;
+            Some(HoldLine {
+                item: id.clone(),
+                reason: dispatch::live_hold(item, *wait)?,
+                wait: *wait,
+            })
+        })
+        .collect();
+    if !live_lines.is_empty() {
+        lines.extend(live_lines);
+        lines.sort_by(|left, right| left.item.cmp(&right.item));
+    }
+    lines
+}
+
+/// The snapshot's `resources` (bounded resources, Task 13; board 3.13): each machine of
+/// `hosts` in order, unknown until the sweep read it and while it is not up now (`facts`: a
+/// machine that went since the last sweep is unknown with its `lastRead`, fix round 1, I3),
+/// then each machine the report names that is no longer listed (and the records that name no
+/// machine), as unknown.
+fn resources(
+    hosts: &HostList,
+    facts: &BTreeMap<HostName, HostFacts>,
+    swept: &Swept,
+) -> Vec<MachineResources> {
+    let listed: Vec<Option<HostName>> = hosts
+        .as_slice()
+        .iter()
+        .map(|host| Some(host.name.clone()))
+        .collect();
+    let others = swept
+        .report
+        .machines
+        .keys()
+        .filter(|host| !listed.contains(host))
+        .cloned();
+    let unknown = |host: &Option<HostName>| MachineResources::Unknown {
+        host: host.clone(),
+        last_read: host
+            .as_ref()
+            .and_then(|host| swept.last_read.get(host))
+            .cloned(),
+    };
+    let mut out: Vec<MachineResources> = listed
+        .iter()
+        .map(|host| {
+            let up = host
+                .as_ref()
+                .and_then(|host| facts.get(host))
+                .is_some_and(|facts| facts.state == HostState::Ok);
+            match (swept.report.machines.get(host), &swept.read_at) {
+                (
+                    Some(MachineReport::Known {
+                        leftovers,
+                        kept,
+                        unnamed,
+                        live,
+                    }),
+                    Some(at),
+                ) if up => known_resources(host.clone(), at, (leftovers, kept, unnamed, live)),
+                _ => unknown(host),
+            }
+        })
+        .collect();
+    out.extend(others.map(|host| unknown(&host)));
+    out
+}
+
+/// Bytes as whole MB (10^6), at most `u32::MAX`.
+fn mb(bytes: u64) -> u32 {
+    u32::try_from(bytes / 1_000_000).unwrap_or(u32::MAX)
+}
+
+/// Whole days from `from` (epoch ms) to `at`.
+fn days_since(from: u64, at: &Timestamp) -> u32 {
+    let now = u64::try_from(at.epoch_millis()).unwrap_or_default();
+    u32::try_from(now.saturating_sub(from) / (24 * 60 * 60 * 1000)).unwrap_or(u32::MAX)
+}
+
+/// A path as the HUD shows it.
+fn shown(path: &std::path::Path) -> String {
+    path.display().to_string()
+}
+
+/// A machine the sweep read at `at`, as the snapshot shows it.
+fn known_resources(
+    host: Option<HostName>,
+    at: &Timestamp,
+    (leftovers, kept, unnamed, live): (&[Leftover], &[KeptWorktree], &[Unnamed], &InUse),
+) -> MachineResources {
+    let worktree = |tree: &NamedWorktree, kept_days: Option<u32>| ResourceWorktree {
+        item: tree.owner.item.clone(),
+        name: tree.owner.name.clone(),
+        path: shown(&tree.path),
+        mb: tree.bytes.map(mb),
+        kept_days,
+    };
+    MachineResources::Known {
+        host,
+        read_at: at.clone(),
+        sessions: live.rows_read.then(|| {
+            live.sessions
+                .iter()
+                .map(|row| ResourceSession {
+                    item: row.owner.item.clone(),
+                    name: row.owner.name.clone(),
+                    state: row.state.clone(),
+                })
+                .collect()
+        }),
+        worktrees: live
+            .worktrees
+            .iter()
+            .map(|tree| worktree(tree, None))
+            .chain(kept.iter().map(|kept| {
+                worktree(
+                    &kept.worktree,
+                    Some(u32::try_from(kept.days).unwrap_or(u32::MAX)),
+                )
+            }))
+            .collect(),
+        ports: live
+            .ports
+            .iter()
+            .map(|port| ResourcePort {
+                port: port.port,
+                kind: port.kind,
+                item: port.item.clone(),
+            })
+            .collect(),
+        processes: live
+            .procs_read
+            .then(|| live.procs.iter().map(process_resource).collect()),
+        docker: live.docker,
+        containers: live
+            .containers
+            .iter()
+            .map(|container| ResourceContainer {
+                item: container.owner.item.clone(),
+                name: container.owner.name.clone(),
+                container: container.name.clone(),
+                image: container.image.clone(),
+                state: container.state.clone(),
+            })
+            .collect(),
+        unnamed: unnamed.iter().map(unnamed_resource).collect(),
+        leftovers: leftovers
+            .iter()
+            .map(|left| leftover_resource(left, at))
+            .collect(),
+    }
+}
+
+/// A thing no record names, as the snapshot shows it.
+fn unnamed_resource(thing: &Unnamed) -> UnnamedResource {
+    match thing {
+        Unnamed::Row { name, state, .. } => UnnamedResource::Session {
+            name: name.clone(),
+            state: state.clone(),
+        },
+        Unnamed::Worktree { path, bytes } => UnnamedResource::Worktree {
+            path: shown(path),
+            mb: bytes.map(mb),
+        },
+        Unnamed::Stage(stage) => UnnamedResource::Stage {
+            folder: stage.folder.clone(),
+            mb: mb(stage.bytes),
+        },
+        Unnamed::Proc { pid, program, root } => UnnamedResource::Process {
+            pid: *pid,
+            program: program.clone(),
+            path: shown(root),
+        },
+        Unnamed::Container { name, root } => UnnamedResource::Container {
+            container: name.clone(),
+            path: shown(root),
+        },
+    }
+}
+
+/// A process in a worktree the record names, as the snapshot shows it.
+fn process_resource(proc: &NamedProc) -> ResourceProcess {
+    ResourceProcess {
+        item: proc.owner.item.clone(),
+        name: proc.owner.name.clone(),
+        pid: proc.pid,
+        program: proc.program.clone(),
+    }
+}
+
+/// A leftover, as the snapshot shows it at `at`.
+fn leftover_resource(left: &Leftover, at: &Timestamp) -> ResourceLeftover {
+    ResourceLeftover {
+        item: left.owner.item.clone(),
+        name: left.owner.name.clone(),
+        repo: left.repo.clone(),
+        ended_days: left.ended_at.map(|ended| days_since(ended, at)),
+        path: left.worktree.as_ref().map(|tree| shown(&tree.path)),
+        worktree_read: left.worktree_read,
+        mb: left.worktree.as_ref().and_then(|tree| tree.bytes).map(mb),
+        sessions: left.rows.clone(),
+        stages: left
+            .stages
+            .iter()
+            .map(|stage| stage.folder.clone())
+            .collect(),
+        processes: left
+            .procs
+            .as_ref()
+            .map(|procs| procs.iter().map(process_resource).collect()),
+        containers: left.containers.as_ref().map(|containers| {
+            containers
+                .iter()
+                .map(|container| container.name.clone())
+                .collect()
+        }),
+    }
+}
+
+/// The model calls of no Item that wait for a model place (`Live::call_waits`): the snapshot's
+/// `callHolds`, in their order.
+fn call_holds(live: &Live) -> Vec<CallHold> {
+    live.call_waits
+        .iter()
+        .map(|(waiter, host)| CallHold {
+            what: waiter.what,
+            repo: waiter.repo.clone(),
+            request: waiter.request.clone(),
+            host: host.clone(),
+            reason: format!("{}{host}", dispatch::WAITS_FOR_A_MODEL_PLACE_ON),
+            wait: StartWait::CallPlace,
+        })
+        .collect()
+}
+
+/// A machine's room as the HUD shows it ([`RoomView`]): the free disk of its fullest folder in
+/// whole GB, its available memory in tenths of a GB, and which floor holds new work
+/// (`room::low`) with its value.
+#[must_use]
+pub(crate) fn room_view(room: &Room) -> RoomView {
+    let rounded =
+        |bytes: u64, unit: u64| u32::try_from((bytes + unit / 2) / unit).unwrap_or(u32::MAX);
+    let (low, floor) = match room::low(room) {
+        Some(room::Low::Disk { folder, .. }) => (
+            Some(RoomLow::Disk),
+            room.disks
+                .iter()
+                .find(|disk| disk.folder == folder)
+                .map(|disk| room::disk_floor(disk.total)),
+        ),
+        Some(room::Low::Memory { available }) if available < room::MEMORY_FLOOR_BYTES => {
+            (Some(RoomLow::Memory), Some(room::MEMORY_FLOOR_BYTES))
+        }
+        Some(room::Low::Memory { .. }) => (Some(RoomLow::Pressure), None),
+        None => (None, None),
+    };
+    RoomView {
+        disk_free_gb: room
+            .disks
+            .iter()
+            .map(|disk| disk.free)
+            .min()
+            .map(|free| rounded(free, 1_000_000_000)),
+        memory_free_tenths_gb: room
+            .memory
+            .map(|memory| rounded(memory.available, 100_000_000)),
+        low,
+        floor_tenths_gb: floor.map(|bytes| rounded(bytes, 100_000_000)),
+    }
 }
 
 /// Each Item's view: its batch's mark; none (the HUD shows `LOOSE`) for a loose Item, for one
@@ -941,7 +1318,8 @@ mod tests {
             (
                 json!({"type":"hosts.set","req":"r","hosts":[{"name":"This PC",
                     "kind":{"type":"local"},
-                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":["/r"],"qaAddress":null,"agentsAtOnce":2,"agents":true}}]}),
+                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":["/r"],"qaAddress":null,"agentsAtOnce":2,"agents":true,
+                        "buildsAtOnce":null,"callsAtOnce":4}}]}),
                 "hosts.set",
             ),
             (
@@ -950,7 +1328,8 @@ mod tests {
             ),
             (
                 json!({"type":"host.test","req":"r","kind":{"type":"ssh","alias":"acme-box"},
-                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":[],"qaAddress":null,"agentsAtOnce":2,"agents":true}}),
+                    "settings":{"claudePath":null,"ghPath":null,"cloneRoots":[],"qaAddress":null,"agentsAtOnce":2,"agents":true,
+                        "buildsAtOnce":3,"callsAtOnce":4}}),
                 "host.test",
             ),
             (
@@ -1681,6 +2060,368 @@ mod tests {
         Ok(())
     }
 
+    /// acme-demo-99's leftover `gh-99`, its Item ended at `ended`: its worktree there (2.5 MB),
+    /// its rows and Docker read, its processes not.
+    fn gh_99_leftover(ended: u64) -> Result<crate::domain::sweep::Leftover, Box<dyn Error>> {
+        use crate::domain::RepoName;
+        use crate::domain::sweep::{Leftover, NamedWorktree, Owner};
+        let owner = Owner {
+            item: ItemId::new("acme-demo-99")?,
+            name: "gh-99".to_owned(),
+        };
+        Ok(Leftover {
+            owner: owner.clone(),
+            repo: RepoName::new("acme/demo")?,
+            ended_at: Some(ended),
+            worktree: Some(NamedWorktree {
+                owner,
+                path: "/home/user/code/demo/.claude/worktrees/gh-99".into(),
+                bytes: Some(2_500_000),
+            }),
+            worktree_read: true,
+            rows: Some(Vec::new()),
+            stages: Vec::new(),
+            procs: None,
+            containers: Some(Vec::new()),
+        })
+    }
+
+    /// Bounded resources, Task 13 (Review Focus 1): the snapshot's `resources` lists every
+    /// machine in host order, unknown until the sweep read it, then a machine a record names
+    /// that is no longer listed, unknown; a read machine shows its leftovers, sizes in MB and
+    /// ages in days, and what it did not read as null. No sweep (the write guard): left out. A
+    /// machine that went since the sweep read it is unknown, with its last read (fix round 1,
+    /// I3).
+    #[test]
+    fn the_resources_list_each_machine_unknown_until_the_sweep_read_it() -> TestResult {
+        use crate::domain::sweep::{InUse, MachineReport, SweepReport};
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let snapshot = store.snapshot();
+        let here = snapshot
+            .hosts
+            .as_slice()
+            .first()
+            .ok_or("no host")?
+            .name
+            .clone();
+        let gone = HostName::new("old-box")?;
+        let day = 24 * 60 * 60 * 1000;
+        let read_at = Timestamp::from_epoch_millis(1_793_491_200_000 + 3 * day);
+        let ended = u64::try_from(read_at.epoch_millis() - 2 * day)?;
+
+        let off = to_wire(snapshot.clone(), &Live::default());
+        assert_eq!(serde_json::to_value(&off)?.get("resources"), None);
+
+        let unread = Live {
+            sweep: Some(super::Swept::default()),
+            ..Live::default()
+        };
+        assert_eq!(
+            serde_json::to_value(to_wire(snapshot.clone(), &unread))?["resources"],
+            json!([{"kind": "unknown", "host": here.as_str()}])
+        );
+
+        let leftover = gh_99_leftover(ended)?;
+        let mut swept = super::Swept::default();
+        swept.took(
+            SweepReport {
+                machines: [
+                    (
+                        Some(here.clone()),
+                        MachineReport::Known {
+                            leftovers: vec![leftover],
+                            kept: Vec::new(),
+                            unnamed: Vec::new(),
+                            live: InUse {
+                                procs_read: true,
+                                ..InUse::default()
+                            },
+                        },
+                    ),
+                    (Some(gone.clone()), MachineReport::Unknown),
+                ]
+                .into(),
+            },
+            read_at.clone(),
+        );
+        let mut up = HostFacts::default();
+        up.apply(HostEvent::StateChanged(here.clone(), HostState::Ok));
+        let read = Live {
+            hosts: [(here.clone(), up)].into(),
+            sweep: Some(swept.clone()),
+            ..Live::default()
+        };
+        let frame = serde_json::to_value(to_wire(snapshot.clone(), &read))?;
+        assert_eq!(
+            frame["resources"],
+            json!([
+                {"kind": "known", "host": here.as_str(), "readAt": read_at, "sessions": null,
+                 "worktrees": [], "ports": [], "processes": [], "docker": "absent",
+                 "containers": [], "unnamed": [], "leftovers": [{"item": "acme-demo-99",
+                 "name": "gh-99", "repo": "acme/demo", "endedDays": 2,
+                 "path": "/home/user/code/demo/.claude/worktrees/gh-99", "worktreeRead": true,
+                 "mb": 2, "sessions": [], "stages": [], "processes": null,
+                 "containers": []}]},
+                {"kind": "unknown", "host": gone.as_str()},
+            ])
+        );
+
+        // The machine went since the sweep read it: unknown, with its last read.
+        let mut down = HostFacts::default();
+        down.apply(HostEvent::StateChanged(
+            here.clone(),
+            HostState::Unreachable {
+                since: read_at.clone(),
+                reason: "the link went".to_owned(),
+            },
+        ));
+        let went = Live {
+            hosts: [(here.clone(), down)].into(),
+            sweep: Some(swept),
+            ..Live::default()
+        };
+        assert_eq!(
+            serde_json::to_value(to_wire(snapshot, &went))?["resources"][0],
+            json!({"kind": "unknown", "host": here.as_str(), "lastRead": read_at})
+        );
+        Ok(())
+    }
+
+    /// Bounded resources, fix round 1 (I1, Ruling R11): a model call of no Item that waits for
+    /// a model place is in `callHolds` while it waits and leaves it once it has its place; an
+    /// Item held for its repository's setup while the setup read waits for a place waits for
+    /// that place, its line naming the machine.
+    #[test]
+    fn a_call_of_no_item_waiting_for_a_model_place_shows_in_call_holds() -> TestResult {
+        use crate::domain::{CallOf, RepoName, dispatch};
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let mut snapshot = store.snapshot();
+        let host = HostName::new("build-box")?;
+        let id = snapshot
+            .state
+            .items
+            .iter()
+            .find(|(_, item)| item.worker.is_none())
+            .map(|(id, _)| id.clone())
+            .ok_or("no Item without a Worker")?;
+        let repo = RepoName::new(snapshot.state.items[&id].repo.as_str())?;
+        if let Some(item) = snapshot.state.items.get_mut(&id) {
+            item.next = Some(dispatch::WAITS_FOR_THE_SETUP.to_owned());
+        }
+        let request = InboxId::new("1793534400001-request-r1")?;
+        let draft = super::CallWaiter {
+            what: CallOf::Draft,
+            repo: repo.clone(),
+            request: Some(request.clone()),
+        };
+        let setup = super::CallWaiter {
+            what: CallOf::Setup,
+            repo: repo.clone(),
+            request: None,
+        };
+
+        let held = to_wire(snapshot.clone(), &Live::default());
+        assert_eq!(held.item_views[&id].waits, Some(StartWait::Setup));
+        assert_eq!(held.call_holds, Vec::new());
+        assert_eq!(
+            serde_json::to_value(&held)?.get("callHolds"),
+            None,
+            "left out when none waits"
+        );
+
+        let waiting = Live {
+            call_waits: [(draft.clone(), host.clone()), (setup, host.clone())].into(),
+            ..Live::default()
+        };
+        let frame = to_wire(snapshot.clone(), &waiting);
+        let reason = format!("waits for a model place on {host}");
+        assert_eq!(
+            serde_json::to_value(&frame)?["callHolds"],
+            json!([
+                {"what": "setup", "repo": repo.as_str(), "host": host.as_str(), "reason": reason, "wait": "callPlace"},
+                {"what": "draft", "repo": repo.as_str(), "request": request.as_str(), "host": host.as_str(), "reason": reason, "wait": "callPlace"},
+            ])
+        );
+        let line = frame
+            .holds
+            .iter()
+            .find(|line| line.item == id)
+            .ok_or("no line")?;
+        assert_eq!(
+            (line.wait, line.reason.as_str()),
+            (StartWait::CallPlace, reason.as_str())
+        );
+        assert_eq!(frame.item_views[&id].waits, Some(StartWait::CallPlace));
+
+        // The draft took its place: it leaves `callHolds`; the setup read still waits.
+        let placed = Live {
+            call_waits: [(
+                super::CallWaiter {
+                    what: CallOf::Setup,
+                    repo: repo.clone(),
+                    request: None,
+                },
+                host.clone(),
+            )]
+            .into(),
+            ..Live::default()
+        };
+        let after = to_wire(snapshot, &placed);
+        assert_eq!(
+            after
+                .call_holds
+                .iter()
+                .map(|hold| hold.what)
+                .collect::<Vec<_>>(),
+            vec![CallOf::Setup]
+        );
+        Ok(())
+    }
+
+    /// Bounded resources: a host's room read shows rounded on its view (`RoomView`), its floor
+    /// is the dispatch's `Machine.low`, and an Item whose one-shot work the executor holds for
+    /// room (`Live::waits`) is a line of `holds` with its machine's words, and its view's wait.
+    #[test]
+    fn a_room_under_the_floor_shows_and_holds_new_work() -> TestResult {
+        use crate::domain::room::{DiskRoom, Low, MemoryRoom, Room};
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let snapshot = store.snapshot();
+        let host = snapshot
+            .hosts
+            .as_slice()
+            .first()
+            .ok_or("no host")?
+            .name
+            .clone();
+        let (id, item) = snapshot
+            .state
+            .items
+            .iter()
+            .find(|(_, item)| item.machine() == Some(&host))
+            .ok_or("no Item on the host")?;
+        let room = Room {
+            disks: vec![DiskRoom {
+                folder: "/home/user/Repositories".into(),
+                free: 9_400_000_000,
+                total: 2_000_000_000_000,
+            }],
+            memory: Some(MemoryRoom {
+                available: 6_260_000_000,
+                total: 16_000_000_000,
+                pressure_high: false,
+            }),
+        };
+        let mut facts = HostFacts::default();
+        facts.apply(HostEvent::StateChanged(host.clone(), HostState::Ok));
+        facts.apply(HostEvent::Roomed(host.clone(), Some(room)));
+        let live = Live {
+            hosts: [(host.clone(), facts)].into(),
+            waits: [(id.clone(), StartWait::Disk)].into(),
+            ..Live::default()
+        };
+
+        let machines = super::machines(&snapshot.hosts, &live);
+        assert!(matches!(machines[0].low, Some(Low::Disk { free, .. }) if free == 9_400_000_000));
+        let frame = to_wire(snapshot.clone(), &live);
+        assert_eq!(
+            frame.hosts[0].room,
+            Some(super::RoomView {
+                disk_free_gb: Some(9),
+                memory_free_tenths_gb: Some(63),
+                low: Some(super::RoomLow::Disk),
+                floor_tenths_gb: Some(100),
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(frame.hosts[0].room)?,
+            serde_json::json!({"diskFreeGb": 9, "memoryFreeTenthsGb": 63, "low": "disk",
+                "floorTenthsGb": 100})
+        );
+        assert_eq!(
+            frame.holds,
+            vec![HoldLine {
+                item: id.clone(),
+                reason: format!("waits for free disk on {host}"),
+                wait: StartWait::Disk,
+            }]
+        );
+        assert_eq!(frame.item_views[id].waits, Some(StartWait::Disk));
+        assert!(item.worker.is_some(), "a running Item's own work waits");
+
+        // R8: a room whose disk and memory were not read shows none of them, never 0 GB.
+        assert_eq!(
+            super::room_view(&Room::default()),
+            super::RoomView {
+                disk_free_gb: None,
+                memory_free_tenths_gb: None,
+                low: None,
+                floor_tenths_gb: None,
+            }
+        );
+        // I1: a read that failed is unknown, as before any read.
+        let mut failed = live.hosts[&host].clone();
+        failed.apply(HostEvent::Roomed(host.clone(), None));
+        assert_eq!(failed.room, None);
+        let unread = to_wire(snapshot, &Live::default());
+        assert_eq!(unread.hosts[0].room, None, "no read yet");
+        assert_eq!(unread.holds, Vec::new());
+        Ok(())
+    }
+
+    /// Fix round 1 of Task 14 (Ruling R18): the view names the floor `room::low` holds, never a
+    /// guess from the rounded free disk: a small disk is low under 5 % of it, a disk above its
+    /// floor leaves the memory's floor or its pressure, and a disk that rounds to its floor is
+    /// still low.
+    #[test]
+    fn a_room_view_names_the_floor_that_holds() {
+        use crate::domain::room::{DiskRoom, MemoryRoom, Room};
+        let room = |free: u64, total: u64, available: u64, pressure_high: bool| Room {
+            disks: vec![DiskRoom {
+                folder: "/home/user/Repositories".into(),
+                free,
+                total,
+            }],
+            memory: Some(MemoryRoom {
+                available,
+                total: 16_000_000_000,
+                pressure_high,
+            }),
+        };
+        let shown = |room: &Room| {
+            let view = super::room_view(room);
+            (view.disk_free_gb, view.low, view.floor_tenths_gb)
+        };
+        let (gb, tb) = (1_000_000_000, 1_000_000_000_000);
+        let plenty = 8 * gb;
+        assert_eq!(
+            shown(&room(9_600_000_000, 2 * tb, plenty, false)),
+            (Some(10), Some(super::RoomLow::Disk), Some(100)),
+            "9.6 GB free on 2 TB rounds to the floor and is still under it"
+        );
+        assert_eq!(
+            shown(&room(6 * gb, 128 * gb, plenty, false)),
+            (Some(6), Some(super::RoomLow::Disk), Some(64)),
+            "a 128 GB disk's floor is 5 % of it"
+        );
+        assert_eq!(
+            shown(&room(8 * gb, 128 * gb, 1_500_000_000, false)),
+            (Some(8), Some(super::RoomLow::Memory), Some(20)),
+            "8 GB free is above a 128 GB disk's floor: the memory holds"
+        );
+        assert_eq!(
+            shown(&room(50 * gb, 2 * tb, 3 * gb, true)),
+            (Some(50), Some(super::RoomLow::Pressure), None),
+            "high pressure with more than 2 GB available"
+        );
+        assert_eq!(
+            shown(&room(50 * gb, 2 * tb, plenty, false)),
+            (Some(50), None, None)
+        );
+    }
+
     /// The whole inbox of `store`.
     fn store_inbox(store: &Store) -> std::collections::BTreeMap<InboxId, InboxDoc> {
         store.inbox().clone()
@@ -1769,6 +2510,8 @@ mod tests {
             qa_address: Some("acme-box".to_owned()),
             agents_at_once: 3,
             agents: true,
+            builds_at_once: Some(5),
+            calls_at_once: 2,
         };
         let local = HostConfig {
             settings: settings.clone(),
@@ -1821,6 +2564,8 @@ mod tests {
                 "qaAddress": "acme-box",
                 "agentsAtOnce": 3,
                 "agents": true,
+                "buildsAtOnce": 5,
+                "callsAtOnce": 2,
             })
         );
         Ok(())
@@ -2458,7 +3203,8 @@ mod tests {
     /// left its unmerged branch while its Tasks 4a and 4b built it, so 4a added the row and 4b
     /// replaced its hash and pinned it. From Task 4b on, row 5 is edited no more. Row 6 is the
     /// same case: the user-flow MVP's Task 12 added it and Part 2's final fix wave replaced it.
-    /// Row 7 too: the user-flow P1's Task 1 adds it and its later tasks replace it.
+    /// Row 7 too: the user-flow P1's Task 1 adds it and its later tasks replace it. Row 49 too:
+    /// the bounded resources plan's Task 14 fix round replaced it (Ruling R18).
     const BINDINGS_BY_PROTOCOL: &[(u32, &str)] = &[
         (
             3,
@@ -2776,6 +3522,17 @@ mod tests {
         (
             48,
             "b142e0efc2ee1305dfa4e009f17635a256433f9ad98c49ec66722560b2f8114c",
+        ),
+        // Bounded resources: `StartWait` `disk`, `memory`, `buildPlace` and `callPlace`, `HostView.room`
+        // (`RoomView`) and `buildsAuto`, `HostSettings.buildsAtOnce` and `callsAtOnce`, and the
+        // snapshot's `callHolds` (`CallHold`, `CallOf`); the sweep's report, the snapshot's
+        // `resources` (`MachineResources`, `Docker`, `UnnamedResource` and the `Resource*` rows).
+        // Edited once under the same number (Ruling R18, Task 14's fix round 1: protocol 49 never
+        // left its branch): `RoomView.low` names its floor (`RoomLow`) with `floorTenthsGb`,
+        // `CallHold.host`, `ResourcePort.kind` (`PortKind`), `ResourceContainer.image` and `state`.
+        (
+            49,
+            "7193d9f3485faf60ef96e5ea06d939f4ffeab1dfa4e7fd15d641b7821595187f",
         ),
     ];
 

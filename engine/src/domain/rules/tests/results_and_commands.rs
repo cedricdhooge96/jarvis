@@ -692,8 +692,13 @@ fn an_item_that_left_the_scope_stops_its_worker_first() {
 
     let patch = changed(&state, &inbox, read);
 
+    // Bounded resources, Task 3: the end cleans up its worktree after the stop.
     let (id, then) = stop_of(&patch);
-    assert_eq!((id, then), ("fake-acme-demo-15", None));
+    assert_eq!(id, "fake-acme-demo-15");
+    assert!(
+        matches!(then, Some(Work::CleanUp { name, .. }) if name.as_str() == "gh-15"),
+        "{then:?}"
+    );
     let next = patch.state.unwrap();
     let item = &next.items[&item_id("acme-demo-15")];
     assert_eq!(
@@ -1075,7 +1080,7 @@ fn a_fixed_end_in_a_pr_pushes_then_ends_the_fix_round_and_reads_the_pr() {
     let fixed = apply_at(&state, &inbox, &polled(ended_row(), text, None)).unwrap();
 
     assert!(
-        matches!(fixed.work.as_slice(), [Work::Push { sha, .. }] if sha == "3f9a2c1"),
+        matches!(fixed.work.as_slice(), [Work::Push { sha, .. }, Work::Stop { then: None, .. }] if sha == "3f9a2c1"),
         "{:?}",
         fixed.work
     );

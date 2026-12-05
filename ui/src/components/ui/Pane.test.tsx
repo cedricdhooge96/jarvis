@@ -259,6 +259,21 @@ test("Pane.List holds Pane.Rows: one item each, the row a pane without a landmar
   expect(screen.queryByRole("region")).toBeNull();
 });
 
+// Bounded resources: board 0.1's "What holds work now" rows, the Item's own line under its title (`.ev`, 12.5px muted).
+test("a small Pane.Note is 12px on a desktop and 14px on a phone, board 0.1's .ev under a title", async () => {
+  render(
+    <>
+      <Pane.Note tone="muted">normal</Pane.Note>
+      <Pane.Note tone="muted" size="small">
+        waits for free disk on build-box
+      </Pane.Note>
+    </>,
+  );
+  const size = (text: string) => getComputedStyle(screen.getByText(text)).fontSize;
+  await atWindow(DESKTOP_WINDOW, () => expect([size("waits for free disk on build-box"), size("normal")]).toEqual(["12px", "14px"]));
+  await atWindow(PHONE_WINDOW, () => expect(size("waits for free disk on build-box")).toBe("14px"));
+});
+
 test("Pane.Note's success tone is the success colour, apart from the plain one", () => {
   render(
     <>

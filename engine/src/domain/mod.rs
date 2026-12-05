@@ -14,6 +14,7 @@ pub(crate) mod agents;
 pub(crate) mod ai_reviewer;
 pub mod allow_list;
 pub(crate) mod answers;
+pub(crate) mod archive;
 pub(crate) mod asked;
 pub(crate) mod batch_remove;
 pub mod batch_report;
@@ -97,6 +98,7 @@ pub(crate) mod request;
 pub mod research;
 pub mod review;
 pub mod review_decisions;
+pub mod room;
 pub mod routing;
 pub(crate) mod rules;
 mod scope;
@@ -109,6 +111,7 @@ mod slice;
 pub mod split;
 pub(crate) mod start_card;
 pub mod step_strip;
+pub mod sweep;
 pub mod tailnet;
 mod template;
 pub(crate) mod text;
@@ -151,12 +154,14 @@ pub(crate) use github::{
     pr_reads_now, retry_after,
 };
 pub(crate) use hold::{HoldMove, HoldOutcome, needs_hold};
+pub(crate) use host::{
+    AUTO_BUILDS_UNREAD, DEFAULT_CALLS_AT_ONCE, Machine, builds_auto, next_retry, path_on,
+};
 pub use host::{
     AccountFit, GithubSignIn, HostConfig, HostKind, HostList, HostListRefusal, HostName,
     HostNameError, HostSettings, HostState, MAX_CLOCK_OFF, TestStep, TestStepName, account_fit,
     account_refusal, accounts_disagree, clock_off, test_passed, tick_refusals, workspace_account,
 };
-pub(crate) use host::{Machine, next_retry, path_on};
 pub use ids::{
     AssetId, BatchId, FlowId, IdError, InboxId, IssueNodeId, ItemId, OwnStepId, PrNodeId,
     QuestionId, RefNodeId, RepoName, ReviewerId, ThreadId, Timestamp,
@@ -191,8 +196,8 @@ pub(crate) use scope::{probe_resource, scope_targets};
 pub(crate) use slice::inbox_slice;
 pub(crate) use workspace::OldScope;
 pub use workspace::{
-    Batch, BatchState, HoldLine, Iteration, NewItems, Paused, Source, Usage, UsageHeld,
-    UsageWindow, Workspace,
+    Batch, BatchState, CallHold, CallOf, HoldLine, Iteration, NewItems, Paused, Source, Usage,
+    UsageHeld, UsageWindow, Workspace,
 };
 
 #[cfg(test)]

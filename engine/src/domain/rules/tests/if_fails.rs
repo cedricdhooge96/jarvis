@@ -250,6 +250,12 @@ fn if_fails_ask_me_asks_retry_skip_or_leave_it_blocked() {
     assert_eq!(item_of(&blocked).class, Class::Blocked);
 
     let left = answered(&blocked, &inbox, &qid, "Leave it blocked");
+    // Bounded resources, Task 3: the Item ends, so its worktree is cleaned up.
+    let cleaned = left.work.iter().any(|work| match work {
+        Work::Stop { then, .. } => matches!(then.as_deref(), Some(Work::CleanUp { .. })),
+        other => matches!(other, Work::CleanUp { .. }),
+    });
+    assert!(cleaned, "{:?}", left.work);
     let left = left.state.unwrap();
     assert!(item_of(&left).left_blocked);
 

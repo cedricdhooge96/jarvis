@@ -53,6 +53,14 @@ describe("settingsViewOf", () => {
   test("before the first snapshot the view holds nothing", () => {
     const view = settingsViewOf({ snapshot: null, stored: fromStore(null, []), role: "desktop" });
 
-    expect(view).toMatchObject({ batchRepos: [], batchNames: {}, items: [], inbox: [], hosts: [], repos: [], gateway: null, github: null, holds: [], engineVersion: null });
+    expect(view).toMatchObject({ batchRepos: [], batchNames: {}, items: [], inbox: [], hosts: [], repos: [], gateway: null, github: null, holds: [], engineVersion: null, resources: null, callHolds: [] });
+  });
+
+  test("the sweep's resources and the model calls that wait come from the snapshot (board 3.13)", () => {
+    const resources = [{ kind: "unknown" as const, host: "nas" }];
+    const callHolds = [{ what: "setup" as const, repo: "acme/demo", host: "nas", reason: "waits for a model place on nas", wait: "callPlace" as const }];
+    const view = settingsViewOf({ snapshot: snapshotOf({ resources, callHolds }), stored: fromStore(null, []), role: "desktop" });
+
+    expect([view.resources, view.callHolds]).toEqual([resources, callHolds]);
   });
 });

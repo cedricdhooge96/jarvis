@@ -178,4 +178,16 @@ describe("HELD · SETUP (board P1-A)", () => {
     expect(heldReason(item, new Set([item.id]))).toBeNull();
     expect(heldReason({ id: item.id }, new Set())).toBeNull();
   });
+
+  // Bounded resources, fix round 1 (I1): while the setup read waits for a model place, the engine holds its Items for
+  // that place; their line stays the setup's, and the cell says what holds them now.
+  test("an_item_whose_setup_read_waits_for_a_model_place_is_held_model_place", () => {
+    const item = { ...items["acme-api-35"]!, waits: "callPlace" as const };
+    expect(item.next).toBe(linesJson.waitsForTheSetup);
+    const held = heldReason(item, new Set());
+    expect(held).toBe("MODEL PLACE");
+    expect(cellState(item, { asks: [], hostDown: false, held, paused: false, startInFlight: false, ratingInFlight: false, sessionIdle: false, relaying: false })).toEqual({ word: "HELD", sub: "MODEL PLACE", badge: null });
+    // The setup card still counts it: it counts by the line, which is the setup's.
+    expect(setupCard(fixtureCard(), [item, items["acme-api-36"]!])!.waiting).toBe(2);
+  });
 });

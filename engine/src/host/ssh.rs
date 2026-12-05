@@ -55,14 +55,20 @@ const LOOK_COMMAND: &str = "uname -sm; \"$HOME/.local/share/jarvis-app/bin/jarvi
 /// The last line of [`LOOK_COMMAND`] when the helper is missing or did not run.
 const NO_HELPER: &str = "no-helper";
 
-/// The install of a build of `bytes` bytes, the build on stdin: a copy of this call's own next to
-/// the helper, its size checked, then the rename that commits it. A killed `ssh` gives the remote
-/// `cat` a clean end (spec §4.1), so only the count tells a cut upload from a whole one: it never
-/// replaces the helper. `$$` lets two installs run side by side. `bytes` is the engine's own number,
+/// How long a copy of a cut upload must lie untouched before an install removes it: the longest
+/// upload ([`INSTALL_TIMEOUT`], 10 minutes), so a second install's copy that is still coming in
+/// stays (each write moves its modified time), and the sweep's minimum age.
+const STALE_COPY_MINUTES: u64 = 10;
+
+/// The install of a build of `bytes` bytes, the build on stdin: first the copies a cut upload left
+/// (`jarvis-engine.new.<pid>`, a `kill` of the engine skips the `rm` below) that no write has touched
+/// for [`STALE_COPY_MINUTES`], then a copy of this call's own next to the helper, its size checked,
+/// then the rename that commits it. A killed `ssh` gives the remote `cat` a clean end (spec §4.1),
+/// so only the count tells a cut upload from a whole one: it never replaces the helper. `$$` lets two installs run side by side. `bytes` is the engine's own number,
 /// so this stays a fixed string with no value from settings or the network in it.
 fn install_command(bytes: u64) -> String {
     format!(
-        "f=\"$HOME/.local/share/jarvis-app/bin/jarvis-engine.new.$$\"; mkdir -p \"$HOME/.local/share/jarvis-app/bin\" && cat > \"$f\" && test \"$(wc -c < \"$f\")\" -eq {bytes} && chmod 755 \"$f\" && mv -f \"$f\" \"$HOME/.local/share/jarvis-app/bin/jarvis-engine\" || {{ rm -f \"$f\"; exit 1; }}"
+        "find \"$HOME/.local/share/jarvis-app/bin\" -name 'jarvis-engine.new.*' -mmin +{STALE_COPY_MINUTES} -exec rm -f {{}} + 2>/dev/null; f=\"$HOME/.local/share/jarvis-app/bin/jarvis-engine.new.$$\"; mkdir -p \"$HOME/.local/share/jarvis-app/bin\" && cat > \"$f\" && test \"$(wc -c < \"$f\")\" -eq {bytes} && chmod 755 \"$f\" && mv -f \"$f\" \"$HOME/.local/share/jarvis-app/bin/jarvis-engine\" || {{ rm -f \"$f\"; exit 1; }}"
     )
 }
 
@@ -575,8 +581,50 @@ mod tests {
     fn the_install_checks_the_bytes_before_it_renames_over_the_helper() {
         assert_eq!(
             install_command(1234),
-            r#"f="$HOME/.local/share/jarvis-app/bin/jarvis-engine.new.$$"; mkdir -p "$HOME/.local/share/jarvis-app/bin" && cat > "$f" && test "$(wc -c < "$f")" -eq 1234 && chmod 755 "$f" && mv -f "$f" "$HOME/.local/share/jarvis-app/bin/jarvis-engine" || { rm -f "$f"; exit 1; }"#
+            r#"find "$HOME/.local/share/jarvis-app/bin" -name 'jarvis-engine.new.*' -mmin +10 -exec rm -f {} + 2>/dev/null; f="$HOME/.local/share/jarvis-app/bin/jarvis-engine.new.$$"; mkdir -p "$HOME/.local/share/jarvis-app/bin" && cat > "$f" && test "$(wc -c < "$f")" -eq 1234 && chmod 755 "$f" && mv -f "$f" "$HOME/.local/share/jarvis-app/bin/jarvis-engine" || { rm -f "$f"; exit 1; }"#
         );
+    }
+
+    /// Task 15: an install first removes the copies a cut upload left (`jarvis-engine.new.<pid>`),
+    /// each one older than the longest upload, and keeps a younger one: it may be a second install's,
+    /// still coming in. It runs through `sh`, as the machine does.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_new_helper_file_is_removed_before_an_install() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, SystemTime};
+
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/share/jarvis-app/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let stale = bin.join("jarvis-engine.new.4242");
+        let young = bin.join("jarvis-engine.new.4243");
+        let other = bin.join("another-file.new.4244");
+        for file in [&stale, &young, &other] {
+            std::fs::write(file, b"cut").unwrap();
+        }
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(install_command(5))
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"build").unwrap();
+        assert!(child.wait().unwrap().success());
+
+        assert!(!stale.exists(), "the stale copy is removed");
+        assert!(young.exists(), "a young copy may be another install's");
+        assert!(other.exists(), "only the helper's own copies go");
+        assert_eq!(std::fs::read(bin.join("jarvis-engine")).unwrap(), b"build");
     }
 
     #[test]

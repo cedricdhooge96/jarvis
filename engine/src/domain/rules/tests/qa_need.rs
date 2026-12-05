@@ -49,15 +49,13 @@ fn passed_on(paths: &[&str]) -> WorkResult {
     )
 }
 
-/// Whether `patch` asks the Worker's session to serve the change for QA (`qa-serve:`).
+/// Whether `patch` serves its commit for the QA: the engine's QA server (bounded resources,
+/// Task 11).
 fn serves(patch: &Patch) -> bool {
-    patch.work.iter().any(|work| match work {
-        Work::Stop { then, .. } => {
-            matches!(then.as_deref(), Some(Work::Resume { text, .. }) if text.starts_with("qa-serve:"))
-        }
-        Work::Resume { text, .. } => text.starts_with("qa-serve:"),
-        _ => false,
-    })
+    patch
+        .work
+        .iter()
+        .any(|work| matches!(work, Work::ServeQa { .. }))
 }
 
 /// Whether `patch` runs any QA work: the serve, the dev servers' check or the QA author.

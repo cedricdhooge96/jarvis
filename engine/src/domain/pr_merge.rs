@@ -1239,6 +1239,14 @@ pub(crate) fn left_to_you(number: u32) -> String {
     format!("cherry-pick PR #{number} left to you")
 }
 
+/// Whether `line` is a [`left_to_you`] line, of any cherry-pick PR.
+#[must_use]
+pub(crate) fn is_left_to_you(line: &str) -> bool {
+    line.strip_prefix("cherry-pick PR #")
+        .and_then(|rest| rest.strip_suffix(" left to you"))
+        .is_some_and(|number| number.parse::<u32>().is_ok())
+}
+
 /// The `confirm` "Merge the cherry-pick PR #<q> onto <branch>?" (3A-U1, `cherryPickMerge:
 /// ask`), asked once its PR is ready, under the head-bound id [`ask_prefix`]: its Yes
 /// merges at that head, its No leaves it to the user.

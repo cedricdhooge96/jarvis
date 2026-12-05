@@ -17,13 +17,16 @@
 //! never started) it is refused ([`refusal`], "#123 keeps a worktree: clean it up first") and
 //! nothing changes: without its Item the record would be dropped and the worktree left behind
 //! with no clean up. A record whose clean up landed keeps its own clock and outlives the Item,
-//! as `log_purge` says.
+//! as `log_purge` says. A record with no landed session of an Item that ended (a failed or
+//! taken-back start's, left to the sweep: Ruling R7 of bounded resources) does not refuse it:
+//! the record stays, and `clean_up::leftovers` lists it.
 //!
 //! Pure: no I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::HudState;
+use super::clean_up;
 use super::dispatch::who;
 use super::ids::{BatchId, InboxId, ItemId, QuestionId};
 use super::inbox::InboxDoc;
@@ -62,13 +65,17 @@ pub(crate) fn refusal(state: &HudState, batch: &BatchId) -> Option<String> {
 }
 
 /// Whether Item `id` keeps a worktree: a live Worker, or a session record of it whose clean up
-/// never landed (its clock never started, `log_purge`).
+/// never landed (its clock never started, `log_purge`). A record with no landed session of an
+/// Item that ended (a failed or taken-back start's, which the rules leave to the sweep: Ruling
+/// R7 of bounded resources) does not hold the Remove: it stays, and `clean_up::leftovers` still
+/// lists it.
 fn keeps_a_worktree(state: &HudState, id: &ItemId, item: &Item) -> bool {
     has_live_worker(item)
-        || state
-            .session_logs
-            .iter()
-            .any(|record| record.item == *id && record.cleaned_at.is_none())
+        || state.session_logs.iter().any(|record| {
+            record.item == *id
+                && record.cleaned_at.is_none()
+                && !(record.sessions.is_empty() && clean_up::ended(item))
+        })
 }
 
 /// Whether `id` is one of batch `batch`'s own cards: `<batch>-<k>` or `<batch>-rate-<k>`. No
@@ -81,8 +88,9 @@ fn is_card_of(id: &str, batch: &BatchId) -> bool {
 }
 
 /// Whether `question` (`id`) goes with batch `batch` and the Items `items`: one of the batch's
-/// cards, a start card naming it, or a Question of one of the Items.
-fn goes_with(
+/// cards, a start card naming it, or a Question of one of the Items. The archive reads it too
+/// (`archive::due`): a batch with such an open card does not move.
+pub(crate) fn goes_with(
     id: &QuestionId,
     question: &Question,
     batch: &BatchId,
@@ -115,12 +123,34 @@ pub(crate) fn removed(
         .map(|(id, _)| id.clone())
         .collect();
     next.workspace.batches.shift_remove(batch);
-    next.items.retain(|id, _| !items.contains(id));
-    next.questions.retain(|id, _| !questions.contains(id));
     // Its cards' ids are never asked again (`batchIds` keeps the batch's id from coming back).
     next.workspace
         .question_ids
         .retain(|prefix, _| prefix.strip_suffix("-rate").unwrap_or(prefix) != batch.as_str());
+    drop_items(&mut next, &items, &questions);
+    let dropped: BTreeSet<InboxId> = inbox
+        .iter()
+        .filter(|(_, doc)| names(doc, batch, &questions))
+        .map(|(id, _)| id.clone())
+        .collect();
+    if let Some(mark) = next.seeded.as_mut() {
+        mark.batches.remove(batch);
+        mark.inbox.retain(|id| !dropped.contains(id));
+    }
+    (next, dropped)
+}
+
+/// Takes the Items `items` and the Questions `questions` out of `next`, and what waits on them:
+/// each other batch's `elsewhere` entry, the work the pause or the usage hold keeps for them and
+/// the seed's marks. `workspace.questionIds` stays, so no Question id of an Item comes back. The
+/// one cut of a batch's Remove ([`removed`]) and of the archive (`archive::take_out`).
+pub(crate) fn drop_items(
+    next: &mut HudState,
+    items: &BTreeSet<ItemId>,
+    questions: &BTreeSet<QuestionId>,
+) {
+    next.items.retain(|id, _| !items.contains(id));
+    next.questions.retain(|id, _| !questions.contains(id));
     for other in next.workspace.batches.values_mut() {
         other.elsewhere.retain(|id, _| !items.contains(id));
     }
@@ -132,18 +162,10 @@ pub(crate) fn removed(
     let usage = &mut next.workspace.usage_held;
     usage.held.retain(|work| !held_for(work));
     usage.before.retain(|id, _| !items.contains(id));
-    let dropped: BTreeSet<InboxId> = inbox
-        .iter()
-        .filter(|(_, doc)| names(doc, batch, &questions))
-        .map(|(id, _)| id.clone())
-        .collect();
     if let Some(mark) = next.seeded.as_mut() {
-        mark.batches.remove(batch);
         mark.items.retain(|id| !items.contains(id));
         mark.questions.retain(|id| !questions.contains(id));
-        mark.inbox.retain(|id| !dropped.contains(id));
     }
-    (next, dropped)
 }
 
 /// Whether the inbox doc `doc` goes with batch `batch`: its `newBatch`, a `batchSettings` doc of

@@ -23,7 +23,12 @@
 //! the executor every followed Worker and the QA tunnels; an Add work link whose read a restart
 //! lost is read again on resume. The hosts each task waits for are kept apart and shown as one
 //! set. A commit's routing events go to the routing log as the store commits it
-//! (`store::routing_log`), never to a snapshot or a frame.
+//! (`store::routing_log`), never to a snapshot or a frame. At its start, and at the first message
+//! after each day, it deletes the store's unused assets ([`Store::collect_assets`]).
+//! It runs the sweep (bounded resources, Task 13): at its start, at each helper connect and
+//! every `domain::sweep::SWEEP_EVERY`, one at a time, `work::sweep::read` on a task of its own,
+//! whose reads come back as [`EngineMessage::Swept`] and are compared with the record into
+//! the live fact `Live::sweep` (the snapshot's `resources`); none under the write guard.
 //!
 //! It runs the installs and sign-ins from Jarvis (user-flow P5, D6, D7): `tool.install` and
 //! `tool.signIn` start one on a task of its own when `tools::may_act` lets it (a ticked
@@ -140,8 +145,8 @@ use crate::domain::worker::{
 };
 use crate::domain::{
     AskId, AssetId, Attachment, BatchId, Device, DeviceAuth, DeviceId, DeviceName, GatewaySettings,
-    GithubState, HostConfig, HostKind, HostList, HostName, HostSettings, InboxDoc, InboxId,
-    IssueKey, ItemId, ItemNumber, OwnStepId, PairRefusal, PairedBy, Pairing, PairingAsk,
+    GithubState, HostConfig, HostKind, HostList, HostName, HostSettings, HostState, InboxDoc,
+    InboxId, IssueKey, ItemId, ItemNumber, OwnStepId, PairRefusal, PairedBy, Pairing, PairingAsk,
     PairingCode, Question, QuestionId, RepoName, Source, Timestamp, Token, device_name_of, may_ask,
     pair_url, question_title, tick_refusals,
 };
@@ -158,8 +163,8 @@ use crate::store::{AssetMeta, Store, StoreError};
 use crate::tailnet::Tailnet;
 use crate::work::{
     BatchStart, CleanUpOrder, DesignCheckOrder, ExecutorStart, Looked, Lookup, PlanReviewOrder,
-    PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QueuedDoc, RaterBook, RaterSetup, RelayOrder,
-    ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
+    PurgeOrder, QaOrder, QaReadyOrder, QaRunOrder, QaServeOrder, QueuedDoc, RaterBook, RaterSetup,
+    RelayOrder, ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
     checks::{ChecksOrder, OwnCommandOrder, own_command_setup},
     publish::{FetchOrder, PushOrder},
     reads_the_source,
@@ -234,6 +239,15 @@ struct LiveExecutor {
     setups: watch::Sender<SetupBook>,
     /// The repositories open work holds (Ruling R24).
     repos: watch::Sender<BTreeSet<RepoName>>,
+    /// The machines whose room holds an Item's start (bounded resources,
+    /// `dispatch::room_holds`).
+    room_holds: watch::Sender<BTreeSet<HostName>>,
+    /// The Items whose QA server the state wants (bounded resources Task 11,
+    /// `qa_port::qa_servers_wanted`).
+    qa_servers: watch::Sender<BTreeSet<ItemId>>,
+    /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`, final
+    /// review I8): told before each start is sent, and after each commit.
+    starts: watch::Sender<BTreeSet<ItemId>>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -253,6 +267,17 @@ fn ended_kind(state: &ToolActionState) -> &'static str {
         ToolActionState::Done => "done",
         ToolActionState::Failed { .. } => "failed",
     }
+}
+
+/// What the HUD shows of `facts`' room ([`crate::protocol::room_view`]): a read that changes
+/// none of it publishes nothing.
+fn shown_room(facts: &crate::host::HostFacts) -> Option<crate::protocol::RoomView> {
+    facts.room.as_ref().map(crate::protocol::room_view)
+}
+
+/// Which floor holds new work on the machine of `facts` (`room::low`'s kind), if one does.
+fn room_hold(facts: &crate::host::HostFacts) -> Option<crate::domain::StartWait> {
+    crate::domain::room::low(facts.room.as_ref()?).map(|low| low.wait())
 }
 
 /// `value` into `sender` when it differs from what it holds.
@@ -325,6 +350,11 @@ impl Batches {
         let (tunnelling, tunnels) = watch::channel(self.tunnels(store));
         let (setting_up, setups) = watch::channel(setup_book(store));
         let (holding, repos) = watch::channel(repos_in_use(store.state()));
+        let (holding_room, room_holds) =
+            watch::channel(crate::domain::dispatch::room_holds(store.state()));
+        let (serving_qa, qa_servers) = watch::channel(self.qa_servers(store.state()));
+        let (wanting, starts) =
+            watch::channel(crate::domain::dispatch::starts_wanted(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -334,6 +364,9 @@ impl Batches {
                 raters: rater_book(store),
                 write_guard: self.write_guard,
                 repos,
+                room_holds,
+                qa_servers,
+                starts,
             },
             results.clone(),
             received,
@@ -350,7 +383,20 @@ impl Batches {
             tunnels: tunnelling,
             setups: setting_up,
             repos: holding,
+            room_holds: holding_room,
+            qa_servers: serving_qa,
+            starts: wanting,
         });
+    }
+
+    /// The Items of `state` whose QA server the engine keeps (`qa_port::qa_servers_wanted`);
+    /// none under the write guard, where none starts.
+    fn qa_servers(&self, state: &HudState) -> BTreeSet<ItemId> {
+        if self.write_guard {
+            BTreeSet::new()
+        } else {
+            crate::domain::qa_port::qa_servers_wanted(state)
+        }
     }
 
     /// The Workers of `state` the executor's agents poll follows: every Item's; none under the
@@ -412,6 +458,15 @@ impl Batches {
             tell_if_changed(&executor.setups, setups);
             tell_if_changed(&executor.tunnels, self.tunnels(store));
             tell_if_changed(&executor.repos, repos_in_use(state));
+            tell_if_changed(
+                &executor.room_holds,
+                crate::domain::dispatch::room_holds(state),
+            );
+            tell_if_changed(&executor.qa_servers, self.qa_servers(state));
+            tell_if_changed(
+                &executor.starts,
+                crate::domain::dispatch::starts_wanted(state),
+            );
         }
     }
 
@@ -544,6 +599,14 @@ impl Batches {
             other => (other, Vec::new()),
         };
         let commands = if batch.is_workspace() {
+            // The starts the state wants, before any start it sends (final review I8): a commit
+            // that handed one out may not have told them yet.
+            if let Some(executor) = &self.executor {
+                tell_if_changed(
+                    &executor.starts,
+                    crate::domain::dispatch::starts_wanted(store.state()),
+                );
+            }
             self.executor.as_ref().map(|executor| &executor.commands)
         } else {
             self.tasks.get(batch).map(|live| &live.commands)
@@ -751,6 +814,43 @@ fn repos_with_flows(
 
 /// Each repository's Setup in `store` (`work::SetupBook`): every
 /// connected repository and every one a taken `repoSetup` doc names.
+/// What the sweep reads besides the machines (bounded resources, Task 13): each repository
+/// with a setup, with the ports its setup names (each dev server's port and Worker ports, the
+/// fixed QA port, which `qa_ports` names again, so a port's kind shows), and each repository
+/// a record of `state` names whose clean up has not landed (its worktrees are listed too, fix
+/// round 1, I2).
+fn sweep_targets(book: &SetupBook, state: &HudState) -> crate::work::sweep::SweepTargets {
+    let ports = book
+        .by_repo
+        .iter()
+        .map(|(repo, setup)| {
+            let mut ports: BTreeSet<u16> = setup
+                .dev_servers()
+                .iter()
+                .flat_map(|at| std::iter::once(at.server.port).chain(at.server.worker_range()))
+                .collect();
+            ports.extend(setup.qa_port.value);
+            (repo.clone(), ports)
+        })
+        .collect();
+    let recorded = state
+        .session_logs
+        .iter()
+        .filter(|record| record.cleaned_at.is_none())
+        .map(|record| record.repo.clone())
+        .collect();
+    let qa_ports = book
+        .by_repo
+        .values()
+        .filter_map(|setup| setup.qa_port.value)
+        .collect();
+    crate::work::sweep::SweepTargets {
+        ports,
+        recorded,
+        qa_ports,
+    }
+}
+
 fn setup_book(store: &Store) -> SetupBook {
     let (state, inbox) = (store.state(), store.inbox());
     let repos: BTreeSet<RepoName> = state
@@ -902,7 +1002,8 @@ fn push_order(
 }
 
 /// The order of a [`Work::CleanUp`]: the Item's repository, every session row of the worktree
-/// (the record's ids and the live Worker's, `clean_up::session_ids`), the Setup's files to copy
+/// (the record's ids and the live Worker's, `clean_up::session_ids`), the record's stage folders
+/// it removes (`clean_up::stages_of`, bounded resources Ruling R1), the Setup's files to copy
 /// and the agent's ignored files at the last checks run, of this worktree only (R46); none
 /// for other work or an Item with no repository.
 fn clean_up_order(store: &Store, work: Work) -> Option<WorkCommand> {
@@ -926,6 +1027,7 @@ fn clean_up_order(store: &Store, work: Work) -> Option<WorkCommand> {
     let host = it.and_then(|it| it.machine().cloned());
     let ask = crate::domain::clean_up::asks_every_time(store.state(), store.inbox(), &item);
     let branch = crate::domain::clean_up::branch_of(it, &name);
+    let stages = crate::domain::clean_up::stages_of(store.state(), &item, &name);
     Some(WorkCommand::CleanUp(Box::new(CleanUpOrder {
         host,
         item,
@@ -933,6 +1035,7 @@ fn clean_up_order(store: &Store, work: Work) -> Option<WorkCommand> {
         name,
         branch,
         ids,
+        stages,
         base,
         force,
         ask,
@@ -990,6 +1093,10 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         Work::Qa { item, url, sha } => {
             qa_order(store, &item, url, sha).map(|order| WorkCommand::Qa(Box::new(order)))
         }
+        serve @ Work::ServeQa { .. } => {
+            qa_serve_order(store, serve).map(|order| WorkCommand::ServeQa(Box::new(order)))
+        }
+        Work::StopQa { item } => Some(WorkCommand::StopQa(item)),
         Work::RunQa { item, question, at } => qa_run_order(store, &item, question, at)
             .map(|order| WorkCommand::QaRun(Box::new(order))),
         Work::CheckQaReady { item, question, at } => qa_ready_order(store, &item, question, at)
@@ -1038,6 +1145,47 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         tracing::warn!("a Worker's work names no Item or Worker the store holds: dropped");
     }
     order
+}
+
+/// The [`QaServeOrder`] of a [`Work::ServeQa`] (bounded resources, Task 11): the dev server
+/// the change's QA runs (`qa_port::qa_server_of`, a touched Part's, else the whole
+/// repository's), its command and environment on the QA port; none without a dev server.
+fn qa_serve_order(store: &Store, work: Work) -> Option<QaServeOrder> {
+    let Work::ServeQa {
+        item,
+        host,
+        worktree,
+        port,
+        sha,
+        env,
+    } = work
+    else {
+        return None;
+    };
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(&item)?;
+    let repo = it.repo_name()?;
+    let setup = setup_of(state, inbox, repo.as_str());
+    let parts = crate::domain::dispatch::qa_parts(state, inbox, it, &sha);
+    // A Setup that no longer runs a dev server for the change: an empty command, which the
+    // executor answers with `QaServed` `Err` (no Item waits for an order that never goes).
+    let at = crate::domain::qa_port::qa_server_of(&setup, &parts);
+    Some(QaServeOrder {
+        argv: at.as_ref().map_or_else(Vec::new, |at| {
+            crate::domain::qa_port::qa_server_argv(&at.server, port)
+        }),
+        env: crate::domain::qa_port::qa_server_env(&env, port),
+        start_timeout: at
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |at| at.server.start_timeout()),
+        part: at.and_then(|at| at.part),
+        item,
+        repo,
+        host,
+        worktree,
+        port,
+        sha,
+    })
 }
 
 /// The [`ChecksOrder`] of Item `item`'s change at `sha` (P1 Task 9): its repository, its
@@ -1665,7 +1813,16 @@ pub(super) struct Actor {
     tailnet: Arc<dyn Tailnet>,
     /// Where a socket bound before `serve` waits for the gateway (review I2).
     socket_handoff: crate::gateway::SocketHandoff,
+    /// When the store's unused assets were last collected ([`Actor::collect_assets`]).
+    assets_collected: std::time::Instant,
+    /// A sweep's reads run now (bounded resources, Task 13): one at a time.
+    sweeping: bool,
+    /// A sweep was asked while one ran: it runs again once that one's report landed.
+    sweep_again: bool,
 }
+
+/// How often the actor collects the store's unused assets: at its start, then once a day.
+const COLLECT_ASSETS_EVERY: std::time::Duration = std::time::Duration::from_hours(24);
 
 impl Actor {
     pub(super) fn new(
@@ -1699,6 +1856,9 @@ impl Actor {
             remote: outputs.remote,
             tailnet: outputs.tailnet,
             socket_handoff: outputs.socket_handoff,
+            assets_collected: std::time::Instant::now(),
+            sweeping: false,
+            sweep_again: false,
         };
         actor.read_ssh_aliases();
         actor
@@ -1729,12 +1889,26 @@ impl Actor {
     /// Resumes the live Run, then answers requests and folds in facts until stdin ends or
     /// the engine must stop.
     pub(super) fn run(mut self, mut requests: mpsc::Receiver<Inbound>) -> Ended {
+        self.collect_assets();
         self.resume();
-        // D9: Tailscale is read at the start while the Remote HUD is on.
+        self.begin_sweeps();
+        // D9: Tailscale is read at the start while the Remote HUD is on. With it off, a
+        // handler of Jarvis's own that a cut-off engine left there goes (Task 15), only when
+        // the store shows it was ever on: in a store that never served, a handler at the
+        // gateway's port is the user's own (final review, Task 15 M1).
         if self.store.gateway().settings.enabled {
             self.read_tailscale(None);
+        } else if self.store.gateway().was_ever_on() {
+            self.remove_our_old_handler();
+        } else {
+            self.update_channel(self.tailnet.channel());
         }
         while let Some(inbound) = requests.blocking_recv() {
+            // The queue is never quiet for a day while the app is open (every poll lands here),
+            // so a check at each message is the timer.
+            if self.assets_collected.elapsed() >= COLLECT_ASSETS_EVERY {
+                self.collect_assets();
+            }
             let handled = match inbound {
                 Inbound::Request(request) => self.handle(*request),
                 Inbound::Remote { device, request } => self.remote(&device, *request),
@@ -1751,6 +1925,101 @@ impl Actor {
             }
         }
         Ended::InputClosed
+    }
+
+    /// Starts the sweeps (bounded resources, Task 13): every machine unknown until it is read,
+    /// one sweep now, and one every [`SWEEP_EVERY`](crate::domain::sweep::SWEEP_EVERY) on a
+    /// timer of its own (each helper connect asks one too). None under the write guard: the
+    /// sweep calls `claude` on each machine, which the guard keeps from every host.
+    fn begin_sweeps(&mut self) {
+        if self.batches.write_guard {
+            return;
+        }
+        self.live.sweep = Some(crate::protocol::Swept::default());
+        self.sweep();
+        let queue = self.batches.queue.clone();
+        tokio::spawn(async move {
+            let every = crate::domain::sweep::SWEEP_EVERY;
+            let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(queue) = queue.upgrade() else {
+                    return;
+                };
+                if queue
+                    .send(Inbound::Engine(EngineMessage::SweepDue))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Reads every machine that is up on a task of its own (`work::sweep::read`); its report
+    /// comes back as [`EngineMessage::Swept`]. One at a time: a sweep asked while one runs
+    /// runs once that one landed. Reads only: nothing is removed.
+    fn sweep(&mut self) {
+        if self.batches.write_guard {
+            return;
+        }
+        if self.sweeping {
+            self.sweep_again = true;
+            return;
+        }
+        self.sweeping = true;
+        let targets = sweep_targets(&setup_book(&self.store), self.store.state());
+        let hosts = self.hosts.tokens();
+        let queue = self.batches.queue.clone();
+        tokio::spawn(async move {
+            let seen = crate::work::sweep::read(&hosts, &targets).await;
+            if let Some(queue) = queue.upgrade() {
+                // An error means the actor is gone: no one is left to tell.
+                let _ = queue
+                    .send(Inbound::Engine(EngineMessage::Swept(seen)))
+                    .await;
+            }
+        });
+    }
+
+    /// What a sweep read (`seen`), compared with the record as the store holds it now
+    /// (`domain::sweep::compare`): the live fact `Live::sweep`, never stored, no history line.
+    fn swept(&mut self, seen: &BTreeMap<Option<HostName>, crate::domain::sweep::Seen>) {
+        self.sweeping = false;
+        let now = self.store.now();
+        let report =
+            crate::domain::sweep::compare(self.store.state(), self.store.hosts(), seen, &now);
+        let leftovers: usize = report
+            .machines
+            .values()
+            .map(|machine| match machine {
+                crate::domain::sweep::MachineReport::Known { leftovers, .. } => leftovers.len(),
+                crate::domain::sweep::MachineReport::Unknown => 0,
+            })
+            .sum();
+        tracing::info!(machines = report.machines.len(), leftovers, "swept");
+        self.live
+            .sweep
+            .get_or_insert_with(crate::protocol::Swept::default)
+            .took(report, now);
+        if std::mem::take(&mut self.sweep_again) {
+            self.sweep();
+        }
+    }
+
+    /// Deletes the assets no inbox doc and no Question names and that are over an hour old
+    /// (bounded resources, Task 4; [`Store::collect_assets`]). A failure is logged and the next
+    /// collection tries again: the store stays as it was.
+    fn collect_assets(&mut self) {
+        self.assets_collected = std::time::Instant::now();
+        let now = self.store.now();
+        match self.store.collect_assets(&now) {
+            Ok((0, _)) => {}
+            Ok((count, _)) => tracing::info!(count, "unused assets were deleted"),
+            Err(error) => tracing::warn!(%error, "the unused assets were not collected"),
+        }
     }
 
     #[expect(
@@ -2342,6 +2611,31 @@ impl Actor {
                     self.batches.tell_each(Vec::new(), &self.store);
                 }
             }
+            EngineMessage::Waits { item, wait } => {
+                // Bounded resources: shown, never stored; the same wait again is no snapshot.
+                let before = match wait {
+                    Some(wait) => self.live.waits.insert(item, wait),
+                    None => self.live.waits.remove(&item),
+                };
+                if before == wait {
+                    return Ok(());
+                }
+            }
+            EngineMessage::SweepDue => {
+                self.sweep();
+                return Ok(());
+            }
+            EngineMessage::Swept(seen) => self.swept(&seen),
+            EngineMessage::CallWaits { waiter, host } => {
+                // Bounded resources: shown, never stored; the same wait again is no snapshot.
+                let before = match &host {
+                    Some(host) => self.live.call_waits.insert(waiter, host.clone()),
+                    None => self.live.call_waits.remove(&waiter),
+                };
+                if before == host {
+                    return Ok(());
+                }
+            }
             EngineMessage::HostsAwaited { batch, hosts } => {
                 // A stale batch's set, sent before its task was aborted, is not the live one's.
                 if !self.batches.runs(&batch) {
@@ -2366,12 +2660,33 @@ impl Actor {
                     return Ok(());
                 }
                 let scanned = matches!(*event, HostEvent::Scanned(..));
+                let roomed = matches!(*event, HostEvent::Roomed(..));
+                // A helper connect: its client is set and its clones scanned before its state
+                // turns `ok`, so the sweep reads it now (bounded resources, Task 13).
+                if matches!(*event, HostEvent::StateChanged(_, HostState::Ok))
+                    && self
+                        .live
+                        .hosts
+                        .get(event.host())
+                        .is_none_or(|facts| facts.state != HostState::Ok)
+                {
+                    self.sweep();
+                }
                 let host = event.host().clone();
                 let facts = self.live.hosts.entry(event.host().clone()).or_default();
                 let before = facts.clone();
                 facts.apply(*event);
-                let changed = *facts != before;
-                let moved = before.state.takes_starts() != facts.state.takes_starts();
+                // Bounded resources: a room read changes the snapshot only when what the HUD
+                // shows of it moved (`RoomView`, rounded); the raw read is kept for the dispatch.
+                let changed = if roomed {
+                    shown_room(&before) != shown_room(facts)
+                } else {
+                    *facts != before
+                };
+                // A floor that holds or frees the machine changes where a start may go, as a
+                // machine that came up or went down does.
+                let moved = before.state.takes_starts() != facts.state.takes_starts()
+                    || room_hold(&before) != room_hold(facts);
                 if scanned && changed {
                     self.read_found_clones();
                 }
@@ -3205,6 +3520,14 @@ impl Actor {
             gateway_port: port,
             served: matches!(self.live.gateway.serve, ServeView::On { .. }),
         }
+    }
+
+    /// Asks the Tailscale task to remove Jarvis's own serve handler, when Tailscale holds one
+    /// while the Remote HUD is off. It judges the handler by the rule of `remote.off`.
+    fn remove_our_old_handler(&mut self) {
+        self.update_channel(self.tailnet.channel());
+        let judge = self.judge();
+        let _ = self.remote.send(RemoteCommand::RemoveOurs { judge });
     }
 
     /// Reads Tailscale (D9): its status, and Jarvis's serve handler while the Remote HUD is
@@ -4491,9 +4814,13 @@ impl Actor {
             .store
             .put_asset(asset, &bytes)
             .map_err(|error| wire(&error))?;
-        serde_json::to_value(record)
-            .map(Some)
-            .map_err(|error| wire(&StoreError::Io(error.into())))
+        // The reply is the frame's, as before `storedAt` (a store's own field, not the wire's).
+        Ok(Some(serde_json::json!({
+            "id": record.id,
+            "name": record.name,
+            "contentType": record.content_type,
+            "sizeBytes": record.size_bytes,
+        })))
     }
 
     fn get_asset(&self, id: &AssetId) -> Outcome {

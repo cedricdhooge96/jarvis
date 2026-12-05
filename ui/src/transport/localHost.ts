@@ -8,7 +8,7 @@ import type { HostView } from "../protocol/generated/HostView";
 export const LOCAL_HOST: HostView = {
   name: "This machine",
   kind: { type: "local" },
-  settings: { claudePath: null, ghPath: null, cloneRoots: ["/home/reviewer-a/Repositories"], qaAddress: null, agentsAtOnce: 2, agents: true },
+  settings: { claudePath: null, ghPath: null, cloneRoots: ["/home/reviewer-a/Repositories"], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
   state: { type: "ok" },
   probe: {
     claude: { path: "/home/reviewer-a/.local/bin/claude", version: "2.1.316 (Claude Code)" },

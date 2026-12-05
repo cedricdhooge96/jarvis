@@ -18,7 +18,8 @@ for (const name of NAMES) {
         // fake engine cannot derive from its Items (`reports`, board 6.3, P3 Task 6); it and the starting state name the
         // starts in flight (`startsInFlight`, Ruling R14), which the engine knows and the Items do not say; the parity state
         // also says which Workers' sessions run a turn (`sessions`, issue #102), the agents poll's live fact.
-        const keys = { parity: ["hud", "inbox", "now", "reports", "sessions", "startsInFlight", "strips"], starting: ["hud", "inbox", "now", "startsInFlight"] };
+        // The parity state also carries what the sweep found on each machine (`resources`, board 3.13, bounded resources).
+        const keys = { parity: ["hud", "inbox", "now", "reports", "resources", "sessions", "startsInFlight", "strips"], starting: ["hud", "inbox", "now", "startsInFlight"] };
         assert.deepEqual(Object.keys(state).sort(), keys[name] ?? ["hud", "inbox", "now"]);
         assert.equal(state.now, NOW);
     });

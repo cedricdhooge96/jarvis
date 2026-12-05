@@ -380,7 +380,7 @@ describe("the Open link", () => {
   const withAddress = (qaAddress: string | null): Request => ({
     type: "hosts.set",
     req: "h1",
-    hosts: [{ name: "This machine", kind: { type: "local" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress, agentsAtOnce: 2, agents: true } }],
+    hosts: [{ name: "This machine", kind: { type: "local" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 } }],
   });
 
   test("takes the QA address of the host the Worker runs on, and follows a change of it", async () => {

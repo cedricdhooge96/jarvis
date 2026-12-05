@@ -458,6 +458,9 @@ fn post_as_a_comment_needs_an_issue() {
 #[test]
 fn done_ends_the_item_with_no_pr() {
     let (mut state, inbox) = reported();
+    // The fixture's start named the Item's own worktree too; a Research Item has only its
+    // session's.
+    state.session_logs.clear();
     let name = WorkerName::new("gh-15-cause").unwrap();
     state.session_logs.push(SessionLogs {
         item: item_id(ITEM),
@@ -467,6 +470,10 @@ fn done_ends_the_item_with_no_pr() {
         sessions: vec!["cause-session".to_owned()],
         ids: vec!["job-cause".to_owned()],
         cleaned_at: None,
+        made_at: None,
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
     });
 
     let (patch, _) = answered(&state, &inbox, "Done", &[], false);

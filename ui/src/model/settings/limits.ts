@@ -1,6 +1,8 @@
 /**
  * Settings' Limits and usage (board 5.16, user-flow P3 Task 17, D10, D16): agents at once per machine (each host's
- * `HostSettings.agentsAtOnce`, sent whole in one `hosts.set`, desktop only: §10 rule 7), the two usage meters of the
+ * `HostSettings.agentsAtOnce`, sent whole in one `hosts.set`, desktop only: §10 rule 7), builds at once and model calls
+ * at once per machine (bounded resources: `HostSettings.buildsAtOnce`, Auto or 1 to 8, and `callsAtOnce`, 1 to 8, in
+ * the same `hosts.set`), the two usage meters of the
  * agent tool's plan (`workspace.usage`), the three usage rules (`settings.usageRules`, a `settings` doc: "Ask me before a
  * start when the week is above 80 %", issue #96's "Start no new Item when the five hours are above 80 %" and "Hold all starts above 95 %", each with its own on tick; null turns a rule
  * off), the rate card's threshold (`settings.rateAskAbove`, spec §5.4: "Rate these N Items?" above it, 10 by default),
@@ -34,6 +36,11 @@ export const MIN_AGENTS = 1;
 export const MAX_AGENTS = 4;
 export const DEFAULT_AGENTS = 2;
 
+/** Builds at once and model calls at once on a machine (bounded resources): 1 to 8; builds' Auto is null. */
+export const MIN_PLACES = 1;
+export const MAX_PLACES = 8;
+export const DEFAULT_CALLS = 4;
+
 /** The three usage rules, by their wire names. */
 export type UsageRule = keyof UsageRules;
 
@@ -58,6 +65,10 @@ export const USAGE_RULE_WORDS: Readonly<Record<UsageRule, { lead: string; name: 
  */
 export const LIMITS_HELP = {
   agents: "How many agents run at the same time on this machine, from 1 to 4. A start waits until both its batch and this machine have a free place. Example: 2 on a laptop you also work on.",
+  builds:
+    "How many builds run at the same time on this machine: checks, your own commands, automated QA runs and agents that work. Auto is the machine's memory divided by 4 GB, from 1 to 8. A build that finds no free place waits: BUILD PLACE. Example: Auto.",
+  calls:
+    "How many one-shot model calls run at the same time on this machine: reviews, the QA author, the plan reviewer, the design check, setup reads and issue drafts. From 1 to 8. A call that finds no free place waits: MODEL PLACE. Example: 4.",
   askAbove: "Above this share of the week's usage, every start asks you first with a usage card. Jarvis reads the usage from the agent tool's own calls. Example: 80 %.",
   holdNewAbove:
     "Above this share of the five-hour usage window, an Item that has not started waits with no card, so the usage that is left goes to the work already on its way to a PR. Started Items go on until the hold rule. Example: 80 %.",
@@ -95,8 +106,16 @@ export const QUESTIONS_RANGE = `A whole number from ${MIN_QUESTIONS_AT_ONCE} to 
 /** Why agents at once is refused: the engine's `hosts.set` takes 1 to 4. */
 export const AGENTS_RANGE = `From ${MIN_AGENTS} to ${MAX_AGENTS} agents at once.`;
 
+/** Why builds at once is refused: the engine's `hosts.set` takes Auto or 1 to 8. */
+export const BUILDS_RANGE = `Auto, or from ${MIN_PLACES} to ${MAX_PLACES} builds at once.`;
+
+/** Why model calls at once is refused: the engine's `hosts.set` takes 1 to 8. */
+export const CALLS_RANGE = `From ${MIN_PLACES} to ${MAX_PLACES} model calls at once.`;
+
 const CRUMB = "LIMITS AND USAGE";
 const AGENTS_PREFIX = "agents:";
+const BUILDS_PREFIX = "builds:";
+const CALLS_PREFIX = "calls:";
 const RULE_PREFIX = "usage.";
 
 /** The key of agents at once on machine `host`. */
@@ -106,6 +125,54 @@ export const agentsKey = (host: string): SettingKey => `${AGENTS_PREFIX}${host}`
 export function agentsHostOf(key: SettingKey): string | null {
   return key.startsWith(AGENTS_PREFIX) && key.length > AGENTS_PREFIX.length ? key.slice(AGENTS_PREFIX.length) : null;
 }
+
+/** The key of builds at once on machine `host` (bounded resources): a number, or null for Auto. */
+export const buildsKey = (host: string): SettingKey => `${BUILDS_PREFIX}${host}`;
+
+/** The key of model calls at once on machine `host` (bounded resources). */
+export const callsKey = (host: string): SettingKey => `${CALLS_PREFIX}${host}`;
+
+/** The machine and limit a machine's key names (agents, builds or model calls at once); null for another key. */
+function machineKeyOf(key: SettingKey): { host: string; limit: "agentsAtOnce" | "buildsAtOnce" | "callsAtOnce" } | null {
+  for (const [prefix, limit] of [
+    [AGENTS_PREFIX, "agentsAtOnce"],
+    [BUILDS_PREFIX, "buildsAtOnce"],
+    [CALLS_PREFIX, "callsAtOnce"],
+  ] as const) {
+    if (key.startsWith(prefix) && key.length > prefix.length) {
+      return { host: key.slice(prefix.length), limit };
+    }
+  }
+  return null;
+}
+
+/** "Auto" for builds at once's Auto (null), else the number. */
+export function buildsWords(value: SettingValue): string {
+  return value === null ? "Auto" : String(value);
+}
+
+/** Builds at once on its stepper: Auto (null) is its first value, 0, before 1 … 8 (boards 3.9, 5.16). */
+export function buildsStepOf(value: number | null): number {
+  return value ?? 0;
+}
+
+/** The stepper's value as builds at once: 0 is Auto (null). */
+export function buildsOfStep(step: number): number | null {
+  return step === 0 ? null : step;
+}
+
+/** The stepper's words for builds at once: Auto shows its number, "Auto (3)", from the machine's memory (`auto`). */
+export function buildsWordsWith(auto: number): (step: number) => string {
+  return (step) => (step === 0 ? `Auto (${String(auto)})` : String(step));
+}
+
+/** Board 3.9's hint beside builds at once: its values, or at 1 what − gives. */
+export function buildsHint(value: number | null, auto: number): string {
+  return value === MIN_PLACES ? `at 1, − gives Auto (${String(auto)})` : `Auto, ${String(MIN_PLACES)} … ${String(MAX_PLACES)}`;
+}
+
+/** Board 5.16's note under builds and model calls at once. */
+export const PLACES_NOTE = "Builds at once: Auto, 1 … 8. Auto shows its number (memory ÷ 4 GB). At 1, − goes back to Auto. Model calls at once: 1 to 8.";
 
 /** The key of a rule's on tick. */
 export const ruleOnKey = (rule: UsageRule): SettingKey => `${RULE_PREFIX}${rule}.on`;
@@ -154,6 +221,29 @@ export function limitsDescriptorOf(key: SettingKey): Descriptor | null {
       keywords: ["agents", "at once", "machine", "workers", host, LIMITS_HELP.agents],
       help: LIMITS_HELP.agents,
       fallback: DEFAULT_AGENTS,
+      show: (value) => String(value),
+    };
+  }
+  const machine = machineKeyOf(key);
+  if (machine?.limit === "buildsAtOnce") {
+    return {
+      section: "limits",
+      crumb: CRUMB,
+      label: `Builds at once on ${machine.host}`,
+      keywords: ["builds", "checks", "at once", "machine", "memory", "auto", machine.host, LIMITS_HELP.builds],
+      help: LIMITS_HELP.builds,
+      fallback: null,
+      show: buildsWords,
+    };
+  }
+  if (machine?.limit === "callsAtOnce") {
+    return {
+      section: "limits",
+      crumb: CRUMB,
+      label: `Model calls at once on ${machine.host}`,
+      keywords: ["model", "calls", "reviews", "at once", "machine", machine.host, LIMITS_HELP.calls],
+      help: LIMITS_HELP.calls,
+      fallback: DEFAULT_CALLS,
       show: (value) => String(value),
     };
   }
@@ -260,6 +350,10 @@ function valued(key: SettingKey, live: SettingValue): Setting[] {
  */
 export function limitsSettingsOf(view: Pick<SettingsView, "hosts" | "inbox" | "role">): Setting[] {
   const machines = maySend(view.role, "hosts.set") ? view.hosts.flatMap((host) => valued(agentsKey(host.name), host.settings.agentsAtOnce ?? DEFAULT_AGENTS)) : [];
+  // Bounded resources: builds at once (null: Auto) and model calls at once, each machine's, in the same `hosts.set`.
+  const places = maySend(view.role, "hosts.set")
+    ? view.hosts.flatMap((host) => [...valued(buildsKey(host.name), host.settings.buildsAtOnce ?? null), ...valued(callsKey(host.name), host.settings.callsAtOnce ?? DEFAULT_CALLS)])
+    : [];
   const rules = usageRulesOf(view.inbox);
   // Ruling R30: the usage rules are limits, which a remote device may not raise (§10 rule 7): set at the desktop.
   const ruleSettings = view.role !== "desktop" ? [] : USAGE_RULES.flatMap((rule) => {
@@ -274,13 +368,21 @@ export function limitsSettingsOf(view: Pick<SettingsView, "hosts" | "inbox" | "r
   const keepSetting = view.role !== "desktop" ? [] : valued(KEEP_WORKTREES_KEY, keepWorktreesOf(view.inbox));
   // So do agent tool hooks in Jarvis sessions (issue #107): turning them on lets a hook spend outside the limits.
   const hooksSetting = view.role !== "desktop" ? [] : valued(AGENT_HOOKS_KEY, agentHooksOf(view.inbox));
-  return [...machines, ...ruleSettings, ...rateSetting, ...questionsSetting, ...keepSetting, ...hooksSetting];
+  return [...machines, ...places, ...ruleSettings, ...rateSetting, ...questionsSetting, ...keepSetting, ...hooksSetting];
 }
 
 /** Why `value` cannot be staged for a limits setting, or null (null too for any other key). */
 export function limitsRefusal(key: SettingKey, value: SettingValue): string | null {
   if (agentsHostOf(key) !== null) {
     return typeof value === "number" && Number.isInteger(value) && value >= MIN_AGENTS && value <= MAX_AGENTS ? null : AGENTS_RANGE;
+  }
+  const machine = machineKeyOf(key);
+  const placesFit = typeof value === "number" && Number.isInteger(value) && value >= MIN_PLACES && value <= MAX_PLACES;
+  if (machine?.limit === "buildsAtOnce") {
+    return value === null || placesFit ? null : BUILDS_RANGE;
+  }
+  if (machine?.limit === "callsAtOnce") {
+    return placesFit ? null : CALLS_RANGE;
   }
   if (ruleKeyOf(key)?.part === "at") {
     return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100 ? null : THRESHOLD_RANGE;
@@ -295,16 +397,18 @@ export function limitsRefusal(key: SettingKey, value: SettingValue): string | nu
 }
 
 /**
- * Apply's limits steps: one `hosts.set` with the whole list, each staged machine's agents at once over the snapshot's
- * (`configsOf`), then one `settings` doc with the three rules, the rate card's threshold, the rating Questions at once,
+ * Apply's limits steps: one `hosts.set` with the whole list, each staged machine's agents at once, builds at once and
+ * model calls at once over the snapshot's (`configsOf`), then one `settings` doc with the three rules, the rate card's threshold, the rating Questions at once,
  * keep worktrees after merge and agent tool hooks in Jarvis sessions, the staged parts over what holds (`usageRulesOf`,
  * `rateAskAboveOf`, `questionsAtOnceOf`, `keepWorktreesOf`, `agentHooksOf`). A key whose
  * machine went away is never sent; a remote tab sends no `hosts.set` (it has no such key).
  */
 export function limitsApplySteps(view: SettingsView, staged: readonly { setting: Setting; value: SettingValue }[], now: number): ApplyStep[] {
   const machines = staged.flatMap(({ setting, value }) => {
-    const host = agentsHostOf(setting.key);
-    return host === null || typeof value !== "number" ? [] : [{ key: setting.key, host, value }];
+    const machine = machineKeyOf(setting.key);
+    // Builds at once's Auto is null; every other machine limit is a number.
+    const fits = typeof value === "number" || (value === null && machine?.limit === "buildsAtOnce");
+    return machine === null || !fits ? [] : [{ key: setting.key, ...machine, value }];
   });
   const hostsStep: ApplyStep[] =
     machines.length === 0
@@ -317,8 +421,8 @@ export function limitsApplySteps(view: SettingsView, staged: readonly { setting:
               request: {
                 type: "hosts.set",
                 hosts: configsOf(view.hosts).map((config) => {
-                  const staging = machines.find(({ host }) => host === config.name);
-                  return staging === undefined ? config : { ...config, settings: { ...config.settings, agentsAtOnce: staging.value } };
+                  const changes = Object.fromEntries(machines.filter(({ host }) => host === config.name).map(({ limit, value }) => [limit, value]));
+                  return Object.keys(changes).length === 0 ? config : { ...config, settings: { ...config.settings, ...changes } };
                 }),
               },
             },

@@ -31,6 +31,19 @@ pub(crate) const AGENTS_AT_ONCE: std::ops::RangeInclusive<u8> = 1..=4;
 /// The agents at once a machine runs when nothing says.
 pub(crate) const DEFAULT_AGENTS_AT_ONCE: u8 = 2;
 
+/// The builds at once and the model calls at once a machine may run (bounded resources): each
+/// 1 to 8.
+pub(crate) const PLACES_AT_ONCE: std::ops::RangeInclusive<u8> = 1..=8;
+
+/// The model calls at once a machine runs when nothing says (bounded resources).
+pub(crate) const DEFAULT_CALLS_AT_ONCE: u8 = 4;
+
+/// The builds at once of Auto before the machine's memory was read (bounded resources).
+pub(crate) const AUTO_BUILDS_UNREAD: u8 = 2;
+
+/// The memory one build place of Auto stands for (bounded resources): 4 GiB.
+const MEMORY_PER_BUILD: u64 = 4 << 30;
+
 /// How far a host's clock may be from the controller's, in seconds, before the host counts as
 /// down: inside the [`CLOCK_SKEW`] the adoption rule allows a host's `startedAt`.
 pub const MAX_CLOCK_OFF: i64 = 45;
@@ -157,6 +170,16 @@ pub struct HostSettings {
     /// A store written before it reads true.
     #[serde(default = "yes")]
     pub agents: bool,
+    /// How many builds run on this host at once (bounded resources): its checks, own commands,
+    /// automated QA runs and busy Workers, 1 to 8; none is Auto, the machine's memory over
+    /// 4 GiB ([`HostSettings::builds_at_once_with`]). A store written before it reads Auto.
+    #[serde(default)]
+    pub builds_at_once: Option<u8>,
+    /// How many one-shot model calls (`claude -p`: a review, the QA author, the plan reviewer,
+    /// the design check, a setup read, an issue draft, an own step's review or fresh agent) run
+    /// on this host at once (bounded resources), 1 to 8. A store written before it reads 4.
+    #[serde(default = "default_calls_at_once")]
+    pub calls_at_once: u8,
 }
 
 /// The value of a flag that a store written before it reads as on.
@@ -169,6 +192,25 @@ fn default_agents_at_once() -> u8 {
     DEFAULT_AGENTS_AT_ONCE
 }
 
+/// The model calls at once of a host that names none (bounded resources).
+fn default_calls_at_once() -> u8 {
+    DEFAULT_CALLS_AT_ONCE
+}
+
+/// Builds at once's Auto on a machine whose memory is `memory_total` bytes, as its last room
+/// read found it (bounded resources): the memory over 4 GiB, at least 1 and at most 8; 2 while
+/// the memory was not read.
+#[must_use]
+pub(crate) fn builds_auto(memory_total: Option<u64>) -> u8 {
+    memory_total.map_or(AUTO_BUILDS_UNREAD, |total| {
+        let places = (total / MEMORY_PER_BUILD).clamp(
+            u64::from(*PLACES_AT_ONCE.start()),
+            u64::from(*PLACES_AT_ONCE.end()),
+        );
+        u8::try_from(places).unwrap_or(*PLACES_AT_ONCE.end())
+    })
+}
+
 impl Default for HostSettings {
     fn default() -> Self {
         Self {
@@ -178,19 +220,42 @@ impl Default for HostSettings {
             qa_address: None,
             agents_at_once: DEFAULT_AGENTS_AT_ONCE,
             agents: true,
+            builds_at_once: None,
+            calls_at_once: DEFAULT_CALLS_AT_ONCE,
         }
     }
 }
 
 impl HostSettings {
-    /// Why these settings cannot be saved, if they cannot: agents at once is 1 to 4, and a QA
-    /// address is a host name, one word
-    /// of `[A-Za-z0-9.-]` with a letter or digit (so neither `.` nor `..`), not led by `-`.
+    /// The builds at once this machine runs: the number set, else Auto on a machine whose
+    /// memory is `memory_total` bytes ([`builds_auto`]).
+    #[must_use]
+    pub(crate) fn builds_at_once_with(&self, memory_total: Option<u64>) -> u8 {
+        self.builds_at_once
+            .unwrap_or_else(|| builds_auto(memory_total))
+    }
+
+    /// Why these settings cannot be saved, if they cannot: agents at once is 1 to 4, builds at
+    /// once Auto or 1 to 8, model calls at once 1 to 8, and a QA address is a host name, one
+    /// word of `[A-Za-z0-9.-]` with a letter or digit (so neither `.` nor `..`), not led by `-`.
     pub(crate) fn refusal(&self) -> Option<String> {
         if !AGENTS_AT_ONCE.contains(&self.agents_at_once) {
             return Some(format!(
                 "agents at once must be 1 to 4, not {}",
                 self.agents_at_once
+            ));
+        }
+        if let Some(builds) = self.builds_at_once
+            && !PLACES_AT_ONCE.contains(&builds)
+        {
+            return Some(format!(
+                "builds at once must be Auto or 1 to 8, not {builds}"
+            ));
+        }
+        if !PLACES_AT_ONCE.contains(&self.calls_at_once) {
+            return Some(format!(
+                "model calls at once must be 1 to 8, not {}",
+                self.calls_at_once
             ));
         }
         let address = self.qa_address.as_deref()?;
@@ -538,8 +603,9 @@ pub(crate) fn machines_disagree(machines: &[Machine]) -> Option<String> {
 
 /// What the dispatch reads of one machine (user-flow P3 Task 7): its name, how many agents it
 /// runs at once ([`HostSettings::agents_at_once`]), whether it takes a start
-/// ([`HostState::takes_starts`]), whether agents may run there ([`HostSettings::agents`], D4)
-/// and whether its GitHub sign-in is the workspace's account ([`account_fit`], D5). The
+/// ([`HostState::takes_starts`]), whether agents may run there ([`HostSettings::agents`], D4),
+/// whether its GitHub sign-in is the workspace's account ([`account_fit`], D5) and whether its
+/// room is under a floor (`room::low`, bounded resources). The
 /// boundary builds the list from the stored hosts, in order, and their live facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Machine {
@@ -553,6 +619,9 @@ pub(crate) struct Machine {
     pub ticked: bool,
     /// Its GitHub account's fit: `other`, it takes no start.
     pub account: AccountFit,
+    /// Whether its room is under a floor (bounded resources, `room::low` of its last read):
+    /// some, it takes no new start; none while its room is above the floors or not read yet.
+    pub low: Option<super::room::Low>,
 }
 
 impl HostState {
@@ -1025,6 +1094,60 @@ mod tests {
                 format!("a: agents at once must be 1 to 4, not {agents}")
             );
         }
+    }
+
+    /// Bounded resources: builds at once and model calls at once are each 1 to 8, and the
+    /// refusal names the one that is not; a store that names neither reads Auto and 4.
+    #[test]
+    fn a_limit_outside_one_to_eight_is_refused() {
+        let stored: HostSettings = serde_json::from_value(serde_json::json!({
+            "claudePath": null, "ghPath": null, "cloneRoots": []
+        }))
+        .unwrap();
+        assert_eq!(stored.builds_at_once, None, "Auto");
+        assert_eq!(stored.calls_at_once, 4);
+        assert_eq!(HostSettings::default().builds_at_once, None);
+        assert_eq!(HostSettings::default().calls_at_once, 4);
+        for limit in [1, 8] {
+            let mut local = host("a", HostKind::Local);
+            local.settings.builds_at_once = Some(limit);
+            local.settings.calls_at_once = limit;
+            assert!(HostList::new(vec![local]).is_ok(), "{limit}");
+        }
+        for limit in [0, 9] {
+            let mut local = host("a", HostKind::Local);
+            local.settings.builds_at_once = Some(limit);
+            assert_eq!(
+                HostList::new(vec![local]).unwrap_err().to_string(),
+                format!("a: builds at once must be Auto or 1 to 8, not {limit}")
+            );
+            let mut local = host("a", HostKind::Local);
+            local.settings.calls_at_once = limit;
+            assert_eq!(
+                HostList::new(vec![local]).unwrap_err().to_string(),
+                format!("a: model calls at once must be 1 to 8, not {limit}")
+            );
+        }
+    }
+
+    /// Bounded resources: Auto is the machine's memory over 4 GiB, at least 1 and at most 8,
+    /// from its last room read; 2 before the first read. A number set wins over Auto.
+    #[test]
+    fn builds_at_once_auto_is_memory_over_four_gib() {
+        const GIB: u64 = 1 << 30;
+        let auto = HostSettings::default();
+        assert_eq!(auto.builds_at_once_with(None), 2, "before the first read");
+        assert_eq!(auto.builds_at_once_with(Some(16_000_000_000)), 3);
+        assert_eq!(auto.builds_at_once_with(Some(16 * GIB)), 4);
+        assert_eq!(auto.builds_at_once_with(Some(2 * GIB)), 1, "at least 1");
+        assert_eq!(auto.builds_at_once_with(Some(0)), 1, "at least 1");
+        assert_eq!(auto.builds_at_once_with(Some(128 * GIB)), 8, "at most 8");
+        let set = HostSettings {
+            builds_at_once: Some(5),
+            ..HostSettings::default()
+        };
+        assert_eq!(set.builds_at_once_with(Some(4 * GIB)), 5);
+        assert_eq!(set.builds_at_once_with(None), 5);
     }
 
     #[test]

@@ -148,6 +148,15 @@ fn samples() -> Vec<Work> {
             host: None,
             parts: Vec::new(),
         },
+        Work::ServeQa {
+            item: item.clone(),
+            host: None,
+            worktree: std::path::PathBuf::from(".claude/worktrees/gh-15"),
+            port: 5174,
+            sha: "3f9a2c1d4e5f".to_owned(),
+            env: Vec::new(),
+        },
+        Work::StopQa { item: item.clone() },
         Work::Qa {
             item: item.clone(),
             url: "n/a".to_owned(),
@@ -404,6 +413,8 @@ fn kind(work: &Work) -> &'static str {
         Work::Relay { .. } => "relay",
         Work::Tail { .. } => "tail",
         Work::Serve { .. } => "serve",
+        Work::ServeQa { .. } => "serveQa",
+        Work::StopQa { .. } => "stopQa",
         Work::Qa { .. } => "qa",
         Work::RunQa { .. } => "runQa",
         Work::CheckQaReady { .. } => "checkQaReady",
@@ -538,6 +549,7 @@ fn a_steps_next_work_waits_while_paused() {
             "reviewPlan",
             "qa",
             "serve",
+            "serveQa",
             "designCheck",
             "rate",
             "classifyAgain",
@@ -546,6 +558,24 @@ fn a_steps_next_work_waits_while_paused() {
         ],
         true,
     );
+}
+
+/// Bounded resources, Task 11: the stop of the engine's QA server passes the pause, the usage
+/// hold and the write guard; the Worker side runs it.
+#[test]
+fn a_qa_servers_stop_passes_the_pause_the_usage_hold_and_the_guard() {
+    use crate::domain::rules::usage_hold::one_shot_call;
+    assert_table(&["stopQa"], false);
+    for work in of_kinds(&["stopQa"]) {
+        assert!(!one_shot_call(&work), "{work:?}");
+        assert!(!work.held_by_the_guard(), "{work:?}");
+        assert!(work.runs_a_worker(), "{work:?}");
+    }
+    for work in of_kinds(&["serveQa"]) {
+        assert!(!one_shot_call(&work), "{work:?}");
+        assert!(work.held_by_the_guard(), "{work:?}");
+        assert!(work.runs_a_worker(), "{work:?}");
+    }
 }
 
 /// Issue #84: the QA readiness check is a read: neither the pause, the usage hold nor the write
@@ -706,7 +736,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 60, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 62, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1483,9 +1513,9 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // The own steps' work (P4 Task 5), Make issues' (Task 7) and the flow file's read (Task 11)
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
-    // #37's split, issue #67's automated QA run, issue #131's screenshots' push and issue
-    // #152's start of CI.
-    const OWN_STEP_KINDS: [&str; 16] = [
+    // #37's split, issue #67's automated QA run, issue #131's screenshots' push, issue
+    // #152's start of CI and bounded resources' QA server (Task 11).
+    const OWN_STEP_KINDS: [&str; 18] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1502,6 +1532,8 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "checkQaReady",
         "pushShots",
         "startCi",
+        "serveQa",
+        "stopQa",
     ];
     filled_samples()
         .into_iter()
@@ -1748,4 +1780,138 @@ fn a_stored_resume_reads_orphan_false_without_the_field_and_keeps_it_when_true()
     let written = serde_json::to_value(&again).unwrap();
     assert_eq!(written["orphan"], true);
     assert_eq!(serde_json::from_value::<Work>(written).unwrap(), again);
+}
+
+/// The epoch ms of [`NOW`], what `made_at` holds for a record the commit at [`NOW`] makes.
+fn made() -> u64 {
+    u64::try_from(now().epoch_millis()).unwrap()
+}
+
+/// `(name, made_at)` of each record of `state`'s session logs for acme-demo-`n`.
+fn records_of(state: &HudState, n: u32) -> Vec<(&str, Option<u64>)> {
+    state
+        .session_logs
+        .iter()
+        .filter(|record| record.item.as_str() == format!("acme-demo-{n}"))
+        .map(|record| (record.name.as_str(), record.made_at))
+        .collect()
+}
+
+/// A record of acme-demo-15's Worker whose clean up landed at `cleaned_at`: its purge clock runs.
+fn cleaned_record(cleaned_at: u64) -> crate::domain::log_purge::SessionLogs {
+    crate::domain::log_purge::SessionLogs {
+        item: item_id(ITEM),
+        repo: RepoName::new("acme/demo").unwrap(),
+        name: "gh-15".to_owned(),
+        sessions: vec!["session-acme-demo-15".to_owned()],
+        ids: Vec::new(),
+        cleaned_at: Some(cleaned_at),
+        host: None,
+        made_at: Some(1),
+        kept_at: None,
+        branch: None,
+        stages: Vec::new(),
+    }
+}
+
+/// Bounded resources, Task 2 (I2): a result commit that dispatches leaves the record of each
+/// start in the state it commits, made at the commit's time, before any session landed.
+#[test]
+fn a_result_commit_that_dispatches_records_each_start() {
+    let (state, inbox) = past_gate();
+
+    let patch = apply_at(&state, &inbox, &result(START, WorkOutcome::Settled)).unwrap();
+
+    assert_eq!(dispatches(&patch), ["acme-demo-15", "acme-demo-16"]);
+    let after = patch.state.unwrap();
+    assert_eq!(records_of(&after, 15), [("gh-15", Some(made()))]);
+    assert_eq!(records_of(&after, 16), [("gh-16", Some(made()))]);
+    assert!(
+        after
+            .session_logs
+            .iter()
+            .all(|record| record.sessions.is_empty())
+    );
+}
+
+/// A take commit that dispatches the batches' Items (a `batchSettings` doc is the whole
+/// workspace's: every batch dispatches again, through `dispatch_foci`) records them too.
+#[test]
+fn a_take_commit_that_dispatches_records_each_start() {
+    let (state, inbox) = past_gate();
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": first_batch(), "newItems": null,
+        "close": false, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+
+    let patch = taken_patch(&state, &inbox, &id("1793534400500-batch-settings-a"), &doc);
+
+    assert_eq!(dispatches(&patch), ["acme-demo-15", "acme-demo-16"]);
+    let after = patch.state.unwrap();
+    assert_eq!(records_of(&after, 15), [("gh-15", Some(made()))]);
+    assert_eq!(records_of(&after, 16), [("gh-16", Some(made()))]);
+}
+
+/// A command's take (a `retry`) hands a start out from a Focus's own view: recorded as well,
+/// whatever record the state held.
+#[test]
+fn a_retry_that_starts_again_records_its_start() {
+    let (mut state, inbox) = start_failed();
+    state.session_logs.clear();
+
+    let patch = command_taken(&state, &inbox, "retry", Some(ITEM));
+
+    assert_eq!(dispatches(&patch), [ITEM]);
+    let after = patch.state.unwrap();
+    assert_eq!(records_of(&after, 15), [("gh-15", Some(made()))]);
+}
+
+/// A start the pause holds is not made: no record, and the purge clock of the record the
+/// Item's Worker already has is not stopped. Resume hands the start out, and then it is
+/// recorded: the worktree is made again, so its old clean up no longer stands.
+#[test]
+fn a_held_start_leaves_no_record_and_keeps_a_running_clock_until_resume_sends_it() {
+    let (mut state, inbox) = start_failed();
+    state.session_logs = vec![cleaned_record(1_793_534_400_001)];
+    let state = paused(state);
+
+    let held_start = command_taken(&state, &inbox, "retry", Some(ITEM));
+
+    assert!(dispatches(&held_start).is_empty(), "{:?}", held_start.work);
+    let after = held_start.state.unwrap();
+    assert_eq!(
+        after.session_logs, state.session_logs,
+        "the record is as it was"
+    );
+    assert_eq!(after.session_logs[0].cleaned_at, Some(1_793_534_400_001));
+    assert!(
+        held(&after)
+            .iter()
+            .any(|work| matches!(work, Work::Dispatch { item, .. } if item.as_str() == ITEM))
+    );
+
+    let resumed = command_taken(&after, &inbox, "resume", None);
+
+    assert!(dispatches(&resumed).contains(&ITEM), "{:?}", resumed.work);
+    let sent = resumed.state.unwrap();
+    assert_eq!(sent.session_logs.len(), 1);
+    assert_eq!(
+        sent.session_logs[0].made_at,
+        Some(1),
+        "made once, refreshed now"
+    );
+    assert_eq!(
+        sent.session_logs[0].cleaned_at, None,
+        "the worktree runs again"
+    );
+}
+
+/// A paused workspace's dispatch of two new Items records neither start.
+#[test]
+fn a_paused_dispatch_records_no_start() {
+    let (after, _, patch) = starts_held();
+
+    assert!(dispatches(&patch).is_empty(), "{:?}", patch.work);
+    assert_eq!(after.session_logs, Vec::new());
 }

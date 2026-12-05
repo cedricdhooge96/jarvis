@@ -47,6 +47,7 @@ use super::planner::{self, ITEM_HAS_STARTED, PlanStep, StartPlan};
 use super::pr_merge;
 use super::publish;
 use super::qa::{QA_AUTHOR_FAILED, drop_open_qa, qa_line_of, waits_for_server};
+use super::qa_preview;
 use super::question::Question;
 use super::relay::{self, WAITS_FOR_QA_PLAN, WAITS_FOR_YOUR_QA, queued, queued_qa_answers};
 use super::repo_asks::waits_on_repo;
@@ -1341,9 +1342,57 @@ fn stop_the_agent(
 /// The history line of a stopped idle session ([`stop_the_idle_session`]).
 pub(crate) const STOPPED_THE_IDLE_SESSION: &str = "stopped the idle agent session";
 
+/// Whether the session of `item`'s Worker serves its QA now, so no turn end stops it (bounded
+/// resources, Task 12; fact F1: `claude stop` keeps a session's background shells, but the
+/// session could not answer a restart). Two cases. It serves the plan's production preview or
+/// more instances ([`qa_preview::serves_the_plans_mode`]). Or the QA is its own, a `qa-serve:`
+/// message's (ruling R15: a dev command with no port word, or an old store's;
+/// [`checks::qa_serving`] with no engine start, [`checks::engine_serves_qa`]) and its QA card
+/// is open (ruling R21: `next` [`WAITS_FOR_YOUR_QA`]), or the line that ends the turn opens it
+/// (`opens_the_card`: its `QA:` line). After the card's answer the session is stopped at its
+/// next result line.
+#[must_use]
+pub(super) fn serves_qa_from_its_session(item: &Item, opens_the_card: bool) -> bool {
+    qa_preview::serves_the_plans_mode(item)
+        || (checks::qa_serving(item)
+            && !checks::engine_serves_qa(item)
+            && (opens_the_card || item.next.as_deref() == Some(WAITS_FOR_YOUR_QA)))
+}
+
+/// The stop of the session of Item `id`'s Worker whose turn ended with a result line (bounded
+/// resources, Task 12): `was` the Item before the line, `item` after it, `opens_the_card`
+/// whether the line is the `QA:` line that opens its QA card. An idle session holds memory for
+/// nothing, and the next round resumes it by its `session_id` as before, so the Worker keeps
+/// its id and its session. `None` while a resume is in flight (`worker.pending`), for a Worker
+/// held On Hold (its continue resumes it), and for a session that serves QA
+/// ([`serves_qa_from_its_session`], judged before the line: the QA it serves needs it). The
+/// caller adds the other cases: no usage cut, no open permission card, no restart or resume
+/// among the commit's work.
+#[must_use]
+pub(super) fn turn_end_stop(
+    id: &ItemId,
+    (was, item): (&Item, &Item),
+    opens_the_card: bool,
+) -> Option<Work> {
+    let worker = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.pending.is_none() && !worker.held)?;
+    if serves_qa_from_its_session(was, opens_the_card) {
+        return None;
+    }
+    worker.id.clone().map(|job| Work::Stop {
+        item: id.clone(),
+        id: job,
+        then: None,
+    })
+}
+
 /// The stop of the session of `item`'s Worker that is not live but may still run: a Worker
 /// `done` (its turn ended, its PR or its design went on) leaves its session idle and alive
-/// (issue #132), and a `claude stop` of one that is gone is no failure. `Some` when the Worker is
+/// (issue #132: since bounded resources Task 12 a result line stops it at its turn end
+/// ([`turn_end_stop`]), so this stop is the one for a session a later resume woke and the
+/// merge's), and a `claude stop` of one that is gone is no failure. `Some` when the Worker is
 /// `done` and has a job id, whatever the Item's class; a `failed` Worker was stopped when it
 /// failed. The Item is not blocked: only the session ends, and a later fix round resumes it
 /// under its sessionId as before.

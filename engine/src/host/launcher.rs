@@ -6,12 +6,34 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use sha2::{Digest as _, Sha256};
 use tokio::process::Command;
 
 use super::{ssh, wsl};
 
 /// How long a helper on this machine may take to answer `hello`.
 const LOCAL_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Characters of an owner: the first 16 hex characters of a SHA-256.
+const OWNER_LEN: usize = 16;
+
+/// Who owns the calls a helper records (`helper::pids`): the first 16 hex characters of the
+/// SHA-256 of the engine's data folder path (made absolute when it can be). A second Jarvis
+/// has another data folder, so another owner, and its helpers never stop these calls.
+#[must_use]
+pub fn owner_of(data_dir: &Path) -> String {
+    let path = data_dir
+        .canonicalize()
+        .unwrap_or_else(|_| data_dir.to_path_buf());
+    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    format!("{digest:x}")[..OWNER_LEN].to_owned()
+}
+
+/// Whether `text` is an owner: 16 lowercase hex characters. It is also safe in a shell string.
+#[must_use]
+pub fn is_owner(text: &str) -> bool {
+    text.len() == OWNER_LEN && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// The argv that starts a host's helper. Every launcher runs `jarvis-engine host`, with no
 /// shell in between but the remote one of an `ssh` host, which gets a fixed string.
@@ -20,6 +42,9 @@ pub struct Launcher {
     program: OsString,
     args: Vec<OsString>,
     hello_timeout: Duration,
+    /// The last argument is a command the remote shell parses (an `ssh` host's), so more
+    /// arguments are appended to that string, not added to the argv.
+    remote_shell: bool,
 }
 
 impl Launcher {
@@ -38,6 +63,7 @@ impl Launcher {
             program: helper.into().into_os_string(),
             args: vec!["host".into()],
             hello_timeout: LOCAL_HELLO_TIMEOUT,
+            remote_shell: false,
         }
     }
 
@@ -53,6 +79,7 @@ impl Launcher {
                 .map(OsString::from)
                 .collect(),
             hello_timeout: wsl::BOOT_TIMEOUT,
+            remote_shell: false,
         }
     }
 
@@ -67,7 +94,25 @@ impl Launcher {
                 .map(OsString::from)
                 .collect(),
             hello_timeout: ssh::HELLO_TIMEOUT,
+            remote_shell: true,
         }
+    }
+
+    /// The same launcher, whose helper gets `--owner <owner>` (`helper::pids`); with no owner,
+    /// the helper records and stops nothing. An `owner` that [`is_owner`] refuses is left out.
+    #[must_use]
+    pub fn owned_by(mut self, owner: Option<&str>) -> Self {
+        let Some(owner) = owner.filter(|owner| is_owner(owner)) else {
+            return self;
+        };
+        match self.args.last_mut() {
+            // Hex only, so the remote shell parses nothing more than two words.
+            Some(command) if self.remote_shell => {
+                command.push(format!(" --owner {owner}"));
+            }
+            _ => self.args.extend(["--owner".into(), owner.into()]),
+        }
+        self
     }
 
     /// How long the helper may take to answer `hello`.
@@ -93,7 +138,8 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use super::{Launcher, wsl};
+    use super::{Launcher, Sha256, is_owner, owner_of, wsl};
+    use sha2::Digest as _;
 
     /// The program and its arguments, as `command` runs them.
     fn argv(launcher: &Launcher) -> Vec<OsString> {
@@ -161,6 +207,65 @@ mod tests {
             .map(OsString::from)
         );
         assert_eq!(launcher.hello_timeout(), Duration::from_secs(30));
+    }
+
+    const OWNER: &str = "0123456789abcdef";
+
+    #[test]
+    fn an_owner_is_two_more_arguments_of_a_local_or_wsl_helper() {
+        let local = Launcher::local_at("/opt/jarvis-engine").owned_by(Some(OWNER));
+        assert_eq!(
+            argv(&local),
+            ["/opt/jarvis-engine", "host", "--owner", OWNER].map(OsString::from)
+        );
+        let wsl =
+            Launcher::wsl(Path::new(wsl::WSL_EXE), "Ubuntu", "/home/me").owned_by(Some(OWNER));
+        assert_eq!(
+            argv(&wsl)[argv(&wsl).len() - 4..],
+            ["host", "--login-env", "--owner", OWNER].map(OsString::from)
+        );
+    }
+
+    #[test]
+    fn an_owner_is_appended_to_the_remote_command_of_an_ssh_helper() {
+        let launcher = Launcher::ssh(Path::new("ssh"), "acme-box").owned_by(Some(OWNER));
+        let args = argv(&launcher);
+        assert_eq!(
+            args[args.len() - 1],
+            OsString::from(format!(
+                r#""$HOME/.local/share/jarvis-app/bin/jarvis-engine" host --login-env --owner {OWNER}"#
+            ))
+        );
+        // Still one remote command after the alias.
+        assert_eq!(args[args.len() - 2], OsString::from("acme-box"));
+    }
+
+    #[test]
+    fn no_owner_or_a_bad_one_changes_nothing() {
+        let plain = Launcher::local_at("/opt/jarvis-engine");
+        assert_eq!(plain.clone().owned_by(None), plain);
+        assert_eq!(plain.clone().owned_by(Some("not-hex; rm -rf /")), plain);
+        assert_eq!(plain.clone().owned_by(Some("ABCDEF0123456789")), plain);
+    }
+
+    #[test]
+    fn the_owner_is_16_hex_characters_of_the_sha_256_of_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = owner_of(dir.path());
+        assert!(is_owner(&owner), "{owner}");
+        assert_eq!(owner, owner_of(dir.path()));
+        // The SHA-256 of the canonical path text, first 8 bytes.
+        let canonical = dir.path().canonicalize().unwrap();
+        let digest = Sha256::digest(canonical.to_str().unwrap().as_bytes());
+        let expected = format!("{digest:x}")[..16].to_owned();
+        assert_eq!(owner, expected);
+        // Another data folder, another owner; a path spelled with `..` is the same folder.
+        let other = tempfile::tempdir().unwrap();
+        assert_ne!(owner, owner_of(other.path()));
+        assert_eq!(
+            owner,
+            owner_of(&dir.path().join("..").join(dir.path().file_name().unwrap()))
+        );
     }
 
     #[test]

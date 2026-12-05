@@ -3178,6 +3178,403 @@ for (const viewport of PARITY_VIEWPORTS) {
 }
 
 /*
+ * Bounded resources (board 0.1, approved 4 Dec): a machine whose free disk or memory is under the floor holds new work.
+ * The cell is HELD with board 0.1's reason word, DISK FULL or LOW MEMORY, in the slate ring with no hatch and no motion;
+ * both words fit a phone's cell whole. In "What holds work now" each row is its cell, its title with the Item's own line
+ * under it (the maintainer's decision (a)), the batch and the word. Each viewport saves `cell-held-disk-full.png`,
+ * `cell-held-low-memory.png` and `holds-room.png`.
+ */
+const ROOM_HOLDS = [
+  { item: "acme-demo-33", reason: "waits for free disk on Build box", wait: "disk" },
+  { item: "acme-demo-34", reason: "waits for free memory on This machine", wait: "memory" },
+] as const;
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the room holds of board 0.1 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("DISK FULL and LOW MEMORY: HELD in the slate ring, no hatch, the line under the title", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "setHolds", [...ROOM_HOLDS]);
+      for (const [id, word, name] of [
+        ["acme-demo-33", "DISK FULL", "disk-full"],
+        ["acme-demo-34", "LOW MEMORY", "low-memory"],
+      ] as const) {
+        const hex = page.getByTestId(`hex-${id}`);
+        const cell = page.locator(".cell", { has: hex });
+        await expect(cell).toHaveAttribute("data-word", "HELD");
+        await expect(cell).toHaveAttribute("data-sub", word);
+        await expect(hex).toHaveAttribute("aria-label", new RegExp(`^HELD · ${word}, ${id}, `));
+        // Board 0.1: the slate ring, the muted word, no hatch (HELD · PAUSED's alone).
+        await expect(cell.locator(".cell-ring")).toHaveCSS("stroke", SLATE);
+        await expect(cell.locator(".cell-hatch")).toHaveCount(0);
+        await expect(cell.locator("[data-part=sub]")).toHaveCSS("color", MUTED);
+        // The word is whole on every size: both are short enough for a phone's cell.
+        await expect(cell.locator("[data-part=sub]")).toHaveText(word, { useInnerText: true });
+        const [subBox, hexBox] = await Promise.all([cell.locator("[data-part=sub]").boundingBox(), hex.boundingBox()]);
+        expect(subBox!.height, "the word on one line").toBeLessThanOrEqual(16);
+        expect(subBox!.x).toBeGreaterThanOrEqual(hexBox!.x);
+        expect(subBox!.x + subBox!.width).toBeLessThanOrEqual(hexBox!.x + hexBox!.width);
+        await cell.scrollIntoViewIfNeeded();
+        await calm(page);
+        await checkAndSave(page, `cell ${word}`, `${shots}cell-held-${name}.png`, { part: cell });
+      }
+
+      await openSettings(page, "limits");
+      const holds = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=holds-now]");
+      await expect(holds.locator("[data-hold] [data-part=hold-title]")).toHaveText(["#33 Add a dark theme to the orders list", "#34 Translate the order emails"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-line]")).toHaveText(["waits for free disk on Build box", "waits for free memory on This machine"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["DISK FULL", "LOW MEMORY"]);
+      // Board 0.1's `.ev`: the line muted, smaller than the title on a desktop, under it.
+      const line = holds.locator("[data-hold] [data-part=hold-line]").first();
+      await expect(line).toHaveCSS("color", MUTED);
+      await expect(line).toHaveCSS("font-size", narrow ? "14px" : "12px");
+      const [titleBox, lineBox] = await Promise.all([holds.locator("[data-hold] [data-part=hold-title]").first().boundingBox(), line.boundingBox()]);
+      expect(lineBox!.y, "the line under the title").toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height - 0.5);
+      expect(Math.abs(lineBox!.x - titleBox!.x), "the line starts where the title starts").toBeLessThan(1);
+      await holds.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "What holds work now, room", `${shots}holds-room.png`, { part: holds });
+    });
+  });
+}
+
+/*
+ * Bounded resources (boards 0.1, 3.9 and 5.16, approved 4 Dec): each machine bounds its builds at once (Auto, 1 … 8)
+ * and its model calls at once (1 to 8). A build or a call that finds no free place waits: its cell is HELD with board
+ * 0.1's BUILD PLACE or MODEL PLACE in the slate ring, no hatch, and "What holds work now" shows the Item's line under its
+ * title. Each machine card (board 3.9) steps both under agents at once, builds' Auto with its number, "Auto (3)", and
+ * its hint; Limits and usage (board 5.16) has a row of both per machine and the note under them. Each viewport saves
+ * `cell-held-build-place.png`, `cell-held-model-place.png`, `holds-places.png`, `machine-card-places.png`,
+ * `limits-places.png` and `limits-places-staged.png`; a setup read that waits for a model place (fix round 1, I1) saves
+ * `cell-held-setup-model-place.png` and `holds-setup-model-place.png`.
+ */
+const PLACE_HOLDS = [
+  { item: "acme-demo-33", reason: "waits for a build place on Build box", wait: "buildPlace" },
+  { item: "acme-demo-34", reason: "waits for a model place on This machine", wait: "callPlace" },
+] as const;
+
+/** Board 3.9 and 5.16's machines: this one on Auto (3 for its memory), and the build box at 1 build at once. */
+const PLACE_HOSTS: HostView[] = [
+  { ...HOSTS[0]!, buildsAuto: 3 },
+  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, buildsAuto: 4, settings: { ...LOCAL_HOST.settings, buildsAtOnce: 1, callsAtOnce: 4 } },
+];
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the build and model places of boards 0.1, 3.9 and 5.16 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("BUILD PLACE and MODEL PLACE: HELD in the slate ring, no hatch, the line under the title", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      await devHook(page, "setHolds", [...PLACE_HOLDS]);
+      for (const [id, word, name] of [
+        ["acme-demo-33", "BUILD PLACE", "build-place"],
+        ["acme-demo-34", "MODEL PLACE", "model-place"],
+      ] as const) {
+        const hex = page.getByTestId(`hex-${id}`);
+        const cell = page.locator(".cell", { has: hex });
+        await expect(cell).toHaveAttribute("data-word", "HELD");
+        await expect(cell).toHaveAttribute("data-sub", word);
+        await expect(hex).toHaveAttribute("aria-label", new RegExp(`^HELD · ${word}, ${id}, `));
+        // Board 0.1: the slate ring, the muted word, no hatch, no motion.
+        await expect(cell.locator(".cell-ring")).toHaveCSS("stroke", SLATE);
+        await expect(cell.locator(".cell-hatch")).toHaveCount(0);
+        await expect(cell.locator("[data-part=sub]")).toHaveCSS("color", MUTED);
+        await expect(cell.locator("[data-part=sub]")).toHaveText(word, { useInnerText: true });
+        const [subBox, hexBox] = await Promise.all([cell.locator("[data-part=sub]").boundingBox(), hex.boundingBox()]);
+        expect(subBox!.height, "the word on one line").toBeLessThanOrEqual(16);
+        expect(subBox!.x).toBeGreaterThanOrEqual(hexBox!.x);
+        expect(subBox!.x + subBox!.width).toBeLessThanOrEqual(hexBox!.x + hexBox!.width);
+        await cell.scrollIntoViewIfNeeded();
+        await calm(page);
+        await checkAndSave(page, `cell ${word}`, `${shots}cell-held-${name}.png`, { part: cell });
+      }
+
+      await openSettings(page, "limits");
+      const holds = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=holds-now]");
+      await expect(holds.locator("[data-hold] [data-part=hold-line]")).toHaveText(["waits for a build place on Build box", "waits for a model place on This machine"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["BUILD PLACE", "MODEL PLACE"]);
+      await expect(holds.locator("[data-hold] [data-part=hold-line]").first()).toHaveCSS("color", MUTED);
+      await holds.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "What holds work now, places", `${shots}holds-places.png`, { part: holds });
+    });
+
+    // Fix round 1 (I1): acme/api's setup read waits for a model place, so its two Items are HELD · MODEL PLACE, not
+    // HELD · SETUP, and their lines in "What holds work now" name the machine.
+    test("a setup read that waits for a model place: its Items are HELD · MODEL PLACE", async ({ page, hud }) => {
+      await openParity(page, hud, narrow);
+      const reason = "waits for a model place on This machine";
+      await devHook(page, "setHolds", [
+        { item: "acme-api-35", reason, wait: "callPlace" },
+        { item: "acme-api-36", reason, wait: "callPlace" },
+      ]);
+      for (const id of ["acme-api-35", "acme-api-36"]) {
+        const hex = page.getByTestId(`hex-${id}`);
+        const cell = page.locator(".cell", { has: hex });
+        await expect(cell).toHaveAttribute("data-word", "HELD");
+        await expect(cell).toHaveAttribute("data-sub", "MODEL PLACE");
+        await expect(cell.locator(".cell-ring")).toHaveCSS("stroke", SLATE);
+        await expect(cell.locator(".cell-hatch")).toHaveCount(0);
+        await expect(cell.locator("[data-part=sub]")).toHaveText("MODEL PLACE", { useInnerText: true });
+      }
+      const cell = page.locator(".cell", { has: page.getByTestId("hex-acme-api-35") });
+      await cell.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "cell setup read, model place", `${shots}cell-held-setup-model-place.png`, { part: cell });
+
+      await openSettings(page, "limits");
+      const holds = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=holds-now]");
+      await expect(holds.locator("[data-hold] [data-part=hold-line]")).toHaveText([reason, reason]);
+      await expect(holds.locator("[data-hold] [data-part=hold-reason]")).toHaveText(["MODEL PLACE", "MODEL PLACE"]);
+      await holds.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "What holds work now, a setup read's model place", `${shots}holds-setup-model-place.png`, { part: holds });
+    });
+
+    test("board 3.9: a machine card steps builds at once from Auto and model calls at once", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", PLACE_HOSTS);
+      await openSettings(page, "hosts");
+      const here = page.locator('[data-machine="This machine"]');
+      const box = page.locator('[data-machine="build-box"]');
+      await expect(here.getByRole("spinbutton", { name: "builds at once" })).toHaveValue("Auto (3)");
+      await expect(here.getByRole("spinbutton", { name: "model calls at once" })).toHaveValue("4");
+      await expect(here.locator("[data-part=builds-hint]")).toHaveText("Auto, 1 … 8");
+      await expect(box.getByRole("spinbutton", { name: "builds at once" })).toHaveValue("1");
+      await expect(box.locator("[data-part=builds-hint]")).toHaveText("at 1, − gives Auto (4)");
+      // Under agents at once, in board 3.9's order: agents, builds, model calls.
+      const tops = await Promise.all(["agents at once", "builds at once", "model calls at once"].map(async (name) => (await here.getByRole("spinbutton", { name }).boundingBox())!.y));
+      expect(tops, "agents, then builds, then model calls").toEqual([...tops].sort((a, b) => a - b));
+      // "Auto (3)" is whole in its box.
+      const fits = await here.getByRole("spinbutton", { name: "builds at once" }).evaluate((input) => input.scrollWidth <= input.clientWidth);
+      expect(fits, "Auto (3) fits its box").toBe(true);
+      await here.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a machine card's places", `${shots}machine-card-places.png`, { part: here });
+    });
+
+    test("board 5.16: builds and model calls at once, a row per machine, and the note", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", PLACE_HOSTS);
+      await openSettings(page, "limits");
+      const places = page.locator("[data-part=settings-dialog] [data-part=limits] [data-part=places-at-once]");
+      await expect(places.locator("[data-places]")).toHaveCount(2);
+      await expect(places.locator('[data-places="This machine"]').getByRole("spinbutton", { name: "builds at once" })).toHaveValue("Auto (3)");
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "builds at once" })).toHaveValue("1");
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "model calls at once" })).toHaveValue("4");
+      await expect(places.locator("[data-part=places-note]")).toHaveText(
+        "Builds at once: Auto, 1 … 8. Auto shows its number (memory ÷ 4 GB). At 1, − goes back to Auto. Model calls at once: 1 to 8.",
+      );
+      await expect(places.locator("[data-part=places-note]")).toHaveCSS("color", MUTED);
+      // Board 5.16 as drawn: this machine on Auto (3), the build box at 1.
+      await places.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "Limits and usage, places", `${shots}limits-places.png`, { part: places });
+      // At 1, − goes back to Auto, and the step waits for Apply: the value turns gold.
+      await places.locator('[data-places="build-box"]').getByRole("button", { name: "Fewer builds at once on build-box" }).click();
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "builds at once" })).toHaveValue("Auto (4)");
+      await expect(places.locator('[data-places="build-box"]').getByRole("spinbutton", { name: "builds at once" })).toHaveCSS("color", GOLD);
+      await calm(page);
+      await checkAndSave(page, "Limits and usage, places staged", `${shots}limits-places-staged.png`, { part: places });
+    });
+  });
+}
+
+/*
+ * Bounded resources Task 14 (board 3.13, approved 4 Dec): Settings › Machines › Resources, what Jarvis made on each
+ * machine and what the sweep finds there (the parity fixture's `resources`). This machine has a thing in each of the
+ * seven groups (a kept worktree, a thing not in the record, a leftover), build-box is read with one kept worktree, no
+ * Docker and its free disk under the floor (its room line red, and why), and nas is unknown on a dashed red edge. The
+ * panel holds no button: it only reports. A model call of no Item that waits for a model place (`callHolds`, Ruling R11)
+ * shows under its machine with board 0.1's MODEL PLACE in the held word. Each viewport saves `resources-<n>.png`, the
+ * page a screenful at a time from its top (board 3.13's phone frames), and `resources-model-calls.png`.
+ */
+const RESOURCE_HOSTS: HostView[] = [
+  { ...HOSTS[0]!, room: { diskFreeGb: 120, memoryFreeTenthsGb: 91, low: null, floorTenthsGb: null } },
+  { ...LOCAL_HOST, name: "build-box", kind: { type: "ssh", alias: "build-box" }, room: { diskFreeGb: 8, memoryFreeTenthsGb: 52, low: "disk", floorTenthsGb: 100 } },
+  {
+    ...LOCAL_HOST,
+    name: "nas",
+    kind: { type: "ssh", alias: "nas" },
+    state: { type: "unreachable", since: "2026-10-29T18:02:00.000Z", reason: "ssh: connect to host nas port 22: Connection timed out" },
+    probe: null,
+    auth: null,
+    clones: [],
+    cloneRoots: [],
+  },
+];
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the resource panel of board 3.13 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("each machine's groups in the board's order, its room line, an unknown machine, and no button", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", RESOURCE_HOSTS);
+      await openSettings(page, "hosts");
+      const dialog = page.locator("[data-part=settings-dialog]");
+      const section = dialog.locator("[data-part=hosts]");
+      await section.getByRole("radio", { name: /Resources/ }).click();
+      await expect(section.getByText("What Jarvis made on each machine, and what it finds there. This panel only reports. It removes nothing.")).toBeVisible();
+      const panel = section.locator("[data-part=resources]");
+      await expect(panel.locator("[data-part=resources-read]")).toHaveText(/^Read \d\d:\d\d · Jarvis reads each machine again every 15 min$/);
+      const machine = (name: string) => panel.locator(`[data-part=resource-machine][data-machine="${name}"]`);
+      await expect(machine("This machine").locator("[data-part=group-label]")).toHaveText([
+        "Sessions · 2",
+        "Worktrees · 3 · 4.6 GB",
+        "Servers and ports · 2",
+        "Processes in worktrees · 2",
+        "Containers · 1",
+        "Not in Jarvis's record · 2",
+        "Leftovers · 1",
+      ]);
+      await expect(machine("This machine").locator("[data-part=room]")).toHaveText("Room120 GB free · 9.1 GB memory free");
+      // Board 3.13's cyan word on a session at work; the kept worktree's chip, size and folder.
+      await expect(machine("This machine").locator("[data-group=sessions] [data-part=word]").first()).toHaveCSS("color", "rgb(79, 216, 255)");
+      const kept = machine("This machine").locator('[data-group=worktrees] [data-line="/home/user/src/demo/.claude/worktrees/gh-206"]');
+      await expect(kept.locator("[data-part=chip]")).toHaveText("kept · 16 days");
+      await expect(kept.locator("[data-part=size]")).toHaveText("2.3 GB");
+      await expect(kept.locator("[data-part=path]")).toHaveText("/home/user/src/demo/.claude/worktrees/gh-206");
+      // Fix round 1 (Ruling R18): each port's server by its kind; a container's image and state from Docker.
+      await expect(machine("This machine").locator("[data-group=ports] [data-part=text]")).toHaveText(["dev server", "QA server"]);
+      const container = machine("This machine").locator("[data-group=containers] [data-line]");
+      await expect(container.locator("[data-part=text], [data-part=aside], [data-part=word]")).toHaveText(["demo-db-1 postgres", "gh-12 · #12", "running"]);
+      await expect(container.locator("[data-part=note]")).toHaveCSS("color", MUTED);
+      await expect(machine("This machine").locator("[data-group=unnamed] [data-part=group-note]")).toHaveText("Listed only. Jarvis never removes a thing that its record does not name.");
+      await expect(machine("This machine").locator("[data-group=leftovers] [data-part=chip]")).toHaveText("ended 2 days ago");
+      // build-box: its free disk under the floor in red, and why; each empty group in the board's words.
+      await expect(machine("build-box").locator("[data-part=room-disk]")).toHaveCSS("color", RED);
+      await expect(machine("build-box").locator("[data-part=room-note]")).toHaveText("Free disk is under the floor (10 GB). New work on build-box waits: DISK FULL. Running work goes on.");
+      await expect(machine("build-box").locator("[data-part=group-empty]")).toHaveText(["None", "None", "None", "Docker is not on this machine.", "Nothing", "Nothing left behind"]);
+      // nas: unknown, never absent, on board 0.1's MACHINE DOWN red-dim edge, dashed.
+      await expect(machine("nas").locator("[data-part=unreachable]")).toHaveText("Jarvis cannot reach this machine");
+      await expect(machine("nas").locator("[data-part=unreachable]")).toHaveCSS("color", RED);
+      await expect(machine("nas")).toHaveCSS("border-top-style", "dashed");
+      await expect(machine("nas")).toHaveCSS("border-top-color", "rgb(184, 67, 77)");
+      await expect(machine("nas").locator("[data-part=unknown-detail]")).toHaveText(/^What Jarvis made on nas is unknown until it answers\. Jarvis tries again by itself\. Last read: yesterday \d\d:\d\d\.$/);
+      await expect(machine("nas").locator("[data-part=group-label]")).toHaveCount(0);
+      // It only reports (Task 16 adds the removal).
+      await expect(panel.getByRole("button")).toHaveCount(0);
+      // Four groups abreast on a desktop, one under the other on a phone (board 3.13).
+      const tops = await machine("This machine").locator("[data-part=group-label]").evaluateAll((labels) => labels.slice(0, 4).map((label) => Math.round(label.getBoundingClientRect().top)));
+      if (narrow) {
+        expect(tops, "one group under the other").toEqual([...tops].sort((a, b) => a - b));
+        expect(new Set(tops).size, "one group under the other").toBe(4);
+      } else {
+        expect(new Set(tops).size, "four groups abreast").toBe(1);
+      }
+      await calm(page);
+      // The page a screenful at a time, from its top: the dialog scrolls inside itself.
+      await scrollOn(dialog, true);
+      for (let screenful = 1; screenful <= 6; screenful += 1) {
+        await checkAndSave(page, `resources ${screenful}`, `${shots}resources-${screenful}.png`, { view: true });
+        if (!(await scrollOn(dialog, false))) {
+          break;
+        }
+      }
+
+      // Ruling R11: a setup read that waits for a model place on build-box, under its sessions with MODEL PLACE.
+      await devHook(page, "setCallHolds", [{ what: "setup", repo: "acme/site", host: "build-box", reason: "waits for a model place on build-box", wait: "callPlace" }]);
+      const calls = machine("build-box").locator("[data-group=calls]");
+      await expect(calls.locator("[data-part=group-label]")).toHaveText("Model calls · 1");
+      await expect(calls.locator("[data-part=lead], [data-part=text], [data-part=word]")).toHaveText(["setup", "acme/site", "MODEL PLACE"]);
+      await expect(calls.locator("[data-part=word]")).toHaveCSS("color", MUTED);
+      await machine("build-box").scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "resources, a model call that waits", `${shots}resources-model-calls.png`, { part: machine("build-box") });
+    });
+  });
+}
+
+/*
+ * Bounded resources Task 14, fix round 1 (I2; board 3.9's DECIDED note of 4 Dec): every machine card in Settings
+ * shows its room line, ticked or not. This machine, unticked, has it on its own ruled row under "Jarvis runs here";
+ * build-box, ticked, has it in the column beside its steppers, its free disk red under the floor and why under it; nas,
+ * never read, says "Not read yet". Each viewport saves `machine-cards-<n>.png` (each screenful of the cards) and
+ * `machine-card-room.png` (build-box's card).
+ */
+const ROOM_CARD_HOSTS: HostView[] = [
+  { ...RESOURCE_HOSTS[0]!, settings: { ...RESOURCE_HOSTS[0]!.settings, agents: false }, room: { diskFreeGb: 310, memoryFreeTenthsGb: 64, low: null, floorTenthsGb: null } },
+  RESOURCE_HOSTS[1]!,
+  RESOURCE_HOSTS[2]!,
+];
+
+for (const viewport of PARITY_VIEWPORTS) {
+  const narrow = viewport.name === "narrow";
+  const shots = fileURLToPath(new URL(`../test-results/parity/${viewport.name}/`, import.meta.url));
+
+  test.describe(`the machine cards' room lines of board 3.9 at ${viewport.name} (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", ...(narrow && { hasTouch: true, isMobile: true }) });
+
+    test.beforeAll(() => {
+      mkdirSync(shots, { recursive: true });
+    });
+
+    test("every machine shows its room line, ticked or not, red under a floor with why", async ({ page, hud }) => {
+      await hud.open(FIXTURE);
+      await devHook(page, "setHosts", ROOM_CARD_HOSTS);
+      await openSettings(page, "hosts");
+      const dialog = page.locator("[data-part=settings-dialog]");
+      const card = (name: string) => dialog.locator(`[data-kind=host][data-machine="${name}"]`);
+      // Unticked: its own row under a rule, after its line.
+      const here = card("This machine");
+      await expect(here.locator("[data-part=machine-columns]")).toHaveCount(0);
+      await expect(here.locator("[data-part=room]")).toHaveText("Room310 GB free · 6.4 GB memory free");
+      await expect(here.locator("[data-part=room]")).toHaveCSS("border-top-width", "1px");
+      // Ticked: beside its steppers on a desktop, under them on a phone; the disk red, and why.
+      const box = card("build-box");
+      const columns = box.locator("[data-part=machine-columns]");
+      await expect(columns.locator("[data-part=room]")).toHaveText("Room8 GB free · 5.2 GB memory free");
+      await expect(columns.locator("[data-part=room-disk]")).toHaveCSS("color", RED);
+      await expect(columns.locator("[data-part=room-memory]")).not.toHaveCSS("color", RED);
+      await expect(columns.locator("[data-part=room-note]")).toHaveText("Free disk is under the floor (10 GB). New work on build-box waits: DISK FULL. Running work goes on.");
+      await expect(columns.locator("[data-part=room-note]")).toHaveCSS("color", MUTED);
+      const [steppers, room] = await columns.locator(":scope > div").evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().toJSON() as DOMRect));
+      if (narrow) {
+        expect(room!.top, "the room line under the steppers").toBeGreaterThanOrEqual(steppers!.bottom);
+      } else {
+        expect(room!.left, "the room line beside the steppers").toBeGreaterThan(steppers!.right);
+      }
+      // nas: never read.
+      await expect(card("nas").locator("[data-part=room]")).toHaveText("RoomNot read yet");
+      await calm(page);
+      await scrollOn(dialog, true);
+      for (let screenful = 1; screenful <= 6; screenful += 1) {
+        await checkAndSave(page, `machine cards ${screenful}`, `${shots}machine-cards-${screenful}.png`, { view: true });
+        if (!(await scrollOn(dialog, false))) {
+          break;
+        }
+      }
+      await box.scrollIntoViewIfNeeded();
+      await calm(page);
+      await checkAndSave(page, "a machine card's room line", `${shots}machine-card-room.png`, { part: box });
+    });
+  });
+}
+
+/*
  * User-flow P3 Task 17 (boards 5.16 and 6.6, D10, D16): Settings › Limits and usage (agents at once on each machine,
  * the two meters, the two rules with one off, the rate card's threshold, What holds work now) and the Item panel's Stop the agent. Each viewport
  * saves `settings-limits-<n>.png` (each screenful of the section) and `panel-stop-agent.png`.

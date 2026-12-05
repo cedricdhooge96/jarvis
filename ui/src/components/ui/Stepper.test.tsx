@@ -201,3 +201,25 @@ test("a Stepper with labelLook beside puts its box at the line's start and its c
   expect(caption.getBoundingClientRect().left - box.getBoundingClientRect().right).toBeLessThan(16);
   expect(getComputedStyle(row).borderTopWidth).toBe("0px");
 });
+
+// Bounded resources (boards 3.9, 5.16): builds at once's first value is Auto, which shows its number, "Auto (3)".
+test("a Stepper with words shows each value in them, names it to a screen reader, and a wide box fits Auto (3)", async () => {
+  function Builds() {
+    const [value, setValue] = useState(1);
+    return (
+      <Stepper value={value} min={0} max={8} width="wide" words={(each) => (each === 0 ? "Auto (3)" : String(each))} onChange={setValue} label="builds at once" labelLook="beside">
+        <Stepper.Minus aria-label="Fewer builds at once" />
+        <Stepper.Value name="buildsAtOnce" />
+        <Stepper.Plus aria-label="More builds at once" />
+      </Stepper>
+    );
+  }
+  render(<Builds />);
+  const value = screen.getByRole("spinbutton", { name: "builds at once" }) as HTMLInputElement;
+  expect([value.value, value.getAttribute("aria-valuetext")]).toEqual(["1", "1"]);
+  await userEvent.click(screen.getByRole("button", { name: "Fewer builds at once" }));
+  expect([value.value, value.getAttribute("aria-valuenow"), value.getAttribute("aria-valuetext")]).toEqual(["Auto (3)", "0", "Auto (3)"]);
+  for (const size of [DESKTOP_WINDOW, PHONE_WINDOW]) {
+    await atWindow(size, () => expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth));
+  }
+});

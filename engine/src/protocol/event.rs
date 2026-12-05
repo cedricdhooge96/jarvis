@@ -11,11 +11,12 @@ use crate::domain::flow::{MyDefaultsView, RepoFlows};
 use crate::domain::remote_edit::RemoteChange;
 use crate::domain::repo_setup::{AllowEntry, RepoAccess, ResolvedSetup, SetupState};
 use crate::domain::step_strip::StepStrip;
+use crate::domain::sweep::{Docker, PortKind};
 use crate::domain::tailnet::{Channel, TailnetState};
 use crate::domain::tools::{ToolAction, ToolCommand};
 use crate::domain::{
-    AccountFit, AskId, BatchId, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState, HoldLine,
-    HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId,
+    AccountFit, AskId, BatchId, CallHold, DEFAULT_GATEWAY_PORT, DeviceId, DeviceName, GithubState,
+    HoldLine, HostKind, HostName, HostSettings, HostState, HudState, InboxEntry, ItemId,
     PAIR_BY_ITSELF_DEFAULT, PairedBy, QuestionId, RepoName, SessionActivity, StartWait, TestStep,
     Timestamp, test_passed,
 };
@@ -100,6 +101,17 @@ pub struct SnapshotFrame {
     pub reports: BTreeMap<BatchId, BatchReport>,
     /// "What holds work now" (board 5.16; Task 7 fills it): each held Item and why.
     pub holds: Vec<HoldLine>,
+    /// The model calls of no Item (a setup read, an issue draft) that wait for a model place
+    /// (bounded resources): left out when none waits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<CallHold>>")]
+    pub call_holds: Vec<CallHold>,
+    /// What the sweep found on each machine (bounded resources, Task 13; board 3.13): every
+    /// listed machine in order, unknown until the sweep read it, then each machine a record
+    /// names that is no longer listed. Left out under the write guard, where no sweep runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<MachineResources>>")]
+    pub resources: Vec<MachineResources>,
 }
 
 /// What the snapshot derives for one Item.
@@ -504,6 +516,49 @@ pub struct HostView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub proposed_why: Option<String>,
+    /// Its room as last read (bounded resources): its free disk and memory, rounded so the
+    /// snapshot changes rarely, and whether a floor holds new work on it. Absent before the
+    /// first read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub room: Option<RoomView>,
+    /// What builds at once's Auto is on it now (bounded resources): its memory over 4 GiB, from
+    /// 1 to 8, from its last room read; 2 before a read (`HostSettings.buildsAtOnce` none). The
+    /// HUD shows it as "Auto (3)". Always sent; optional for an older engine's snapshot.
+    #[ts(optional, as = "Option<u8>")]
+    pub builds_auto: u8,
+}
+
+/// A machine's room as the HUD shows it (bounded resources): rounded, so a read changes the
+/// snapshot only when a whole GB of disk or a tenth of a GB of memory moved, or a floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct RoomView {
+    /// The free disk of its fullest clone folder, in whole GB (10^9 bytes); none when no
+    /// disk was read (never 0, which reads as a full disk).
+    pub disk_free_gb: Option<u32>,
+    /// Its available memory, in tenths of a GB; none when the memory was not read.
+    pub memory_free_tenths_gb: Option<u32>,
+    /// Which floor holds new work on it (`room::low`): its disk (DISK FULL), its memory or its
+    /// memory's pressure (LOW MEMORY); none while no floor holds.
+    pub low: Option<RoomLow>,
+    /// The floor that holds, in tenths of a GB: the low disk's (the smaller of 10 GB and 5 % of
+    /// the disk) or the memory's (2 GB); none under memory pressure and while no floor holds.
+    pub floor_tenths_gb: Option<u32>,
+}
+
+/// Which floor holds new work on a machine ([`RoomView::low`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub enum RoomLow {
+    /// A disk has less free than its floor.
+    Disk,
+    /// The memory has less available than its floor.
+    Memory,
+    /// The memory's pressure is high, though it has its floor available.
+    Pressure,
 }
 
 /// What the first launch's Machines screen reads of the engine (user-flow P5, P5-C6): whether
@@ -597,4 +652,213 @@ pub enum ErrorCode {
     Io,
     /// The engine restarted before it answered. Only the shell produces this one.
     EngineRestarted,
+}
+
+/// What the sweep found on one machine (bounded resources, Task 13; board 3.13, the resource
+/// panel): report only. Sizes are in MB (10^6 bytes), ages in whole days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum MachineResources {
+    /// The machine did not answer, or is no longer listed: "Jarvis cannot reach this
+    /// machine". What Jarvis made there is unknown, never absent.
+    Unknown {
+        /// The machine; none for the records that name no machine.
+        host: Option<HostName>,
+        /// When the sweep last read it, in this engine's run; none when it never did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        last_read: Option<Timestamp>,
+    },
+    /// The machine answered.
+    Known {
+        /// The machine.
+        host: Option<HostName>,
+        /// When the sweep read it.
+        read_at: Timestamp,
+        /// Sessions: the rows the record names, of Items in use; none when the rows were not
+        /// read (the machine has no clone to read them in): unknown, never none.
+        sessions: Option<Vec<ResourceSession>>,
+        /// Worktrees: the ones the record names in use, and the kept ones with their age.
+        worktrees: Vec<ResourceWorktree>,
+        /// Servers and ports: the setups' ports that listen.
+        ports: Vec<ResourcePort>,
+        /// Processes in worktrees; none when the machine's helper cannot read them (Windows):
+        /// unknown, never none.
+        processes: Option<Vec<ResourceProcess>>,
+        /// What is known of Docker there.
+        docker: Docker,
+        /// Containers whose Compose project is in a worktree the record names.
+        containers: Vec<ResourceContainer>,
+        /// Not in Jarvis's record: listed, never removed.
+        unnamed: Vec<UnnamedResource>,
+        /// Leftovers: what the record names of an ended Item whose clean up never landed.
+        leftovers: Vec<ResourceLeftover>,
+    },
+}
+
+/// A session the record names (`claude agents`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ResourceSession {
+    /// Its Item.
+    pub item: ItemId,
+    /// The Worker's or Agent's name.
+    pub name: String,
+    /// `working`, `blocked`, `done` or `stopped`, as the row says.
+    pub state: Option<String>,
+}
+
+/// A worktree the record names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ResourceWorktree {
+    /// Its Item.
+    pub item: ItemId,
+    /// The Worker's or Agent's name.
+    pub name: String,
+    /// Its folder.
+    pub path: String,
+    /// Its size in MB; none when it could not be measured.
+    pub mb: Option<u32>,
+    /// Whole days since the card's Keep, for a worktree kept 14 days ago or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kept_days: Option<u32>,
+}
+
+/// A setup's port that listens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ResourcePort {
+    /// The port.
+    pub port: u16,
+    /// What its setup serves on it: a dev server (its own port or a Worker port) or the QA
+    /// server (the fixed QA port).
+    pub kind: PortKind,
+    /// The Item whose Worker serves on it; none for a repository's own dev server or a port
+    /// no Worker names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub item: Option<ItemId>,
+}
+
+/// A process in a worktree the record names: its program's name only, never its arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ResourceProcess {
+    /// Its Item.
+    pub item: ItemId,
+    /// The worktree's name.
+    pub name: String,
+    /// Its pid.
+    pub pid: u32,
+    /// Its program's name.
+    pub program: String,
+}
+
+/// A container whose Compose project is in a worktree the record names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ResourceContainer {
+    /// Its Item.
+    pub item: ItemId,
+    /// The worktree's name.
+    pub name: String,
+    /// The container's name.
+    pub container: String,
+    /// Its image, as `docker ps` names it.
+    pub image: String,
+    /// Its state, as `docker ps` says it (`running`, `exited`, ...); none when it did not say.
+    pub state: Option<String>,
+}
+
+/// A thing on the machine that no record names: listed, never removed (anti-goal 7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum UnnamedResource {
+    /// A `gh-*` session.
+    Session {
+        /// Its name.
+        name: String,
+        /// Its state, as the row says.
+        state: Option<String>,
+    },
+    /// A `.claude/worktrees/gh-*` worktree.
+    Worktree {
+        /// Its folder.
+        path: String,
+        /// Its size in MB, when measured.
+        mb: Option<u32>,
+    },
+    /// A folder of the helper's stage folder.
+    Stage {
+        /// Its name.
+        folder: String,
+        /// Its size in MB.
+        mb: u32,
+    },
+    /// A process in such a worktree.
+    Process {
+        /// Its pid.
+        pid: u32,
+        /// Its program's name.
+        program: String,
+        /// The worktree.
+        path: String,
+    },
+    /// A container in such a worktree.
+    Container {
+        /// Its name.
+        container: String,
+        /// The worktree.
+        path: String,
+    },
+}
+
+/// A leftover: a record of an ended Item whose clean up never landed and that no Keep kept,
+/// with what of it the machine holds (it may hold none: the record is still listed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ResourceLeftover {
+    /// Its Item.
+    pub item: ItemId,
+    /// The Worker's or Agent's name.
+    pub name: String,
+    /// Its repository.
+    pub repo: RepoName,
+    /// Whole days since its Item ended; none when the Item left the state.
+    pub ended_days: Option<u32>,
+    /// Its worktree, when the machine holds it.
+    pub path: Option<String>,
+    /// Whether a clone of its repository was read there: only then does no `path` mean the
+    /// machine holds none of it; else its worktree is unknown.
+    pub worktree_read: bool,
+    /// Its worktree's size in MB, when measured.
+    pub mb: Option<u32>,
+    /// Its sessions' job ids that are still listed; none when the rows were not read.
+    pub sessions: Option<Vec<String>>,
+    /// Its stage folders that are there.
+    pub stages: Vec<String>,
+    /// The processes in its worktree; none when they were not read (Windows), or when its
+    /// worktree was not read (`worktree_read`).
+    pub processes: Option<Vec<ResourceProcess>>,
+    /// The containers in its worktree; none when Docker's list was not read, or when its
+    /// worktree was not read (`worktree_read`).
+    pub containers: Option<Vec<String>>,
 }

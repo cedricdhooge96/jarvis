@@ -118,9 +118,9 @@ export function createStore(transport: Transport, options: StoreOptions = {}): H
       const { state, message, stderrTail } = frame;
       next = { ...next, engine: { state, message, stderrTail } };
     } else if (frame.type === "snapshot") {
-      const { rev, engineVersion, state, inbox, hosts, hostCandidates, sshAliases, firstLaunch, github, gateway, classes, flows, myDefaults, repos, strips, itemViews, batchViews, reports, holds } = frame;
+      const { rev, engineVersion, state, inbox, hosts, hostCandidates, sshAliases, firstLaunch, github, gateway, classes, flows, myDefaults, repos, strips, itemViews, batchViews, reports, holds, callHolds, resources } = frame;
       if (!baselined || rev > next.rev) {
-        const snapshot: SnapshotFrame = { rev, engineVersion, state, inbox, hosts, hostCandidates, ...(sshAliases && { sshAliases }), ...(firstLaunch && { firstLaunch }), github, gateway, classes, flows, myDefaults, repos, strips, itemViews, batchViews, reports, holds };
+        const snapshot: SnapshotFrame = { rev, engineVersion, state, inbox, hosts, hostCandidates, ...(sshAliases && { sshAliases }), ...(firstLaunch && { firstLaunch }), github, gateway, classes, flows, myDefaults, repos, strips, itemViews, batchViews, reports, holds, ...(callHolds && { callHolds }), ...(resources && { resources }) };
         const at = now();
         events.push(...transitions(next.snapshot, snapshot, at));
         next = { ...next, rev, snapshot, snapshotAt: at };

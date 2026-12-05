@@ -88,6 +88,8 @@ mod clean_up;
 /// Ruling I-8: the close of a batch takes back each start in flight.
 mod close_mid_start;
 mod died_in_work;
+/// Bounded resources Task 3: every end of an Item cleans up.
+mod end_paths;
 mod no_clone;
 /// User-flow P4 Task 5: own steps at five points.
 mod own_steps;
@@ -124,6 +126,9 @@ mod qa_port;
 
 /// Issue #85: the QA plan's mode, and the serve of a production preview at the card.
 mod qa_preview;
+
+/// Bounded resources, Task 11: the engine runs the QA dev server.
+mod qa_server;
 
 /// User-flow P4 Task 7: the Research flow and its REPORT card (the hand-off's successor).
 mod research;
@@ -176,6 +181,8 @@ mod split;
 mod strip;
 /// Task 6e (spec §8.9): a try's wall-clock budget, its clock and the stop at twice it.
 mod try_clock;
+/// Bounded resources, Task 12: a session stops when its turn ends.
+mod turn_end;
 /// Issue #78: a Worker that reports the usage limit waits for the reset.
 mod usage_limit;
 mod window;

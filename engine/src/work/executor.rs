@@ -4,8 +4,10 @@
 //! through a claim, and no check run, push or review runs twice in one worktree: its dedupe
 //! maps are the machine's one.
 //!
-//! It performs a Worker's start, stop and resume, its tail and relay reads, the QA author, a QA
-//! card's automated QA run (issue #67), the
+//! It performs a Worker's start, stop and resume, its tail and relay reads, the QA author, each
+//! Item's QA server (bounded resources Task 11: started in its worktree, stopped at its QA
+//! card's answer, when it leaves its QA, `ExecutorStart::qa_servers`, and before its clean up),
+//! a QA card's automated QA run (issue #67), the
 //! design check, the plan reviewer, the checks, the Review step, the push and the base fetch,
 //! the clean up and the purge, each dev server's check (the machine's [`super::Machine`]
 //! `DevServers`: a close never stops a server another batch's Worker uses), each repository's
@@ -15,6 +17,21 @@
 //! Research Item's issue comments) on a poll that probes nothing, the agents poll of every followed Worker
 //! (one list per host, its first a [`WorkOutcome::Reconciled`] every view decides) and the QA
 //! tunnels.
+//!
+//! New work waits for room first (bounded resources, [`room::RoomGate`]): a Worker's or an
+//! Agent's start, the checks, an own command, an automated QA run, a dev server's start and an
+//! Item's QA server's start wait while their machine's free disk or memory is under a floor, and their Items' waits go to the
+//! actor as live facts (`EngineMessage::Waits`). [`room::follow`] reads each machine's room
+//! beside them. Then a build waits for a build place of its machine, and a one-shot model call
+//! for a model place ([`places::PlaceGate`]): a Worker's start or resume (its place kept until
+//! the agents poll reads the session idle or gone), the checks, an own command and an automated
+//! QA run take a build place (a QA server takes none: it is no build); the review, an own review, a fresh agent, the QA author, the plan
+//! reviewer, the design check, a setup read and an issue draft a model place. Their waits go to
+//! the actor the same way (BUILD PLACE, MODEL PLACE), in order through one channel. Running work
+//! is never stopped. A Worker's start runs only while the state still wants it
+//! (`ExecutorStart::starts`, `dispatch::starts_wanted`, final review I8): one a Skip, a Stop, a
+//! close or an end took back while it waited ends at once as `WorkerEvent::TakenBack`, nothing
+//! run, and its waits are cleared.
 //!
 //! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
 //! on the view that holds the Item now, and a workspace's on the first open view. It sends no
@@ -31,8 +48,8 @@ use tokio::task::{self, JoinSet};
 use super::queue::{BigRepos, Rater, Waiter, Waiting};
 use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
-    clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down,
-    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, serve_work,
+    clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down, places,
+    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, room, serve_work,
     setup, setup_work, shots, start, start_worker, stop, tunnel, window_work, workers, write_trust,
 };
 use crate::domain::hold::NewIssue;
@@ -40,11 +57,12 @@ use crate::domain::qa::TunnelKey;
 use crate::domain::review::ReviewerSpec;
 use crate::domain::worker::{FollowedWorker, WorkerName};
 use crate::domain::{
-    BatchId, HostName, InboxId, ItemId, QuestionId, RepoName, Timestamp, Work, WorkOutcome,
+    BatchId, CallOf, HostName, InboxId, ItemId, QuestionId, RepoName, Timestamp, Work, WorkOutcome,
     WorkerEvent,
 };
 use crate::github::GithubClient;
 use crate::host::HostTokens;
+use crate::protocol::CallWaiter;
 
 /// What the executor is handed as it starts, each a `watch` the actor tells after a commit.
 #[derive(Debug, Clone)]
@@ -64,6 +82,40 @@ pub struct ExecutorStart {
     /// The repositories an open batch or the loose group holds an unended Item of: a dev
     /// server of none of them stops (Ruling R24).
     pub repos: watch::Receiver<BTreeSet<RepoName>>,
+    /// The machines whose room holds an Item's start (`dispatch::room_holds`): their room is
+    /// read every 15 s (bounded resources, `room::follow`).
+    pub room_holds: watch::Receiver<BTreeSet<HostName>>,
+    /// The Items whose QA server the state wants (`qa_port::qa_servers_wanted`): the server of
+    /// any other stops (bounded resources, Task 11); none under the write guard.
+    pub qa_servers: watch::Receiver<BTreeSet<ItemId>>,
+    /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`), told
+    /// before each start is sent: a start that waited for room or a build place runs only while
+    /// its Item is here (final review I8).
+    pub starts: watch::Receiver<BTreeSet<ItemId>>,
+}
+
+/// The model call of no Item `waiter` names (a setup read, an issue draft, whose repository
+/// `drafting` holds): none for a rating, which takes no model place.
+fn call_waiter(
+    waiter: &Waiter,
+    drafting: &HashMap<task::Id, (InboxId, RepoName)>,
+) -> Option<CallWaiter> {
+    match waiter {
+        Waiter::Setup(repo) => Some(CallWaiter {
+            what: CallOf::Setup,
+            repo: repo.clone(),
+            request: None,
+        }),
+        Waiter::Draft(request) => drafting
+            .values()
+            .find(|(running, _)| running == request)
+            .map(|(_, repo)| CallWaiter {
+                what: CallOf::Draft,
+                repo: repo.clone(),
+                request: Some(request.clone()),
+            }),
+        Waiter::Rating(_) => None,
+    }
 }
 
 /// The hosts the executor's Setup reads wait for, each read's word kept apart.
@@ -132,9 +184,18 @@ pub(super) async fn run(
         raters,
         write_guard,
         repos: mut in_use,
+        room_holds,
+        qa_servers: mut qa_wanted,
+        starts: starts_wanted,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
+    // Bounded resources: new work waits while its machine's room is under a floor, then for a
+    // build or model place; the places' waits reach the actor in order through `told`.
+    let room = room::RoomGate::new(hosts.clone(), results.clone());
+    let (told, mut telling) = mpsc::unbounded_channel::<places::Told>();
+    let gate = places::PlaceGate::new(machine.places.clone(), hosts.clone(), room.clone(), told);
+    let tell = results.clone();
     let link = Arc::new(Link::new(
         BatchId::workspace(),
         results,
@@ -168,11 +229,35 @@ pub(super) async fn run(
         tunnels,
         poll_out.clone(),
     ));
+    polling.spawn(room::follow(room.clone(), followed.clone(), room_holds));
+    polling.spawn(places::follow(gate.clone()));
+    polling.spawn(async move {
+        while let Some(places::Told { items, wait, done }) = telling.recv().await {
+            for item in items {
+                if !tell.waits(item, wait).await {
+                    return;
+                }
+            }
+            // The sender reads the room next: its own words reach the actor after these.
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
+        }
+    });
+    // Review Focus 5: after a restart the followed Workers count as busy until the first agents
+    // poll reads which are.
+    for (host, items) in followed_by_host(&followed.borrow()) {
+        machine
+            .places
+            .busy_workers(Some(&host), &items, items.clone());
+    }
+    // A dev server's start names the Items whose QA it serves: the followed Workers there.
+    let serving = followed.clone();
     polling.spawn(workers::poll(
         hosts.clone(),
         followed,
         poll_out.clone(),
-        sessions,
+        (sessions, machine.places.clone()),
     ));
     let (poll_work, jobs) = mpsc::unbounded_channel::<poll::PollWork>();
     let writes = poll::Poll::writes_only(github.clone(), hosts.clone(), setup_book.clone(), jobs);
@@ -184,7 +269,7 @@ pub(super) async fn run(
     // The machine each queued trust write goes to, when its card named one (P3 Task 7).
     let mut trust_hosts: HashMap<RepoName, HostName> = HashMap::new();
     let mut starts: JoinSet<WorkOutcome> = JoinSet::new();
-    let mut starting: HashMap<task::Id, ItemId> = HashMap::new();
+    let mut starting: HashMap<task::Id, Starting> = HashMap::new();
     let mut tails: JoinSet<Option<WorkOutcome>> = JoinSet::new();
     let mut qas: JoinSet<(WorkOutcome, Option<WorkOutcome>)> = JoinSet::new();
     let mut authoring: HashMap<task::Id, Authoring> = HashMap::new();
@@ -210,8 +295,13 @@ pub(super) async fn run(
     // their servers' ports read again at each tick: once each listens (started by hand) it is
     // sent as up, and its Items go (Task 15 review).
     let mut down: BTreeMap<RepoName, Vec<String>> = BTreeMap::new();
-    // The stops of servers no open work uses any more (Ruling R24).
+    // The stops of servers no open work uses any more (Ruling R24), and of QA servers.
     let mut releases: JoinSet<()> = JoinSet::new();
+    // The Items' QA servers' starts (bounded resources, Task 11), one per Item and commit at a
+    // time: a second for one in flight is the same start.
+    let mut qa_serves: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut serving_qa: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    let mut qa_serve_sent: Unanswered<(ItemId, String)> = Unanswered::default();
     let mut recheck = tokio::time::interval_at(
         tokio::time::Instant::now() + workers::DEV_SERVER_RECHECK,
         workers::DEV_SERVER_RECHECK,
@@ -266,16 +356,26 @@ pub(super) async fn run(
         });
         tokio::select! {
             biased;
-            Some(Waiting { waiter, host }) = waiting.recv() => {
+            Some(Waiting { waiter, host, place }) = waiting.recv() => {
                 // A draft's wait is said on its request too (P4 Task 6).
                 let draft = match &waiter {
                     Waiter::Draft(request) => Some(WorkOutcome::DraftWaits {
                         request: request.clone(),
                         host: host.clone(),
+                        place,
                     }),
                     _ => None,
                 };
-                if let Some(hosts) = awaited.note(waiter, host)
+                if place {
+                    // Bounded resources (fix round 1, I1): a model place on a machine that is up,
+                    // no host the HUD awaits; the snapshot's `callHolds` and the setup's Items say it.
+                    let call = call_waiter(&waiter, &drafting);
+                    if let Some(call) = call
+                        && !link.call_waits(call, host).await
+                    {
+                        return;
+                    }
+                } else if let Some(hosts) = awaited.note(waiter, host)
                     && !link.await_hosts(hosts).await
                 {
                     return;
@@ -292,16 +392,62 @@ pub(super) async fn run(
                     let repo = RepoName::new(order.facts.item.repo.as_str()).ok();
                     let facts = repo.and_then(|repo| machine.repo_facts(&repo));
                     let me = rater.hosts.github_login().unwrap_or_default();
+                    // Bounded resources: a start waits on its machine's room, read fresh first, then
+                    // for a build place, which it keeps once it landed.
+                    let host = order.facts.item.machine().cloned().or_else(|| {
+                        RepoName::new(order.facts.item.repo.as_str())
+                            .ok()
+                            .and_then(|repo| gate.machine_of(&repo, None))
+                    });
+                    // Final review I8: a Skip, a Stop or an end while it waits takes it back, and
+                    // nothing runs.
+                    let (room, places) = (room.clone(), gate.clone());
                     let start = start_worker(Arc::clone(&rater), Arc::clone(&link), *order, facts, me);
-                    starting.insert(starts.spawn(start).id(), item);
+                    let (waiting, wanted) = (item.clone(), starts_wanted.clone());
+                    let start = async move {
+                        let waits = async {
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Worker(waiting.clone());
+                            places.build(host.as_ref(), lease, vec![waiting.clone()]).await
+                        };
+                        let Some(place) = when_wanted(&waiting, wanted, waits).await else {
+                            tracing::info!(item = %waiting, "a start was taken back while it waited: nothing runs");
+                            places.clear(vec![waiting.clone()]);
+                            return WorkOutcome::Worker { item: waiting, event: WorkerEvent::TakenBack };
+                        };
+                        let outcome = start.await;
+                        if landed(&outcome) {
+                            place.landed();
+                        }
+                        outcome
+                    };
+                    starting.insert(starts.spawn(start).id(), Starting::Start(item));
                 }
                 Some(WorkCommand::Stop(order)) => {
-                    let item = order.item.clone();
-                    starting.insert(starts.spawn(stop(rater.hosts.clone(), *order)).id(), item);
+                    let stopping = Starting::Stop {
+                        item: order.item.clone(),
+                        id: order.id.clone(),
+                        then: order.then.clone(),
+                    };
+                    starting.insert(starts.spawn(stop(rater.hosts.clone(), *order)).id(), stopping);
                 }
+                // Bounded resources: a resume takes a build place, kept once it landed.
                 Some(WorkCommand::Resume(order)) => {
                     let item = order.item.clone();
-                    starting.insert(starts.spawn(resume(rater.hosts.clone(), *order)).id(), item);
+                    let host = gate.machine_of(&order.repo, order.host.as_ref());
+                    let places = gate.clone();
+                    let resume = resume(rater.hosts.clone(), *order);
+                    let waiting = item.clone();
+                    let resume = async move {
+                        let lease = places::Lease::Worker(waiting.clone());
+                        let place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                        let outcome = resume.await;
+                        if landed(&outcome) {
+                            place.landed();
+                        }
+                        outcome
+                    };
+                    starting.insert(starts.spawn(resume).id(), Starting::Start(item));
                 }
                 Some(WorkCommand::QaReady(order)) => {
                     let key = (order.item.clone(), order.question.clone(), order.at.clone());
@@ -310,9 +456,42 @@ pub(super) async fn run(
                         checking_ready.insert(task.id(), key);
                     }
                 }
+                // The Item's QA server runs in the worktree: it stops first.
                 Some(WorkCommand::CleanUp(order)) => {
                     let names = (order.item.clone(), order.name.clone());
-                    cleaning.insert(cleans.spawn(clean_up(rater.hosts.clone(), *order)).id(), names);
+                    let dev_servers = Arc::clone(&machine.dev_servers);
+                    let clean = clean_up(rater.hosts.clone(), *order);
+                    let item = names.0.clone();
+                    let clean = async move { dev_servers.after_the_qa_server(&item, clean).await };
+                    cleaning.insert(cleans.spawn(clean).id(), names);
+                }
+                // Bounded resources, Task 11: a QA server's start waits on its machine's room, and
+                // takes no build place (a long-lived server, no build). An Item that left its QA
+                // while it started has it stopped at once.
+                Some(WorkCommand::ServeQa(order)) => {
+                    let key = (order.item.clone(), order.sha.clone());
+                    if !serving_qa.values().any(|running| *running == key)
+                        && !qa_serve_sent.holds(applied, |sent| *sent == key)
+                    {
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let room = room.clone();
+                        let (hosts, dev_servers) = (rater.hosts.clone(), Arc::clone(&machine.dev_servers));
+                        let wanted = qa_wanted.clone();
+                        let task = qa_serves.spawn(async move {
+                            room.wait(host.as_ref(), std::slice::from_ref(&order.item)).await;
+                            let outcome = dev_servers.serve_qa(&hosts, &order).await;
+                            let left = !wanted.borrow().contains(&order.item);
+                            if outcome.is_ok() && left {
+                                dev_servers.stop_qa(&order.item).await;
+                            }
+                            WorkOutcome::QaServed { item: order.item, sha: order.sha, outcome }
+                        });
+                        serving_qa.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::StopQa(item)) => {
+                    let dev_servers = Arc::clone(&machine.dev_servers);
+                    releases.spawn(async move { dev_servers.stop_qa(&item).await });
                 }
                 Some(WorkCommand::PurgeLog(order)) => {
                     tracing::info!(
@@ -337,7 +516,13 @@ pub(super) async fn run(
                     if !authoring.values().any(|running| running.same(&call))
                         && !qa_sent.holds(applied, |sent| sent.same(&call))
                     {
-                        let task = qas.spawn(qa::author(Arc::clone(&rater), *order));
+                        let (places, host) = (gate.clone(), gate.machine_of(&order.repo, order.host.as_ref()));
+                        let items = vec![order.item.clone()];
+                        let author = qa::author(Arc::clone(&rater), *order);
+                        let task = qas.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            author.await
+                        });
                         authoring.insert(task.id(), call);
                     }
                 }
@@ -347,7 +532,16 @@ pub(super) async fn run(
                         && !qa_run_sent.holds(applied, |sent| *sent == key)
                     {
                         let item = order.item.clone();
-                        let task = qa_runs.spawn(qa_run::run(Arc::clone(&rater), *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
+                        let run = qa_run::run(Arc::clone(&rater), *order);
+                        let waiting = item.clone();
+                        let task = qa_runs.spawn(async move {
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("automated QA of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                            run.await
+                        });
                         running_qa.insert(task.id(), (item, key.0, key.1));
                     }
                 }
@@ -358,7 +552,16 @@ pub(super) async fn run(
                     if !running_checks.values().any(|running| *running == key)
                         && !checks_sent.holds(applied, |sent| *sent == key)
                     {
-                        let task = checks_runs.spawn(checks::run_checks(rater.hosts.clone(), *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
+                        let run = checks::run_checks(rater.hosts.clone(), *order);
+                        let waiting = key.0.clone();
+                        let task = checks_runs.spawn(async move {
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("checks of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
+                            run.await
+                        });
                         running_checks.insert(task.id(), key);
                     }
                 }
@@ -375,7 +578,14 @@ pub(super) async fn run(
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
                         let reviewers = order.reviewers.clone();
-                        let task = review_runs.spawn(review::run_review(rater.hosts.clone(), reading, *order));
+                        // One model place for the order: its reviewers run one after another.
+                        let (places, host) = (gate.clone(), gate.machine_of(&order.repo, order.host.as_ref()));
+                        let items = vec![order.item.clone()];
+                        let run = review::run_review(rater.hosts.clone(), reading, *order);
+                        let task = review_runs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            run.await
+                        });
                         running_reviews.insert(task.id(), (key.0, key.1, reviewers));
                     }
                 }
@@ -385,7 +595,13 @@ pub(super) async fn run(
                         && !own_sent.holds(applied, |sent| *sent == key)
                     {
                         let hosts = rater.hosts.clone();
+                        let host = gate.machine_of(&order.checks.repo, order.checks.host.as_ref());
+                        let (room, places) = (room.clone(), gate.clone());
                         let task = own_runs.spawn(async move {
+                            let waiting = order.checks.item.clone();
+                            room.wait(host.as_ref(), std::slice::from_ref(&waiting)).await;
+                            let lease = places::Lease::Run(format!("own command of {waiting}"));
+                            let _place = places.build(host.as_ref(), lease, vec![waiting]).await;
                             (checks::run_own_command(hosts, *order).await, Vec::new())
                         });
                         running_own.insert(task.id(), key);
@@ -401,7 +617,13 @@ pub(super) async fn run(
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
-                        let task = own_runs.spawn(review::run_own_review(rater.hosts.clone(), reading, *order));
+                        let host = gate.machine_of(&order.review.repo, order.review.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.review.item.clone()]);
+                        let run = review::run_own_review(rater.hosts.clone(), reading, *order);
+                        let task = own_runs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            run.await
+                        });
                         running_own.insert(task.id(), key);
                     }
                 }
@@ -415,7 +637,13 @@ pub(super) async fn run(
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
-                        let task = own_runs.spawn(review::ask_fresh_agent(rater.hosts.clone(), reading, *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.item.clone()]);
+                        let ask = review::ask_fresh_agent(rater.hosts.clone(), reading, *order);
+                        let task = own_runs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            ask.await
+                        });
                         running_own.insert(task.id(), key);
                     }
                 }
@@ -447,7 +675,13 @@ pub(super) async fn run(
                     if !checking.values().any(|running| *running == call)
                         && !design_sent.holds(applied, |sent| *sent == call)
                     {
-                        let task = designs.spawn(design_check::check(Arc::clone(&rater), *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.item.clone()]);
+                        let check = design_check::check(Arc::clone(&rater), *order);
+                        let task = designs.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            check.await
+                        });
                         checking.insert(task.id(), call);
                     }
                 }
@@ -456,7 +690,13 @@ pub(super) async fn run(
                     if !reviewing.values().any(|running| *running == call)
                         && !plan_sent.holds(applied, |sent| *sent == call)
                     {
-                        let task = reviews.spawn(plan_review::review(Arc::clone(&rater), *order));
+                        let host = gate.machine_of(&order.repo, order.host.as_ref());
+                        let (places, items) = (gate.clone(), vec![order.item.clone()]);
+                        let review = plan_review::review(Arc::clone(&rater), *order);
+                        let task = reviews.spawn(async move {
+                            let _place = places.call(host.as_ref(), items).await;
+                            review.await
+                        });
                         reviewing.insert(task.id(), call);
                     }
                 }
@@ -477,6 +717,7 @@ pub(super) async fn run(
                         review_sent.answered(applied);
                         own_sent.answered(applied);
                         push_sent.answered(applied);
+                        qa_serve_sent.answered(applied);
                     }
                     let (WorkCommand::Applied(work) | WorkCommand::Work(work)) = &command else {
                         continue;
@@ -502,7 +743,18 @@ pub(super) async fn run(
                         }
                     }
                     for serve in serve_work(&command) {
-                        serves.spawn(ensure_dev_server(Arc::clone(&rater), serve));
+                        let (gate, host) = (room.clone(), serve.1.clone());
+                        let items: Vec<ItemId> = serving
+                            .borrow()
+                            .iter()
+                            .filter(|worker| worker.repo == serve.0 && Some(&worker.host) == host.as_ref())
+                            .map(|worker| worker.item.clone())
+                            .collect();
+                        let ensure = ensure_dev_server(Arc::clone(&rater), serve);
+                        serves.spawn(async move {
+                            gate.wait(host.as_ref(), &items).await;
+                            ensure.await
+                        });
                     }
                     for repo in setup_work(&command) {
                         // A second read of a repository in flight is the same read.
@@ -519,10 +771,22 @@ pub(super) async fn run(
                                 let repo = repo.clone();
                                 move |host| {
                                     // The channel is gone only with this task, which takes the read with it.
-                                    let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host });
+                                    let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host, place: false });
                                 }
                             };
-                            let task = setups.spawn(setup::read_setup(rater.hosts.clone(), order, says));
+                            // A model place on the machine the read picks, its wait said as the read's own.
+                            let place_says = {
+                                let (waits, repo) = (waits.clone(), repo.clone());
+                                move |host| {
+                                    let _ = waits.send(Waiting { waiter: Waiter::Setup(repo.clone()), host, place: true });
+                                }
+                            };
+                            let (places, host) = (gate.clone(), gate.tied_machine(&repo, &order.tie));
+                            let read = setup::read_setup(rater.hosts.clone(), order, says);
+                            let task = setups.spawn(async move {
+                                let _place = places.call_for(host.as_ref(), place_says).await;
+                                read.await
+                            });
                             reading_setup.insert(task.id(), repo);
                         }
                     }
@@ -557,10 +821,22 @@ pub(super) async fn run(
                                     let request = request.clone();
                                     move |host| {
                                         // The channel is gone only with this task, which takes the call with it.
-                                        let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host });
+                                        let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host, place: false });
                                     }
                                 };
-                                let task = drafts.spawn(draft::draft(rater.hosts.clone(), order, says));
+                                // A model place on the machine the call picks, its wait said as the call's own.
+                                let place_says = {
+                                    let (waits, request) = (waits.clone(), request.clone());
+                                    move |host| {
+                                        let _ = waits.send(Waiting { waiter: Waiter::Draft(request.clone()), host, place: true });
+                                    }
+                                };
+                                let (places, host) = (gate.clone(), gate.tied_machine(repo, &order.tie));
+                                let call = draft::draft(rater.hosts.clone(), order, says);
+                                let task = drafts.spawn(async move {
+                                    let _place = places.call_for(host.as_ref(), place_says).await;
+                                    call.await
+                                });
                                 drafting.insert(task.id(), (request.clone(), repo.clone()));
                             }
                             Work::CreateIssue { request, draft: doc, repo, title, body }
@@ -595,7 +871,32 @@ pub(super) async fn run(
                 let dev_servers = Arc::clone(&machine.dev_servers);
                 releases.spawn(async move { dev_servers.release(&repos).await });
             },
+            Ok(()) = qa_wanted.changed() => {
+                let wanted = qa_wanted.borrow_and_update().clone();
+                let dev_servers = Arc::clone(&machine.dev_servers);
+                releases.spawn(async move { dev_servers.release_qa(&wanted).await });
+            },
             Some(_) = releases.join_next(), if !releases.is_empty() => {},
+            Some(joined) = qa_serves.join_next_with_id(), if !qa_serves.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a QA server's start ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, sha)) = serving_qa.remove(&id) else { continue };
+                let key = (item.clone(), sha.clone());
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::QaServed {
+                    item,
+                    sha,
+                    outcome: Err("the QA server's start stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                qa_serve_sent.sent(key, link.sent());
+            },
             Some(outcome) = polled.recv() => {
                 if !link.send(outcome).await {
                     return;
@@ -609,13 +910,8 @@ pub(super) async fn run(
                         (error.id(), None)
                     }
                 };
-                let Some(item) = starting.remove(&id) else { continue };
-                let outcome = outcome.unwrap_or_else(|| WorkOutcome::Worker {
-                    item,
-                    event: WorkerEvent::StartFailed {
-                        reason: "the start stopped".to_owned(),
-                    },
-                });
+                let Some(started) = starting.remove(&id) else { continue };
+                let outcome = outcome.unwrap_or_else(|| started.lost());
                 // A start checks the whole repository's server alone.
                 note_down(&mut down, &outcome, &[]);
                 if !link.send(outcome).await {
@@ -762,10 +1058,14 @@ pub(super) async fn run(
                     }
                 };
                 let Some((request, repo)) = drafting.remove(&id) else { continue };
-                // A call that ended, or panicked, waits for no host any more.
+                // A call that ended, or panicked, waits for no host any more, nor for a place.
                 if let Some(hosts) = awaited.note(Waiter::Draft(request.clone()), None)
                     && !link.await_hosts(hosts).await
                 {
+                    return;
+                }
+                let call = CallWaiter { what: CallOf::Draft, repo: repo.clone(), request: Some(request.clone()) };
+                if !link.call_waits(call, None).await {
                     return;
                 }
                 if let Some(agent) = agent
@@ -825,10 +1125,14 @@ pub(super) async fn run(
                     }
                 };
                 let Some(repo) = reading_setup.remove(&id) else { continue };
-                // A read that ended, or panicked, waits for no host any more.
+                // A read that ended, or panicked, waits for no host any more, nor for a place.
                 if let Some(hosts) = awaited.note(Waiter::Setup(repo.clone()), None)
                     && !link.await_hosts(hosts).await
                 {
+                    return;
+                }
+                let call = CallWaiter { what: CallOf::Setup, repo: repo.clone(), request: None };
+                if !link.call_waits(call, None).await {
                     return;
                 }
                 if let Some(agent) = agent
@@ -1101,5 +1405,161 @@ impl OwnKey {
                 outcome: Err(STOPPED.to_owned()),
             },
         }
+    }
+}
+
+/// What a task of the starts is, so one that ends with no result (a panic) lands as the right
+/// failure (final review I5): a start's or a resume's as `StartFailed`, a stop's as
+/// `StopFailed`, which keeps a healthy Worker as it is.
+#[derive(Debug)]
+enum Starting {
+    /// Item's Worker's start or resume.
+    Start(ItemId),
+    /// Item's Worker's stop of job `id`, and the work that waited on it.
+    Stop {
+        item: ItemId,
+        id: String,
+        then: Option<Box<Work>>,
+    },
+}
+
+impl Starting {
+    /// The outcome of this task when it ended with no result.
+    fn lost(self) -> WorkOutcome {
+        match self {
+            Self::Start(item) => WorkOutcome::Worker {
+                item,
+                event: WorkerEvent::StartFailed {
+                    reason: "the start stopped".to_owned(),
+                },
+            },
+            Self::Stop { item, id, then } => WorkOutcome::Worker {
+                item,
+                event: WorkerEvent::StopFailed {
+                    id,
+                    reason: "the stop ended with no result".to_owned(),
+                    then,
+                },
+            },
+        }
+    }
+}
+
+/// What a start of Item `item` waits on (`waits`: its machine's room, then a build place) gives,
+/// while the state still wants the start (`wanted`, `dispatch::starts_wanted`); none once it no
+/// longer does, at once (the waits dropped) or when they end (final review I8). An actor gone
+/// takes nothing back: the engine is ending.
+async fn when_wanted<P>(
+    item: &ItemId,
+    mut wanted: watch::Receiver<BTreeSet<ItemId>>,
+    waits: impl std::future::Future<Output = P>,
+) -> Option<P> {
+    let taken_back = async {
+        if wanted
+            .wait_for(|items| !items.contains(item))
+            .await
+            .is_err()
+        {
+            std::future::pending::<()>().await;
+        }
+    };
+    let place = tokio::select! {
+        biased;
+        () = taken_back => None,
+        place = waits => Some(place),
+    };
+    place.filter(|_| wanted.borrow().contains(item))
+}
+
+/// Whether a Worker's start or resume `outcome` landed: its session runs, and its build place
+/// stays until the agents poll reads it idle or gone (`places::Place::landed`).
+fn landed(outcome: &WorkOutcome) -> bool {
+    matches!(
+        outcome,
+        WorkOutcome::Worker {
+            event: WorkerEvent::Started { .. } | WorkerEvent::Resumed { .. },
+            ..
+        }
+    )
+}
+
+/// The followed Workers `workers` by machine.
+fn followed_by_host(workers: &[FollowedWorker]) -> BTreeMap<HostName, BTreeSet<ItemId>> {
+    let mut by_host: BTreeMap<HostName, BTreeSet<ItemId>> = BTreeMap::new();
+    for worker in workers {
+        by_host
+            .entry(worker.host.clone())
+            .or_default()
+            .insert(worker.item.clone());
+    }
+    by_host
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str) -> ItemId {
+        ItemId::new(id).unwrap()
+    }
+
+    /// Final review I8: a start whose Item leaves the wanted set while it waits ends at once,
+    /// its waits dropped; one still wanted gets what it waited for.
+    #[tokio::test]
+    async fn a_start_taken_back_while_it_waits_gets_no_place() {
+        let one = item("acme-demo-1");
+        let (tell, wanted) = watch::channel(BTreeSet::from([one.clone()]));
+        let still = when_wanted(&one, wanted.clone(), async { "place" }).await;
+        assert_eq!(still, Some("place"));
+
+        let waiting = tokio::spawn({
+            let (one, wanted) = (one.clone(), wanted.clone());
+            async move { when_wanted(&one, wanted, std::future::pending::<&str>()).await }
+        });
+        tokio::task::yield_now().await;
+        tell.send_replace(BTreeSet::new());
+        let taken = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("the wait ends at the take-back")
+            .unwrap();
+        assert_eq!(taken, None);
+
+        // Taken back at the very end of its wait: the place goes back, nothing runs.
+        let (tell, wanted) = watch::channel(BTreeSet::from([one.clone()]));
+        let late = when_wanted(&one, wanted, async {
+            tell.send_replace(BTreeSet::new());
+            "place"
+        })
+        .await;
+        assert_eq!(late, None);
+    }
+
+    /// Final review I5: a stop that ends with no result lands as a stop that failed, never as a
+    /// start that failed (which would keep a healthy Worker `failed`).
+    #[test]
+    fn a_lost_stop_is_a_stop_failed() {
+        let lost = Starting::Stop {
+            item: item("acme-demo-1"),
+            id: "j1".to_owned(),
+            then: None,
+        }
+        .lost();
+        assert!(
+            matches!(
+                &lost,
+                WorkOutcome::Worker {
+                    event: WorkerEvent::StopFailed { id, then: None, .. },
+                    ..
+                } if id == "j1"
+            ),
+            "{lost:?}"
+        );
+        assert!(matches!(
+            Starting::Start(item("acme-demo-1")).lost(),
+            WorkOutcome::Worker {
+                event: WorkerEvent::StartFailed { .. },
+                ..
+            }
+        ));
     }
 }

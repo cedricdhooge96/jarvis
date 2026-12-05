@@ -874,7 +874,11 @@ fn started(state: &HudState, id: &ItemId, item: &Item) -> bool {
 }
 
 /// The report of `batch` (see [`reports`]).
-fn report(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, batch: &Batch) -> BatchReport {
+pub(crate) fn report(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    batch: &Batch,
+) -> BatchReport {
     let each = outcomes(state, inbox, &batch.id);
     let rows: Vec<ReportRow> = each
         .iter()

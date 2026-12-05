@@ -4,7 +4,7 @@ import type { UsageRules } from "../../protocol/generated/UsageRules";
 import { applySteps } from "./apply";
 import { stage, EMPTY_DRAFT, refusal } from "./draft";
 import { unsendable } from "./rows";
-import { AGENT_HOOKS_KEY, agentHooksOf, agentsKey, holdRows, KEEP_WORKTREES_KEY, keepWorktreesOf, QUESTIONS_KEY, questionsAtOnceOf, RATE_ASK_KEY, rateAskAboveOf, ruleAtKey, ruleOnKey, usageMeters, usageRulesOf } from "./limits";
+import { AGENT_HOOKS_KEY, agentHooksOf, agentsKey, buildsHint, buildsKey, buildsOfStep, buildsStepOf, buildsWordsWith, callsKey, holdRows, KEEP_WORKTREES_KEY, keepWorktreesOf, QUESTIONS_KEY, questionsAtOnceOf, RATE_ASK_KEY, rateAskAboveOf, ruleAtKey, ruleOnKey, usageMeters, usageRulesOf } from "./limits";
 import { settingsOf } from "./settings";
 import { hostOf, itemOf, settingsDoc, viewOf } from "./test-support";
 
@@ -240,6 +240,46 @@ describe("agents at once per machine", () => {
       ["build-box", 3],
     ]);
     expect(refusal(box, 5)).toBe("From 1 to 4 agents at once.");
+  });
+});
+
+// Bounded resources (board 5.16, the maintainer's decision): builds at once (Auto, 1 … 8) and model calls at once (1 to 8).
+describe("builds and model calls at once per machine", () => {
+  const places = (name: string, buildsAtOnce: number | null, callsAtOnce: number): HostView => ({ ...hostOf(name), settings: { ...hostOf(name).settings, buildsAtOnce, callsAtOnce } });
+
+  test("a desktop has both settings on each machine, Auto and 4 by default; a remote tab has none", () => {
+    const hosts = [places("local", null, 4), places("build-box", 1, 2)];
+    const rows = (role: "desktop" | "remote") =>
+      settingsOf(viewOf({ hosts, role })).filter((each) => each.key.startsWith("builds:") || each.key.startsWith("calls:")).map((each) => [each.key, each.live, each.source, each.show(each.live)]);
+    expect(rows("desktop")).toEqual([
+      [buildsKey("local"), null, "default", "Auto"],
+      [callsKey("local"), 4, "default", "4"],
+      [buildsKey("build-box"), 1, "set", "1"],
+      [callsKey("build-box"), 2, "set", "2"],
+    ]);
+    expect(rows("remote")).toEqual([]);
+  });
+
+  test("Apply sends one hosts.set with each staged limit; Auto is null", () => {
+    const view = viewOf({ hosts: [places("local", 3, 4), places("build-box", 1, 4)] });
+    const of = (key: string) => settingsOf(view).find((each) => each.key === key)!;
+    const draft = stage(stage(EMPTY_DRAFT, of(buildsKey("local")), null), of(callsKey("build-box")), 6);
+    const [step] = applySteps(view, draft, NOW);
+    expect(step?.keys).toEqual([buildsKey("local"), callsKey("build-box")]);
+    expect(step?.send.kind === "request" && step.send.request.type === "hosts.set" ? step.send.request.hosts.map((host) => [host.name, host.settings.buildsAtOnce, host.settings.callsAtOnce]) : null).toEqual([
+      ["local", null, 4],
+      ["build-box", 1, 6],
+    ]);
+    expect(refusal(of(buildsKey("local")), 9)).toBe("Auto, or from 1 to 8 builds at once.");
+    expect(refusal(of(callsKey("local")), 0)).toBe("From 1 to 8 model calls at once.");
+    expect(refusal(of(buildsKey("local")), null)).toBeNull();
+  });
+
+  test("the stepper's first value is Auto with its number; − at 1 goes back to Auto", () => {
+    expect([buildsStepOf(null), buildsStepOf(1), buildsStepOf(8)]).toEqual([0, 1, 8]);
+    expect([buildsOfStep(0), buildsOfStep(1), buildsOfStep(8)]).toEqual([null, 1, 8]);
+    expect([0, 1, 5].map(buildsWordsWith(3))).toEqual(["Auto (3)", "1", "5"]);
+    expect([buildsHint(null, 3), buildsHint(4, 3), buildsHint(1, 4)]).toEqual(["Auto, 1 … 8", "Auto, 1 … 8", "at 1, − gives Auto (4)"]);
   });
 });
 

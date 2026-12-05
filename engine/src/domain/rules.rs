@@ -10,10 +10,18 @@
 //! reviewer card's answer, a `repoSetup` or `repoSettings` doc, Ruling R17) is decided on the
 //! workspace whole instead ([`take_on_workspace`], with the [`WorkspaceFacts`] `views` reads).
 //!
-//! After a merge, and after a skip (P3 Task 6), it also sends the clean up of the Item's Worker
-//! ([`Work::CleanUp`], after its stop) and of the Item's other worktrees (its Agents', a
-//! cherry-pick's first Worker's: P1 Task 16, at once), and writes what came of each
-//! ([`WorkOutcome::CleanedUp`]); the argvs, the lines and the card are `clean_up`'s.
+//! At every end of an Item it also sends the clean up of the Item's Worker ([`Work::CleanUp`],
+//! after its stop) and of the Item's other worktrees (its Agents', a cherry-pick's first
+//! Worker's: P1 Task 16, at once): a merge, a skip (P3 Task 6), and since bounded resources
+//! Task 3 a merge only shown or ended on GitHub before the Yes, a cherry-pick PR's merge outside
+//! the follow-up or one left to the user, a PR closed or read failed while its issue reads
+//! done, an open PR whose issue was closed by hand, an umbrella's close, an Item gone from the
+//! scope, and "Leave it blocked". A failed start sends none, and an Item with no own Worker
+//! cleans up its own worktree only after a start refused as not trusted ([`refused_untrusted`],
+//! Ruling R7): a failed or taken-back start's `--bg` may have run, so the sweep takes it, and
+//! so does it take the worktree of a Worker kept `failed` after a failed start or resume until a
+//! session of it lands ([`start_may_have_run`], Ruling R9). It writes what came of each ([`WorkOutcome::CleanedUp`], which also closes the
+//! record); the argvs, the lines, the card and the leftovers are `clean_up`'s.
 //!
 //! A repository's flow file (user-flow P4 Task 11, [`file_card`]): each Board commit sends
 //! [`Work::ReadFlowFile`] for each of its repositories, and a base fetch that landed one after
@@ -26,9 +34,19 @@
 //! connects its repository, or confirms a `proposed` one.
 //!
 //! The Checks step (user-flow P1 Task 9, `checks`): a Worker's `READY:`, `FIXED:` or `QA:` end
-//! sends [`Work::RunChecks`], and [`WorkOutcome::ChecksRan`] goes on (the `qa-serve:` resume or
-//! the QA, the publish, a PR's follow), resumes the same session with a fix round, escalates, or
-//! blocks.
+//! sends [`Work::RunChecks`], and [`WorkOutcome::ChecksRan`] goes on (the engine's QA server,
+//! [`Work::ServeQa`], or the QA, the publish, a PR's follow), resumes the same session with a
+//! fix round, escalates, or blocks. Bounded resources Task 11: the engine runs the QA's dev
+//! server ([`WorkOutcome::QaServed`] writes the `QA:` line), and stops it ([`Work::StopQa`]) at
+//! the QA card's answer; a production preview or more instances still ask the session
+//! (`qa_preview`).
+//!
+//! A Worker's session stops when its turn ends (bounded resources Task 12): the `READY:`,
+//! `QA:`, `FIXED:`, `QUESTION:` or `BLOCKED:` end lands with one [`Work::Stop`] of its job, after
+//! the queue's delivery ([`commands::turn_end_stop`]); the next round resumes it by its
+//! sessionId as before. Not for a usage cut, an open permission card, a resume in flight, nor a
+//! session that serves QA ([`commands::serves_qa_from_its_session`]: a preview, or its own QA card
+//! open, ruling R21).
 //!
 //! The Review step (user-flow P2 Task 7, `review`): the checks' pass sends [`Work::RunReview`]
 //! (none set: skipped; under the write guard a "would review" line), and
@@ -116,6 +134,7 @@ use super::answers::{
     SUPERSEDED, approves, decided_before, granted_and_ended, start_on_branch, take_answer,
     take_approval, take_dismiss, take_message, take_plan_answer, waits_to_start,
 };
+use super::archive;
 use super::asked::{ask, next_question_id};
 use super::board::{self, CloneCandidate};
 use super::board::{BoardIds, FirstState, IssueKey, Row, UmbrellaChild, first_state};
@@ -128,7 +147,8 @@ use super::clean_up::{self, CleanUp, IgnoredAtChecks, IgnoredRead};
 use super::cli_agent::CliAgent;
 use super::commands::{
     ITEM_SKIPPED, escalate, held_line, idle_session_stop, may_escalate, of_a_skipped_item,
-    pending_work, queue_ended, restart, restart_room, stop_live, take_command, waits_for_its_plan,
+    pending_work, queue_ended, restart, restart_room, stop_live, take_command, turn_end_stop,
+    waits_for_its_plan,
 };
 use super::design_check::{self, CheckOutcome, Compared, DesignVerdict};
 use super::dispatch::{
@@ -173,7 +193,8 @@ use super::pr_facts::{MergeMethod, PrBasis, PrFacts, PrRead, hud_of_with};
 use super::pr_merge::{self, BranchDeletion, MergeAsk, MergeOrder, MergeOutcome};
 use super::pr_template;
 use super::probe::{
-    BoardChange, GONE_CLOSED, GONE_LEFT_THE_SCOPE, GoneAs, PrKey, followed_prs, reads_its_pr,
+    BoardChange, GONE_CLOSED, GONE_FROM_THE_BOARD, GONE_LEFT_THE_SCOPE, GoneAs, PrKey,
+    followed_prs, reads_its_pr,
 };
 use super::publish::{self, IssueLink, PrOpening, PushOutcome, RemoteBranch};
 use super::qa::{self, NO_URL, QA_AUTHOR_FAILED, QaOutcome};
@@ -312,6 +333,7 @@ fn test_places(clones: &[CloneCandidate]) -> (Vec<Machine>, Vec<CloneCandidate>)
         up: true,
         ticked: true,
         account: super::host::AccountFit::Same,
+        low: None,
     };
     let held = if clones.is_empty() {
         repos
@@ -630,6 +652,38 @@ pub enum Work {
         /// written before issue #7).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         parts: Vec<String>,
+    },
+    /// Start the QA server of an Item whose checks passed at `sha` (bounded resources, Task
+    /// 11): the repository's dev server command (`qa_server_of`), run by the engine through the
+    /// helper's `serve` in the Item's worktree on `port` (its Worker's, or the fixed QA port,
+    /// `qa_port::serve_port`), with the Setup's environment values `env` filled with `port`. The
+    /// executor keeps the server under the Item (`workers::DevServers`) until a
+    /// [`Work::StopQa`], until the Item leaves its QA step (`qa_port::qa_servers_wanted`), or
+    /// its clean up; a second one for the same Item replaces it. It sends
+    /// [`WorkOutcome::QaServed`]. A Worker's work: the actor hands it with the Item's
+    /// repository and server.
+    ServeQa {
+        /// The Item.
+        item: ItemId,
+        /// The machine it runs on: the Item's (`Item::machine`); none: the first machine that
+        /// holds the clone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<HostName>,
+        /// The Item's worktree, relative to the clone (`worker::worktree_of`).
+        worktree: PathBuf,
+        /// The port the server listens on.
+        port: u16,
+        /// The commit it serves.
+        sha: String,
+        /// The Setup's environment values (`qa_port::ServerEnvValue`), `{port}` still in them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env: Vec<qa_port::ServerEnvValue>,
+    },
+    /// Stop the QA server the engine started for an Item ([`Work::ServeQa`]): at the answer of
+    /// its QA card, and before a production preview takes its port. Nothing when none runs.
+    StopQa {
+        /// The Item.
+        item: ItemId,
     },
     /// Run the QA author for a Worker's `QA:` line (spec §4, Manual QA): one `claude -p` on
     /// Sonnet in the Worker's worktree on its host (`work/qa.rs`), answered with
@@ -1299,6 +1353,8 @@ impl Work {
             | Self::Relay { item, .. }
             | Self::Tail { item, .. }
             | Self::Qa { item, .. }
+            | Self::ServeQa { item, .. }
+            | Self::StopQa { item }
             | Self::RunQa { item, .. }
             | Self::CheckQaReady { item, .. }
             | Self::ReadReport { item, .. }
@@ -1382,6 +1438,10 @@ impl Work {
             | Self::Tail { .. }
             | Self::Relay { .. }
             | Self::Qa { .. }
+            // Bounded resources, Task 11: a server in the Item's worktree, which the actor
+            // hands with the Item's repository and server.
+            | Self::ServeQa { .. }
+            | Self::StopQa { .. }
             | Self::RunQa { .. }
             // It reads the Worker's worktree (the saved session): the Worker side's.
             | Self::CheckQaReady { .. }
@@ -1465,6 +1525,9 @@ impl Work {
             | Self::Tail { .. }
             | Self::Relay { .. }
             | Self::Qa { .. }
+            // No dev server runs under the write guard (Ruling 3B-P7); its rule writes "would
+            // send" instead.
+            | Self::ServeQa { .. }
             | Self::RunQa { .. }
             | Self::Trust { .. }
             | Self::TrustAtConnect { .. }
@@ -1481,6 +1544,8 @@ impl Work {
             Self::DesignCheck { .. }
             // Issue #84: the QA readiness check is a read.
             | Self::CheckQaReady { .. }
+            // A stop starts nothing.
+            | Self::StopQa { .. }
             // A clone and the push right's read are reads of the code host (user-flow P5, D11,
             // D13).
             | Self::CloneRepo { .. }
@@ -1632,13 +1697,16 @@ pub enum WorkOutcome {
         /// The draft, or the reason the call gave none.
         outcome: Result<super::issue_draft::DraftText, String>,
     },
-    /// The issue draft's call for a request waits for its machine, which is down, or no
-    /// longer (`host` none; P4 Task 6, P3's M6): said on the request's note.
+    /// The issue draft's call for a request waits for its machine, which is down, or for a
+    /// model place on it (`place`, bounded resources), or no longer (`host` none; P4 Task 6,
+    /// P3's M6): said on the request's note.
     DraftWaits {
         /// The request doc.
         request: InboxId,
         /// The machine it waits for; none once it does not wait.
         host: Option<HostName>,
+        /// It waits for a model place on `host`, not for `host` itself.
+        place: bool,
     },
     /// The create of a draft's issue ended (board 4.2): the issue, the write guard's hold, or
     /// GitHub's words.
@@ -1687,6 +1755,17 @@ pub enum WorkOutcome {
         repo: RepoName,
         /// Its port, or why it did not start.
         outcome: Result<u16, String>,
+    },
+    /// What a [`Work::ServeQa`] of Item `item` at `sha` came to (bounded resources, Task 11):
+    /// the address a person opens once the server listens, or why it did not start (its last
+    /// output in it).
+    QaServed {
+        /// The Item.
+        item: ItemId,
+        /// The commit it serves.
+        sha: String,
+        /// The server's address, or why it did not start.
+        outcome: Result<String, String>,
     },
     /// What a [`Work::RunReview`] came to at the commit `sha` (P2 Task 7).
     Reviewed {
@@ -2247,6 +2326,11 @@ pub enum WorkerEvent {
         /// Why.
         reason: String,
     },
+    /// The start waited for room or a build place, and the state no longer wanted it when the
+    /// wait ended (a Skip, a Stop, a close's take-back or the Item's end meanwhile,
+    /// `dispatch::starts_wanted`): nothing ran, no worktree and no session were made (final
+    /// review I8). The rules change nothing: what took the start back already said so.
+    TakenBack,
     /// The Worker's stop is confirmed (its row shows no live process, or it is gone): `then`
     /// is handed out ([`Work::Stop`]).
     Stopped {
@@ -2316,6 +2400,42 @@ pub(crate) const COULD_NOT_START: &str = "worker could not start: ";
 /// The history line of an Item whose `--bg` said "Workspace not trusted".
 const NOT_TRUSTED_LINE: &str = "worker could not start: Workspace not trusted";
 
+/// Whether Item `item`'s last start ended refused as not trusted ([`WorkerEvent::Untrusted`]:
+/// `claude` ran no session), with no start failed, taken back or landed since (its line, or
+/// `start_taken_back_at`): the one case where an end cleans up the Item's own worktree while it
+/// has no own Worker (Ruling R7, `clean_up::others_of`). A failed or taken-back start's `--bg`
+/// may have run; the sweep, which reads the real rows, takes those.
+pub(crate) fn refused_untrusted(item: &Item) -> bool {
+    item.start_taken_back_at.is_none()
+        && newest_start_outcome(item).is_some_and(|line| line == NOT_TRUSTED_LINE)
+}
+
+/// Whether the last start or resume of Item `item`'s Worker may have run a session Jarvis never
+/// saw (Rulings R7 and R9): the typed fact `Worker::start_unconfirmed`, set when it failed or
+/// was taken back and cleared when a session of it lands. Its `--bg` may have run, so no end
+/// cleans up its worktree: the sweep, which reads the real rows, does.
+pub(crate) fn start_may_have_run(item: &Item) -> bool {
+    item.worker
+        .as_ref()
+        .is_some_and(|worker| worker.start_unconfirmed)
+}
+
+/// The newest line of `item` that says how a start of its Worker ended: it could not start
+/// (refused as not trusted too), a stop or a down dev server took it back, or it landed
+/// (`worker <name> started`, `worker <name> adopted`).
+fn newest_start_outcome(item: &Item) -> Option<&String> {
+    item.history.values().rev().find(|line| {
+        line.starts_with(COULD_NOT_START)
+            || line.starts_with(STOP_TOOK_BACK)
+            || line.starts_with(DEV_SERVER_DOWN)
+            || line.strip_prefix("worker ").is_some_and(|rest| {
+                rest.ends_with(" started")
+                    || rest.contains(" started on :")
+                    || rest.ends_with(" adopted")
+            })
+    })
+}
+
 /// A result of a batch's I/O, sent to the actor: the batch it belongs to and what it came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkResult {
@@ -2344,6 +2464,11 @@ pub struct Patch {
     /// Each doc the commit deletes from the inbox once its own docs went in: a closed batch's
     /// Remove (issue #14, `batch_remove`). The store applies it; nothing else writes it.
     pub dropped: BTreeSet<InboxId>,
+    /// The ended work that moves to the archive (bounded resources, Task 5, `archive::due`),
+    /// named by the Board commit. The state still holds it: the store writes its archive line
+    /// first, then takes it out of the state in the same commit (`archive::take_out`), and when
+    /// the line cannot be written it leaves the work in the state for the next Board commit.
+    pub archive: archive::Due,
 }
 
 impl Patch {
@@ -2356,6 +2481,7 @@ impl Patch {
         self.asked.extend(other.asked);
         self.work.extend(other.work);
         self.events.extend(other.events);
+        self.archive.extend(other.archive);
         other.state
     }
 }
@@ -2520,7 +2646,13 @@ fn routed(
     let mut next = patch.state.as_ref().unwrap_or(state).clone();
     // The tries this commit ended first: a start it made writes the next try's kind.
     let (ended, tried) = worker::tries_ended(state, &mut next, &docs, now);
-    if worker::routes_committed(state, &mut next, &docs, ctx.idle_sessions, now) || tried {
+    let routed = worker::routes_committed(state, &mut next, &docs, ctx.idle_sessions, now);
+    // The record of what landed (`log_purge::noted`); what is about to be made is recorded as
+    // the work leaves `held_out` (`log_purge::made_by`).
+    let logs = next.session_logs.clone();
+    log_purge::noted(state, &mut next, now);
+    let recorded = next.session_logs != logs;
+    if routed || tried || recorded {
         patch.state = Some(next);
     }
     patch.events.extend(ended);
@@ -3038,7 +3170,7 @@ pub(crate) fn apply_in_view(
             file_card::file_read(state, inbox, repo, read, now)
         }
         WorkOutcome::Probed { .. } => probed(state),
-        WorkOutcome::Changed(change) => Some(changed(state, inbox, change, wake, ctx.write_guard)),
+        WorkOutcome::Changed(change) => Some(changed(state, inbox, change, ctx)),
         WorkOutcome::RequestRead {
             request,
             outcome,
@@ -3050,9 +3182,11 @@ pub(crate) fn apply_in_view(
             repo,
             outcome,
         } => issue_draft::drafted(state, inbox, request, repo, outcome, ctx),
-        WorkOutcome::DraftWaits { request, host } => {
-            issue_draft::machine_waits(inbox, request, host.as_ref(), now)
-        }
+        WorkOutcome::DraftWaits {
+            request,
+            host,
+            place,
+        } => issue_draft::machine_waits(inbox, request, host.as_ref(), *place, now),
         WorkOutcome::IssueCreated {
             request,
             draft,
@@ -3112,6 +3246,9 @@ pub(crate) fn apply_in_view(
             state: Some(next),
             ..Patch::default()
         }),
+        WorkOutcome::QaServed { item, sha, outcome } => {
+            qa_served(state, inbox, (item, sha), outcome, ctx)
+        }
         WorkOutcome::ChecksRan {
             item,
             sha,
@@ -3342,7 +3479,7 @@ pub(crate) fn apply_in_view(
             item,
             number,
             outcome,
-        } => issue_closed(state, inbox, item, *number, outcome, now, ctx.write_guard),
+        } => issue_closed(state, inbox, item, *number, outcome, ctx),
         WorkOutcome::UmbrellaRead { item, children } => {
             umbrella_read(state, inbox, item, children, ctx)
         }
@@ -3374,30 +3511,30 @@ pub(crate) fn apply_in_view(
     // unpark the Run settled on).
     let patch = dispatched(state, inbox, patch, ctx);
     let patch = routed(state, inbox, patch, ctx);
-    let patch = session_logs(state, patch, at_board, ctx);
+    let patch = log_purges_due(state, patch, at_board, ctx);
     (patch != Patch::default()).then_some(patch)
 }
 
-/// The session logs' record kept on the commit `patch` of a Run result on `state`
-/// ([`log_purge::noted`]), and at a Board commit (`at_board`) the purges that are due
-/// ([`log_purge::due`]).
-fn session_logs(
+/// The purges that are due at a Board commit (`at_board`, [`log_purge::due`]), added to `patch`
+/// with the record's state on `next`. The record itself is kept by [`routed`]
+/// ([`log_purge::noted`]), which every commit ends with. The same pass trims the history of each
+/// Item that ended and whose clean up is over to its newest 500 lines
+/// ([`clean_up::trim_ended_histories`], bounded resources Task 4).
+fn log_purges_due(
     state: &HudState,
     mut patch: Patch,
     at_board: bool,
     ctx: &WorkContext<'_>,
 ) -> Patch {
-    let had = patch.state.is_some();
-    if !had && !at_board {
+    if !at_board {
         return patch;
     }
+    let had = patch.state.is_some();
     let mut next = patch.state.take().unwrap_or_else(|| state.clone());
-    log_purge::noted(state, &mut next);
-    if at_board {
-        let began_at = next.workspace.began_at();
-        let due = log_purge::due(&mut next, ctx.wake.now, ctx.write_guard, began_at);
-        patch.work.extend(due);
-    }
+    let began_at = next.workspace.began_at();
+    let due = log_purge::due(&mut next, ctx.wake.now, ctx.write_guard, began_at);
+    clean_up::trim_ended_histories(&mut next);
+    patch.work.extend(due);
     patch.state = (had || next != *state).then_some(next);
     patch
 }
@@ -3580,7 +3717,10 @@ fn pr_read(
             }
             let mut work = Vec::new();
             if ends {
-                work.extend(stop_live(id, item));
+                // Bounded resources, Task 3: this end cleans up too, a live Worker stopped first;
+                // its line is where the clean up counts from (`clean_up::sent_at`).
+                item.add_line(now, follow::PR_UNREAD_ISSUE_DONE.to_owned());
+                work.extend(skip_clean_up(state, id, item, ctx));
                 item.class = Class::Done;
                 item.next = Some(String::new());
             } else if checking {
@@ -3604,7 +3744,7 @@ fn pr_read(
     match read {
         // The issue closed by hand, its PR left open: the Item is done, the PR not touched.
         PrRead::Open(_) if follow::board_read_done(item, began_at) => {
-            work.extend(stop_live(id, item));
+            work.extend(skip_clean_up(state, id, item, ctx));
             item.class = Class::Done;
             item.next = Some(String::new());
             item.add_line(now, follow::pr_stays_open(number));
@@ -3687,7 +3827,7 @@ fn closed(
     ctx: &WorkContext<'_>,
 ) -> Vec<Work> {
     if !step_is_off(state, inbox, id, BuiltInStep::Merge) {
-        return closed_read(id, item, state.workspace.began_at(), ctx.wake.now);
+        return closed_read(state, (id, item), ctx);
     }
     item.add_once(ctx.wake.now, follow::PR_CLOSED.to_owned(), None);
     item.class = Class::Skipped;
@@ -3810,17 +3950,24 @@ fn answers_checked(id: &ItemId, item: &mut Item, facts: &PrFacts, now: &Timestam
     answers_begin(id, item, now)
 }
 
-/// What a `Closed` read of `item`'s (`id`) PR writes. The board read its issue done: `done`,
-/// a Worker still live stopped. A Run's On Hold stands (a read after the Yes): the line once,
-/// its `next` and held Worker kept, so no `retry` starts a Worker past the hold. A block on the
-/// closed PR is read again at each poll: nothing. Else a live Worker is stopped (nothing follows
-/// it now) and the Item `blocked` with [`follow::PR_CLOSED`].
-fn closed_read(id: &ItemId, item: &mut Item, began_at: Option<u64>, now: &Timestamp) -> Vec<Work> {
-    if follow::board_read_done(item, began_at) {
-        let work = stop_live(id, item).into_iter().collect();
+/// What a `Closed` read of `item`'s (`id`) PR writes (`state` the commit's state before it).
+/// The board read its issue done: `done`, and the Item ends cleaned up as a skipped one
+/// ([`skip_clean_up`]: a Worker still live stopped first; bounded resources, Task 3). A Run's
+/// On Hold stands (a read after the Yes): the line once, its `next` and held Worker kept, so
+/// no `retry` starts a Worker past the hold. A block on the closed PR is read again at each
+/// poll: nothing. Else a live Worker is stopped (nothing follows it now) and the Item `blocked`
+/// with [`follow::PR_CLOSED`].
+fn closed_read(
+    state: &HudState,
+    (id, item): (&ItemId, &mut Item),
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    let now = ctx.wake.now;
+    if follow::board_read_done(item, state.workspace.began_at()) {
+        item.add_line(now, follow::PR_CLOSED_ISSUE_DONE.to_owned());
+        let work = skip_clean_up(state, id, item, ctx);
         item.class = Class::Done;
         item.next = Some(String::new());
-        item.add_line(now, follow::PR_CLOSED_ISSUE_DONE.to_owned());
         return work;
     }
     let next = item.next.as_deref().unwrap_or_default();
@@ -3900,7 +4047,8 @@ fn merged_read(
                 ctx,
             ));
         } else {
-            work.extend(stop_live(id, item));
+            // Bounded resources, Task 3: this end cleans up too.
+            work.extend(ended_merge_clean_up((state, inbox), id, item, ctx));
         }
         item.add_once(now, pr_merge::CHERRY_PICK_MERGED.to_owned(), began_at);
         item.class = Class::Done;
@@ -3908,16 +4056,16 @@ fn merged_read(
     } else {
         match step {
             MergedStep::LineOnly => work.extend(merged_line_only(
+                (state, inbox),
                 (id, item),
                 follow::MERGED_SHOWN,
-                began_at,
-                now,
+                ctx,
             )),
             MergedStep::EndedOnGitHub => work.extend(merged_line_only(
+                (state, inbox),
                 (id, item),
                 follow::MERGED_ON_GITHUB,
-                began_at,
-                now,
+                ctx,
             )),
             MergedStep::FollowUp => {
                 // The own steps after the merge run first (P4 Task 5): their pass reads the PR
@@ -3976,20 +4124,39 @@ fn merged_read(
 }
 
 /// A merged PR another's `showOnly` repository shows (3A-U1), a left-out Item's (Plan 3B), or
-/// an Item no card has admitted yet (issue #133): the Worker stopped, `line` once
-/// ([`follow::MERGED_SHOWN`] or [`follow::MERGED_ON_GITHUB`]) and `done`, nothing else (no
-/// card move, no "Part of", no cherry-pick; a resume re-sends nothing: Ruling 3B-P10).
+/// an Item no card has admitted yet (issue #133): `line` once ([`follow::MERGED_SHOWN`] or
+/// [`follow::MERGED_ON_GITHUB`]), `done`, and its worktrees cleaned up
+/// ([`ended_merge_clean_up`], its Worker stopped first; bounded resources, Task 3); nothing
+/// else (no card move, no "Part of", no cherry-pick; a resume re-sends nothing: Ruling 3B-P10).
 fn merged_line_only(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
     (id, item): (&ItemId, &mut Item),
     line: &str,
-    began_at: Option<u64>,
-    now: &Timestamp,
-) -> Option<Work> {
-    let stop = stop_live(id, item);
-    item.add_once(now, line.to_owned(), began_at);
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    item.add_once(ctx.wake.now, line.to_owned(), state.workspace.began_at());
+    let work = ended_merge_clean_up((state, inbox), id, item, ctx);
     item.class = Class::Done;
     item.next = Some(String::new());
-    stop
+    work
+}
+
+/// The clean up of Item `id` (`item` the commit's) whose PR merged where the merge's follow-up
+/// does not run (a merge only shown, one GitHub ended before the Yes, a cherry-pick PR's
+/// outside the follow-up; bounded resources, Task 3): with "Keep worktrees after merge" on, as
+/// after the follow-up ([`after_merge_clean_up`]: each kept, no card); else as a skip's
+/// ([`skip_clean_up`]: the merge's clean up, a live Agent stopped first), so the write guard,
+/// the unpushed-work rule and the Keep or Remove card hold as after any merge.
+fn ended_merge_clean_up(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    id: &ItemId,
+    item: &mut Item,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    if keeps_worktrees(inbox) {
+        return after_merge_clean_up((state, inbox), id, item, state.workspace.began_at(), ctx);
+    }
+    skip_clean_up(state, id, item, ctx)
 }
 
 /// The follow-up of Item `id`'s merged PR #`number` in `next` (Task 13, spec "The merge"):
@@ -4216,6 +4383,7 @@ pub(super) fn skip_clean_up(
         {
             *then = Some(Box::new(clean.clone()));
             enter_step(item, Some(FlowStep::CleanUp), ctx.wake.now);
+            sends_its_clean_up(item);
             return work;
         }
     }
@@ -4270,6 +4438,7 @@ fn workers_clean_up(
     match stop {
         Some(Work::Stop { item: of, id, .. }) => {
             enter_step(item, Some(FlowStep::CleanUp), now);
+            sends_its_clean_up(item);
             vec![Work::Stop {
                 item: of,
                 id,
@@ -4279,6 +4448,7 @@ fn workers_clean_up(
         Some(other) => vec![other],
         None if !live => {
             enter_step(item, Some(FlowStep::CleanUp), now);
+            sends_its_clean_up(item);
             vec![clean]
         }
         None => {
@@ -4291,16 +4461,29 @@ fn workers_clean_up(
     }
 }
 
+/// `item`'s Worker once an end sent the clean up of its worktree (Ruling R9): that clean up is
+/// one of the Item's until it ends, whatever the Worker's last start, so a resumed batch sends
+/// it again (`clean_ups_again` reads `clean_up_names`) and its outcome ends the step.
+fn sends_its_clean_up(item: &mut Item) {
+    if let Some(worker) = item.worker.as_mut() {
+        worker.start_unconfirmed = false;
+    }
+}
+
 /// The clean up of Item `id`'s merged PR's Worker ([`Work::CleanUp`], `force` the card's
 /// Remove): its name (`gh-<n>`, or `gh-<n>-cherry-pick` on a cherry-pick: the Worker of the
 /// cherry-pick PR, P1 Task 16; never an Agent's), its job id when the Item's Worker is still
 /// that Worker, and the PR's last pushed head. None for an Item with no Worker of its own (an
-/// Agent's worktree is one of `clean_up::others_of`).
+/// Agent's worktree is one of `clean_up::others_of`), and for an own Worker that is not live
+/// whose last start may have run unseen ([`start_may_have_run`]: a failed or taken-back start
+/// it was kept `failed` after): its worktree is the sweep's, which reads the real rows
+/// (bounded resources, Ruling R7).
 pub(crate) fn clean_up_work(id: &ItemId, item: &Item, force: bool) -> Option<Work> {
     let worker = item
         .worker
         .as_ref()
-        .filter(|worker| worker.role.is_none())?;
+        .filter(|worker| worker.role.is_none())
+        .filter(|worker| worker.state.is_live() || !start_may_have_run(item))?;
     Some(Work::CleanUp {
         item: id.clone(),
         name: WorkerName::of_item_as(item, None)?,
@@ -4446,7 +4629,14 @@ fn clean_ups_again(
 /// the worktree's clean up was sent (`clean_up::sent_at`), nothing removed. The step is cleared once every worktree's clean up ended ([`clean_ups_ended`]).
 /// Each session row that stayed (`refused`) is its line first. A removed worktree takes its
 /// list of ignored files with it (R46, user-flow P2 Task 10): the worktree a later start makes
-/// under the same name starts with none, so an old list never judges it.
+/// under the same name starts with none, so an old list never judges it. A removal closes the
+/// worktree's record by itself (its `cleaned_at`, the key of its line; bounded resources,
+/// Ruling R6): a record whose Item left the state (a leftover) is closed too, at `now`. A
+/// removal that left something it made (`refused`: a session row, a stage folder; final review
+/// I7, Ruling R24) is the line [`clean_up::could_not`] with [`clean_up::left_over`] in place of
+/// the cleaned-up line: the step ends, the record stays open (the sweep lists it as a
+/// leftover, the purge keeps it, a batch's Remove and the archive wait for it), and a `retry`
+/// runs the clean up again.
 fn cleaned_up(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -4456,20 +4646,46 @@ fn cleaned_up(
     now: &Timestamp,
 ) -> Option<Patch> {
     let mut next = state.clone();
-    let item = next.items.get_mut(id)?;
+    let Some(item) = next.items.get_mut(id) else {
+        if matches!(outcome, Ok(CleanUp::Removed)) && refused.is_empty() {
+            let at = u64::try_from(now.epoch_millis()).unwrap_or_default();
+            log_purge::closed(&mut next, id, name, at);
+        }
+        return (next != *state).then(|| Patch {
+            state: Some(next),
+            ..Patch::default()
+        });
+    };
     let mut asked = Vec::new();
     for line in refused {
         item.add_line(now, line.clone());
     }
     match outcome {
         Ok(CleanUp::Removed) => {
-            item.add_line(now, clean_up::cleaned_up(name));
             if item
                 .checked_ignored
                 .as_ref()
                 .is_some_and(|list| list.worktree == name.as_str())
             {
                 item.checked_ignored = None;
+            }
+            // Something it made stayed (Ruling R24): its record stays open, the step ends.
+            if refused.is_empty() {
+                let line = clean_up::cleaned_up(name);
+                item.add_line(now, line.clone());
+                let at = item
+                    .history
+                    .iter()
+                    .rev()
+                    .find(|(_, written)| **written == line)
+                    .map(|(key, _)| *key);
+                if let Some(at) = at {
+                    log_purge::closed(&mut next, id, name, at);
+                }
+            } else {
+                let sent = clean_up::sent_at(item, name);
+                let reason = clean_up::left_over(refused.len());
+                item.add_once(now, clean_up::could_not(name, &reason), sent);
             }
         }
         Ok(CleanUp::NotPushed {
@@ -4920,8 +5136,9 @@ fn followed(
             merge_asked(next, inbox, id, &asked, now)
         }
         Some(follow::Step::LeftToYou) => {
+            let before = next.clone();
             let item = next.items.get_mut(id)?;
-            let work = left_to_you(id, item, number, now);
+            let work = left_to_you((&before, inbox), (id, item), number, ctx);
             Some((next, work, Vec::new()))
         }
     }
@@ -5361,12 +5578,19 @@ fn close_asked(
 }
 
 /// The cherry-pick PR #`number` of Item `id` left to the user (`cherryPickMerge: never`, or
-/// a No under `ask`; 3A-U1): the line [`pr_merge::left_to_you`] once, Class `done`, a live
-/// Worker stopped.
-pub(super) fn left_to_you(id: &ItemId, item: &mut Item, number: u32, now: &Timestamp) -> Vec<Work> {
-    let work = stop_live(id, item).into_iter().collect();
+/// a No under `ask`; 3A-U1): the line [`pr_merge::left_to_you`] once, Class `done`, and its
+/// worktrees cleaned up as after the merge that started it ([`ended_merge_clean_up`], a live
+/// Worker stopped first; bounded resources, Task 3). `state` and `inbox` are the commit's
+/// before it.
+pub(super) fn left_to_you(
+    (state, inbox): (&HudState, &BTreeMap<InboxId, InboxDoc>),
+    (id, item): (&ItemId, &mut Item),
+    number: u32,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
     let line = pr_merge::left_to_you(number);
-    item.add_once(now, line, None);
+    item.add_once(ctx.wake.now, line, None);
+    let work = ended_merge_clean_up((state, inbox), id, item, ctx);
     item.class = Class::Done;
     item.next = Some(String::new());
     work
@@ -5660,14 +5884,14 @@ fn issue_closed(
     id: &ItemId,
     number: u32,
     outcome: &Result<WriteOutcome, String>,
-    now: &Timestamp,
-    guarded: bool,
+    ctx: &WorkContext<'_>,
 ) -> Option<Patch> {
+    let (now, guarded) = (ctx.wake.now, ctx.write_guard);
     // After the first `Sent` the class is `Done`: its close line (any line, in any Run and
     // mode: the Item's kind, not a once-guard) still says it was an umbrella.
     let item = state.items.get(id)?;
     if item.class == Class::Umbrella || umbrella::names_a_close(item, number) {
-        return umbrella_closed(state, inbox, id, number, outcome, now, guarded);
+        return umbrella_closed(state, inbox, id, number, outcome, ctx);
     }
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
@@ -5715,24 +5939,28 @@ fn closed_moves_done(
 /// the write guard (each the once-guard), or [`umbrella::could_not_close_umbrella`] once
 /// per reason, which `next` carries as a stop ([`umbrella::stopped`]: only a `retry` reads
 /// again). Nothing once it closed. A close that landed (or the guard held) moves its card to
-/// the done word with it (issue #42, [`closed_moves_done`]).
+/// the done word with it (issue #42, [`closed_moves_done`]). A close that landed ends the
+/// umbrella: its worktrees, if it had any before it was read an umbrella, are cleaned up
+/// ([`skip_clean_up`]; bounded resources, Task 3).
 fn umbrella_closed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     number: u32,
     outcome: &Result<WriteOutcome, String>,
-    now: &Timestamp,
-    guarded: bool,
+    ctx: &WorkContext<'_>,
 ) -> Option<Patch> {
+    let (now, guarded) = (ctx.wake.now, ctx.write_guard);
     let began_at = state.workspace.began_at();
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
     if umbrella::closed_once(item, number, began_at, guarded) {
         return None;
     }
+    let mut cleaned = Vec::new();
     let line = match outcome {
         Ok(WriteOutcome::Sent) => {
+            cleaned = skip_clean_up(state, id, item, ctx);
             item.class = Class::Done;
             item.next = Some(String::new());
             umbrella::closed_umbrella(number)
@@ -5748,7 +5976,8 @@ fn umbrella_closed(
         return None;
     }
     item.add_line(now, line);
-    let work = closed_moves_done(state, inbox, id, item, outcome, guarded);
+    let mut work = closed_moves_done(state, inbox, id, item, outcome, guarded);
+    work.extend(cleaned);
     Some(Patch {
         state: Some(next),
         work,
@@ -6976,6 +7205,8 @@ pub(super) fn take_back_start(item: &mut Item) {
     match item.worker.as_mut() {
         Some(worker) if branch_start_of(worker).is_some() || item.pr.is_some() => {
             worker.state = WorkerState::Failed;
+            // The start's `--bg` may have run (Ruling R9).
+            worker.start_unconfirmed = true;
             // Issue #128: a `failed` Worker is the HUD's BLOCKED, which always says why.
             if item.next.as_deref().unwrap_or_default().is_empty() {
                 item.next = Some(START_TAKEN_BACK.to_owned());
@@ -7194,11 +7425,12 @@ fn checks_go_on(
                     item.add_line(now, qa_port::wait_line(fixed, sha));
                     return Vec::new();
                 }
+                let by_engine = qa_port::engine_serves(state, inbox, item, sha);
                 match qa_serve(
                     id,
                     item,
                     sha,
-                    (port, &setup.server_env.value),
+                    (port, &setup.server_env.value, by_engine),
                     (guarded, now),
                 ) {
                     Some(work) => return work,
@@ -8523,40 +8755,209 @@ fn step_block(item: &mut Item, reason: &str, now: &Timestamp) {
     item.add_line(now, reason.to_owned());
 }
 
-/// The QA's serve after the checks passed at `sha` (Ruling R28): the same session resumed
-/// with `checks::qa_serve_text` on `port` (its Worker's, or the fixed QA port, issue #83) and
-/// the Setup's server environment values `env` filled with it (`qa_port::env_sentence`), the
-/// line "qa-serve sent at <sha12>",
-/// the Item at [`FlowStep::Qa`]; its `QA:` end then leads to the QA. Under the write guard the
-/// line "would send qa-serve at <sha12>" and `next` [`checks::HELD_BY_THE_GUARD`], no work
-/// (`retry` once the guard is off runs the checks again). None when the Worker has no session.
+/// The QA's serve after the checks passed at `sha` (Ruling R28; bounded resources, Task 11):
+/// on `port` (its Worker's, or the fixed QA port, issue #83) with the Setup's server
+/// environment values `env`, the Item at [`FlowStep::Qa`]. None when the Worker has no session
+/// (the QA's answer goes to it) or no name.
+///
+/// - `by_engine` (`qa_port::engine_serves`: its dev server's command names its port): the
+///   engine starts the QA server itself ([`Work::ServeQa`] in the Item's worktree); no message
+///   goes to the session. The line "QA server starts at <sha12>" (`checks::qa_server_line`),
+///   `next` [`relay::WAITS_FOR_QA_PLAN`] (the HUD's WORKING · QA PLAN); the server's
+///   [`WorkOutcome::QaServed`] then writes its `QA:` line ([`qa_served`]). Under the write
+///   guard the line "would start the QA server at <sha12>".
+/// - Else (ruling R15: a command with no port word, whose port the engine cannot set) the
+///   session is resumed with `checks::qa_serve_text` and the values filled with the port
+///   (`qa_port::env_sentence`), the line "qa-serve sent at <sha12>"; its `QA:` end then leads
+///   to the QA. Under the write guard the line "would send qa-serve at <sha12>".
+///
+/// Under the write guard `next` is [`checks::HELD_BY_THE_GUARD`] and no work goes (`retry` once
+/// the guard is off runs the checks again).
 fn qa_serve(
     id: &ItemId,
     item: &mut Item,
     sha: &str,
-    (port, env): (u16, &[qa_port::ServerEnvValue]),
+    (port, env, by_engine): (u16, &[qa_port::ServerEnvValue], bool),
     (guarded, now): (bool, &Timestamp),
 ) -> Option<Vec<Work>> {
     if guarded {
         enter_step(item, Some(FlowStep::Qa), now);
         item.next = Some(checks::HELD_BY_THE_GUARD.to_owned());
-        item.add_line(now, format!("would send {}", checks::qa_serve_line(sha)));
+        let line = if by_engine {
+            format!("would start the QA server at {}", worker::sha12(sha))
+        } else {
+            format!("would send {}", checks::qa_serve_line(sha))
+        };
+        item.add_line(now, line);
         return Some(Vec::new());
     }
-    let text = match qa_port::env_sentence(env, port) {
-        Some(sentence) => format!("{} {sentence}", checks::qa_serve_text(sha, port)),
-        None => checks::qa_serve_text(sha, port),
-    };
-    let work = resume_for_checks(id, item, text, now)?;
-    item.add_line(now, checks::qa_serve_line(sha));
+    if !by_engine {
+        let text = match qa_port::env_sentence(env, port) {
+            Some(sentence) => format!("{} {sentence}", checks::qa_serve_text(sha, port)),
+            None => checks::qa_serve_text(sha, port),
+        };
+        let work = resume_for_checks(id, item, text, now)?;
+        item.add_line(now, checks::qa_serve_line(sha));
+        enter_step(item, Some(FlowStep::Qa), now);
+        return Some(work);
+    }
+    item.worker.as_ref()?.session_id.as_ref()?;
+    let work = qa_port::serve_qa_work(id, item, sha, port, env)?;
+    item.add_line(now, checks::qa_server_line(sha));
     enter_step(item, Some(FlowStep::Qa), now);
-    Some(work)
+    // The HUD's WORKING · QA PLAN: Jarvis prepares the QA (its server, then the author).
+    item.next = Some(relay::WAITS_FOR_QA_PLAN.to_owned());
+    Some(vec![work])
+}
+
+/// The stop of Item `id`'s QA server (bounded resources, Task 11).
+fn stop_qa(id: &ItemId) -> Work {
+    Work::StopQa { item: id.clone() }
+}
+
+/// The QA card of Item `id` answered at the `QA:` line `at_qa` (its URL and commit): when the
+/// engine runs its QA server, the line "QA answered at <sha12>" (`checks::qa_answered_line`,
+/// ruling R19: the one fact that the Item no longer wants that server, `qa_port::holds_the_port`
+/// and `checks::engine_qa_line` read it) and the server's stop. None otherwise.
+fn answered_qa(
+    id: &ItemId,
+    item: &mut Item,
+    at_qa: Option<(String, String)>,
+    now: &Timestamp,
+) -> Option<Work> {
+    let (_, sha) = at_qa.filter(|_| checks::engine_serves_qa(item))?;
+    item.add_line(now, checks::qa_answered_line(&sha));
+    Some(stop_qa(id))
+}
+
+/// What a [`Work::ServeQa`] of Item `id` at `sha` came to (bounded resources, Task 11); none
+/// when the Item no longer waits for that server (`checks::qa_server_starts_at`: a message, a
+/// stop, a newer commit), so a late outcome changes nothing.
+///
+/// - `Ok(url)`: the line `QA: <url> @ <sha>`, the same line a Worker's `QA:` end writes, and on
+///   from it as that end goes ([`to_checks_at`]: the checks passed at `sha`, so the QA's
+///   dev servers' check and its author, [`qa_asks`]).
+/// - `Err(reason)`: the way a Worker's `BLOCKED:` end of its QA serve goes ([`blocked_end`],
+///   [`Trigger::Blocked`]): the line "blocked: the QA server did not start: <reason>", then the
+///   escalation, or the block at the ceiling.
+fn qa_served(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, sha): (&ItemId, &str),
+    outcome: &Result<String, String>,
+    ctx: &WorkContext<'_>,
+) -> Option<Patch> {
+    let now = ctx.wake.now;
+    let item = state.items.get(id)?;
+    let waits = checks::qa_server_starts_at(item)
+        .is_some_and(|at| checks::same_commit(at, sha) && has_live_worker(item));
+    if !waits {
+        return qa_served_again(state, inbox, (id, sha), outcome, now);
+    }
+    let mut next = state.clone();
+    match outcome {
+        Ok(url) => {
+            let item = next.items.get_mut(id)?;
+            item.add_line(now, format!("QA: {url} @ {sha}"));
+            let work = to_checks_at(state, inbox, (id, item), sha, (ctx.write_guard, now));
+            Some(Patch {
+                state: Some(next),
+                work,
+                ..Patch::default()
+            })
+        }
+        Err(reason) => {
+            let reason = checks::qa_server_failed(reason);
+            let item = next.items.get_mut(id)?;
+            item.add_line(now, format!("{}{reason}", hold::BLOCKED_LINE));
+            let mut patch = blocked_end(
+                state,
+                inbox,
+                id,
+                &mut next,
+                (Trigger::Blocked, &reason),
+                now,
+                ctx.write_guard,
+            );
+            patch.state = Some(next);
+            Some(patch)
+        }
+    }
+}
+
+/// What a [`Work::ServeQa`] of Item `id` at `sha` came to when its QA server already had its
+/// `QA:` line (`checks::engine_qa_line` at `sha`; [`qa_server_again`]: an engine restart or a
+/// helper's loss ended it, or the QA card's Restart the QA server), while the Item is still in
+/// its QA. A quiet restore: no second `QA:` line and no author. `Err(reason)` writes the line
+/// "the QA server did not start again: <reason>" (`checks::QA_SERVER_NOT_AGAIN`). A QA card
+/// whose restart waited ([`qa_ready::after_restart`]) is checked again. None when nothing
+/// changes: an `Ok` with no card to check, or an Item that left its QA.
+fn qa_served_again(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (id, sha): (&ItemId, &str),
+    outcome: &Result<String, String>,
+    now: &Timestamp,
+) -> Option<Patch> {
+    let item = state.items.get(id)?;
+    let again = checks::engine_qa_line(item).is_some_and(|(_, at)| checks::same_commit(&at, sha))
+        && in_its_qa(item);
+    if !again {
+        return None;
+    }
+    let mut next = state.clone();
+    if let Err(reason) = outcome {
+        next.items
+            .get_mut(id)?
+            .add_line(now, format!("{}{reason}", checks::QA_SERVER_NOT_AGAIN));
+    }
+    let work: Vec<Work> = qa_ready::after_restart(&mut next, inbox, id, now)
+        .into_iter()
+        .collect();
+    (outcome.is_err() || !work.is_empty()).then(|| Patch {
+        state: Some(next),
+        work,
+        ..Patch::default()
+    })
+}
+
+/// Whether `item` is in its QA with its QA port held (`qa_port::qa_servers_wanted`).
+fn in_its_qa(item: &Item) -> bool {
+    item.step == Some(FlowStep::Qa) && qa_port::holds_the_port(item) && has_live_worker(item)
+}
+
+/// The start again of Item `id`'s QA server (bounded resources, Task 11), for a reconcile (an
+/// engine restart or a helper's loss ended the servers it ran): an Item whose start ran
+/// (`checks::qa_server_starts_at`) starts it again on its QA port (`qa_port::serve_port`), and
+/// so does one in its QA whose server had its `QA:` line (`checks::engine_qa_line`), on that
+/// line's port. None for any other Item, and for an Agent's.
+fn qa_server_again(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    item: &Item,
+) -> Option<Work> {
+    // An Agent runs no dev server (2C-U8).
+    let worker = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.role.is_none())?;
+    let setup = setup_of(state, inbox, item.repo.as_str());
+    let worker_port = worker.port;
+    let env = &setup.server_env.value;
+    if let Some(sha) = checks::qa_server_starts_at(item) {
+        let port = qa_port::serve_port(&setup, worker_port?);
+        return qa_port::serve_qa_work(id, item, sha, port, env);
+    }
+    let (url, sha) = checks::engine_qa_line(item).filter(|_| in_its_qa(item))?;
+    let port = qa_port::port_of_qa(&setup, &url, worker_port)?;
+    qa_port::serve_qa_work(id, item, &sha, port, env)
 }
 
 /// Issue #83: each Item of the view `next` that waits for a fixed QA port (`qa_port::turns`,
-/// over the whole `workspace`): the one whose turn it is gets its `qa-serve:` ([`qa_serve`] on
-/// the fixed port, which the pause's router holds as it holds every `qa-serve:`); each other one
-/// waits on, its `next` naming the Item that holds the port.
+/// over the whole `workspace`): the one whose turn it is gets its QA server ([`qa_serve`] on
+/// the fixed port, which the pause's router holds as it holds a step's next work); each other
+/// one waits on, its `next` naming the Item that holds the port.
 fn qa_port_turns(
     next: &mut HudState,
     (docs, workspace): (&BTreeMap<InboxId, InboxDoc>, Option<&HudState>),
@@ -8568,6 +8969,10 @@ fn qa_port_turns(
             continue;
         };
         let setup = setup_of(next, docs, repo.as_str());
+        let by_engine = next
+            .items
+            .get(&id)
+            .is_some_and(|item| qa_port::engine_serves(next, docs, item, &sha));
         let Some(item) = next.items.get_mut(&id) else {
             continue;
         };
@@ -8582,7 +8987,7 @@ fn qa_port_turns(
                     &id,
                     item,
                     &sha,
-                    (port, &setup.server_env.value),
+                    (port, &setup.server_env.value, by_engine),
                     (guarded, now),
                 ) {
                     Some(served) => work.extend(served),
@@ -9367,11 +9772,14 @@ fn keep_pr_text(item: &mut Item, text: String) {
     }
 }
 
-/// Whether `item`'s Worker waits at its `QA:` line for the author's plan.
+/// Whether `item`'s Worker waits at its `QA:` line for the author's plan. An Item whose QA
+/// server the engine still starts (`checks::qa_server_starts_at`, bounded resources Task 11)
+/// has no `QA:` line of this round yet: it waits for that server, not for a plan.
 fn waits_for_the_plan(item: &Item) -> bool {
     item.next
         .as_deref()
         .is_some_and(|next| next == relay::WAITS_FOR_QA_PLAN || qa::waits_for_server(next))
+        && checks::qa_server_starts_at(item).is_none()
         && item
             .worker
             .as_ref()
@@ -9530,8 +9938,10 @@ fn serve_once(
 /// (`lastResult` kept: a copy's tail starts with the original's), but never for a Worker whose
 /// resume is pending: that resume's executor decides (Ruling P5-R53). Each such Worker's tail is
 /// read now ([`Work::Tail`]), as a poll's, so a result that landed while the engine was down
-/// goes through the result rules at once; a gone row's is the resume once. Rows no Item
-/// names are left alone. None when no Item's Worker runs on `host`.
+/// goes through the result rules at once; a gone row's is the resume once. The QA server the
+/// engine started or ran for an Item in its QA starts again ([`qa_server_again`], bounded
+/// resources Task 11): the old helper ended it. Rows no Item names are left alone. None when no
+/// Item's Worker runs on `host`.
 fn reconciled(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -9627,8 +10037,10 @@ fn reconciled(
                 sha,
             });
         }
-        // An automated QA run the engine died in runs again (issue #67).
+        // An automated QA run the engine died in runs again (issue #67); so does the QA server
+        // the engine started or ran (bounded resources, Task 11), gone with the old helper.
         authors.extend(qa_run::running_again(state, inbox, id));
+        authors.extend(qa_server_again(state, inbox, id, item));
         // An Agent runs no dev server (2C-U8): only a Worker's repository is checked, on the
         // machine its Worker runs on (P3 Task 7), with the Parts whose servers its QA uses
         // while it is in its QA (issue #7).
@@ -9720,6 +10132,7 @@ fn worker_event(
         WorkerEvent::StartFailed { reason } => {
             start_failed(next.items.get_mut(id)?, reason, now)?;
         }
+        WorkerEvent::TakenBack => return None,
         WorkerEvent::Row { row, tail, needs } => {
             let seen = RowRead {
                 row: row.as_ref(),
@@ -9813,7 +10226,13 @@ fn start_failed(item: &mut Item, reason: &str, now: &Timestamp) -> Option<()> {
     };
     if relay.is_some() || item.pr.is_some() {
         // No Worker left to keep (a late failure after its release) changes nothing.
-        return kept_failed(item, None, relay, reason, line, now).then_some(());
+        let kept = kept_failed(item, None, relay, reason, line, now);
+        // Its `--bg` (or `--bg --resume`) may have run (Ruling R9): no end cleans up its
+        // worktree until a session of it lands.
+        if kept && let Some(worker) = item.worker.as_mut() {
+            worker.start_unconfirmed = true;
+        }
+        return kept.then_some(());
     }
     item.worker = None;
     item.class = Class::Blocked;
@@ -9851,6 +10270,8 @@ fn worker_resumed(
         if relay::relayed_decision(text, rule.as_ref()).is_none());
     worker.id = Some(job.to_owned());
     worker.session_id = Some(session_id.to_owned());
+    // A session of it landed: its worktree is an end's to clean up again (Ruling R9).
+    worker.start_unconfirmed = false;
     // Every resume that lands is stamped, so one that never runs a turn ends in a block
     // ([`ResumeTurn::never_ran`]) and a `retry` can send it again.
     worker.resume_turn = worker
@@ -10062,6 +10483,8 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::Relay { .. }
         | Work::Serve { .. }
         | Work::Qa { .. }
+        | Work::ServeQa { .. }
+        | Work::StopQa { .. }
         | Work::RunQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
@@ -10142,8 +10565,8 @@ struct RowRead<'a> {
 ///   Ruling R28), make the Worker `blocked` and go to the Checks step (P1 Task 9,
 ///   [`checks_begin`]): one [`Work::RunChecks`], whose pass ([`checks_go_on`]) asks a `QA:`
 ///   end's QA ([`Work::Serve`] of its repository and, with no dev server or a URL `n/a`,
-///   [`Work::Qa`] at once; `next` [`relay::WAITS_FOR_QA_PLAN`]), resumes the session with
-///   `qa-serve:` ([`qa_serve`]), goes to the publish, or ends a PR's fix round. Any other end
+///   [`Work::Qa`] at once; `next` [`relay::WAITS_FOR_QA_PLAN`]), starts the engine's QA server
+///   ([`qa_serve`]), goes to the publish, or ends a PR's fix round. Any other end
 ///   (`BLOCKED:`, none) is Task 13's: nothing, nothing stored.
 /// - **Waits on the user** with no `waitingFor` word and no pending call in the tail: the turn
 ///   ended (claude 2.1.318 shows an ended turn `blocked`/`idle`), read as an end.
@@ -10687,7 +11110,8 @@ impl WorkerRead<'_> {
     /// one stop and one resume. A turn ended on `QA:` holds the queue (Ruling 2B-U1) until
     /// that plan's `qa` answer waits (`relay::qa_relay`, Task 8): then the resume's text is
     /// `relay::qa_answer_text` of its lines, the queue after it, the answer taken
-    /// `relay::sent_to` and any other answer to the plan that waited `SUPERSEDED`; the `qa`
+    /// `relay::sent_to` and any other answer to the plan that waited `SUPERSEDED`, and the
+    /// engine's QA server stopped ([`Work::StopQa`], bounded resources Task 11); the `qa`
     /// Question stays in the state (answered, as `qa::round_of` counts it). Once that `qa`
     /// Question is asked and no answer waits (issue #86), the queue goes at once behind
     /// `relay::qa_wait_text`, the Worker marked `answers_at_qa`: its reply ends at that card
@@ -10802,7 +11226,9 @@ impl WorkerRead<'_> {
         patch
             .work
             .retain(|work| !matches!(work, Work::Resume { .. } | Work::Stop { then: Some(_), .. }));
-        patch.work.extend(work);
+        // Bounded resources, Task 11: the QA card is answered, so its QA server stops.
+        let stop = answered_qa(self.id, item, at_qa.filter(|_| qa.is_some()), self.now);
+        patch.work.extend(work.into_iter().chain(stop));
         item.next = Some(String::new());
         let note = if ended {
             relay::resumed(&self.name)
@@ -10893,13 +11319,7 @@ impl WorkerRead<'_> {
         {
             return false;
         }
-        let waits_again = match result {
-            None => true,
-            Some(WorkerResult::Qa { url, sha, .. }) => {
-                qa::qa_line_of(item).is_some_and(|(at, of)| at == *url && of == *sha)
-            }
-            Some(_) => false,
-        };
+        let waits_again = replies_at_its_card(item, result);
         let Some(worker) = item.worker.as_mut() else {
             return false;
         };
@@ -10916,6 +11336,62 @@ impl WorkerRead<'_> {
         );
         item.next = Some(relay::WAITS_FOR_YOUR_QA.to_owned());
         true
+    }
+
+    /// The result line the turn that ended with the last text `text` ended on, when it stops
+    /// its session (bounded resources, Task 12): the Item's own Worker (no Agent), a
+    /// result line ([`WorkerResult::parse`]) that is no reply at its open QA card
+    /// ([`replies_at_its_card`]) and no usage cut (the agent tool's own message, or a
+    /// `BLOCKED: usage limit`: the Worker is resumed after the reset).
+    fn ends_on_a_result(&self, text: &str) -> Option<WorkerResult> {
+        if self.worker.role.is_some() || usage_hold::cut_at_the_limit(text) {
+            return None;
+        }
+        let result = WorkerResult::parse(text)?;
+        let at_its_card = self.worker.answers_at_qa
+            && self
+                .state
+                .items
+                .get(self.id)
+                .is_some_and(|item| replies_at_its_card(item, Some(&result)));
+        let limit = matches!(&result, WorkerResult::Blocked(reason) if usage_hold::reports_the_limit(reason));
+        (!at_its_card && !limit).then_some(result)
+    }
+
+    /// `patch`, the commit of a turn that ended on a result line ([`Self::ends_on_a_result`]),
+    /// with the stop of the Worker's session ([`turn_end_stop`]) added: so an idle session holds
+    /// no memory, and the next round resumes it by its session id as before. Not while one of
+    /// the Item's permission cards is open (the call it holds is the user's to decide), nor
+    /// when the commit already stops, restarts or resumes the Worker (an escalation, a send-back,
+    /// a delivery, the checks' own message): those carry the session on.
+    fn stopped_at_turn_end(&self, mut patch: Patch, result: &WorkerResult) -> Patch {
+        let carried_on = patch.work.iter().any(|work| {
+            matches!(
+                work,
+                Work::Stop { .. } | Work::Dispatch { .. } | Work::Resume { .. }
+            )
+        });
+        let permission_open = open_waits(self.state, self.inbox, self.id)
+            .iter()
+            .any(|qid| {
+                matches!(
+                    self.state.questions.get(qid),
+                    Some(Question::Permission { .. })
+                )
+            });
+        if carried_on || permission_open {
+            return patch;
+        }
+        let stop = self
+            .state
+            .items
+            .get(self.id)
+            .zip(self.item_after(&patch))
+            .and_then(|pair| {
+                turn_end_stop(self.id, pair, matches!(result, WorkerResult::Qa { .. }))
+            });
+        patch.work.extend(stop);
+        patch
     }
 
     /// Whether the Item (in `patch`, else in the state) runs its checks
@@ -11149,9 +11625,16 @@ impl WorkerRead<'_> {
         {
             // The result rule first, then the queue (spec §4): a tail with nothing new still
             // delivers what waits.
-            let patch = self.ended(text, row).unwrap_or_default();
-            return Some(self.delivered(patch, row, tail))
-                .filter(|patch| *patch != Patch::default());
+            let landed = self.ended(text, row);
+            let result_ends_it = landed.as_ref().and_then(|_| self.ends_on_a_result(text));
+            let patch = self.delivered(landed.unwrap_or_default(), row, tail);
+            // The stop comes after the delivery: a bare stop among the work would read as a
+            // restart, and the queue would wait.
+            let patch = match &result_ends_it {
+                Some(result) => self.stopped_at_turn_end(patch, result),
+                None => patch,
+            };
+            return Some(patch).filter(|patch| *patch != Patch::default());
         }
         if self.worker.pending.is_some() {
             return None;
@@ -12387,6 +12870,19 @@ impl WorkerRead<'_> {
     }
 }
 
+/// Whether a Worker's turn, that ended on `result` (none: no result line), is a reply at the
+/// open QA card of `item` (issue #86): no result line, or the same `QA:` line as the Item's
+/// last (`qa::qa_line_of`). Any other result line goes the result rules.
+fn replies_at_its_card(item: &Item, result: Option<&WorkerResult>) -> bool {
+    match result {
+        None => true,
+        Some(WorkerResult::Qa { url, sha, .. }) => {
+            qa::qa_line_of(item).is_some_and(|(at, of)| at == *url && of == *sha)
+        }
+        Some(_) => false,
+    }
+}
+
 /// The `permission` and input-wait `text` ([`is_input_wait`]) Questions of Item `id`: the
 /// Questions of its Worker's waits.
 fn wait_questions(state: &HudState, id: &ItemId) -> Vec<QuestionId> {
@@ -12600,7 +13096,7 @@ fn boarded(
                 item.next = Some(BOARD_READ_RETRY.to_owned());
             }
         }
-        (stops, ended) = end_gone(state, inbox, &mut first, &read.gone, now);
+        (stops, ended) = end_gone(state, inbox, &mut first, &read.gone, ctx);
         (CarryMode::Live, first)
     } else {
         let first = carry(
@@ -12729,6 +13225,7 @@ fn boarded(
         work,
         events: Vec::new(),
         dropped: BTreeSet::new(),
+        ..Patch::default()
     }
 }
 
@@ -13494,9 +13991,9 @@ fn changed(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     change: &BoardChange,
-    wake: &Wake<'_>,
-    guarded: bool,
+    ctx: &WorkContext<'_>,
 ) -> Patch {
+    let (wake, guarded) = (&ctx.wake, ctx.write_guard);
     let now = wake.now;
     let empty = BTreeSet::new();
     let fresh = first_state(
@@ -13518,7 +14015,7 @@ fn changed(
     keep_what_the_run_wrote(state, inbox, &mut next, &change.rows);
     said_the_board_read(state, &mut next, &change.rows, now);
     follow_rows(state, &mut next, &change.rows, now);
-    let (stops, ended) = end_gone(state, inbox, &mut next, &change.gone, now);
+    let (stops, ended) = end_gone(state, inbox, &mut next, &change.gone, ctx);
     // An umbrella needs no start card (Ruling R37): its children are read at each change.
     let umbrellas = umbrella_reads(
         &next,
@@ -13552,6 +14049,8 @@ fn changed(
             | Work::Relay { .. }
             | Work::Serve { .. }
             | Work::Qa { .. }
+            | Work::ServeQa { .. }
+            | Work::StopQa { .. }
             | Work::RunQa { .. }
             | Work::CheckQaReady { .. }
             | Work::ReadReport { .. }
@@ -13615,6 +14114,7 @@ fn changed(
         work,
         events: Vec::new(),
         dropped: BTreeSet::new(),
+        ..Patch::default()
     }
 }
 
@@ -13842,15 +14342,17 @@ fn keep_what_the_run_wrote(
 /// ends as `gone` says, `done` or `skipped`, and its Questions go; one that left before
 /// stays as it ended. A poll's change and a resume share it. An Item that ends now with a
 /// live Worker has it stopped first (the Task 7 review: the Worker still runs while its row
-/// left the board): its Worker `failed` and a [`Work::Stop`] of it, returned; the docs queued
-/// for its Worker are taken `item skipped` (Review Focus 3), returned with it.
+/// left the board): its Worker `failed` and a [`Work::Stop`] of it, returned, and its
+/// worktrees cleaned up as a skipped Item's ([`skip_clean_up`]; bounded resources, Task 3);
+/// the docs queued for its Worker are taken `item skipped` (Review Focus 3), returned with it.
 fn end_gone(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     next: &mut HudState,
     gone: &BTreeMap<ItemId, GoneAs>,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
 ) -> (Vec<Work>, BTreeMap<InboxId, InboxDoc>) {
+    let now = ctx.wake.now;
     let mut work = Vec::new();
     let mut notes = BTreeMap::new();
     let began_at = state.workspace.began_at();
@@ -13881,8 +14383,17 @@ fn end_gone(
             next.items.insert(id.clone(), item);
             continue;
         }
-        if gone.contains_key(id) {
-            work.extend(stop_live(id, &mut item));
+        if let Some(how) = gone.get(id) {
+            // The end's line, where its clean up counts from (`clean_up::sent_at`).
+            let ended = match how {
+                GoneAs::Done => "done",
+                GoneAs::Closed => GONE_CLOSED,
+                GoneAs::LeftScope => GONE_LEFT_THE_SCOPE,
+            };
+            item.add_line(now, format!("{GONE_FROM_THE_BOARD}{ended}"));
+            // Before `start_taken_back_at` goes: a start taken back keeps its own worktree
+            // for the sweep (Ruling R7).
+            work.extend(skip_clean_up(state, id, &mut item, ctx));
             notes.extend(queue_ended(state, inbox, id, now));
             // Nothing starts an Item that ended (Ruling I-8), nor asks its Yes (R33).
             item.start_taken_back_at = None;

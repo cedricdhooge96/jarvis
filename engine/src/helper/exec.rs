@@ -741,6 +741,16 @@ impl Group {
         self
     }
 
+    /// The leader's pid when a new helper must stop this group if its helper died: the group
+    /// of a call that is not detached (`pids`). A detached call outlives its helper by design.
+    #[cfg(unix)]
+    pub(crate) fn recorded_pid(&self) -> Option<u32> {
+        if self.leader_only {
+            return None;
+        }
+        u32::try_from(self.leader.as_raw_pid()).ok()
+    }
+
     /// Kills every process in the group. A group already empty is not an error.
     pub(crate) fn kill(&self) {
         #[cfg(unix)]

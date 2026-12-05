@@ -19,12 +19,13 @@ import { useTooltip } from "./Tooltip";
 
 /**
  * `.stepper`: a 160 by 44 box, the value between two 44px buttons. On the phone the buttons and
- * the value are 44 tall inside the border (touch targets), so the box is 160 by 46.
+ * the value are 44 tall inside the border (touch targets), so the box is 160 by 46. `wide`: 192 wide,
+ * for a value in words ("Auto (3)", boards 3.9 and 5.16).
  */
 const stepper = recipe({
-  base: "grid h-11 w-40 grid-cols-[44px_minmax(0,1fr)_44px] border border-edge bg-surface-field max-wide:h-auto",
-  variants: {},
-  defaults: {},
+  base: "grid h-11 grid-cols-[44px_minmax(0,1fr)_44px] border border-edge bg-surface-field max-wide:h-auto",
+  variants: { width: { base: "w-40", wide: "w-48" } },
+  defaults: { width: "base" },
 });
 
 /** `.stepper-button`. */
@@ -59,6 +60,8 @@ type StepperState = {
   kind: StepperKind;
   tone: "live" | "staged";
   value: number;
+  /** The value as it shows: its number, or the caller's words for it. */
+  shown: string;
   min: number;
   max: number;
   valueId: string;
@@ -102,6 +105,10 @@ export type StepperProps = {
   labelLook?: "caption" | "row" | "beside" | "hidden";
   /** `live` (default); `staged`: its value waits for Apply, so it shows in gold (Settings). */
   tone?: "live" | "staged";
+  /** The value in words, where a number is not what it means (builds at once's Auto, "Auto (3)"); its number by default. */
+  words?: (value: number) => string;
+  /** `base` (default) is 160 wide; `wide` is 192, for a value in words. */
+  width?: "base" | "wide";
   /** `Stepper.Minus`, `Stepper.Value` (`field`) or `Stepper.Output` (`readout`), and `Stepper.Plus`. */
   children: ReactNode;
 };
@@ -111,7 +118,7 @@ export type StepperProps = {
  * disabled at its bound; when the pressed one turns disabled, the focus moves to the value
  *, so it is not lost to the page. The arrow keys step the value.
  */
-function StepperRoot({ kind = "field", value: current, min, max, onChange, label, labelLook = "caption", tone = "live", children }: StepperProps) {
+function StepperRoot({ kind = "field", value: current, min, max, onChange, label, labelLook = "caption", tone = "live", words = String, width = "base", children }: StepperProps) {
   const valueId = useId();
   const captionId = useId();
   const valueRef = useRef<HTMLInputElement>(null);
@@ -135,9 +142,9 @@ function StepperRoot({ kind = "field", value: current, min, max, onChange, label
     );
   if (labelLook === "beside") {
     return (
-      <StepperContext value={{ kind, tone, value: current, min, max, valueId, captionId, valueRef, step }}>
+      <StepperContext value={{ kind, tone, value: current, shown: words(current), min, max, valueId, captionId, valueRef, step }}>
         <div className={beside()}>
-          <div className={stepper()}>{children}</div>
+          <div className={stepper({ width })}>{children}</div>
           {caption}
         </div>
       </StepperContext>
@@ -145,16 +152,16 @@ function StepperRoot({ kind = "field", value: current, min, max, onChange, label
   }
   if (labelLook === "row") {
     return (
-      <StepperContext value={{ kind, tone, value: current, min, max, valueId, captionId, valueRef, step }}>
+      <StepperContext value={{ kind, tone, value: current, shown: words(current), min, max, valueId, captionId, valueRef, step }}>
         <div className={row()}>
           {caption}
-          <div className={stepper()}>{children}</div>
+          <div className={stepper({ width })}>{children}</div>
         </div>
       </StepperContext>
     );
   }
   return (
-    <StepperContext value={{ kind, tone, value: current, min, max, valueId, captionId, valueRef, step }}>
+    <StepperContext value={{ kind, tone, value: current, shown: words(current), min, max, valueId, captionId, valueRef, step }}>
       {labelLook === "hidden" ? (
         kind === "field" ? (
           <label className="sr-only" htmlFor={valueId}>
@@ -168,7 +175,7 @@ function StepperRoot({ kind = "field", value: current, min, max, onChange, label
       ) : (
         caption
       )}
-      <div className={stepper()}>{children}</div>
+      <div className={stepper({ width })}>{children}</div>
     </StepperContext>
   );
 }
@@ -224,11 +231,11 @@ function StepperValue({
   ...rest
 }: Omit<
   ComponentProps<"input">,
-  "className" | "style" | "value" | "type" | "readOnly" | "role" | "id" | "ref" | "aria-valuemin" | "aria-valuemax" | "aria-valuenow"
+  "className" | "style" | "value" | "type" | "readOnly" | "role" | "id" | "ref" | "aria-valuemin" | "aria-valuemax" | "aria-valuenow" | "aria-valuetext"
 > & {
   ref?: Ref<HTMLInputElement>;
 }) {
-  const { kind, tone, value, min, max, valueId, valueRef, step } = useStepper();
+  const { kind, tone, value, shown, min, max, valueId, valueRef, step } = useStepper();
   if (kind !== "field") {
     throw new Error("Stepper.Value is a field Stepper's value; a readout Stepper shows Stepper.Output");
   }
@@ -264,8 +271,9 @@ function StepperValue({
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
+      aria-valuetext={shown}
       readOnly
-      value={String(value)}
+      value={shown}
       onKeyDown={keyDown}
       className={valueLook({ tone })}
     />
@@ -274,13 +282,13 @@ function StepperValue({
 
 /** A readout Stepper's value: an `<output>` named by the caption, which the buttons change. */
 function StepperOutput(props: Omit<ComponentProps<"output">, "className" | "style" | "children" | "aria-labelledby">) {
-  const { kind, value, captionId } = useStepper();
+  const { kind, shown, captionId } = useStepper();
   if (kind !== "readout") {
     throw new Error("Stepper.Output is a readout Stepper's value; a field Stepper shows Stepper.Value");
   }
   return (
     <output {...props} aria-labelledby={captionId} className={outputLook()}>
-      {value}
+      {shown}
     </output>
   );
 }

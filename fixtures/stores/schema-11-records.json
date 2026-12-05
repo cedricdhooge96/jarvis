@@ -1,0 +1,42 @@
+{
+  "schema": 11,
+  "rev": 7,
+  "hud": {
+    "workspace": {
+      "batches": {},
+      "looseBeganAt": null,
+      "paused": null,
+      "setupPassed": "2026-12-01T09:00:00.000Z"
+    },
+    "items": {},
+    "questions": {},
+    "sessionLogs": [
+      {
+        "item": "acme-demo-7",
+        "repo": "acme/demo",
+        "name": "gh-7",
+        "sessions": ["3f1c9a52-6f1e-4b0e-9d54-0a6b6d1e7c01"],
+        "ids": ["fake-3f1c9a52"],
+        "host": "local"
+      },
+      {
+        "item": "acme-demo-9",
+        "repo": "acme/demo",
+        "name": "gh-9-plan",
+        "sessions": ["b7d0e4c8-1a35-4f7a-8c52-2d9e1f6a3b02"],
+        "cleanedAt": 1796000000000,
+        "host": "local"
+      }
+    ]
+  },
+  "inbox": {},
+  "assets": {},
+  "hosts": [
+    {
+      "kind": { "type": "local" },
+      "name": "This machine",
+      "settings": { "agents": true, "agentsAtOnce": 2, "cloneRoots": ["/home/user/code"] }
+    }
+  ],
+  "gateway": { "devices": [], "settings": { "enabled": false, "port": 7777 } }
+}

@@ -9,7 +9,7 @@ function host(name: string, qaAddress: string | null): HostView {
   return {
     name,
     kind: { type: "ssh", alias: name },
-    settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress, agentsAtOnce: 2, agents: true },
+    settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
     state: { type: "ok" },
     probe: null,
     auth: null,

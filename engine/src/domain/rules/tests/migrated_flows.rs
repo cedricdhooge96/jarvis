@@ -60,12 +60,15 @@ fn a_migrated_store_gives_the_same_work_as_before() {
     let patch = apply_at(&state, &inbox, &ready).unwrap();
     assert_eq!(
         patch.work,
-        [Work::Push {
-            item: item_id("acme-demo-15"),
-            sha: "3f9a2c1".to_owned(),
-            expect: None,
-            onto: "worktree-gh-15".to_owned(),
-        }]
+        [
+            Work::Push {
+                item: item_id("acme-demo-15"),
+                sha: "3f9a2c1".to_owned(),
+                expect: None,
+                onto: "worktree-gh-15".to_owned(),
+            },
+            turn_end_stop()
+        ]
     );
     // The dispatch past the gate: `planWhen: always` started each Item's planner first.
     let (state, inbox) = migrated(&past_gate().0, &past_gate().1);

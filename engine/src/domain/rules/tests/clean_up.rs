@@ -282,7 +282,7 @@ fn picking() -> (Patch, BTreeMap<InboxId, InboxDoc>) {
 }
 
 #[test]
-fn a_cherry_pick_start_and_a_shown_only_merge_clean_up_nothing() {
+fn a_cherry_pick_start_cleans_up_nothing_and_a_shown_only_merge_cleans_up() {
     // The merge that starts the cherry-pick: the Item goes on, its worktrees wait for the
     // cherry-pick PR's merge.
     let (picking, _) = picking();
@@ -297,7 +297,13 @@ fn a_cherry_pick_start_and_a_shown_only_merge_clean_up_nothing() {
     crate::domain::examples::set_flows(&mut inbox, "acme/demo", json!({"otherPRs": "showOnly"}));
     let state = flows_set_before_the_start(&state, &inbox);
     let shown = apply_at(&state, &inbox, &merged_of(31)).unwrap();
-    assert!(clean_ups(&shown).is_empty(), "{:?}", shown.work);
+    // Bounded resources Task 3: the Item ends, so its worktree is cleaned up after the stop.
+    assert_eq!(
+        stop_of(&shown),
+        (JOB, Some(&clean(false))),
+        "{:?}",
+        shown.work
+    );
     assert_eq!(
         shown.state.unwrap().items[&item_id(ITEM)].class,
         Class::Done
@@ -595,7 +601,8 @@ fn a_cherry_picks_worktree_is_cleaned_up() {
 
     // Where the merge's follow-up does not run (here `showOnly` and a cherry-pick PR this Run
     // did not open; the same rule holds before the gate's Yes and for a left-out Item): its
-    // Worker is stopped, and nothing is cleaned up.
+    // Worker is stopped, and its worktrees are cleaned up all the same (bounded resources,
+    // Task 3: every end cleans up).
     let mut shown = inbox.clone();
     crate::domain::examples::set_flows(&mut shown, "acme/demo", json!({"otherPRs": "showOnly"}));
     let only = apply_at(
@@ -604,8 +611,9 @@ fn a_cherry_picks_worktree_is_cleaned_up() {
         &merged_of(38),
     )
     .unwrap();
-    assert_eq!(stop_of(&only), (CHERRY_JOB, None), "{:?}", only.work);
-    assert!(clean_ups(&only).is_empty(), "{:?}", only.work);
+    assert_eq!(stop_of(&only), (CHERRY_JOB, Some(&own)), "{:?}", only.work);
+    assert!(only.work.contains(&first), "{:?}", only.work);
+    assert_eq!(clean_ups(&only).len(), 2, "{:?}", only.work);
 }
 
 /// The planner Agent of acme-demo-15, as the record names it.
@@ -627,7 +635,7 @@ fn planned_in_review() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
         .unwrap();
     worker.role = Some(crate::domain::worker::Role::Plan);
     worker.session_id = Some("plan-session-15".to_owned());
-    crate::domain::log_purge::noted(&state, &mut planning);
+    crate::domain::log_purge::noted(&state, &mut planning, &at(NOW));
     let mut next = state;
     next.session_logs = planning.session_logs;
     assert!(
@@ -960,6 +968,71 @@ mod purge {
         .unwrap()
     }
 
+    /// Bounded resources, Task 4: the Board commit trims an ended Item whose clean up landed to its
+    /// newest 500 lines, and leaves the Item whose clean up has not landed whole.
+    #[test]
+    fn a_board_commit_trims_an_ended_items_history_once_cleaned_up() {
+        let padded = |state: &HudState| {
+            let mut state = state.clone();
+            let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+            for at in 1..=600_u64 {
+                item.history.insert(at, format!("old line {at}"));
+            }
+            state
+        };
+        let history_of = |patch: &Patch, before: &HudState| {
+            patch.state.as_ref().unwrap_or(before).items[&item_id(ITEM)]
+                .history
+                .clone()
+        };
+
+        let (cleaned, inbox) = cleaned_up();
+        let before = padded(&cleaned);
+        let trimmed = history_of(&board_at(&before, &inbox, &days_on(1), false), &before);
+        assert_eq!(trimmed.len(), 500);
+        // The Item's own lines are all newer than the 600 padded ones: every one stays, with
+        // the newest of the padding, and the oldest padding goes.
+        let own = cleaned.items[&item_id(ITEM)].history.len();
+        assert_eq!(trimmed.keys().next(), Some(&(601 - (500 - own) as u64)));
+        assert!(!trimmed.contains_key(&1), "the oldest line went");
+        assert!(
+            trimmed.values().any(|line| line.starts_with("cleaned up ")),
+            "the newest lines stay: {trimmed:?}"
+        );
+
+        let (open, inbox) = merged();
+        let before = padded(&open);
+        let kept = history_of(&board_at(&before, &inbox, &days_on(1), false), &before);
+        assert!(
+            kept.len() > 600,
+            "a clean up not landed keeps it whole: {}",
+            kept.len()
+        );
+    }
+
+    /// Bounded resources, Task 5: a Board commit names a done batch whose Items ended and were
+    /// cleaned up for the archive 30 days after its newest line, judged on the whole state (the
+    /// new batch's view holds none of it), and no sooner; a kept worktree keeps it.
+    #[test]
+    fn a_board_commit_names_a_done_batch_for_the_archive_after_thirty_days() {
+        let (mut done, inbox) = cleaned_up();
+        done.workspace.last_mut().unwrap().state = BatchState::Done;
+        let due = |state: &HudState, days: i64| new_run_at(state, &inbox, &days_on(days)).archive;
+
+        assert!(due(&done, 29).is_empty(), "29 days on");
+        let late = due(&done, 31);
+        assert_eq!(
+            late.batches,
+            vec![done.workspace.last().unwrap().id.clone()]
+        );
+        assert!(late.items.is_empty(), "its Item goes with the batch");
+
+        let mut kept = done.clone();
+        kept.session_logs[0].cleaned_at = None;
+        kept.session_logs[0].kept_at = Some(1);
+        assert!(due(&kept, 31).is_empty(), "a kept worktree stays");
+    }
+
     #[test]
     fn a_log_is_purged_14_days_after_the_clean_up() {
         let (state, inbox) = cleaned_up();
@@ -997,6 +1070,10 @@ mod purge {
             sessions: vec!["plan-session-15".to_owned()],
             ids: Vec::new(),
             cleaned_at: None,
+            made_at: None,
+            kept_at: None,
+            branch: None,
+            stages: Vec::new(),
         });
         // The Item's Worker's clean up: the Agent's record has no clock yet.
         let worker_cleaned = cleaned(&state, &inbox, Ok(CleanUp::Removed))
@@ -1159,7 +1236,7 @@ fn every_copy_of_every_worker_is_stopped_then_removed() {
         .unwrap()
         .id = None;
     let mut started = state;
-    crate::domain::log_purge::noted(&before, &mut started);
+    crate::domain::log_purge::noted(&before, &mut started, &at(NOW));
     for record in &mut started.session_logs {
         if record.name == "gh-15-plan" {
             record.ids = vec!["job-plan".to_owned()];
@@ -1262,7 +1339,81 @@ fn a_row_that_stayed_is_its_line() {
 
     let lines = lines(&next);
     let at = |wanted: &str| lines.iter().position(|line| line == wanted).unwrap();
-    assert!(at(&line) < at("cleaned up gh-15"), "{lines:?}");
+    let left = "could not clean up gh-15: the worktree is removed, but 1 thing it made stayed";
+    assert!(at(&line) < at(left), "{lines:?}");
+    assert!(!lines.contains(&"cleaned up gh-15".to_owned()), "{lines:?}");
+}
+
+/// Final review I7 (Ruling R24): a clean up that leaves something behind (a session row that
+/// stayed, a stage folder that did not unstage) keeps its record open (`cleaned_at` none), so
+/// the sweep lists it as a leftover and the purge never drops it; the clean up step still ends,
+/// so no Item stays in it. A clean up that left nothing closes it, as before.
+#[test]
+fn a_clean_up_that_leaves_something_keeps_its_record_open() {
+    let (state, inbox) = merged();
+    let record = |state: &HudState| {
+        state
+            .session_logs
+            .iter()
+            .find(|record| record.name == "gh-15")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(record(&state).cleaned_at, None);
+    let with = |refused: Vec<String>| {
+        apply_at(
+            &state,
+            &inbox,
+            &result(
+                START,
+                WorkOutcome::CleanedUp {
+                    item: item_id(ITEM),
+                    name: name(),
+                    outcome: Ok(CleanUp::Removed),
+                    refused,
+                },
+            ),
+        )
+        .unwrap()
+        .state
+        .unwrap()
+    };
+
+    let stayed = with(vec![
+        clean_up::rm_refused(JOB, "kept it — the session may be restarting."),
+        clean_up::stage_stayed("plan-acme-demo-15", "the helper went"),
+    ]);
+
+    assert_eq!(record(&stayed).cleaned_at, None, "the record stays open");
+    assert_eq!(stayed.items[&item_id(ITEM)].step, None, "the step ended");
+    assert!(
+        lines(&stayed).contains(
+            &"could not clean up gh-15: the worktree is removed, but 2 things it made stayed"
+                .to_owned()
+        ),
+        "{:?}",
+        lines(&stayed)
+    );
+    let leftovers = clean_up::leftovers(&stayed);
+    assert!(
+        leftovers
+            .iter()
+            .any(|(item, name)| item.as_str() == ITEM && name.as_str() == "gh-15"),
+        "{leftovers:?}"
+    );
+    let mut purged = stayed.clone();
+    let late = at("2027-03-01T12:00:00.000Z");
+    assert_eq!(
+        crate::domain::log_purge::due(&mut purged, &late, false, None),
+        Vec::<Work>::new()
+    );
+    assert_eq!(record(&purged).cleaned_at, None, "never purged");
+
+    let clean = with(Vec::new());
+    assert!(
+        record(&clean).cleaned_at.is_some(),
+        "nothing stayed: closed"
+    );
 }
 
 /// The list of [`a_start_that_may_make_the_worktree_clears_the_ignored_list`].
@@ -1392,6 +1543,8 @@ fn a_skipped_items_clean_up_ends_its_step() {
 #[test]
 fn a_skip_while_a_planner_runs_cleans_up_its_worktree() {
     let (mut state, inbox) = running();
+    // The fixture's start named the Worker's worktree; a planner runs before any.
+    state.session_logs.clear();
     state
         .items
         .get_mut(&item_id(ITEM))
@@ -1418,4 +1571,44 @@ fn a_skip_while_a_planner_runs_cleans_up_its_worktree() {
         patch.state.unwrap().items[&item_id(ITEM)].step,
         Some(FlowStep::CleanUp)
     );
+}
+
+/// Residual I6 (Ruling R23): the user's answer to the last rating Question of acme-demo-15
+/// carries an attachment and, past the gate, starts the Item in the same commit. The start
+/// stages that answer's attachment folder, so the record of gh-15 names it in that commit:
+/// the record reads the answer as the commit leaves it (taken), as the start does.
+#[test]
+fn a_start_names_the_attachment_folder_of_the_answer_taken_in_its_commit() {
+    let (mut state, mut inbox) = waiting();
+    gate_passed(&mut state, &mut inbox);
+    let first = state.questions[&qid("acme-demo-15-1")].clone();
+    inbox.insert(
+        id("1793534400005-answer-a"),
+        taken_answer("acme-demo-15-1", &first, "Name"),
+    );
+    let last = &state.questions[&qid("acme-demo-15-2")];
+    let doc_id = id("1793534400006-answer-b");
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "answer", "question": "acme-demo-15-2", "questionAskedAt": last.asked_at(),
+        "answer": "Cards", "attachments": [{"id": "a1b2", "name": "log.txt",
+            "contentType": "text/plain", "sizeBytes": 12}],
+        "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert!(
+        patch.work.iter().any(|work| matches!(work,
+            Work::Dispatch { item, kind: StartKind::First, .. } if item.as_str() == ITEM)),
+        "{:?}",
+        patch.work
+    );
+    let after = patch.state.unwrap();
+    let record = after
+        .session_logs
+        .iter()
+        .find(|record| record.name == "gh-15")
+        .unwrap();
+    assert_eq!(record.stages, vec![doc_id.as_str()]);
 }

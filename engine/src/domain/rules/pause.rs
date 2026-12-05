@@ -82,6 +82,7 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::RunOwnReview { .. }
         | Work::ReviewPlan { .. }
         | Work::Qa { .. }
+        | Work::ServeQa { .. }
         | Work::RunQa { .. }
         | Work::Serve { .. }
         | Work::DesignCheck { .. }
@@ -116,6 +117,8 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         Work::Relay { .. }
         // Issue #84: the QA readiness check is a read.
         | Work::CheckQaReady { .. }
+        // A stop of the QA server (bounded resources, Task 11).
+        | Work::StopQa { .. }
         // User-flow P5: a clone and the trust at a connect the user made pass (D11, D12).
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }
@@ -181,6 +184,7 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         }
         Work::ReviewPlan { .. } => "reviews the plan",
         Work::Qa { .. } => "writes the QA plan",
+        Work::ServeQa { .. } => "starts the QA server",
         Work::RunQa { .. } => "runs automated QA",
         Work::DesignCheck { .. } => "checks the design",
         Work::Rate { .. } => "rates",
@@ -329,6 +333,12 @@ pub(crate) fn held_out(
     );
     let mut patch = super::ask_me::asked_out(state, inbox, now, patch);
     draft_words(state, inbox, now, &mut patch);
+    // Last: the work that is left goes out, so it is the work the record names (the record of
+    // what Jarvis makes is written in the commit that hands it out, before it runs). It reads
+    // the inbox as the commit leaves it, as the start does once the commit lands (residual
+    // I6): an answer this commit takes is a taken answer whose attachments the start stages.
+    let docs = super::with_patch_docs(inbox, &patch);
+    super::super::log_purge::made_by(state, &docs, &mut patch, now);
     patch
 }
 

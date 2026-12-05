@@ -364,11 +364,20 @@ export type RowPicks = ReadonlyMap<ItemId, RowPick>;
 /** "2 start now", "1 starts now". */
 const verb = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
+/** The footer's parts for the rows of `waiting` held for their machine's free `room` (bounded resources), one per machine. */
+function roomWaits(waiting: readonly Pick<StartRowView, "waits" | "host">[], room: "disk" | "memory"): string[] {
+  const held = waiting.filter((row) => row.waits === room);
+  return [...new Set(held.map((row) => row.host))].map((host) => {
+    const words = `free ${room}${host === null ? "" : ` on ${host}`}`;
+    return verb(held.filter((row) => row.host === host).length, `waits for ${words}`, `wait for ${words}`);
+  });
+}
+
 /**
  * Board 4.4's footer for Start N (every counted row, on the chips the engine set), from the engine's `startsNow` and
  * `waits` per row (Rulings R22 and R34: the engine checks the machine's free places, the one limit since issue #35, whether the machine
  * is up, the pause and the usage rules, P3 Task 7): how many start now, how many ask the user first (a question
- * first), how many wait and for what ("wait for a free agent", "wait: usage above
+ * first), how many wait and for what ("wait for a free agent", "wait for free disk on <machine>", "wait: usage above
  * <t> %" with the engine's threshold (`usageAbove`, Task 7b M1; "wait: usage" while its probe reads it), "wait: paused", "wait: <machine> is down", "wait for the repository's setup", or plainly "wait" for a hold
  * the engine names no reason for), how many resume when the user messages them (Ruling R37: Start starts no Worker for
  * one), how many follow their PR (nothing starts for one), and the agents at once of the machines the starts and the
@@ -404,6 +413,9 @@ export function startFooter(view: StartCardView, facts: Pick<StartFacts, "hosts"
     verb(count("setup"), "waits for the repository's setup", "wait for the repository's setup"),
     verb(count("cloning"), "waits for its clone", "wait for their clones"),
     verb(count("cloneFailed"), "waits: its clone failed", "wait: their clones failed"),
+    // Bounded resources: its machine's free disk or memory is under the floor, per machine.
+    ...roomWaits(waiting, "disk"),
+    ...roomWaits(waiting, "memory"),
     verb(count(null), "waits", "wait"),
   ].filter((part) => !part.startsWith("0 "));
   const resuming = counted.filter((row) => row.follows === null && row.resumes).length;

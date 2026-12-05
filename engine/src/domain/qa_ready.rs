@@ -19,7 +19,11 @@
 //!   while the Worker waits at its card: the same session is resumed with
 //!   [`relay::qa_wait_text`] and [`restart_words`] (issue #86's way: the Worker acts, commits
 //!   nothing and ends its turn with a short reply), the card [`QaReady::Restarting`]. That turn's
-//!   end ([`after_restart`]) checks again.
+//!   end ([`after_restart`]) checks again. A QA the engine serves (bounded resources, Task 11;
+//!   ruling R16) is restarted by the engine itself: no session turn, the line
+//!   [`ENGINE_RESTARTS`] and [`Work::ServeQa`] again (which stops the old server first); its
+//!   `QaServed` checks the card again (`rules::qa_served_again`). Only a saved session that
+//!   expired goes to the session then, with the engine's server left up.
 //!
 //! The check is a read: the pause, the usage hold and the write guard let it pass. Under the
 //! write guard a restart is the line [`WOULD_RESTART`] and nothing is sent.
@@ -53,6 +57,10 @@ pub(crate) const RESTARTING: &str = "restarting the QA server";
 
 /// The history line of a restart sent to the Worker.
 pub(crate) const RESTART_SENT: &str = "QA server restart sent";
+
+/// The history line of a restart of the QA server the engine runs (bounded resources, Task 11):
+/// the engine starts it again itself, and the card is checked once it listens.
+pub(crate) const ENGINE_RESTARTS: &str = "QA server restarts";
 
 /// The history line of a restart under the write guard: nothing is sent.
 pub(crate) const WOULD_RESTART: &str = "would restart the QA server";
@@ -448,8 +456,11 @@ pub fn restart_words(check: &QaReadyCheck, ready: Option<&QaReady>) -> String {
 /// Worker waits at its open QA card ([`WAITS_FOR_YOUR_QA`], `blocked`, a session, no turn in
 /// flight), the session resumed with [`relay::qa_wait_text`] and [`restart_words`], the Worker
 /// marked `answers_at_qa` (its reply ends at the card again), the card [`QaReady::Restarting`],
-/// `next` [`RESTARTING`] and the line [`RESTART_SENT`]. Under the write guard the line
-/// [`WOULD_RESTART`] and no work.
+/// `next` [`RESTARTING`] and the line [`RESTART_SENT`]. A QA server the engine runs (bounded
+/// resources, Task 11) is started again by the engine ([`Work::ServeQa`] on the card's port, the
+/// line [`ENGINE_RESTARTS`], the card [`QaReady::Restarting`], the Worker and `next` as they
+/// were), unless the card's verdict is an expired saved session, which the session renews with
+/// the server left up. Under the write guard the line [`WOULD_RESTART`] and no work.
 ///
 /// # Errors
 /// The note the command is taken with when nothing changes: no open card or no check
@@ -484,11 +495,33 @@ pub(crate) fn take_restart(
     if !waits || ready.as_ref().is_some_and(QaReady::in_flight) {
         return Err(WORKER_BUSY);
     }
-    let it = next.items.get_mut(item).ok_or(NO_CHECK)?;
+    // Bounded resources, Task 11 (ruling R16): the engine restarts the QA server it runs itself;
+    // only an expired saved session goes to the session, with the server left up.
+    let expired = matches!(ready, Some(QaReady::SessionExpired { .. }));
+    let by_engine = super::checks::engine_serves_qa(it) && !expired;
     if guarded {
-        it.add_line(now, WOULD_RESTART.to_owned());
+        next.items
+            .get_mut(item)
+            .ok_or(NO_CHECK)?
+            .add_line(now, WOULD_RESTART.to_owned());
         return Ok(Vec::new());
     }
+    if by_engine {
+        let setup = setup_of(state, inbox, it.repo.as_str());
+        let worker_port = it.worker.as_ref().and_then(|worker| worker.port);
+        let port = super::qa_port::port_of_qa(&setup, &env.url, worker_port).ok_or(NO_CHECK)?;
+        let work = super::qa_port::serve_qa_work(item, it, &env.sha, port, &setup.server_env.value)
+            .ok_or(NO_CHECK)?;
+        next.items
+            .get_mut(item)
+            .ok_or(NO_CHECK)?
+            .add_line(now, ENGINE_RESTARTS.to_owned());
+        if let Some(question) = next.questions.get_mut(id) {
+            set_ready(question, QaReady::Restarting { at: now.clone() });
+        }
+        return Ok(vec![work]);
+    }
+    let it = next.items.get_mut(item).ok_or(NO_CHECK)?;
     let mut text = format!(
         "{}\n\n{}",
         relay::qa_wait_text(&env.url, &env.sha),

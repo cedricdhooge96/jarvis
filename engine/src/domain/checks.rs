@@ -55,8 +55,23 @@ pub const CHECKS_AGAIN: &str = "retried from the HUD: checks again";
 /// How many paths with changes not committed a commit fix round names.
 pub const DIRTY_PATHS: usize = 20;
 
-/// The lead of the line a `qa-serve:` message writes: "qa-serve sent at <sha12>".
+/// The lead of the line a `qa-serve:` message writes: "qa-serve sent at <sha12>". Since the
+/// engine runs the QA server (bounded resources, Task 11) only an old store holds it for the
+/// QA's first serve.
 pub const QA_SERVE_SENT: &str = "qa-serve sent at ";
+
+/// The lead of the line of an engine's QA server that did not start again (an engine restart,
+/// a restart from the QA card) while its Item is still in its QA: "the QA server did not start
+/// again: <reason>".
+pub const QA_SERVER_NOT_AGAIN: &str = "the QA server did not start again: ";
+
+/// The lead of the line the answer of a QA card writes while the engine runs the QA server
+/// (bounded resources Task 11, ruling R19): "QA answered at <sha12>" ([`qa_answered_line`]).
+pub const QA_ANSWERED: &str = "QA answered at ";
+
+/// The lead of the line the engine's QA server start writes: "QA server starts at <sha12>"
+/// ([`qa_server_line`]).
+pub const QA_SERVER_STARTS: &str = "QA server starts at ";
 
 /// An Item's `next` when the write guard held the checks' next step (a fix round's resume, a
 /// `qa-serve:` message): the checks no longer run, and a `retry` once the guard is off runs
@@ -359,16 +374,112 @@ fn result_sha(line: &str) -> Option<String> {
     }
 }
 
-/// Whether `item` is in its QA (Ruling R28): a `qa-serve:` message went to its Worker
-/// ([`qa_serve_line`]) since its newest `READY:` end. Only then is a `QA:` end a QA end; one
-/// that comes without it (an old prompt, an old store) reads as `READY:` at its commit.
+/// Whether `line` begins an Item's QA: the engine's QA server start ([`qa_server_line`]), or a
+/// `qa-serve:` message to its Worker ([`qa_serve_line`], an old store's).
+#[must_use]
+pub fn is_qa_serve_line(line: &str) -> bool {
+    line.starts_with(QA_SERVER_STARTS) || line.starts_with(QA_SERVE_SENT)
+}
+
+/// Whether `item` is in its QA (Ruling R28): the engine started its QA server, or a `qa-serve:`
+/// message went to its Worker ([`is_qa_serve_line`]), since its newest `READY:` end. Only then
+/// is a `QA:` line a QA line; a Worker's `QA:` end that comes without it (an old prompt, an old
+/// store) reads as `READY:` at its commit.
 #[must_use]
 pub fn qa_serving(item: &Item) -> bool {
     item.history
         .values()
         .rev()
-        .find(|line| line.starts_with(QA_SERVE_SENT) || line.starts_with("ready at "))
-        .is_some_and(|line| line.starts_with(QA_SERVE_SENT))
+        .find(|line| is_qa_serve_line(line) || line.starts_with("ready at "))
+        .is_some_and(|line| is_qa_serve_line(line))
+}
+
+/// Whether the engine runs `item`'s QA server for its QA now (bounded resources, Task 11): its
+/// newest QA start since its newest `READY:` is the engine's ([`qa_server_line`]), not a
+/// `qa-serve:` message to its Worker (an old store's).
+#[must_use]
+pub fn engine_serves_qa(item: &Item) -> bool {
+    item.history
+        .values()
+        .rev()
+        .find(|line| is_qa_serve_line(line) || line.starts_with("ready at "))
+        .is_some_and(|line| line.starts_with(QA_SERVER_STARTS))
+}
+
+/// The commit `item` waits at for its QA server (bounded resources, Task 11): while its `next`
+/// is [`super::relay::WAITS_FOR_QA_PLAN`] (the HUD's WORKING · QA PLAN: Jarvis prepares the QA)
+/// and its newest QA line since its newest `READY:` is the engine's start
+/// ([`qa_server_line`]), with no `QA:` line after it; none at any other time.
+#[must_use]
+pub fn qa_server_starts_at(item: &Item) -> Option<&str> {
+    if item.next.as_deref() != Some(super::relay::WAITS_FOR_QA_PLAN) {
+        return None;
+    }
+    item.history
+        .values()
+        .rev()
+        .find(|line| {
+            is_qa_serve_line(line) || line.starts_with("ready at ") || line.starts_with("QA: ")
+        })?
+        .strip_prefix(QA_SERVER_STARTS)
+}
+
+/// The `QA: <url> @ <sha>` line the engine's QA server wrote for `item`'s QA now (bounded
+/// resources, Task 11): its newest QA line since its newest `READY:` is a `QA:` line, after the
+/// engine's start ([`engine_serves_qa`]); its URL and commit. None at any other time (the start
+/// still runs, a session's `qa-serve:`, a newer `READY:`, the card's answer: [`qa_answered`]).
+#[must_use]
+pub fn engine_qa_line(item: &Item) -> Option<(String, String)> {
+    let newest = item.history.values().rev().find(|line| {
+        is_qa_serve_line(line)
+            || line.starts_with("ready at ")
+            || line.starts_with("QA: ")
+            || line.starts_with(QA_ANSWERED)
+    })?;
+    if !newest.starts_with("QA: ") || !engine_serves_qa(item) {
+        return None;
+    }
+    super::qa::qa_line_of(item)
+}
+
+/// The line of the QA card's answer at `sha` while the engine runs the QA server: "QA answered
+/// at <sha12>".
+#[must_use]
+pub fn qa_answered_line(sha: &str) -> String {
+    format!("{QA_ANSWERED}{}", sha12(sha))
+}
+
+/// Whether `item`'s QA card was answered (ruling R19): its newest QA line since its newest
+/// `READY:` is the answer's ([`qa_answered_line`]), so the engine's QA server is no longer
+/// wanted. A new round's start (its next `READY:`, then [`qa_server_line`]) ends it.
+#[must_use]
+pub fn qa_answered(item: &Item) -> bool {
+    item.history
+        .values()
+        .rev()
+        .find(|line| {
+            is_qa_serve_line(line) || line.starts_with("ready at ") || line.starts_with(QA_ANSWERED)
+        })
+        .is_some_and(|line| line.starts_with(QA_ANSWERED))
+}
+
+/// The line of the engine's QA server start at `sha`: "QA server starts at <sha12>".
+#[must_use]
+pub fn qa_server_line(sha: &str) -> String {
+    format!("{QA_SERVER_STARTS}{}", sha12(sha))
+}
+
+/// The address of the QA server the engine started on `port`, as the QA card names it.
+#[must_use]
+pub fn qa_server_url(port: u16) -> String {
+    format!("http://localhost:{port}/")
+}
+
+/// The reason of the block of an Item whose QA server did not start: "the QA server did not
+/// start: <reason>".
+#[must_use]
+pub fn qa_server_failed(reason: &str) -> String {
+    format!("the QA server did not start: {reason}")
 }
 
 /// Whether `item`'s history holds a `QA:` line at `sha` (its QA was asked at that commit): a

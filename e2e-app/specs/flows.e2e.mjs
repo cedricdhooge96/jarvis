@@ -282,9 +282,10 @@ describe("flows in the app: a step off, an own step that stops the PR, RETRY, Qu
     await waitUntil(() => history(FEATURE_ITEM).some((line) => line.includes("the flow was read again")), { timeout: 60_000, message: "#51's flow read again" });
     await waitUntil(() => history(FEATURE_ITEM).some((line) => line.startsWith(`${OWN_NAME} passed at `)), { timeout: 60_000, message: `${OWN_NAME} passed` });
 
-    // Feature's QA is on and acme/demo has a dev server: the control of the Quick fix case below. The session is
-    // asked to serve the commit, and the QA card asks.
-    await waitUntil(() => resumesLed("gh-51", "qa-serve").length === 1, { timeout: 90_000, message: "gh-51's qa-serve message" });
+    // Feature's QA is on and acme/demo has a dev server: the control of the Quick fix case below. The engine
+    // serves the commit itself (bounded resources Task 11: no qa-serve message), and the QA card asks.
+    await waitUntil(() => history(FEATURE_ITEM).some((line) => line.startsWith("QA server starts at ")), { timeout: 90_000, message: "#51's QA server" });
+    expect(resumesLed("gh-51", "qa-serve")).toEqual([]);
     const [qa] = await waitUntil(() => openOf("qa", FEATURE_ITEM)[0], { timeout: 90_000, message: "#51's QA card" });
     await passQa(qa);
 
@@ -349,10 +350,11 @@ describe("flows in the app: a step off, an own step that stops the PR, RETRY, Qu
     const [[start]] = startCards(batch.batch);
     await pressStart(start, "start");
 
-    // Its PR opens with no QA: acme/demo has a dev server (the Feature control #51 above got its qa-serve and its QA
-    // card), and Quick fix's step 10 is off.
+    // Its PR opens with no QA: acme/demo has a dev server (the Feature control #51 above got its QA server and its
+    // QA card), and Quick fix's step 10 is off.
     const opened = await waitForItem(QUICK_FIX_ITEM, (item) => item.class === "in-review" && item.pr?.number, { timeout: 120_000, message: "#70's PR" });
     expect(resumesLed("gh-70", "qa-serve")).toEqual([]);
+    expect(history(QUICK_FIX_ITEM).some((line) => line.startsWith("QA server starts at "))).toBe(false);
     expect(claudeLog().some(({ stdin }) => (stdin ?? "").startsWith("Write the manual QA plan for GitHub issue #70 "))).toBe(false);
     expect(Object.values(store().hud.questions).filter((question) => question.kind === "qa" && question.item === QUICK_FIX_ITEM)).toEqual([]);
     const number = opened.pr.number;

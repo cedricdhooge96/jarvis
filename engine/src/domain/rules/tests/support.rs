@@ -1290,3 +1290,13 @@ pub(super) fn flows_set_before_the_start(
     }
     state
 }
+
+/// The stop of acme-demo-15's session that its turn end adds (bounded resources, Task 12): a
+/// `READY:`, `QUESTION:`, `FIXED:` or `BLOCKED:` end lands with it beside its other work.
+pub(super) fn turn_end_stop() -> Work {
+    Work::Stop {
+        item: item_id("acme-demo-15"),
+        id: "fake-acme-demo-15".to_owned(),
+        then: None,
+    }
+}

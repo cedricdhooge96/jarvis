@@ -129,7 +129,7 @@ fn is_job_state(rest: &Path) -> bool {
 
 /// `path` with its longest existing ancestor canonical and the rest as it is: a path that
 /// does not exist (yet) compares as the folder it would be in.
-fn resolve(path: &Path) -> PathBuf {
+pub(super) fn resolve(path: &Path) -> PathBuf {
     let mut rest: Vec<OsString> = Vec::new();
     let mut base = path;
     loop {

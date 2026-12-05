@@ -6,7 +6,7 @@ use ts_rs::TS;
 use super::HudState;
 use super::flow::FlowChange;
 use super::host::HostName;
-use super::ids::{BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
+use super::ids::{AssetId, BatchId, FlowId, InboxId, ItemId, QuestionId, Timestamp};
 use super::inbox::Attachment;
 use super::plan_card::PlanCard;
 use super::pr_facts::MergeMethod;
@@ -372,9 +372,8 @@ pub struct StartRow {
 /// (`StartRow.waits`), an Item's hold (`ItemView.waits`) and a line of "What holds work now"
 /// (`HoldLine.wait`). The HUD says each in its own words: board 0.1's HELD reason (NO FREE
 /// MACHINE for `agent` and `machineDown`, USAGE, PAUSED, SETUP, AGENTS OFF, TWO ACCOUNTS,
-/// CLONING) and the start card's footer.
-// Not in the doc above (it is the exported TS type's text, pinned by protocol 11's bindings hash):
-// `CloneFailed` is the HUD's CLONE FAILED (P5-R39), so the list is CLONING, CLONE FAILED.
+/// CLONING, CLONE FAILED, OTHER PERSON, DISK FULL for `disk`, LOW MEMORY for `memory`, BUILD
+/// PLACE for `buildPlace`, MODEL PLACE for `callPlace`) and the start card's footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -403,6 +402,19 @@ pub enum StartWait {
     /// Its open work is other people's (issue #30): an In Review Item with no open PR that
     /// closes it, assigned to others only, waits on them.
     Person,
+    /// Its machine's free disk is under the floor (bounded resources): the HUD's DISK FULL.
+    /// New work waits; running work goes on.
+    Disk,
+    /// Its machine's free memory is under the floor, or its memory pressure is high: the HUD's
+    /// LOW MEMORY. New work waits; running work goes on.
+    Memory,
+    /// Every build place of its machine is in use (bounded resources,
+    /// `HostSettings.buildsAtOnce`: checks, own commands, automated QA runs and busy Workers):
+    /// the HUD's BUILD PLACE. The build waits; running work goes on.
+    BuildPlace,
+    /// Every model place of its machine is in use (bounded resources,
+    /// `HostSettings.callsAtOnce`: one-shot model calls): the HUD's MODEL PLACE. The call waits.
+    CallPlace,
 }
 
 /// Something Jarvis asks the user.
@@ -854,6 +866,21 @@ impl Question {
             | Self::Design { item, .. }
             | Self::FlowFile { item, .. } => item.as_ref(),
         }
+    }
+
+    /// Whether the question names the asset `id`: an automated QA run's screenshot of one of a
+    /// `qa` card's tests. The store keeps such an asset ([`crate::store::Store::collect_assets`]).
+    #[must_use]
+    pub(crate) fn names_asset(&self, id: &AssetId) -> bool {
+        let Self::Qa { tests, .. } = self else {
+            return false;
+        };
+        tests.iter().any(|test| {
+            test.automated
+                .as_ref()
+                .and_then(|run| run.screenshot.as_ref())
+                .is_some_and(|shot| &shot.id == id)
+        })
     }
 
     /// The repository, only on a question without an Item (`""` for a Run question).

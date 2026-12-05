@@ -49,11 +49,11 @@ pub(crate) fn agents_inbox(
     inbox
 }
 
-/// The rows of the dev-server tests: `node server.mjs` on port 4100, its Workers' ports from
+/// The rows of the dev-server tests: `node server.mjs --port 4100` (its port named, so the engine serves its QA), its Workers' ports from
 /// `worker_ports`.
 pub(crate) fn dev_rows(worker_ports: u16) -> serde_json::Value {
     serde_json::json!({
-        "devServer": {"command": "node server.mjs", "port": 4100, "workerPorts": worker_ports}
+        "devServer": {"command": "node server.mjs --port 4100", "port": 4100, "workerPorts": worker_ports}
     })
 }
 

@@ -511,6 +511,65 @@ const USAGE_RULES_DOC = {
     note: null,
 };
 
+/** A folder of the parity state's worktrees: invented paths, under `/home/user`. */
+const worktreeOf = (repo, name) => `/home/user/src/${repo}/.claude/worktrees/${name}`;
+
+/**
+ * Board 3.13's resource panel (bounded resources, Task 14): what the sweep found on each machine (the snapshot's
+ * `resources`), in the board's shapes on the parity state's Items: this machine with a thing in each group, a kept
+ * worktree and a leftover; `build-box` read, with one kept worktree and no Docker; `nas` unknown since yesterday.
+ */
+function parityResources() {
+    const readAt = iso(-19 * MINUTE);
+    return [
+        {
+            kind: "known",
+            host: HERE,
+            readAt,
+            sessions: [
+                { item: "acme-demo-12", name: "gh-12", state: "working" },
+                { item: "acme-demo-116", name: "gh-116", state: "working" },
+            ],
+            worktrees: [
+                { item: "acme-demo-12", name: "gh-12", path: worktreeOf("demo", "gh-12"), mb: 1400 },
+                { item: "acme-demo-116", name: "gh-116", path: worktreeOf("demo", "gh-116"), mb: 900 },
+                { item: "acme-demo-206", name: "gh-206", path: worktreeOf("demo", "gh-206"), mb: 2300, keptDays: 16 },
+            ],
+            ports: [
+                { port: 5173, kind: "devServer", item: "acme-demo-116" },
+                { port: 5180, kind: "qaServer", item: "acme-demo-12" },
+            ],
+            processes: [
+                { item: "acme-demo-116", name: "gh-116", pid: 48211, program: "node" },
+                { item: "acme-demo-12", name: "gh-12", pid: 48390, program: "npm" },
+            ],
+            docker: "read",
+            containers: [{ item: "acme-demo-12", name: "gh-12", container: "demo-db-1", image: "postgres", state: "running" }],
+            unnamed: [
+                { kind: "worktree", path: worktreeOf("demo", "gh-7"), mb: 600 },
+                { kind: "session", name: "gh-7", state: "stopped" },
+            ],
+            leftovers: [
+                { item: "acme-demo-108", name: "gh-108", repo: "acme/demo", endedDays: 2, path: worktreeOf("demo", "gh-108"), worktreeRead: true, mb: 800, sessions: [], stages: [], processes: [], containers: [] },
+            ],
+        },
+        {
+            kind: "known",
+            host: "build-box",
+            readAt,
+            sessions: [],
+            worktrees: [{ item: "acme-api-31", name: "gh-31", path: worktreeOf("api", "gh-31"), mb: 3100, keptDays: 21 }],
+            ports: [],
+            processes: [],
+            docker: "absent",
+            containers: [],
+            unnamed: [],
+            leftovers: [],
+        },
+        { kind: "unknown", host: "nas", lastRead: iso(-(16 * 60 - 2) * MINUTE) },
+    ];
+}
+
 /**
  * The parity state (user-flow MVP plan, Task 13): one Item per state of board 0.1, in the board's order, and the
  * Questions that make its asks; `ui/e2e/parity.spec.ts` photographs each cell and card. MACHINE DOWN needs the
@@ -891,6 +950,8 @@ function parity() {
             b2: { decisions: { starts: 9, plans: 5, qa: 4, merges: 3, medianWaitSecs: 360 }, sessions: 11, escalations: 2, usage: { fiveHour: 71, weekRise: 18 }, leftBehind: [] },
             b3: { decisions: { starts: 1, plans: 0, qa: 1, merges: 1, medianWaitSecs: 240 }, sessions: 3, escalations: 1, usage: { fiveHour: 64, weekRise: 9 }, leftBehind: ["~/worktrees/gh-37"] },
         },
+        // Board 3.13: what the sweep found on each machine.
+        resources: parityResources(),
         // #13's start is in flight on this machine, D7's #125's on `Build box` (sent, its row not shown).
         startsInFlight: ["acme-demo-13", "acme-demo-125"],
         // Issue #102: the agents poll read the sessions of the WORKING cells: #21's planner sits idle (its turn ended at the
