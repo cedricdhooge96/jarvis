@@ -437,8 +437,13 @@ test.describe("at 1440 × 900", () => {
   test("an empty workspace's Settings: no batch, no repository", async ({ page }) => {
     await openHud(page, "empty", "desktop");
     await openSettings(page, "limits");
-    // Board 5.16 (P3 Task 17): this machine's agents at once, the meters unknown with no usage read, nothing held.
-    await expect(dialogOf(page).locator("[data-part=limits] [role=spinbutton]")).toHaveCount(1);
+    // Board 5.16 (P3 Task 17; bounded resources Task 10): this machine's agents, builds and model calls at once,
+    // the meters unknown with no usage read, nothing held.
+    const steppers = dialogOf(page).locator("[data-part=limits] [role=spinbutton]");
+    await expect(steppers).toHaveCount(3);
+    for (const name of ["agents at once", "builds at once", "model calls at once"]) {
+      await expect(dialogOf(page).locator("[data-part=limits]").getByRole("spinbutton", { name })).toHaveCount(1);
+    }
     await expect(dialogOf(page).locator("[data-part=limits] [role=meter]").first()).toHaveAttribute("aria-valuetext", "unknown");
     await expect(dialogOf(page).locator("[data-part=holds-now]")).toContainText("Nothing holds work now.");
     await expect(dialogOf(page).locator("[data-part=run-cap]")).toHaveCount(0);
