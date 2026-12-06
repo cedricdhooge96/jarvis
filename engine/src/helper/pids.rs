@@ -628,6 +628,7 @@ mod tests {
         assert!(!state.path().join("x.json").exists());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_start_is_field_22_after_the_last_parenthesis() {
         // Field 2 holds spaces and parentheses; fields 3 to 21 are `S` and 18 numbers.
