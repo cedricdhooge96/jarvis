@@ -5,12 +5,13 @@ name: helpers
 # `jarvis-engine-<target>` to the release `tag`, which the caller made (a draft) before calling.
 # Two callers: app.yml on a push to main (`helpers-v<engine version>`, which `stage-engine.mjs`
 # downloads under JARVIS_HELPERS_FROM_RELEASE=1), and release.yml (`v<app version>`, built from the
-# tag's commit, design call 1, downloaded under JARVIS_HELPERS_FROM_RELEASE=v<app version>). Each
-# build is checked against the engine's version of this commit, read here: the tag says the app's
-# version on the release path, not the engine's. A caller grants `contents: write`. An upload to an
-# app release (a tag `v*`) runs ci/release/draft-guard.mjs first: the tag must still name this
-# run's commit and the release must still be a draft. A `helpers-v*` draft has no tag; it takes
-# each main push's builds.
+# tag's commit, the input `sha`, design call 1, downloaded under
+# JARVIS_HELPERS_FROM_RELEASE=v<app version>). Each build is checked against the engine's version
+# of this commit, read here: the tag says the app's version on the release path, not the engine's.
+# A caller grants `contents: write`. An upload to an app release (a tag `v*`) runs
+# ci/release/draft-guard.mjs first: the tag must still name the release's commit (`RELEASE_SHA`),
+# the checkout must be it, and the release must still be a draft. A `helpers-v*` draft has no tag;
+# it takes each main push's builds.
 on:
   workflow_call:
     inputs:
@@ -18,6 +19,10 @@ on:
         description: The release the four builds are uploaded to (it must exist)
         type: string
         required: true
+      sha:
+        description: The commit to build (default the run's own, github.sha)
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -25,6 +30,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Never empty: app.yml passes no `sha`, and the guard refuses an unset RELEASE_SHA.
+  RELEASE_SHA: ${{ inputs.sha || github.sha }}
 
 defaults:
   run:
@@ -40,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
 
       - name: musl-tools, zig and cargo-zigbuild
@@ -112,6 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
 
       - name: Install the Rust toolchain

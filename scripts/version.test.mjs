@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { bump, check } from "./version.mjs";
+import { bump, check, next } from "./version.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repoRoot, "scripts", "version.mjs");
@@ -147,6 +147,32 @@ test("bump compares versions as numbers", () => {
   const root = copyAt010();
   bump(root, "0.10.0");
   assert.throws(() => bump(root, "0.9.0"), /not above 0\.10\.0/);
+});
+
+test("next counts a patch, a minor and a major from the committed version", () => {
+  const root = copyAt010();
+  bump(root, "1.2.3");
+  assert.equal(next(root, "patch"), "1.2.4");
+  assert.equal(next(root, "minor"), "1.3.0");
+  assert.equal(next(root, "major"), "2.0.0");
+  const run = cli("next", "minor", "--root", root);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, "1.3.0\n", "stdout holds the version alone, for a script to read");
+});
+
+test("next refuses a kind it does not know", () => {
+  const root = copyAt010();
+  for (const kind of ["none", "1.2.3", "Patch", ""]) assert.throws(() => next(root, kind), /patch, minor or major/, kind);
+  const run = cli("next", "build", "--root", root);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /patch, minor or major/);
+});
+
+test("next refuses when the three files disagree", () => {
+  const root = copyAt010();
+  const lock = join(root, "Cargo.lock");
+  writeFileSync(lock, replaceOnce(readFileSync(lock, "utf8"), `name = "jarvis-shell"\nversion = "0.1.0"`, `name = "jarvis-shell"\nversion = "0.0.9"`));
+  assert.throws(() => next(root, "patch"), /Cargo\.lock: 0\.0\.9/);
 });
 
 test("a command it does not know is a usage error", () => {

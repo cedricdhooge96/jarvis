@@ -148,25 +148,90 @@ test("only_a_job_that_starts_the_page_may_start_workflows", () => {
 });
 
 // Task 14 review I1 (D18): the app updates with no token, so a release whose update repository
-// does not answer a read with no token would strand every installed app. `prepare` checks it
-// before anything is tagged or built, and before a release names another repository, that
-// repository's published release (D18 condition 3: Task 19 Step 4 before Step 6).
+// does not answer a read with no token would strand every installed app. The first job, `bump`,
+// checks it before anything is pushed, tagged or built, and before a release names another
+// repository, that repository's published release (D18 condition 3: Task 19 Step 4 before Step 6).
 test("the_release_checks_its_update_repository_with_no_token_before_it_builds", () => {
   const text = WORKFLOWS.find((workflow) => workflow.name === "release.yml").text;
-  const prepare = jobs(text).get("prepare");
-  const steps = prepare.split(/\n(?= {6}- )/);
+  const all = jobs(text);
+  const bump = all.get("bump");
+  const steps = bump.split(/\n(?= {6}- )/);
   const at = steps.findIndex((step) => /name: The update repository answers with no token/.test(step));
-  assert.ok(at >= 0, "prepare has the step");
+  assert.ok(at >= 0, "bump has the step");
   const step = steps[at];
   const later = steps.slice(at + 1).join("\n");
-  assert.match(later, /Create the tag/, "it runs before the tag, the draft and every build job (all need prepare)");
-  assert.ok(!/Create the tag|gh release create/.test(steps.slice(0, at).join("\n")), "nothing is written before it");
+  assert.match(later, /node ci\/release\/bump\.mjs/, "it runs before the push to main");
+  assert.ok(!/bump\.mjs|git push|Create the tag|gh release create/.test(steps.slice(0, at).join("\n")), "nothing is written before it");
+  assert.ok(!/^ {4}needs:/m.test(bump), "bump is the first job");
+  assert.match(all.get("prepare"), /^ {4}needs: bump$/m, "the tag, the draft and every build job come after it (all need prepare)");
   assert.match(step, /curl [^\n]*"https:\/\/api\.github\.com\/repos\/\$repo"/);
   assert.match(step, /curl [^\n]*"https:\/\/api\.github\.com\/repos\/\$repo\/releases\/latest"/);
   assert.match(step, /\[ "\$repo" != "\$GITHUB_REPOSITORY" \]/, "the release check only for another repository");
   assert.match(step, /repo="\$JARVIS_UPDATE_REPO"/);
   for (const token of [/-H\b|--header/, /[Aa]uthorization/, /GH_TOKEN|GITHUB_TOKEN|github\.token|secrets\./, /\bgh /, /-u\b|--user\b|--netrc/]) {
     assert.ok(!token.test(step), `the step sends no token (${token})`);
+  }
+});
+
+// GitHub gives `needs.<job>.outputs` an empty string in a job that does not list `<job>` in its
+// `needs`, with no error; an empty checkout `ref` then checks out `GITHUB_SHA`.
+test("a job reads only the outputs of the jobs it needs", () => {
+  for (const { name, text } of WORKFLOWS) {
+    for (const [job, block] of jobs(text)) {
+      const needs = needsIn(block);
+      for (const [, read] of block.matchAll(/needs\.([A-Za-z0-9_-]+)\.outputs/g)) {
+        assert.ok(needs.includes(read), `${name}: ${job} reads needs.${read} without needing ${read}`);
+      }
+    }
+  }
+});
+
+// A missed checkout or guard would build the old version under the new tag, with no error.
+test("the_release_builds_the_bump_jobs_commit_everywhere", () => {
+  const release = jobs(WORKFLOWS.find((workflow) => workflow.name === "release.yml").text);
+  assert.match(release.get("bump"), /^ {6}sha: \$\{\{ steps\.commit\.outputs\.sha \}\}$/m);
+  assert.match(release.get("prepare"), /^ {6}sha: \$\{\{ needs\.bump\.outputs\.sha \}\}$/m, "prepare passes the commit on");
+  let checkouts = 0;
+  let guarded = 0;
+  for (const [job, block] of release) {
+    if (job === "bump") continue;
+    assert.ok(!/GITHUB_SHA|github\.sha/.test(block), `release.yml: ${job} reads GITHUB_SHA, the commit before the bump`);
+    const from = job === "prepare" ? "needs.bump.outputs.sha" : "needs.prepare.outputs.sha";
+    for (const step of block.split(/\n(?= {6}- )/).filter((step) => /uses: actions\/checkout@/.test(step))) {
+      checkouts += 1;
+      assert.ok(step.includes(`ref: \${{ ${from} }}`), `release.yml: ${job}'s checkout names ${from}`);
+    }
+    if (/draft-guard\.mjs/.test(block)) {
+      guarded += 1;
+      assert.ok(block.includes(`RELEASE_SHA: \${{ ${from} }}`), `release.yml: ${job} runs draft-guard without RELEASE_SHA from ${from}`);
+    }
+  }
+  assert.equal(checkouts, 5, "prepare, the three bundle jobs and publish check out");
+  assert.equal(guarded, 5, "prepare, the three bundle jobs and publish run the guard");
+  assert.match(release.get("prepare"), /-f sha="\$RELEASE_SHA"/, "the tag goes on the release's commit");
+  assert.match(release.get("helpers"), /^ {6}sha: \$\{\{ needs\.prepare\.outputs\.sha \}\}$/m, "the helpers build it too");
+
+  const helpers = WORKFLOWS.find((workflow) => workflow.name === "helpers.yml").text;
+  assert.match(helpers, /^ {2}RELEASE_SHA: \$\{\{ inputs\.sha \|\| github\.sha \}\}$/m);
+  const helperCheckouts = helpers.split(/\n(?= {6}- )/).filter((step) => /uses: actions\/checkout@/.test(step));
+  assert.equal(helperCheckouts.length, 2);
+  for (const step of helperCheckouts) assert.ok(step.includes("ref: ${{ inputs.sha || github.sha }}"), step);
+});
+
+test("the_release_dispatch_bumps_and_pushes_a_fast_forward_only", () => {
+  const text = WORKFLOWS.find((workflow) => workflow.name === "release.yml").text;
+  assert.match(text, /^ {6}bump:\n(?: {8}.*\n)*? {8}type: choice\n {8}options: \[minor, patch, major, none\]\n {8}default: minor$/m);
+  assert.match(text, /^ {6}version:\n(?: {8}.*\n)*? {8}type: string$/m);
+  assert.match(text, /^ {6}skip_app_check:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false$/m);
+  const bump = jobs(text).get("bump");
+  assert.match(bump, /^ {6}actions: read$/m, "it lists main's app runs");
+  assert.match(bump, /^ {6}contents: write$/m, "it pushes the version commit");
+  assert.match(bump, /node ci\/release\/bump\.mjs/);
+  assert.ok(!/--force|push -f|persist-credentials: true/.test(bump), "no force push and no credentials left in .git/config");
+  for (const [job, block] of jobs(text)) {
+    for (const line of block.split("\n").filter((line) => /\$\{\{ inputs\./.test(line))) {
+      assert.match(line, /^ {10}[A-Z_]+: \$\{\{ inputs\.[a-z_]+ \}\}$/, `release.yml: ${job} passes an input through env only: ${line.trim()}`);
+    }
   }
 });
 
