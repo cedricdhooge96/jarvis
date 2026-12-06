@@ -139,7 +139,7 @@ test("JARVIS_ACCEPTANCE: the removed modes (1, fake, workers, p2, p3, p4) are re
     assert.notEqual(run.status, 0, mode);
     assert.match(run.stderr, /JARVIS_ACCEPTANCE is agents/, mode);
   }
-  for (const mode of ["agents", "merge", "merge-fake", "ssh", "ssh-fake", "p5"]) {
+  for (const mode of ["agents", "merge", "merge-fake", "ssh", "ssh-fake", "p5", "resources"]) {
     const run = configWith(mode);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(JSON.parse(run.stdout), mode);
@@ -273,9 +273,11 @@ test("the on-demand specs run only under their own JARVIS_ACCEPTANCE", () => {
   const ssh = "./specs/acceptance-ssh.e2e.mjs";
   const agents = "./specs/acceptance-agents.e2e.mjs";
   const p5 = "./specs/acceptance-p5.e2e.mjs";
-  const all = [agents, merge, ssh, p5];
+  const resources = "./specs/acceptance-resources.e2e.mjs";
+  const all = [agents, merge, ssh, p5, resources];
   assert.deepEqual(excludedSpecs(undefined), all);
-  assert.deepEqual(excludedSpecs("agents"), [merge, ssh, p5]);
+  assert.deepEqual(excludedSpecs("agents"), [merge, ssh, p5, resources]);
+  assert.deepEqual(excludedSpecs("resources"), all.filter((spec) => spec !== resources), "resources runs the resources check alone");
   for (const mode of ["ssh", "ssh-fake"]) {
     assert.deepEqual(excludedSpecs(mode), all.filter((spec) => spec !== ssh), mode);
   }

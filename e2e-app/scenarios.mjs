@@ -176,8 +176,14 @@ const MOVED_ROWS = ["mergeMethod", "mergeAsk", "planWhen", "cherryPick", "design
  * `support.mjs`), each of those repositories has one taken `flows` doc of that layer (user-flow P4, D1): the step
  * values a scenario sets, as the Flows tab's Apply would have set them before the session.
  */
-function storeWithLocalHost({ claudePath = null, ghPath, cloneRoots, agentsAtOnce }, rows = null, { repos = confirmedRepos(rows), flows = null } = {}) {
-  const settings = { claudePath, ghPath, cloneRoots, ...(agentsAtOnce === undefined ? {} : { agentsAtOnce }) };
+function storeWithLocalHost({ claudePath = null, ghPath, cloneRoots, agentsAtOnce, buildsAtOnce }, rows = null, { repos = confirmedRepos(rows), flows = null } = {}) {
+  const settings = {
+    claudePath,
+    ghPath,
+    cloneRoots,
+    ...(agentsAtOnce === undefined ? {} : { agentsAtOnce }),
+    ...(buildsAtOnce === undefined ? {} : { buildsAtOnce }),
+  };
   const local = { name: LOCAL_HOST, kind: { type: "local" }, settings };
   // Setup passed (user-flow P5, D1): the first launch is the first-launch spec's alone. A schema 3 store keeps a
   // workspace it holds through the migrations (checked against the engine, Task 16).
@@ -215,9 +221,9 @@ const TEST_SETUP = { reviewers: { kind: "logins", logins: ["reviewer-a"] } };
  * entry's writable repository) with the entry's `agentsAtOnce` (1 to 4): the cost guard that replaces the caps.
  */
 export const ACCEPTANCE = process.env.JARVIS_ACCEPTANCE || undefined;
-if (ACCEPTANCE !== undefined && !["agents", "merge", "merge-fake", "ssh", "ssh-fake", "p5"].includes(ACCEPTANCE)) {
+if (ACCEPTANCE !== undefined && !["agents", "merge", "merge-fake", "ssh", "ssh-fake", "p5", "resources"].includes(ACCEPTANCE)) {
   throw new Error(
-    `JARVIS_ACCEPTANCE is agents (the real Agents' try), merge (the merge try on the test project), merge-fake (on the fakes), p5 (the real P5 try), ssh (the real ssh try) or ssh-fake (on the stub ssh), not ${JSON.stringify(ACCEPTANCE)}`,
+    `JARVIS_ACCEPTANCE is agents (the real Agents' try), merge (the merge try on the test project), merge-fake (on the fakes), p5 (the real P5 try), resources (the bounded-resources check on the fakes), ssh (the real ssh try) or ssh-fake (on the stub ssh), not ${JSON.stringify(ACCEPTANCE)}`,
   );
 }
 
@@ -234,6 +240,7 @@ export function excludedSpecs(mode) {
     ...(mode === "merge" || mode === "merge-fake" ? [] : ["./specs/acceptance-merge.e2e.mjs"]),
     ...(mode === "ssh" || mode === "ssh-fake" ? [] : ["./specs/acceptance-ssh.e2e.mjs"]),
     ...(mode === "p5" ? [] : ["./specs/acceptance-p5.e2e.mjs"]),
+    ...(mode === "resources" ? [] : ["./specs/acceptance-resources.e2e.mjs"]),
   ];
 }
 
@@ -1198,6 +1205,13 @@ export function claudeFixtures(scenario, dir, fixtures = join(REPO, "fixtures"))
 /** The batches spec's machine: three agents at once on the local host (its default is two). */
 export const BATCHES_MACHINE_AGENTS = 3;
 
+/**
+ * The batches spec's builds at once on that machine: the most there is, so the agents at once stay its one limit
+ * (issue #35). Auto (its memory over 4 GiB) can be no more than the three long Worker turns, and a check that lands
+ * at Resume would then wait for a build place behind them (bounded resources, Task 10; `build_limit` tests the places).
+ */
+const BATCHES_MACHINE_BUILDS = 8;
+
 /** The file each run of the batches spec's Check appends its working folder to, in the scenario's folder. */
 export const BATCHES_CHECK_LOG = "checks.log";
 
@@ -1222,13 +1236,20 @@ const batches = Object.assign(
     writeFileSync(check, BATCHES_CHECK);
     return {
       engineArgs: `--github-url ${ctx.githubUrl}`,
-      store: storeWithLocalHost({ ...ctx, agentsAtOnce: BATCHES_MACHINE_AGENTS }, { ...TEST_SETUP, checks: [`${process.execPath} ${check}`] }, { flows: NO_REVIEWERS_FLOWS }),
+      store: storeWithLocalHost({ ...ctx, agentsAtOnce: BATCHES_MACHINE_AGENTS, buildsAtOnce: BATCHES_MACHINE_BUILDS }, { ...TEST_SETUP, checks: [`${process.execPath} ${check}`] }, { flows: NO_REVIEWERS_FLOWS }),
       env: { RUST_LOG: "jarvis_engine=info" },
       claudeFolder: "claude-batches",
     };
   },
   { githubFolder: "github-batches" },
 );
+
+/**
+ * The bounded-resources check (`specs/acceptance-resources.e2e.mjs`, plan Task 17, on demand): the batches board
+ * (`fixtures/github-batches/`), the fake `claude` answering from `fixtures/claude-resources/` (each Worker a 3 s turn to
+ * `READY:`), and the batches spec's machine and setup: three agents at once, eight builds, no reviewer, one Check.
+ */
+const acceptanceResources = Object.assign((ctx) => ({ ...batches(ctx), claudeFolder: "claude-resources" }), { githubFolder: "github-batches" });
 
 /** The id of the Item of `items` (the store's `hud.items`) that the ref `owner/name#n` names, or null. */
 export function itemOfRef(items, ref) {
@@ -1765,6 +1786,8 @@ export const SCENARIOS = {
   },
   // User-flow P3: a list batch, an epic batch and held loose work at once, the agents at once, Pause and Resume, a merge to the batch's report.
   batches,
+  // Bounded resources (Task 17), on demand (`JARVIS_ACCEPTANCE=resources`): six Items to their ends, then nothing left.
+  "acceptance-resources": acceptanceResources,
   // User-flow P3: a schema-7 store with a live Run opens as batch `run`, its Worker kept, its left-out row still out.
   "old-store": oldStoreRun,
   // User-flow P4: Review off and an own command in Feature, the Preview, a failing own step that stops the PR, RETRY on
