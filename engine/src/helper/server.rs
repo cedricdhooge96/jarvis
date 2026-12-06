@@ -970,6 +970,13 @@ impl Server {
     }
 
     /// Deletes the record of the call `id` that ended.
+    #[cfg_attr(
+        not(unix),
+        expect(
+            clippy::unused_self,
+            reason = "only a Unix helper records its calls' groups"
+        )
+    )]
     fn forget(&self, id: &str) {
         #[cfg(unix)]
         if let Some(dir) = &self.pids {

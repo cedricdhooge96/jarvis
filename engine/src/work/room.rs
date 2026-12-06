@@ -377,6 +377,7 @@ mod tests {
     }
 
     /// A gate with no machine of its own, and what the actor heard.
+    #[cfg(unix)]
     fn gate() -> (RoomGate, crate::stdio::HeardWaits) {
         let (results, heard) = crate::stdio::HeardWaits::new();
         let (events, _events) = tokio::sync::mpsc::channel(8);
