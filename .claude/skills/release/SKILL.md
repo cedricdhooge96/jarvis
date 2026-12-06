@@ -63,7 +63,9 @@ gh run watch <run id> --exit-status --compact --interval 60
   (`gh run view <run id> --log-failed | tail -n 40`). Then say how to go on, and do it only when
   the user asks:
   - The `bump` job failed (a red app run, main moved, a version that is taken): nothing was
-    pushed. Fix the cause and run `/release` again.
+    pushed. Fix the cause and run `/release` again. If it says the committed version is not
+    released yet (no tag, or tagged and not published), finish that one first: re-run its failed
+    run, or `/release none`.
   - A later job failed: `gh run rerun <run id> --failed` keeps the bumped commit. After a fix
     commit on main, release with a new bump: a tag is final.
 

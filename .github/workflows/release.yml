@@ -23,7 +23,8 @@ name: release
 #   starts no other run, so the version commit gets no `app` run. It changes only the version
 #   strings, which `version.mjs check` and `--locked` read here, and every bundle builds it anyway.
 # - `bump: none` releases the committed version as it is, the retry of a run whose version commit
-#   is on main already (a bump of a version that has no tag is refused: it would skip it).
+#   is on main already. A bump that would skip the committed version is refused: one with no tag,
+#   or one tagged on main's HEAD and not published (an earlier run that failed after its tag).
 # - A hand-pushed `v*` tag runs it as it is: the `bump` job names the tag's commit and writes
 #   nothing. A dispatch creates the tag `v<version>` on the release's commit, failing if the tag is
 #   on another commit; a tag that `GITHUB_TOKEN` creates starts no second run (design call 2).

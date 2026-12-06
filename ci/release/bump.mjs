@@ -14,8 +14,10 @@
 //     version commit is on main already.
 //   - `patch`, `minor`, `major`, or an exact `VERSION` (which wins over the bump): main's HEAD
 //     must still be `GITHUB_SHA`, the committed version must have its tag (else it was never
-//     released, and a bump would skip it: `none` releases it), and the new version's tag must not
-//     exist (a tag is final). Only then are the three files bumped (`scripts/version.mjs`),
+//     released, and a bump would skip it: `none` releases it), that tag must be published or on
+//     an older commit (a tag on HEAD with a draft is an earlier run that failed after its tag:
+//     its "re-run failed jobs", or `none`, finishes it), and the new version's tag must not exist
+//     (a tag is final). Only then are the three files bumped (`scripts/version.mjs`),
 //     committed as "App version <x.y.z>" by github-actions[bot], and pushed to main with no force:
 //     a main that moved refuses the push, and nothing is rebased.
 //
@@ -86,6 +88,22 @@ function tagExists(repo, tag, gh) {
   throw new Error(`could not read the tag ${tag}: ${lastLine(read.stderr)}`);
 }
 
+/**
+ * Whether the existing `tag` is spent for a bump: on another commit than `sha` (a fix landed since,
+ * and the tag is final), or published. A tag on `sha` itself whose release is a draft or missing
+ * is an earlier run that failed after its tag: a bump would skip its version. A read that fails
+ * is a refusal.
+ */
+function published(repo, tag, sha, gh) {
+  const at = gh(["api", `repos/${repo}/commits/${tag}`, "--jq", ".sha"]);
+  if (at.status !== 0) throw new Error(`could not read the tag ${tag}'s commit: ${lastLine(at.stderr)}`);
+  if (at.stdout.trim() !== sha) return true;
+  const draft = gh(["release", "view", tag, "--json", "isDraft", "--jq", ".isDraft"]);
+  if (draft.status === 0) return draft.stdout.trim() === "false";
+  if (lastLine(draft.stderr) === "release not found") return false;
+  throw new Error(`could not read the release ${tag}: ${lastLine(draft.stderr)}`);
+}
+
 /** The one version the three files say; a refusal when they disagree. */
 function committed(root) {
   const found = versions(root);
@@ -136,6 +154,9 @@ export function release({ repo, sha, event, ref, bump, version, skipAppCheck }, 
   const current = committed(root);
   if (!tagExists(repo, `v${current}`, gh)) {
     throw new Error(`the committed version v${current} has no tag: it was never released. Dispatch with bump none to release it, rather than skip it`);
+  }
+  if (!published(repo, `v${current}`, sha, gh)) {
+    throw new Error(`v${current} is tagged on main's HEAD and not published: an earlier run failed after its tag. Re-run that run's failed jobs, or dispatch with bump none, rather than skip it`);
   }
   const wanted = what.version || next(root, what.bump);
   if (tagExists(repo, `v${wanted}`, gh)) throw new Error(`the tag v${wanted} exists: a tag is final, pick another version`);

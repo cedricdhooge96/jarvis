@@ -56,11 +56,17 @@ const green = (sha) => ({ workflow_runs: [{ head_sha: sha, status: "completed", 
  * A fake `gh`: main's HEAD (by default origin's real one), the tags that exist, and the app runs.
  * Each call is kept, so a test can say which reads were made.
  */
-function fakeGh({ origin, main, tags = [], runs, runsFail } = {}) {
+function fakeGh({ origin, main, tags = [], tagAt = {}, releases = {}, runs, runsFail } = {}) {
   const calls = [];
   const gh = (args) => {
     calls.push(args);
     const path = args[1] ?? "";
+    if (args[0] === "release" && path === "view") {
+      const draft = releases[args[2]];
+      return draft === undefined ? { status: 1, stdout: "", stderr: "release not found\n" } : { status: 0, stdout: `${draft}\n`, stderr: "" };
+    }
+    const commit = /^repos\/owner\/app\/commits\/(.+)$/.exec(path);
+    if (commit) return { status: 0, stdout: `${tagAt[commit[1]] ?? "c".repeat(40)}\n`, stderr: "" };
     if (path === `repos/${REPO}/git/ref/heads/main`) {
       return { status: 0, stdout: `${main ?? git(origin, "rev-parse", "main")}\n`, stderr: "" };
     }
@@ -169,6 +175,26 @@ test("a committed version that was never tagged is released with none, not skipp
   const { gh } = fakeGh({ origin, tags: [], runs: green(sha) });
   assert.throws(() => release({ ...dispatch(), sha }, { gh, root: work }), /v0\.1\.0 has no tag.*bump none/);
   assert.equal(git(origin, "rev-parse", "main"), sha);
+});
+
+// A run that bumped and tagged main's HEAD, then failed before the publish: a second dispatch with
+// a bump would leave that tag and its draft behind and skip the version. Its own run's "re-run
+// failed jobs", or `none`, finishes it. A tag on an older commit (a fix landed since) is spent.
+test("a committed version tagged on main's HEAD and not published refuses a bump", () => {
+  const { origin, work, sha } = repository();
+  for (const releases of [{ "v0.1.0": "true" }, {}]) {
+    const { gh } = fakeGh({ origin, tags: ["v0.1.0"], tagAt: { "v0.1.0": sha }, releases, runs: green(sha) });
+    assert.throws(() => release({ ...dispatch(), sha }, { gh, root: work }), /v0\.1\.0 is tagged on main's HEAD and not published.*re-run.*bump none/is);
+    assert.equal(git(origin, "rev-parse", "main"), sha);
+  }
+});
+
+test("a committed version published from main's HEAD, or tagged on an older commit, is spent: the bump goes on", () => {
+  for (const [tagAt, releases] of [[(sha) => sha, { "v0.1.0": "false" }], [() => "d".repeat(40), { "v0.1.0": "true" }]]) {
+    const { origin, work, sha } = repository();
+    const { gh } = fakeGh({ origin, tags: ["v0.1.0"], tagAt: { "v0.1.0": tagAt(sha) }, releases, runs: green(sha) });
+    assert.equal(release({ ...dispatch(), sha }, { gh, root: work }).version, "0.2.0");
+  }
 });
 
 test("a version whose tag exists is refused: a tag is final", () => {
