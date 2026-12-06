@@ -21,7 +21,8 @@
 //!   the design check, the plan reviewer, the checks, the Review step, the push and base fetch,
 //!   the clean up and purge; a dev server's check, a Setup read, the usage probe and wake, the
 //!   trust writes; the issue draft's call and its issue's create (`draft`, D12); a merge and the
-//!   other GitHub writes of no board; the agents poll and the QA tunnels).
+//!   other GitHub writes of no board; the agents poll and the QA tunnels; each machine's room
+//!   read, `room`, which holds new work while a floor is crossed).
 //!
 //! Beside the tasks, a [`Runner`] reads what the user waits for in the HUD ([`Lookup`], D13:
 //! Pick issues and a source's preview), which the actor answers as a reply, with no commit. An
@@ -30,8 +31,10 @@
 //! [`reads_the_source`] says which task performs a `Work`. What the machine has once is the
 //! [`Machine`], which the [`BoardRunner`] hands every task: the ratings' three places (a
 //! machine-wide limit of three paid calls, §10 rule 9, Ruling R18; each reader also keeps at most
-//! [`RATINGS_AT_ONCE`](crate::domain::RATINGS_AT_ONCE), three, ratings in flight), the newest
-//! usage reading, the dev servers, the Worker ports read last, each
+//! [`RATINGS_AT_ONCE`](crate::domain::RATINGS_AT_ONCE), three, ratings in flight), each host's
+//! build places and model places (`places`, bounded resources: its builds at once and model
+//! calls at once, which the executor's builds, Worker starts and resumes and one-shot model
+//! calls wait for), the newest usage reading, the dev servers, the Worker ports read last, each
 //! repository's facts a reader read, and each batch's board project.
 //!
 //! The actor answers every result of a task with one [`WorkCommand::Applied`] (Ruling B1), with
@@ -45,6 +48,7 @@ mod design_check;
 mod draft;
 mod executor;
 pub mod flow_file;
+mod places;
 mod plan_base;
 mod plan_review;
 mod poll;
@@ -56,9 +60,11 @@ mod queue;
 pub mod rate;
 pub mod repos;
 pub mod review;
+mod room;
 pub mod setup;
 pub mod shots;
 mod start;
+pub(crate) mod sweep;
 mod tunnel;
 mod workers;
 mod writes;
@@ -101,7 +107,8 @@ pub(crate) use qa_ready::QaReadyOrder;
 pub(crate) use qa_run::QaRunOrder;
 pub use start::BoardRunner;
 pub(crate) use workers::{
-    CleanUpOrder, PurgeOrder, QueuedDoc, RelayOrder, ResumeOrder, StartOrder, Started, StopOrder,
+    CleanUpOrder, PurgeOrder, QaServeOrder, QueuedDoc, RelayOrder, ResumeOrder, StartOrder,
+    Started, StopOrder,
 };
 
 use queue::{Next, Rater, RatingQueue, Waiter, Waiting};
@@ -124,6 +131,8 @@ pub struct Machine {
     /// [`RATINGS_AT_ONCE`](crate::domain::RATINGS_AT_ONCE) places: a rating holds one while it
     /// runs, whichever reader asked it (§10 rule 9: one count).
     ratings: Arc<Semaphore>,
+    /// Each host's build places and model places (bounded resources, `places`).
+    places: places::Places,
     /// The newest usage reading a call's stream carried.
     reading: Reading,
     /// The dev servers the executor checked and started (D19): a close stops none.
@@ -140,6 +149,7 @@ impl Default for Machine {
     fn default() -> Self {
         Self {
             ratings: Arc::new(Semaphore::new(crate::domain::RATINGS_AT_ONCE)),
+            places: places::Places::default(),
             reading: Reading::default(),
             dev_servers: Arc::default(),
             ports_seen: Arc::default(),
@@ -204,6 +214,8 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::Relay { .. }
         | Work::Tail { .. }
         | Work::Qa { .. }
+        | Work::ServeQa { .. }
+        | Work::StopQa { .. }
         | Work::RunQa { .. }
         | Work::CheckQaReady { .. }
         | Work::ReadReport { .. }
@@ -428,6 +440,11 @@ pub enum WorkCommand {
     Relay(Box<RelayOrder>),
     /// The QA author's call for a Worker's `QA:` line ([`Work::Qa`]), sent as a start is.
     Qa(Box<QaOrder>),
+    /// The start of an Item's QA server ([`Work::ServeQa`], bounded resources Task 11), sent as
+    /// a start is.
+    ServeQa(Box<QaServeOrder>),
+    /// The stop of an Item's QA server ([`Work::StopQa`]), sent as a start is.
+    StopQa(ItemId),
     /// An automated QA run of a `qa` card ([`Work::RunQa`], issue #67), sent as a start is.
     QaRun(Box<QaRunOrder>),
     /// A QA card's readiness check ([`Work::CheckQaReady`], issue #84), sent as a start is.
@@ -638,6 +655,16 @@ impl Link {
         self.results.await_hosts(self.batch.clone(), hosts).await
     }
 
+    /// Tells the actor that a model call of no Item waits for a model place on `host`, or
+    /// (`None`) no more (bounded resources, fix round 1, I1).
+    async fn call_waits(
+        &self,
+        waiter: crate::protocol::CallWaiter,
+        host: Option<HostName>,
+    ) -> bool {
+        self.results.call_waits(waiter, host).await
+    }
+
     /// Tells the actor the Worker ports that listen and the dev servers that are up.
     async fn ports_read(&self, listening: BTreeSet<u16>, up: Vec<RepoName>) -> bool {
         self.results
@@ -812,7 +839,7 @@ async fn run_loop(
         // before a probe's result, so a change's `Settled` goes out before the next probe's.
         tokio::select! {
             biased;
-            Some(Waiting { waiter, host }) = waiting.recv() => {
+            Some(Waiting { waiter, host, .. }) = waiting.recv() => {
                 if let Some(hosts) = queue.awaits(&waiter, host)
                     && !link.await_hosts(hosts).await
                 {

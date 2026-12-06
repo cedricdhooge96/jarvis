@@ -87,7 +87,10 @@ shell after it, and after any engine change, before an e2e run.
 - TDD: red test first; a report says when a test went green without a red run.
 - Implementers never push, never run a real `claude` or GitHub, never touch `~/.claude.json`
   (tests set `CLAUDE_CONFIG_DIR`).
-- Parallel worktrees only for tasks with disjoint files.
+- Parallel worktrees only for tasks with disjoint files, and no more agents that build at once than
+  the machine's RAM holds: about 5 GB each, so 3 on 16 GB (`docs/dev-env.md`, Builds in parallel).
+  Each worktree keeps its own `target`: never share a cargo target or build dir between checkouts.
+  A `rustc` that ended with a signal was ended by the memory guard: run the command again.
 
 ## Repository rules
 

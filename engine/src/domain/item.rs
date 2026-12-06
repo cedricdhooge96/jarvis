@@ -292,6 +292,16 @@ pub struct Worker {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(skip)]
     pub answers_at_qa: bool,
+    /// Engine-only: the HUD never reads it. Whether this Worker's last start or resume failed
+    /// or was taken back, so its `--bg` (or `--bg --resume`) may have run a session Jarvis never
+    /// saw (bounded resources, Rulings R7 and R9): set by `rules::start_failed` when the Worker
+    /// is kept `failed` and by `rules::take_back_start`; cleared when a session of it lands (its
+    /// start, an adoption, a resume) and when an end sends its clean up. While it holds, no end
+    /// cleans up its worktree: the sweep, which reads the real rows, does. Not written while
+    /// false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub start_unconfirmed: bool,
 }
 
 /// What the engine knows of the turn the last resume of a Worker started ([`Worker::resume_turn`]).
@@ -426,6 +436,7 @@ impl Worker {
             fix_turn: None,
             resume_turn: None,
             answers_at_qa: false,
+            start_unconfirmed: false,
         }
     }
 
@@ -1234,11 +1245,28 @@ pub struct History {
     skipped: usize,
 }
 
+/// How many lines an ended Item's history keeps ([`History::trim_ended`]).
+pub(crate) const ENDED_HISTORY_LINES: usize = 500;
+
 impl History {
     /// How many keys that are not milliseconds the read of this history skipped.
     #[must_use]
     pub(crate) fn skipped(&self) -> usize {
         self.skipped
+    }
+
+    /// Drops the oldest lines of an ended Item's history, keeping the newest
+    /// [`ENDED_HISTORY_LINES`] and each older line `keep` names (bounded resources, Task 4). The
+    /// caller decides that the Item ended
+    /// ([`clean_up::trim_ended_histories`](crate::domain::clean_up::trim_ended_histories)): a
+    /// live Item still reads its old lines.
+    pub(crate) fn trim_ended(&mut self, keep: impl Fn(&str) -> bool) {
+        let Some(&oldest_kept) = self.lines.keys().rev().nth(ENDED_HISTORY_LINES - 1) else {
+            return;
+        };
+        let newest = self.lines.split_off(&oldest_kept);
+        self.lines.retain(|_, line| keep(line));
+        self.lines.extend(newest);
     }
 }
 
@@ -1464,7 +1492,12 @@ pub(crate) fn history_millis(key: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{GateWord, Gates, Item, ItemNumber, Role, Worker, has_live_worker};
+    use std::collections::BTreeMap;
+
+    use super::{
+        ENDED_HISTORY_LINES, GateWord, Gates, History, Item, ItemNumber, Role, Worker,
+        has_live_worker,
+    };
     use crate::domain::examples::cell;
     use serde_json::json;
 
@@ -1754,6 +1787,42 @@ mod tests {
         assert_eq!(item.history[&at], "rated sonnet/high");
         assert_eq!(item.history[&(at + 1)], "second");
         assert_eq!(item.history[&(at + 2)], "third");
+    }
+
+    #[test]
+    fn an_ended_items_history_keeps_its_newest_500_lines() {
+        let mut history = History::from(
+            (1..=620_u64)
+                .map(|at| (at, format!("line {at}")))
+                .collect::<BTreeMap<_, _>>(),
+        );
+        history.trim_ended(|_| false);
+        assert_eq!(history.len(), ENDED_HISTORY_LINES);
+        assert_eq!(history.keys().next(), Some(&121));
+        assert_eq!(history.keys().next_back(), Some(&620));
+        assert_eq!(history[&121], "line 121");
+
+        // Exactly 500 lines, and fewer, stay whole.
+        let before = history.clone();
+        history.trim_ended(|_| false);
+        assert_eq!(history, before);
+        let mut short = History::from(BTreeMap::from([(7, "only".to_owned())]));
+        short.trim_ended(|_| false);
+        assert_eq!(short.len(), 1);
+        History::default().trim_ended(|_| false);
+    }
+
+    /// An older line the caller names stays (a claim line, final review I1), beside the newest.
+    #[test]
+    fn a_trim_keeps_the_older_lines_it_is_told_to_keep() {
+        let mut history = History::from(
+            (1..=620_u64)
+                .map(|at| (at, format!("line {at}")))
+                .collect::<BTreeMap<_, _>>(),
+        );
+        history.trim_ended(|line| line == "line 3");
+        assert_eq!(history.len(), ENDED_HISTORY_LINES + 1);
+        assert_eq!(history.keys().take(2).collect::<Vec<_>>(), [&3, &121]);
     }
 
     /// A frame is internally tagged, so serde buffers the doc and every map key becomes text

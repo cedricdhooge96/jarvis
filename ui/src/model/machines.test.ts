@@ -55,7 +55,7 @@ function host(name: string, overrides: Partial<HostView> = {}): HostView {
   return {
     name,
     kind: { type: "local" },
-    settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true },
+    settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
     state: { type: "ok" },
     probe: null,
     auth: null,
@@ -70,7 +70,7 @@ function host(name: string, overrides: Partial<HostView> = {}): HostView {
 }
 
 const LOCAL = host("This PC", {
-  settings: { claudePath: "/opt/acme/claude", ghPath: null, cloneRoots: ["/home/reviewer-a/Repositories", "/home/reviewer-a/gone"], qaAddress: null, agentsAtOnce: 2, agents: true },
+  settings: { claudePath: "/opt/acme/claude", ghPath: null, cloneRoots: ["/home/reviewer-a/Repositories", "/home/reviewer-a/gone"], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
   probe: {
     claude: { path: "/opt/acme/claude", version: "2.1.316 (Claude Code)" },
     gh: { path: "/usr/bin/gh", version: null },
@@ -88,7 +88,7 @@ const LOCAL = host("This PC", {
 
 const DISTRO = host("globex", {
   kind: { type: "wsl", distro: "globex" },
-  settings: { claudePath: null, ghPath: null, cloneRoots: ["/home/reviewer-a/src"], qaAddress: null, agentsAtOnce: 2, agents: true },
+  settings: { claudePath: null, ghPath: null, cloneRoots: ["/home/reviewer-a/src"], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
   state: { type: "unreachable", since: SINCE, reason: "wsl.exe exited 1" },
   clones: [
     { repo: "Acme/Demo", path: "/home/reviewer-a/src/demo" },
@@ -234,7 +234,7 @@ describe("a hosts.set list", () => {
   test("changes one host's settings and keeps the others'", () => {
     const list = withSettings(configsOf([LOCAL, DISTRO]), "globex", { cloneRoots: ["/home/reviewer-a/code"] });
     expect(list[0]?.settings).toEqual(LOCAL.settings);
-    expect(list[1]?.settings).toEqual({ claudePath: null, ghPath: null, cloneRoots: ["/home/reviewer-a/code"], qaAddress: null, agentsAtOnce: 2, agents: true });
+    expect(list[1]?.settings).toEqual({ claudePath: null, ghPath: null, cloneRoots: ["/home/reviewer-a/code"], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 });
   });
 
   test("moves a host up or down, and not past either end", () => {
@@ -250,7 +250,7 @@ describe("a hosts.set list", () => {
     expect(withDistro(list, "acme").at(-1)).toEqual({
       name: "acme",
       kind: { type: "wsl", distro: "acme" },
-      settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true },
+      settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
     });
   });
 
@@ -264,7 +264,7 @@ describe("a hosts.set list", () => {
 
   test("two lists are the same when every host's name, kind and settings are, whatever the key order", () => {
     const list = configsOf([LOCAL, DISTRO]);
-    const reordered = list.map(({ settings, kind, name }) => ({ settings: { cloneRoots: [...settings.cloneRoots], ghPath: settings.ghPath, claudePath: settings.claudePath, qaAddress: settings.qaAddress, agentsAtOnce: 2, agents: true }, kind: { ...kind }, name }));
+    const reordered = list.map(({ settings, kind, name }) => ({ settings: { cloneRoots: [...settings.cloneRoots], ghPath: settings.ghPath, claudePath: settings.claudePath, qaAddress: settings.qaAddress, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 }, kind: { ...kind }, name }));
     expect(sameConfigs(list, reordered)).toBe(true);
     expect(sameConfigs(list, moved(list, "globex", -1))).toBe(false);
     expect(sameConfigs(list, withSettings(list, "globex", { cloneRoots: ["/home/reviewer-a/code"] }))).toBe(false);
@@ -331,13 +331,13 @@ describe("the GitHub and host notice", () => {
 
 describe("the QA address", () => {
   test("a row shows the saved address, blank without one", () => {
-    const withAddress = host("acme-box", { settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: "acme-box.ts.net", agentsAtOnce: 2, agents: true } });
+    const withAddress = host("acme-box", { settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: "acme-box.ts.net", agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 } });
     expect(hostRows([withAddress, host("globex")]).map((row) => row.qaAddress)).toEqual(["acme-box.ts.net", ""]);
   });
 
   test("two lists that differ only in a host's address are not the same", () => {
     const list = configsOf([host("acme-box")]);
-    expect(sameConfigs(list, withSettings(list, "acme-box", { qaAddress: "acme-box.ts.net", agentsAtOnce: 2, agents: true }))).toBe(false);
+    expect(sameConfigs(list, withSettings(list, "acme-box", { qaAddress: "acme-box.ts.net", agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 }))).toBe(false);
   });
 
   test("a new distro has none", () => {
@@ -362,7 +362,7 @@ describe("Add SSH host", () => {
     const list = configsOf([host("This PC")]);
     expect(withSsh(list, "acme-box")).toEqual([
       ...list,
-      { name: "acme-box", kind: { type: "ssh", alias: "acme-box" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true } },
+      { name: "acme-box", kind: { type: "ssh", alias: "acme-box" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 } },
     ]);
   });
 
@@ -604,6 +604,9 @@ describe("the first launch's machine cards (board 3.1, D3, P5-R2)", () => {
     expect(JARVIS_RUNS_HERE).toBe("Jarvis runs here. No agents run here, so Jarvis installs nothing here.");
     // The first launch keeps board 3.1's line.
     expect(hostCard(local, false, true).lines).toEqual([NOTHING_INSTALLED]);
+    // Board 3.9 (bounded resources): every Settings card has its room line; the first launch's none.
+    expect(hostCard(local, false, true, null, "settings")).toMatchObject({ room: { disk: "Not read yet", memory: null, low: null, note: null } });
+    expect(hostCard(local, false, true)).toMatchObject({ room: null });
   });
 
   test("this machine is named by its system, the engine's word (P5-R25, boards 3.1 and 3.2)", () => {

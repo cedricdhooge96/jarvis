@@ -1289,15 +1289,18 @@ mod worker_blocked {
         let repo = RepoName::new("acme/demo").unwrap();
         assert_eq!(
             patch.work,
-            vec![Work::ReadBlocker {
-                item: item_id(ITEM),
-                key: issue(),
-                line: BlockedLine {
-                    reason: "the auth service returns 500 on login".to_owned(),
-                    repo: Some(RepoName::new("acme/api").unwrap()),
-                    issues: Vec::new(),
+            vec![
+                Work::ReadBlocker {
+                    item: item_id(ITEM),
+                    key: issue(),
+                    line: BlockedLine {
+                        reason: "the auth service returns 500 on login".to_owned(),
+                        repo: Some(RepoName::new("acme/api").unwrap()),
+                        issues: Vec::new(),
+                    },
                 },
-            }]
+                turn_end_stop()
+            ]
         );
         let next = patch.state.unwrap();
         let item = &next.items[&item_id(ITEM)];
@@ -1410,7 +1413,7 @@ mod worker_blocked {
         })
         .unwrap();
 
-        assert_eq!(patch.work, Vec::<Work>::new());
+        assert_eq!(patch.work, vec![turn_end_stop()]);
         let next = patch.state.clone().unwrap();
         let item = &next.items[&item_id(ITEM)];
         assert_eq!(item.next.as_deref(), Some("would start gh-demo-req-1"));

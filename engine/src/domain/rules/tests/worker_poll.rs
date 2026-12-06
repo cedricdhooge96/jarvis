@@ -16,7 +16,10 @@ fn a_ready_tail_publishes_and_stores_its_hash() {
     .unwrap();
 
     assert!(
-        matches!(patch.work.as_slice(), [Work::Push { .. }]),
+        matches!(
+            patch.work.as_slice(),
+            [Work::Push { .. }, Work::Stop { then: None, .. }]
+        ),
         "{:?}",
         patch.work
     );

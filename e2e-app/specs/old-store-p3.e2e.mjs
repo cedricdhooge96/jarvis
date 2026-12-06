@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { OLD_STORE_P3_CAUSE, OLD_STORE_P3_WORKER } from "../scenarios.mjs";
 import { batchOf, bgStarts, claudeLog, closeSettings, openRepository, openSettings, readStore as store, waitForItem, waitInPage, waitUntil } from "../support.mjs";
 
 /**
  * User-flow P4 Task 19, the store migration (the plan's migration table): `fixtures/stores/schema-8-flows.json`, a store
- * P3's build left, opens at schema 11. Its Setup's step-shaped rows, its `repoSettings` doc's settings, the hand-off text
+ * P3's build left, opens at schema 12. Its Setup's step-shaped rows, its `repoSettings` doc's settings, the hand-off text
  * and the skill override are one taken `flows` doc of acme/demo, so each moved value shows SET HERE in the Flows tab;
  * the Feature Item acme-demo-17 runs on with its Worker gh-17 (no new start); the hand-off Item acme-demo-20 is blocked
  * "hand-off is now Research" and its cause Agent is stopped.
@@ -20,8 +23,8 @@ function stepCard(key) {
 }
 
 describe("an old store in the app: a schema-8 store opens with its moved values in the Flows tab, its Feature Item running, its hand-off Item blocked", () => {
-  it("opens at schema 11 with batch run open and one migrated flows doc of acme/demo", async () => {
-    await waitUntil(() => store().schema === 11 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 11 with batch run open" });
+  it("opens at schema 12 with batch run open and one migrated flows doc of acme/demo", async () => {
+    await waitUntil(() => store().schema === 12 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 12 with batch run open" });
     const docs = Object.entries(store().inbox).filter(([, doc]) => doc.kind === "flows" && doc.repo === REPO);
     expect(docs.map(([id]) => id)).toEqual(["migrated-flows-acme--demo"]);
     expect(store().skills).toBeUndefined();
@@ -75,7 +78,12 @@ describe("an old store in the app: a schema-8 store opens with its moved values 
   it("blocks acme-demo-20 'hand-off is now Research', on Research, and stops its cause Agent", async () => {
     const item = await waitForItem("acme-demo-20", (found) => found.class === "blocked", { message: "acme-demo-20 blocked" });
     expect(item).toMatchObject({ flow: "research", next: "hand-off is now Research" });
-    await waitUntil(() => claudeLog().some(({ argv }) => argv[1] === "stop"), { timeout: 60_000, message: "the cause Agent stopped" });
+    // A Worker's turn end stops its own session too (bounded resources, Task 12): only the cause Agent's id counts.
+    const causeIds = JSON.parse(readFileSync(join(process.env.JARVIS_E2E_CLAUDE_CONFIG, "fake-agents.json"), "utf8"))
+      .filter((row) => row.name === OLD_STORE_P3_CAUSE)
+      .map((row) => row.id);
+    expect(causeIds).not.toEqual([]);
+    await waitUntil(() => claudeLog().some(({ argv }) => argv[1] === "stop" && causeIds.includes(argv[2])), { timeout: 60_000, message: "the cause Agent stopped" });
     expect(bgStarts(OLD_STORE_P3_CAUSE)).toHaveLength(1);
     await expect($("[data-testid='hex-acme-demo-20']")).toBeDisplayed();
   });

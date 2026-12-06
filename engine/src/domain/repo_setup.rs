@@ -3102,6 +3102,7 @@ mod tests {
             up,
             ticked,
             account: crate::domain::host::AccountFit::Same,
+            low: None,
         }
     }
 

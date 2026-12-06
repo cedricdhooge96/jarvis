@@ -204,7 +204,7 @@ describe("toViewModel", () => {
   // line's "working" the agents that run, an idle session's Item waiting.
   test("counts the running agents against the limit", () => {
     const hosts: HostView[] = [
-      { ...SAMPLE_HOST, settings: { ...SAMPLE_HOST.settings, agentsAtOnce: 2, agents: true } },
+      { ...SAMPLE_HOST, settings: { ...SAMPLE_HOST.settings, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 } },
       { ...SAMPLE_HOST, name: "Build box", settings: { ...SAMPLE_HOST.settings, agentsAtOnce: 3, agents: false } },
     ];
     const working = (n: number) => itemWith({ id: `acme-demo-${n}`, n, pr: null, step: "implement", next: "", worker: { state: "working", port: null, host: "This machine" } });

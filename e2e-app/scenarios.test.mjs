@@ -139,7 +139,7 @@ test("JARVIS_ACCEPTANCE: the removed modes (1, fake, workers, p2, p3, p4) are re
     assert.notEqual(run.status, 0, mode);
     assert.match(run.stderr, /JARVIS_ACCEPTANCE is agents/, mode);
   }
-  for (const mode of ["agents", "merge", "merge-fake", "ssh", "ssh-fake", "p5"]) {
+  for (const mode of ["agents", "merge", "merge-fake", "ssh", "ssh-fake", "p5", "resources"]) {
     const run = configWith(mode);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(JSON.parse(run.stdout), mode);
@@ -273,9 +273,11 @@ test("the on-demand specs run only under their own JARVIS_ACCEPTANCE", () => {
   const ssh = "./specs/acceptance-ssh.e2e.mjs";
   const agents = "./specs/acceptance-agents.e2e.mjs";
   const p5 = "./specs/acceptance-p5.e2e.mjs";
-  const all = [agents, merge, ssh, p5];
+  const resources = "./specs/acceptance-resources.e2e.mjs";
+  const all = [agents, merge, ssh, p5, resources];
   assert.deepEqual(excludedSpecs(undefined), all);
-  assert.deepEqual(excludedSpecs("agents"), [merge, ssh, p5]);
+  assert.deepEqual(excludedSpecs("agents"), [merge, ssh, p5, resources]);
+  assert.deepEqual(excludedSpecs("resources"), all.filter((spec) => spec !== resources), "resources runs the resources check alone");
   for (const mode of ["ssh", "ssh-fake"]) {
     assert.deepEqual(excludedSpecs(mode), all.filter((spec) => spec !== ssh), mode);
   }
@@ -856,7 +858,11 @@ test("the ssh-host scenario: an ssh first on the app's PATH that pins the stub's
   const qa = new RegExp(`\\nQA: http://127\\.0\\.0\\.1:${SSH_QA_PORT}/audit @ \\w+$`);
   assert.match(gh17.turns[0].text, /\nQUESTION: Which time zone [^|]+\| recommended: UTC$/);
   const reply = (prefix) => gh17.replies.find((entry) => prefix.startsWith(entry.startsWith))?.turns[0].text;
-  // User-flow P1 Ruling R28: the work ends `READY:`; the QA's `QA:` line answers the `qa-serve:` message.
+  // User-flow P1 Ruling R28: the work ends `READY:`; the QA's `QA:` line answers the `qa-serve:` message, which the
+  // dev server's command asks: it names no port the engine could set (bounded resources Task 11, ruling R15).
+  const devServer = JSON.parse(made.store).hud.repos["acme/demo"].proposal.setup.devServer;
+  assert.deepEqual(devServer, { command: join(site.clone, "serve-dev"), port: 4340, workerPorts: 4341 });
+  assert.equal(readFileSync(join(site.clone, "serve-dev"), "utf8"), "#!/bin/sh\nexec node server.mjs 4340\n");
   assert.match(reply('The user answered your question "Which time zone do the audit entries use?" on the HUD: "UTC"'), /\nREADY: 5f06c59$/);
   assert.match(reply("qa-serve: the checks passed at 5f06c59."), qa);
   assert.match(reply("qa: pass"), /\nQUESTION: Shall I check [^|]+\| recommended: Yes$/);

@@ -52,10 +52,12 @@ describe("settingsOf", () => {
   });
 
 
-  test("Limits and usage holds agents at once per machine, the three usage rules and the rate card's threshold, no cap (board 5.16)", () => {
+  test("Limits and usage holds agents, builds and model calls at once per machine, the three usage rules and the rate card's threshold, no cap (board 5.16)", () => {
     const limits = settingsOf(viewOf()).filter((setting) => setting.section === "limits");
     expect(limits.map(({ key, label, live, source }) => [key, label, live, source])).toEqual([
       ["agents:local", "Agents at once on local", 2, "default"],
+      ["builds:local", "Builds at once on local", null, "default"],
+      ["calls:local", "Model calls at once on local", 4, "default"],
       ["usage.askAbove.on", "Ask before a start", true, "default"],
       ["usage.askAbove", "Ask before a start above", 80, "default"],
       ["usage.holdNewAbove.on", "Hold new Items", true, "default"],

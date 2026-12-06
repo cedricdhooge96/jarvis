@@ -20,6 +20,7 @@ import type { HostView } from "../protocol/generated/HostView";
 import type { TestStep } from "../protocol/generated/TestStep";
 import type { TestStepName } from "../protocol/generated/TestStepName";
 import { homePath } from "./connectRepos";
+import { roomOf, type RoomLineView } from "./room";
 import { clockTime } from "./time";
 import { apiKeySet, toolRows, toolsNeedYou, type ToolRowView } from "./toolRows";
 import type { Tone } from "./types";
@@ -301,6 +302,8 @@ function sameSettings(left: HostSettings, right: HostSettings): boolean {
     left.ghPath === right.ghPath &&
     left.qaAddress === right.qaAddress &&
     left.agentsAtOnce === right.agentsAtOnce &&
+    (left.buildsAtOnce ?? null) === (right.buildsAtOnce ?? null) &&
+    (left.callsAtOnce ?? DEFAULT_CALLS_AT_ONCE) === (right.callsAtOnce ?? DEFAULT_CALLS_AT_ONCE) &&
     left.agents === right.agents &&
     left.cloneRoots.length === right.cloneRoots.length &&
     left.cloneRoots.every((root, index) => root === right.cloneRoots[index])
@@ -342,8 +345,14 @@ export function without(list: readonly HostConfig[], name: HostName): HostConfig
   return list.filter((config) => config.name !== name);
 }
 
-/** A new host's settings: no overrides, no clone folders, no QA address. */
-export const NO_SETTINGS: HostSettings = { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true };
+/** Model calls at once on a machine an older engine sent no value for (the engine's `DEFAULT_CALLS_AT_ONCE`). */
+const DEFAULT_CALLS_AT_ONCE = 4;
+
+/** Auto's number of builds at once before the engine read the machine's memory (the engine's `AUTO_BUILDS_UNREAD`). */
+const AUTO_BUILDS_UNREAD = 2;
+
+/** A new host's settings: no overrides, no clone folders, no QA address; builds at once Auto, model calls at once 4. */
+export const NO_SETTINGS: HostSettings = { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: DEFAULT_CALLS_AT_ONCE };
 
 /** `list` with the WSL `distro` added last, named after it, with no settings. */
 export function withDistro(list: readonly HostConfig[], distro: string): HostConfig[] {
@@ -588,7 +597,13 @@ export type MachineCard =
       /** Issue #24: Jarvis started from the Dock and the shell gave no `PATH`, as a gold line like D16's; null otherwise. */
       pathLine: string | null;
       agentsAtOnce: number;
+      /** Bounded resources (board 3.9): builds at once, null for Auto; Auto's number now; model calls at once. */
+      buildsAtOnce: number | null;
+      buildsAuto: number;
+      callsAtOnce: number;
       lines: string[];
+      /** Its room line in Settings (board 3.9: every machine, ticked or not); none on the first launch. */
+      room: RoomLineView | null;
     }
   | {
       kind: "candidate";
@@ -647,7 +662,8 @@ function dimmedWhenDown(view: HostView, rows: ToolRowView[] | null): ToolRowView
 /**
  * A machine's card: its tick as `ticked` says, its tool rows (presses only on a ticked machine where `act`), its lines.
  * Unticked, board 3.1's line on the first launch; in Settings (`screen`), the local machine says board 3.9's
- * "Jarvis runs here" (P5-R29), and its rows stay: they show what a tick would find (D3).
+ * "Jarvis runs here" (P5-R29), and its rows stay: they show what a tick would find (D3); and in Settings every machine
+ * has its room line (board 3.9, bounded resources: `roomOf`, the same line as the resource panel's).
  */
 export function hostCard(view: HostView, ticked: boolean, act: boolean, why: string | null = null, screen: "firstLaunch" | "settings" = "firstLaunch"): MachineCard {
   const unticked = screen === "settings" && view.kind.type === "local" ? JARVIS_RUNS_HERE : NOTHING_INSTALLED;
@@ -662,7 +678,12 @@ export function hostCard(view: HostView, ticked: boolean, act: boolean, why: str
     apiKey: apiKeySet(view),
     pathLine: pathLine(view),
     agentsAtOnce: view.settings.agentsAtOnce,
+    // An older engine sends neither: Auto with its number before a read, and 4 model calls.
+    buildsAtOnce: view.settings.buildsAtOnce ?? null,
+    buildsAuto: view.buildsAuto ?? AUTO_BUILDS_UNREAD,
+    callsAtOnce: view.settings.callsAtOnce ?? DEFAULT_CALLS_AT_ONCE,
     lines: ticked ? [] : why === null ? [unticked] : [why, unticked],
+    room: screen === "settings" ? roomOf(view.room, view.name) : null,
   };
 }
 

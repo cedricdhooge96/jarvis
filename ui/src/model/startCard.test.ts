@@ -257,6 +257,15 @@ describe("startFooter", () => {
     expect(view.rows.map((each) => each.failedClones)).toEqual([[], [failed]]);
   });
 
+  // Bounded resources: a row on a machine whose room is under a floor waits for free disk or memory there.
+  test("a row held for its machine's room says which room and where", () => {
+    const view = startCardOf(
+      card([row(102), row(103, { startsNow: false, waits: "disk" }), row(104, { startsNow: false, waits: "disk" }), row(105, { startsNow: false, waits: "memory" })]),
+      facts(),
+    )!;
+    expect(startFooter(view, facts())).toBe("1 starts now · 2 wait for free disk on This machine · 1 waits for free memory on This machine · agents at once: 2 on This machine");
+  });
+
   test("a question first asks first, a followed PR starts nothing, a row in another batch is no start", () => {
     const view = startCardOf(
       card([row(102), row(103, { questionFirst: true, startsNow: false }), row(104, { follows: 42, startsNow: false }), row(106, { inBatch: "iteration 12", startsNow: false })]),

@@ -171,6 +171,8 @@ fn serve(flags: &Flags) -> io::Result<ExitCode> {
             batch_views: std::collections::BTreeMap::new(),
             reports: std::collections::BTreeMap::new(),
             holds: Vec::new(),
+            call_holds: Vec::new(),
+            resources: Vec::new(),
         }))
     };
     for line in io::stdin().lock().lines() {

@@ -312,14 +312,32 @@ impl Drop for Engine {
 /// Whether every host of `snapshot` is done connecting: `ok` with its logins read, or down
 /// (`unreachable`, `out-of-date`) until a retry.
 fn settled(snapshot: &Value) -> bool {
-    snapshot["hosts"].as_array().is_some_and(|hosts| {
-        hosts
+    let Some(hosts) = snapshot["hosts"].as_array() else {
+        return false;
+    };
+    let up: Vec<&Value> = hosts
+        .iter()
+        .filter(|host| host["state"]["type"] == "ok")
+        .map(|host| &host["name"])
+        .collect();
+    hosts
+        .iter()
+        .all(|host| match host["state"]["type"].as_str() {
+            Some("ok") => !host["auth"].is_null(),
+            Some("unreachable" | "out-of-date") => true,
+            _ => false,
+        })
+        && swept(snapshot, &up)
+}
+
+/// Whether the sweep at start (and the one a helper's connect asks) has read every machine that
+/// is up: its report is a live publish that raises `rev` at any moment until then. No sweep runs
+/// under the write guard, where `resources` is absent.
+fn swept(snapshot: &Value, up: &[&Value]) -> bool {
+    snapshot["resources"].as_array().is_none_or(|machines| {
+        machines
             .iter()
-            .all(|host| match host["state"]["type"].as_str() {
-                Some("ok") => !host["auth"].is_null(),
-                Some("unreachable" | "out-of-date") => true,
-                _ => false,
-            })
+            .all(|machine| machine["kind"] == "known" || !up.contains(&&machine["host"]))
     })
 }
 
@@ -1176,7 +1194,7 @@ fn the_gateway_requests_through_stdin() {
     );
     let stored: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("store.json")).unwrap()).unwrap();
-    assert_eq!(stored["schema"], 11);
+    assert_eq!(stored["schema"], 12);
 
     // The gateway task reports its status (here "no web root": the test passes none) on its
     // own schedule, as a snapshot with no commit. Wait for it, so it cannot land in the

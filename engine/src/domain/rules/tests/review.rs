@@ -129,7 +129,7 @@ fn starts_a_worker(patch: &Patch) -> bool {
 fn reviewing(reviewers: &[ReviewerSpec]) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, inbox) = running_reviewed(reviewers);
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
-    assert_eq!(patch.work, vec![run_review(SHA, 0)]);
+    assert_eq!(patch.work, vec![run_review(SHA, 0), turn_end_stop()]);
     (patch.state.unwrap(), inbox)
 }
 
@@ -183,7 +183,7 @@ fn no_reviewers_skips_the_step() {
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
 
     assert!(
-        matches!(patch.work.as_slice(), [Work::Push { sha, .. }] if sha == SHA),
+        matches!(patch.work.as_slice(), [Work::Push { sha, .. }, Work::Stop { then: None, .. }] if sha == SHA),
         "{:?}",
         patch.work
     );
@@ -251,7 +251,7 @@ fn a_critical_finding_is_a_fix_round_then_checks_then_review() {
     let fixed = ended(&format!("Fixed the lock.\nFIXED: {FIXED_SHA}"));
     let checks_again = apply_at(&resumed_fix(fixing), &inbox, &fixed).unwrap();
     assert!(
-        matches!(checks_again.work.as_slice(), [Work::RunChecks { sha, .. }] if sha == FIXED_SHA),
+        matches!(checks_again.work.as_slice(), [Work::RunChecks { sha, .. }, Work::Stop { then: None, .. }] if sha == FIXED_SHA),
         "{:?}",
         checks_again.work
     );
@@ -316,7 +316,7 @@ fn a_minor_finding_goes_back_once_for_a_fix_or_a_reason() {
     ));
     let went_on = apply_at(&resumed_fix(next), &inbox, &kept).unwrap();
     assert!(
-        matches!(went_on.work.as_slice(), [.., Work::Push { sha, .. }] if sha == SHA),
+        matches!(went_on.work.as_slice(), [.., Work::Push { sha, .. }, Work::Stop { then: None, .. }] if sha == SHA),
         "{:?}",
         went_on.work
     );
@@ -345,7 +345,7 @@ fn the_notes_round_is_sent_once_and_each_note_still_has_a_reason() {
     let patch = apply_at(&state, &inbox, &reviewed(SHA, by_claude(vec![minor()]))).unwrap();
     let fixed = ended(&format!("Renamed it.\nFIXED: {FIXED_SHA}"));
     let checks = apply_at(&resumed_fix(patch.state.unwrap()), &inbox, &fixed).unwrap();
-    assert_eq!(checks.work, vec![run_review(FIXED_SHA, 0)]);
+    assert_eq!(checks.work, vec![run_review(FIXED_SHA, 0), turn_end_stop()]);
 
     let found_again = Finding::new(Severity::Minor, "src/b.rs", 4, "still a long name");
     let later = Finding::new(Severity::Minor, "src/c.rs", 9, "a magic number");
@@ -598,6 +598,7 @@ fn a_fixed_at_the_same_sha_counts_the_round() {
                 round: 1,
                 ..
             },
+            Work::Stop { then: None, .. },
         ] if sha == SHA => known.clone(),
         other => panic!("{other:?}"),
     };
@@ -625,6 +626,7 @@ fn a_fixed_at_the_same_sha_counts_the_round() {
             Work::RunReview {
                 known: Some(known), ..
             },
+            Work::Stop { then: None, .. },
         ] => known.clone(),
         other => panic!("the end is acted on: {other:?}"),
     };
@@ -670,7 +672,10 @@ fn a_repeated_end_past_the_resumes_grace_is_acted_on() {
     assert!(
         matches!(
             patch.work.as_slice(),
-            [Work::RunReview { known: Some(_), .. }]
+            [
+                Work::RunReview { known: Some(_), .. },
+                Work::Stop { then: None, .. }
+            ]
         ),
         "{:?}",
         patch.work
@@ -695,7 +700,10 @@ fn under_the_guard_it_is_a_would_line() {
         patch.work
     );
     assert!(
-        matches!(patch.work.as_slice(), [Work::Push { .. }]),
+        matches!(
+            patch.work.as_slice(),
+            [Work::Push { .. }, Work::Stop { then: None, .. }]
+        ),
         "{:?}",
         patch.work
     );
@@ -848,7 +856,7 @@ fn the_default_setup_runs_the_claude_reviewer() {
 
     let patch = apply_at(&state, &inbox, &ready(SHA)).unwrap();
 
-    assert_eq!(patch.work, vec![run_review(SHA, 0)]);
+    assert_eq!(patch.work, vec![run_review(SHA, 0), turn_end_stop()]);
 }
 
 /// Fix round 1 (Minor 6, the spec's done-when): the second reviewer's Critical finding, the
@@ -894,7 +902,7 @@ fn a_dropped_finding_passes_the_next_review_at_the_same_commit() {
 
     let card = qid("dispute-acme-demo-15-1");
     assert_eq!(asked.asked, vec![card.clone()]);
-    assert!(asked.work.is_empty(), "{:?}", asked.work);
+    assert_eq!(asked.work, [turn_end_stop()]);
     let asking = asked.state.unwrap();
     assert_eq!(lines_of(&asking, ITEM, "review round 1 sent"), 1);
     assert_eq!(review::rounds_in_a_row(item_of(&asking)), 1);
@@ -995,7 +1003,7 @@ fn an_own_answer_goes_to_the_worker_and_to_a_fresh_review() {
         &ended(&format!("Named it.\nFIXED: {SHA}")),
     )
     .unwrap();
-    assert_eq!(again.work, vec![run_review(SHA, 1)]);
+    assert_eq!(again.work, vec![run_review(SHA, 1), turn_end_stop()]);
     let passed = apply_at(
         &again.state.unwrap(),
         &inbox,
@@ -1053,7 +1061,10 @@ fn a_clarify_is_refused_and_an_unknown_key_is_a_line() {
     let unknown = format!("Dispute R7: no such one.\nFIXED: {FIXED_SHA}");
     let went_on = apply_at(&resumed_fix(fixing), &inbox, &ended(&unknown)).unwrap();
     assert_eq!(went_on.asked, Vec::<QuestionId>::new());
-    assert_eq!(went_on.work, vec![run_review(FIXED_SHA, 1)]);
+    assert_eq!(
+        went_on.work,
+        vec![run_review(FIXED_SHA, 1), turn_end_stop()]
+    );
     assert_eq!(
         lines_of(
             went_on.state.as_ref().unwrap(),

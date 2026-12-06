@@ -10,7 +10,7 @@ import type { ItemId } from "../protocol/generated/ItemId";
 import type { Worker } from "../protocol/generated/Worker";
 import type { WorkerState } from "../protocol/generated/WorkerState";
 import { ASK_WORDS, firstAsk, type ItemAskKind } from "./ask";
-import { heldReason, waitsForQaPort, type HeldReason } from "./held";
+import { heldReason, isMachineHold, waitsForQaPort, type HeldReason } from "./held";
 import { gateWordsOf, prMoveOf } from "./prMove";
 import { isFixRound, jarvisActs, stepHold } from "./step";
 import type { StoredItem } from "./types";
@@ -196,6 +196,12 @@ export function cellState(item: Pick<Item, "class" | "worker" | "pr" | "next" | 
   const acts = jarvisActs(item) ?? (facts.relaying && worker !== null && worker.state !== "working" ? "RELAYING" : null);
   if (facts.hostDown && (acts !== null || worker?.state === "working")) {
     return plain("MACHINE DOWN", acts === null && facts.startInFlight ? "STARTING" : null);
+  }
+  // Bounded resources: new work of the Item (a start or resume, its checks, an own command, an automated QA run, a dev
+  // server, a model call) waits for its machine's free disk or memory, or for a build or model place. Nothing runs and
+  // nobody acts: HELD with the reason, never WORKING.
+  if (isMachineHold(facts.held)) {
+    return plain("HELD", facts.held);
   }
   if (acts !== null) {
     return { word: "WORKING", sub: acts, badge };

@@ -49,6 +49,12 @@
 //! (`token_budget::holds_start`; no estimate, no hold). Why a start waits is a
 //! [`StartWait`] ([`Held::wait`], Ruling R34): a start card's rows ([`starts_now`]) and "What
 //! holds work now" ([`holds_now`], Ruling R43, the snapshot's `holds` and `itemViews[id].waits`).
+//!
+//! Bounded resources (Task 9): a machine whose room is under a floor (`Machine.low`,
+//! `room::low`) takes no new start: [`place`] skips it, and a start that only such a machine
+//! could take is [`Held::Room`] (`waits for free disk on <machine>`, `waits for free memory on
+//! <machine>`; the HUD's DISK FULL and LOW MEMORY). A Worker that runs is never stopped; once the
+//! machine's room is above the floors again, the next dispatch starts the held Item.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -79,6 +85,7 @@ use super::repo_setup::{
     MachineTie, ResolvedSetup, all_clones_on, is_confirmed, setup_of, tied_machines,
 };
 use super::research::{RESEARCH_WAITS_FOR_GATE, has_report, is_research, waits_on_read};
+use super::room::Low;
 use super::routing::{
     self, Bounds, CardKind, Effort, ModelClass, RoutingEvent, RoutingLine, Tier, UsageReading,
     WindowStep,
@@ -106,6 +113,98 @@ pub(crate) const WAITS_FOR_THE_SETUP: &str = "waits for the repository's setup";
 /// The lead of the `next` of an Item held for a free agent place on its machine
 /// ([`Held::Machine`]): the machine's name follows.
 pub(crate) const WAITS_FOR_A_PLACE_ON: &str = "waits for a free agent place on ";
+
+/// The lead of the `next` of an Item held for its machine's free disk ([`Held::Room`] with
+/// [`Low::Disk`]): the machine's name follows. `fixtures/hud-lines.json`'s `waitsForDisk`.
+pub(crate) const WAITS_FOR_DISK_ON: &str = "waits for free disk on ";
+
+/// The lead of the `next` of an Item held for its machine's free memory ([`Held::Room`] with
+/// [`Low::Memory`]): the machine's name follows. `fixtures/hud-lines.json`'s `waitsForMemory`.
+pub(crate) const WAITS_FOR_MEMORY_ON: &str = "waits for free memory on ";
+
+/// The lead of the line of an Item whose build waits for a build place on its machine
+/// (bounded resources, a live wait of the executor, `work::places`): the machine's name
+/// follows. `fixtures/hud-lines.json`'s `waitsForABuildPlaceOn`.
+pub(crate) const WAITS_FOR_A_BUILD_PLACE_ON: &str = "waits for a build place on ";
+
+/// The lead of the line of an Item whose model call waits for a model place on its machine
+/// (bounded resources, a live wait of the executor, `work::places`): the machine's name
+/// follows. `fixtures/hud-lines.json`'s `waitsForAModelPlaceOn`.
+pub(crate) const WAITS_FOR_A_MODEL_PLACE_ON: &str = "waits for a model place on ";
+
+/// What a start waits for on `machine` while its room is under a floor ([`Held::Room`]'s
+/// `next`): its [`StartWait`] (`disk` or `memory`) and the line.
+#[must_use]
+pub(crate) fn room_wait(machine: &HostName, low: &Low) -> (StartWait, String) {
+    let lead = match low {
+        Low::Disk { .. } => WAITS_FOR_DISK_ON,
+        Low::Memory { .. } => WAITS_FOR_MEMORY_ON,
+    };
+    (low.wait(), format!("{lead}{machine}"))
+}
+
+/// The line "What holds work now" shows for Item `item`'s one-shot work that the executor
+/// holds with `wait` (bounded resources: its checks, an own command, an automated QA run, a dev
+/// server's or an agent's start or resume, a model call, `Live.waits`): its machine's room
+/// line, as [`Held::Room`]'s, or its machine's build or model place line. None for a wait the
+/// executor never holds.
+#[must_use]
+pub(crate) fn live_hold(item: &Item, wait: StartWait) -> Option<String> {
+    let lead = match wait {
+        StartWait::Disk => WAITS_FOR_DISK_ON,
+        StartWait::Memory => WAITS_FOR_MEMORY_ON,
+        StartWait::BuildPlace => WAITS_FOR_A_BUILD_PLACE_ON,
+        StartWait::CallPlace => WAITS_FOR_A_MODEL_PLACE_ON,
+        _ => return None,
+    };
+    Some(item.machine().map_or_else(
+        || lead.trim_end().trim_end_matches(" on").to_owned(),
+        |machine| format!("{lead}{machine}"),
+    ))
+}
+
+/// The [`StartWait`] of `line` when it is [`Held::Room`]'s `next`, with the machine it names.
+fn room_line(line: &str) -> Option<(StartWait, &str)> {
+    line.strip_prefix(WAITS_FOR_DISK_ON)
+        .map(|machine| (StartWait::Disk, machine))
+        .or_else(|| {
+            line.strip_prefix(WAITS_FOR_MEMORY_ON)
+                .map(|machine| (StartWait::Memory, machine))
+        })
+}
+
+/// The machines whose room holds an Item's start now (each [`Held::Room`] line of an Item with
+/// no live Worker): the room reads read them often, so the Item starts soon after the room
+/// frees (`work::room`).
+#[must_use]
+pub(crate) fn room_holds(state: &HudState) -> BTreeSet<HostName> {
+    state
+        .items
+        .values()
+        .filter(|item| !has_live_worker(item))
+        .filter_map(|item| room_line(item.next.as_deref()?))
+        .filter_map(|(_, machine)| HostName::new(machine).ok())
+        .collect()
+}
+
+/// The Items whose Worker's start the state still wants: a start in flight (a live Worker with
+/// no job id yet, as `rules::land_start` reads it) on an Item that has not ended. A start that
+/// waited for room or a build place runs only while its Item is here; a Skip, a Stop, a close's
+/// take-back or an end meanwhile takes it out (final review I8, `work::executor`).
+#[must_use]
+pub(crate) fn starts_wanted(state: &HudState) -> BTreeSet<ItemId> {
+    state
+        .items
+        .iter()
+        .filter(|(_, item)| !super::clean_up::ended(item))
+        .filter(|(_, item)| {
+            item.worker
+                .as_ref()
+                .is_some_and(|worker| worker.state.is_live() && worker.id.is_none())
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
 
 /// The lead of the `next` of an Item whose machines may take no agent (user-flow P5): its
 /// machine is not ticked ([`Held::Unticked`]).
@@ -255,6 +354,10 @@ pub(crate) enum Held {
     Accounts(String),
     /// Its Setup runs a dev server and no Worker port is free.
     Port,
+    /// Every machine that is up with a free agent place for it has its room under a floor
+    /// (bounded resources, `room::low`): the first such machine and why. A running Worker
+    /// goes on; the start waits until the room is above the floors again.
+    Room(HostName, Low),
     /// Its repository's Setup is not confirmed (user-flow spec §10 rule 2): every start of it
     /// waits for the setup card's Looks right (`setup_card`); a live Worker goes on.
     Setup,
@@ -332,6 +435,7 @@ impl Held {
             || line == REPO_ANSWERED_RETRY
             || is_place_line(line)
             || is_machine_line(line)
+            || room_line(line).is_some()
     }
 
     /// The Item's `next` while it is held.
@@ -348,6 +452,7 @@ impl Held {
             Self::Cloning(machine) => format!("{WAITS_FOR_ITS_CLONE_ON}{machine}"),
             Self::CloneFailed(machine, reason) => format!("{CLONE_FAILED_ON}{machine}: {reason}"),
             Self::Port => WAITS_FOR_PORT.to_owned(),
+            Self::Room(machine, low) => room_wait(&machine, &low).1,
             Self::DevServer(reason) => format!("{DEV_SERVER_DOWN}{reason}; {DEV_SERVER_RETRY}"),
             Self::ReportRead(line)
             | Self::OnHoldStep(line)
@@ -391,6 +496,7 @@ impl Held {
             | Self::Usage(_)
             | Self::NewWork(_) => Some(StartWait::Usage),
             Self::Setup => Some(StartWait::Setup),
+            Self::Room(machine, low) => Some(room_wait(machine, low).0),
             _ => None,
         }
     }
@@ -1013,7 +1119,8 @@ impl Taken {
 /// a machine that holds its clone, is up and has a free place (spec §5.3; issue #35: a batch has
 /// no agents at once of its own). The machine its work already runs on
 /// ([`Item::machine`]: its last Worker's, or its start card's choice) is the only one it may take
-/// while the list has it; else the first that is up and free. With none, [`Held::Machine`] of the first: a start is never
+/// while the list has it; else the first that is up and free and whose room is above the floors
+/// (bounded resources); an up and free one under a floor holds the start, [`Held::Room`]. With none, [`Held::Machine`] of the first: a start is never
 /// sent to a machine that is down (the actor settles again when a machine comes back).
 /// `Ok(None)` when no machine is known to hold the clone: the start's fill picks one.
 fn place(
@@ -1053,12 +1160,22 @@ fn place(
     };
     // Only a ticked machine takes agents (D4).
     if let Some(open) = holding.iter().find(|machine| machine.ticked) {
-        return holding
+        let ready: Vec<&&Machine> = holding
             .iter()
-            .filter(|machine| machine.ticked)
-            .find(|machine| machine.up && free(machine))
-            .map(|machine| Some(machine.name.clone()))
-            .ok_or_else(|| Held::Machine(open.name.clone()));
+            .filter(|machine| machine.ticked && machine.up && free(machine))
+            .collect();
+        if let Some(machine) = ready.iter().find(|machine| machine.low.is_none()) {
+            return Ok(Some(machine.name.clone()));
+        }
+        // Bounded resources: an up machine with a free place whose room is under a floor takes
+        // no new start; the start waits for its room, never for a place.
+        if let Some((machine, low)) = ready
+            .iter()
+            .find_map(|machine| Some((machine, machine.low.clone()?)))
+        {
+            return Err(Held::Room(machine.name.clone(), low));
+        }
+        return Err(Held::Machine(open.name.clone()));
     }
     Err(Held::Unticked(first.name.clone()))
 }
@@ -1507,6 +1624,9 @@ fn hold_of(item: &Item, line: &str, machines: &[Machine]) -> Option<(StartWait, 
     if line.starts_with(CLONE_FAILED_ON) {
         return Some((StartWait::CloneFailed, line.to_owned()));
     }
+    if let Some((wait, _)) = room_line(line) {
+        return Some((wait, line.to_owned()));
+    }
     if let Some(name) = line.strip_prefix(WAITS_FOR_A_PLACE_ON) {
         let down = machines
             .iter()
@@ -1634,6 +1754,7 @@ fn is_held_line(line: &str) -> bool {
     .contains(&line)
         || is_place_line(line)
         || is_machine_line(line)
+        || room_line(line).is_some()
         || line.starts_with(DEV_SERVER_DOWN)
         || line.starts_with(guard::WOULD_START)
         || is_window_line(line)
@@ -1943,9 +2064,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        DispatchFacts, Dispatching, Held, Places, PortFacts, Start, WAITS_FOR_A_PLACE_ON,
-        WAITS_FOR_ANSWER, WAITS_FOR_THE_SETUP, WAITS_FOR_THE_WINDOW, WAITS_FOR_THE_WINDOW_CARD,
-        free_port, holds_now, is_held_line, is_place_line, is_window_line,
+        DispatchFacts, Dispatching, Held, Low, Places, PortFacts, Start,
+        WAITS_FOR_A_BUILD_PLACE_ON, WAITS_FOR_A_MODEL_PLACE_ON, WAITS_FOR_A_PLACE_ON,
+        WAITS_FOR_ANSWER, WAITS_FOR_DISK_ON, WAITS_FOR_MEMORY_ON, WAITS_FOR_THE_SETUP,
+        WAITS_FOR_THE_WINDOW, WAITS_FOR_THE_WINDOW_CARD, free_port, holds_now, is_held_line,
+        is_place_line, is_window_line,
     };
 
     fn to_dispatch(
@@ -2039,6 +2162,7 @@ mod tests {
             fix_turn: None,
             resume_turn: None,
             answers_at_qa: false,
+            start_unconfirmed: false,
         });
         item
     }
@@ -2380,6 +2504,7 @@ mod tests {
             fix_turn: None,
             resume_turn: None,
             answers_at_qa: false,
+            start_unconfirmed: false,
         });
         let state = batch_of(vec![
             ("acme-demo-1", starting),
@@ -3504,6 +3629,7 @@ mod tests {
                 up: true,
                 ticked: true,
                 account: AccountFit::Same,
+                low: None,
             })
             .collect()
     }
@@ -4762,5 +4888,293 @@ mod tests {
         );
 
         assert!(!super::held_now(&blocked));
+    }
+
+    /// Desktop, its free disk under the floor (bounded resources).
+    fn disk_low() -> Low {
+        Low::Disk {
+            folder: std::path::PathBuf::from("/home/user/Repositories"),
+            free: 9_000_000_000,
+        }
+    }
+
+    /// Bounded resources: a start card's row on a machine whose disk is under the floor waits
+    /// with `disk`, and the Item's line names the machine ("waits for free disk on Desktop").
+    #[test]
+    fn a_start_waits_for_disk_under_the_floor() {
+        let state = batch_of(vec![("acme-demo-2", todo(2))]);
+        let (mut machines, clones) = (machines(2), clones());
+        machines[0].low = Some(disk_low());
+        let places = Places {
+            machines: &machines[..1],
+            clones: &clones,
+            whole: None,
+            failed: &[],
+            idle: &[],
+        };
+        let held = placed(&state, &inbox(), places);
+        assert_eq!(held.start, Vec::new());
+        assert_eq!(
+            held.held,
+            vec![(item_id("acme-demo-2"), Held::Room(desktop(), disk_low()))]
+        );
+        let next = Held::Room(desktop(), disk_low()).next();
+        assert!(next.starts_with("waits for free disk on "), "{next}");
+        assert_eq!(next, "waits for free disk on Desktop");
+        assert!(Held::for_room(&next) && is_held_line(&next));
+
+        let (parked, ports, now) = (BTreeSet::new(), PortFacts::default(), at(NOW));
+        let facts = DispatchFacts {
+            parked: &parked,
+            ports: &ports,
+            guarded: None,
+            window: None,
+            now: &now,
+            places,
+        };
+        let rows = [item_id("acme-demo-2")];
+        assert_eq!(
+            super::starts_now(&state, &inbox(), &rows, &facts),
+            BTreeMap::from([(item_id("acme-demo-2"), Err(StartWait::Disk.into()))])
+        );
+
+        // A machine with room beside it takes the start.
+        let both = Places {
+            machines: &machines,
+            ..places
+        };
+        assert_eq!(
+            placed(&state, &inbox(), both)
+                .start
+                .iter()
+                .map(|start| start.host.clone())
+                .collect::<Vec<_>>(),
+            vec![Some(laptop())]
+        );
+    }
+
+    /// Bounded resources: low memory holds a start as low disk does, in its own words.
+    #[test]
+    fn a_start_waits_for_memory_under_the_floor() {
+        let state = batch_of(vec![("acme-demo-2", todo(2))]);
+        let (mut machines, clones) = (machines(2), clones());
+        let low = Low::Memory {
+            available: 1_000_000_000,
+        };
+        machines[0].low = Some(low.clone());
+        let places = Places {
+            machines: &machines[..1],
+            clones: &clones,
+            whole: None,
+            failed: &[],
+            idle: &[],
+        };
+        let held = Held::Room(desktop(), low);
+        assert_eq!(
+            placed(&state, &inbox(), places).held,
+            vec![(item_id("acme-demo-2"), held.clone())]
+        );
+        assert_eq!(held.wait(&places), Some(StartWait::Memory));
+        assert_eq!(held.next(), "waits for free memory on Desktop");
+    }
+
+    /// A full machine holds its start for its place, not for its room: a free place is what it
+    /// waits for first.
+    #[test]
+    fn a_full_machine_under_the_floor_waits_for_a_place() {
+        let state = batch_of(vec![
+            ("acme-demo-1", working_on(todo(1), &desktop())),
+            ("acme-demo-2", todo(2)),
+        ]);
+        let (mut machines, clones) = (machines(1), clones());
+        machines[0].low = Some(disk_low());
+        let places = Places {
+            machines: &machines[..1],
+            clones: &clones,
+            whole: None,
+            failed: &[],
+            idle: &[],
+        };
+        assert_eq!(
+            placed(&state, &inbox(), places).held,
+            vec![(item_id("acme-demo-2"), Held::Machine(desktop()))]
+        );
+    }
+
+    /// Bounded resources: a floor only holds new work. A Worker that runs on a machine whose
+    /// disk is under the floor is never stopped.
+    #[test]
+    fn a_running_worker_is_not_stopped_under_the_floor() {
+        let state = batch_of(vec![
+            ("acme-demo-1", working_on(todo(1), &desktop())),
+            ("acme-demo-2", todo(2)),
+        ]);
+        let (mut machines, clones) = (machines(2), clones());
+        machines[0].low = Some(disk_low());
+        let (parked, ports, now) = (BTreeSet::new(), PortFacts::default(), at(NOW));
+        let facts = DispatchFacts {
+            parked: &parked,
+            ports: &ports,
+            guarded: None,
+            window: None,
+            now: &now,
+            places: Places {
+                machines: &machines[..1],
+                clones: &clones,
+                whole: None,
+                failed: &[],
+                idle: &[],
+            },
+        };
+        let (next, work) = dispatch_again(&state, &inbox(), &facts).unwrap();
+        assert!(
+            !work.iter().any(|work| matches!(work, Work::Stop { .. })),
+            "{work:?}"
+        );
+        assert!(
+            !work
+                .iter()
+                .any(|work| matches!(work, Work::Dispatch { .. }))
+        );
+        let running = &next.items[&item_id("acme-demo-1")];
+        assert_eq!(running.worker.as_ref().unwrap().state, WorkerState::Working);
+        assert_eq!(
+            next.items[&item_id("acme-demo-2")].next.as_deref(),
+            Some("waits for free disk on Desktop")
+        );
+    }
+
+    /// Review Focus 4: the disk fills while a Worker builds, then frees. The Worker goes on;
+    /// the new start waits with DISK; once the disk frees, the next dispatch starts the held
+    /// Item with no action of the user.
+    #[test]
+    fn a_held_item_starts_when_the_disk_frees() {
+        let state = batch_of(vec![
+            ("acme-demo-1", working_on(todo(1), &desktop())),
+            ("acme-demo-2", todo(2)),
+        ]);
+        let (mut machines, clones) = (machines(2), clones());
+        machines[0].low = Some(disk_low());
+        let (parked, ports, now) = (BTreeSet::new(), PortFacts::default(), at(NOW));
+        let facts = |machines| DispatchFacts {
+            parked: &parked,
+            ports: &ports,
+            guarded: None,
+            window: None,
+            now: &now,
+            places: Places {
+                machines,
+                clones: &clones,
+                whole: None,
+                failed: &[],
+                idle: &[],
+            },
+        };
+        let (held, _) = dispatch_again(&state, &inbox(), &facts(&machines[..1])).unwrap();
+        let line = held.items[&item_id("acme-demo-2")].next.clone().unwrap();
+        assert_eq!(line, "waits for free disk on Desktop");
+        let holds = super::holds_now(&held, &BTreeSet::new(), &machines[..1]);
+        assert_eq!(
+            holds
+                .iter()
+                .map(|hold| (hold.item.as_str(), hold.wait, hold.reason.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("acme-demo-2", StartWait::Disk, line.as_str())]
+        );
+        assert_eq!(super::room_holds(&held), BTreeSet::from([desktop()]));
+
+        let freed = [Machine {
+            low: None,
+            ..machines[0].clone()
+        }];
+        let (started, work) = dispatch_again(&held, &inbox(), &facts(&freed)).unwrap();
+        assert!(work.iter().any(|work| matches!(
+            work,
+            Work::Dispatch { item, .. } if *item == item_id("acme-demo-2")
+        )));
+        assert_eq!(
+            started.items[&item_id("acme-demo-2")]
+                .worker
+                .as_ref()
+                .map(|worker| worker.state),
+            Some(WorkerState::Working)
+        );
+        assert_eq!(super::room_holds(&started), BTreeSet::new());
+        // The start the dispatch hands out is one the state wants (final review I8).
+        let wanted = super::starts_wanted(&started);
+        assert_eq!(wanted, BTreeSet::from([item_id("acme-demo-2")]));
+
+        // A Stop's take-back, a skip and a landed start each take it out.
+        let mut taken_back = started.clone();
+        crate::domain::rules::take_back_start(
+            taken_back.items.get_mut(&item_id("acme-demo-2")).unwrap(),
+        );
+        assert_eq!(super::starts_wanted(&taken_back), BTreeSet::new());
+        let mut skipped = started.clone();
+        skipped
+            .items
+            .get_mut(&item_id("acme-demo-2"))
+            .unwrap()
+            .class = Class::Skipped;
+        assert_eq!(super::starts_wanted(&skipped), BTreeSet::new());
+        let mut landed = started;
+        landed
+            .items
+            .get_mut(&item_id("acme-demo-2"))
+            .unwrap()
+            .worker
+            .as_mut()
+            .unwrap()
+            .id = Some("j1".to_owned());
+        assert_eq!(super::starts_wanted(&landed), BTreeSet::new());
+    }
+
+    /// The HUD's HELD · DISK FULL and LOW MEMORY rows show the engine's lines, from the shared
+    /// `fixtures/hud-lines.json` (beside `the_place_lines_are_the_huds`).
+    #[test]
+    fn the_disk_and_memory_lines_are_the_huds() {
+        let lines: Value =
+            serde_json::from_str(include_str!("../../../fixtures/hud-lines.json")).unwrap();
+        assert_eq!(lines["waitsForDisk"], WAITS_FOR_DISK_ON);
+        assert_eq!(lines["waitsForMemory"], WAITS_FOR_MEMORY_ON);
+        assert_eq!(lines["waitsForDisk"], "waits for free disk on ");
+        assert_eq!(lines["waitsForMemory"], "waits for free memory on ");
+    }
+
+    /// Bounded resources: the HUD's HELD · BUILD PLACE and MODEL PLACE rows show the engine's
+    /// lines, from the shared `fixtures/hud-lines.json`, and a live wait for a place names the
+    /// Item's machine ("What holds work now", the maintainer's decision (a)).
+    #[test]
+    fn the_build_and_model_place_lines_are_the_huds() {
+        let lines: Value =
+            serde_json::from_str(include_str!("../../../fixtures/hud-lines.json")).unwrap();
+        assert_eq!(lines["waitsForABuildPlaceOn"], WAITS_FOR_A_BUILD_PLACE_ON);
+        assert_eq!(lines["waitsForAModelPlaceOn"], WAITS_FOR_A_MODEL_PLACE_ON);
+        assert_eq!(
+            lines["waitsForABuildPlaceOn"],
+            "waits for a build place on "
+        );
+        assert_eq!(
+            lines["waitsForAModelPlaceOn"],
+            "waits for a model place on "
+        );
+        let mut item = todo(7);
+        item.start_on = Some(crate::domain::item::StartChoice {
+            host: Some(HostName::new("build-box").unwrap()),
+            ..crate::domain::item::StartChoice::default()
+        });
+        assert_eq!(
+            super::live_hold(&item, StartWait::BuildPlace).as_deref(),
+            Some("waits for a build place on build-box")
+        );
+        assert_eq!(
+            super::live_hold(&item, StartWait::CallPlace).as_deref(),
+            Some("waits for a model place on build-box")
+        );
+        item.start_on = None;
+        assert_eq!(
+            super::live_hold(&item, StartWait::CallPlace).as_deref(),
+            Some("waits for a model place")
+        );
     }
 }

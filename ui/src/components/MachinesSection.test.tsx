@@ -33,7 +33,7 @@ function openAll() {
 const LOCAL: HostView = {
   name: "This PC",
   kind: { type: "local" },
-  settings: { claudePath: "/opt/acme/claude", ghPath: null, cloneRoots: ["/home/reviewer-a/Repositories", "/home/reviewer-a/gone"], qaAddress: null, agentsAtOnce: 2, agents: true },
+  settings: { claudePath: "/opt/acme/claude", ghPath: null, cloneRoots: ["/home/reviewer-a/Repositories", "/home/reviewer-a/gone"], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
   state: { type: "ok" },
   probe: {
     claude: { path: "/opt/acme/claude", version: "2.1.316 (Claude Code)" },
@@ -58,7 +58,7 @@ const LOCAL: HostView = {
 const DISTRO: HostView = {
   name: "globex",
   kind: { type: "wsl", distro: "globex" },
-  settings: { claudePath: null, ghPath: "/usr/local/bin/gh", cloneRoots: ["/home/reviewer-a/src"], qaAddress: null, agentsAtOnce: 2, agents: true },
+  settings: { claudePath: null, ghPath: "/usr/local/bin/gh", cloneRoots: ["/home/reviewer-a/src"], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
   state: { type: "connecting" },
   probe: null,
   auth: null,
@@ -126,6 +126,26 @@ const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-host=
 const reasons = () => [...document.querySelectorAll<HTMLElement>("[data-part=host-reasons] li")].map((item) => item.textContent);
 const hostsSets = (sent: readonly Request[]) => sent.flatMap((request) => (request.type === "hosts.set" ? [request.hosts] : []));
 
+describe("Settings, Machines: the resource panel (board 3.13)", () => {
+  test("the switch shows the resource panel in place of the cards, and back", async () => {
+    const resources = { resources: [{ kind: "unknown" as const, host: "This PC" }], items: [], callHolds: [], now: 0 };
+    render(<Hosts role="remote" hosts={[LOCAL]} candidates={[]} send={recordingSend().send} onNotice={() => {}} resources={resources} />);
+    const view = screen.getByRole("radiogroup", { name: "Machines view" });
+    expect(within(view).getByRole("radio", { name: "Machine cards" }).getAttribute("aria-checked")).toBe("true");
+    expect(document.querySelector("[data-part=resources]")).toBeNull();
+
+    await userEvent.click(within(view).getByRole("radio", { name: /Resources/ }));
+    expect(document.querySelector('[data-part=resource-machine][data-machine="This PC"] [data-part=unreachable]')?.textContent).toBe("Jarvis cannot reach this machine");
+    expect(document.querySelector("[data-machine=\"This PC\"][data-part=machine-tick]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Re-check all" })).toBeNull();
+    expect(screen.getByText("What Jarvis made on each machine, and what it finds there. This panel only reports. It removes nothing.")).toBeTruthy();
+
+    await userEvent.click(within(view).getByRole("radio", { name: /Machine cards/ }));
+    expect(document.querySelector("[data-part=resources]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Re-check all" })).toBeTruthy();
+  });
+});
+
 describe("Settings, Machines: the same cards as the first launch (board 3.9)", () => {
   const machine = (name: string) => document.querySelector<HTMLElement>(`[data-machine="${name}"]`)!;
 
@@ -149,6 +169,25 @@ describe("Settings, Machines: the same cards as the first launch (board 3.9)", (
     // Test runs the machine's eight-step test with its kind and its settings.
     await userEvent.click(within(machine("build-box")).getByRole("button", { name: "Test build-box" }));
     expect(sent.filter((request) => request.type === "host.test")).toEqual([expect.objectContaining({ kind: { type: "ssh", alias: "build-box" }, settings: box.settings })]);
+  });
+
+  // Bounded resources (board 3.9, the maintainer's decision): builds at once and model calls at once on each card, sent at once.
+  test("a card's builds and model calls at once send hosts.set with the new limits", async () => {
+    const { sent } = mount([{ ...LOCAL, buildsAuto: 4 }, DISTRO]);
+    const local = machine("This PC");
+    expect((within(local).getByRole("spinbutton", { name: "builds at once" }) as HTMLInputElement).value).toBe("Auto (4)");
+    await userEvent.click(within(local).getByRole("button", { name: "More builds at once on This PC" }));
+    await userEvent.click(within(machine("globex")).getByRole("button", { name: "Fewer model calls at once on globex" }));
+    expect(hostsSets(sent).map((hosts) => hosts.map(({ name, settings }) => [name, settings.buildsAtOnce, settings.callsAtOnce]))).toEqual([
+      [
+        ["This PC", 1, 4],
+        ["globex", null, 4],
+      ],
+      [
+        ["This PC", 1, 4],
+        ["globex", null, 3],
+      ],
+    ]);
   });
 
   test("one card per machine: agents at once on the card; the footer line holds the first clone folder, the QA address and Test; the kind shows once (P1, issue #60)", () => {
@@ -272,7 +311,7 @@ describe("the Hosts section", () => {
       {
         name: "globex",
         kind: { type: "wsl", distro: "globex" },
-        settings: { claudePath: null, ghPath: "/usr/local/bin/gh", cloneRoots: ["/home/reviewer-a/code"], qaAddress: null, agentsAtOnce: 2, agents: true },
+        settings: { claudePath: null, ghPath: "/usr/local/bin/gh", cloneRoots: ["/home/reviewer-a/code"], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
       },
     ]);
   });
@@ -498,7 +537,7 @@ describe("the Hosts section", () => {
     expect(hostsSets(sent)[0]?.at(-1)).toEqual({
       name: "acme",
       kind: { type: "wsl", distro: "acme" },
-      settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true },
+      settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
     });
   });
 
@@ -529,7 +568,7 @@ describe("the QA address", () => {
   });
 
   test("shows the saved address", () => {
-    mount([LOCAL, { ...DISTRO, settings: { ...DISTRO.settings, qaAddress: "globex.ts.net", agentsAtOnce: 2, agents: true } }]);
+    mount([LOCAL, { ...DISTRO, settings: { ...DISTRO.settings, qaAddress: "globex.ts.net", agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 } }]);
     expect(field("globex").value).toBe("globex.ts.net");
   });
 
@@ -691,7 +730,7 @@ describe("Add SSH machine", () => {
     await userEvent.type(alias(), " acme-box ");
     await userEvent.click(testButton());
     expect(hostTests(sent)).toEqual([
-      expect.objectContaining({ kind: { type: "ssh", alias: "acme-box" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true } }),
+      expect.objectContaining({ kind: { type: "ssh", alias: "acme-box" }, settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 } }),
     ]);
     answer("acme-box", PASSED);
   });
@@ -823,7 +862,7 @@ describe("Add SSH machine", () => {
     expect(hostsSets(sent)[0]?.at(-1)).toEqual({
       name: "acme-box",
       kind: { type: "ssh", alias: "acme-box" },
-      settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true },
+      settings: { claudePath: null, ghPath: null, cloneRoots: [], qaAddress: null, agentsAtOnce: 2, agents: true, buildsAtOnce: null, callsAtOnce: 4 },
     });
     expect(hostsSets(sent)[0]?.map((config) => config.name)).toEqual(["This PC", "globex", "acme-box"]);
     await waitFor(() => expect(document.querySelector("[data-part=add-ssh]")).toBeNull());
@@ -925,7 +964,8 @@ describe("on a remote client", () => {
     mountRemote();
     // Help's About (issue #6) reads, so a remote tab has it too.
     const controls = [...section().querySelectorAll<HTMLElement>("button:not([data-action=toggle-help]), input, textarea")].filter((control) => control.closest("dialog") === null && !(control as HTMLInputElement).disabled);
-    expect(controls.map((control) => control.dataset["action"])).toEqual(["rescan-all", "toggle-host", "rescan-host", "toggle-host", "rescan-host"]);
+    // Board 3.13's switch first: the resource panel only reports, so a remote tab reads it too.
+    expect(controls.map((control) => control.dataset["action"] ?? control.textContent)).toEqual(["Machine cards ✓", "Resources", "rescan-all", "toggle-host", "rescan-host", "toggle-host", "rescan-host"]);
     // Each machine's tick shows, and takes no press.
     expect([...section().querySelectorAll<HTMLInputElement>("[data-action=tick-machine]")].map((box) => box.disabled)).toEqual([true, true]);
     expect(section().querySelector("[data-action=open-add-ssh]")).toBeNull();

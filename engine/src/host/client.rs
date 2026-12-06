@@ -13,12 +13,18 @@
 //! The helper's stderr becomes the controller's log, line by line, and its tail is kept: on an
 //! `ssh` host that is where ssh says why it failed.
 //!
+//! The helper's `room`, `stages`, `sizes` and `procs` run on its blocking pool, which a `cancel`
+//! cannot stop (a hung `statvfs` or file walk keeps its thread). So such a call is never
+//! cancelled, and a client sends one of each kind at a time ([`BlockingRead`], final review I4):
+//! while the earlier one has not answered, a new one fails at once with [`HostError::Busy`] and
+//! sends nothing. Its caller treats the machine as unknown meanwhile, never as absent.
+//!
 //! Dropping the last clone of a client closes the helper's stdin, so the helper stops its
 //! calls (TERM, a grace, KILL) and exits. The child is not killed on drop: that would skip
 //! the helper's own clean-up and leave its calls' process groups running. A throwaway connection
 //! ([`HostClient::connect_throwaway`]) gives it a grace for that, then kills it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -36,9 +42,11 @@ use tokio::task::JoinHandle;
 use super::launcher::Launcher;
 use super::protocol::{
     Auth, CommandCall, Exec, HELPER_PROTOCOL, HelperErrorCode, HelperReply, HelperRequest,
-    LOGIN_ENV_WARNING, MAX_LINE_BYTES, Probe, StagedFile, Stream, TranscriptTail,
+    LOGIN_ENV_WARNING, MAX_LINE_BYTES, Probe, ProcInfo, StageInfo, StagedFile, Stream,
+    TranscriptTail,
 };
 use super::wsl::WslError;
+use crate::domain::room::Room;
 use crate::domain::tools::{SignInCode, Tool};
 use crate::helper::clones::CloneScan;
 use crate::helper::probe::ToolOverrides;
@@ -108,6 +116,10 @@ pub enum HostError {
     /// The request is not JSON text: a path in it is not UTF-8.
     #[error("the request could not be written: {0}")]
     Unwritable(#[source] serde_json::Error),
+    /// An earlier read of this kind on the helper's blocking pool has not answered: nothing was
+    /// sent ([`BlockingRead`], final review I4).
+    #[error("an earlier {0} read of this machine has not answered")]
+    Busy(&'static str),
 }
 
 impl HostError {
@@ -291,10 +303,34 @@ impl Ending {
     }
 }
 
-/// The calls waiting for frames, by id; `ending` is set once the helper is gone.
+/// The calls waiting for frames, by id; `ending` is set once the helper is gone. `blocking`
+/// names each call of them that is a [`BlockingRead`], until its answer.
 struct Routes {
     ending: Option<Ending>,
     calls: HashMap<String, Route>,
+    blocking: HashMap<String, BlockingRead>,
+}
+
+/// A read the helper runs on its blocking pool, which a `cancel` cannot stop (final review I4):
+/// a client sends one of each kind at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockingRead {
+    Room,
+    Stages,
+    Sizes,
+    Procs,
+}
+
+impl BlockingRead {
+    /// Its frame's name.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Room => "room",
+            Self::Stages => "stages",
+            Self::Sizes => "sizes",
+            Self::Procs => "procs",
+        }
+    }
 }
 
 impl Routes {
@@ -315,6 +351,7 @@ impl Routes {
                 }
             }
         }
+        self.blocking.clear();
         self.ending = Some(ending);
     }
 }
@@ -418,6 +455,7 @@ impl HostClient {
         let routes = Arc::new(Mutex::new(Routes {
             ending: None,
             calls: HashMap::new(),
+            blocking: HashMap::new(),
         }));
         let (requests, queued) = mpsc::unbounded_channel();
         let (closed_tx, closed) = watch::channel(false);
@@ -673,16 +711,109 @@ impl HostClient {
         }
     }
 
+    /// What the host has free: the disk of each folder of `folders` (one left out when it
+    /// cannot be read; in WSL also the Windows drive of the distro's disk) and its memory.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`].
+    pub async fn room(&self, folders: &[PathBuf]) -> Result<Room, HostError> {
+        let folders = folders.to_vec();
+        match self
+            .blocking_call(BlockingRead::Room, |id| HelperRequest::Room { id, folders })
+            .await?
+        {
+            HelperReply::Room { room, .. } => Ok(room),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// Each folder of the host's `<state dir>/attachments/`, with its bytes and newest change.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`].
+    pub async fn stages(&self) -> Result<Vec<StageInfo>, HostError> {
+        match self
+            .blocking_call(BlockingRead::Stages, |id| HelperRequest::Stages { id })
+            .await?
+        {
+            HelperReply::Stages { stages, .. } => Ok(stages),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// Deletes the host's `<state dir>/attachments/<folder>/` and all in it; a folder that is
+    /// not there is no error.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`]; refused for a folder outside `[A-Za-z0-9._-]` or a link.
+    pub async fn unstage(&self, folder: &str) -> Result<(), HostError> {
+        let folder = folder.to_owned();
+        match self
+            .call(|id| HelperRequest::Unstage { id, folder })
+            .await?
+        {
+            HelperReply::Purged { .. } => Ok(()),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// The bytes under each path of `paths`, in order, links never followed: none for a path
+    /// that is not there or whose walk ran past the request's 10 s.
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`]; refused when a path is not in a scanned clone.
+    pub async fn sizes(&self, paths: &[PathBuf]) -> Result<Vec<Option<u64>>, HostError> {
+        let paths = paths.to_vec();
+        match self
+            .blocking_call(BlockingRead::Sizes, |id| HelperRequest::Sizes { id, paths })
+            .await?
+        {
+            HelperReply::Sizes { bytes, .. } => Ok(bytes),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
+    /// The processes whose working folder is in one of `roots`, and whether the host could
+    /// look (a Windows host cannot: unknown, never none).
+    ///
+    /// # Errors
+    /// As [`HostClient::probe`].
+    pub async fn procs(&self, roots: &[PathBuf]) -> Result<(Vec<ProcInfo>, bool), HostError> {
+        let roots = roots.to_vec();
+        match self
+            .blocking_call(BlockingRead::Procs, |id| HelperRequest::Procs { id, roots })
+            .await?
+        {
+            HelperReply::Procs {
+                procs, supported, ..
+            } => Ok((procs, supported)),
+            other => Err(HostError::Unexpected(other.kind())),
+        }
+    }
+
     /// Starts a dev server: `argv` in `cwd`, a scanned clone or a folder inside one. Dropping
     /// the call before its exit stops the server, as an [`ExecStream`]'s drop does.
     #[must_use]
     pub fn serve(&self, argv: Vec<String>, cwd: PathBuf) -> ServeCall {
+        self.serve_with(argv, cwd, BTreeMap::new())
+    }
+
+    /// [`HostClient::serve`] with `env` set in the program's environment (bounded resources,
+    /// Task 11: the engine's QA server).
+    #[must_use]
+    pub fn serve_with(
+        &self,
+        argv: Vec<String>,
+        cwd: PathBuf,
+        env: BTreeMap<String, String>,
+    ) -> ServeCall {
         let (frames, received) = mpsc::unbounded_channel();
         let id = self.next_id();
         let sent = line_of(&HelperRequest::Serve {
             id: id.clone(),
             argv,
             cwd,
+            env,
         })
         .and_then(|line| {
             self.register(&id, Route::Frames(frames.clone()))?;
@@ -919,6 +1050,36 @@ impl HostClient {
             client: self,
             id: &id,
         };
+        self.send_line(line);
+        // A dropped sender means the routes were dropped with the reader: the helper is gone.
+        answer.await.unwrap_or_else(|_| Err(HostError::gone()))
+    }
+}
+
+impl HostClient {
+    /// Sends the [`BlockingRead`] `kind` that `make` builds and waits for its reply, unless an
+    /// earlier one of that kind has not answered: then [`HostError::Busy`] at once, nothing
+    /// sent. A caller that stops waiting sends no `cancel`: the helper's thread runs on anyway,
+    /// and the route stays until its answer, so no second read of the kind goes meanwhile.
+    async fn blocking_call(
+        &self,
+        kind: BlockingRead,
+        make: impl FnOnce(String) -> HelperRequest,
+    ) -> Result<HelperReply, HostError> {
+        let (reply, answer) = oneshot::channel();
+        let id = self.next_id();
+        let line = line_of(&make(id.clone()))?;
+        {
+            let mut routes = lock(&self.inner.routes);
+            if let Some(ending) = &routes.ending {
+                return Err(ending.error());
+            }
+            if routes.blocking.values().any(|running| *running == kind) {
+                return Err(HostError::Busy(kind.name()));
+            }
+            routes.calls.insert(id.clone(), Route::Reply(reply));
+            routes.blocking.insert(id, kind);
+        }
         self.send_line(line);
         // A dropped sender means the routes were dropped with the reader: the helper is gone.
         answer.await.unwrap_or_else(|_| Err(HostError::gone()))
@@ -1391,6 +1552,10 @@ fn route(routes: &SharedRoutes, frame: HelperReply) {
         frame,
         HelperReply::Out { .. } | HelperReply::Started { .. } | HelperReply::Prompt { .. }
     );
+    if ends {
+        // A blocking read answered: the next of its kind may go.
+        routes.blocking.remove(&id);
+    }
     let route = if ends {
         routes.calls.remove(&id)
     } else {
@@ -1454,11 +1619,104 @@ fn refusal(code: HelperErrorCode, message: String) -> HostError {
     }
 }
 
+/// A fake helper for the tests of the blocking reads (final review I4): a `sh` script that
+/// answers `hello` as this build, writes each later request line to `<dir>/requests`, and
+/// answers a `room` (empty) after `room_after` seconds, or nothing at all. Unix only.
+#[cfg(test)]
+#[cfg(unix)]
+pub(crate) mod quiet_helper {
+    use std::path::Path;
+
+    use super::HostClient;
+    use crate::host::Launcher;
+    use crate::host::protocol::HELPER_PROTOCOL;
+
+    /// A client of the fake helper in `dir`.
+    pub(crate) async fn connect(dir: &Path, room_after: Option<&str>) -> HostClient {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let log = dir.join("requests");
+        let fake = dir.join("quiet-helper");
+        let id_of = r#"id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')"#;
+        let room = room_after.map_or_else(String::new, |after| {
+            format!(
+                r#"case "$line" in *'"type":"room"'*) (sleep {after}; printf '{{"type":"room","id":"%s","room":{{"disks":[],"memory":null}}}}\n' "$id") & ;; esac"#
+            )
+        });
+        let script = format!(
+            r#"#!/bin/sh
+read -r line
+{id_of}
+printf '{{"type":"hello","id":"%s","protocol":{HELPER_PROTOCOL},"version":"{version}","os":"linux","arch":"x86_64"}}\n' "$id"
+while read -r line; do
+  {id_of}
+  printf '%s\n' "$line" >> '{log}'
+  {room}
+done
+"#,
+            version = env!("CARGO_PKG_VERSION"),
+            log = log.display(),
+        );
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        HostClient::connect(&Launcher::local_at(&fake))
+            .await
+            .unwrap()
+    }
+
+    /// The `type` of each request the fake helper in `dir` got after `hello`, in order.
+    pub(crate) fn sent(dir: &Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("requests"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let frame: serde_json::Value = serde_json::from_str(line).unwrap();
+                frame["type"].as_str().unwrap().to_owned()
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         CommandExit, HostError, LOGIN_ENV_WARNING, STDERR_TAIL_BYTES, command_exit, keep_tail,
     };
+
+    /// Final review I4: a blocking read the helper never answers is not cancelled, and no
+    /// second read of its kind goes while it has not answered; a read of another kind still
+    /// goes. The sent requests are read once the helper had time to log them.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_blocking_read_that_never_answers_sends_no_second() {
+        use std::time::Duration;
+
+        use super::quiet_helper;
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = quiet_helper::connect(dir.path(), None).await;
+        let short = Duration::from_millis(300);
+        for _ in 0..3 {
+            let read = tokio::time::timeout(short, client.room(&[])).await;
+            assert!(
+                matches!(read, Err(_) | Ok(Err(HostError::Busy("room")))),
+                "{read:?}"
+            );
+        }
+        assert!(matches!(
+            tokio::time::timeout(short, client.room(&[])).await,
+            Ok(Err(HostError::Busy("room")))
+        ));
+        for _ in 0..2 {
+            let read = tokio::time::timeout(short, client.stages()).await;
+            assert!(
+                matches!(read, Err(_) | Ok(Err(HostError::Busy("stages")))),
+                "{read:?}"
+            );
+        }
+        tokio::time::sleep(short).await;
+        assert_eq!(quiet_helper::sent(dir.path()), ["room", "stages"]);
+    }
     use crate::host::protocol::HelperReply;
 
     fn exit(code: Option<i32>, stderr_tail: Option<&str>, tail: Option<&str>) -> HelperReply {
@@ -1656,6 +1914,7 @@ mod tests {
         let routes = Arc::new(Mutex::new(Routes {
             ending: None,
             calls: HashMap::from([("l".to_owned(), Route::Frames(frames))]),
+            blocking: HashMap::new(),
         }));
         let prompt = |code: &str| HelperReply::Prompt {
             id: "l".to_owned(),

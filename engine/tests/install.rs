@@ -574,7 +574,8 @@ impl FrozenHelper {
                 let child = words.next()?.parse().ok()?;
                 let parent_of: u32 = words.next()?.parse().ok()?;
                 let args: Vec<&str> = words.collect();
-                (parent_of == parent && args.len() == 2 && args[1] == "host").then_some(child)
+                (parent_of == parent && args.get(1).is_some_and(|arg| *arg == "host"))
+                    .then_some(child)
             })
             .collect();
         let [helper] = helpers[..] else {

@@ -125,6 +125,16 @@ describe("cellState: one case per state of board 0.1", () => {
     ["HELD · NO FREE MACHINE", item, facts({ held: "NO FREE MACHINE" }), state("HELD", "NO FREE MACHINE")],
     ["HELD · USAGE", item, facts({ held: "USAGE" }), state("HELD", "USAGE")],
     ["HELD · CLONING", item, facts({ held: "CLONING" }), state("HELD", "CLONING")],
+    // Bounded resources (board 0.1, approved 4 Dec): a start held for its machine's room; and a running Item's checks
+    // that wait for free disk run nothing: HELD with the reason, never WORKING.
+    ["HELD · DISK FULL", item, facts({ held: "DISK FULL" }), state("HELD", "DISK FULL")],
+    ["HELD · LOW MEMORY", item, facts({ held: "LOW MEMORY" }), state("HELD", "LOW MEMORY")],
+    [
+      "HELD · DISK FULL: a running Item's checks wait for free disk",
+      { ...item, worker: { ...ON_HOST, state: "blocked" }, step: "checks", next: `${linesJson.runsTheChecks}9f8e7d6c5b4a` } as Pick<Item, "class" | "worker" | "pr">,
+      facts({ held: "DISK FULL" }),
+      state("HELD", "DISK FULL"),
+    ],
     ["TODO", item, NO_FACTS, state("TODO")],
     ["MERGED", { ...item, class: "done", pr: pr(["ok", "ok", "ok", "ok"]) }, NO_FACTS, state("MERGED")],
     ["SKIPPED", { ...item, class: "skipped" }, NO_FACTS, state("SKIPPED")],

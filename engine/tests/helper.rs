@@ -392,20 +392,23 @@ fn start_spawn(host: &Host, helper: &mut Helper, id: &str, behaviour: &str) -> (
 /// helper 8. Issue #74 changed what a `clone` does (a failed clone's half-made folder is removed
 /// before its `exit`), not a frame: engine 0.7.4, still helper 8. Helper 9 (issue #96: the
 /// `transcript` frame's `since`, its reply's `tokens`, `since` and `countedTo`) goes with engine 0.7.5. Issue #96 (the same frame's tokens now count the subagents' files too) goes with engine 0.7.6, still helper 9.
+/// Helper 10 (bounded resources: the `room`, `stages`, `unstage`, `sizes` and `procs` frames, and
+/// the `--owner` argument) goes with engine 0.7.7: a host whose helper is 0.7.6 refuses `--owner`,
+/// so only the version bump gets it the new build at its next `hello`.
 #[test]
-fn the_version_is_0_7_6_and_helper_9() {
-    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.6", 9));
+fn the_version_is_0_7_7_and_helper_10() {
+    assert_eq!((env!("CARGO_PKG_VERSION"), HELPER_PROTOCOL), ("0.7.7", 10));
 }
 
 #[test]
-fn hello_answers_protocol_9() {
+fn hello_answers_protocol_10() {
     let host = Host::new();
     let mut helper = host.helper(&[]);
     let reply = helper.ask(&json!({"type": "hello", "id": "h", "protocol": HELPER_PROTOCOL}));
     assert_eq!(
         reply,
         json!({
-            "type": "hello", "id": "h", "protocol": 9,
+            "type": "hello", "id": "h", "protocol": 10,
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH
         })
@@ -2804,4 +2807,103 @@ fn a_server_runs_on_the_interactive_path() {
         ),
         "{reply}"
     );
+}
+
+/// An owner as the engine passes it (`--owner`): 16 hex characters.
+const OWNER: &str = "0123456789abcdef";
+
+impl Host {
+    /// The helper, started with `--owner` as the engine starts it.
+    fn owned_helper(&self) -> Helper {
+        self.spawn_with(&["--owner", OWNER], &[], Some(&self.path("config")))
+    }
+
+    /// Where an owned helper records the groups of its running calls.
+    fn calls_dir(&self) -> PathBuf {
+        self.path("state/jarvis-app/calls").join(OWNER)
+    }
+}
+
+#[test]
+fn an_owned_helper_records_a_running_call_and_forgets_it_at_its_end() {
+    let host = Host::new();
+    let mut helper = host.owned_helper();
+    helper.ready(&host);
+    start_spawn(&host, &mut helper, "x", "spawn");
+    let file = host
+        .calls_dir()
+        .join(format!("{}-x.json", helper.child.id()));
+    let record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(record["pid"], record["group"], "{record}");
+    assert_eq!(record["helper"], helper.child.id(), "{record}");
+    helper.send(&json!({"type": "cancel", "id": "x"}));
+    helper.call("x");
+    assert!(!file.exists(), "the record goes with the call");
+}
+
+#[test]
+fn a_helper_with_no_owner_records_nothing() {
+    let host = Host::new();
+    let mut helper = host.helper(&[]);
+    helper.ready(&host);
+    let (stub, sleep) = start_spawn(&host, &mut helper, "x", "spawn");
+    assert!(!host.path("state/jarvis-app/calls").exists());
+    // The call's group ends with the test (final review minor): no `sleep` outlives it.
+    helper.send(&json!({"type": "cancel", "id": "x"}));
+    helper.call("x");
+    wait_gone(&stub);
+    wait_gone(&sleep);
+}
+
+#[test]
+fn a_new_helper_stops_the_groups_a_helper_that_was_killed_left() {
+    let host = Host::new();
+    let mut old = host.owned_helper();
+    old.ready(&host);
+    let (stub, sleep) = start_spawn(&host, &mut old, "x", "spawn");
+    // SIGKILL cannot be caught: nothing stops the call, which lives on, adopted by init.
+    old.child.kill().unwrap();
+    old.child.wait().unwrap();
+    assert!(
+        !gone(&stub) && !gone(&sleep),
+        "the call survived its helper"
+    );
+    let file = host.calls_dir().join(format!("{}-x.json", old.child.id()));
+    assert!(file.exists());
+    let mut new = host.owned_helper();
+    let reply = new.ask(&json!({"type": "hello", "id": "h", "protocol": HELPER_PROTOCOL}));
+    assert_eq!(
+        reply["type"], "hello",
+        "the reap does not hold hello: {reply}"
+    );
+    wait_gone(&stub);
+    wait_gone(&sleep);
+    let deadline = Instant::now() + READ_TIMEOUT;
+    while file.exists() {
+        assert!(Instant::now() < deadline, "the record stays");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_second_helper_of_the_owner_leaves_the_calls_of_a_running_one_alone() {
+    let host = Host::new();
+    let mut first = host.owned_helper();
+    first.ready(&host);
+    let (stub, sleep) = start_spawn(&host, &mut first, "x", "spawn");
+    // The test connection's helper starts beside the real one.
+    let mut second = host.owned_helper();
+    second.ask(&json!({"type": "hello", "id": "h", "protocol": HELPER_PROTOCOL}));
+    let (status, _) = second.close();
+    assert_eq!(status.code(), Some(0));
+    assert!(
+        !gone(&stub) && !gone(&sleep),
+        "the first helper's call was stopped"
+    );
+    let record = host
+        .calls_dir()
+        .join(format!("{}-x.json", first.child.id()));
+    assert!(record.exists());
+    first.send(&json!({"type": "cancel", "id": "x"}));
+    first.call("x");
 }

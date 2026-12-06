@@ -3,7 +3,8 @@
 use super::*;
 use crate::domain::qa::{QaOutcome, QaPlan};
 use crate::domain::qa_ready::{
-    NOT_READY_LINE, QaReady, QaReadyRead, RESTART_SENT, RESTARTING, WORKER_BUSY, WOULD_RESTART,
+    ENGINE_RESTARTS, NOT_READY_LINE, QaReady, QaReadyRead, RESTART_SENT, RESTARTING, WORKER_BUSY,
+    WOULD_RESTART,
 };
 use crate::domain::question::QaTest;
 use crate::domain::relay::{WAITS_FOR_YOUR_QA, qa_wait_text};
@@ -210,6 +211,126 @@ fn opening_the_card_checks_again_and_not_twice_at_once() {
     assert_eq!(
         note_of_any(&again.inbox[&id(CHECK_DOC)]),
         Some(crate::domain::qa_ready::CHECKS_ALREADY)
+    );
+}
+
+/// `state` with its QA served by the engine (bounded resources, Task 11): the `qa-serve:` line
+/// is the engine's start at the same commit.
+fn engine_served(state: &HudState) -> HudState {
+    let mut state = state.clone();
+    let item = state.items.get_mut(&item_id(ITEM)).unwrap();
+    let key = item
+        .history
+        .iter()
+        .find(|(_, line)| line.starts_with("qa-serve sent at "))
+        .map(|(key, _)| *key)
+        .unwrap();
+    item.history
+        .insert(key, crate::domain::checks::qa_server_line(SHA));
+    state
+}
+
+fn served_again(outcome: Result<String, String>) -> WorkResult {
+    result(
+        START,
+        WorkOutcome::QaServed {
+            item: item_id(ITEM),
+            sha: SHA.to_owned(),
+            outcome,
+        },
+    )
+}
+
+/// Ruling R16: a QA server the engine runs is restarted by the engine itself, with no session
+/// turn; once it listens again the card is checked again, with no second `QA:` line.
+#[test]
+fn an_engine_served_qa_restarts_its_own_qa_server() {
+    let (state, inbox, qid) = checked(QaReadyRead::Answered {
+        status: 500,
+        with_session: true,
+    });
+    let state = engine_served(&state);
+
+    let patch = taken_patch(
+        &state,
+        &inbox,
+        &id(RESTART_DOC),
+        &command("restartQaServer"),
+    );
+
+    assert!(
+        matches!(patch.work.as_slice(), [Work::ServeQa { item, port: 4110, sha, .. }]
+            if *item == item_id(ITEM) && sha == SHA),
+        "{:?}",
+        patch.work
+    );
+    let restarting = patch.state.unwrap();
+    assert_eq!(worker_of(&restarting, ITEM).state, WorkerState::Blocked);
+    assert_eq!(
+        restarting.items[&item_id(ITEM)].next.as_deref(),
+        Some(WAITS_FOR_YOUR_QA)
+    );
+    assert!(matches!(
+        ready_of(&restarting, &qid),
+        Some(QaReady::Restarting { .. })
+    ));
+    assert_eq!(lines_of(&restarting, ITEM, ENGINE_RESTARTS), 1);
+
+    let up = apply_at(&restarting, &inbox, &served_again(Ok(URL.to_owned()))).unwrap();
+    assert_eq!(up.work, vec![check_work(&qid)]);
+    let up = up.state.unwrap();
+    assert_eq!(lines_of(&up, ITEM, &format!("QA: {URL} @ {SHA}")), 1);
+
+    let down = apply_at(
+        &restarting,
+        &inbox,
+        &served_again(Err("exited 1".to_owned())),
+    )
+    .unwrap();
+    assert_eq!(down.work, vec![check_work(&qid)]);
+    assert_eq!(
+        lines_of(
+            &down.state.unwrap(),
+            ITEM,
+            "the QA server did not start again: exited 1"
+        ),
+        1
+    );
+}
+
+/// Ruling R16: an expired saved session goes to the session, which renews it; the engine's QA
+/// server stays up.
+#[test]
+fn an_expired_session_restart_leaves_the_engines_qa_server_up() {
+    let (state, inbox, _) = checked(QaReadyRead::Answered {
+        status: 401,
+        with_session: true,
+    });
+    let state = engine_served(&state);
+
+    let patch = taken_patch(
+        &state,
+        &inbox,
+        &id(RESTART_DOC),
+        &command("restartQaServer"),
+    );
+
+    assert!(
+        !patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::StopQa { .. } | Work::ServeQa { .. })),
+        "{:?}",
+        patch.work
+    );
+    assert!(
+        patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Resume { .. })
+                || matches!(work, Work::Stop { then: Some(_), .. })),
+        "{:?}",
+        patch.work
     );
 }
 

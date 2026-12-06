@@ -55,12 +55,13 @@ pub use client::{
 };
 pub(crate) use client::{Connection, ServeCall};
 pub use helpers::{HelpersDir, Installed, Target};
-pub use launcher::Launcher;
+pub use launcher::{Launcher, is_owner, owner_of};
 pub(crate) use wsl::HostCandidate;
 
 use self::protocol::{Auth, Probe};
 use self::wsl::WslError;
 pub use crate::domain::clock_off;
+use crate::domain::room::Room;
 use crate::domain::tools::Tool;
 use crate::domain::{
     CloneCandidate, GithubSignIn, HostConfig, HostKind, HostName, HostSettings, HostState,
@@ -113,6 +114,10 @@ pub enum HostEvent {
     /// The host's helper named its system in its `hello` (`std::env::consts::OS`): what its
     /// tool rows' commands to copy are for (user-flow P5, P5-C8).
     Greeted(HostName, String),
+    /// The host's room was read (bounded resources, `work::room`): the free disk under its clone
+    /// folders and its free memory, what a read left out carried from the last one
+    /// (`Room::after`); none when a read failed or did not answer: its room is unknown.
+    Roomed(HostName, Option<Room>),
 }
 
 impl HostEvent {
@@ -124,7 +129,8 @@ impl HostEvent {
             | Self::Probed(name, _)
             | Self::Authed(name, _)
             | Self::Scanned(name, _)
-            | Self::Greeted(name, _) => name,
+            | Self::Greeted(name, _)
+            | Self::Roomed(name, _) => name,
         }
     }
 }
@@ -143,6 +149,9 @@ pub(crate) struct HostFacts {
     pub scan: CloneScan,
     /// Its helper's system, once a helper answered `hello`.
     pub os: Option<String>,
+    /// Its room as last read (bounded resources, `work::room`); none before the first read.
+    /// Kept while the host is down, as the probe is.
+    pub room: Option<Room>,
 }
 
 impl Default for HostFacts {
@@ -154,6 +163,7 @@ impl Default for HostFacts {
             auth: None,
             scan: CloneScan::default(),
             os: None,
+            room: None,
         }
     }
 }
@@ -173,6 +183,7 @@ impl HostFacts {
             HostEvent::Authed(_, auth) => self.auth = Some(auth),
             HostEvent::Scanned(_, scan) => self.scan = scan,
             HostEvent::Greeted(_, os) => self.os = Some(os),
+            HostEvent::Roomed(_, room) => self.room = room,
         }
     }
 }
@@ -207,6 +218,10 @@ pub struct HostsOptions {
     /// (`serve --install-base`, the fake installer's; user-flow P5): a debug seam, which a
     /// release helper refuses.
     pub install_base: Option<String>,
+    /// Whose calls the helpers record and whose leftovers they stop (`owner_of` the data
+    /// folder; `helper::pids`): each helper is started with `--owner <it>`. None (a test): no
+    /// `--owner`, so a helper records and stops nothing.
+    pub owner: Option<String>,
 }
 
 impl Default for HostsOptions {
@@ -223,6 +238,7 @@ impl Default for HostsOptions {
             scan_owed_wait: SCAN_OWED_WAIT,
             clock: Arc::new(SystemClock),
             install_base: None,
+            owner: None,
         }
     }
 }
@@ -251,6 +267,9 @@ struct Slot {
     supervisor: AbortHandle,
     client: Option<HostClient>,
     clones: Vec<CloneEntry>,
+    /// The clone folders its last scan found (the settings' folders, or the helper's usual ones
+    /// when none is set): where its room's disks are read (bounded resources).
+    roots: Vec<PathBuf>,
     /// Whether a scan answered yet; its clones count from then on, even while the host is down.
     scanned: bool,
     /// The last state the supervisor reported.
@@ -587,6 +606,7 @@ impl Hosts {
             supervisor,
             client: None,
             clones: Vec::new(),
+            roots: Vec::new(),
             scanned: false,
             state: HostState::Connecting,
             auth: None,
@@ -985,6 +1005,31 @@ impl HostTokens {
         Ok((client, root, slot.config.settings.clone_roots.clone()))
     }
 
+    /// Each host's settings, in order: where `work::places` reads each machine's builds at once
+    /// and model calls at once (bounded resources).
+    #[must_use]
+    pub(crate) fn settings(&self) -> Vec<(HostName, HostSettings)> {
+        lock(&self.slots)
+            .iter()
+            .map(|slot| (slot.config.name.clone(), slot.config.settings.clone()))
+            .collect()
+    }
+
+    /// Each connected host, in order, with its live client and the clone folders its last scan
+    /// found: where `work::room` reads the room (bounded resources). A host down, closed or not
+    /// scanned yet is left out: its room is unknown.
+    #[must_use]
+    pub(crate) fn room_targets(&self) -> Vec<(HostName, HostClient, Vec<PathBuf>)> {
+        lock(&self.slots)
+            .iter()
+            .filter(|slot| slot.scanned)
+            .filter_map(|slot| {
+                let client = slot.client.clone().filter(|client| !client.is_closed())?;
+                Some((slot.config.name.clone(), client, slot.roots.clone()))
+            })
+            .collect()
+    }
+
     /// Each repository's clone on host `host`, from its last scan (the first of a
     /// repository's clones there): how a reconcile matches a row's cwd (Task 14). Empty for an
     /// unknown host.
@@ -1000,6 +1045,23 @@ impl HostTokens {
             }
         }
         clones
+    }
+
+    /// Every clone of host `host`'s last scan, with its repository, in the scan's order: where
+    /// the sweep lists the worktrees (bounded resources, `work::sweep`), in each clone of a
+    /// repository, not only the first. Empty for an unknown host.
+    #[must_use]
+    pub(crate) fn every_clone_on(&self, host: &HostName) -> Vec<(RepoName, PathBuf)> {
+        lock(&self.slots)
+            .iter()
+            .find(|slot| slot.config.name == *host)
+            .map(|slot| {
+                slot.clones
+                    .iter()
+                    .map(|clone| (clone.repo.clone(), clone.path.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The live client of host `host` and a clone of its last scan to run a call in: the
@@ -1378,6 +1440,12 @@ impl Supervisor {
             let scan = client.clones(&settings.clone_roots).await?;
             self.update_slot(|slot| {
                 slot.clones.clone_from(&scan.clones);
+                slot.roots = scan
+                    .roots
+                    .iter()
+                    .filter(|root| root.found)
+                    .map(|root| root.path.clone())
+                    .collect();
                 slot.scanned = true;
             });
             self.send(HostEvent::Scanned(self.name(), scan)).await;
@@ -1535,7 +1603,7 @@ async fn launcher_of(
                 Some(helper) => Launcher::local_at(helper),
                 None => Launcher::local().map_err(HostError::Launch)?,
             };
-            Ok((launcher, Installed::Kept))
+            Ok((launcher.owned_by(options.owner.as_deref()), Installed::Kept))
         }
         HostKind::Wsl { distro } => {
             let home = wsl::home(&options.wsl_program, distro).await?;
@@ -1549,14 +1617,18 @@ async fn launcher_of(
                 wsl::ensure_helper(&options.wsl_program, distro, &home, &options.helpers_dir)
                     .await?;
             Ok((
-                Launcher::wsl(&options.wsl_program, distro, &home),
+                Launcher::wsl(&options.wsl_program, distro, &home)
+                    .owned_by(options.owner.as_deref()),
                 installed,
             ))
         }
         HostKind::Ssh { alias } => {
             let helpers = (!upload_held).then_some(&options.helpers_dir);
             let installed = ssh::ready_helper(&options.ssh_program, alias, helpers, passed).await?;
-            Ok((Launcher::ssh(&options.ssh_program, alias), installed))
+            Ok((
+                Launcher::ssh(&options.ssh_program, alias).owned_by(options.owner.as_deref()),
+                installed,
+            ))
         }
     }
 }
@@ -2152,6 +2224,7 @@ done
                 auth: Some(Auth::default()),
                 scan: scan.clone(),
                 os: None,
+                room: None,
             }
         );
         let down = HostState::OutOfDate {

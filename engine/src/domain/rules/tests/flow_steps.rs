@@ -105,15 +105,13 @@ fn pushes(patch: &Patch) -> bool {
         .any(|work| matches!(work, Work::Push { .. }))
 }
 
-/// Whether `patch` asks the session to serve its commit for the QA (`qa-serve:`).
+/// Whether `patch` serves its commit for the QA: the engine's QA server (bounded resources,
+/// Task 11).
 fn serves_qa(patch: &Patch) -> bool {
-    patch.work.iter().any(|work| match work {
-        Work::Stop { then, .. } => {
-            matches!(then.as_deref(), Some(Work::Resume { text, .. }) if text.starts_with("qa-serve:"))
-        }
-        Work::Resume { text, .. } => text.starts_with("qa-serve:"),
-        _ => false,
-    })
+    patch
+        .work
+        .iter()
+        .any(|work| matches!(work, Work::ServeQa { .. }))
 }
 
 fn claims(patch: &Patch) -> bool {
@@ -138,7 +136,7 @@ fn running_full() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let state = with_rows(
         &state,
         json!({"checks": ["npm test"],
-            "devServer": {"command": "node server.mjs", "port": 4100, "workerPorts": 4}}),
+            "devServer": {"command": "node server.mjs --port 4100", "port": 4100, "workerPorts": 4}}),
     );
     (state, inbox)
 }

@@ -380,6 +380,35 @@ Serve allowed); `FakeTailnet::new(dir)` writes `<dir>/tailscale.json`, and its s
   `first-launch` meets the setup screens. The `--seed` scenarios seed `fixtures/working.json` as it is,
   which has it (a seed takes no migration; `scenarios.test.mjs` guards the field). A schema 3 store keeps a `workspace` it holds.
 
+## Builds in parallel (agents in worktrees)
+
+Measured on the reference dev machine (WSL2, 12 CPUs, 16 GB RAM, 8 GB swap) on 2026-12-04, after six
+agents that built at the same time used all RAM and swap and the machine stood still for 13 hours.
+
+- **What one build costs.** One `rustc` of `jarvis-engine` needs 2.5 to 3.5 GB (the lib and the lib's
+  test build compile at the same time), a clippy run of it 1.3 to 1.7 GB, and the link of one test
+  binary about 1.6 GB (`rust-lld`). A new worktree's `target` is 5 to 8 GB after its first builds
+  and test runs, and it grows from there (the main checkout's was 33 GB).
+- **cargo has no limit across cargo processes.** Each cargo starts one `rustc` per CPU. Five agents
+  that built at once filled 16 GB RAM and 8 GB swap in 19 minutes: count about 5 GB RAM for each
+  agent that builds. Dispatch no more agents that build at once than the RAM holds (3 on 16 GB), or
+  give the machine a limit of its own. The reference machine has one: a `build.rustc-wrapper` in the
+  user's `~/.cargo/config.toml` that lets 3 compiles of workspace crates and 12 compiles in all run
+  at once, and a memory guard (`earlyoom`) that ends the largest `rustc` when RAM and swap are both
+  almost full. Such a limit belongs to the machine, never to the repository's `.cargo/config.toml`.
+- **A `rustc` or a cargo that ended with a signal** (`signal: 15`, `signal: 9`) was ended by the
+  memory guard. Run the same command again: cargo keeps the crates it finished. Do not start more
+  builds.
+- **A build that waits is not stuck.** With the limit, a compile waits for a free place and uses no
+  memory while it waits, so a cargo command can take longer when other agents build.
+- **One `target` per checkout, never a shared one.** Do not point `CARGO_TARGET_DIR` or
+  `build.build-dir` of two checkouts at the same folder. cargo 1.99.1 then judged a checkout with
+  other source `Fresh` and gave it the first checkout's binary (measured with two copies of one
+  crate), so a test would run another agent's code. A worktree's `target` stays in the worktree and
+  goes with it; a reviewer's is `target/review`.
+- **Remove a worktree when its branch is merged** (`git worktree remove -f -f`): its `target` is the
+  disk it costs.
+
 ## Tools on the reference machine
 
 - `WebKitWebDriver` is in `~/.local/bin` (unpacked from Debian's `webkitgtk-webdriver` 2.52.6, the
@@ -521,15 +550,21 @@ DISABLE_AUTOUPDATER=1 JARVIS_ACCEPTANCE=p5 xvfb-run --auto-servernum npm --prefi
 
 ## The store's schema
 
-`store.json` is at schema 11 (`SCHEMA` in `engine/src/store/mod.rs`). An engine reads schemas 1 to 11
-and writes 11 at its next commit. An older store opens with no skill override and no profile, and each
+`store.json` is at schema 12 (`SCHEMA` in `engine/src/store/mod.rs`). An engine reads schemas 1 to 12
+and writes 12 at its next commit. An older store opens with no skill override and no profile, and each
 repository is set up again (its Setup card). An older app refuses a newer store: exit 4 "unreadable"
-("schema 11, not 10"), and it leaves the file as it is. Going back to an older build means moving that
+("schema 12, not 11"), and it leaves the file as it is. Going back to an older build means moving that
 `store.json` aside, not a downgrade. The e2e seeds (`e2e-app/scenarios.mjs`, `ui/e2e-gateway/engine.ts`)
 stay at schema 3 and migrate.
 
 Each older schema is one migration, as the `SCHEMA_*` docs in `store/mod.rs` say:
 
+- 12 (bounded resources): each session-log record (what Jarvis made for an Item's worktree,
+  `HudState.sessionLogs`) gains `madeAt`, `keptAt`, `branch` and `stages`. A schema 11 store's
+  records open as they were, with none of the four set (`migrate_records` sets nothing: a record
+  made before cannot say when). The record is now written in the commit that hands out the work
+  that makes the thing, and only its purge drops it. `fixtures/stores/schema-11-records.json` has two
+  records of invented names.
 - 11 (user-flow P6): each paired device's `pairedBy` and the gateway's `pairByItself`. A schema 10
   store's devices read `pairedBy: code` (each keeps its id, name and token hash) and its switch reads
   `PAIR_BY_ITSELF_DEFAULT`, which is on. Only this step runs on a

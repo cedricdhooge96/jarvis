@@ -74,28 +74,34 @@ fn through_the_checks(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> 
     apply_at(&checking, inbox, &passed(SHA)).unwrap()
 }
 
-/// Each `qa-serve:` text `patch` resumes a session with, by Item.
-fn serves(patch: &Patch) -> Vec<(String, String)> {
-    let resume = |work: &Work| match work {
-        Work::Resume { item, text, .. } if text.starts_with("qa-serve:") => {
-            Some((item.as_str().to_owned(), text.clone()))
-        }
-        _ => None,
-    };
+/// Each QA server `patch` starts (bounded resources, Task 11), by Item: its port, its commit
+/// and its environment values filled with the port.
+fn serves(patch: &Patch) -> Vec<(String, u16, String, Vec<String>)> {
     patch
         .work
         .iter()
         .filter_map(|work| match work {
-            Work::Stop { then, .. } => then.as_deref().and_then(resume),
-            other => resume(other),
+            Work::ServeQa {
+                item,
+                port,
+                sha,
+                env,
+                ..
+            } => Some((
+                item.as_str().to_owned(),
+                *port,
+                sha.clone(),
+                crate::domain::qa_port::filled(env, *port),
+            )),
+            _ => None,
         })
         .collect()
 }
 
-/// `state` with acme-demo-16 in its QA on the fixed port: a `qa-serve:` went to it.
+/// `state` with acme-demo-16 in its QA on the fixed port: the engine started its QA server.
 fn other_in_qa(mut state: HudState) -> HudState {
     let other = state.items.get_mut(&item_id(OTHER)).unwrap();
-    other.add_line(&now(), crate::domain::checks::qa_serve_line(OTHER_SHA));
+    other.add_line(&now(), crate::domain::checks::qa_server_line(OTHER_SHA));
     state
 }
 
@@ -110,11 +116,9 @@ fn the_qa_serve_names_the_workers_port_in_the_environment_values() {
         serves(&patch),
         [(
             ITEM.to_owned(),
-            "qa-serve: the checks passed at 3f9a2c1. Start your dev server on port 4111 serving \
-             this commit and end with 'QA: <url> @ <sha>'. Start the dev server on port 4111 \
-             with these environment values set in its environment, over any value a copied \
-             file holds: `BASE_URL=http://localhost:4111`."
-                .to_owned()
+            4111,
+            SHA.to_owned(),
+            vec!["BASE_URL=http://localhost:4111".to_owned()]
         )]
     );
 }
@@ -130,15 +134,13 @@ fn with_a_fixed_port_the_qa_serves_on_it() {
         serves(&patch),
         [(
             ITEM.to_owned(),
-            "qa-serve: the checks passed at 3f9a2c1. Start your dev server on port 3000 serving \
-             this commit and end with 'QA: <url> @ <sha>'. Start the dev server on port 3000 \
-             with these environment values set in its environment, over any value a copied \
-             file holds: `BASE_URL=http://localhost:3000`."
-                .to_owned()
+            3000,
+            SHA.to_owned(),
+            vec!["BASE_URL=http://localhost:3000".to_owned()]
         )]
     );
     assert_eq!(
-        lines_of(&patch.state.unwrap(), ITEM, "qa-serve sent at 3f9a2c1"),
+        lines_of(&patch.state.unwrap(), ITEM, "QA server starts at 3f9a2c1"),
         1
     );
 }
@@ -160,7 +162,7 @@ fn a_second_item_waits_for_the_fixed_port() {
     );
     assert_eq!(item.step, Some(FlowStep::Qa));
     assert_eq!(lines_of(&next, ITEM, "QA port :3000: waits at 3f9a2c1"), 1);
-    assert_eq!(lines_of(&next, ITEM, "qa-serve sent at 3f9a2c1"), 0);
+    assert_eq!(lines_of(&next, ITEM, "QA server starts at 3f9a2c1"), 0);
 }
 
 /// Without the fixed port, two Items serve their QA at once, each on its own port.
@@ -180,8 +182,8 @@ fn waiting() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     (patch.state.unwrap(), inbox)
 }
 
-/// The holder stopped (Stop the agent: blocked) frees the port: the waiter gets its
-/// `qa-serve:` on it in the same commit.
+/// The holder stopped (Stop the agent: blocked) frees the port: the waiter's QA server starts
+/// on it in the same commit.
 #[test]
 fn a_stopped_holder_hands_the_port_on() {
     let (state, inbox) = waiting();
@@ -192,9 +194,9 @@ fn a_stopped_holder_hands_the_port_on() {
     let served = serves(&patch);
     assert_eq!(served.len(), 1, "{:?}", patch.work);
     assert_eq!(served[0].0, ITEM);
-    assert!(served[0].1.contains("on port 3000"), "{}", served[0].1);
+    assert_eq!(served[0].1, 3000);
     let next = patch.state.unwrap();
-    assert_eq!(lines_of(&next, ITEM, "qa-serve sent at 3f9a2c1"), 1);
+    assert_eq!(lines_of(&next, ITEM, "QA server starts at 3f9a2c1"), 1);
 }
 
 /// `state` with acme-demo-16 the waiter (at `OTHER_SHA`) and acme-demo-15 the holder, its QA
@@ -202,7 +204,7 @@ fn a_stopped_holder_hands_the_port_on() {
 fn fifteen_holds() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (mut state, inbox) = both_running(true);
     let holder = state.items.get_mut(&item_id(ITEM)).unwrap();
-    holder.add_line(&now(), crate::domain::checks::qa_serve_line(SHA));
+    holder.add_line(&now(), crate::domain::checks::qa_server_line(SHA));
     holder.add_line(&now(), format!("QA: {URL} @ {SHA}"));
     holder.add_line(&now(), "checks passed at 3f9a2c1".to_owned());
     let waiter = state.items.get_mut(&item_id(OTHER)).unwrap();
@@ -214,7 +216,7 @@ fn fifteen_holds() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     (state, inbox)
 }
 
-/// The holder's `READY:` after `qa: pass` frees the port: the waiter gets its `qa-serve:`.
+/// The holder's `READY:` after `qa: pass` frees the port: the waiter's QA server starts.
 #[test]
 fn the_holders_ready_after_its_qa_hands_the_port_on() {
     let (state, inbox) = fifteen_holds();
@@ -229,13 +231,7 @@ fn the_holders_ready_after_its_qa_hands_the_port_on() {
     let served = serves(&patch);
     assert_eq!(served.len(), 1, "{:?}", patch.work);
     assert_eq!(served[0].0, OTHER);
-    assert!(
-        served[0].1.starts_with(
-            "qa-serve: the checks passed at 9e8d7c6. Start your dev server on port 3000"
-        ),
-        "{}",
-        served[0].1
-    );
+    assert_eq!((served[0].1, served[0].2.as_str()), (3000, OTHER_SHA));
 }
 
 /// The holder's `READY:` after a QA fail's fix frees the port too: its checks run on the new
@@ -254,7 +250,7 @@ fn the_holders_fix_after_a_qa_fail_hands_the_port_on() {
     assert_eq!(
         serves(&patch)
             .iter()
-            .map(|(item, _)| item.as_str())
+            .map(|(item, ..)| item.as_str())
             .collect::<Vec<_>>(),
         [OTHER]
     );
@@ -277,8 +273,8 @@ fn a_holder_outside_the_batch_holds_the_port_too() {
     );
 }
 
-/// While the workspace is paused the turn's `qa-serve:` is held, as every `qa-serve:` is, and
-/// goes at Resume.
+/// While the workspace is paused the turn's QA server start is held, as every step's next work
+/// is, and goes at Resume.
 #[test]
 fn a_turn_while_paused_is_held() {
     let (mut state, inbox) = waiting();
@@ -308,11 +304,7 @@ fn a_fixed_port_on_the_dev_servers_port_says_why_it_is_not_used() {
 
     let patch = through_the_checks(&state, &inbox);
 
-    assert!(
-        serves(&patch)[0].1.contains("on port 4111"),
-        "{:?}",
-        patch.work
-    );
+    assert_eq!(serves(&patch)[0].1, 4111, "{:?}", patch.work);
     assert_eq!(
         lines_of(
             &patch.state.unwrap(),

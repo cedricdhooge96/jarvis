@@ -126,7 +126,8 @@ pub(crate) fn helper_args(distro: &str, home: &str) -> Vec<String> {
 
 /// The install of a new helper, as the commands run in the distro: the folder, a copy next
 /// to the helper, then the rename that commits it (so a running helper is never overwritten
-/// half-way), and the clean-up of the copy when the rename fails.
+/// half-way), and the clean-up of the copy when the rename fails. A copy that a cut install left
+/// is replaced by the next `install` (it overwrites its target), so no step removes it first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Install {
     /// `mkdir -p <folder>`.
@@ -570,7 +571,7 @@ mod tests {
     /// helper answers the same version keeps the old build.
     #[test]
     fn the_pinned_version_is_the_reminder_to_look_at_the_helper_protocol() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.6");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.7");
     }
 
     #[test]

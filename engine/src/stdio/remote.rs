@@ -13,6 +13,10 @@
 //! - **Off:** reads `serve status`; runs the off argv only when the handler at `/` is Jarvis's
 //!   (or its old one), a Funnel or not (`domain::tailnet::judge_serve` judges the handler at
 //!   `/` under a Funnel too, final review I1).
+//! - **Remove ours (the start with the Remote HUD off):** the same read and the same rule as
+//!   Off, for a handler a cut-off engine left in Tailscale (Task 15). It never shows a
+//!   failure: the Remote HUD is off, so the section has nothing to say, and a handler that
+//!   was not read stays.
 //! - **Read:** reads `status`; while on, reads `serve status` too. When a Funnel came while
 //!   Jarvis served, the gateway goes off, and the off argv runs only on Jarvis's own handler at
 //!   `/` (a `tailscale funnel` of the user's puts the user's handler there).
@@ -53,6 +57,10 @@ pub(crate) enum RemoteCommand {
     On { req: String, judge: Judge },
     /// `remote.off`.
     Off { req: String, judge: Judge },
+    /// The engine's start with the Remote HUD off: removes Jarvis's own handler when
+    /// Tailscale still holds it, by the rule of [`RemoteCommand::Off`], and changes nothing in
+    /// the HUD. Its outcome is a [`Done::Read`] with nothing in it.
+    RemoveOurs { judge: Judge },
     /// `remote.check` (with its `req`), the engine's start or the 60 s tick (none); `judge`
     /// while the Remote HUD is on, so the serve handler is read too.
     Read {
@@ -125,6 +133,7 @@ async fn perform(tailnet: &dyn Tailnet, command: RemoteCommand) -> RemoteOutcome
             },
         ),
         RemoteCommand::Read { req, .. } => (req.clone(), Done::Read),
+        RemoteCommand::RemoveOurs { .. } => (None, Done::Read),
     };
     let mut outcome = RemoteOutcome {
         req,
@@ -150,6 +159,12 @@ async fn perform(tailnet: &dyn Tailnet, command: RemoteCommand) -> RemoteOutcome
         RemoteCommand::On { judge, .. } => turn_on(tailnet, &judge, &mut outcome).await,
         RemoteCommand::Off { judge, .. } => turn_off(tailnet, &judge, &mut outcome).await,
         RemoteCommand::Read { judge, .. } => read(tailnet, judge.as_ref(), &mut outcome).await,
+        RemoteCommand::RemoveOurs { judge } => {
+            // Facts stay unread: the start with the Remote HUD off shows no Tailscale state.
+            if let Err(why) = remove_ours(tailnet, &judge).await {
+                tracing::info!(reason = %why.failure().reason, "Jarvis's old serve handler stays");
+            }
+        }
     }
     outcome
 }
@@ -253,13 +268,41 @@ async fn served_as_asked(
     })
 }
 
+/// Why Jarvis's own handler was not removed.
+enum NotRemoved {
+    /// `serve status` was not read: nothing ran (fail-closed toward the user's config).
+    Unread(CallFailure),
+    /// The off argv ran and failed.
+    Kept(CallFailure),
+}
+
+impl NotRemoved {
+    fn failure(&self) -> &CallFailure {
+        match self {
+            Self::Unread(failure) | Self::Kept(failure) => failure,
+        }
+    }
+}
+
 /// The off argv runs only when the handler at `/` is Jarvis's own or its old one, a Funnel or
-/// not: under a Funnel the handler at `/` may be the user's (final review I1).
+/// not: under a Funnel the handler at `/` may be the user's (final review I1). This is the one
+/// rule for removing a handler: a turn-off and the start both use it.
+async fn remove_ours(tailnet: &dyn Tailnet, judge: &Judge) -> Result<(), NotRemoved> {
+    let judgement = judged(tailnet, judge).await.map_err(NotRemoved::Unread)?;
+    if judgement.ours_at_root() {
+        tailnet
+            .serve_off()
+            .await
+            .map_err(|error| NotRemoved::Kept(error.failure()))?;
+    }
+    Ok(())
+}
+
 async fn turn_off(tailnet: &dyn Tailnet, judge: &Judge, outcome: &mut RemoteOutcome) {
     outcome.serve = Some(ServeView::Off);
-    let judgement = match judged(tailnet, judge).await {
-        Ok(judgement) => judgement,
-        Err(failure) => {
+    match remove_ours(tailnet, judge).await {
+        Ok(()) => {}
+        Err(NotRemoved::Unread(failure)) => {
             // Nothing runs on a handler not read (fail-closed toward the user's config), and
             // the section says Jarvis's handler may still be there (review Minor 3).
             tracing::warn!(reason = %failure.reason, "the Remote HUD went off unread");
@@ -270,15 +313,11 @@ async fn turn_off(tailnet: &dyn Tailnet, judge: &Judge, outcome: &mut RemoteOutc
                 ),
                 ..failure
             }));
-            return;
         }
-    };
-    if judgement.ours_at_root()
-        && let Err(error) = tailnet.serve_off().await
-    {
-        let failure = error.failure();
-        tracing::warn!(reason = %failure.reason, "Jarvis's serve handler was not removed");
-        outcome.serve = Some(failed(&failure));
+        Err(NotRemoved::Kept(failure)) => {
+            tracing::warn!(reason = %failure.reason, "Jarvis's serve handler was not removed");
+            outcome.serve = Some(failed(&failure));
+        }
     }
 }
 
@@ -392,5 +431,104 @@ mod tests {
                 command: None,
             })
         );
+    }
+
+    /// A Tailscale that answers `serve status` from the fake's state and takes the off argv as
+    /// the real one does: the handler at `/` of 443 goes.
+    struct StateTailnet {
+        state: std::sync::Mutex<testkit::tailscale::State>,
+        offs: std::sync::Mutex<u32>,
+    }
+
+    impl StateTailnet {
+        /// With one handler at `/` of 443 pointing at `target`.
+        fn serving(target: &str) -> Self {
+            let mut state = testkit::tailscale::State::default();
+            state
+                .handlers
+                .entry(443)
+                .or_default()
+                .insert("/".to_owned(), target.to_owned());
+            Self {
+                state: std::sync::Mutex::new(state),
+                offs: std::sync::Mutex::new(0),
+            }
+        }
+
+        fn target_at_root(&self) -> Option<String> {
+            self.state
+                .lock()
+                .unwrap()
+                .handlers
+                .get(&443)
+                .and_then(|paths| paths.get("/").cloned())
+        }
+    }
+
+    impl Tailnet for StateTailnet {
+        fn channel(&self) -> Option<Channel> {
+            Some(Channel::Loopback)
+        }
+
+        fn status(&self) -> Call<'_> {
+            Box::pin(async { Ok(String::new()) })
+        }
+
+        fn serve_status(&self) -> Call<'_> {
+            let text = self.state.lock().unwrap().serve_status_json().to_string();
+            Box::pin(async move { Ok(text) })
+        }
+
+        fn serve_on(&self, _target: &ServeTarget) -> Call<'_> {
+            Box::pin(async { Ok(String::new()) })
+        }
+
+        fn serve_off(&self) -> Call<'_> {
+            *self.offs.lock().unwrap() += 1;
+            if let Some(paths) = self.state.lock().unwrap().handlers.get_mut(&443) {
+                paths.remove("/");
+            }
+            Box::pin(async { Ok(String::new()) })
+        }
+    }
+
+    fn off_judge() -> Judge {
+        Judge {
+            target: ServeTarget::Loopback(18765),
+            gateway_port: 18765,
+            served: false,
+        }
+    }
+
+    /// Task 15: an engine that starts with the Remote HUD off removes Jarvis's own handler,
+    /// the one a cut-off engine left in Tailscale. The rule is `turn_off`'s: a handler that
+    /// is not Jarvis's stays.
+    #[tokio::test]
+    async fn at_start_with_the_remote_hud_off_jarviss_own_handler_is_removed() {
+        let ours = StateTailnet::serving("http://127.0.0.1:18765");
+        let outcome = perform(&ours, RemoteCommand::RemoveOurs { judge: off_judge() }).await;
+        assert_eq!(*ours.offs.lock().unwrap(), 1);
+        assert_eq!(ours.target_at_root(), None);
+        assert_eq!(outcome.result, Ok(()));
+        assert_eq!(outcome.serve, None, "the HUD shows nothing new");
+
+        let users = StateTailnet::serving("http://127.0.0.1:3000");
+        perform(&users, RemoteCommand::RemoveOurs { judge: off_judge() }).await;
+        assert_eq!(*users.offs.lock().unwrap(), 0, "no off argv ran");
+        assert_eq!(
+            users.target_at_root().as_deref(),
+            Some("http://127.0.0.1:3000")
+        );
+    }
+
+    /// A handler that cannot be read is left alone, and the start shows no failure for it: the
+    /// Remote HUD is off, so the section has nothing to say.
+    #[tokio::test]
+    async fn at_start_a_handler_that_cannot_be_read_is_left_alone_and_unreported() {
+        let tailnet = UnreadableHandler::default();
+        let outcome = perform(&tailnet, RemoteCommand::RemoveOurs { judge: off_judge() }).await;
+        assert_eq!(*tailnet.offs.lock().unwrap(), 0);
+        assert_eq!(outcome.serve, None);
+        assert_eq!(outcome.result, Ok(()));
     }
 }

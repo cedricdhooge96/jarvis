@@ -52,6 +52,11 @@ pub(crate) const PR_CLOSED: &str = "PR closed without a merge";
 /// The line of an Item whose PR closed without a merge while the board reads its issue done.
 pub(crate) const PR_CLOSED_ISSUE_DONE: &str = "PR closed; the issue is done";
 
+/// The line of an Item whose PR read failed while the board reads its issue done: nothing
+/// reads the PR again, so the board's word ends it `done` (bounded resources, Task 3: its
+/// clean up counts from this line, `clean_up::sent_at`).
+pub(crate) const PR_UNREAD_ISSUE_DONE: &str = "PR not read; the issue is done";
+
 /// The line of an Item whose PR merged.
 pub(crate) const MERGED: &str = "merged";
 
@@ -78,6 +83,14 @@ pub(crate) const BOARD_READS_DONE: &str = "the board reads the issue done; the P
 #[must_use]
 pub(crate) fn pr_stays_open(number: u32) -> String {
     format!("the issue is done; PR #{number} stays open")
+}
+
+/// Whether `line` is a [`pr_stays_open`] line, of any PR.
+#[must_use]
+pub(crate) fn is_pr_stays_open(line: &str) -> bool {
+    line.strip_prefix("the issue is done; PR #")
+        .and_then(|rest| rest.strip_suffix(" stays open"))
+        .is_some_and(|number| number.parse::<u32>().is_ok())
 }
 
 /// The line of a fix round's `PR:` naming the PR the Item has (Ruling 3A-P2).

@@ -3,7 +3,7 @@ import { batchOf, bgStarts, claudeLog, closeSettings, openRepository, openSettin
 
 /**
  * User-flow P5 Task 17, the store migration in the app (Review Focus 4): `fixtures/stores/schema-9-p4.json`, a store
- * P4's build left (this machine and a WSL distro, two connected repositories, the open batch `run`), opens at schema 11
+ * P4's build left (this machine and a WSL distro, two connected repositories, the open batch `run`), opens at schema 12
  * with no setup screens, each machine ticked ("Agents may run here"), its repository on all machines (no `machines`
  * row: DEFAULT All), and its batch running on: the Feature Item acme-demo-17's Worker gh-17 is the same session.
  */
@@ -20,8 +20,8 @@ function settingsTick(name) {
 }
 
 describe("An old store in the app: a schema-9 store (P4's) opens with no setup screens, its machines ticked, its repository on all machines, its batch running on", () => {
-  it("opens at schema 11, set up, with batch run open and the workspace shown, no first launch", async () => {
-    await waitUntil(() => store().schema === 11 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 11 with batch run open" });
+  it("opens at schema 12, set up, with batch run open and the workspace shown, no first launch", async () => {
+    await waitUntil(() => store().schema === 12 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 12 with batch run open" });
     expect(typeof store().hud.workspace.setupPassed).toBe("string");
     await expect($("[data-testid='settings']")).toBeDisplayed({ wait: 30_000 });
     expect(await $("[data-part='first-launch']").isExisting()).toBe(false);

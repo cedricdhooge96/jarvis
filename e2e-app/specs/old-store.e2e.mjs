@@ -24,9 +24,9 @@ function startedRow() {
 describe("an old store in the app: a schema-7 live Run opens as batch run, its Worker kept, its left-out row out", () => {
   let worker;
 
-  it("opens the Run as batch run, open, at schema 11 (P6), with acme-demo-17's Worker as the store named it", async () => {
+  it("opens the Run as batch run, open, at schema 12, with acme-demo-17's Worker as the store named it", async () => {
     worker = startedRow();
-    await waitUntil(() => store().schema === 11 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 11 with batch run open" });
+    await waitUntil(() => store().schema === 12 && batchOf("run")?.state === "open", { timeout: 30_000, message: "the store at schema 12 with batch run open" });
 
     const run = batchOf("run");
     expect(run.source).toEqual({ type: "iteration", project: "acme/7" });

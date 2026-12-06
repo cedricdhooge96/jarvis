@@ -155,7 +155,7 @@ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn sync_parent(target: &Path) -> io::Result<()> {
+pub(super) fn sync_parent(target: &Path) -> io::Result<()> {
     match target.parent() {
         Some(parent) => File::open(parent)?.sync_all(),
         None => Ok(()),
@@ -168,7 +168,7 @@ fn sync_parent(target: &Path) -> io::Result<()> {
     clippy::unnecessary_wraps,
     reason = "same signature as the Unix version"
 )]
-fn sync_parent(_target: &Path) -> io::Result<()> {
+pub(super) fn sync_parent(_target: &Path) -> io::Result<()> {
     Ok(())
 }
 

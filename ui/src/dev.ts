@@ -2,12 +2,14 @@ import type { HudParts } from "./boot";
 import type { StepStrip } from "./protocol/generated/StepStrip";
 import type { EngineStatus } from "./protocol/generated/EngineStatus";
 import type { GithubState } from "./protocol/generated/GithubState";
+import type { CallHold } from "./protocol/generated/CallHold";
 import type { HoldLine } from "./protocol/generated/HoldLine";
 import type { HostCandidate } from "./protocol/generated/HostCandidate";
 import type { HostState } from "./protocol/generated/HostState";
 import type { HostView } from "./protocol/generated/HostView";
 import type { AssetMeta } from "./protocol/generated/AssetMeta";
 import type { InboxEntry } from "./protocol/generated/InboxEntry";
+import type { MachineResources } from "./protocol/generated/MachineResources";
 import { fixedClock } from "./store/clock";
 import type { GatewayView } from "./protocol/generated/GatewayView";
 import { base64ToBytes, FIXTURE_NAMES, FixturePairing, FixtureTransport, loadFixture, type CannedKind, type FixtureBoard, type FixtureIssue, type RepoFacts } from "./transport/fixture";
@@ -59,6 +61,10 @@ export type DevHook = {
   setBoards(boards: Record<string, FixtureBoard>): void;
   /** What holds work now, as the engine's `holds_now` derives it (`FixtureTransport.setHolds`): board 5.16's list reads it. */
   setHolds(holds: HoldLine[]): void;
+  /** What the sweep found on each machine (`FixtureTransport.setResources`, bounded resources): board 3.13's panel reads it; null leaves it out. */
+  setResources(resources: MachineResources[] | null): void;
+  /** The model calls of no Item that wait for a model place (`FixtureTransport.setCallHolds`): the resource panel lists them. */
+  setCallHolds(holds: CallHold[]): void;
   /** The Items whose start is in flight (`FixtureTransport.setStartsInFlight`, Ruling R14): a start that landed leaves it. */
   setStartsInFlight(items: string[]): void;
   /** The Items whose rating is sent (`FixtureTransport.setRatingsInFlight`, Ruling R48): an answer that landed leaves it. */
@@ -171,6 +177,8 @@ export function fixtureStartup(fixtureName: string, params: URLSearchParams = ne
     setIssues: (issues) => transport.setIssues(issues),
     setBoards: (boards) => transport.setBoards(boards),
     setHolds: (holds) => transport.setHolds(holds),
+    setResources: (resources) => transport.setResources(resources),
+    setCallHolds: (holds) => transport.setCallHolds(holds),
     setStrips: (strips) => transport.setStrips(strips),
     setFlowsSave: (outcome) => transport.setFlowsSave(outcome),
     setReply: ({ kind, outcome, match }) => transport.setReply(kind, outcome, match),

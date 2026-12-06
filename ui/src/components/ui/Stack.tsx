@@ -40,6 +40,19 @@ export type ClusterProps = Omit<ComponentProps<"div">, "className" | "style"> & 
 };
 
 /** A wrapping row of small parts (chips, buttons). */
-export function Cluster({ look = "packed", ...div }: ClusterProps) {
+function ClusterRow({ look = "packed", ...div }: ClusterProps) {
   return <div {...div} className={cluster({ look })} />;
 }
+
+/** The name a line of a `ruled` Cluster starts with, 7.5rem wide so the parts after it line up row under row. */
+const name = recipe({ base: "w-30 text-sm", variants: {}, defaults: {} });
+
+export type ClusterNameProps = Omit<ComponentProps<"span">, "className" | "style">;
+
+/** `Cluster.Name`: the line's name (a machine's, bounded resources Task 10's places row), `data-part="cluster-name"`. */
+function ClusterName(span: ClusterNameProps) {
+  return <span data-part="cluster-name" {...span} className={name()} />;
+}
+
+/** A wrapping row of small parts (chips, buttons); `Cluster.Name` the name its line starts with. */
+export const Cluster = Object.assign(ClusterRow, { Name: ClusterName });

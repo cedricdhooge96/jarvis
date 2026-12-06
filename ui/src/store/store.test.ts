@@ -6,6 +6,7 @@ import type { GatewayView } from "../protocol/generated/GatewayView";
 import type { GithubState } from "../protocol/generated/GithubState";
 import type { HudState } from "../protocol/generated/HudState";
 import type { RelayFrame } from "../protocol/generated/RelayFrame";
+import type { SnapshotFrame } from "../protocol/generated/SnapshotFrame";
 import type { Reply } from "../protocol/generated/Reply";
 import type { Request } from "../protocol/generated/Request";
 import { FixtureTransport, GATEWAY_OFF, loadFixture } from "../transport/fixture";
@@ -54,10 +55,11 @@ class ScriptedTransport implements Transport {
     state: HudState = EMPTY_HUD,
     github: GithubState = { state: "ok" },
     gateway: GatewayView = GATEWAY_OFF,
+    more: Pick<SnapshotFrame, "resources" | "callHolds"> = {},
   ): void {
     this.push({
       generation,
-      frame: { kind: "event", type: "snapshot", rev, engineVersion: "0.4.0", state, inbox: [], hosts: [], hostCandidates: [], github, gateway, classes: { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" }, flows: {}, myDefaults: defaultMyDefaults(), repos: [], strips: {}, itemViews: {}, batchViews: {}, reports: {}, holds: [] },
+      frame: { kind: "event", type: "snapshot", rev, engineVersion: "0.4.0", state, inbox: [], hosts: [], hostCandidates: [], github, gateway, classes: { c1: "haiku", c2: "sonnet", c3: "opus", c4: "fable" }, flows: {}, myDefaults: defaultMyDefaults(), repos: [], strips: {}, itemViews: {}, batchViews: {}, reports: {}, holds: [], ...more },
     });
   }
 
@@ -151,6 +153,18 @@ describe("createStore", () => {
     const store = createStore(transport);
     transport.snapshot(1, 1);
     expect(store.getSnapshot().snapshot?.engineVersion).toBe("0.4.0");
+  });
+
+  test("the view keeps the sweep's resources and the model calls that wait (board 3.13), and leaves them out when the engine does", () => {
+    const transport = new ScriptedTransport();
+    const store = createStore(transport);
+    transport.snapshot(1, 1);
+    expect(store.getSnapshot().snapshot).not.toHaveProperty("resources");
+    expect(store.getSnapshot().snapshot).not.toHaveProperty("callHolds");
+    const resources = [{ kind: "unknown" as const, host: "nas" }];
+    const callHolds = [{ what: "setup" as const, repo: "acme/demo", host: "nas", reason: "waits for a model place on nas", wait: "callPlace" as const }];
+    transport.snapshot(1, 2, EMPTY_HUD, { state: "ok" }, GATEWAY_OFF, { resources, callHolds });
+    expect([store.getSnapshot().snapshot?.resources, store.getSnapshot().snapshot?.callHolds]).toEqual([resources, callHolds]);
   });
 
   test("a snapshot that changes only the gateway reaches the view", () => {

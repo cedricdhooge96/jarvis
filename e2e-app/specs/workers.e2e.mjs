@@ -41,7 +41,8 @@ const SECOND = { type: "list", refs: ["acme/demo#101"] };
 const BRANCH = "worktree-gh-17";
 
 /** The `QA:` line gh-17's copy ends its turn on after the Allow (`fixtures/claude-relay/workers/gh-17.json`). */
-const QA_LINE = "QA: http://127.0.0.1:4110/audit @ b6621c6";
+/** The engine's QA server's line (bounded resources Task 11): on gh-17's own port, in its worktree. */
+const QA_LINE = /^QA: http:\/\/localhost:\d+\/ @ b6621c6$/;
 
 /** The Bash call gh-17's first 20 s turn ends on (`fixtures/claude-relay/workers/gh-17.json`). */
 const COMMAND = "npm install --save-exact left-pad";
@@ -193,7 +194,7 @@ describe("Workers in the app: Start to a Worker on acme/7, the trust write, a re
     workerId = item.worker.id;
   });
 
-  it("the copy's QA: line asks the qa card: 2 tests, round 1, and the Item waits for your QA", async () => {
+  it("the engine's QA: line asks the qa card: 2 tests, round 1, and the Item waits for your QA", async () => {
     const [id, question] = await waitForQuestion("qa", "acme-demo-17");
 
     expect(question.tests.map((test) => test.id)).toEqual(["QA1", "QA2"]);
@@ -201,20 +202,20 @@ describe("Workers in the app: Start to a Worker on acme/7, the trust write, a re
     const item = await waitForItem("acme-demo-17", (candidate) => candidate.next === "waits for your QA", {
       message: "acme-demo-17 waiting for the QA",
     });
-    // The copy's `READY:`, the checks (none set), then the `qa-serve:` resume (user-flow P1
-    // Ruling R28), a named copy of its own; its reply writes the Worker's last line (Ruling 2B-P15).
+    // The copy's `READY:` (its reply writes the Worker's last line, Ruling 2B-P15), the checks (none set),
+    // then the engine's QA server in its worktree (bounded resources Task 11: no `qa-serve:` resume).
     expect(history("acme-demo-17")).toContain("gh-17: READY: b6621c6");
-    expect(resumes("gh-17")[1].stdin.startsWith("qa-serve: the checks passed at b6621c6.")).toBe(true);
-    expect(history("acme-demo-17")).toContain(`gh-17: ${QA_LINE}`);
+    expect(resumes("gh-17").filter(({ stdin }) => (stdin ?? "").startsWith("qa-serve:"))).toEqual([]);
+    expect(history("acme-demo-17").some((line) => QA_LINE.test(line))).toBe(true);
     workerId = item.worker.id;
 
     await select("acme-demo-17");
     const taken = await passQa(id);
 
     expect(taken.note).toBe("sent to gh-17");
-    const relays = await waitUntil(() => resumes("gh-17").length === 3 && resumes("gh-17"), { message: "the qa: resume" });
-    expect(relays[2].stdin.startsWith("qa: pass")).toBe(true);
-    expect(relays[2].argv).not.toContain("--allowedTools");
+    const relays = await waitUntil(() => resumes("gh-17").length === 2 && resumes("gh-17"), { message: "the qa: resume" });
+    expect(relays[1].stdin.startsWith("qa: pass")).toBe(true);
+    expect(relays[1].argv).not.toContain("--allowedTools");
   });
 
   it("its READY: after the QA pass: the engine pushes gh-17's branch, opens its PR and asks reviewer-a; the Item is in review (Done when 1, P1 Task 10)", async () => {
@@ -247,8 +248,8 @@ describe("Workers in the app: Start to a Worker on acme/7, the trust write, a re
     expect(typeof item.worker?.id).toBe("string");
     expect(item.worker?.id).not.toBe(workerId);
     expect(bgStarts("gh-17")).toHaveLength(1);
-    expect(resumes("gh-17")).toHaveLength(3);
-    expect(resumes("gh-17")[2].argv).toContain("--name");
+    expect(resumes("gh-17")).toHaveLength(2);
+    expect(resumes("gh-17")[1].argv).toContain("--name");
   });
 
   it("a message to gh-17 resumes it, and its reply is the history's line (Done when 5)", async () => {
@@ -261,8 +262,8 @@ describe("Workers in the app: Start to a Worker on acme/7, the trust write, a re
     });
     expect(item.class).toBe("in-review");
     const relays = resumes("gh-17");
-    expect(relays).toHaveLength(4);
-    expect(relays[3].stdin).toContain(MESSAGE);
+    expect(relays).toHaveLength(3);
+    expect(relays[2].stdin).toContain(MESSAGE);
     expect(bgStarts("gh-17")).toHaveLength(1);
   });
 

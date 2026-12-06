@@ -73,6 +73,9 @@ pub(super) struct Waiting {
     pub(super) waiter: Waiter,
     /// The host it waits for.
     pub(super) host: Option<HostName>,
+    /// Bounded resources: it waits for a model place on `host`, which is up, not for the host
+    /// itself (a setup read, an issue draft: the HUD's MODEL PLACE).
+    pub(super) place: bool,
 }
 
 /// The Run's rating bookkeeping (see the module's doc).
@@ -158,6 +161,8 @@ impl RatingQueue {
             | WorkCommand::Tail(_)
             | WorkCommand::Relay(_)
             | WorkCommand::Qa(_)
+            | WorkCommand::ServeQa(_)
+            | WorkCommand::StopQa(_)
             | WorkCommand::QaRun(_)
             | WorkCommand::QaReady(_)
             | WorkCommand::Checks(_)
@@ -216,6 +221,8 @@ impl RatingQueue {
                 | Work::Tail { .. }
                 | Work::Relay { .. }
                 | Work::Qa { .. }
+                | Work::ServeQa { .. }
+                | Work::StopQa { .. }
                 | Work::RunQa { .. }
                 | Work::CheckQaReady { .. }
                 | Work::Serve { .. }
@@ -712,6 +719,7 @@ impl HostWait {
         let _ = self.waits.send(Waiting {
             waiter: Waiter::Rating(self.item.clone()),
             host,
+            place: false,
         });
     }
 }

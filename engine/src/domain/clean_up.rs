@@ -34,6 +34,11 @@
 //! ([`super::rules::Work::CleanUp`]) and writes what it came to; `answers` takes the
 //! card's answer; the protocol's gate refuses a remote Remove ([`refuses_remotely`]).
 //!
+//! Every end of an Item sends its clean up (bounded resources, Task 3): the record's entries of
+//! an ended Item whose clean up never landed and that no Keep kept are its leftovers
+//! ([`leftovers`]). The record's stage folders go with the worktree's removal ([`stages_of`]: a
+//! folder two records name goes with the last of them).
+//!
 //! Step 15 set to Ask me (P4 Task 4, Ruling R7) asks the card every time
 //! ([`asks_every_time`]): the job answers [`CleanUp::nothing`] for a clean worktree, and the
 //! card asks "Clean up <name>'s worktree? Keep or remove?".
@@ -44,15 +49,18 @@ use serde::{Deserialize, Serialize};
 
 use super::HudState;
 use super::agents::is_claude_id;
+use super::flow_step::FlowStep;
 use super::follow;
 use super::guard::{self, WOULD};
 use super::ids::{ItemId, QuestionId, Timestamp};
-use super::item::Item;
+use super::item::{Class, Item, has_live_worker};
+use super::log_purge::SessionLogs;
 use super::pr_merge;
 use super::question::{CleanUpFacts, CleanUpFile, FileChange, Question};
 use super::rating::is_branch_name;
 use super::repo_setup::copied_in;
 use super::rules::Work;
+use super::umbrella;
 use super::worker::WorkerName;
 
 /// What the clean up of a worktree came to.
@@ -460,6 +468,23 @@ pub fn rm_refused(id: &str, first_line: &str) -> String {
     format!("claude rm {id}{RM_REFUSED}{first_line}")
 }
 
+/// The line of a stage folder the clean up's unstage left (bounded resources, final review
+/// I7): "stage folder <folder> stayed: <why>"; the worktree is gone all the same.
+#[must_use]
+pub fn stage_stayed(folder: &str, why: &str) -> String {
+    format!("stage folder {folder} stayed: {why}")
+}
+
+/// The reason of the [`could_not`] line of a clean up that removed the worktree but left
+/// `count` things it made (session rows, stage folders; final review I7, Ruling R24): "the
+/// worktree is removed, but <count> thing(s) it made stayed". The record stays open, so the
+/// sweep lists them and the purge keeps it; a `retry` runs the clean up again.
+#[must_use]
+pub fn left_over(count: usize) -> String {
+    let things = if count == 1 { "thing" } else { "things" };
+    format!("the worktree is removed, but {count} {things} it made stayed")
+}
+
 /// The job ids whose rows the clean up of Item `item`'s worktree `name` stops and removes:
 /// each its record in the session logs holds (`log_purge`: every start, resume copy and relay
 /// copy), then `live` (the Item's Worker's own id, which a record from before Task 10 lacks),
@@ -840,22 +865,43 @@ pub fn failed_of(line: &str, name: &WorkerName) -> bool {
 /// The worktree names beside its own Worker's that the clean up after Item `id`'s merge
 /// removes (P1 Task 16, spec §5.6): each Agent's (`gh-<n>-plan`, `-design`, `-cause`) and,
 /// on a cherry-pick, the Item's first Worker's (`gh-<n>`), as the session logs' record names
-/// them (`log_purge`: every Worker and Agent whose session landed for the Item), less those
-/// whose clean up landed (the record's clock runs) and the Item's live Worker or Agent.
+/// them (`log_purge`: every Worker and Agent whose start Jarvis handed out for the Item), less
+/// those whose clean up landed (the record's clock runs) and the Item's live Worker or Agent.
+/// The Item's own name is left out (its own Worker's clean up is `rules::clean_up_work`) but
+/// when the Item has no own Worker and its last start was refused as not trusted
+/// (`rules::refused_untrusted`: `claude` ran no session): then its own record is cleaned up
+/// here too (bounded resources, Rulings R6 and R7). A failed or taken-back start's `--bg` may
+/// have run, so its own worktree waits for the sweep, which reads the real rows.
 #[must_use]
 pub(crate) fn others_of(state: &HudState, id: &ItemId, item: &Item) -> Vec<WorkerName> {
-    let own = WorkerName::of_item_as(item, None);
+    let no_own_worker = item
+        .worker
+        .as_ref()
+        .is_none_or(|worker| worker.role.is_some());
+    let own = WorkerName::of_item_as(item, None)
+        .filter(|_| !(no_own_worker && super::rules::refused_untrusted(item)));
     let live = item
         .worker
         .as_ref()
         .filter(|worker| worker.state.is_live())
+        .and_then(|worker| WorkerName::of_item_as(item, worker.role));
+    // The Item's Worker or Agent whose last start or resume may have run unseen (Ruling R9,
+    // `Worker::start_unconfirmed`): its worktree is the sweep's.
+    let unconfirmed = item
+        .worker
+        .as_ref()
+        .filter(|worker| worker.start_unconfirmed)
         .and_then(|worker| WorkerName::of_item_as(item, worker.role));
     state
         .session_logs
         .iter()
         .filter(|record| record.item == *id && record.cleaned_at.is_none())
         .filter_map(|record| WorkerName::new(record.name.as_str()))
-        .filter(|name| Some(name) != own.as_ref() && Some(name) != live.as_ref())
+        .filter(|name| {
+            Some(name) != own.as_ref()
+                && Some(name) != live.as_ref()
+                && Some(name) != unconfirmed.as_ref()
+        })
         .collect()
 }
 
@@ -946,9 +992,12 @@ pub fn retried(name: &WorkerName) -> String {
 }
 
 /// The key (epoch ms) of the newest line that sent worktree `name`'s clean up of `item`: a
-/// merge line (`merged`, or the cherry-pick PR's), a skip's (P3 Task 6) or a [`retried`] line
-/// of `name`; none
-/// before any. Its end is counted from there ([`ended_of`]), in any Run.
+/// merge line (`merged`, the cherry-pick PR's, a merge only shown or one GitHub ended before
+/// the Yes), a skip's (P3 Task 6), each end line of bounded resources Task 3 (a PR closed or
+/// not read while its issue reads done, a PR that stays open, a cherry-pick PR left to you, a
+/// closed umbrella, an Item gone from the board, "left blocked by you") or a [`retried`] line
+/// of `name`; none before any. Its end is counted from there ([`ended_of`]), in any Run, and a
+/// resumed batch sends again a clean up sent since its start (`rules::clean_ups_again`).
 #[must_use]
 pub(crate) fn sent_at(item: &Item, name: &WorkerName) -> Option<u64> {
     let retry = retried(name);
@@ -956,9 +1005,21 @@ pub(crate) fn sent_at(item: &Item, name: &WorkerName) -> Option<u64> {
         .iter()
         .rev()
         .find(|(_, line)| {
-            *line == follow::MERGED
-                || *line == pr_merge::CHERRY_PICK_MERGED
-                || *line == super::commands::OWNER_SKIP
+            [
+                follow::MERGED,
+                follow::MERGED_SHOWN,
+                follow::MERGED_ON_GITHUB,
+                follow::PR_CLOSED_ISSUE_DONE,
+                follow::PR_UNREAD_ISSUE_DONE,
+                pr_merge::CHERRY_PICK_MERGED,
+                super::commands::OWNER_SKIP,
+                super::batch_report::LEFT_BLOCKED_LINE,
+            ]
+            .contains(&line.as_str())
+                || follow::is_pr_stays_open(line)
+                || pr_merge::is_left_to_you(line)
+                || umbrella::is_closed_umbrella(line)
+                || line.starts_with(super::probe::GONE_FROM_THE_BOARD)
                 || **line == retry
         })
         .map(|(key, _)| *key)
@@ -1107,10 +1168,102 @@ fn owned(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
+/// The leftovers the record names (bounded resources, Task 3): each worktree of an Item that
+/// ended (Done, Skipped, left blocked, or gone from the state) whose clean up never landed and
+/// that the card's Keep did not keep (`cleaned_at` and `kept_at` none). Every end of an Item
+/// sends its clean up, so after each clean up landed this is empty; a record whose Item left with
+/// no clean up (an undone seed, a carry, a store from before schema 12) stays on it until the
+/// sweep closes it by its record.
+#[must_use]
+pub(crate) fn leftovers(state: &HudState) -> Vec<(ItemId, WorkerName)> {
+    state
+        .session_logs
+        .iter()
+        .filter(|record| record.cleaned_at.is_none() && record.kept_at.is_none())
+        .filter(|record| state.items.get(&record.item).is_none_or(ended))
+        .filter_map(|record| Some((record.item.clone(), WorkerName::new(record.name.as_str())?)))
+        .collect()
+}
+
+/// Trims the history of each Item that ended and whose clean up is over to its newest
+/// [`ENDED_HISTORY_LINES`](super::item::ENDED_HISTORY_LINES) lines (bounded resources, Task 4;
+/// the Board commit calls it). An Item is trimmed when it [`ended`], has no live Worker, is no
+/// longer in [`FlowStep::CleanUp`] (the clean up reads its start and end lines: `sent_at`,
+/// `start_may_have_run`), and each record of it is cleaned up (`cleaned_at`), or it has none. A
+/// kept worktree (`kept_at`, `cleaned_at` none) keeps its Item's history whole. A live Item is
+/// never trimmed: it still reads its old lines. The newest lines stay, and the lines those
+/// reads need are the newest; each claim line stays too, so an Item a new batch reads again
+/// still reads as claimed (final review I1).
+pub(crate) fn trim_ended_histories(state: &mut HudState) {
+    let records = &state.session_logs;
+    for (id, item) in &mut state.items {
+        if over(records, id, item) {
+            // A claim line stays (final review I1): an Item that comes back reads it
+            // (`carry::first_start_again`, `claim::ran_to_the_move`), and there are few.
+            item.history.trim_ended(super::claim::is_claim_line);
+        }
+    }
+}
+
+/// Whether Item `id` is over for good: it [`ended`], has no live Worker, is no longer in
+/// [`FlowStep::CleanUp`] and each of its `records` is cleaned up (`cleaned_at`), or it has none.
+/// A kept worktree (`kept_at`, `cleaned_at` none) is not over. The one predicate of the trim of
+/// an ended history ([`trim_ended_histories`], Task 4) and of the archive (`archive::due`,
+/// Task 5): both read what the clean up leaves, so neither may run before it ends.
+#[must_use]
+pub(crate) fn over(records: &[SessionLogs], id: &ItemId, item: &Item) -> bool {
+    ended(item)
+        && !has_live_worker(item)
+        && item.step != Some(FlowStep::CleanUp)
+        && records
+            .iter()
+            .filter(|record| record.item == *id)
+            .all(|record| record.cleaned_at.is_some())
+}
+
+/// Whether `item` ended: Done, Skipped or left blocked (its card's "Leave it blocked").
+#[must_use]
+pub(crate) fn ended(item: &Item) -> bool {
+    matches!(item.class, Class::Done | Class::Skipped) || item.left_blocked
+}
+
+/// The helper stage folders the clean up of Item `item`'s worktree `name` removes once it
+/// removed the worktree (Ruling R1 of bounded resources): each its record names, less those a
+/// later record of the same Item whose clean up has not landed names too. A folder two records
+/// name (the design Agent's copies, `design-<item>`, which the Worker's design check reads) goes
+/// with the last record that still names it, so the Worker never loses its copies to the
+/// Agent's clean up. The records are in the order they were made.
+#[must_use]
+pub fn stages_of(state: &HudState, item: &ItemId, name: &WorkerName) -> Vec<String> {
+    let records: Vec<&SessionLogs> = state
+        .session_logs
+        .iter()
+        .filter(|record| record.item == *item)
+        .collect();
+    let Some(at) = records
+        .iter()
+        .position(|record| record.name == name.as_str())
+    else {
+        return Vec::new();
+    };
+    let later = &records[at + 1..];
+    records[at]
+        .stages
+        .iter()
+        .filter(|stage| {
+            !later
+                .iter()
+                .any(|record| record.cleaned_at.is_none() && record.stages.contains(stage))
+        })
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::examples::{at, item_id};
+    use crate::domain::item::{Worker, WorkerState};
 
     const HEAD: &str = "5151515151515151515151515151515151515151";
 
@@ -2012,5 +2165,165 @@ mod tests {
             rm_refused("job-1", "kept job-1 — the session may be restarting."),
             "claude rm job-1 refused: kept job-1 — the session may be restarting."
         );
+    }
+
+    /// A record of acme-demo-21's worktree `name` with `stages`, closed when `cleaned`.
+    fn record(item: &str, name: &str, stages: &[&str], cleaned: bool) -> SessionLogs {
+        serde_json::from_value(serde_json::json!({
+            "item": item, "repo": "acme/demo", "name": name, "sessions": [],
+            "stages": stages, "cleanedAt": cleaned.then_some(1_u64)
+        }))
+        .unwrap()
+    }
+
+    /// Ruling R1 of bounded resources: the design copies the Agent's and the Worker's records both
+    /// name go with the last record that still names them, so the Agent's clean up never takes
+    /// the Worker's copies; a folder one record alone names goes with it.
+    #[test]
+    fn a_stage_two_records_name_goes_with_the_last() {
+        let id = item_id("acme-demo-21");
+        let design = WorkerName::new("gh-21-design").unwrap();
+        let mut state = HudState {
+            session_logs: vec![
+                record(
+                    "acme-demo-21",
+                    "gh-21-design",
+                    &["design-acme-demo-21"],
+                    false,
+                ),
+                record(
+                    "acme-demo-21",
+                    "gh-21",
+                    &["plan-acme-demo-21", "design-acme-demo-21"],
+                    false,
+                ),
+                record("acme-demo-22", "gh-22", &["design-acme-demo-21"], false),
+            ],
+            ..HudState::default()
+        };
+
+        assert_eq!(stages_of(&state, &id, &design), Vec::<String>::new());
+        assert_eq!(
+            stages_of(&state, &id, &name()),
+            ["plan-acme-demo-21", "design-acme-demo-21"]
+        );
+        // The Worker's clean up landed first, or was kept and then closed: the Agent's takes it.
+        state.session_logs[1].cleaned_at = Some(1);
+        assert_eq!(stages_of(&state, &id, &design), ["design-acme-demo-21"]);
+        assert_eq!(
+            stages_of(&state, &id, &WorkerName::new("gh-21-plan").unwrap()),
+            Vec::<String>::new(),
+            "no record, no folder"
+        );
+    }
+
+    /// An Item of class `class` with 600 history lines (keys 1 to 600).
+    fn long(class: &str) -> Item {
+        let mut it = crate::domain::carry::examples::item("acme/demo", 1, class);
+        it.history = (1..=600_u64)
+            .map(|at| (at, format!("line {at}")))
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into();
+        it
+    }
+
+    fn trimmed(state: &mut HudState) -> usize {
+        trim_ended_histories(state);
+        state.items[&item_id("acme-demo-1")].history.len()
+    }
+
+    /// Only an ended Item whose clean up is over loses old lines; a live Item, one whose clean up
+    /// still runs, one with a live Worker and one with an open record never do.
+    #[test]
+    fn a_live_items_history_is_never_trimmed() {
+        let id = item_id("acme-demo-1");
+        for class in ["todo", "blocked", "in-review", "chained"] {
+            let mut state = HudState::default();
+            state.items.insert(id.clone(), long(class));
+            assert_eq!(trimmed(&mut state), 600, "{class}");
+        }
+
+        let mut open = HudState::default();
+        open.items.insert(id.clone(), long("done"));
+        open.session_logs = vec![
+            record("acme-demo-1", "gh-1", &[], true),
+            record("acme-demo-1", "gh-1-design", &[], false),
+        ];
+        assert_eq!(trimmed(&mut open), 600, "a record not cleaned up");
+        open.session_logs[1].cleaned_at = Some(2);
+        assert_eq!(trimmed(&mut open), 500, "every record cleaned up");
+
+        let mut cleaning = HudState::default();
+        let mut it = long("skipped");
+        it.step = Some(FlowStep::CleanUp);
+        cleaning.items.insert(id.clone(), it);
+        assert_eq!(trimmed(&mut cleaning), 600, "still in its clean up step");
+        cleaning.items.get_mut(&id).unwrap().step = None;
+        assert_eq!(trimmed(&mut cleaning), 500);
+
+        let mut working = HudState::default();
+        let mut it = long("done");
+        it.worker = Some(Worker::new(WorkerState::Working, None));
+        working.items.insert(id.clone(), it);
+        assert_eq!(trimmed(&mut working), 600, "a live Worker");
+    }
+
+    /// Ended is Done, Skipped or left blocked; an Item with no record at all is trimmed.
+    #[test]
+    fn an_ended_item_with_no_record_or_a_closed_one_is_trimmed() {
+        let id = item_id("acme-demo-1");
+        for (class, left_blocked) in [("done", false), ("skipped", false), ("blocked", true)] {
+            let mut state = HudState::default();
+            let mut it = long(class);
+            it.left_blocked = left_blocked;
+            state.items.insert(id.clone(), it);
+            assert_eq!(trimmed(&mut state), 500, "{class}");
+            let history = &state.items[&id].history;
+            assert_eq!(history.keys().next(), Some(&101));
+        }
+        let mut kept = HudState::default();
+        kept.items.insert(id.clone(), long("done"));
+        let mut record = record("acme-demo-1", "gh-1", &[], false);
+        record.kept_at = Some(1);
+        kept.session_logs = vec![record];
+        assert_eq!(trimmed(&mut kept), 600, "a kept worktree keeps the history");
+    }
+
+    /// The leftovers: the records of an ended Item (Done, Skipped, left blocked, or gone) whose
+    /// clean up never landed and that no Keep kept; never a live Item's.
+    #[test]
+    fn the_leftovers_are_the_open_records_of_ended_items() {
+        use crate::domain::carry::examples::item;
+        let mut state = HudState::default();
+        for (n, class) in [
+            (1, "done"),
+            (2, "skipped"),
+            (3, "blocked"),
+            (4, "blocked"),
+            (5, "todo"),
+        ] {
+            let mut it = item("acme/demo", n, class);
+            it.left_blocked = n == 4;
+            state.items.insert(item_id(&format!("acme-demo-{n}")), it);
+        }
+        let mut kept = record("acme-demo-1", "gh-1-plan", &[], false);
+        kept.kept_at = Some(1);
+        state.session_logs = vec![
+            record("acme-demo-1", "gh-1", &[], false),
+            kept,
+            record("acme-demo-1", "gh-1-design", &[], true),
+            record("acme-demo-2", "gh-2", &[], false),
+            record("acme-demo-3", "gh-3", &[], false),
+            record("acme-demo-4", "gh-4", &[], false),
+            record("acme-demo-5", "gh-5", &[], false),
+            record("acme-demo-6", "gh-6", &[], false),
+        ];
+
+        let names: Vec<String> = leftovers(&state)
+            .into_iter()
+            .map(|(_, name)| name.as_str().to_owned())
+            .collect();
+
+        assert_eq!(names, ["gh-1", "gh-2", "gh-4", "gh-6"]);
     }
 }

@@ -1,8 +1,8 @@
 //! The store: the Jarvis state in one JSON file, written atomically, plus the attachment bytes.
 //!
 //! `store.json` is `{schema, rev, hud, inbox, assets, hosts, gateway}`; the bytes of an
-//! attachment live in `assets/<id>`. An older file is read as schema 11 and written as schema
-//! 11 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
+//! attachment live in `assets/<id>`. An older file is read as schema 12 and written as schema
+//! 12 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
 //! and 2 lose their `chase` command docs, schema 1 to 3 gain the gateway, off and with no
 //! device, schema 1 to 4 gain `skills`, with no override, schema 1 to 5 lose their
 //! `profiles` (user-flow P1: each repository is set up again) and keep the Run's repositories
@@ -19,18 +19,27 @@
 //! `All`), and a workspace with a batch, a connected repository or a second host has passed
 //! setup at the migration's time (`migrate_p5`, D1): no first launch for an existing user, and
 //! schema 1 to 10 (user-flow P6) read each paired device as paired with a code and the gateway's
-//! "pair by itself" at its default (`migrate_p6`). Every change is one commit: the whole file is
+//! "pair by itself" at its default (`migrate_p6`), and schema 1 to 11 (bounded resources) keep
+//! each record of the session logs as it was, with no `madeAt`, `keptAt`, `branch` or `stages`
+//! (`migrate_records`). Every change is one commit: the whole file is
 //! rewritten through a temp file and a rename (see [`file`]), and the `rev` rises by one. The store is a plain
 //! value; the engine's actor owns it, so there is one writer and no lock. Beside it,
 //! `routing.jsonl` ([`routing_log`]) takes each commit's routing events, appended once the
-//! commit landed; the store never reads it. A seed ([`Store::seed`]) marks what it wrote
+//! commit landed, and rotates at 10 MiB; the store never reads it. An asset that no inbox doc and
+//! no Question names, and that is over an hour old, is deleted by [`Store::collect_assets`]
+//! (bounded resources: the store's files stay bounded). Ended work leaves `store.json` for
+//! `archive/archive.jsonl` ([`archive`]) 30 days after its newest line (`domain::archive`):
+//! [`Store::commit_patch`] writes the archive line of the work a Board commit names, then takes
+//! that work out of the state in the same commit. A seed ([`Store::seed`]) marks what it wrote
 //! (`domain::seeded`), and a release engine's start ([`Store::set_aside_seeded`]) keeps the
 //! fixture docs it takes out of the inbox in `seeded-inbox.json`, which the store never reads
 //! back (issue #15).
 
+pub mod archive;
 mod clock;
 mod file;
 mod fixture;
+mod jsonl;
 pub(crate) mod p4;
 pub mod routing_log;
 
@@ -39,6 +48,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde::de::IgnoredAny;
@@ -47,6 +57,7 @@ use serde_json::Value;
 use thiserror::Error;
 use ts_rs::TS;
 
+use crate::domain::archive::{self as domain_archive, Due};
 use crate::domain::batch_report::{self, BatchCounts, BatchReport};
 use crate::domain::repo_settings::{RaterAccess, RaterEffort};
 use crate::domain::routing::{LadderStep, ModelClass};
@@ -66,7 +77,11 @@ pub use clock::{Clock, FixedClock, SystemClock};
 pub use fixture::Fixture;
 
 /// The file layout version `store.json` carries.
-const SCHEMA: u32 = 11;
+const SCHEMA: u32 = 12;
+/// The layout before the record of what Jarvis makes (bounded resources): each session-log
+/// record has no `madeAt`, `keptAt`, `branch` or `stages`. It is read, and written as
+/// [`SCHEMA`] by the next commit; a record keeps what it held, and none of the four is set.
+const SCHEMA_BEFORE_RECORDS: u32 = 11;
 /// The layout before the Remote HUD over Tailscale (user-flow P5): no device's `pairedBy`, no
 /// gateway's `pairByItself`. It is read, and written as [`SCHEMA`] by the next commit.
 const SCHEMA_BEFORE_REMOTE_HUD: u32 = 10;
@@ -166,7 +181,17 @@ pub struct AssetRecord {
     pub content_type: String,
     /// The size of the bytes.
     pub size_bytes: u64,
+    /// When the bytes were stored (epoch ms, the store's clock): [`Store::collect_assets`] keeps
+    /// an asset younger than [`ASSET_MIN_AGE`], which a doc or a Question may not name yet. An
+    /// asset stored before this field has none and counts as old.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_at: Option<u64>,
 }
+
+/// How old an asset is before [`Store::collect_assets`] may delete it: one hour. A screenshot a
+/// Worker reads is named by a card a moment later, and a file the HUD sent waits for the doc that
+/// attaches it.
+pub const ASSET_MIN_AGE: Duration = Duration::from_hours(1);
 
 /// The result of a commit: the `rev` it produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,7 +470,11 @@ impl Store {
     /// # Errors
     /// [`StoreError::Io`].
     pub fn commit_patch(&mut self, patch: Patch) -> Result<Commit, StoreError> {
-        let commit = if patch.state.is_none() && patch.inbox.is_empty() && patch.dropped.is_empty()
+        let archived = self.archive_first(&patch);
+        let commit = if patch.state.is_none()
+            && patch.inbox.is_empty()
+            && patch.dropped.is_empty()
+            && archived.is_empty()
         {
             self.current()
         } else {
@@ -456,6 +485,9 @@ impl Store {
                 data.inbox.extend(patch.inbox);
                 // A closed batch's Remove (issue #14): its docs leave the inbox.
                 data.inbox.retain(|id, _| !patch.dropped.contains(id));
+                // The work whose archive line is written leaves the state in this commit.
+                let gone = domain_archive::take_out(&mut data.hud, &data.inbox, &archived);
+                data.inbox.retain(|id, _| !gone.contains(id));
             })?
         };
         if let Err(error) = routing_log::append(&self.dir, &patch.events) {
@@ -466,6 +498,35 @@ impl Store {
             );
         }
         Ok(commit)
+    }
+
+    /// Writes the archive line of each part of `patch.archive` (bounded resources, Task 5), on
+    /// the state and inbox the commit is about to make, and returns what its lines hold: the
+    /// work the commit takes out of the state. A line comes first, as an asset's bytes do
+    /// ([`Store::put_asset`]): a crash before the commit leaves the work in both files. A line
+    /// that cannot be written is a `warn!` on stderr and its work stays in the state, for the
+    /// next Board commit to name again.
+    fn archive_first(&self, patch: &Patch) -> Due {
+        let mut written = Due::default();
+        if patch.archive.is_empty() {
+            return written;
+        }
+        let state = patch.state.as_ref().unwrap_or(&self.data.hud);
+        let mut inbox = self.data.inbox.clone();
+        inbox.extend(patch.inbox.clone());
+        inbox.retain(|id, _| !patch.dropped.contains(id));
+        for entry in domain_archive::entries(state, &inbox, &patch.archive) {
+            let batch = entry.batch.as_ref().map(|(batch, report)| (batch, report));
+            match archive::append(&self.dir, batch, &entry.items) {
+                Ok(()) => written.extend(entry.due()),
+                Err(error) => tracing::warn!(
+                    file = %self.dir.join(archive::ARCHIVE_DIR).display(),
+                    %error,
+                    "the archive could not be written; the work stays in the state"
+                ),
+            }
+        }
+        written
     }
 
     /// The hosts, in the user's order.
@@ -511,7 +572,8 @@ impl Store {
     }
 
     /// Replaces the gateway's settings, and "pair by itself" when `pair_by_itself` is some, in
-    /// one commit; the same settings again commit too.
+    /// one commit; the same settings again commit too. Settings on mark the store
+    /// (`Gateway::ever_on`).
     ///
     /// # Errors
     /// [`StoreError::Io`].
@@ -522,6 +584,7 @@ impl Store {
     ) -> Result<Commit, StoreError> {
         self.commit(|data| {
             data.gateway.settings = settings;
+            data.gateway.ever_on |= settings.enabled;
             if let Some(on) = pair_by_itself {
                 data.gateway.pair_by_itself = on;
             }
@@ -542,6 +605,7 @@ impl Store {
         if !change(&mut gateway) {
             return Ok(None);
         }
+        gateway.ever_on |= gateway.settings.enabled;
         self.commit(|data| data.gateway = gateway).map(Some)
     }
 
@@ -679,6 +743,7 @@ impl Store {
             name: meta.name,
             content_type: meta.content_type,
             size_bytes: bytes.len() as u64,
+            stored_at: u64::try_from(self.clock.now().epoch_millis()).ok(),
         };
         let listed = record.clone();
         let commit = self.commit(|data| {
@@ -719,6 +784,52 @@ impl Store {
         })?;
         file::remove_stale(&self.dir.join(ASSETS_DIR).join(id.as_str()))?;
         Ok((true, commit))
+    }
+
+    /// Deletes each asset that no inbox doc and no Question names ([`inbox_names_asset`],
+    /// `Question::names_asset`) and that is older than [`ASSET_MIN_AGE`] at `now` (an asset with
+    /// no `stored_at` is old). One commit takes the listings out; the files go after it, as in
+    /// [`Self::delete_asset`]: a file that does not go is logged and left, never a listing
+    /// without bytes. Returns how many assets went; none commits nothing (the commit is the
+    /// current `rev`).
+    ///
+    /// # Errors
+    /// [`StoreError::Io`] or the store file's write error from the commit; no asset goes then.
+    pub fn collect_assets(&mut self, now: &Timestamp) -> Result<(u32, Commit), StoreError> {
+        let cutoff = u64::try_from(now.epoch_millis())
+            .unwrap_or_default()
+            .saturating_sub(u64::try_from(ASSET_MIN_AGE.as_millis()).unwrap_or(u64::MAX));
+        let unused: Vec<AssetId> = self
+            .data
+            .assets
+            .values()
+            .filter(|asset| asset.stored_at.is_none_or(|at| at <= cutoff))
+            .map(|asset| asset.id.clone())
+            .filter(|id| {
+                !inbox_names_asset(&self.data.inbox, id)
+                    && !self
+                        .data
+                        .hud
+                        .questions
+                        .values()
+                        .any(|question| question.names_asset(id))
+            })
+            .collect();
+        if unused.is_empty() {
+            return Ok((0, self.current()));
+        }
+        let commit = self.commit(|data| {
+            for id in &unused {
+                data.assets.remove(id);
+            }
+        })?;
+        let assets_dir = self.dir.join(ASSETS_DIR);
+        for id in &unused {
+            if let Err(error) = file::remove_stale(&assets_dir.join(id.as_str())) {
+                tracing::warn!(asset = %id, %error, "an unused asset's file was not removed");
+            }
+        }
+        Ok((u32::try_from(unused.len()).unwrap_or(u32::MAX), commit))
     }
 
     /// Merges `patch` into the HUD state (dev frames and tests): objects merge key by key,
@@ -978,6 +1089,7 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
         Some(schema) if schema == u64::from(SCHEMA) => {
             return Err(typed.unwrap_or_else(|| "the store does not read".to_owned()));
         }
+        Some(schema) if schema == u64::from(SCHEMA_BEFORE_RECORDS) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_REMOTE_HUD) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_FIRST_LAUNCH) => {}
         Some(schema) if schema == u64::from(SCHEMA_WITH_TRACKS) => {}
@@ -1026,6 +1138,7 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
         migrate_p5(&mut file, now);
     }
     migrate_p6(&mut file);
+    migrate_records(&mut file);
     if before_p4 {
         flows_after_p4(&mut file.hud, &file.inbox);
     }
@@ -1078,11 +1191,23 @@ fn migrate_p5(file: &mut StoreFile, now: &Timestamp) {
 /// [`crate::domain::PAIR_BY_ITSELF_DEFAULT`] (their serde defaults), so every device keeps its
 /// token and its name (Review Focus 5).
 fn migrate_p6(file: &mut StoreFile) {
-    file.schema = SCHEMA;
     tracing::info!(
         devices = file.gateway.devices.len(),
         pair_by_itself = file.gateway.pair_by_itself,
         "store.json read as schema 11: each paired device paired with a code"
+    );
+}
+
+/// Schema 11 to 12 (bounded resources, Task 2), on the typed file: each session-log record
+/// reads as it was, with no `madeAt`, `keptAt`, `branch` or `stages` (their serde defaults), so
+/// every record keeps its item, name, sessions, job ids, clean-up time and machine. It sets
+/// nothing: a record made before this build cannot say when it was made. The stamp of
+/// [`SCHEMA`] moves here from [`migrate_p6`], so the last step of every path writes it.
+fn migrate_records(file: &mut StoreFile) {
+    file.schema = SCHEMA;
+    tracing::info!(
+        records = file.hud.session_logs.len(),
+        "store.json read as schema 12: each record of what Jarvis made kept as it was"
     );
 }
 
@@ -1577,11 +1702,240 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Fixture, Store, SystemClock};
+    use super::{AssetMeta, Clock, Fixture, Store, SystemClock};
+    use crate::domain::archive::Due;
     use crate::domain::carry::to_rate;
     use crate::domain::examples::item_id;
     use crate::domain::rules::Work;
-    use crate::domain::{QuestionId, RepoName};
+    use crate::domain::{AssetId, InboxId, QuestionId, RepoName, Timestamp};
+
+    /// A clock the test moves: epoch milliseconds.
+    struct Moving(std::sync::atomic::AtomicI64);
+
+    impl Moving {
+        fn at(millis: i64) -> Arc<Self> {
+            Arc::new(Self(millis.into()))
+        }
+
+        fn set(&self, millis: i64) {
+            self.0.store(millis, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for Moving {
+        fn now(&self) -> Timestamp {
+            Timestamp::from_epoch_millis(self.0.load(std::sync::atomic::Ordering::SeqCst))
+        }
+    }
+
+    const HOUR: i64 = 60 * 60 * 1000;
+    const START: i64 = 1_800_000_000_000;
+
+    fn meta(id: &str) -> AssetMeta {
+        AssetMeta {
+            id: AssetId::new(id).unwrap(),
+            name: format!("{id}.png"),
+            content_type: "image/png".to_owned(),
+        }
+    }
+
+    /// An inbox request that attaches asset `id`.
+    fn request_attaching(id: &str) -> crate::domain::InboxDoc {
+        serde_json::from_value(json!({
+            "kind": "request", "type": "text", "repo": null, "text": "see the file",
+            "attachments": [{"id": id, "name": "x.png", "contentType": "image/png", "sizeBytes": 4}],
+            "at": "2026-10-30T10:00:00.000Z", "doneAt": null, "note": null,
+        }))
+        .unwrap()
+    }
+
+    /// The sample `qa` Question; its automated run's screenshots are the assets it names.
+    fn qa_question() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../fixtures/samples/question-qa-automated.json"
+        ))
+        .unwrap()
+    }
+
+    fn listed(store: &Store, id: &str) -> bool {
+        store.data.assets.contains_key(&AssetId::new(id).unwrap())
+    }
+
+    /// A store in a new folder on a clock at [`START`], holding assets `a-doc`, `a-qa`,
+    /// `a-free` and `qa-acme-demo-101-1-1793269860000-QA1.jpg`: the first attached by an inbox
+    /// doc, the last named by the sample QA card.
+    fn with_assets() -> (tempfile::TempDir, Store, Arc<Moving>) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let clock = Moving::at(START);
+        let mut store = Store::open(dir.path(), clock.clone()).unwrap();
+        for id in [
+            "a-doc",
+            "a-free",
+            "qa-acme-demo-101-1-1793269860000-QA1.jpg",
+        ] {
+            store.put_asset(meta(id), b"png").unwrap();
+        }
+        store
+            .add_inbox(
+                InboxId::new("1793353560000-request-a1").unwrap(),
+                request_attaching("a-doc"),
+            )
+            .unwrap();
+        store
+            .apply_patch(&json!({"questions": {"1793269800000-qa-acme-demo-101": qa_question()}}))
+            .unwrap();
+        (dir, store, clock)
+    }
+
+    /// Bounded resources, Task 4: a doc's attachment and a Question's screenshot stay at any age;
+    /// an asset that nothing names goes, its file with it.
+    #[test]
+    fn collect_assets_keeps_what_a_doc_or_a_question_names() {
+        let (dir, mut store, clock) = with_assets();
+        clock.set(START + 2 * HOUR);
+
+        let (gone, _) = store.collect_assets(&clock.now()).unwrap();
+
+        assert_eq!(gone, 1);
+        assert!(!listed(&store, "a-free"));
+        assert!(!dir.path().join("assets/a-free").exists());
+        assert!(listed(&store, "a-doc"));
+        assert!(dir.path().join("assets/a-doc").exists());
+        let shot = "qa-acme-demo-101-1-1793269860000-QA1.jpg";
+        assert!(listed(&store, shot));
+        assert!(dir.path().join("assets").join(shot).exists());
+        // The listing is committed: a store opened again lists the same.
+        let rev = store.rev();
+        let (again, commit) = store.collect_assets(&clock.now()).unwrap();
+        assert_eq!(
+            (again, commit.rev),
+            (0, rev),
+            "nothing more goes, no commit"
+        );
+        drop(store);
+        let store = Store::open(dir.path(), Arc::new(SystemClock)).unwrap();
+        assert!(!listed(&store, "a-free") && listed(&store, "a-doc"));
+    }
+
+    /// The state of a done batch `b1` (two Items) and a loose Item, all ended, over 30 days old at
+    /// [`archive_clock`].
+    fn archivable() -> crate::domain::HudState {
+        use crate::domain::archive::examples::{done_batch, id, item, record};
+        let mut state = done_batch();
+        state.items.insert(id("acme-demo-3"), item(3, "done", None));
+        state.session_logs.push(record("acme-demo-3", true));
+        state
+    }
+
+    fn archive_patch(
+        state: Option<crate::domain::HudState>,
+        due: crate::domain::archive::Due,
+    ) -> crate::domain::rules::Patch {
+        crate::domain::rules::Patch {
+            state,
+            archive: due,
+            ..Default::default()
+        }
+    }
+
+    fn due_all() -> crate::domain::archive::Due {
+        use crate::domain::archive::examples::{batch_id, id};
+        crate::domain::archive::Due {
+            batches: vec![batch_id()],
+            items: vec![id("acme-demo-3")],
+        }
+    }
+
+    /// Bounded resources, Task 5: a commit that names due work writes its archive lines first
+    /// (the batch whole with its report, then the loose Item) and takes it out of the state in
+    /// the same commit; the Item records stay, and the commit is one `rev`.
+    #[test]
+    fn a_commit_writes_the_archive_line_then_takes_the_work_out() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), Moving::at(START)).unwrap();
+        store
+            .commit_patch(archive_patch(Some(archivable()), Due::default()))
+            .unwrap();
+        let before = store.rev();
+        assert_eq!(store.state().items.len(), 3);
+
+        let commit = store.commit_patch(archive_patch(None, due_all())).unwrap();
+        assert_eq!(commit.rev, before + 1);
+        assert!(store.state().items.is_empty(), "{:?}", store.state().items);
+        assert!(store.state().workspace.batches.is_empty());
+        assert_eq!(store.state().session_logs.len(), 3, "the records stay");
+
+        let text = std::fs::read_to_string(dir.path().join("archive/archive.jsonl")).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "one line for the batch, one for the loose Item"
+        );
+        assert_eq!(lines[0]["batch"]["id"], "b1");
+        assert_eq!(lines[0]["report"]["batch"], "b1");
+        assert_eq!(lines[0]["items"].as_array().unwrap().len(), 2);
+        assert_eq!(lines[1]["batch"], Value::Null);
+        assert_eq!(lines[1]["items"][0]["id"], "acme-demo-3");
+        // The commit reached the disk: a new store reads the work gone.
+        let reopened = Store::open(dir.path(), Moving::at(START)).unwrap();
+        assert!(reopened.state().items.is_empty());
+    }
+
+    /// A line that cannot be written leaves the work in the state (and commits nothing for it):
+    /// the next Board commit names it again.
+    #[test]
+    fn work_whose_archive_line_failed_stays_in_the_state() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), Moving::at(START)).unwrap();
+        store
+            .commit_patch(archive_patch(Some(archivable()), Due::default()))
+            .unwrap();
+        // A file where the archive's folder belongs.
+        std::fs::write(dir.path().join("archive"), b"in the way").unwrap();
+        let before = store.rev();
+
+        let commit = store.commit_patch(archive_patch(None, due_all())).unwrap();
+        assert_eq!(commit.rev, before, "nothing to commit");
+        assert_eq!(store.state().items.len(), 3);
+        assert_eq!(store.state().workspace.batches.len(), 1);
+    }
+
+    /// A screenshot read just now is named a moment later: an unnamed asset younger than an hour
+    /// stays, and goes once it is older. An asset stored before `storedAt` existed is old.
+    #[test]
+    fn collect_assets_keeps_an_asset_younger_than_an_hour() {
+        let (dir, mut store, clock) = with_assets();
+        clock.set(START + HOUR - 1);
+        assert_eq!(store.collect_assets(&clock.now()).unwrap().0, 0);
+        assert!(listed(&store, "a-free"));
+
+        clock.set(START + HOUR);
+        assert_eq!(store.collect_assets(&clock.now()).unwrap().0, 1);
+        assert!(!listed(&store, "a-free"));
+
+        // A store from before `storedAt`: no field, so the asset counts as old.
+        let mut saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("store.json")).unwrap())
+                .unwrap();
+        saved["assets"]["a-old"] = json!(
+            {"id": "a-old", "name": "o.png", "contentType": "image/png", "sizeBytes": 3}
+        );
+        std::fs::write(dir.path().join("assets/a-old"), b"old").unwrap();
+        drop(store);
+        std::fs::write(dir.path().join("store.json"), saved.to_string()).unwrap();
+        let mut store = Store::open(dir.path(), clock.clone()).unwrap();
+        assert_eq!(
+            store.data.assets[&AssetId::new("a-old").unwrap()].stored_at,
+            None
+        );
+        assert_eq!(store.collect_assets(&clock.now()).unwrap().0, 1);
+        assert!(!listed(&store, "a-old"));
+        assert!(!dir.path().join("assets/a-old").exists());
+    }
 
     /// Task 4a review: a rating whose stored Tier word is no Tier, beside a valid Item Tier (a
     /// hand edit, a later build's word), drops both, so the `todo` Item is rated again: a Tier
@@ -1647,7 +2001,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved.get("profiles"), None, "{saved}");
         assert_eq!(saved["hud"].get("run"), None);
         assert_eq!(saved["inbox"], old["inbox"], "the inbox is kept");
@@ -1657,6 +2011,9 @@ mod tests {
             host["settings"]["agentsAtOnce"] = json!(2);
             // Schema 10 writes each host's "agents may run here", on.
             host["settings"]["agents"] = json!(true);
+            // Bounded resources: a store without them reads builds at once Auto, model calls 4.
+            host["settings"]["buildsAtOnce"] = Value::Null;
+            host["settings"]["callsAtOnce"] = json!(4);
         }
         assert_eq!(saved["hosts"], hosts, "the hosts are kept");
     }
@@ -1702,7 +2059,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved.get("profiles"), None);
         assert!(
             saved.get("skills").is_none(),
@@ -1775,7 +2132,7 @@ mod tests {
             old["hud"]["items"]["acme-demo-101"]["worker"]
         );
         drop(store);
-        assert_eq!(committed(dir.path())["schema"], 11);
+        assert_eq!(committed(dir.path())["schema"], 12);
     }
 
     /// User-flow P2 Task 1: a stored `copilot` row (a `repoSetup` doc's, a proposal's) reads
@@ -1984,7 +2341,7 @@ mod tests {
         assert_eq!((begin.batch.as_str(), begin.resumed), ("run", true));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved["hud"].get("run"), None);
         for key in [
             "maxRatings",
@@ -2324,7 +2681,7 @@ mod tests {
         assert!(hosts.iter().all(|host| host.settings.agents));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert!(
             saved["hosts"]
                 .as_array()
@@ -2388,7 +2745,7 @@ mod tests {
     const SCHEMA_10_P5: &str = include_str!("../../../fixtures/stores/schema-10-p5.json");
 
     /// User-flow P6 (Review Focus 5): every device of a P5 store keeps its id, name and token
-    /// hash, and reads as paired with a code; the next commit writes schema 11.
+    /// hash, and reads as paired with a code; the next commit writes the schema of this build.
     #[test]
     fn a_p5_store_opens_with_each_device_paired_with_a_code() {
         let old: Value = serde_json::from_str(SCHEMA_10_P5).unwrap();
@@ -2407,7 +2764,7 @@ mod tests {
         }
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 11);
+        assert_eq!(saved["schema"], 12);
         assert_eq!(saved["gateway"]["devices"][0]["pairedBy"], "code");
         assert_eq!(saved["gateway"]["devices"][1]["pairedBy"], "code");
     }
@@ -2435,6 +2792,54 @@ mod tests {
             .remove("setupPassed");
         let (_dir, store) = opened(&old);
         assert_eq!(store.state().workspace.setup_passed, None);
+    }
+
+    /// A schema-11 `store.json` with two session-log records, as the build before bounded
+    /// resources wrote them: one whose worktree was cleaned up (`cleanedAt`), one kept (no
+    /// clean up). It has no `madeAt`, `keptAt`, `branch` or `stages`.
+    const SCHEMA_11_RECORDS: &str = include_str!("../../../fixtures/stores/schema-11-records.json");
+
+    /// Bounded resources, Task 2: a schema-11 store opens, each record is as it was (the new
+    /// fields set to nothing), and the next commit writes schema 12 with the records as they were.
+    #[test]
+    fn a_schema_11_store_opens_as_12_with_its_records() {
+        let old: Value = serde_json::from_str(SCHEMA_11_RECORDS).unwrap();
+        assert_eq!(old["schema"], 11);
+        let stored = &old["hud"]["sessionLogs"];
+        assert_eq!(stored.as_array().map(Vec::len), Some(2));
+        let (dir, store) = opened(&old);
+
+        let records = &store.state().session_logs;
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.name.as_str())
+                .collect::<Vec<_>>(),
+            ["gh-7", "gh-9-plan"]
+        );
+        for record in records {
+            assert_eq!(
+                (
+                    &record.made_at,
+                    &record.kept_at,
+                    &record.branch,
+                    &record.stages
+                ),
+                (&None, &None, &None, &Vec::new()),
+                "{record:?}"
+            );
+        }
+        assert_eq!(records[0].cleaned_at, None, "the kept one");
+        assert_eq!(records[1].cleaned_at, Some(1_796_000_000_000));
+        drop(store);
+
+        let saved = committed(dir.path());
+        assert_eq!(saved["schema"], 12);
+        assert_eq!(
+            &saved["hud"]["sessionLogs"], stored,
+            "the records are written as they were, with none of the new fields"
+        );
     }
 
     /// Issue #11: a store whose `repoSetup` doc holds a command with a long dash (typed before
@@ -2481,6 +2886,25 @@ mod tests {
         store.set_gateway(settings, None).unwrap();
         assert!(!store.gateway().pair_by_itself);
         assert_eq!(committed(dir.path())["gateway"]["pairByItself"], false);
+    }
+
+    /// Final review, Task 15 M1: a store marks that the Remote HUD was ever on when its
+    /// settings go on, and keeps the mark after it goes off; a store that never turned it on
+    /// writes no mark.
+    #[test]
+    fn the_gateway_on_marks_the_store_for_good() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), Arc::new(SystemClock)).unwrap();
+        let off = super::GatewaySettings::new(false, 18800).unwrap();
+        store.set_gateway(off, None).unwrap();
+        assert!(!store.gateway().was_ever_on());
+        assert_eq!(committed(dir.path())["gateway"].get("everOn"), None);
+
+        let on = super::GatewaySettings::new(true, 18800).unwrap();
+        store.set_gateway(on, None).unwrap();
+        store.set_gateway(off, None).unwrap();
+        assert!(store.gateway().was_ever_on());
+        assert_eq!(committed(dir.path())["gateway"]["everOn"], true);
     }
 
     /// D1: a new data folder shows the first launch.

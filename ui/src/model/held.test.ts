@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { ItemId } from "../protocol/generated/ItemId";
 import type { StartWait } from "../protocol/generated/StartWait";
-import { heldReason, heldWord, waitsOf } from "./held";
+import { heldReason, heldWord, isMachineHold, waitsOf } from "./held";
 
 const NONE: ReadonlySet<ItemId> = new Set();
 
@@ -45,6 +45,25 @@ describe("heldReason", () => {
 
   test("an Item whose clone failed says CLONE FAILED (P5-R39)", () => {
     expect(heldWord("cloneFailed")).toBe("CLONE FAILED");
+  });
+
+  // Bounded resources (board 0.1, approved 4 Dec): a machine whose room is under a floor holds new work.
+  test("disk and memory read the board's words", () => {
+    expect(heldWord("disk")).toBe("DISK FULL");
+    expect(heldWord("memory")).toBe("LOW MEMORY");
+    expect(heldReason(item("disk"), NONE)).toBe("DISK FULL");
+    expect(heldReason(item("memory"), NONE)).toBe("LOW MEMORY");
+  });
+
+  // Bounded resources (board 0.1, approved 4 Dec): every build or model place of the machine is in use.
+  test("a build place and a model place read the board's words, and hold a running Item's new work", () => {
+    expect(heldWord("buildPlace")).toBe("BUILD PLACE");
+    expect(heldWord("callPlace")).toBe("MODEL PLACE");
+    expect(heldReason(item("buildPlace"), NONE)).toBe("BUILD PLACE");
+    expect(heldReason(item("callPlace"), NONE)).toBe("MODEL PLACE");
+    expect(["DISK FULL", "LOW MEMORY", "BUILD PLACE", "MODEL PLACE"].every((word) => isMachineHold(word as never))).toBe(true);
+    expect(isMachineHold("NO FREE MACHINE")).toBe(false);
+    expect(isMachineHold(null)).toBe(false);
   });
 
   test("the word of a line of What holds work now is the same word", () => {

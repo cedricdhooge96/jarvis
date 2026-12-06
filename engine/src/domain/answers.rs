@@ -62,8 +62,8 @@ use super::routing::{self, Route, Trigger};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, ask_me, blocked_end, branch_card_answered,
     claim_card_answered, clean_up_work_of, clean_ups_ended, disputes, if_fails, noted,
-    planner_busy, pr_reads, qa_decision, review_card_answered, splits, stopped, taken,
-    to_the_planner, umbrella_reads,
+    planner_busy, pr_reads, qa_decision, review_card_answered, skip_clean_up, splits, stopped,
+    taken, to_the_planner, umbrella_reads,
 };
 use super::seeded;
 use super::setup_card::{self, CONFIRMED_IN_SETTINGS};
@@ -377,7 +377,7 @@ pub(crate) fn take_answer(
     // A followed PR's asks go on while a boarded Run's Board commit is awaited (3B-U6).
     let of_workers = board.of_workers(state);
     if pr_merge::is_merge_ask(question, asked) {
-        return take_merge_ask(state, inbox, (id, doc), question, asked, now, of_workers);
+        return take_merge_ask(state, inbox, (id, doc), question, asked, ctx, of_workers);
     }
     if pr_merge::is_part_of(question, asked) {
         return take_part_of(state, inbox, (id, doc), question, asked, now, of_workers);
@@ -1173,8 +1173,9 @@ pub(crate) fn is_fixed_card(state: &HudState, qid: &QuestionId, question: &Quest
 
 /// An answer to an end card (P3 Task 6, `batch_report::is_end_card`), in [`items_answer`]'s
 /// order (a second answer [`SUPERSEDED`]). "Leave it blocked": the Item counts as ended, left
-/// blocked (`Item.leftBlocked`, the line [`batch_report::LEFT_BLOCKED_LINE`]), and the end pass
-/// of this commit may end its batch. "Retry": the Item's `retry`, as the command takes it
+/// blocked (`Item.leftBlocked`, the line [`batch_report::LEFT_BLOCKED_LINE`]), its worktrees
+/// cleaned up as a skipped Item's (`rules::skip_clean_up`, bounded resources Task 3), and the
+/// end pass of this commit may end its batch. "Retry": the Item's `retry`, as the command takes it
 /// (`commands::take_command`), its note on this answer. Other text: noted
 /// [`pr_merge::NOT_AN_OPTION`] and asked again under a new id.
 fn take_end_card(
@@ -1193,15 +1194,7 @@ fn take_end_card(
     };
     let words = answer.trim();
     if words.eq_ignore_ascii_case(batch_report::LEAVE_IT_BLOCKED) {
-        let mut next = state.clone();
-        let item = next.items.get_mut(item_id)?;
-        item.left_blocked = true;
-        item.add_line(now, batch_report::LEFT_BLOCKED_LINE.to_owned());
-        return Some(Taking::Taken(Patch {
-            state: Some(next),
-            inbox: taken(id, doc, now, None),
-            ..Patch::default()
-        }));
+        return left_blocked(state, (id, doc), item_id, ctx);
     }
     if words.eq_ignore_ascii_case(batch_report::RETRY) {
         return retried_by_the_answer(state, inbox, (id, doc), item_id, ctx, board);
@@ -1341,11 +1334,60 @@ fn take_own_card(
         None => Some(noted(id, doc, now, Some(SUPERSEDED))),
         Some(Ok(patch)) => Some(Taking::Taken(Patch {
             inbox: taken(id, doc, now, None),
-            ..patch
+            ..cleaned_if_left_blocked(state, item_id, patch, ctx)
         })),
         // Ruling R10 of P4: no free answer; the card stays as it was asked.
         Some(Err(())) => Some(noted(id, doc, now, Some(ONE_OF_ITS_OPTIONS))),
     }
+}
+
+/// `patch` of an own step's card on Item `item_id` with the clean up of the Item when its
+/// answer left it blocked (the card's "Leave it blocked": it ended, as on the end card,
+/// [`left_blocked`]).
+fn cleaned_if_left_blocked(
+    state: &HudState,
+    item_id: &ItemId,
+    mut patch: Patch,
+    ctx: &WorkContext<'_>,
+) -> Patch {
+    let was = state
+        .items
+        .get(item_id)
+        .is_some_and(|item| item.left_blocked);
+    if let Some(item) = patch
+        .state
+        .as_mut()
+        .and_then(|next| next.items.get_mut(item_id))
+        .filter(|item| item.left_blocked && !was)
+    {
+        patch.work.extend(skip_clean_up(state, item_id, item, ctx));
+    }
+    patch
+}
+
+/// "Leave it blocked" on Item `item_id`'s end card or failure card, the answer `doc` (`id`):
+/// the Item counts as ended, left blocked (`Item.leftBlocked`, the line
+/// [`batch_report::LEFT_BLOCKED_LINE`]), and its worktrees are cleaned up as a skipped Item's
+/// (`rules::skip_clean_up`: a live Worker or Agent stopped first, work that is not pushed asks
+/// Keep or Remove, the write guard writes "would clean up" only; bounded resources, Task 3).
+fn left_blocked(
+    state: &HudState,
+    (id, doc): (&InboxId, &InboxDoc),
+    item_id: &ItemId,
+    ctx: &WorkContext<'_>,
+) -> Option<Taking> {
+    let now = ctx.wake.now;
+    let mut next = state.clone();
+    let item = next.items.get_mut(item_id)?;
+    item.left_blocked = true;
+    item.add_line(now, batch_report::LEFT_BLOCKED_LINE.to_owned());
+    let work = skip_clean_up(state, item_id, item, ctx);
+    Some(Taking::Taken(Patch {
+        state: Some(next),
+        inbox: taken(id, doc, now, None),
+        work,
+        ..Patch::default()
+    }))
 }
 
 /// An answer to a failure card (P4 Task 4, D11, `rules::if_fails`), in [`items_answer`]'s order
@@ -1378,15 +1420,7 @@ fn take_fail_card(
         return retried_by_the_answer(state, inbox, (id, doc), item_id, ctx, board);
     }
     if said(if_fails::LEAVE_IT_BLOCKED) {
-        let mut next = state.clone();
-        let item = next.items.get_mut(item_id)?;
-        item.left_blocked = true;
-        item.add_line(now, batch_report::LEFT_BLOCKED_LINE.to_owned());
-        return Some(Taking::Taken(Patch {
-            state: Some(next),
-            inbox: taken(id, doc, now, None),
-            ..Patch::default()
-        }));
+        return left_blocked(state, (id, doc), item_id, ctx);
     }
     if skip && said(if_fails::SKIP_THIS_STEP) {
         let mut next = state.clone();
@@ -1791,9 +1825,10 @@ fn take_merge_ask(
     (id, doc): (&InboxId, &InboxDoc),
     question: &QuestionId,
     asked: &Question,
-    now: &Timestamp,
+    ctx: &WorkContext<'_>,
     board: BoardCommit,
 ) -> Option<Taking> {
+    let now = ctx.wake.now;
     let (item_id, answer) = match items_answer(state, inbox, (id, doc), question, asked, board) {
         Ok(found) => found,
         Err(take) => return take.taking(id, doc, now),
@@ -1831,7 +1866,7 @@ fn take_merge_ask(
                 // Its cherry-pick PR is gone meanwhile (closed, blocked): nothing to leave.
                 return Take::Noted(SUPERSEDED).taking(id, doc, now);
             };
-            let work = super::rules::left_to_you(item_id, item, number, now);
+            let work = super::rules::left_to_you((state, inbox), (item_id, item), number, ctx);
             Some(Taking::Taken(Patch {
                 state: Some(next),
                 inbox: taken(id, doc, now, None),

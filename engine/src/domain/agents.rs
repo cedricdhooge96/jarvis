@@ -913,6 +913,7 @@ mod tests {
             fix_turn: None,
             resume_turn: None,
             answers_at_qa: false,
+            start_unconfirmed: false,
         });
         item
     }
