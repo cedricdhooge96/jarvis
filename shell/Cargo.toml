@@ -1,6 +1,6 @@
 [package]
 name = "jarvis-shell"
-version = "0.13.1"
+version = "0.14.0"
 description = "The Jarvis desktop shell: window, tray, notifications and the engine supervisor."
 edition.workspace = true
 rust-version.workspace = true
