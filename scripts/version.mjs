@@ -78,18 +78,19 @@ export function check(root, tag) {
 
 const KINDS = ["patch", "minor", "major"];
 
-/**
- * The version after the committed one, one `patch`, `minor` or `major` step up (the release
- * workflow's bump). Refuses another kind, and three files that do not say one version.
- */
-export function next(root, kind) {
-  if (!KINDS.includes(kind)) throw new Error(`the bump ${JSON.stringify(kind)} is not patch, minor or major`);
+export function committedVersion(root) {
   const found = versions(root);
   const current = found[0].version;
   if (found.some(({ version }) => version !== current)) {
     throw new Error(`the three files say different versions: ${found.map(({ name, version }) => `${name}: ${version}`).join(", ")}`);
   }
-  if (!SEMVER.test(current)) throw new Error(`${found[0].name}: ${current} is not x.y.z`);
+  return current;
+}
+
+export function next(root, kind) {
+  if (!KINDS.includes(kind)) throw new Error(`the bump ${JSON.stringify(kind)} is not patch, minor or major`);
+  const current = committedVersion(root);
+  if (!SEMVER.test(current)) throw new Error(`shell/tauri.conf.json: ${current} is not x.y.z`);
   const [major, minor, patch] = parts(current);
   if (kind === "major") return `${major + 1}.0.0`;
   if (kind === "minor") return `${major}.${minor + 1}.0`;

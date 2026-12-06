@@ -25,16 +25,17 @@ What the user typed after the command: `$ARGUMENTS`
 
 ## 2. Say what will happen, then dispatch
 
-Find the committed version on main, so the user sees it before the run starts:
+First refuse while another release run is queued or running: the dispatch would wait behind it,
+then bump on top of its version commit, which is rarely what the user meant. List them:
 
 ```bash
-git fetch -q origin main
-git show origin/main:shell/tauri.conf.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).version + "\n")'
+gh run list --workflow release.yml --limit 20 --json status,url,createdAt --jq '.[] | select(.status != "completed")'
 ```
 
-Say in one line: "Releasing v<next> (now v<current>) from main at <short sha>". For `none` say
-"Releasing v<current> as it is". Then dispatch with the bump, or with the exact version alone (it
-wins over the default bump; with `bump=none` the workflow refuses it):
+Any line: name the run, say it must end first, and stop. Otherwise say in one line what you
+dispatch ("bump minor from main"). Never compute the new version yourself: the workflow does, and
+its `bump` job says it (step 3). Dispatch with the bump, or with the exact version alone (it wins
+over the default bump; with `bump=none` the workflow refuses it):
 
 ```bash
 gh workflow run release.yml --ref main -f bump=<bump>                      # a bump, or none
@@ -46,7 +47,25 @@ gh workflow run release.yml --ref main -f version=<x.y.z>                  # an 
 the run: `gh run list --workflow release.yml --event workflow_dispatch --limit 1 --json databaseId,url,createdAt`,
 and check that its `createdAt` is after the dispatch.
 
-## 3. Watch it to the end
+## 3. Say which version it releases
+
+The `bump` job takes about a minute. Wait for it (a foreground loop, at most 8 minutes), then read
+its log line `the release builds <sha>, App version <x.y.z>`:
+
+```bash
+for i in $(seq 48); do
+  job=$(gh run view <run id> --json jobs --jq '.jobs[] | select(.name == "bump") | "\(.databaseId) \(.status) \(.conclusion)"')
+  case "$job" in *" completed "*) break ;; esac
+  sleep 10
+done
+echo "$job"
+gh run view --job "${job%% *}" --log | grep -o 'the release builds .*'
+```
+
+Tell the user the version and the commit. If the `bump` job failed, go to step 5 with its error
+(`gh run view --job <job id> --log-failed | tail -n 20`).
+
+## 4. Watch it to the end
 
 A release takes about an hour, and a foreground Bash call stops at 10 minutes. Start the watch
 with `run_in_background: true` and wait for its notification; do not poll it in the meantime:
@@ -55,17 +74,18 @@ with `run_in_background: true` and wait for its notification; do not poll it in 
 gh run watch <run id> --exit-status --compact --interval 60
 ```
 
-## 4. Report
+## 5. Report
 
-- Passed: read the release with `gh release view v<version> --json url,isDraft,tagName` and give
-  its URL. It must not be a draft.
+- Passed: read the release with `gh release view v<version> --json url,isDraft,tagName` (the
+  version from step 3) and give its URL. It must not be a draft.
 - Failed: name the failed job and its last error lines
   (`gh run view <run id> --log-failed | tail -n 40`). Then say how to go on, and do it only when
   the user asks:
   - The `bump` job failed (a red app run, main moved, a version that is taken): nothing was
     pushed. Fix the cause and run `/release` again. If it says the committed version is not
     released yet (no tag, or tagged and not published), finish that one first: re-run its failed
-    run, or `/release none`.
+    run, or `/release none`. If it says nothing is new since the last release, there is nothing
+    to release; an exact version releases the same code anyway, only when the user asks for it.
   - A later job failed: `gh run rerun <run id> --failed` keeps the bumped commit. After a fix
     commit on main, release with a new bump: a tag is final.
 

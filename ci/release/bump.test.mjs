@@ -1,14 +1,11 @@
-// release.yml's first job: the commit a release builds. A tag push builds its tag's commit; a
-// dispatch checks main's newest app run, bumps the committed version, commits it and pushes it to
-// main as a fast-forward, or releases the committed version as it is (`bump: none`). The git part
-// runs against a real bare repository; `gh` is a function that answers from a table.
+// A real bare repository: the fast-forward refusal is git's own, and a fake would only assume it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { appRun, plan, release } from "./bump.mjs";
+import { appRun, plan, pushAuth, release } from "./bump.mjs";
 
 const REPO = "owner/app";
 const IDENTITY = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"];
@@ -20,7 +17,6 @@ function git(dir, ...args) {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-/** A bare `origin` whose main holds the three version files at `version`, and a clone of it (the job's checkout). */
 function repository(version = "0.1.0") {
   const top = mkdtempSync(join(tmpdir(), "release-bump-"));
   folders.push(top);
@@ -40,7 +36,6 @@ function repository(version = "0.1.0") {
   return { top, origin, work, sha: git(work, "rev-parse", "HEAD") };
 }
 
-/** Another person's commit on origin's main, pushed from a clone of its own. */
 function moveMain({ top, origin }) {
   const other = join(top, "other");
   execFileSync("git", ["clone", "-q", origin, other]);
@@ -52,10 +47,6 @@ function moveMain({ top, origin }) {
 
 const green = (sha) => ({ workflow_runs: [{ head_sha: sha, status: "completed", conclusion: "success", html_url: "https://example.invalid/run/1" }] });
 
-/**
- * A fake `gh`: main's HEAD (by default origin's real one), the tags that exist, and the app runs.
- * Each call is kept, so a test can say which reads were made.
- */
 function fakeGh({ origin, main, tags = [], tagAt = {}, releases = {}, runs, runsFail } = {}) {
   const calls = [];
   const gh = (args) => {
@@ -120,7 +111,7 @@ test("appRun: the newest app run on main must have finished green", () => {
 test("a tag push builds GITHUB_SHA and reads nothing", () => {
   const { origin, work, sha } = repository();
   const { gh, calls } = fakeGh({ origin });
-  assert.deepEqual(release({ repo: REPO, sha, event: "push", ref: "refs/tags/v0.1.0", bump: "", version: "", skipAppCheck: false }, { gh, root: work }), { sha, version: "" });
+  assert.deepEqual(release({ repo: REPO, sha, event: "push", ref: "refs/tags/v0.1.0", bump: "", version: "", skipAppCheck: false }, { gh, root: work }), { sha, version: "0.1.0" });
   assert.deepEqual(calls, []);
   assert.equal(git(origin, "rev-parse", "main"), sha);
 });
@@ -128,7 +119,7 @@ test("a tag push builds GITHUB_SHA and reads nothing", () => {
 test("a dispatch with none releases main's HEAD as it is, after the app run check", () => {
   const { origin, work, sha } = repository();
   const { gh, calls } = fakeGh({ origin, tags: ["v0.1.0"], runs: green(sha) });
-  assert.deepEqual(release({ ...dispatch({ bump: "none" }), sha }, { gh, root: work }), { sha, version: "" });
+  assert.deepEqual(release({ ...dispatch({ bump: "none" }), sha }, { gh, root: work }), { sha, version: "0.1.0" }, "the /release skill reads the version from the job's log");
   assert.ok(calls.some((call) => call[1].includes("actions/workflows/app.yml/runs")));
   assert.equal(git(origin, "rev-parse", "main"), sha, "nothing pushed");
 });
@@ -166,7 +157,8 @@ test("main moved after the check: the push is refused as no fast-forward, and ma
   const repo = repository();
   const moved = moveMain(repo);
   const { gh } = fakeGh({ origin: repo.origin, main: repo.sha, tags: ["v0.1.0"], runs: green(repo.sha) });
-  assert.throws(() => release({ ...dispatch(), sha: repo.sha }, { gh, root: repo.work }), /push to main was refused/);
+  // The last line of git's stderr is a hint; a rule's or an auth refusal is on an earlier line.
+  assert.throws(() => release({ ...dispatch(), sha: repo.sha }, { gh, root: repo.work }), /push to main was refused[\s\S]*\[rejected\][\s\S]*failed to push some refs/);
   assert.equal(git(repo.origin, "rev-parse", "main"), moved);
 });
 
@@ -180,21 +172,57 @@ test("a committed version that was never tagged is released with none, not skipp
 // A run that bumped and tagged main's HEAD, then failed before the publish: a second dispatch with
 // a bump would leave that tag and its draft behind and skip the version. Its own run's "re-run
 // failed jobs", or `none`, finishes it. A tag on an older commit (a fix landed since) is spent.
-test("a committed version tagged on main's HEAD and not published refuses a bump", () => {
+test("a committed version tagged on main's HEAD and not published refuses a bump, naming what is left", () => {
   const { origin, work, sha } = repository();
-  for (const releases of [{ "v0.1.0": "true" }, {}]) {
+  for (const [releases, left] of [[{ "v0.1.0": "true" }, /the draft release v0\.1\.0 is left/], [{}, /no release v0\.1\.0 was made/]]) {
     const { gh } = fakeGh({ origin, tags: ["v0.1.0"], tagAt: { "v0.1.0": sha }, releases, runs: green(sha) });
-    assert.throws(() => release({ ...dispatch(), sha }, { gh, root: work }), /v0\.1\.0 is tagged on main's HEAD and not published.*re-run.*bump none/is);
+    assert.throws(() => release({ ...dispatch(), sha }, { gh, root: work }), /v0\.1\.0 is tagged on main's HEAD and not published.*"re-run failed jobs" of that run still finishes v0\.1\.0.*bump none/is);
+    assert.throws(() => release({ ...dispatch(), sha }, { gh, root: work }), left);
     assert.equal(git(origin, "rev-parse", "main"), sha);
   }
 });
 
-test("a committed version published from main's HEAD, or tagged on an older commit, is spent: the bump goes on", () => {
-  for (const [tagAt, releases] of [[(sha) => sha, { "v0.1.0": "false" }], [() => "d".repeat(40), { "v0.1.0": "true" }]]) {
-    const { origin, work, sha } = repository();
-    const { gh } = fakeGh({ origin, tags: ["v0.1.0"], tagAt: { "v0.1.0": tagAt(sha) }, releases, runs: green(sha) });
-    assert.equal(release({ ...dispatch(), sha }, { gh, root: work }).version, "0.2.0");
+// Two dispatches in an hour: the second waits in the concurrency group, then finds the first one's
+// release published on HEAD. A bump would ship the same code under a new, final version that every
+// installed app updates to. An exact version is the deliberate way to do it anyway.
+test("a bump with nothing new since the published release on main's HEAD is refused, unless an exact version is given", () => {
+  const { origin, work, sha } = repository();
+  const published = { origin, tags: ["v0.1.0"], tagAt: { "v0.1.0": sha }, releases: { "v0.1.0": "false" }, runs: green(sha) };
+  assert.throws(() => release({ ...dispatch(), sha }, { gh: fakeGh(published).gh, root: work }), /nothing new since v0\.1\.0.*exact version/s);
+  assert.equal(git(origin, "rev-parse", "main"), sha);
+  assert.equal(release({ ...dispatch({ version: "0.1.1" }), sha }, { gh: fakeGh(published).gh, root: work }).version, "0.1.1");
+});
+
+test("a committed version tagged on an older commit is spent: the bump goes on", () => {
+  const { origin, work, sha } = repository();
+  const { gh } = fakeGh({ origin, tags: ["v0.1.0"], tagAt: { "v0.1.0": "d".repeat(40) }, releases: { "v0.1.0": "true" }, runs: green(sha) });
+  assert.equal(release({ ...dispatch(), sha }, { gh, root: work }).version, "0.2.0");
+});
+
+test("pushAuth is the header actions/checkout writes, for github.com only, and nothing without a token", () => {
+  assert.deepEqual(pushAuth("t0ken"), {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from("x-access-token:t0ken").toString("base64")}`,
+  });
+  assert.deepEqual(pushAuth(""), {});
+  assert.deepEqual(pushAuth(undefined), {});
+});
+
+// The token must reach the push and no other git child (a commit hook would read it otherwise).
+test("the push env reaches the git push only", { skip: process.platform === "win32" }, () => {
+  const { top, origin, work, sha } = repository();
+  const hooks = join(top, "hooks");
+  mkdirSync(hooks);
+  for (const hook of ["pre-commit", "pre-push"]) {
+    writeFileSync(join(hooks, hook), `#!/bin/sh\ntouch "${join(top, hook)}.ran"\n`);
+    chmodSync(join(hooks, hook), 0o755);
   }
+  const pushEnv = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: hooks };
+  const { gh } = fakeGh({ origin, tags: ["v0.1.0"], runs: green(sha) });
+  release({ ...dispatch(), sha }, { gh, root: work, pushEnv });
+  assert.ok(existsSync(join(top, "pre-push.ran")), "the push got the env");
+  assert.ok(!existsSync(join(top, "pre-commit.ran")), "the commit did not");
 });
 
 test("a version whose tag exists is refused: a tag is final", () => {

@@ -19,8 +19,6 @@ on:
         description: The release the four builds are uploaded to (it must exist)
         type: string
         required: true
-      # release.yml's commit: on a dispatch, the version commit its `bump` job pushed, not the
-      # run's `GITHUB_SHA` (the commit before it). app.yml passes none: it builds its own push.
       sha:
         description: The commit to build (default the run's own, github.sha)
         type: string
@@ -32,7 +30,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # The commit every job checks out, and the one draft-guard holds an app release's tag to.
+  # Never empty: app.yml passes no `sha`, and the guard refuses an unset RELEASE_SHA.
   RELEASE_SHA: ${{ inputs.sha || github.sha }}
 
 defaults:

@@ -186,10 +186,7 @@ test("a job reads only the outputs of the jobs it needs", () => {
   }
 });
 
-// A dispatch's release builds the version commit its `bump` job pushed, not `GITHUB_SHA` (the
-// commit before the bump): each checkout names it, the tag goes on it, and each draft guard holds
-// the tag and the checkout to it (`RELEASE_SHA`). A missed one would build the old version under
-// the new tag.
+// A missed checkout or guard would build the old version under the new tag, with no error.
 test("the_release_builds_the_bump_jobs_commit_everywhere", () => {
   const release = jobs(WORKFLOWS.find((workflow) => workflow.name === "release.yml").text);
   assert.match(release.get("bump"), /^ {6}sha: \$\{\{ steps\.commit\.outputs\.sha \}\}$/m);
@@ -221,7 +218,6 @@ test("the_release_builds_the_bump_jobs_commit_everywhere", () => {
   for (const step of helperCheckouts) assert.ok(step.includes("ref: ${{ inputs.sha || github.sha }}"), step);
 });
 
-// One click: the dispatch's inputs, and a bump job that pushes a fast-forward or nothing.
 test("the_release_dispatch_bumps_and_pushes_a_fast_forward_only", () => {
   const text = WORKFLOWS.find((workflow) => workflow.name === "release.yml").text;
   assert.match(text, /^ {6}bump:\n(?: {8}.*\n)*? {8}type: choice\n {8}options: \[minor, patch, major, none\]\n {8}default: minor$/m);

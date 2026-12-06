@@ -5,10 +5,6 @@
 //
 // `--tag-only` checks the tag's commit alone (prepare, before it deletes an earlier draft).
 //
-// `RELEASE_SHA` is the commit the release builds: release.yml's `bump` job's output, the commit it
-// pushed to main on a dispatch, the tag's commit on a tag push. Never `GITHUB_SHA`, which on a
-// dispatch is the commit before the bump: the guard refuses when `RELEASE_SHA` is not set.
-//
 // Exit 0 when the tag still names this run's commit, the checkout it runs in (its cwd) is that
 // commit, and the release is still a draft; else 1, each reason on stderr. Without it, a "re-run
 // failed jobs" of an older run after the tag moved would add its commit's files to the newer run's
@@ -26,7 +22,6 @@ const lastLine = (text) => text.trim().split("\n").at(-1) ?? "";
  * The reasons the release `tag` may not be written by the run of `sha`, none when it may.
  * `gh(args)` runs `gh` and returns `{status, stdout, stderr}`. With `tagOnly` only the tag's
  * commit is read: prepare's check before it deletes an earlier run's draft, when none may exist.
- * `head`, when given, is the checkout's commit ("" when it could not be read): it must be `sha`.
  */
 export function draftProblems({ repo, tag, sha, head }, gh, { tagOnly = false } = {}) {
   if (!repo) throw new Error("no repository: set GH_REPO");

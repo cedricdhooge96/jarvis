@@ -5,14 +5,9 @@ name: release
 # and the updater's `latest.json`, then a full release (not a prerelease), the one
 # `GET /repos/{o}/{r}/releases/latest` finds and the shell's updater reads.
 #
-# - One action releases: "Run workflow" on main (or the `/release` Claude Code skill), with the
-#   input `bump` (`minor` by default, `patch`, `major`, or `none`) or an exact `version`. The
-#   `bump` job (ci/release/bump.mjs) checks that main's newest `app` run finished green (the input
-#   `skip_app_check` skips it), bumps the three version files (`scripts/version.mjs`), commits
-#   "App version <x.y.z>" as github-actions[bot] and pushes it to main as a fast-forward. If main
-#   moved since the dispatch, it fails before any write; it never rebases. Every later job builds
-#   THAT commit, `needs.prepare.outputs.sha` (`RELEASE_SHA` for ci/release/draft-guard.mjs), never
-#   `GITHUB_SHA`, which on a dispatch is the commit before the bump.
+# - No rebase when main moved since the dispatch: it would release a tree no app run saw. Every
+#   later job builds the `bump` job's commit, never `GITHUB_SHA`, which on a dispatch is the commit
+#   before the bump.
 # - The app run check reads main's newest `app` run on a push, which may be an older commit's: a
 #   push of only documentation starts none, nor does a version commit. Its gap: a code push whose
 #   run GitHub has not made yet (seconds) reads as the run before it. Rejected: a run on HEAD
@@ -22,21 +17,17 @@ name: release
 #   release's steps and wait. Its CI run is what this workflow gives up: a push with `GITHUB_TOKEN`
 #   starts no other run, so the version commit gets no `app` run. It changes only the version
 #   strings, which `version.mjs check` and `--locked` read here, and every bundle builds it anyway.
-# - `bump: none` releases the committed version as it is, the retry of a run whose version commit
-#   is on main already. A bump that would skip the committed version is refused: one with no tag,
-#   or one tagged on main's HEAD and not published (an earlier run that failed after its tag).
-# - A hand-pushed `v*` tag runs it as it is: the `bump` job names the tag's commit and writes
-#   nothing. A dispatch creates the tag `v<version>` on the release's commit, failing if the tag is
-#   on another commit; a tag that `GITHUB_TOKEN` creates starts no second run (design call 2).
-#   Either way `scripts/version.mjs check` fails a tag the committed version does not say, before
-#   anything builds (Review Focus 5).
-# - Retrying: "re-run failed jobs" on the same run. It keeps the `bump` job's output, so nothing is
-#   bumped twice. "Re-run all jobs" runs `bump` again, which fails because main moved (to its own
-#   version commit): dispatch again with `bump: none`. After a fix commit, dispatch with a bump: a
-#   tag is final, and every write checks the tag's commit (draft-guard).
-# - Jobs: bump → prepare → helpers → bundle-linux, bundle-macos, bundle-windows → publish. Files
-#   pass through the draft release's assets, as app.yml's on-demand bundles do: artifact storage is
-#   not available on this account. Nothing is published without all three platforms.
+# - `bump: none` exists because a tag is final: a run that failed after its tag can only be
+#   finished on that commit. A bump past it would leave a final tag with no release, and a bump
+#   with nothing new since a published release would ship the same code under a new version that
+#   every installed app updates to; both are refused.
+# - A tag that `GITHUB_TOKEN` creates starts no second run (design call 2), so a dispatch makes its
+#   tag itself. `scripts/version.mjs check` fails a tag the committed version does not say before
+#   anything builds (Review Focus 5): a hand-pushed tag may name any commit.
+# - "Re-run all jobs" fails at the `bump` job, because main moved to the run's own version commit:
+#   dispatch again with `bump: none`. "Re-run failed jobs" keeps the `bump` job's output.
+# - Files pass through the draft release's assets, as app.yml's on-demand bundles do: artifact
+#   storage is not available on this account. Nothing is published without all three platforms.
 # - Only this workflow builds updater artifacts (`--config` with `bundle.createUpdaterArtifacts`),
 #   so only it needs the signing secrets: app.yml's on-demand bundles and every local `tauri build`
 #   stay as they were, with no key. Rejected: the key in `tauri.conf.json`, which would make every
@@ -98,9 +89,6 @@ defaults:
     shell: bash
 
 jobs:
-  # The commit the release builds, its output `sha`: on a dispatch, main's HEAD with the version
-  # bumped, committed and pushed to main (ci/release/bump.mjs: from main only, main's newest app run
-  # green, a fast-forward or nothing; `bump: none` pushes nothing); on a tag push, the tag's commit.
   # It always runs and always sets `sha`, so no later job needs a condition. Its own job, so that
   # "re-run failed jobs" keeps its output and never bumps twice. `actions: read` lists main's app
   # runs; `contents: write` pushes the version commit.
@@ -112,9 +100,6 @@ jobs:
       actions: read
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       # D18 (Task 14 review I1): the built app reads `JARVIS_UPDATE_REPO` with no token, so that
       # repository must answer a read with no token, or every installed app stops updating. A
@@ -133,7 +118,7 @@ jobs:
           fi
           echo "$repo answers with no token"
 
-      # The checkout of `GITHUB_SHA`, the commit the bump goes on top of.
+      # No `ref`: bump.mjs refuses unless HEAD is the run's own commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -142,24 +127,17 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # The push's credentials reach git through its environment configuration (`GIT_CONFIG_*`,
-      # the header actions/checkout itself would write), for this one step only: never in
-      # `.git/config` (every checkout here keeps none) and never on a command line. The inputs pass
-      # through `env`, never into the script's text. On a tag push the inputs are empty, and the
-      # script names `GITHUB_SHA` and writes nothing.
+      # Inputs go through `env`: an input pasted into `run:` text is shell code. The token is this
+      # step's alone; bump.mjs gives its push header to the `git push` child only.
       - name: The release's commit (a dispatch bumps the version and pushes it to main)
         id: commit
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           BUMP: ${{ inputs.bump }}
           VERSION: ${{ inputs.version }}
           SKIP_APP_CHECK: ${{ inputs.skip_app_check }}
-        run: |
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          node ci/release/bump.mjs
+        run: node ci/release/bump.mjs
 
   # The tag, checked against the committed version, and the draft release every later job uploads
   # to. A draft of the tag left by an earlier, failed run is deleted and made again, so no asset,
@@ -215,8 +193,7 @@ jobs:
 
       # `git/ref/tags/<tag>` answers one exact ref, 404 when there is none. Any other failure (the
       # network, the token, a rate limit) fails the job rather than read as "no tag". A tag on this
-      # very commit is this run's own, made by a first try of this job: a re-run takes it. The
-      # commit is the bump job's (`RELEASE_SHA`), never `GITHUB_SHA`, the commit before the bump.
+      # very commit is this run's own, made by a first try of this job: a re-run takes it.
       - name: Create the tag on the release's commit (dispatch only)
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -225,7 +202,8 @@ jobs:
           if out=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>&1); then
             at=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
             if [ "$at" != "$RELEASE_SHA" ]; then
-              echo "::error::the tag $TAG exists on $at, not on $RELEASE_SHA: dispatch with a bump (a tag is final)"
+              echo "the release $TAG: $(gh release view "$TAG" --json isDraft,url --jq '"draft: \(.isDraft), \(.url)"' 2>&1)"
+              echo "::error::the tag $TAG exists on $at, not on $RELEASE_SHA: \"re-run failed jobs\" of the run that made it still finishes $TAG on $at; to release this commit, dispatch with a bump (a tag is final)"
               exit 1
             fi
             echo "the tag $TAG is already on $RELEASE_SHA"

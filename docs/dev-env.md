@@ -651,7 +651,8 @@ put it back on every push without asking the maintainer.
   commits "App version x.y.z" as github-actions[bot] and pushes it to main as a fast-forward; a
   main that moved since the dispatch fails the run before any write, and nothing is rebased. A bump
   that would skip the committed version (no tag, or a tag on main's HEAD with no published release)
-  is refused: re-run the failed run, or dispatch with `none`. Every
+  is refused: re-run the failed run, or dispatch with `none`. A bump with nothing new since a
+  release published from main's HEAD is refused too, unless an exact `version` is given. Every
   later job builds that commit (`needs.prepare.outputs.sha`, `RELEASE_SHA`), not `GITHUB_SHA`.
   The version commit gets no `app` run (a push with `GITHUB_TOKEN` starts none); it changes only
   the version strings. The version-bump pull request (`feat/release-x.y.z`) is gone: it changed

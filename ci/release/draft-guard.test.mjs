@@ -76,9 +76,7 @@ test("a missing tag, commit or repository is refused before any call", () => {
   }
 });
 
-// A dispatch builds the commit its `bump` job pushed, not the run's GITHUB_SHA (the commit before
-// the bump). A job whose checkout missed that commit would build the old version under the new
-// tag, so the guard compares the checkout's HEAD too, and an unread HEAD is a refusal.
+// A job whose checkout missed the bump commit would upload the old version under the new tag.
 test("a checkout at another commit than the release's is refused, naming both", () => {
   const { gh } = fakeGh();
   assert.deepEqual(draftProblems({ ...RUN, head: SHA }, gh), []);
@@ -97,7 +95,6 @@ const argv = process.argv.slice(2);
 process.stdout.write((argv[0] === "api" ? process.env.GH_STUB_SHA : process.env.GH_STUB_DRAFT) + "\\n");
 `;
 
-/** A git checkout in the scratch folder with one commit: the guard's cwd, its HEAD the release's commit. */
 function checkout() {
   const dir = join(scratch, "checkout");
   const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
@@ -135,7 +132,6 @@ test("the command exits 0 on a pass and 1 with each problem on stderr", { skip: 
   assert.equal(unset.status, 1);
   assert.match(unset.stderr, /RELEASE_SHA/);
 
-  // A checkout at another commit than RELEASE_SHA: the job built the wrong commit.
   const elsewhere = guard(["v0.2.0"], { ...env(SHA, "true"), RELEASE_SHA: SHA });
   assert.equal(elsewhere.status, 1);
   assert.match(elsewhere.stderr, /checkout is at/);

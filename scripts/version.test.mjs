@@ -149,7 +149,6 @@ test("bump compares versions as numbers", () => {
   assert.throws(() => bump(root, "0.9.0"), /not above 0\.10\.0/);
 });
 
-// The release workflow's bump: the next version from the committed one, never a guess.
 test("next counts a patch, a minor and a major from the committed version", () => {
   const root = copyAt010();
   bump(root, "1.2.3");

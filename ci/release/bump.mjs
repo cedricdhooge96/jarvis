@@ -1,35 +1,20 @@
-// release.yml's `bump` job: the commit the release builds, written to `$GITHUB_OUTPUT` as `sha`
-// (and `version`, the new version when it bumped):
-//
-//   GH_REPO=<owner/name> BUMP=<patch|minor|major|none> VERSION=<x.y.z or empty> \
+//   GH_REPO=<owner/name> GH_TOKEN=<token> BUMP=<patch|minor|major|none> VERSION=<x.y.z or empty> \
 //     SKIP_APP_CHECK=<true|false> node ci/release/bump.mjs
 //
-// It reads GitHub's own `GITHUB_EVENT_NAME`, `GITHUB_REF` and `GITHUB_SHA`, and runs in the job's
-// checkout of `GITHUB_SHA`.
+// A bump that would skip the committed version is refused: its tag missing (never released), or
+// on HEAD with a draft (an earlier run failed after its tag; its "re-run failed jobs", or `none`,
+// finishes it). A bump with nothing new since a release published on HEAD is refused too, unless
+// an exact version asks for it: the same code under a new, final version every installed app
+// updates to. A tag is final, so a taken version is refused before anything is written.
 //
-// - A tag push (`v*`, by hand) builds the tag's commit, `GITHUB_SHA`, as before: no read, no write.
-// - A dispatch runs from main only. Unless `SKIP_APP_CHECK` is `true`, main's newest `app` run
-//   must have finished green (`appRun`). Then:
-//   - `none` builds `GITHUB_SHA` with the committed version, as it is: the retry of a release whose
-//     version commit is on main already.
-//   - `patch`, `minor`, `major`, or an exact `VERSION` (which wins over the bump): main's HEAD
-//     must still be `GITHUB_SHA`, the committed version must have its tag (else it was never
-//     released, and a bump would skip it: `none` releases it), that tag must be published or on
-//     an older commit (a tag on HEAD with a draft is an earlier run that failed after its tag:
-//     its "re-run failed jobs", or `none`, finishes it), and the new version's tag must not exist
-//     (a tag is final). Only then are the three files bumped (`scripts/version.mjs`),
-//     committed as "App version <x.y.z>" by github-actions[bot], and pushed to main with no force:
-//     a main that moved refuses the push, and nothing is rebased.
-//
-// Every check is a read that fails closed: a read that fails is a refusal, never a pass. Exit 0
-// with the outputs written, else 1 with the reason on stderr (`::error::`). It reads with `gh`
-// (authenticated by `GH_TOKEN`) and pushes with `git push origin`, whose credentials the job
-// gives through git's environment configuration, never `.git/config`.
+// Every check is a read that fails closed: a read that fails is a refusal, never a pass. The
+// push's credentials are git's environment configuration of the `git push` child alone: never
+// `.git/config`, never a command line, never another git child (a hook would read them).
 import { appendFileSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bump as bumpFiles, check, next, versions } from "../../scripts/version.mjs";
+import { bump as bumpFiles, check, committedVersion, next } from "../../scripts/version.mjs";
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const BUMPS = ["patch", "minor", "major"];
@@ -39,11 +24,6 @@ const BOT = { name: "github-actions[bot]", email: "41898282+github-actions[bot]@
 const lastLine = (text) => text.trim().split("\n").at(-1) ?? "";
 const short = (sha) => sha.slice(0, 12);
 
-/**
- * What a run does, from its event and inputs: `tag` (a tag push builds its commit), `keep` (a
- * dispatch releases the committed version as it is) or `bump` (with the bump, or the exact
- * version that wins over it). Throws a refusal.
- */
 export function plan({ event, ref, bump, version }) {
   if (event === "push") return { kind: "tag" };
   if (event !== "workflow_dispatch") throw new Error(`a release runs on a v* tag push or a dispatch, not on ${event}`);
@@ -59,9 +39,9 @@ export function plan({ event, ref, bump, version }) {
 }
 
 /**
- * Main's newest `app` run on a push: it must have finished green. It may be on an older commit
- * than `sha`: a push of only documentation starts no app run (`paths-ignore`), nor does a version
- * commit this workflow pushed (a push with `GITHUB_TOKEN` starts no run); `note` says so.
+ * An older commit's run is accepted: a push of only documentation starts no app run
+ * (`paths-ignore`), nor does a version commit this workflow pushed (a push with `GITHUB_TOKEN`
+ * starts no run).
  */
 export function appRun(repo, sha, gh) {
   const read = gh(["api", `repos/${repo}/actions/workflows/app.yml/runs?branch=main&event=push&per_page=1`]);
@@ -80,7 +60,7 @@ export function appRun(repo, sha, gh) {
   return { problems: [], note };
 }
 
-/** Whether `tag` exists: a 404 is no; any other failure is a refusal. */
+// Only a 404 is "no tag": a failed read taken as "no tag" would let a bump pass a taken version.
 function tagExists(repo, tag, gh) {
   const read = gh(["api", `repos/${repo}/git/ref/tags/${tag}`]);
   if (read.status === 0) return true;
@@ -88,29 +68,25 @@ function tagExists(repo, tag, gh) {
   throw new Error(`could not read the tag ${tag}: ${lastLine(read.stderr)}`);
 }
 
-/**
- * Whether the existing `tag` is spent for a bump: on another commit than `sha` (a fix landed since,
- * and the tag is final), or published. A tag on `sha` itself whose release is a draft or missing
- * is an earlier run that failed after its tag: a bump would skip its version. A read that fails
- * is a refusal.
- */
-function published(repo, tag, sha, gh) {
+// A tag on `sha` itself whose release is a draft or missing is an earlier run that failed after
+// its tag: a bump would skip its version.
+function spent(repo, tag, sha, gh) {
   const at = gh(["api", `repos/${repo}/commits/${tag}`, "--jq", ".sha"]);
   if (at.status !== 0) throw new Error(`could not read the tag ${tag}'s commit: ${lastLine(at.stderr)}`);
-  if (at.stdout.trim() !== sha) return true;
+  if (at.stdout.trim() !== sha) return { spent: true, onRunCommit: false, release: "unread" };
   const draft = gh(["release", "view", tag, "--json", "isDraft", "--jq", ".isDraft"]);
-  if (draft.status === 0) return draft.stdout.trim() === "false";
-  if (lastLine(draft.stderr) === "release not found") return false;
+  if (draft.status === 0) {
+    const release = draft.stdout.trim() === "false" ? "published" : "draft";
+    return { spent: release === "published", onRunCommit: true, release };
+  }
+  if (lastLine(draft.stderr) === "release not found") return { spent: false, onRunCommit: true, release: "none" };
   throw new Error(`could not read the release ${tag}: ${lastLine(draft.stderr)}`);
 }
 
-/** The one version the three files say; a refusal when they disagree. */
-function committed(root) {
-  const found = versions(root);
-  if (found.some(({ version }) => version !== found[0].version)) {
-    throw new Error(`the three files say different versions: ${found.map(({ name, version }) => `${name}: ${version}`).join(", ")}`);
-  }
-  return found[0].version;
+export function pushAuth(token) {
+  if (!token) return {};
+  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  return { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader", GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}` };
 }
 
 function gitIn(root) {
@@ -121,16 +97,12 @@ function gitIn(root) {
   };
 }
 
-/**
- * The commit this run releases, `{sha, version}` (`version` empty when it bumped nothing). On a
- * bump it writes, commits and pushes; every check comes before the first write. `gh(args)` runs
- * `gh` and returns `{status, stdout, stderr}`; `root` is the job's checkout.
- */
-export function release({ repo, sha, event, ref, bump, version, skipAppCheck }, { gh, root, log = () => {} }) {
+// Every check comes before the push: no force on main, so a push cannot be undone.
+export function release({ repo, sha, event, ref, bump, version, skipAppCheck }, { gh, root, log = () => {}, pushEnv = {} }) {
   if (!repo) throw new Error("no repository: set GH_REPO");
   if (!sha) throw new Error("no commit: GITHUB_SHA is not set");
   const what = plan({ event, ref, bump, version });
-  if (what.kind === "tag") return { sha, version: "" };
+  if (what.kind === "tag") return { sha, version: committedVersion(root) };
 
   if (skipAppCheck) {
     log("the app run check is skipped (skip_app_check)");
@@ -139,7 +111,7 @@ export function release({ repo, sha, event, ref, bump, version, skipAppCheck }, 
     if (problems.length > 0) throw new Error(`${problems.join("; ")}: fix main, or dispatch with skip_app_check to release anyway`);
     log(note);
   }
-  if (what.kind === "keep") return { sha, version: "" };
+  if (what.kind === "keep") return { sha, version: committedVersion(root) };
 
   const git = gitIn(root);
   const main = gh(["api", `repos/${repo}/git/ref/heads/main`, "--jq", ".object.sha"]);
@@ -151,12 +123,19 @@ export function release({ repo, sha, event, ref, bump, version, skipAppCheck }, 
   const local = git(["rev-parse", "HEAD"]);
   if (local.status !== 0 || local.stdout.trim() !== sha) throw new Error(`the checkout is at ${local.stdout.trim() || "an unread commit"}, the run's commit is ${sha}`);
 
-  const current = committed(root);
-  if (!tagExists(repo, `v${current}`, gh)) {
-    throw new Error(`the committed version v${current} has no tag: it was never released. Dispatch with bump none to release it, rather than skip it`);
+  const current = committedVersion(root);
+  const tag = `v${current}`;
+  if (!tagExists(repo, tag, gh)) {
+    throw new Error(`the committed version ${tag} has no tag: it was never released. Dispatch with bump none to release it, rather than skip it`);
   }
-  if (!published(repo, `v${current}`, sha, gh)) {
-    throw new Error(`v${current} is tagged on main's HEAD and not published: an earlier run failed after its tag. Re-run that run's failed jobs, or dispatch with bump none, rather than skip it`);
+  const state = spent(repo, tag, sha, gh);
+  if (!state.spent) {
+    const left = state.release === "draft" ? `the draft release ${tag} is left (gh release view ${tag})` : `no release ${tag} was made`;
+    log(left);
+    throw new Error(`${tag} is tagged on main's HEAD and not published, and ${left}: "re-run failed jobs" of that run still finishes ${tag}, or dispatch with bump none, rather than skip it`);
+  }
+  if (state.onRunCommit && !what.version) {
+    throw new Error(`nothing new since ${tag}, published from main's HEAD: a bump would ship the same code as a new version. Give an exact version to do it anyway`);
   }
   const wanted = what.version || next(root, what.bump);
   if (tagExists(repo, `v${wanted}`, gh)) throw new Error(`the tag v${wanted} exists: a tag is final, pick another version`);
@@ -169,9 +148,9 @@ export function release({ repo, sha, event, ref, bump, version, skipAppCheck }, 
     const run = git(args, bot);
     if (run.status !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(run.stderr)}`);
   }
-  const pushed = git(["push", "origin", "HEAD:refs/heads/main"]);
+  const pushed = git(["push", "origin", "HEAD:refs/heads/main"], pushEnv);
   if (pushed.status !== 0) {
-    throw new Error(`the push to main was refused (no force, no rebase): main moved or a rule refused it; nothing is tagged. ${lastLine(pushed.stderr)}`);
+    throw new Error(`the push to main was refused (no force, no rebase); nothing is tagged. git said:\n${pushed.stderr.trim()}`);
   }
   const made = git(["rev-parse", "HEAD"]).stdout.trim();
   log(`pushed ${made} to main: App version ${wanted}`);
@@ -185,6 +164,8 @@ function main() {
     return { status: run.status, stdout: run.stdout, stderr: run.stderr };
   };
   const env = process.env;
+  const pushEnv = pushAuth(env.GH_TOKEN);
+  if (pushEnv.GIT_CONFIG_VALUE_0) console.log(`::add-mask::${pushEnv.GIT_CONFIG_VALUE_0.split(" ").at(-1)}`);
   const out = release(
     {
       repo: env.GH_REPO,
@@ -195,9 +176,9 @@ function main() {
       version: env.VERSION ?? "",
       skipAppCheck: env.SKIP_APP_CHECK === "true",
     },
-    { gh, root: join(dirname(fileURLToPath(import.meta.url)), "..", ".."), log: (line) => console.log(line) },
+    { gh, root: join(dirname(fileURLToPath(import.meta.url)), "..", ".."), log: (line) => console.log(line), pushEnv },
   );
-  console.log(`the release builds ${out.sha}${out.version ? `, App version ${out.version}` : ""}`);
+  console.log(`the release builds ${out.sha}, App version ${out.version}`);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `sha=${out.sha}\nversion=${out.version}\n`);
   return 0;
 }
