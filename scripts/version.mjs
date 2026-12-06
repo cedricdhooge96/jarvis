@@ -4,6 +4,7 @@
 //
 //   node scripts/version.mjs bump <x.y.z> [--root <dir>]   writes the three, only above the current
 //   node scripts/version.mjs check <tag> [--root <dir>]    exit 0 when all three say the tag's version
+//   node scripts/version.mjs next <patch|minor|major> [--root <dir>]   prints the next version
 //
 // `--root` is the repository the files are read in (the tests' temp copies); by default the one this
 // script lives in. Exit 1 for a refusal (each differing file named on stderr), 2 for a usage error.
@@ -75,6 +76,26 @@ export function check(root, tag) {
   return { ok: lines.length === 0, lines };
 }
 
+const KINDS = ["patch", "minor", "major"];
+
+/**
+ * The version after the committed one, one `patch`, `minor` or `major` step up (the release
+ * workflow's bump). Refuses another kind, and three files that do not say one version.
+ */
+export function next(root, kind) {
+  if (!KINDS.includes(kind)) throw new Error(`the bump ${JSON.stringify(kind)} is not patch, minor or major`);
+  const found = versions(root);
+  const current = found[0].version;
+  if (found.some(({ version }) => version !== current)) {
+    throw new Error(`the three files say different versions: ${found.map(({ name, version }) => `${name}: ${version}`).join(", ")}`);
+  }
+  if (!SEMVER.test(current)) throw new Error(`${found[0].name}: ${current} is not x.y.z`);
+  const [major, minor, patch] = parts(current);
+  if (kind === "major") return `${major + 1}.0.0`;
+  if (kind === "minor") return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+
 /** Writes `version` into the three files; refuses a non-x.y.z or one not above every current. */
 export function bump(root, version) {
   if (!SEMVER.test(version)) throw new Error(`the version ${JSON.stringify(version)} is not x.y.z`);
@@ -89,7 +110,7 @@ export function bump(root, version) {
   }
 }
 
-const USAGE = "usage: node scripts/version.mjs bump <x.y.z> | check <tag>  [--root <dir>]";
+const USAGE = "usage: node scripts/version.mjs bump <x.y.z> | check <tag> | next <patch|minor|major>  [--root <dir>]";
 
 function main(args) {
   let root = DEFAULT_ROOT;
@@ -99,9 +120,13 @@ function main(args) {
     else rest.push(args[i]);
   }
   const [command, value, ...extra] = rest;
-  if (!value || extra.length > 0 || !["bump", "check"].includes(command)) {
+  if (!value || extra.length > 0 || !["bump", "check", "next"].includes(command)) {
     console.error(USAGE);
     return 2;
+  }
+  if (command === "next") {
+    console.log(next(root, value));
+    return 0;
   }
   if (command === "bump") {
     bump(root, value);

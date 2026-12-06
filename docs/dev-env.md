@@ -642,17 +642,30 @@ put it back on every push without asking the maintainer.
   is not in `tauri.conf.json`: it makes a `tauri build` need the secret, so only `release.yml`
   turns it on (`--config '{"bundle":{"createUpdaterArtifacts":true}}'`); `app.yml`'s on-demand
   bundles and a local `tauri build` need no key.
-- **A release** is `release.yml`: push a tag `v<app version>`, or dispatch it (no inputs) after
-  `npm run version:bump <x.y.z>` is committed to main: the dispatch runs from main only, tags its
-  HEAD, and fails when the tag is on another commit. `prepare` (`scripts/version.mjs check`, the
+- **A release** is one action: "Run workflow" on `release.yml` from main (or the `/release`
+  Claude Code skill, `.claude/skills/release/SKILL.md`, which dispatches it and watches it to the
+  end). Its inputs: `bump` (`minor` by default, `patch`, `major`, or `none` to release the
+  committed version as it is, a retry), or an exact `version` x.y.z, which wins over the bump, and
+  `skip_app_check`. The first job, `bump` (`ci/release/bump.mjs`), checks that main's newest `app`
+  run finished green, bumps the three version files (`scripts/version.mjs next` and `bump`),
+  commits "App version x.y.z" as github-actions[bot] and pushes it to main as a fast-forward; a
+  main that moved since the dispatch fails the run before any write, and nothing is rebased. Every
+  later job builds that commit (`needs.prepare.outputs.sha`, `RELEASE_SHA`), not `GITHUB_SHA`.
+  The version commit gets no `app` run (a push with `GITHUB_TOKEN` starts none); it changes only
+  the version strings. The version-bump pull request (`feat/release-x.y.z`) is gone: it changed
+  only those strings and doubled each release's steps. A hand-pushed tag `v<app version>` still
+  releases its own commit, with the version committed by hand first (`npm run version:bump
+  <x.y.z>`). `prepare` (`scripts/version.mjs check`, the
   tag, the draft; an earlier run's draft deleted and made again) → `helpers`
   (`helpers.yml`, into the draft) → `bundle-linux` (the AppImage, its `.sig`, a `.deb`),
   `bundle-macos` (`<product>_<version>_aarch64.app.tar.gz`, its `.sig`, a `.dmg`),
   `bundle-windows` (the NSIS `-setup.exe`, its `.sig`) → `publish` (`latest.json` by
   `ci/release/latest-json.mjs`: each platform's API asset URL and its `.sig`'s text; then the
   draft published as a full release, so `/releases/latest` finds it). Every write to the release
-  runs `ci/release/draft-guard.mjs` first: the tag on the run's commit, the release a draft. Retry
-  with "re-run failed jobs"; after a fix commit, bump the version. The WSL desktop installs the
+  runs `ci/release/draft-guard.mjs` first: the tag on the release's commit, the job's checkout that
+  commit, the release a draft. Retry with "re-run failed jobs" (it keeps the `bump` job's commit),
+  or a new dispatch with `bump: none` once the version commit is on main; after a fix commit,
+  dispatch with a bump (a tag is final). The WSL desktop installs the
   AppImage, the one Linux copy that updates itself.
 - **No token.** The repository is public, so no read sends `Authorization` and the
   shell keeps no token (About has no token field; the shell has no token commands). Builds before

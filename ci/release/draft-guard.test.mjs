@@ -2,7 +2,7 @@
 // commit, and the release is still a draft. Else a re-run of an older run, or of one job of a
 // published release, would mix two commits' files or replace an asset `latest.json` points at.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -71,9 +71,21 @@ test("tagOnly reads only the tag's commit", () => {
 test("a missing tag, commit or repository is refused before any call", () => {
   for (const missing of ["repo", "tag", "sha"]) {
     const { gh, calls } = fakeGh();
-    assert.throws(() => draftProblems({ ...RUN, [missing]: "" }, gh), new RegExp(missing === "sha" ? "GITHUB_SHA" : missing === "repo" ? "GH_REPO" : "tag"));
+    assert.throws(() => draftProblems({ ...RUN, [missing]: "" }, gh), new RegExp(missing === "sha" ? "RELEASE_SHA" : missing === "repo" ? "GH_REPO" : "tag"));
     assert.deepEqual(calls, []);
   }
+});
+
+// A dispatch builds the commit its `bump` job pushed, not the run's GITHUB_SHA (the commit before
+// the bump). A job whose checkout missed that commit would build the old version under the new
+// tag, so the guard compares the checkout's HEAD too, and an unread HEAD is a refusal.
+test("a checkout at another commit than the release's is refused, naming both", () => {
+  const { gh } = fakeGh();
+  assert.deepEqual(draftProblems({ ...RUN, head: SHA }, gh), []);
+  const [problem, ...rest] = draftProblems({ ...RUN, head: OTHER }, gh);
+  assert.match(problem, new RegExp(`checkout is at ${OTHER}.*${SHA}`));
+  assert.deepEqual(rest, []);
+  assert.match(draftProblems({ ...RUN, head: "" }, gh, { tagOnly: true }).join("\n"), /could not read the checkout's commit/);
 });
 
 const scratch = mkdtempSync(join(tmpdir(), "draft-guard-"));
@@ -85,24 +97,46 @@ const argv = process.argv.slice(2);
 process.stdout.write((argv[0] === "api" ? process.env.GH_STUB_SHA : process.env.GH_STUB_DRAFT) + "\\n");
 `;
 
+/** A git checkout in the scratch folder with one commit: the guard's cwd, its HEAD the release's commit. */
+function checkout() {
+  const dir = join(scratch, "checkout");
+  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  execFileSync("git", ["init", "-q", dir]);
+  git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "the release");
+  return { dir, head: git("rev-parse", "HEAD") };
+}
+
 test("the command exits 0 on a pass and 1 with each problem on stderr", { skip: process.platform === "win32" }, () => {
   const gh = join(scratch, "gh");
   writeFileSync(gh, STUB_GH);
   chmodSync(gh, 0o755);
   const script = join(dirname(fileURLToPath(import.meta.url)), "draft-guard.mjs");
-  const env = (sha, draft) => ({ ...process.env, PATH: `${scratch}${delimiter}${process.env.PATH}`, GH_REPO: "owner/app", GITHUB_SHA: SHA, GH_STUB_SHA: sha, GH_STUB_DRAFT: draft });
+  const { dir, head } = checkout();
+  const env = (sha, draft) => ({ ...process.env, PATH: `${scratch}${delimiter}${process.env.PATH}`, GH_REPO: "owner/app", RELEASE_SHA: head, GH_STUB_SHA: sha, GH_STUB_DRAFT: draft });
+  const guard = (args, environment) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", cwd: dir, env: environment });
 
-  const pass = spawnSync(process.execPath, [script, "v0.2.0"], { encoding: "utf8", env: env(SHA, "true") });
+  const pass = guard(["v0.2.0"], env(head, "true"));
   assert.equal(pass.status, 0, pass.stderr);
 
-  const fail = spawnSync(process.execPath, [script, "v0.2.0"], { encoding: "utf8", env: env(OTHER, "false") });
+  const fail = guard(["v0.2.0"], env(OTHER, "false"));
   assert.equal(fail.status, 1);
   assert.match(fail.stderr, /is at/);
   assert.match(fail.stderr, /is published/);
 
-  const tagOnly = spawnSync(process.execPath, [script, "--tag-only", "v0.2.0"], { encoding: "utf8", env: env(SHA, "false") });
+  const tagOnly = guard(["--tag-only", "v0.2.0"], env(head, "false"));
   assert.equal(tagOnly.status, 0, tagOnly.stderr);
-  const moved = spawnSync(process.execPath, [script, "--tag-only", "v0.2.0"], { encoding: "utf8", env: env(OTHER, "true") });
+  const moved = guard(["--tag-only", "v0.2.0"], env(OTHER, "true"));
   assert.equal(moved.status, 1);
   assert.match(moved.stderr, /is at/);
+
+  // GITHUB_SHA is the commit before a dispatch's bump: the guard never falls back to it.
+  const { RELEASE_SHA: _unset, ...noRelease } = env(head, "true");
+  const unset = guard(["v0.2.0"], { ...noRelease, GITHUB_SHA: head });
+  assert.equal(unset.status, 1);
+  assert.match(unset.stderr, /RELEASE_SHA/);
+
+  // A checkout at another commit than RELEASE_SHA: the job built the wrong commit.
+  const elsewhere = guard(["v0.2.0"], { ...env(SHA, "true"), RELEASE_SHA: SHA });
+  assert.equal(elsewhere.status, 1);
+  assert.match(elsewhere.stderr, /checkout is at/);
 });
