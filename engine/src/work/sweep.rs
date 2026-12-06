@@ -220,13 +220,12 @@ async fn docker(
     Ok((Docker::Read, containers_of(&text)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// Final review I4: a machine whose `stages` never answers is unknown to the sweep, and the
     /// next sweep sends it no second `stages`: it is unknown at once.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_second_sweep_sends_no_second_stages_to_a_machine_that_never_answered() {
         use crate::host::client::quiet_helper;

@@ -417,11 +417,14 @@ fn placed_in_a_clone(path: &Path, clones: &[PathBuf]) -> Result<PathBuf, Refusal
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::path::Path;
+    use std::path::PathBuf;
     use std::time::Duration;
 
     use super::{WindowsDrive, drive_of, meminfo, pressure_high, room, sizes, sysctl_memory};
     use crate::domain::room::MemoryRoom;
+    #[cfg(unix)]
     use crate::host::protocol::HelperErrorCode;
 
     #[test]
@@ -589,6 +592,7 @@ mod tests {
         assert!(none.is_err(), "no powershell is no answer: {none:?}");
     }
 
+    #[cfg(unix)]
     fn write(path: &Path, bytes: usize) {
         fs::write(path, vec![b'x'; bytes]).unwrap();
     }
