@@ -330,9 +330,8 @@ fn settled(snapshot: &Value) -> bool {
         && swept(snapshot, &up)
 }
 
-/// Whether the sweep at start (and the one a helper's connect asks) has read every machine that
-/// is up: its report is a live publish that raises `rev` at any moment until then. No sweep runs
-/// under the write guard, where `resources` is absent.
+/// The connect's sweep publishes its report as a live fact, which raises `rev`: a test that
+/// counts `rev` waits for it. Under the write guard no sweep runs and `resources` is absent.
 fn swept(snapshot: &Value, up: &[&Value]) -> bool {
     snapshot["resources"].as_array().is_none_or(|machines| {
         machines

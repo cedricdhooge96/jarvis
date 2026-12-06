@@ -25,8 +25,8 @@
 //! set. A commit's routing events go to the routing log as the store commits it
 //! (`store::routing_log`), never to a snapshot or a frame. At its start, and at the first message
 //! after each day, it deletes the store's unused assets ([`Store::collect_assets`]).
-//! It runs the sweep (bounded resources, Task 13): at its start, at each helper connect and
-//! every `domain::sweep::SWEEP_EVERY`, one at a time, `work::sweep::read` on a task of its own,
+//! It runs the sweep (bounded resources, Task 13): at each helper connect and every
+//! `domain::sweep::SWEEP_EVERY`, one at a time, `work::sweep::read` on a task of its own,
 //! whose reads come back as [`EngineMessage::Swept`] and are compared with the record into
 //! the live fact `Live::sweep` (the snapshot's `resources`); none under the write guard.
 //!
@@ -1927,16 +1927,15 @@ impl Actor {
         Ended::InputClosed
     }
 
-    /// Starts the sweeps (bounded resources, Task 13): every machine unknown until it is read,
-    /// one sweep now, and one every [`SWEEP_EVERY`](crate::domain::sweep::SWEEP_EVERY) on a
-    /// timer of its own (each helper connect asks one too). None under the write guard: the
-    /// sweep calls `claude` on each machine, which the guard keeps from every host.
+    /// No sweep runs here: no helper has connected yet, so it could read no machine, and each
+    /// machine's first connect asks the sweep that reads it. A sweep here only published a
+    /// second report that raced the connect's. None under the write guard: the sweep calls
+    /// `claude` on each machine, which the guard keeps from every host.
     fn begin_sweeps(&mut self) {
         if self.batches.write_guard {
             return;
         }
         self.live.sweep = Some(crate::protocol::Swept::default());
-        self.sweep();
         let queue = self.batches.queue.clone();
         tokio::spawn(async move {
             let every = crate::domain::sweep::SWEEP_EVERY;
