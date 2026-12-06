@@ -380,6 +380,35 @@ Serve allowed); `FakeTailnet::new(dir)` writes `<dir>/tailscale.json`, and its s
   `first-launch` meets the setup screens. The `--seed` scenarios seed `fixtures/working.json` as it is,
   which has it (a seed takes no migration; `scenarios.test.mjs` guards the field). A schema 3 store keeps a `workspace` it holds.
 
+## Builds in parallel (agents in worktrees)
+
+Measured on the reference dev machine (WSL2, 12 CPUs, 16 GB RAM, 8 GB swap) on 2026-12-04, after six
+agents that built at the same time used all RAM and swap and the machine stood still for 13 hours.
+
+- **What one build costs.** One `rustc` of `jarvis-engine` needs 2.5 to 3.5 GB (the lib and the lib's
+  test build compile at the same time), a clippy run of it 1.3 to 1.7 GB, and the link of one test
+  binary about 1.6 GB (`rust-lld`). A new worktree's `target` is 5 to 8 GB after its first builds
+  and test runs, and it grows from there (the main checkout's was 33 GB).
+- **cargo has no limit across cargo processes.** Each cargo starts one `rustc` per CPU. Five agents
+  that built at once filled 16 GB RAM and 8 GB swap in 19 minutes: count about 5 GB RAM for each
+  agent that builds. Dispatch no more agents that build at once than the RAM holds (3 on 16 GB), or
+  give the machine a limit of its own. The reference machine has one: a `build.rustc-wrapper` in the
+  user's `~/.cargo/config.toml` that lets 3 compiles of workspace crates and 12 compiles in all run
+  at once, and a memory guard (`earlyoom`) that ends the largest `rustc` when RAM and swap are both
+  almost full. Such a limit belongs to the machine, never to the repository's `.cargo/config.toml`.
+- **A `rustc` or a cargo that ended with a signal** (`signal: 15`, `signal: 9`) was ended by the
+  memory guard. Run the same command again: cargo keeps the crates it finished. Do not start more
+  builds.
+- **A build that waits is not stuck.** With the limit, a compile waits for a free place and uses no
+  memory while it waits, so a cargo command can take longer when other agents build.
+- **One `target` per checkout, never a shared one.** Do not point `CARGO_TARGET_DIR` or
+  `build.build-dir` of two checkouts at the same folder. cargo 1.99.1 then judged a checkout with
+  other source `Fresh` and gave it the first checkout's binary (measured with two copies of one
+  crate), so a test would run another agent's code. A worktree's `target` stays in the worktree and
+  goes with it; a reviewer's is `target/review`.
+- **Remove a worktree when its branch is merged** (`git worktree remove -f -f`): its `target` is the
+  disk it costs.
+
 ## Tools on the reference machine
 
 - `WebKitWebDriver` is in `~/.local/bin` (unpacked from Debian's `webkitgtk-webdriver` 2.52.6, the
