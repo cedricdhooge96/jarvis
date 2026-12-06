@@ -53,7 +53,6 @@ use jarvis_engine::stdio::{Config, Sources};
 use jarvis_engine::store::{Clock as _, Store, SystemClock};
 use jarvis_engine::work::BoardRunner;
 use serde_json::{Value, json};
-use std::future::Future;
 use testkit::github::{
     FakeGithub, Resource as FakeResource, agents_fixtures_dir, fixture, prs_fixtures_dir,
 };
@@ -750,8 +749,8 @@ async fn a_client_that_cannot_start_is_unreachable_and_builds_again_on_the_back_
 /// The shell's side of an engine served in process: `hello` sent, the frames read.
 struct Shell {
     lines: tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
-    /// Dropped with the shell: the engine's stdin ends.
-    _write: tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    /// Dropped when the shell's part ends: the engine's stdin ends.
+    write: Option<tokio::io::WriteHalf<tokio::io::DuplexStream>>,
 }
 
 impl Shell {
@@ -776,15 +775,14 @@ impl Shell {
 }
 
 /// Runs `stdio::run`, as `serve` does, in process with `client` and no hosts, while `shell`
-/// drives the shell's side (after `hello`); stdin ends when `shell` returns. The engine's
-/// result and the shell's.
-async fn serve_in_process<T, F>(
+/// drives the shell's side (after `hello`); stdin ends when `shell` returns, and the shell
+/// reads on until the engine stops, as the real shell does: a frame the engine publishes in
+/// between (the sweep's report at start) is read, never a broken pipe. The engine's result
+/// and the shell's.
+async fn serve_in_process<T>(
     client: &GithubClient,
-    shell: impl FnOnce(Shell) -> F,
-) -> (Result<(), jarvis_engine::serve::ServeError>, T)
-where
-    F: Future<Output = T>,
-{
+    shell: impl AsyncFnOnce(&mut Shell) -> T,
+) -> (Result<(), jarvis_engine::serve::ServeError>, T) {
     let dir = tempfile::TempDir::new().unwrap();
     let store = Store::open(dir.path(), Arc::new(SystemClock)).unwrap();
     let (host_tx, host_events) = tokio::sync::mpsc::channel(8);
@@ -810,11 +808,16 @@ where
             .write_all(format!("{hello}\n").as_bytes())
             .await
             .unwrap();
-        shell(Shell {
+        let mut side = Shell {
             lines: BufReader::new(shell_read).lines(),
-            _write: shell_write,
-        })
-        .await
+            write: Some(shell_write),
+        };
+        let result = shell(&mut side).await;
+        if let Some(mut write) = side.write.take() {
+            write.shutdown().await.unwrap();
+        }
+        while let Ok(Some(_)) = side.lines.next_line().await {}
+        result
     };
     tokio::join!(
         jarvis_engine::stdio::run(store, sources, config, input, output),
@@ -843,7 +846,7 @@ async fn an_engine_whose_github_client_cannot_start_serves_on_with_github_unreac
         },
     );
 
-    let (served, github) = serve_in_process(&client, async |mut shell: Shell| {
+    let (served, github) = serve_in_process(&client, async |shell: &mut Shell| {
         let mut replied = false;
         let mut github = Value::Null;
         while !(replied && github["state"] == "unreachable") {
@@ -894,7 +897,7 @@ async fn a_failed_client_build_waits_for_its_back_off_before_the_rebuild() {
         },
     );
 
-    let (served, (at_start, read, after)) = serve_in_process(&client, async |mut shell: Shell| {
+    let (served, (at_start, read, after)) = serve_in_process(&client, async |shell: &mut Shell| {
         let at_start = shell.github().await;
         let read = rate_limit(&client, CallKind::UserRead).await;
         let mut after = shell.github().await;

@@ -3148,7 +3148,7 @@ impl DevServers {
     }
 
     /// Whether Item `item` holds a QA server now (a start in flight does not count).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn serves_qa(&self, item: &ItemId) -> bool {
         let qa = self.qa.lock().unwrap_or_else(PoisonError::into_inner);
         qa.get(item)
@@ -3831,6 +3831,7 @@ done
     }
 
     /// acme-demo-15's QA server on port 4111 in its worktree.
+    #[cfg(unix)]
     fn qa_order() -> super::QaServeOrder {
         super::QaServeOrder {
             item: crate::domain::ItemId::new("acme-demo-15").unwrap(),

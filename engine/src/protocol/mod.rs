@@ -2288,7 +2288,7 @@ mod tests {
         use crate::domain::room::{DiskRoom, Low, MemoryRoom, Room};
         let dir = TempDir::new()?;
         let store = Store::seed(dir.path(), fixture("working")?)?;
-        let snapshot = store.snapshot();
+        let mut snapshot = store.snapshot();
         let host = snapshot
             .hosts
             .as_slice()
@@ -2296,12 +2296,28 @@ mod tests {
             .ok_or("no host")?
             .name
             .clone();
-        let (id, item) = snapshot
+        // The local host's name is the OS's ("This PC" on Windows), the fixture's Workers run on
+        // "This machine": the running Item is put on the snapshot's first host.
+        let id = snapshot
             .state
             .items
             .iter()
-            .find(|(_, item)| item.machine() == Some(&host))
-            .ok_or("no Item on the host")?;
+            .find(|(_, item)| {
+                item.worker
+                    .as_ref()
+                    .is_some_and(|worker| worker.host.is_some())
+            })
+            .map(|(id, _)| id.clone())
+            .ok_or("no running Item")?;
+        snapshot
+            .state
+            .items
+            .get_mut(&id)
+            .and_then(|item| item.worker.as_mut())
+            .ok_or("no Worker")?
+            .host = Some(host.clone());
+        let id = &id;
+        let item = snapshot.state.items.get(id).ok_or("no Item")?;
         let room = Room {
             disks: vec![DiskRoom {
                 folder: "/home/user/Repositories".into(),
