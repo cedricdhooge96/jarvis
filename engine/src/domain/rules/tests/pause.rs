@@ -390,9 +390,18 @@ fn samples() -> Vec<Work> {
             sha: Some("3f9a2c1d4e5f".to_owned()),
         },
         Work::RunOwnReview {
-            item,
+            item: item.clone(),
             step: crate::domain::OwnStepId::new("o3").unwrap(),
             sha: "3f9a2c1d4e5f".to_owned(),
+        },
+        Work::ReadChanges {
+            item: item.clone(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+        },
+        Work::QuickRead {
+            item,
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            host: crate::domain::HostName::new("Laptop").unwrap(),
         },
     ];
     samples
@@ -465,6 +474,8 @@ fn kind(work: &Work) -> &'static str {
         Work::RunOwnCommand { .. } => "runOwnCommand",
         Work::AskFreshAgent { .. } => "askFreshAgent",
         Work::RunOwnReview { .. } => "runOwnReview",
+        Work::ReadChanges { .. } => "readChanges",
+        Work::QuickRead { .. } => "quickRead",
     }
 }
 
@@ -555,6 +566,7 @@ fn a_steps_next_work_waits_while_paused() {
             "classifyAgain",
             "readSetup",
             "draftIssue",
+            "quickRead",
         ],
         true,
     );
@@ -727,6 +739,7 @@ fn a_stop_passes_while_paused() {
             "wakeAt",
             "purgeLog",
             "readFlowFile",
+            "readChanges",
         ],
         false,
     );
@@ -736,7 +749,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 62, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 64, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1514,8 +1527,9 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // came after the pinned stores of schema 8, and so did user-flow P5's clone and trust at
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
     // #37's split, issue #67's automated QA run, issue #131's screenshots' push, issue
-    // #152's start of CI and bounded resources' QA server (Task 11).
-    const OWN_STEP_KINDS: [&str; 18] = [
+    // #152's start of CI, bounded resources' QA server (Task 11) and the Review desk's change
+    // facts and quick read.
+    const OWN_STEP_KINDS: [&str; 20] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1534,6 +1548,8 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "startCi",
         "serveQa",
         "stopQa",
+        "readChanges",
+        "quickRead",
     ];
     filled_samples()
         .into_iter()

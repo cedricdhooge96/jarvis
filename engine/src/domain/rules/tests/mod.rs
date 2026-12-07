@@ -97,6 +97,8 @@ mod own_steps;
 mod pause;
 mod permission_relay;
 mod poll_and_caps;
+/// Review desk Task 8: the quick read's rules.
+mod quick_read;
 /// Issue #13: a large batch rates in waves.
 mod rate_pace;
 mod reconcile;

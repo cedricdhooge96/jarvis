@@ -11,11 +11,11 @@ use crate::domain::review_connect::ConnectWait;
 use crate::domain::rules::{clones_found, in_context_on};
 use crate::domain::{AccountFit, CloneCandidate, Machine};
 
-fn api() -> RepoName {
+pub(super) fn api() -> RepoName {
     RepoName::new("acme/api").unwrap()
 }
 
-fn machine(name: &str) -> Machine {
+pub(super) fn machine(name: &str) -> Machine {
     Machine {
         name: HostName::new(name).unwrap(),
         agents_at_once: 1,
@@ -26,7 +26,7 @@ fn machine(name: &str) -> Machine {
     }
 }
 
-fn clone_on(repo: &str, host: &str) -> CloneCandidate {
+pub(super) fn clone_on(repo: &str, host: &str) -> CloneCandidate {
     CloneCandidate {
         repo: RepoName::new(repo).unwrap(),
         folder: repo.split_once('/').unwrap().1.to_owned(),
@@ -35,12 +35,12 @@ fn clone_on(repo: &str, host: &str) -> CloneCandidate {
 }
 
 /// The machines every test below runs on: Laptop, then Desk, both ticked and up.
-fn machines() -> Vec<Machine> {
+pub(super) fn machines() -> Vec<Machine> {
     vec![machine("Laptop"), machine("Desk")]
 }
 
 /// `doc` (id `doc_id`) taken on `state`, the hosts holding `clones`.
-fn taken_on(
+pub(super) fn taken_on(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     (doc_id, doc): (&InboxId, &InboxDoc),
@@ -59,7 +59,7 @@ fn taken_on(
 }
 
 /// `outcome` applied to `state`, the hosts holding `clones`.
-fn applied_on(
+pub(super) fn applied_on(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     outcome: WorkOutcome,
@@ -73,7 +73,7 @@ fn applied_on(
 
 /// A Reviews batch whose search listed `rows` (its repositories confirmed when `connected`),
 /// and its start card, asked on the hosts holding `clones`.
-fn carded_on(
+pub(super) fn carded_on(
     rows: Vec<Row>,
     connected: bool,
     clones: &[CloneCandidate],
@@ -85,7 +85,7 @@ fn carded_on(
 }
 
 /// Start on the card `b1-1` of `state`, the hosts holding `clones`.
-fn started_on(
+pub(super) fn started_on(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     clones: &[CloneCandidate],

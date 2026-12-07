@@ -1337,6 +1337,24 @@ pub enum Work {
         /// The reply.
         body: String,
     },
+    /// Read a review item's change facts at its head (the Review desk): a GitHub read with no
+    /// token, sent by a reader's read before Start too (`rules::quick_read::change_reads`).
+    ReadChanges {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head to read.
+        head: String,
+    },
+    /// The quick read of a review item at its head (step V1): one read-only `-p` call on the
+    /// machine of its Tie that holds its clone (`rules::quick_read::reads`).
+    QuickRead {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it reads.
+        head: String,
+        /// The machine whose clone it reads.
+        host: HostName,
+    },
 }
 
 impl Work {
@@ -1395,7 +1413,9 @@ impl Work {
             | Self::PushShots { item, .. }
             | Self::ReadLogs { item, .. }
             | Self::HoldCard { item, .. }
-            | Self::Reply { item, .. } => Some(item),
+            | Self::Reply { item, .. }
+            | Self::ReadChanges { item, .. }
+            | Self::QuickRead { item, .. } => Some(item),
             Self::Hold(order) => Some(&order.item),
             Self::Split(order) => Some(&order.item),
             Self::ReadRequest { .. }
@@ -1505,7 +1525,10 @@ impl Work {
             | Self::ReadFlowFile { .. }
             | Self::DraftIssue { .. }
             // GitHub's: a write the client's guard holds.
-            | Self::CreateIssue { .. } => false,
+            | Self::CreateIssue { .. }
+            // The Review desk: a GitHub read, and a read-only `-p` call in the clone.
+            | Self::ReadChanges { .. }
+            | Self::QuickRead { .. } => false,
         }
     }
 
@@ -1595,7 +1618,10 @@ impl Work {
             // A read: it runs under the guard too (P4 Task 11).
             | Self::ReadFlowFile { .. }
             // Its write goes through the client's guard: "would create the issue".
-            | Self::CreateIssue { .. } => false,
+            | Self::CreateIssue { .. }
+            // Reads: the quick read writes nothing, so it runs under the guard as without it.
+            | Self::ReadChanges { .. }
+            | Self::QuickRead { .. } => false,
         }
     }
 }
@@ -1645,6 +1671,24 @@ pub enum RatingOutcome {
 pub enum WorkOutcome {
     /// The board is read: the first state is committed.
     Board(BoardRead),
+    /// A review item's change facts read ([`Work::ReadChanges`]): what GitHub listed at a
+    /// head, or why the read failed.
+    ChangesRead {
+        /// The review item.
+        item: ItemId,
+        /// The read, or why there is none.
+        outcome: Result<super::change_facts::PrFiles, String>,
+    },
+    /// A review item's quick read ended ([`Work::QuickRead`]): the read of `head`, or why the
+    /// call gave none.
+    QuickRead {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it read.
+        head: String,
+        /// The read, or why there is none.
+        outcome: Result<super::quick_read::QuickRead, String>,
+    },
     /// A QA tunnel's `ssh` ended while it was wanted (spec §4.8): `reason` is a line on the Items
     /// it serves, once per Question round, and QA can still be answered.
     TunnelFailed {
@@ -3002,6 +3046,12 @@ fn dispatched(
             patch.work.push(work);
         }
     }
+    // After the connect: a quick read needs the repository connected and its clone.
+    for work in quick_read::reads(&mut next, docs, &ctx.places(), ctx.wake.now) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
     let facts = DispatchFacts {
         parked: &parked,
         ports: ctx.ports,
@@ -3166,7 +3216,18 @@ pub(crate) fn apply_in_view(
     }
     let now = wake.now;
     let patch = match &result.outcome {
-        WorkOutcome::Board(read) => Some(boarded(state, inbox, read, ctx)),
+        WorkOutcome::Board(read) => Some(quick_read::with_change_reads(
+            state,
+            boarded(state, inbox, read, ctx),
+        )),
+        WorkOutcome::ChangesRead { item, outcome } => {
+            quick_read::changes_read(state, item, outcome, now)
+        }
+        WorkOutcome::QuickRead {
+            item,
+            head,
+            outcome,
+        } => quick_read::landed(state, item, head, outcome, now),
         WorkOutcome::TunnelFailed { key, reason } => {
             qa::tunnel_failed_on(state, inbox, key, reason, now).map(|next| Patch {
                 state: Some(next),
@@ -3183,8 +3244,15 @@ pub(crate) fn apply_in_view(
         WorkOutcome::FlowFileRead { repo, read } => {
             file_card::file_read(state, inbox, repo, read, now)
         }
-        WorkOutcome::Probed { .. } => probed(state),
-        WorkOutcome::Changed(change) => Some(changed(state, inbox, change, ctx)),
+        // A probe sends again a change facts read that failed.
+        WorkOutcome::Probed { .. } => {
+            let patch = quick_read::with_change_reads(state, probed(state).unwrap_or_default());
+            (patch != Patch::default()).then_some(patch)
+        }
+        WorkOutcome::Changed(change) => Some(quick_read::with_change_reads(
+            state,
+            changed(state, inbox, change, ctx),
+        )),
         WorkOutcome::RequestRead {
             request,
             outcome,
@@ -10607,6 +10675,8 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         Work::CleanUp { item, .. } => item == id,
         Work::Rate { .. }
         | Work::ReadRequest { .. }
+        | Work::ReadChanges { .. }
+        | Work::QuickRead { .. }
         | Work::Trust { .. }
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }
@@ -14204,6 +14274,8 @@ fn changed(
         .filter(|work| match work {
             Work::Rate { item, .. } => change.rows.iter().any(|row| row.id == *item),
             Work::ReadRequest { .. }
+            | Work::ReadChanges { .. }
+            | Work::QuickRead { .. }
             | Work::Trust { .. }
             | Work::CloneRepo { .. }
             | Work::TrustAtConnect { .. }
@@ -15152,6 +15224,7 @@ pub(crate) mod if_fails;
 pub(crate) mod own_steps;
 pub(crate) mod pause;
 pub(crate) mod qa_decision;
+mod quick_read;
 mod review_items;
 pub(crate) mod splits;
 #[cfg(test)]

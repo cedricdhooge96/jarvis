@@ -633,6 +633,8 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         | WorkOutcome::DraftWaits { .. }
         | WorkOutcome::IssueCreated { .. } => Decider::Loose,
         WorkOutcome::Rated { item, .. }
+        | WorkOutcome::ChangesRead { item, .. }
+        | WorkOutcome::QuickRead { item, .. }
         | WorkOutcome::Worker { item, .. }
         | WorkOutcome::Reviewed { item, .. }
         | WorkOutcome::ChecksRan { item, .. }

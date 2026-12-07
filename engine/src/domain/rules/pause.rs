@@ -113,7 +113,9 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::Trust { .. }
         | Work::CleanUp { .. }
         | Work::FetchBase { .. }
-        | Work::PushShots { .. } => true,
+        | Work::PushShots { .. }
+        // A review item's quick read: a paid call.
+        | Work::QuickRead { .. } => true,
         Work::Relay { .. }
         // Issue #84: the QA readiness check is a read.
         | Work::CheckQaReady { .. }
@@ -138,6 +140,8 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::ReadWindows { .. }
         | Work::WakeAt { .. }
         | Work::ReadFlowFile { .. }
+        // A review item's change facts: a GitHub read.
+        | Work::ReadChanges { .. }
         | Work::PurgeLog { .. } => false,
     }
 }
@@ -188,6 +192,7 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         Work::RunQa { .. } => "runs automated QA",
         Work::DesignCheck { .. } => "checks the design",
         Work::Rate { .. } => "rates",
+        Work::QuickRead { .. } => "reads the PR",
         Work::Push { .. } => "pushes the branch",
         Work::OpenPr { .. } => "opens the PR",
         Work::Merge { .. } => "merges",

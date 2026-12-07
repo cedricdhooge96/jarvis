@@ -1057,6 +1057,16 @@ impl Places<'_> {
         self.machine(name).is_none_or(|machine| machine.up)
     }
 
+    /// The first machine of `tie` that holds a clone of `repo` and is ticked and up: where a
+    /// one-shot read of the clone runs (a review item's quick read). None while there is none.
+    #[must_use]
+    pub(crate) fn tied_clone(&self, repo: &str, tie: &MachineTie) -> Option<HostName> {
+        self.holding(repo, tie)
+            .into_iter()
+            .find(|machine| machine.ticked && machine.up)
+            .map(|machine| machine.name.clone())
+    }
+
     /// The machine Item `item`'s work runs on: [`Item::machine`], else the first machine that
     /// holds its clone (where its start's fill would run). None with neither.
     #[must_use]

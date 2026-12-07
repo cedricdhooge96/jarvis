@@ -250,6 +250,9 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ReadFlowFile { .. }
         | Work::DraftIssue { .. }
         | Work::CreateIssue { .. }
+        // The Review desk's reads: the executor's (Task 9 performs them).
+        | Work::ReadChanges { .. }
+        | Work::QuickRead { .. }
         | Work::WakeAt { .. } => false,
     }
 }

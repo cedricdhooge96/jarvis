@@ -268,6 +268,8 @@ impl RatingQueue {
                 | Work::ReadBranch { .. }
                 | Work::DeleteBranch { .. }
                 | Work::ReadSetup { .. }
+                | Work::ReadChanges { .. }
+                | Work::QuickRead { .. }
                 | Work::ReadFlowFile { .. }
                 | Work::DraftIssue { .. }
                 | Work::CreateIssue { .. } => {}
