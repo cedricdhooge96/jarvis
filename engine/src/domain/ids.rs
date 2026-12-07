@@ -303,7 +303,7 @@ impl BatchId {
 }
 id_newtype!(
     /// The id of a Flow (user-flow P4): a built-in flow's (`feature`, `quick-fix`,
-    /// `quick-task`, `research`, `brainstorm`) or a user flow's: `f` and 1 to 16 characters of
+    /// `quick-task`, `research`, `brainstorm`, `review-request`) or a user flow's: `f` and 1 to 16 characters of
     /// `0-9a-z`, minted once by the HUD at + New flow (`f` and 12 random characters) and never
     /// changed (Ruling R32; an old `f<k>` stays valid), so the same id is the same flow in every
     /// layer.
@@ -314,17 +314,17 @@ id_newtype!(
 
 impl FlowId {
     /// The built-in flows' ids, in the order the builder lists them.
-    pub const BUILT_IN: [&'static str; 5] = [
+    pub const BUILT_IN: [&'static str; 6] = [
         "feature",
         "quick-fix",
         "quick-task",
         "research",
         "brainstorm",
+        super::flow::REVIEW_REQUEST_FLOW,
     ];
 
-    /// Review request: the flow every review item takes (the Review desk). A valid id ahead of
-    /// its flow, which is not in [`Self::BUILT_IN`] until it lands: a stored review item must
-    /// read back, and no rule resolves it before then.
+    /// Review request: the flow every review item takes, and only a review item (the Review
+    /// desk).
     #[must_use]
     pub fn review_request() -> Self {
         Self(super::flow::REVIEW_REQUEST_FLOW.to_owned())
@@ -392,10 +392,7 @@ fn minted_form(text: &str, letter: char) -> bool {
 }
 
 fn check_flow_id(text: &str) -> Result<(), IdError> {
-    if FlowId::BUILT_IN.contains(&text)
-        || text == super::flow::REVIEW_REQUEST_FLOW
-        || minted_form(text, 'f')
-    {
+    if FlowId::BUILT_IN.contains(&text) || minted_form(text, 'f') {
         Ok(())
     } else {
         Err(IdError::BadFlow(text.to_owned()))
@@ -780,13 +777,13 @@ mod tests {
 
     use super::{AssetId, BatchId, IdError, ItemId, QuestionId, RepoName, Timestamp};
 
-    /// A stored review item names the Review request flow (the Review desk): its id reads back,
-    /// though the flow is not built in yet; any other unknown word is still no flow id.
+    /// A stored review item names the Review request flow (the Review desk), a built-in flow;
+    /// any other unknown word is still no flow id.
     #[test]
     fn the_review_request_flow_id_is_a_flow_id() {
         let id = super::FlowId::new("review-request").unwrap();
         assert_eq!(id, super::FlowId::review_request());
-        assert!(!id.is_built_in());
+        assert!(id.is_built_in());
         assert!(super::FlowId::new("review").is_err());
     }
 

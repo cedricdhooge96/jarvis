@@ -1060,6 +1060,12 @@ fn take_a_command(
             if !super::flow::has_flow(state, inbox, &item.repo, flow) {
                 return only(&super::flow::no_flow(&item.repo, flow));
             }
+            if super::review_items::is_review_item(item) {
+                return only(super::flow::REVIEW_ITEM_FLOW);
+            }
+            if let Some(refusal) = super::flow::flow_refusal_for(item, flow) {
+                return only(refusal);
+            }
             // The user's pick (P4 Task 6): no longer the proposal, so a rating keeps it.
             super::flow::pick(item, flow);
             // A change to Research reads the issue's comments first, as a rating does: a

@@ -347,6 +347,8 @@ fn a_quick_task_skips_issue_claim_plan_and_qa() {
         setup: &setup,
         changed_paths: None,
         plan_first: None,
+        taken_over: false,
+        approved: false,
     };
     let verdicts = flow::verdicts(&quick, &facts);
     let of = |step| {

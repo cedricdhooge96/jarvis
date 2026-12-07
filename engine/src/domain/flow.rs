@@ -1,9 +1,18 @@
 //! A repository's Flows (user-flow spec §6, §7; P4 plan "Interfaces of the wire"): a Flow is a
-//! named, ordered list of Steps of one kind (code, Research, Brainstorm), each with its
+//! named, ordered list of Steps of one kind (code, Research, Brainstorm, Review request), each with its
 //! settings ([`StepSettings`]: the switch, who decides, the model, "Your instructions", the full
 //! prompt, Run when, If it fails and the step's own options), and the user's own steps at five
-//! points ([`OwnStep`]). The five built-in flows (Feature, Quick fix, Quick task, Research,
-//! Brainstorm) are the shared `fixtures/flows.json` ([`built_in`]).
+//! points ([`OwnStep`]). The six built-in flows (Feature, Quick fix, Quick task, Research,
+//! Brainstorm, Review request) are the shared `fixtures/flows.json` ([`built_in`]).
+//!
+//! The Review request flow (the Review desk) is the one flow of its kind, and every review item
+//! takes it and only it ([`flow_refusal_for`]: a picker, a label rule and a user copy are
+//! refused). Its steps are V1 and V2 then the code steps a taken-over PR runs, whose Run when
+//! is fixed ([`fixed_run_when`]: [`RunWhen::TakenOver`], [`RunWhen::ApprovedOrTakenOver`]).
+//! Its four writes others see ([`REVIEW_WRITES`]) default to Ask me and go to Automatic only in
+//! a repository's own layer at the desktop: My defaults' is refused ([`refusal`]), the flow
+//! file's left out (`flow_file::leave_out_review_writes`), a paired device's refused
+//! ([`sets_a_review_write_to_automatic`], `remote_edit::judge`).
 //!
 //! The flow layers (D1, §7), each a [`FlowLayer`]: the built-in flows (DEFAULT), the newest
 //! taken `myDefaults` doc's `flows` (MY DEFAULT, every repository), the repository's flow file
@@ -57,7 +66,7 @@
 //! of each Item's flow. An automatic step set to Ask me is [`Judged::AsksFirst`] (its Ask me
 //! card, `rules::ask_me`); [`may_be_skipped`] and [`if_fails_of`] are what its card and a failed
 //! step's If it fails read (`fix_round::if_fails`). The two fixed tables (Rulings R7, R8):
-//! [`fixed_decides`] (1 and 2 Automatic; 3, 4b, 10, R2, B1 to B3 Ask me) and [`takes_if_fails`]
+//! [`fixed_decides`] (1, 2 and V1 Automatic; 3, 4b, 10, R2, B1 to B3 Ask me) and [`takes_if_fails`]
 //! (7, 8, 9, 11, 12; every other step's If it fails is Stop); the doc rules refuse a change of
 //! either, and the preview reads them, so it says what the engine does. A preview of an Item
 //! that started on the flow reads the Item's copy (D3).
@@ -113,6 +122,9 @@ pub enum FlowKind {
     Research,
     /// Brainstorm: questions, approaches and a short design, and no code.
     Brainstorm,
+    /// Review request: a PR that requests the user's review, read and answered (the Review
+    /// desk). Only the built-in `review-request` flow is of this kind: no user copy.
+    ReviewRequest,
 }
 
 /// The steps of a code flow: spec §6.2's sixteen.
@@ -136,6 +148,21 @@ const BRAINSTORM_STEPS: [BuiltInStep; 5] = [
     BuiltInStep::CleanUp,
 ];
 
+/// The steps of the Review request flow: V1, V2, then the code steps a taken-over PR runs
+/// (1, 6, 7, 8, 11, 12, 13) and 15. Not in [`BuiltInStep::ALL`], so no code flow takes V1 or V2.
+const REVIEW_REQUEST_STEPS: [BuiltInStep; 10] = [
+    BuiltInStep::QuickRead,
+    BuiltInStep::SendReview,
+    BuiltInStep::Issue,
+    BuiltInStep::Workspace,
+    BuiltInStep::Implement,
+    BuiltInStep::Checks,
+    BuiltInStep::Publish,
+    BuiltInStep::Follow,
+    BuiltInStep::Merge,
+    BuiltInStep::CleanUp,
+];
+
 /// The built-in steps a flow of `kind` has, in its order.
 #[must_use]
 pub fn steps(kind: FlowKind) -> &'static [BuiltInStep] {
@@ -143,11 +170,12 @@ pub fn steps(kind: FlowKind) -> &'static [BuiltInStep] {
         FlowKind::Code => &CODE_STEPS,
         FlowKind::Research => &RESEARCH_STEPS,
         FlowKind::Brainstorm => &BRAINSTORM_STEPS,
+        FlowKind::ReviewRequest => &REVIEW_REQUEST_STEPS,
     }
 }
 
 /// Whether `step` is Required in a flow of `kind`: it has no switch (Code: 1, 2, 6, 7, 11, 15;
-/// Research: 1, 2, R1, R2, 15; Brainstorm: B1, B3, 15).
+/// Research: 1, 2, R1, R2, 15; Brainstorm: B1, B3, 15; Review request: V1, V2, 15).
 #[must_use]
 pub fn required(kind: FlowKind, step: BuiltInStep) -> bool {
     use BuiltInStep as S;
@@ -161,15 +189,19 @@ pub fn required(kind: FlowKind, step: BuiltInStep) -> bool {
             S::Issue | S::Rate | S::Investigate | S::Report | S::CleanUp
         ),
         FlowKind::Brainstorm => matches!(step, S::Questions | S::ShortDesign | S::CleanUp),
+        FlowKind::ReviewRequest => matches!(step, S::QuickRead | S::SendReview | S::CleanUp),
     }
 }
 
-/// The steps `step` needs on: 12 and 13 need 11; 14 needs 13; 8, 9 and 10 need 7. (Step 4
-/// needs an issue, which is step 1's option, not a step.)
+/// The steps `step` of a flow of `kind` needs on: 12 and 13 need 11; 14 needs 13; 8, 9 and 10
+/// need 7. (Step 4 needs an issue, which is step 1's option, not a step.) In the Review request
+/// flow 12 and 13 need nothing: a PR that is not taken over skips 11, since its author opened
+/// it, and still follows and merges once the user approved its head.
 #[must_use]
-pub fn needs(step: BuiltInStep) -> &'static [BuiltInStep] {
+pub fn needs(kind: FlowKind, step: BuiltInStep) -> &'static [BuiltInStep] {
     use BuiltInStep as S;
     match step {
+        S::Follow | S::Merge if kind == FlowKind::ReviewRequest => &[],
         S::Follow | S::Merge => &[S::Publish],
         S::AfterMerge => &[S::Merge],
         S::Checks | S::Review | S::Qa => &[S::Implement],
@@ -190,13 +222,14 @@ pub enum Decides {
 }
 
 /// The "who decides" a step of `kind` has that the user may not change: steps 3 (D21), 4b (its
-/// pick card is the step), 10, R2, B1, B2 and B3 are Ask me; steps 1 and 2 are Automatic (step
-/// 1's "draft and confirm" and the batch's rate card are where the user decides; Ruling R7).
+/// pick card is the step), 10, R2, B1, B2 and B3 are Ask me; steps 1, 2 and V1 are Automatic
+/// (step 1's "draft and confirm" and the batch's rate card are where the user decides, Ruling
+/// R7; a quick read sends nothing others see, and the Reviews start card is the user's Yes).
 #[must_use]
 pub fn fixed_decides(kind: FlowKind, step: BuiltInStep) -> Option<Decides> {
     use BuiltInStep as S;
     let fixed = match step {
-        S::Issue | S::Rate => Decides::Automatic,
+        S::Issue | S::Rate | S::QuickRead => Decides::Automatic,
         S::Start
         | S::Design
         | S::Qa
@@ -210,13 +243,15 @@ pub fn fixed_decides(kind: FlowKind, step: BuiltInStep) -> Option<Decides> {
 }
 
 /// Whether `step` of a flow of `kind` takes If it fails (Ruling R8): steps 7, 8, 9, 11 and 12
-/// of a code flow have a failure path after their fix rounds and escalation; every other step's
-/// If it fails is fixed Stop (`flow_refusals` refuses another value, the builder shows it read
-/// only). Own steps take it too (P4 Task 5).
+/// of a code flow, and the same steps of the Review request flow (it has no 9), have a failure
+/// path after their fix rounds and escalation; every other step's If it fails is fixed Stop
+/// (`flow_refusals` refuses another value, the builder shows it read only). Own steps take it
+/// too (P4 Task 5).
 #[must_use]
 pub fn takes_if_fails(kind: FlowKind, step: BuiltInStep) -> bool {
     use BuiltInStep as S;
-    kind == FlowKind::Code
+    matches!(kind, FlowKind::Code | FlowKind::ReviewRequest)
+        && steps(kind).contains(&step)
         && matches!(
             step,
             S::Implement | S::Checks | S::Review | S::Publish | S::Follow
@@ -272,6 +307,12 @@ pub enum RunWhen {
         /// The part's folder.
         part: String,
     },
+    /// When the user took the review item's PR over (the Review request flow's 1, 6, 7, 8 and
+    /// 11, fixed there and refused elsewhere: Jarvis never works on a teammate's PR).
+    TakenOver,
+    /// When the user's approval holds at the review item's head, or the user took its PR over
+    /// (the Review request flow's 12 and 13, fixed there and refused elsewhere).
+    ApprovedOrTakenOver,
 }
 
 /// The model a step runs on.
@@ -726,13 +767,13 @@ pub struct Flow {
 /// The shared `fixtures/flows.json`.
 const BUILT_IN_FLOWS: &str = include_str!("../../../fixtures/flows.json");
 
-/// The five built-in flows (§6.3), as `fixtures/flows.json` holds them: read once.
+/// The six built-in flows (§6.3), as `fixtures/flows.json` holds them: read once.
 #[must_use]
 pub fn built_in() -> Vec<Flow> {
     built_in_flows().to_vec()
 }
 
-/// The five built-in flows, parsed from `fixtures/flows.json` once for the engine's life.
+/// The six built-in flows, parsed from `fixtures/flows.json` once for the engine's life.
 #[must_use]
 pub fn built_in_flows() -> &'static [Flow] {
     #[derive(Deserialize)]
@@ -956,8 +997,9 @@ impl Verdict {
 
 /// What [`verdicts`] reads of an Item: the Item (none in a preview of an issue that is no
 /// Item), its labels, its rating (none: not rated yet), its repository's Setup, the paths its
-/// change touches (none: not read yet), and the user's newest "Plan first" on it (none: never
-/// set).
+/// change touches (none: not read yet), the user's newest "Plan first" on it (none: never
+/// set), and of a review item whether the user took its PR over and whether the user's
+/// approval holds at its head (both false for any other Item).
 #[derive(Debug, Clone, Copy)]
 pub struct StepFacts<'a> {
     pub item: Option<&'a Item>,
@@ -966,6 +1008,8 @@ pub struct StepFacts<'a> {
     pub setup: &'a ResolvedSetup,
     pub changed_paths: Option<&'a [String]>,
     pub plan_first: Option<bool>,
+    pub taken_over: bool,
+    pub approved: bool,
 }
 
 /// Why a step does not run (engine-only: the rules read the case, the wire its words in
@@ -1084,7 +1128,9 @@ impl Judged {
 pub fn may_be_skipped(flow: &ResolvedFlow, step: BuiltInStep) -> bool {
     !required(flow.kind, step)
         && !flow.steps.iter().any(|other| match other.key {
-            StepKey::BuiltIn(other_step) => other.settings.on && needs(other_step).contains(&step),
+            StepKey::BuiltIn(other_step) => {
+                other.settings.on && needs(flow.kind, other_step).contains(&step)
+            }
             StepKey::Own(_) => false,
         })
 }
@@ -1136,7 +1182,7 @@ pub fn judged(flow: &ResolvedFlow, facts: &StepFacts<'_>) -> Vec<(StepKey, Judge
     for step in &flow.steps {
         let judged = match &step.key {
             StepKey::BuiltIn(built_in) => {
-                let needed_skipped = needs(*built_in).iter().find(|needed| {
+                let needed_skipped = needs(flow.kind, *built_in).iter().find(|needed| {
                     out.iter().any(|(key, judged)| {
                         *key == StepKey::BuiltIn(**needed) && judged.skipped().is_some()
                     })
@@ -1211,6 +1257,7 @@ fn decided(step: BuiltInStep, decides: Decides) -> Judged {
         S::Plan => "approve the plan",
         S::Qa => "test it by hand",
         S::Merge => "your Yes",
+        S::SendReview => "send the review",
         S::Report => "read the report",
         S::Questions => "answer the questions",
         S::Approaches => "pick an approach",
@@ -1252,6 +1299,8 @@ fn run_when_verdict(rule: &RunWhen, facts: &StepFacts<'_>) -> Option<Judged> {
                 .iter()
                 .any(|path| super::checks::in_part(path, part))
         }),
+        RunWhen::TakenOver => Some(facts.taken_over),
+        RunWhen::ApprovedOrTakenOver => Some(facts.approved || facts.taken_over),
     };
     let words = rule_words(rule);
     match holds {
@@ -1308,6 +1357,24 @@ pub fn rule_words(rule: &RunWhen) -> String {
         }
         RunWhen::Paths { paths } => format!("the change touches {}", paths.join(", ")),
         RunWhen::Part { part } => format!("the change touches the part {part}"),
+        RunWhen::TakenOver => "you took the PR over".to_owned(),
+        RunWhen::ApprovedOrTakenOver => "you approved the head or took the PR over".to_owned(),
+    }
+}
+
+/// The Run when a step of a flow of `kind` has that the user may not change: in the Review
+/// request flow, 1, 6, 7, 8 and 11 run when the user took the PR over, 12 and 13 also after
+/// the user's approval of the head (anti-goal 1: no Worker and no push on a teammate's PR).
+#[must_use]
+pub fn fixed_run_when(kind: FlowKind, step: BuiltInStep) -> Option<RunWhen> {
+    use BuiltInStep as S;
+    if kind != FlowKind::ReviewRequest {
+        return None;
+    }
+    match step {
+        S::Issue | S::Workspace | S::Implement | S::Checks | S::Publish => Some(RunWhen::TakenOver),
+        S::Follow | S::Merge => Some(RunWhen::ApprovedOrTakenOver),
+        _ => None,
     }
 }
 
@@ -1609,7 +1676,18 @@ fn facts_of<'a>(
         setup,
         changed_paths: item.changed_paths_at(at),
         plan_first: id.and_then(|id| super::planner::plan_command(inbox, id, item)),
+        taken_over: taken_over(item),
+        // `review_items` owns the rule of an approval at the head; until it reads it here no
+        // review item counts as approved, so Follow and Merge skip rather than run unchecked.
+        approved: false,
     }
+}
+
+/// Whether the user took `item`'s PR over (a review item's take over).
+fn taken_over(item: &Item) -> bool {
+    item.requested_review
+        .as_ref()
+        .is_some_and(|review| review.taken_over.is_some())
 }
 
 /// The verdicts of Item `item` ([`facts_of`], at its newest read change) under the flow it
@@ -1703,6 +1781,8 @@ pub fn preview_issue(
             .and_then(|(_, item)| item.changed_paths.as_ref())
             .map(|changed| changed.paths.as_slice()),
         plan_first: item.and_then(|(id, item)| super::planner::plan_command(inbox, id, item)),
+        taken_over: item.is_some_and(|(_, item)| taken_over(item)),
+        approved: false,
     };
     preview(&resolved, format!("#{} {title}", key.number), &facts)
 }
@@ -1717,6 +1797,7 @@ fn base_of(kind: FlowKind) -> Option<Flow> {
         FlowKind::Code => "feature",
         FlowKind::Research => "research",
         FlowKind::Brainstorm => "brainstorm",
+        FlowKind::ReviewRequest => REVIEW_REQUEST_FLOW,
     };
     built_in_flows()
         .iter()
@@ -2154,9 +2235,11 @@ pub fn flow_may_change(item: &Item) -> bool {
 }
 
 /// Why a `changeFlow` command is `invalid` before it is stored (P4 Task 6, any device's): its
-/// Item started (`commands::FLOW_IS_FIXED`: it holds a copy of its flow, D3, or a step, a Worker or a
-/// PR), or its repository has no such flow (`<repo> has no flow <id>`). None for an Item the
-/// state does not hold (the take notes it) and for any other doc.
+/// Item is a review item ([`REVIEW_ITEM_FLOW`]), the flow is the Review request flow
+/// ([`ONLY_REVIEW_ITEMS`]), its Item started (`commands::FLOW_IS_FIXED`: it holds a copy of its
+/// flow, D3, or a step, a Worker or a PR), or its repository has no such flow (`<repo> has no
+/// flow <id>`). None for an Item the state does not hold (the take notes it) and for any other
+/// doc.
 #[must_use]
 pub fn change_flow_refusal(
     state: &HudState,
@@ -2173,6 +2256,12 @@ pub fn change_flow_refusal(
         return None;
     };
     let item = state.items.get(item_id)?;
+    if super::review_items::is_review_item(item) {
+        return Some(REVIEW_ITEM_FLOW.to_owned());
+    }
+    if let Some(refusal) = flow_refusal_for(item, flow) {
+        return Some(refusal.to_owned());
+    }
     if !flow_may_change(item) || super::planner::has_started(item) {
         return Some(super::commands::FLOW_IS_FIXED.to_owned());
     }
@@ -2243,8 +2332,19 @@ pub fn of_item(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, item: &Ite
     if let Some(run) = &item.flow_run {
         return (**run).clone();
     }
-    let id = item.flow.clone().unwrap_or_else(FlowId::feature);
-    flow_of(state, inbox, &item.repo, &id)
+    flow_of(state, inbox, &item.repo, &named_flow(item))
+}
+
+/// The flow `item` names: its own, else the one its kind of Item takes (Review request for a
+/// review item, which may take no other; Feature for any other Item).
+fn named_flow(item: &Item) -> FlowId {
+    item.flow.clone().unwrap_or_else(|| {
+        if super::review_items::is_review_item(item) {
+            FlowId::review_request()
+        } else {
+            FlowId::feature()
+        }
+    })
 }
 
 /// The flow each Item reads ([`of_item`]) for the work side (`work::SetupBook`): its copy once
@@ -2276,15 +2376,34 @@ pub(crate) fn kind_of_item(
     if let Some(run) = &item.flow_run {
         return run.kind;
     }
-    let id = item.flow.clone().unwrap_or_else(FlowId::feature);
+    let id = named_flow(item);
     let repo = RepoName::new(item.repo.as_str()).ok();
     resolve_or_feature(&id, &layers_of(state, inbox, repo.as_ref())).kind
 }
 
-/// The id of the built-in Review request flow, which every review item takes (the Review
-/// desk). The id only: the flow itself, and its place in `FlowId::BUILT_IN`, come with its own
-/// task, so no rule resolves it before then.
+/// The id of the built-in Review request flow, which every review item takes, and only a review
+/// item (the Review desk).
 pub const REVIEW_REQUEST_FLOW: &str = "review-request";
+
+/// Why an Item that is no review item may not take the Review request flow (a start card's
+/// chip, Change flow, Add work, Describe).
+pub const ONLY_REVIEW_ITEMS: &str = "only a review item takes the Review request flow";
+
+/// Why a review item may not take another flow, nor change its flow at all.
+pub const REVIEW_ITEM_FLOW: &str = "a review item keeps the Review request flow";
+
+/// Why `item` may not take `flow`: a review item takes the Review request flow alone, and no
+/// other Item takes it (its steps read a PR's review, never an issue). The one rule each
+/// picker asks beside [`has_flow`].
+#[must_use]
+pub fn flow_refusal_for(item: &Item, flow: &FlowId) -> Option<&'static str> {
+    let review = *flow == FlowId::review_request();
+    match (super::review_items::is_review_item(item), review) {
+        (true, false) => Some(REVIEW_ITEM_FLOW),
+        (false, true) => Some(ONLY_REVIEW_ITEMS),
+        _ => None,
+    }
+}
 
 /// The history line of the user's RETRY on a blocked Item that held a copy of its flow (D3):
 /// the copy is taken again from the flow as its layers resolve it now.
@@ -2998,15 +3117,12 @@ pub fn refusals(layer: &FlowLayer, below: &[(FlowSource, &FlowLayer)]) -> Vec<St
     let mut layers: Vec<(FlowSource, &FlowLayer)> = below.to_vec();
     layers.push((FlowSource::SetHere, layer));
     let ids = flow_ids(&layers);
-    // The id parses ahead of its flow so a stored review item reads back; no layer (a doc, My
-    // defaults, a repository's file) may take it for a flow of its own.
-    let reserved = FlowId::review_request();
-    if layer.flows.contains_key(&reserved) || layer.deleted.contains(&reserved) {
-        reasons.push(format!(
-            "{reserved}: the id is Jarvis's own Review request flow's"
-        ));
-    }
     for (id, patch) in &layer.flows {
+        if !id.is_built_in() && patch.kind == Some(FlowKind::ReviewRequest) {
+            reasons.push(format!(
+                "{id}: only Jarvis's own Review request flow is of the review request kind"
+            ));
+        }
         if patch.steps.contains_key(&BuiltInStep::Rate) {
             reasons.push(format!(
                 "{id}: step 2 Rate and ask is the same in every flow: set it in shared"
@@ -3027,6 +3143,15 @@ pub fn refusals(layer: &FlowLayer, below: &[(FlowSource, &FlowLayer)]) -> Vec<St
         }
     }
     let rules = label_rules_of(&layers).value;
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.flow == FlowId::review_request())
+    {
+        reasons.push(format!(
+            "the label rule {:?} names the Review request flow: only a review item takes it",
+            rule.label
+        ));
+    }
     for rule in &rules {
         if layer.deleted.contains(&rule.flow) || !ids.contains(&rule.flow) {
             reasons.push(format!(
@@ -3163,18 +3288,39 @@ fn cherry_pick_patterns(layer: &FlowLayer) -> Vec<String> {
 }
 
 /// Why step `step` of `flow` (`settings`) breaks a rule of its switch and Run when (D21, D12):
-/// step 3 changed, a Run when on a Required step, a paths or part rule before step 8.
+/// step 3 changed, a fixed Run when changed ([`fixed_run_when`]) or put on another step, a Run
+/// when on a Required step, a paths or part rule before step 8.
 fn run_when_refusal(
     flow: &ResolvedFlow,
     step: BuiltInStep,
     settings: &StepSettings,
 ) -> Option<String> {
     let id = &flow.id;
+    let fixed = fixed_run_when(flow.kind, step);
     if step == BuiltInStep::Start
         && steps(flow.kind).contains(&step)
         && (!settings.on || settings.run_when != RunWhen::Always)
     {
         Some(format!("{id}: step 3 Start cannot change"))
+    } else if let Some(fixed) = fixed.as_ref().filter(|fixed| settings.run_when != **fixed) {
+        Some(format!(
+            "{id}: step {} {} runs when {}, which cannot change",
+            step.number(),
+            step.name(),
+            rule_words(fixed)
+        ))
+    } else if fixed.is_none()
+        && matches!(
+            settings.run_when,
+            RunWhen::TakenOver | RunWhen::ApprovedOrTakenOver
+        )
+    {
+        Some(format!(
+            "{id}: step {} {} cannot run when {}: only its fixed steps can",
+            step.number(),
+            step.name(),
+            rule_words(&settings.run_when)
+        ))
     } else if required(flow.kind, step) && settings.run_when != RunWhen::Always {
         Some(format!(
             "{id}: step {} {} is Required and runs always",
@@ -3218,7 +3364,7 @@ fn flow_refusals(
             ));
         }
         if settings.on {
-            for needed in needs(step) {
+            for needed in needs(flow.kind, step) {
                 if steps(flow.kind).contains(needed)
                     && !flow.settings(*needed).is_some_and(|needed| needed.on)
                 {
@@ -3270,6 +3416,7 @@ fn flow_refusals(
             "{id}: a {} flow takes no own step",
             match flow.kind {
                 FlowKind::Research => "Research",
+                FlowKind::ReviewRequest => "Review request",
                 _ => "Brainstorm",
             }
         ));
@@ -3322,6 +3469,14 @@ pub fn refusal(
             flows: Some(layer), ..
         } => {
             let mut reasons = refusals(layer, &[]);
+            reasons.extend(automatic_review_writes(layer).map(|step| {
+                format!(
+                    "{REVIEW_REQUEST_FLOW}: step {} {} goes to Automatic only in a repository's own \
+                     flows, at the desktop",
+                    step.number(),
+                    step.name()
+                )
+            }));
             reasons.extend(my_defaults_kind_changes(state, inbox, layer));
             reasons.extend(my_defaults_deletes_a_named_flow(state, inbox, layer));
             reasons
@@ -3329,6 +3484,68 @@ pub fn refusal(
         _ => Vec::new(),
     };
     (!reasons.is_empty()).then(|| reasons.join("\n"))
+}
+
+/// The Review request flow's steps that write what others see: a review, a push, a fix round's
+/// push on a taken-over PR, a merge. Each goes to Automatic only at the desktop and only in a
+/// repository's own layer (anti-goal 4): never from My defaults, which every repository takes,
+/// never from a flow file, which others write, and never from a paired device.
+pub const REVIEW_WRITES: [BuiltInStep; 4] = [
+    BuiltInStep::SendReview,
+    BuiltInStep::Publish,
+    BuiltInStep::Follow,
+    BuiltInStep::Merge,
+];
+
+/// Why a paired device's doc that sets a [`REVIEW_WRITES`] step to Automatic is refused,
+/// whatever the desktop's switch says.
+pub const AUTOMATIC_AT_THE_DESKTOP: &str = "only the desktop sets Send review, Publish, Follow \
+     or Merge of the Review request flow to Automatic";
+
+/// The [`REVIEW_WRITES`] steps `layer` sets to Automatic in the Review request flow, in its
+/// order.
+pub fn automatic_review_writes(layer: &FlowLayer) -> impl Iterator<Item = BuiltInStep> + '_ {
+    let patch = layer.flows.get(&FlowId::review_request());
+    REVIEW_WRITES.into_iter().filter(move |step| {
+        patch
+            .and_then(|patch| patch.steps.get(step))
+            .is_some_and(|step| step.decides == Some(Decides::Automatic))
+    })
+}
+
+/// Whether the `flows` or `myDefaults` doc `doc` puts a [`REVIEW_WRITES`] step of the Review
+/// request flow on Automatic against `inbox` now: a `flows` doc that leaves on Automatic what
+/// the desktop set there changes nothing, so it passes. What a paired device may never send
+/// (`remote_edit::judge`).
+#[must_use]
+pub fn sets_a_review_write_to_automatic(
+    state: &HudState,
+    doc: &InboxDoc,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> bool {
+    match doc {
+        InboxDoc::Flows { repo, layer, .. } => {
+            let Ok(repo) = RepoName::new(repo.as_str()) else {
+                return false;
+            };
+            let now = layers_of(state, inbox, Some(&repo));
+            let mut then = layers_below(state, inbox, Some(&repo));
+            then.push((FlowSource::SetHere, layer));
+            let id = FlowId::review_request();
+            let automatic = |layers: &[(FlowSource, &FlowLayer)], step: BuiltInStep| {
+                resolve(&id, layers)
+                    .and_then(|flow| flow.settings(step).map(|settings| settings.decides))
+                    == Some(Decides::Automatic)
+            };
+            REVIEW_WRITES
+                .into_iter()
+                .any(|step| automatic(&then, step) && !automatic(&now, step))
+        }
+        InboxDoc::MyDefaults {
+            flows: Some(layer), ..
+        } => automatic_review_writes(layer).next().is_some(),
+        _ => false,
+    }
 }
 
 /// The layer that fixes a flow's kind (Ruling R36): the lowest that names one for its id.
@@ -3359,14 +3576,15 @@ impl FixedKind {
             FlowKind::Code => "code",
             FlowKind::Research => "research",
             FlowKind::Brainstorm => "brainstorm",
+            FlowKind::ReviewRequest => "review request",
         };
         format!("{} is a {kind} flow in {layer}", self.name)
     }
 }
 
 /// The layer of `layers` (lowest first) that fixes the kind of flow `id` (Ruling R36: a flow's
-/// kind never changes); none when no layer names a kind for it (a built-in flow's is fixed by
-/// the built-in flows, and a layer may not name one, `refusals`).
+/// kind never changes): the built-in flows for a built-in flow (a layer may not name its kind,
+/// `refusals`), else the lowest layer that names one; none when no layer names a kind for it.
 ///
 /// It is the layer [`resolve`] builds the flow from, so its kind is the kind the flow has now.
 /// `layers` are the layers as they stand, the one a new version replaces among them: a new
@@ -3375,6 +3593,13 @@ impl FixedKind {
 /// kind today cannot take its place with another kind.
 #[must_use]
 pub(crate) fn kind_fixed_by(id: &FlowId, layers: &[(FlowSource, &FlowLayer)]) -> Option<FixedKind> {
+    if let Some(flow) = built_in_flows().iter().find(|flow| flow.id == *id) {
+        return Some(FixedKind {
+            source: FlowSource::Default,
+            kind: flow.kind,
+            name: resolve(id, layers).map_or_else(|| flow.name.clone(), |flow| flow.name),
+        });
+    }
     let (source, kind) = layers
         .iter()
         .find_map(|(source, layer)| Some((*source, layer.flows.get(id)?.kind?)))?;

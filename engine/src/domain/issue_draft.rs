@@ -539,7 +539,12 @@ pub(crate) fn creation_of(
     let picked = match doc {
         InboxDoc::Request {
             flow: Some(flow), ..
-        } if flow::has_flow(state, inbox, repo.as_str(), flow) => flow.clone(),
+        // A request is never a review item: the Review request flow is refused at its take.
+        } if flow::has_flow(state, inbox, repo.as_str(), flow)
+            && *flow != FlowId::review_request() =>
+        {
+            flow.clone()
+        }
         _ => FlowId::feature(),
     };
     let resolved = flow::flow_of(state, inbox, repo.as_str(), &picked);

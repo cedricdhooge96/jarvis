@@ -89,6 +89,7 @@ fn the_frame_keeps_every_placeholder() {
             PromptStep::Brainstorm,
             "n repo clone facts subject approaches editable",
         ),
+        (PromptStep::QuickRead, "n repo data editable"),
     ];
     for (step, words) in expected {
         assert_eq!(names(step.frame_text()), set(words), "{step:?}");

@@ -91,18 +91,20 @@ pub(crate) const WAITS_FOR_YOUR_YES: &str = "waits for your Yes";
 /// words, as [`LEFT_OUT_ALL`]).
 pub(crate) const LEFT_OUT: &str = "left out at the gate";
 
-/// The flows a row's chip offers: `repo`'s flows, each id with its name.
+/// The flows a row's chip offers: the flows of `item`'s repository that `item` may take
+/// (`flow::flow_refusal_for`), each id with its name.
 fn flow_choices(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
-    repo: &str,
+    item: &Item,
 ) -> Vec<(FlowId, String)> {
-    RepoName::new(repo).map_or_else(
+    RepoName::new(item.repo.as_str()).map_or_else(
         |_| Vec::new(),
         |repo| {
             flow::flows_of(state, inbox, &repo)
                 .flows
                 .into_iter()
+                .filter(|flow| flow::flow_refusal_for(item, &flow.id).is_none())
                 .map(|flow| (flow.id, flow.name))
                 .collect()
         },
@@ -487,7 +489,7 @@ fn row(
         item: id.clone(),
         title: item.title.clone(),
         flow: item.flow.clone().unwrap_or_else(FlowId::feature),
-        flows: flow_choices(state, inbox, &item.repo),
+        flows: flow_choices(state, inbox, item),
         tier,
         host,
         size: signals.map(|signals| signals.size),
@@ -1379,12 +1381,21 @@ pub(crate) fn rows_refusal(
                         .any(|clone| clone.host == **host && clone.repo.as_str() == repo)
                 })
                 .map(|host| format!("{}: {host} holds no clone of {repo}", row.item));
-            // P4 Task 6: the flow chip offers the repository's flows only.
-            let flow = row
-                .flow
-                .as_ref()
-                .filter(|flow| !super::flow::has_flow(state, inbox, &repo, flow))
-                .map(|flow| format!("{}: {}", row.item, super::flow::no_flow(&repo, flow)));
+            // P4 Task 6: the flow chip offers the repository's flows only, and of them the ones
+            // the row's Item may take (the Review desk: a review item the Review request flow
+            // alone, any other Item never it).
+            let flow = row.flow.as_ref().and_then(|flow| {
+                let why = if super::flow::has_flow(state, inbox, &repo, flow) {
+                    state
+                        .items
+                        .get(&row.item)
+                        .and_then(|item| super::flow::flow_refusal_for(item, flow))?
+                        .to_owned()
+                } else {
+                    super::flow::no_flow(&repo, flow)
+                };
+                Some(format!("{}: {why}", row.item))
+            });
             tier.into_iter().chain(host).chain(flow)
         })
         .collect();

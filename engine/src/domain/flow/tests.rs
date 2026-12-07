@@ -47,7 +47,7 @@ fn decides(flow: &Flow, step: BuiltInStep) -> Decides {
 
 /// The plan's table "The built-in flows", read from `fixtures/flows.json`.
 #[test]
-fn the_five_built_in_flows_match_fixtures_flows_json() {
+fn the_six_built_in_flows_match_fixtures_flows_json() {
     use BuiltInStep as S;
     let ids: Vec<String> = built_in().iter().map(|flow| flow.id.to_string()).collect();
     assert_eq!(
@@ -57,7 +57,8 @@ fn the_five_built_in_flows_match_fixtures_flows_json() {
             "quick-fix",
             "quick-task",
             "research",
-            "brainstorm"
+            "brainstorm",
+            "review-request"
         ]
     );
     for flow in built_in() {
@@ -249,19 +250,18 @@ fn decides_has_two_values_and_fixed_steps_refuse_a_change() {
     assert_eq!(refusals(&free, &[]), Vec::<String>::new());
 }
 
-/// The Review desk's `review-request` is Jarvis's own flow's id ahead of that flow: a layer may
-/// not define it, nor delete it, as a user flow.
+/// The Review request flow is a built-in flow: a layer may not name its kind, nor delete it.
 #[test]
-fn a_layer_may_not_define_the_review_request_flow() {
+fn a_layer_may_not_define_or_delete_the_review_request_flow() {
     let defined = layer(&json!({"flows": {"review-request": {"kind": "code"}}}));
     assert_eq!(
         refusals(&defined, &[]),
-        ["review-request: the id is Jarvis's own Review request flow's"]
+        ["review-request: a built-in flow's kind cannot change"]
     );
     let deleted = layer(&json!({"deleted": ["review-request"]}));
     assert_eq!(
         refusals(&deleted, &[]),
-        ["review-request: the id is Jarvis's own Review request flow's"]
+        ["review-request: a built-in flow cannot be deleted, only reset"]
     );
 }
 
@@ -767,6 +767,8 @@ mod verdict {
             setup,
             changed_paths: changed,
             plan_first: None,
+            taken_over: false,
+            approved: false,
         }
     }
 
@@ -1164,6 +1166,8 @@ fn step_3_takes_no_switch_and_no_run_when_in_the_verdict() {
         setup: &setup,
         changed_paths: None,
         plan_first: None,
+        taken_over: false,
+        approved: false,
     };
 
     let start = verdicts(&flow, &facts)
@@ -1228,7 +1232,7 @@ fn the_built_in_flows_are_read_once() {
     let again = built_in_flows();
 
     assert!(std::ptr::eq(first, again));
-    assert_eq!(first.len(), 5);
+    assert_eq!(first.len(), 6);
 }
 
 // --- Which flow for an Item (P4 Task 6, D4) -------------------------------------------------
@@ -1668,4 +1672,397 @@ fn each_fixture_flow_case_is_the_engines_view() {
         golden, now,
         "fixtures/flow-views.json is not the engine's views: run the flow tests with JARVIS_BLESS_FLOW_VIEWS=1"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Review request flow (the Review desk).
+
+const REVIEW_ITEM: &str = include_str!("../../../../fixtures/samples/item-review-request.json");
+
+fn review_item() -> Item {
+    serde_json::from_str(REVIEW_ITEM).unwrap()
+}
+
+/// The verdict of `step` of the built-in Review request flow for a review item, with the two
+/// facts set directly (the approval's rule is `review_items`').
+fn review_verdict(taken_over: bool, approved: bool, step: BuiltInStep) -> Verdict {
+    let item = review_item();
+    let setup = crate::domain::examples::setup_with(json!({}));
+    let facts = StepFacts {
+        item: Some(&item),
+        labels: &[],
+        rating: None,
+        setup: &setup,
+        changed_paths: None,
+        plan_first: None,
+        taken_over,
+        approved,
+    };
+    verdicts(&resolved("review-request", &[]), &facts)
+        .into_iter()
+        .find_map(|(key, verdict)| (key == StepKey::BuiltIn(step)).then_some(verdict))
+        .unwrap()
+}
+
+/// The Review request flow's row of the table: no issue, and its fixed Run when.
+#[test]
+fn the_review_request_flow_matches_fixtures_flows_json() {
+    use BuiltInStep as S;
+    let review = built("review-request");
+    assert_eq!(review.name, "Review request");
+    assert_eq!(review.kind, FlowKind::ReviewRequest);
+    assert_eq!(
+        review.steps[&S::Issue].options,
+        StepOptions::Issue {
+            creation: IssueCreation::NoIssue
+        }
+    );
+    for step in [S::Issue, S::Workspace, S::Implement, S::Checks, S::Publish] {
+        assert_eq!(review.steps[&step].run_when, RunWhen::TakenOver, "{step:?}");
+    }
+    for step in [S::Follow, S::Merge] {
+        assert_eq!(
+            review.steps[&step].run_when,
+            RunWhen::ApprovedOrTakenOver,
+            "{step:?}"
+        );
+    }
+}
+
+#[test]
+fn the_code_flows_steps_are_unchanged() {
+    use BuiltInStep as S;
+    assert_eq!(BuiltInStep::ALL.len(), 16);
+    assert_eq!(steps(FlowKind::Code), BuiltInStep::ALL.as_slice());
+    assert!(!BuiltInStep::ALL.contains(&S::QuickRead));
+    assert!(!BuiltInStep::ALL.contains(&S::SendReview));
+    assert_eq!(
+        steps(FlowKind::ReviewRequest),
+        [
+            S::QuickRead,
+            S::SendReview,
+            S::Issue,
+            S::Workspace,
+            S::Implement,
+            S::Checks,
+            S::Publish,
+            S::Follow,
+            S::Merge,
+            S::CleanUp
+        ]
+    );
+    let numbers: Vec<&str> = steps(FlowKind::ReviewRequest)
+        .iter()
+        .map(|step| step.number())
+        .collect();
+    assert_eq!(
+        numbers,
+        ["V1", "V2", "1", "6", "7", "8", "11", "12", "13", "15"]
+    );
+    for step in [S::QuickRead, S::SendReview, S::CleanUp] {
+        assert!(required(FlowKind::ReviewRequest, step), "{step:?}");
+    }
+    for step in [S::Issue, S::Workspace, S::Implement, S::Publish] {
+        assert!(!required(FlowKind::ReviewRequest, step), "{step:?}");
+    }
+}
+
+#[test]
+fn a_review_request_flow_runs_implement_only_when_taken_over() {
+    use BuiltInStep as S;
+    for step in [S::Workspace, S::Implement, S::Publish] {
+        assert_eq!(
+            review_verdict(false, true, step),
+            Verdict::Skipped("runs when you took the PR over".to_owned()),
+            "{step:?}"
+        );
+    }
+    // Step 8 needs step 7, so its skip names the step it needs first.
+    assert!(review_verdict(false, true, S::Checks).is_skipped());
+    for step in [S::Workspace, S::Implement, S::Checks, S::Publish] {
+        assert!(!review_verdict(true, false, step).is_skipped(), "{step:?}");
+    }
+    assert_eq!(review_verdict(true, false, S::Implement), Verdict::Runs);
+}
+
+/// Steps 12 and 13 need nothing in this flow: a review item that is not taken over skips
+/// Publish, and its Follow and Merge still run once the user approved the head.
+#[test]
+fn follow_and_merge_run_after_your_approval_of_the_head() {
+    use BuiltInStep as S;
+    assert!(review_verdict(false, true, S::Publish).is_skipped());
+    assert_eq!(
+        review_verdict(false, true, S::Follow),
+        Verdict::AsksYou(CONFIRM_FIRST.to_owned())
+    );
+    assert_eq!(
+        review_verdict(false, true, S::Merge),
+        Verdict::AsksYou("your Yes".to_owned())
+    );
+    assert!(!review_verdict(true, false, S::Merge).is_skipped());
+}
+
+#[test]
+fn follow_and_merge_skip_with_no_approval() {
+    for step in [BuiltInStep::Follow, BuiltInStep::Merge] {
+        assert_eq!(
+            review_verdict(false, false, step),
+            Verdict::Skipped("runs when you approved the head or took the PR over".to_owned()),
+            "{step:?}"
+        );
+    }
+}
+
+#[test]
+fn the_send_review_step_defaults_to_ask_me() {
+    let review = built("review-request");
+    assert_eq!(decides(&review, BuiltInStep::SendReview), Decides::AskMe);
+    assert_eq!(
+        fixed_decides(FlowKind::ReviewRequest, BuiltInStep::SendReview),
+        None
+    );
+    assert_eq!(
+        review_verdict(false, false, BuiltInStep::SendReview),
+        Verdict::AsksYou("send the review".to_owned())
+    );
+    assert_eq!(
+        fixed_decides(FlowKind::ReviewRequest, BuiltInStep::QuickRead),
+        Some(Decides::Automatic)
+    );
+    assert_eq!(
+        review_verdict(false, false, BuiltInStep::QuickRead),
+        Verdict::Runs
+    );
+}
+
+/// In a code flow Publish and Follow go on by themselves; a review item's are writes others
+/// see, so they ask first.
+#[test]
+fn publish_follow_and_merge_default_to_ask_me_in_this_flow() {
+    use BuiltInStep as S;
+    let review = built("review-request");
+    let feature = built("feature");
+    for step in [S::Publish, S::Follow, S::Merge] {
+        assert_eq!(decides(&review, step), Decides::AskMe, "{step:?}");
+        assert_eq!(
+            fixed_decides(FlowKind::ReviewRequest, step),
+            None,
+            "{step:?}"
+        );
+    }
+    assert_eq!(decides(&feature, S::Publish), Decides::Automatic);
+    assert_eq!(decides(&feature, S::Follow), Decides::Automatic);
+    for step in [S::Implement, S::Checks, S::Publish, S::Follow] {
+        assert!(takes_if_fails(FlowKind::ReviewRequest, step), "{step:?}");
+    }
+    assert!(!takes_if_fails(FlowKind::ReviewRequest, S::SendReview));
+}
+
+#[test]
+fn taken_over_is_refused_on_the_send_review_step() {
+    let send = layer(&json!({"flows": {"review-request": {"steps": {
+        "sendReview": {"runWhen": {"kind": "takenOver"}}}}}}));
+    assert!(
+        refusals(&send, &[]).contains(
+            &"review-request: step V2 Send review cannot run when you took the PR over: only its \
+              fixed steps can"
+                .to_owned()
+        ),
+        "{:?}",
+        refusals(&send, &[])
+    );
+    let feature = layer(&json!({"flows": {"feature": {"steps": {
+        "checks": {"runWhen": {"kind": "approvedOrTakenOver"}}}}}}));
+    assert_eq!(
+        refusals(&feature, &[]),
+        [
+            "feature: step 8 Checks cannot run when you approved the head or took the PR over: \
+          only its fixed steps can"
+        ]
+    );
+    let implement = layer(&json!({"flows": {"review-request": {"steps": {
+        "implement": {"runWhen": {"kind": "always"}}}}}}));
+    assert_eq!(
+        refusals(&implement, &[]),
+        [
+            "review-request: step 7 Implement, tests first runs when you took the PR over, which \
+          cannot change"
+        ]
+    );
+}
+
+#[test]
+fn a_review_request_flows_kind_is_fixed() {
+    let review = FlowId::review_request();
+    assert_eq!(
+        kind_fixed_by(&review, &[]),
+        Some(FixedKind {
+            source: FlowSource::Default,
+            kind: FlowKind::ReviewRequest,
+            name: "Review request".to_owned(),
+        })
+    );
+    let named = layer(&json!({"flows": {"review-request": {"kind": "code"}}}));
+    assert_eq!(
+        kind_fixed_by(&review, &[(FlowSource::MyDefault, &named)]).map(|fixed| fixed.kind),
+        Some(FlowKind::ReviewRequest)
+    );
+    let copy = layer(&json!({"flows": {"fcopy": {"name": "Copy", "kind": "reviewRequest"}}}));
+    assert_eq!(
+        refusals(&copy, &[]),
+        ["fcopy: only Jarvis's own Review request flow is of the review request kind"]
+    );
+}
+
+fn with_item(item: Item) -> HudState {
+    let mut state = HudState::default();
+    state.items.insert(
+        crate::domain::ids::ItemId::new("acme-api-482").unwrap(),
+        item,
+    );
+    state
+}
+
+fn change_flow(to: &str) -> InboxDoc {
+    serde_json::from_value(json!({"kind": "command", "type": "changeFlow",
+        "item": "acme-api-482", "flow": to, "at": "2026-12-07T09:00:00.000Z", "doneAt": null,
+        "note": null}))
+    .unwrap()
+}
+
+#[test]
+fn an_issue_item_may_not_take_the_review_request_flow() {
+    let mut item = review_item();
+    item.requested_review = None;
+    item.pr = None;
+    let review = FlowId::review_request();
+    assert_eq!(flow_refusal_for(&item, &review), Some(ONLY_REVIEW_ITEMS));
+    assert_eq!(flow_refusal_for(&item, &FlowId::feature()), None);
+    let state = with_item(item);
+    assert_eq!(
+        change_flow_refusal(&state, &BTreeMap::new(), &change_flow("review-request")).as_deref(),
+        Some(ONLY_REVIEW_ITEMS)
+    );
+    assert_eq!(
+        change_flow_refusal(&state, &BTreeMap::new(), &change_flow("quick-fix")),
+        None
+    );
+}
+
+#[test]
+fn a_review_item_may_not_change_its_flow() {
+    let item = review_item();
+    assert_eq!(
+        flow_refusal_for(&item, &FlowId::feature()),
+        Some(REVIEW_ITEM_FLOW)
+    );
+    assert_eq!(flow_refusal_for(&item, &FlowId::review_request()), None);
+    let state = with_item(item.clone());
+    for to in ["feature", "review-request"] {
+        assert_eq!(
+            change_flow_refusal(&state, &BTreeMap::new(), &change_flow(to)).as_deref(),
+            Some(REVIEW_ITEM_FLOW),
+            "{to}"
+        );
+    }
+    assert_eq!(
+        kind_of_item(&HudState::default(), &BTreeMap::new(), &item),
+        FlowKind::ReviewRequest
+    );
+}
+
+#[test]
+fn a_label_rule_may_not_name_the_review_request_flow() {
+    let rules = layer(&json!({"labelRules": [{"label": "deps", "flow": "review-request"}]}));
+    assert_eq!(
+        refusals(&rules, &[]),
+        ["the label rule \"deps\" names the Review request flow: only a review item takes it"]
+    );
+}
+
+fn my_defaults(flows: &Value) -> InboxDoc {
+    serde_json::from_value(json!({"kind": "myDefaults", "flows": flows,
+        "at": "2026-12-07T09:00:00.000Z", "doneAt": null, "note": null}))
+    .unwrap()
+}
+
+#[test]
+fn my_defaults_may_not_set_a_review_request_write_to_automatic() {
+    let doc = my_defaults(&json!({"flows": {"review-request": {"steps": {
+        "merge": {"decides": "automatic"}}}}}));
+    assert_eq!(
+        refusal(&HudState::default(), &doc, &BTreeMap::new()).as_deref(),
+        Some(
+            "review-request: step 13 Merge goes to Automatic only in a repository's own flows, at the desktop"
+        )
+    );
+    let ask = my_defaults(&json!({"flows": {"review-request": {"steps": {
+        "merge": {"decides": "askMe"}, "quickRead": {"instructions": "Short."}}}}}));
+    assert_eq!(refusal(&HudState::default(), &ask, &BTreeMap::new()), None);
+}
+
+/// Ruling F16: Send review, Publish, Follow and Merge of the Review request flow go to
+/// Automatic only at the desktop and only in a repository's own layer. One case per source:
+/// the flow file (left out and named), a paired device (refused, the desktop's switch on),
+/// My defaults (refused); the desktop's own `flows` doc takes it.
+#[test]
+fn each_review_write_goes_to_automatic_only_at_the_desktop_in_the_repository_layer() {
+    use crate::domain::flow_file::{self, FileContent};
+    for (step, number) in [
+        ("sendReview", "V2 Send review"),
+        ("publish", "11 Open the PR"),
+        ("follow", "12 Follow CI and reviews"),
+        ("merge", "13 Merge"),
+    ] {
+        let automatic = json!({"flows": {"review-request": {"steps": {
+            step: {"decides": "automatic"}}}}});
+        let mut content = FileContent {
+            flows: layer(&automatic).flows,
+            label_rules: None,
+        };
+        assert_eq!(
+            flow_file::leave_out_review_writes(&mut content),
+            [format!(
+                "Review request step {number} on Automatic is left out: only the desktop sets \
+                 it, in this repository's own flows"
+            )],
+            "flow file {step}"
+        );
+        assert_eq!(
+            content.flows[&FlowId::review_request()]
+                .steps
+                .values()
+                .next()
+                .unwrap()
+                .decides,
+            None,
+            "flow file {step}"
+        );
+        let flows: InboxDoc = serde_json::from_value(json!({"kind": "flows", "repo": "acme/api",
+            "layer": automatic, "at": "2026-12-07T09:00:00.000Z", "doneAt": null,
+            "note": null}))
+        .unwrap();
+        assert_eq!(
+            crate::domain::remote_edit::judge(true, &HudState::default(), &flows, &BTreeMap::new()),
+            Err(AUTOMATIC_AT_THE_DESKTOP),
+            "paired device {step}"
+        );
+        assert_eq!(
+            refusal(
+                &HudState::default(),
+                &my_defaults(&automatic),
+                &BTreeMap::new()
+            ),
+            Some(format!(
+                "review-request: step {number} goes to Automatic only in a repository's own \
+                 flows, at the desktop"
+            )),
+            "My defaults {step}"
+        );
+        assert_eq!(
+            refusal(&HudState::default(), &flows, &BTreeMap::new()),
+            None,
+            "the desktop {step}"
+        );
+    }
 }

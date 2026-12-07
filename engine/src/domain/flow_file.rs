@@ -214,6 +214,32 @@ pub fn leave_out_other_kinds(
     left_out
 }
 
+/// Leaves out of `content` each step of the Review request flow that writes what others see
+/// ([`flow::REVIEW_WRITES`]) set to Automatic: a file is written by others, and only the desktop
+/// sets those in the repository's own layer. The rest of the step's patch stays. Each value left
+/// out, in the card's words. The flow file card's and Import's rule, beside
+/// [`leave_out_other_kinds`].
+pub fn leave_out_review_writes(content: &mut FileContent) -> Vec<String> {
+    let Some(patch) = content.flows.get_mut(&FlowId::review_request()) else {
+        return Vec::new();
+    };
+    let mut left_out = Vec::new();
+    for step in flow::REVIEW_WRITES {
+        if let Some(step_patch) = patch.steps.get_mut(&step)
+            && step_patch.decides == Some(Decides::Automatic)
+        {
+            step_patch.decides = None;
+            left_out.push(format!(
+                "Review request step {} {} on Automatic is left out: only the desktop sets it, in \
+                 this repository's own flows",
+                step.number(),
+                step.name()
+            ));
+        }
+    }
+    left_out
+}
+
 /// What the new own layer `layer` of `repo` would change from now (Import, Restore): over
 /// every layer of the repository, `layer` in place of its newest taken `flows` doc's.
 #[must_use]
@@ -248,7 +274,9 @@ pub fn import(
     // Ruling R36, the flow file card's rule: a file flow that names another kind than the layer
     // that fixes its id (My defaults, the accepted file, the repository's own) is left out and
     // named.
-    let left_out = leave_out_other_kinds(&mut content, &flow::layers_of_repo(state, inbox, repo));
+    let mut left_out =
+        leave_out_other_kinds(&mut content, &flow::layers_of_repo(state, inbox, repo));
+    left_out.extend(leave_out_review_writes(&mut content));
     let layer = imported_layer(flow::newest_repo_layer(inbox, repo), &content);
     let reasons = flow::refusals(&layer, &flow::layers_below(state, inbox, Some(repo)));
     if !reasons.is_empty() {
@@ -1483,6 +1511,7 @@ fn kind_word(kind: FlowKind) -> &'static str {
         FlowKind::Code => "code",
         FlowKind::Research => "research",
         FlowKind::Brainstorm => "brainstorm",
+        FlowKind::ReviewRequest => "review request",
     }
 }
 
@@ -1527,6 +1556,8 @@ fn run_when_words(run_when: &RunWhen) -> String {
             json_words(&serde_json::to_value(size).unwrap_or_default()).unwrap_or_default()
         ),
         RunWhen::Part { part } => format!("part {part}"),
+        RunWhen::TakenOver => "taken over".to_owned(),
+        RunWhen::ApprovedOrTakenOver => "approved or taken over".to_owned(),
     }
 }
 
@@ -1996,5 +2027,42 @@ mod tests {
         );
         let newline = with(&["codex", "a\nb"]);
         assert_eq!(new_commands(&two_words, &newline), ["codex \"a\\nb\""]);
+    }
+
+    /// A file that sets one of the Review request flow's writes to Automatic: the value is left
+    /// out and named, and the rest of the flow's patch stays.
+    fn review_write_left_out(step: &str, number: &str) {
+        let mut content = file(&json!({"jarvis": 1, "flows": {"review-request": {"steps": {
+            step: {"decides": "automatic", "instructions": "Short."}}}}}));
+        assert_eq!(
+            leave_out_review_writes(&mut content),
+            [format!(
+                "Review request step {number} on Automatic is left out: only the desktop sets \
+                 it, in this repository's own flows"
+            )]
+        );
+        let kept = content.flows[&FlowId::review_request()]
+            .steps
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(kept.decides, None);
+        assert_eq!(kept.instructions.as_deref(), Some("Short."));
+    }
+
+    #[test]
+    fn a_flow_file_may_not_set_send_review_to_automatic() {
+        review_write_left_out("sendReview", "V2 Send review");
+        let mut ask = file(&json!({"jarvis": 1, "flows": {"review-request": {"steps": {
+            "sendReview": {"decides": "askMe"}}}}}));
+        assert_eq!(leave_out_review_writes(&mut ask), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_flow_file_may_not_set_publish_to_automatic() {
+        review_write_left_out("publish", "11 Open the PR");
+        let mut feature = file(&json!({"jarvis": 1, "flows": {"feature": {"steps": {
+            "publish": {"decides": "automatic"}}}}}));
+        assert_eq!(leave_out_review_writes(&mut feature), Vec::<String>::new());
     }
 }

@@ -1928,6 +1928,9 @@ fn approaches_run(item: &Item, flow: &ResolvedFlow, setup: &ResolvedSetup) -> bo
         setup,
         changed_paths: None,
         plan_first: None,
+        // A Brainstorm Item is no review item.
+        taken_over: false,
+        approved: false,
     };
     flow::verdicts(flow, &facts)
         .into_iter()

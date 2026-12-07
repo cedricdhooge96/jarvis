@@ -20,4 +20,4 @@ size: Size, } | { "kind": "part",
 /**
  * The part's folder.
  */
-part: string, };
+part: string, } | { "kind": "takenOver" } | { "kind": "approvedOrTakenOver" };

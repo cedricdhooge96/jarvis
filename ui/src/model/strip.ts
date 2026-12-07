@@ -35,6 +35,8 @@ export const STEPS: Record<BuiltInStep, StepWords> = {
   questions: { number: "B1", name: "Questions" },
   approaches: { number: "B2", name: "Approaches" },
   shortDesign: { number: "B3", name: "A short design" },
+  quickRead: { number: "V1", name: "Quick read" },
+  sendReview: { number: "V2", name: "Send review" },
   cleanUp: { number: "15", name: "Clean up" },
 };
 

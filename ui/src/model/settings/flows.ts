@@ -257,6 +257,12 @@ const GROUPS: Readonly<Record<FlowKind, readonly { label: string; steps: readonl
     { label: "Brainstorm", steps: ["questions", "approaches", "shortDesign"] },
     { label: "Finish", steps: ["cleanUp"] },
   ],
+  reviewRequest: [
+    { label: "Review", steps: ["quickRead", "sendReview"] },
+    { label: "Take over", steps: ["issue", "workspace", "implement", "checks"] },
+    { label: "Ship", steps: ["publish", "follow", "merge"] },
+    { label: "Finish", steps: ["cleanUp"] },
+  ],
 };
 
 /** `flow`'s steps in its kind's groups, each group with the steps the flow has. */
@@ -467,6 +473,10 @@ export const STEP_HELP: Readonly<Record<BuiltInStep, string>> = {
   approaches: "The session lays out two or three approaches with their notes, and you pick one. Example: a page of its own, or a panel in the existing one.",
   shortDesign:
     "The session writes a short design on the DESIGN card: goal, approach, parts, not doing and open points. Make issues makes one issue per part; Start a Feature flow starts the work. Example: three issues, one per part.",
+  quickRead:
+    "A read-only call reads the PR at its head and proposes a summary, a risk and an answer. A bot's version bump that the facts admit is read by rule, with no call. Example: a patch bump of serde read as low risk.",
+  sendReview:
+    "Sends your review of the PR at the head Jarvis read: approve, request changes or comment. On Ask me the Review card waits for your answer. Example: approve a bump after its checks pass.",
   cleanUp:
     "Removes the Worker's worktree and branch once the work is done, never a branch with commits that were not pushed. On Ask me the clean-up card asks you first. Example: the worktree of #12 removed after its merge.",
 };
@@ -532,6 +542,10 @@ export function runWhenWords(run: RunWhen): string {
       return `Size at least ${run.size}`;
     case "part":
       return `Part ${run.part}`;
+    case "takenOver":
+      return "When you took the PR over";
+    case "approvedOrTakenOver":
+      return "When you approved the head or took the PR over";
   }
 }
 

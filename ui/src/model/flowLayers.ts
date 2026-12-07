@@ -42,6 +42,7 @@ export const KIND_STEPS: Readonly<Record<FlowKind, readonly BuiltInStep[]>> = {
   code: ["issue", "rate", "start", "claim", "design", "plan", "workspace", "implement", "checks", "review", "qa", "publish", "follow", "merge", "afterMerge", "cleanUp"],
   research: ["issue", "rate", "start", "claim", "investigate", "report", "cleanUp"],
   brainstorm: ["start", "questions", "approaches", "shortDesign", "cleanUp"],
+  reviewRequest: ["quickRead", "sendReview", "issue", "workspace", "implement", "checks", "publish", "follow", "merge", "cleanUp"],
 };
 
 /** The steps a flow of each kind may not switch off (the engine's `flow::required`). */
@@ -49,6 +50,7 @@ const REQUIRED: Readonly<Record<FlowKind, readonly BuiltInStep[]>> = {
   code: ["issue", "rate", "workspace", "implement", "publish", "cleanUp"],
   research: ["issue", "rate", "investigate", "report", "cleanUp"],
   brainstorm: ["questions", "shortDesign", "cleanUp"],
+  reviewRequest: ["quickRead", "sendReview", "cleanUp"],
 };
 
 /** Whether `step` is Required in a flow of `kind`: no switch. */

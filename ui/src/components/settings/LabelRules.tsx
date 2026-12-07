@@ -39,7 +39,8 @@ export function labelRulesLine(rules: readonly LabelRule[], name: (flow: FlowId)
 export function LabelRules({ rules, flows, tone, onStage, mayReset }: LabelRulesProps) {
   const [open, setOpen] = useState(false);
   const name = (flow: FlowId) => flows.find((each) => each.id === flow)?.name ?? flow;
-  const options = flows.map((flow) => ({ value: flow.id, label: flow.name }));
+  // The engine refuses a label rule to the Review request flow: only a review item takes it.
+  const options = flows.filter((flow) => flow.kind !== "reviewRequest").map((flow) => ({ value: flow.id, label: flow.name }));
   const set = (index: number, rule: LabelRule) => onStage(rules.map((each, at) => (at === index ? rule : each)));
   return (
     <Pane as="div" data-part="label-rules" data-tone={tone}>

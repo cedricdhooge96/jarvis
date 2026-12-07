@@ -3567,9 +3567,11 @@ mod tests {
         // `DiffSide`. The plan's later tasks that change an exported type replace this hash
         // in place, each with its line here, while protocol 50 has not left its branch.
         // Task 3b: `Source`'s `reviews`, the Reviews batch.
+        // Task 7a: `FlowKind`'s `reviewRequest`, `BuiltInStep`'s `quickRead` and `sendReview`,
+        // `RunWhen`'s `takenOver` and `approvedOrTakenOver`, the Review request flow.
         (
             50,
-            "bd010ff64268c7d752eb02b0e1309d2688f83a86e15dd1bbeabf30394d1de44d",
+            "4b692b213a666f016de52ec9d5794b5f4cce2ba3a82047256011914b5c53770e",
         ),
     ];
 

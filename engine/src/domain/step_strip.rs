@@ -630,6 +630,8 @@ mod tests {
                 .as_ref()
                 .map(|changed| changed.paths.as_slice()),
             plan_first: None,
+            taken_over: false,
+            approved: false,
         };
         let verdicts = verdicts(flow, &facts);
         strip(

@@ -2321,10 +2321,10 @@ fn chosen_rows(
             continue;
         }
         let known = state.items.get(&chosen.item).is_some_and(|item| {
-            chosen
-                .flow
-                .as_ref()
-                .is_some_and(|flow| super::flow::has_flow(state, inbox, &item.repo, flow))
+            chosen.flow.as_ref().is_some_and(|flow| {
+                super::flow::has_flow(state, inbox, &item.repo, flow)
+                    && super::flow::flow_refusal_for(item, flow).is_none()
+            })
         });
         let Some(item) = state.items.get_mut(&chosen.item) else {
             continue;

@@ -20,7 +20,7 @@ test("the_flows_tab_lists_steps_in_five_groups", async () => {
   await openFlows();
 
   // Board 3.6: the flow tabs, Feature first, and + New flow in the tab row.
-  expect([...flowsPage().querySelectorAll("[data-flow-tab]")].map((tab) => tab.textContent)).toEqual(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm"]);
+  expect([...flowsPage().querySelectorAll("[data-flow-tab]")].map((tab) => tab.textContent)).toEqual(["Feature", "Quick fix", "Quick task", "Research", "Brainstorm", "Review request"]);
   expect(within(flowsPage()).getByRole("button", { name: "+ New flow" })).toBeTruthy();
   const groups = [...flowsPage().querySelectorAll<HTMLElement>("[data-part=step-group]")];
   expect(groups.map((group) => group.querySelector("[data-part=group-label]")?.textContent)).toEqual(["Intake", "Plan", "Build", "Ship", "Finish"]);
@@ -167,7 +167,7 @@ test("on a phone the flow tabs are one row that scrolls sideways, and the tools 
   expect(within(page()).queryByRole("button", { name: "Show the tools" })?.checkVisibility() ?? false).toBe(false);
   await atWindow(PHONE_WINDOW, async () => {
     const tabs = within(page()).getAllByRole("tab").filter((tab) => tab.dataset["flowTab"] !== undefined);
-    expect(tabs).toHaveLength(6);
+    expect(tabs).toHaveLength(7);
     expect(new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top))).size, "one row").toBe(1);
     expect(tools().checkVisibility()).toBe(false);
     // Parity N2: the fold's words say what a press does.
