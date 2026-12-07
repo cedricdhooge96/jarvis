@@ -438,6 +438,12 @@ all the rules.
     `gh` is signed out and no push reaches GitHub (`engine/src/work/review.rs:17-20`).
   - The diff is against the merge base with the PR's base branch. Today step 9 diffs against
     `origin/HEAD`; for a PR on another base that is new.
+- **A head in a fork runs no code (user, 2026-12-07).** When the PR's head is in another
+  repository, the deep review runs no install, no checks and no QA. Only the reviewers read the
+  code in the worktree. The draft's summary says so, and the card offers no Run QA. A head in
+  the same repository (a teammate's branch, a Dependabot branch) runs the install and the checks
+  as above. The session lock stops GitHub writes, not other effects on the machine, so code from
+  an unknown author never runs.
 - **Jarvis never pushes to a teammate's PR (user).** A deep review has no Worker, no fix round
   and no push. Today step 9 sends its blocking findings to the Worker as a fix round; here they
   go into the draft only.
@@ -484,6 +490,10 @@ all the rules.
     `FLOW_IS_FIXED` refuses.
 - **The item keeps its id and its PR.** The agent pushes to the bot's branch, so no second PR
   exists.
+- **What the Worker is told (user, 2026-12-07):** "Make the checks of this PR pass. Keep the
+  change the PR makes. Change only what that change needs." The failing checks' names and log
+  tails and the PR body follow, fenced as data. The text names no bot, so it works for any bot
+  later; TAKE OVER itself stays Dependabot-only in version 1.
 - **The drafted issue (user: only in repositories that keep an issue record).** The Issue step's
   existing creation option decides it per repository (`ui/src/model/settings/flows.ts:294`). It
   has three values: "draft and confirm" gives a Question card, "no issue" gives nothing, and
