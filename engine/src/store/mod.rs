@@ -2818,7 +2818,7 @@ mod tests {
     /// Bounded resources, Task 2: a schema-11 store opens, each record is as it was (the new
     /// fields set to nothing), and the next commit writes the current schema with the records as they were.
     #[test]
-    fn a_schema_11_store_opens_as_12_with_its_records() {
+    fn a_schema_11_store_opens_with_its_records_at_the_current_schema() {
         let old: Value = serde_json::from_str(SCHEMA_11_RECORDS).unwrap();
         assert_eq!(old["schema"], 11);
         let stored = &old["hud"]["sessionLogs"];

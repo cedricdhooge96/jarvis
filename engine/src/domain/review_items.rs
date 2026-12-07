@@ -17,8 +17,7 @@ use super::review_write::{PendingSend, ReviewEvent, ReviewThread};
 use super::{Item, QuestionId, RepoName, Timestamp};
 
 /// One PR of the review search, as read: what makes or refreshes a review item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewHit {
     /// The PR's repository.
     pub repo: RepoName,

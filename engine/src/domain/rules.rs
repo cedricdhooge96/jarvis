@@ -4228,15 +4228,12 @@ fn merge_follow_up(
     // takes the PR's place.
     work.extend(delete_head(id, item, ctx.write_guard));
     let repo = item.repo_name()?;
+    // Through `issue_key`, the one seam: a review item's number is a PR's, so its merge asks
+    // no "close the issue" card.
     let part_of = item
-        .n
-        .int()
-        .filter(|n| {
-            !closes.contains(&IssueKey {
-                repo: repo.clone(),
-                number: *n,
-            })
-        })
+        .issue_key()
+        .filter(|key| !closes.contains(key))
+        .map(|key| key.number)
         .filter(|_| !pr_merge::part_of_asked(state, inbox, id, number));
     let cherry = item
         .cherry_pick_of

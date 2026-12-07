@@ -16,7 +16,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::HudState;
-use super::board::IssueKey;
 use super::brainstorm::{self, BRAINSTORM_DONE};
 use super::claim::claimed_since;
 use super::commands::{OWNER_SKIP, stop_live};
@@ -887,10 +886,8 @@ pub(crate) fn rating_in_flight(
 fn subject_of(item: &Item) -> Option<RatingSubject> {
     let repo = item.repo_name()?;
     match &item.n {
-        ItemNumber::Int(number) => Some(RatingSubject::Issue(IssueKey {
-            repo,
-            number: *number,
-        })),
+        // Through `issue_key`, the one seam: a review item's number is a PR's.
+        ItemNumber::Int(_) => item.issue_key().map(RatingSubject::Issue),
         ItemNumber::Text(_) => Some(RatingSubject::Request {
             repo,
             number: RequestNumber::of(&item.n)?,
@@ -1007,7 +1004,7 @@ mod tests {
     use super::examples::{hash, item, question, rated, request, state};
     use super::{
         CarryMode, OWNER_SKIP, carry, keep_worker, merged_in_the_batch, skipped_by_the_owner,
-        to_rate,
+        subject_of, to_rate,
     };
     use crate::domain::examples::{at, cell, item_id};
     use crate::domain::flow_step::FlowStep;
@@ -1023,6 +1020,21 @@ mod tests {
         Class, HudState, IssueKey, Item, ItemId, QuestionId, RepoName, TextHash, Tier, Worker,
         WorkerState,
     };
+
+    /// A review item's `n` is a PR's number (the Review desk): it is never rated as an issue,
+    /// so no token goes to it through the rating before its Start.
+    #[test]
+    fn a_review_item_has_no_rating_subject() {
+        let mut review = item("acme/api", 482, "in-review");
+        review.requested_review = Some(
+            serde_json::from_value(serde_json::json!({"author": "dependabot[bot]",
+                "authorIsBot": true, "createdAt": "2026-12-06T08:12:00.000Z",
+                "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5", "base": "main",
+                "draft": false}))
+            .unwrap(),
+        );
+        assert_eq!(subject_of(&review), None);
+    }
 
     /// A Worker in `state`, as the engine stores one it started.
     fn worker(state: WorkerState) -> Worker {
