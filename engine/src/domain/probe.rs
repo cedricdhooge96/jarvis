@@ -1055,9 +1055,9 @@ mod tests {
             let pushed = hit("0000000000000000000000000000000000000009");
             let diff = probe_diff(&listed, &read(&listed, &[pushed]));
             assert_eq!(diff.reviews.changed, [id()]);
-            let mut ready = hit(HEAD);
-            ready.draft = true;
-            let diff = probe_diff(&listed, &read(&listed, &[ready]));
+            let mut drafted = hit(HEAD);
+            drafted.draft = true;
+            let diff = probe_diff(&listed, &read(&listed, &[drafted]));
             assert_eq!(diff.reviews.changed, [id()]);
         }
 

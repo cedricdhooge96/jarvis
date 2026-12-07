@@ -56,7 +56,8 @@ pub(super) const FROM_THE_HUD: &str = "hud";
 ///
 /// - **A review item** (both modes, the Review desk): the live one stays whole, its read, its
 ///   verdict and its history; only what the newer hit says the PR is (head, base, draft, title,
-///   fork state) is taken (`board::carry_review`).
+///   fork state) is taken (`board::carry_review`). In [`CarryMode::NewBatch`] one that ended
+///   (`done`, `skipped`) takes its row's Class and `next` again ([`review_listed_again`]).
 /// - **Ratings.** A live Item with a `tier` keeps `type`, `tier`, `track`, `tldr`, `links`,
 ///   `history`, `ratedAt`, `ratedHash` and `rating` when its new Class is `in-review` or
 ///   `resume`; or when it has a `ratedHash` and `hashes` has no entry for it (nothing was
@@ -150,7 +151,11 @@ pub(crate) fn carry(
         };
         // A review item is never rated and holds what it read in its review: the rules below,
         // made for issues, would drop it.
+        let (row_class, row_next) = (item.class, item.next.clone());
         if super::board::carry_review(item, was) {
+            if mode == CarryMode::NewBatch && matches!(was.class, Class::Done | Class::Skipped) {
+                review_listed_again(item, row_class, row_next);
+            }
             carried.insert(id.clone());
             continue;
         }
@@ -412,6 +417,21 @@ fn first_start_again(item: &mut Item, was: &Item, mode: CarryMode) -> bool {
         item.class = Class::Todo;
     }
     again
+}
+
+/// A review item that ended (a closed Reviews batch skipped it) and that a new batch's search
+/// lists: it takes its row's Class and `next`, no Worker and no end mark, and a first start
+/// again. Its review stays, the user's verdict too; the Start of the old batch does not: no
+/// read runs on it before the new batch's start card lists it.
+fn review_listed_again(item: &mut Item, class: Class, next: Option<String>) {
+    item.class = class;
+    item.next = next;
+    item.worker = None;
+    item.left_blocked = false;
+    forget_the_run(item);
+    if let Some(review) = item.requested_review.as_mut() {
+        review.started = None;
+    }
 }
 
 /// `item` with no copy of a flow and none of that copy's marks (its Ask me card's held work, its
@@ -1043,6 +1063,61 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(subject_of(&review), None);
+    }
+
+    /// A review item of `acme/api` 482 at `class`, with the user's comment as its verdict.
+    fn review_item(class: &str) -> Item {
+        let mut review = item("acme/api", 482, class);
+        review.requested_review = Some(
+            serde_json::from_value(serde_json::json!({"author": "teammate-a",
+                "authorIsBot": false, "createdAt": "2026-12-06T08:12:00.000Z",
+                "head": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5", "base": "main",
+                "draft": false, "verdict": {"event": "comment",
+                "commit": "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5",
+                "at": "2026-12-06T09:00:00.000Z"}}))
+            .unwrap(),
+        );
+        review
+    }
+
+    /// A PR a closed Reviews batch skipped ("batch closed") and a new Reviews batch lists is in
+    /// review again: the new batch takes its row's Class and `next`, and the item keeps its
+    /// review, the user's verdict too. Read again in the same batch, an ended item stays
+    /// ended.
+    #[test]
+    fn a_review_item_a_closed_batch_skipped_is_in_review_in_a_new_batch() {
+        let mut skipped = review_item("skipped");
+        skipped.next = Some("batch closed".to_owned());
+        let live = state(vec![("acme-api-482", skipped.clone())], vec![]);
+        let fresh = || {
+            let mut row = review_item("in-review");
+            row.requested_review.as_mut().unwrap().verdict = None;
+            state(vec![("acme-api-482", row)], vec![])
+        };
+        let carried = |mode| {
+            carry(
+                fresh(),
+                &live,
+                &hashes(&[]),
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+                mode,
+            )
+            .items[&item_id("acme-api-482")]
+                .clone()
+        };
+
+        let again = carried(CarryMode::NewBatch);
+        assert_eq!(again.class, Class::InReview);
+        assert_eq!(again.next, None);
+        assert_eq!(
+            again.requested_review.as_ref().unwrap().verdict,
+            skipped.requested_review.as_ref().unwrap().verdict
+        );
+
+        let same = carried(CarryMode::Live);
+        assert_eq!(same.class, Class::Skipped);
+        assert_eq!(same.next.as_deref(), Some("batch closed"));
     }
 
     /// A Worker in `state`, as the engine stores one it started.

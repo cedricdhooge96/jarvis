@@ -780,6 +780,16 @@ mod tests {
 
     use super::{AssetId, BatchId, IdError, ItemId, QuestionId, RepoName, Timestamp};
 
+    /// A stored review item names the Review request flow (the Review desk): its id reads back,
+    /// though the flow is not built in yet; any other unknown word is still no flow id.
+    #[test]
+    fn the_review_request_flow_id_is_a_flow_id() {
+        let id = super::FlowId::new("review-request").unwrap();
+        assert_eq!(id, super::FlowId::review_request());
+        assert!(!id.is_built_in());
+        assert!(super::FlowId::new("review").is_err());
+    }
+
     #[test]
     fn asset_id_accepts_a_plain_file_name() {
         for good in [

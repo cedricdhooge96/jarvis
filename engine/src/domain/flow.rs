@@ -2998,6 +2998,14 @@ pub fn refusals(layer: &FlowLayer, below: &[(FlowSource, &FlowLayer)]) -> Vec<St
     let mut layers: Vec<(FlowSource, &FlowLayer)> = below.to_vec();
     layers.push((FlowSource::SetHere, layer));
     let ids = flow_ids(&layers);
+    // The id parses ahead of its flow so a stored review item reads back; no layer (a doc, My
+    // defaults, a repository's file) may take it for a flow of its own.
+    let reserved = FlowId::review_request();
+    if layer.flows.contains_key(&reserved) || layer.deleted.contains(&reserved) {
+        reasons.push(format!(
+            "{reserved}: the id is Jarvis's own Review request flow's"
+        ));
+    }
     for (id, patch) in &layer.flows {
         if patch.steps.contains_key(&BuiltInStep::Rate) {
             reasons.push(format!(

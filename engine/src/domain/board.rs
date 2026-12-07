@@ -1458,7 +1458,10 @@ fn pr_at(number: u32, hit: &ReviewHit) -> Pr {
 /// A return to the search after the user's verdict is a new request
 /// ([`super::probe::listed_again`]). False, and nothing changed, unless both are review items.
 pub(crate) fn carry_review(fresh: &mut Item, was: &Item) -> bool {
-    let (Some(newer), Some(_)) = (fresh.requested_review.take(), &was.requested_review) else {
+    if was.requested_review.is_none() {
+        return false;
+    }
+    let Some(newer) = fresh.requested_review.take() else {
         return false;
     };
     let batch = fresh.batch.take();
@@ -2711,6 +2714,10 @@ mod tests {
             let mut was = fresh.clone();
             was.requested_review = None;
             assert!(!carry_review(&mut fresh, &was));
+            assert!(
+                fresh.requested_review.is_some(),
+                "a refused carry leaves the fresh row as it was"
+            );
         }
     }
 }

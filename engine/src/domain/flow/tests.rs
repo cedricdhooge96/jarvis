@@ -249,6 +249,22 @@ fn decides_has_two_values_and_fixed_steps_refuse_a_change() {
     assert_eq!(refusals(&free, &[]), Vec::<String>::new());
 }
 
+/// The Review desk's `review-request` is Jarvis's own flow's id ahead of that flow: a layer may
+/// not define it, nor delete it, as a user flow.
+#[test]
+fn a_layer_may_not_define_the_review_request_flow() {
+    let defined = layer(&json!({"flows": {"review-request": {"kind": "code"}}}));
+    assert_eq!(
+        refusals(&defined, &[]),
+        ["review-request: the id is Jarvis's own Review request flow's"]
+    );
+    let deleted = layer(&json!({"deleted": ["review-request"]}));
+    assert_eq!(
+        refusals(&deleted, &[]),
+        ["review-request: the id is Jarvis's own Review request flow's"]
+    );
+}
+
 /// D12: "the rating asks" is step 5's alone.
 #[test]
 fn run_when_rating_asks_is_only_valid_on_step_5() {
