@@ -2114,6 +2114,7 @@ fn take_gate(
         let mut working = state.clone();
         let start = said == start_card::Said::Start;
         review_start::answered(&mut working, (question, asked), start, left_out, now);
+        review_start::drop_answered_cards(&mut working, inbox);
         if let Some(batch) = working.workspace.live_mut() {
             batch.state = BatchState::Open;
         }

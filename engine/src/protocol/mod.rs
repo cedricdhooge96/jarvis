@@ -61,7 +61,8 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
-/// `ReviewEvent`); 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `pendingSend` and
+/// `unlisted` left out of every frame, and the Reviews start card's `StartRow.review`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`

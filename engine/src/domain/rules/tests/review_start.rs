@@ -109,7 +109,12 @@ fn answered(
     answer: &str,
     left_out: &[&str],
 ) -> (Patch, BTreeMap<InboxId, InboxDoc>) {
-    let (doc_id, mut doc) = answer_to(state, card, answer);
+    let (_, mut doc) = answer_to(state, card, answer);
+    // One doc per card: a second answer under the first's id would take the first back.
+    let doc_id = id(&format!(
+        "1793534400300-answer-{}",
+        card.as_str().replace('-', "k")
+    ));
     if let InboxDoc::Answer { left_out: out, .. } = &mut doc {
         *out = left_out.iter().map(|item| item_id(item)).collect();
     }
@@ -448,10 +453,14 @@ fn the_note_counts_kept_and_by_rule_reads() {
     };
     let many: Vec<_> = rows.iter().cycle().take(27).cloned().collect();
     assert_eq!(
-        note(&many, 3, 4, &[], &[]),
+        note(&many, 27, 3, 4, &[], &[]),
         "27 new: 3 reads kept, 4 by rule, 20 quick reads"
     );
-    assert_eq!(note(&rows[..1], 1, 0, &[], &[]), "1 new: 1 read kept");
+    assert_eq!(note(&rows[..1], 1, 1, 0, &[], &[]), "1 new: 1 read kept");
+    assert_eq!(
+        note(&many, 1, 0, 0, &[], &[]),
+        "1 new, 26 waiting: 27 quick reads"
+    );
 }
 
 /// A Dependabot bump the change facts admit counts as a read by rule on the card, and nothing
@@ -510,8 +519,8 @@ fn the_note_names_each_repository_on_automatic() {
     let rows = two_repositories();
     let api = RepoName::new("acme/api").unwrap();
     assert_eq!(
-        note(&rows, 0, 0, std::slice::from_ref(&api), &[]),
-        "2 new: 2 quick reads Then approves the fast lane in acme/api."
+        note(&rows, 2, 0, 0, std::slice::from_ref(&api), &[]),
+        "2 new: 2 quick reads. Then approves the fast lane in acme/api."
     );
 }
 
@@ -525,17 +534,18 @@ fn the_note_names_the_repositories_that_then_merge() {
     assert_eq!(
         note(
             &rows,
+            2,
             0,
             0,
             &[api.clone(), web.clone()],
             std::slice::from_ref(&web)
         ),
-        "2 new: 2 quick reads Then approves the fast lane in acme/api and acme/web-app. \
+        "2 new: 2 quick reads. Then approves the fast lane in acme/api and acme/web-app. \
          Then the bot PRs in acme/web-app merge by their Merge step."
     );
     assert_eq!(
-        note(&rows, 0, 0, std::slice::from_ref(&api), &[web]),
-        "2 new: 2 quick reads Then approves the fast lane in acme/api.",
+        note(&rows, 2, 0, 0, std::slice::from_ref(&api), &[web]),
+        "2 new: 2 quick reads. Then approves the fast lane in acme/api.",
         "a merge with no approval by itself is not named"
     );
 }
@@ -609,4 +619,122 @@ fn no_worker_starts_for_a_review_item() {
     *item = rated(item.clone(), "sonnet/high", "standard", Some("h1"));
     let settled = settle(&next, &inbox).unwrap_or_default();
     assert_eq!(dispatches(&settled), Vec::<&str>::new());
+}
+
+/// The stored start cards of `state`, answered or open.
+fn cards(state: &HudState) -> Vec<String> {
+    state
+        .questions
+        .iter()
+        .filter(|(id, question)| is_gate(id, question))
+        .map(|(id, _)| id.to_string())
+        .collect()
+}
+
+/// Fix round 1: the Reviews batch never ends, so an answered card that decides nothing more
+/// goes. Its facts live on the items (`listed_at`, `started`); only the first Start's card
+/// stays, which `start_card::passed` reads.
+#[test]
+fn answered_cards_go_but_the_first_start() {
+    let (card, state, inbox) = carded();
+    let (patch, inbox) = answered(&state, &inbox, &card, "Start", &[]);
+    let mut state = patch.state.unwrap();
+    listed_too(&mut state, 3);
+    let asked = settle(&state, &inbox).unwrap();
+    assert_eq!(asked.asked, [qid("b1-2")]);
+    let state = asked.state.unwrap();
+    let (patch, inbox) = answered(&state, &inbox, &qid("b1-2"), "Not now", &[]);
+    let mut state = patch.state.unwrap_or(state);
+    listed_too(&mut state, 4);
+
+    let asked = settle(&state, &inbox).unwrap();
+    assert_eq!(asked.asked, [qid("b1-3")]);
+    let state = asked.state.unwrap();
+    assert_eq!(cards(&state), ["b1-1", "b1-3"]);
+    assert!(crate::domain::start_card::passed(&state, &inbox));
+}
+
+/// Fix round 1: a push to a PR an answered card listed asks no new card and rings nothing: it
+/// waits for the next card.
+#[test]
+fn a_push_after_not_now_rings_no_card() {
+    let (card, state, inbox) = carded();
+    let (patch, inbox) = answered(&state, &inbox, &card, "Not now", &[]);
+    let mut state = patch.state.unwrap_or(state);
+    review_mut(&mut state, "acme-api-1").head = NEWER.to_owned();
+
+    let settled = settle(&state, &inbox);
+    let after = settled
+        .as_ref()
+        .and_then(|patch| patch.state.clone())
+        .unwrap_or_else(|| state.clone());
+    assert!(settled.is_none_or(|patch| patch.asked.is_empty()));
+    assert_eq!(open_cards(&after, &inbox), Vec::<String>::new());
+}
+
+/// Fix round 1: a new request round is a new row: it asks a card again, and rings.
+#[test]
+fn a_new_request_after_not_now_rings() {
+    let (card, state, inbox) = carded();
+    let (patch, inbox) = answered(&state, &inbox, &card, "Not now", &[]);
+    let mut state = patch.state.unwrap_or(state);
+    review_mut(&mut state, "acme-api-1").request = 1;
+
+    let asked = settle(&state, &inbox).unwrap();
+    assert_eq!(asked.asked, [qid("b1-2")]);
+}
+
+/// Fix round 1: a push that gives a started PR a row while a card is open joins that card in
+/// place (same id, no ring), and the note names it as waiting, not new.
+#[test]
+fn a_push_joins_the_open_card_in_place() {
+    let (card, state, inbox) = carded();
+    let (patch, inbox) = answered(&state, &inbox, &card, "Start", &[]);
+    let mut state = patch.state.unwrap();
+    listed_too(&mut state, 3);
+    let state = settle(&state, &inbox).unwrap().state.unwrap();
+    assert_eq!(rows_of(&state, &qid("b1-2")), ["acme-api-3"]);
+
+    let mut state = state;
+    let review = review_mut(&mut state, "acme-api-1");
+    review.verdict = Some(SentVerdict {
+        event: ReviewEvent::Comment,
+        commit: HEAD.to_owned(),
+        at: now(),
+        on_github: false,
+    });
+    review.head = NEWER.to_owned();
+    let patch = settle(&state, &inbox).unwrap();
+    assert_eq!(patch.asked, Vec::<QuestionId>::new());
+    let next = patch.state.unwrap();
+    assert_eq!(open_cards(&next, &inbox), ["b1-2"]);
+    assert_eq!(rows_of(&next, &qid("b1-2")), ["acme-api-1", "acme-api-3"]);
+    let Question::Start { note, .. } = &next.questions[&qid("b1-2")] else {
+        panic!();
+    };
+    assert_eq!(note.as_deref(), Some("1 new, 1 waiting: 2 quick reads"));
+}
+
+/// Fix round 1: Start reads each row again; one that no longer waits on the user (back to
+/// draft, ended, taken over since the ask) is neither started nor listed.
+#[test]
+fn start_skips_a_row_that_no_longer_waits() {
+    let (card, mut state, inbox) = carded();
+    review_mut(&mut state, "acme-api-2").draft = true;
+    let (patch, _) = answered(&state, &inbox, &card, "Start", &[]);
+    let next = patch.state.unwrap();
+    let review = next.items[&item_id("acme-api-2")]
+        .requested_review
+        .as_ref()
+        .unwrap();
+    assert_eq!(review.started, None);
+    assert_eq!(review.listed_at, None);
+    assert!(
+        next.items[&item_id("acme-api-1")]
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .started
+            .is_some()
+    );
 }

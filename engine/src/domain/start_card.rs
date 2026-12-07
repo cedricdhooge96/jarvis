@@ -269,6 +269,21 @@ fn first_gate(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Option<u
         .min()
 }
 
+/// This batch's answered cards but the one its first Start answered ([`first_gate`], which
+/// [`passed`] reads).
+pub(super) fn answered_but_the_first_start(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Vec<QuestionId> {
+    let prefix = gate_prefix(state);
+    let first = first_gate(state, inbox);
+    run_gates(state, inbox)
+        .into_iter()
+        .filter(|(id, _, answer)| answer.is_some() && id.number_of(&prefix) != first)
+        .map(|(id, _, _)| id.clone())
+        .collect()
+}
+
 /// Whether the batch's newest card was answered Not now before any Start: no card is asked
 /// again until the user asks it (Ruling 4a-1). Never the Reviews batch's.
 fn declined(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {

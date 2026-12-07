@@ -4,11 +4,14 @@
 //! asks no rate card, reads no Setup, clones nothing and starts no Worker unless taken over.
 //!
 //! The card is not a sprint batch's card. Its rows are reads, not Worker starts
-//! (`StartRow.review`); it is asked whenever a row exists that no answered card listed at its
-//! head and request round (`RequestedReview.listed_at`), and then lists every row ([`card`]).
-//! Its Not now and a row left out at Start leave the item where it was: no left-out line, no
-//! skip, and the next card lists it again; only a new row asks that card. The first card rings
-//! one `notify`; one that replaces an open card rings none.
+//! (`StartRow.review`). A new row (a PR no answered card listed in its request round,
+//! `RequestedReview.listed_at`) asks a card over every row ([`card`]); a push alone asks none,
+//! so a rebase after Not now rings nothing: its row joins the open card in place, or waits for
+//! the next card. Its Not now and a row left out at Start leave the item where it was: no
+//! left-out line, no skip, and the next card lists it again. The first card rings one
+//! `notify`; one that replaces an open card rings none. The batch never ends, so an answered
+//! card goes once a new card is asked or answered: its facts live on the items, and only the
+//! first Start's card stays, which `start_card::passed` reads.
 
 use std::collections::BTreeMap;
 
@@ -25,7 +28,6 @@ use super::{
 /// The note's words before the repositories whose fast lane approves by itself.
 const APPROVES_IN: &str = " Then approves the fast lane in ";
 
-/// Whether the batch `state` views is the Reviews batch.
 #[must_use]
 pub(crate) fn is_reviews(state: &HudState) -> bool {
     state
@@ -100,8 +102,8 @@ fn wants_a_row(item: &Item, batch: &super::BatchId) -> bool {
         && waits
 }
 
-/// The row of review item `id` (`item`): a read on the Review request flow, unrated, on no
-/// machine, offering no other flow.
+/// No Tier, machine or flow choice: Start reads the PR and starts no Worker, and a review item
+/// may take no other flow than Review request.
 fn row(id: &ItemId, item: &Item) -> StartRow {
     StartRow {
         item: id.clone(),
@@ -139,18 +141,18 @@ pub(crate) fn rows(state: &HudState) -> Vec<StartRow> {
         .collect()
 }
 
-/// Whether no answered card listed review item `item` at its current head and request round.
+/// Whether no answered card listed review item `item` in its current request round: a new PR,
+/// or the author's new request. A push alone is no new row.
 fn is_new(item: &Item) -> bool {
     item.requested_review.as_ref().is_some_and(|review| {
-        review.listed_at.as_ref()
-            != Some(&ReviewListing {
-                head: review.head.clone(),
-                request: review.request,
-            })
+        review
+            .listed_at
+            .as_ref()
+            .is_none_or(|listed| listed.request != review.request)
     })
 }
 
-/// `n` and its word, `s` added for any number but one.
+/// `n` with the word `one` for one, else `many`.
 fn counted(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
@@ -174,21 +176,31 @@ fn listed(repos: &[&RepoName]) -> String {
     }
 }
 
-/// The Reviews start card's note: how many rows, of them `kept` with a read at their head and
-/// `by_rule` read by rule, the rest quick reads (a count of none is left out), e.g. "27 new: 3
-/// reads kept, 4 by rule, 20 quick reads"; then each repository in `automatic_in` (its Send
-/// review step Automatic) "Then approves the fast lane in <repos>.", and each of those also in
-/// `merges_in` (its Merge step Automatic too) "Then the bot PRs in <repos> merge by their Merge
-/// step.". Start reads this note back for each item's `automatic`.
+/// The Reviews start card's note: of its rows, `new` ones no answered card listed and the rest
+/// waiting since an earlier card; then `kept` with a read at their head, `by_rule` read by rule
+/// and the rest quick reads (a count of none is left out), e.g. "27 new: 3 reads kept, 4 by
+/// rule, 20 quick reads" or "1 new, 26 waiting: 27 quick reads". Then each repository in
+/// `automatic_in` (its Send review step Automatic) " Then approves the fast lane in <repos>.",
+/// and each of those also in `merges_in` (its Merge step Automatic too) " Then the bot PRs in
+/// <repos> merge by their Merge step.". Start reads this note back for each item's `automatic`.
 #[must_use]
 pub(crate) fn note(
     rows: &[StartRow],
+    new: usize,
     kept: usize,
     by_rule: usize,
     automatic_in: &[RepoName],
     merges_in: &[RepoName],
 ) -> String {
+    let waiting = rows.len().saturating_sub(new);
     let quick = rows.len().saturating_sub(kept).saturating_sub(by_rule);
+    let head: Vec<String> = [
+        (new > 0).then(|| format!("{new} new")),
+        (waiting > 0).then(|| format!("{waiting} waiting")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let parts: Vec<String> = [
         (kept > 0).then(|| counted(kept, "read kept", "reads kept")),
         (by_rule > 0).then(|| format!("{by_rule} by rule")),
@@ -197,10 +209,10 @@ pub(crate) fn note(
     .into_iter()
     .flatten()
     .collect();
-    let mut note = format!("{} new: {}", rows.len(), parts.join(", "));
+    let mut note = format!("{}: {}", head.join(", "), parts.join(", "));
     let automatic: Vec<&RepoName> = automatic_in.iter().collect();
     if !automatic.is_empty() {
-        note = format!("{note}{APPROVES_IN}{}.", listed(&automatic));
+        note = format!("{note}.{APPROVES_IN}{}.", listed(&automatic));
     }
     let merges: Vec<&RepoName> = automatic_in
         .iter()
@@ -238,26 +250,36 @@ fn card_note(state: &HudState, rows: &[StartRow], now: &Timestamp) -> String {
         .iter()
         .filter_map(|row| state.items.get(&row.item))
         .collect();
+    let new = items.iter().filter(|item| is_new(item)).count();
     let kept = items.iter().filter(|item| quick_read::kept(item)).count();
     let by_rule = items
         .iter()
         .filter(|item| !quick_read::kept(item) && quick_read::by_rule(item, now).is_some())
         .count();
-    note(rows, kept, by_rule, &[], &[])
+    note(rows, new, kept, by_rule, &[], &[])
+}
+
+/// Takes the Reviews batch's answered cards out of `state` but the first Start's: the items
+/// hold what each decided (`listed_at`, `started`), and the batch never ends to drop them.
+pub(crate) fn drop_answered_cards(state: &mut HudState, inbox: &BTreeMap<InboxId, InboxDoc>) {
+    for id in start_card::answered_but_the_first_start(state, inbox) {
+        state.questions.remove(&id);
+    }
 }
 
 /// The Reviews batch's card in `state` (its view) at `now`, from a Settled before or past the
-/// first Start. With no row, an open card goes ([`GateStep::NoRows`]). With a new row ([`is_new`])
-/// a card over every row is asked: an open one that lists the same items is kept, refreshed;
-/// another replaces it with no `notify`. With no new row an open card is refreshed and none is
-/// asked ([`GateStep::Kept`]).
+/// first Start. With no row, an open card goes ([`GateStep::NoRows`]). With a new row
+/// ([`is_new`]) the open card does not list, a card over every row is asked: an open one that lists the same items is kept,
+/// refreshed; another replaces it with no `notify`; then the answered cards go
+/// ([`drop_answered_cards`]). With no new row nothing rings ([`GateStep::Kept`]): an open card
+/// takes the rows in place, its id and `askedAt` kept, and with none the rows wait.
 pub(crate) fn card(
     state: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     now: &Timestamp,
 ) -> GateStep {
     let rows = rows(state);
-    let open: Vec<QuestionId> = start_card::replaceable_gates(state, inbox)
+    let mut open: Vec<QuestionId> = start_card::replaceable_gates(state, inbox)
         .into_iter()
         .filter(|id| matches!(state.questions[id], Question::Start { .. }))
         .collect();
@@ -267,20 +289,44 @@ pub(crate) fn card(
         }
         return GateStep::NoRows;
     }
+    let note = card_note(state, &rows, now);
+    let on_the_open_card = |item: &ItemId| {
+        open.iter().any(|id| {
+            matches!(&state.questions[id], Question::Start { rows, .. }
+                if rows.iter().any(|row| row.item == *item))
+        })
+    };
     let new = rows
         .iter()
-        .any(|row| state.items.get(&row.item).is_some_and(is_new));
-    if !new && open.is_empty() {
-        return GateStep::Kept;
+        .any(|row| !on_the_open_card(&row.item) && state.items.get(&row.item).is_some_and(is_new));
+    if new {
+        let step = start_card::ask(state, inbox, rows, Some(note), now);
+        drop_answered_cards(state, inbox);
+        return step;
     }
-    let note = card_note(state, &rows, now);
-    start_card::ask(state, inbox, rows, Some(note), now)
+    let Some(kept) = open.pop() else {
+        return GateStep::Kept;
+    };
+    for older in open {
+        state.questions.remove(&older);
+    }
+    if let Some(Question::Start {
+        rows: open_rows,
+        note: open_note,
+        ..
+    }) = state.questions.get_mut(&kept)
+    {
+        *open_rows = rows;
+        *open_note = Some(note);
+    }
+    GateStep::Kept
 }
 
 /// What an answer to the Reviews start card `card` (`asked`) does to `state` at `now`: each
-/// review item it lists is listed at its head and request round; Start (`start`) opens each
-/// one not `left_out`, which takes its Start record. Nothing else moves: Not now and a row left
-/// out keep the item as it was, for the next card.
+/// review item it lists that still waits on the user (a row since the ask may have gone back
+/// to draft, ended or been taken over) is listed at its head and request round; Start
+/// (`start`) opens each one not `left_out`, which takes its Start record. Nothing else moves:
+/// Not now and a row left out keep the item as it was, for the next card.
 pub(crate) fn answered(
     state: &mut HudState,
     (card, asked): (&QuestionId, &Question),
@@ -291,8 +337,15 @@ pub(crate) fn answered(
     let Question::Start { rows, note, .. } = asked else {
         return;
     };
+    let Some(batch) = state.workspace.live().map(|batch| batch.id.clone()) else {
+        return;
+    };
     for row in rows.iter().filter(|row| row.in_batch.is_none()) {
-        let Some(item) = state.items.get_mut(&row.item) else {
+        let Some(item) = state
+            .items
+            .get_mut(&row.item)
+            .filter(|item| wants_a_row(item, &batch))
+        else {
             continue;
         };
         let repo = item.repo_name();
@@ -328,6 +381,7 @@ mod tests {
     fn start_reads_back_the_repositories_that_approve_by_themselves() {
         let note = note(
             &[],
+            0,
             0,
             0,
             &[
