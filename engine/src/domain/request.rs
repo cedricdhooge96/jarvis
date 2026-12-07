@@ -1711,6 +1711,7 @@ mod tests {
             blockers: Vec::new(),
             labels: Vec::new(),
             unfinished: None,
+            review: None,
         }
     }
 

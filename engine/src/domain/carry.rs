@@ -54,6 +54,9 @@ pub(super) const FROM_THE_HUD: &str = "hud";
 
 /// `fresh` (a board's first state) with what it keeps of `live`:
 ///
+/// - **A review item** (both modes, the Review desk): the live one stays whole, its read, its
+///   verdict and its history; only what the newer hit says the PR is (head, base, draft, title,
+///   fork state) is taken (`board::carry_review`).
 /// - **Ratings.** A live Item with a `tier` keeps `type`, `tier`, `track`, `tldr`, `links`,
 ///   `history`, `ratedAt`, `ratedHash` and `rating` when its new Class is `in-review` or
 ///   `resume`; or when it has a `ratedHash` and `hashes` has no entry for it (nothing was
@@ -145,6 +148,12 @@ pub(crate) fn carry(
         let Some(was) = live.items.get(id) else {
             continue;
         };
+        // A review item is never rated and holds what it read in its review: the rules below,
+        // made for issues, would drop it.
+        if super::board::carry_review(item, was) {
+            carried.insert(id.clone());
+            continue;
+        }
         if first_start_again(item, was, mode) {
             started_again.insert(id.clone());
         }

@@ -1,0 +1,172 @@
+{
+  "graphql": "ReviewRequests",
+  "responses": [
+    {
+      "variables": {
+        "query": "is:pr is:open review-requested:@me archived:false"
+      },
+      "body": {
+        "data": {
+          "search": {
+            "issueCount": 5,
+            "nodes": [
+              {
+                "__typename": "PullRequest",
+                "id": "PR_kwDOanon0",
+                "number": 480,
+                "title": "Bump lodash from 4.17.20 to 4.17.21",
+                "createdAt": "2026-12-07T09:10:39Z",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "headRefOid": "0000000000000000000000000000000000000001",
+                "baseRefName": "main",
+                "isDraft": false,
+                "isCrossRepository": false,
+                "author": {
+                  "__typename": "Bot",
+                  "login": "dependabot"
+                },
+                "changedFiles": 1,
+                "files": {
+                  "totalCount": 1,
+                  "nodes": [
+                    {
+                      "path": "package-lock.json",
+                      "additions": 10,
+                      "deletions": 10,
+                      "changeType": "MODIFIED"
+                    }
+                  ]
+                }
+              },
+              {
+                "__typename": "PullRequest",
+                "id": "PR_kwDOanon1",
+                "number": 482,
+                "title": "Add retry to the export job",
+                "createdAt": "2026-12-07T08:43:16Z",
+                "repository": {
+                  "nameWithOwner": "acme/api"
+                },
+                "headRefOid": "0000000000000000000000000000000000000002",
+                "baseRefName": "main",
+                "isDraft": false,
+                "isCrossRepository": false,
+                "author": {
+                  "__typename": "User",
+                  "login": "teammate-a"
+                },
+                "changedFiles": 3,
+                "files": {
+                  "totalCount": 3,
+                  "nodes": [
+                    {
+                      "path": "src/export.rs",
+                      "additions": 40,
+                      "deletions": 5,
+                      "changeType": "MODIFIED"
+                    },
+                    {
+                      "path": "tests/export.rs",
+                      "additions": 30,
+                      "deletions": 0,
+                      "changeType": "ADDED"
+                    },
+                    {
+                      "path": "README.md",
+                      "additions": 2,
+                      "deletions": 1,
+                      "changeType": "MODIFIED"
+                    }
+                  ]
+                }
+              },
+              {
+                "__typename": "Issue"
+              },
+              {
+                "__typename": "PullRequest",
+                "id": "PR_kwDOanon2",
+                "number": 75,
+                "title": "Show the export status on the dashboard",
+                "createdAt": "2026-12-06T15:02:11Z",
+                "repository": {
+                  "nameWithOwner": "acme/web-app"
+                },
+                "headRefOid": "0000000000000000000000000000000000000003",
+                "baseRefName": "main",
+                "isDraft": false,
+                "isCrossRepository": true,
+                "author": {
+                  "__typename": "User",
+                  "login": "teammate-b"
+                },
+                "changedFiles": 2,
+                "files": {
+                  "totalCount": 2,
+                  "nodes": [
+                    {
+                      "path": "src/Dashboard.tsx",
+                      "additions": 24,
+                      "deletions": 3,
+                      "changeType": "MODIFIED"
+                    },
+                    {
+                      "path": "src/Dashboard.test.tsx",
+                      "additions": 18,
+                      "deletions": 0,
+                      "changeType": "MODIFIED"
+                    }
+                  ]
+                }
+              },
+              {
+                "__typename": "PullRequest",
+                "id": "PR_kwDOanon3",
+                "number": 77,
+                "title": "Draft: rework the settings form",
+                "createdAt": "2026-12-05T11:20:00Z",
+                "repository": {
+                  "nameWithOwner": "acme/web-app"
+                },
+                "headRefOid": "0000000000000000000000000000000000000004",
+                "baseRefName": "main",
+                "isDraft": true,
+                "isCrossRepository": false,
+                "author": {
+                  "__typename": "User",
+                  "login": "teammate-a"
+                },
+                "changedFiles": 1,
+                "files": {
+                  "totalCount": 1,
+                  "nodes": [
+                    {
+                      "path": "src/Settings.tsx",
+                      "additions": 60,
+                      "deletions": 40,
+                      "changeType": "MODIFIED"
+                    }
+                  ]
+                }
+              }
+            ],
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "Y3Vyc29yOjU="
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-12-07T11:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

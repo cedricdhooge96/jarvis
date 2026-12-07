@@ -6,6 +6,8 @@
 //!   `CHANGES_REQUESTED` when any latest review requests changes, else `APPROVED` with an
 //!   approval of the head, else `REVIEW_REQUIRED`; `null` under the envelope's
 //!   `noRequiredReviews`.
+//! - `ReviewRequests` (the Review desk) is computed from the same nodes: each open PR whose
+//!   `reviewRequests` name the fake's viewer, newest first, paged.
 //! - `ProbePulls` answers `p<n>` per PR from the same nodes (an unserved one `null` with a
 //!   `NOT_FOUND` entry).
 //! - `UmbrellaChildren` answers an umbrella's `subIssues` from its `ReadIssues` fixture, each
@@ -38,6 +40,8 @@ use super::{
 };
 use crate::github::IssueState;
 
+/// The review search (the Review desk): the open PRs that ask the viewer's review.
+pub(super) const REVIEW_REQUESTS_OPERATION: &str = "ReviewRequests";
 /// The facts read of one PR, whose fixtures hold every fake PR.
 pub(super) const PR_FACTS_OPERATION: &str = "PrFacts";
 /// The PR lines of the probe, by alias.
@@ -726,6 +730,57 @@ impl FakeState {
         body
     }
 
+    /// `ReviewRequests`: the review search computed from the served PRs, as `PickIssues` is
+    /// from the served issues. A PR is listed while it is open and its `reviewRequests` name the
+    /// fake's viewer (a review by the viewer drops the request, as on GitHub); newest
+    /// `createdAt` first. The search text is not read. Paged on `first` and `after` (a cursor
+    /// is the index of the next node); `issueCount` counts every match.
+    pub(super) fn review_requests(&self, variables: &Map<String, Value>) -> Value {
+        let first = variables
+            .get("first")
+            .and_then(Value::as_u64)
+            .and_then(|first| usize::try_from(first).ok())
+            .unwrap_or(100);
+        let from = variables
+            .get("after")
+            .and_then(Value::as_str)
+            .and_then(|cursor| cursor.parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut found: Vec<Value> = self
+            .pull_pages()
+            .filter_map(|served| {
+                let repo = repo_of_variables(&served.canned.variables)?;
+                let node = node_of(served)?;
+                let asks_the_viewer = node
+                    .get("reviewRequests")
+                    .and_then(|requests| requests.get("nodes"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|requests| {
+                        requests.iter().any(|request| {
+                            request
+                                .pointer("/requestedReviewer/login")
+                                .and_then(Value::as_str)
+                                == Some(super::VIEWER)
+                        })
+                    });
+                let open = node.get("state").and_then(Value::as_str) == Some("OPEN");
+                (open && asks_the_viewer).then(|| search_hit(&repo, node))
+            })
+            .collect();
+        found.sort_by(|left, right| {
+            let created = |hit: &Value| hit["createdAt"].as_str().unwrap_or("").to_owned();
+            created(right).cmp(&created(left))
+        });
+        let count = found.len();
+        let nodes: Vec<Value> = found.into_iter().skip(from).take(first).collect();
+        let next = from + nodes.len();
+        json!({ "data": { "search": {
+            "issueCount": count,
+            "pageInfo": { "hasNextPage": next < count, "endCursor": next.to_string() },
+            "nodes": nodes,
+        } } })
+    }
+
     /// `UmbrellaChildren`: the umbrella's sub-issues, each with its state and the PRs that
     /// name it in `closingIssuesReferences`.
     pub(super) fn umbrella_children(&self, variables: &Map<String, Value>) -> Value {
@@ -1279,6 +1334,24 @@ fn add_comment_to(thread: &mut Value, author: &Value, body: &str, stamp: &str) {
     thread["recent"] = json!({ "nodes": recent });
     thread["lastComment"] =
         json!({ "nodes": [{ "createdAt": stamp, "author": author, "body": body }] });
+}
+
+/// A PR node as the review search lists it: the node's own fields, `author` and `title` `null`
+/// where the fixture has none.
+fn search_hit(repo: &str, node: &Map<String, Value>) -> Value {
+    let field = |key: &str| node.get(key).cloned().unwrap_or(Value::Null);
+    json!({
+        "__typename": "PullRequest",
+        "number": field("number"),
+        "title": field("title"),
+        "createdAt": field("createdAt"),
+        "repository": { "nameWithOwner": repo },
+        "headRefOid": field("headRefOid"),
+        "baseRefName": field("baseRefName"),
+        "isDraft": field("isDraft"),
+        "isCrossRepository": field("isCrossRepository"),
+        "author": field("author"),
+    })
 }
 
 fn is_pull(served: &super::Served, repo: &str, number: u64) -> bool {

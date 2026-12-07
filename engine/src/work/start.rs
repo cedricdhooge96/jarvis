@@ -607,6 +607,7 @@ pub(super) async fn read_request(
             n: Some(key.number),
             title: issue.title.clone(),
             fields: BoardFields::default(),
+            review: None,
         },
         issue: Some(issue),
     };

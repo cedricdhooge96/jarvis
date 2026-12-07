@@ -17,6 +17,7 @@ pub mod pr;
 mod probe;
 mod rating;
 pub mod repos;
+mod reviews;
 
 use std::fmt;
 use std::future::Future;

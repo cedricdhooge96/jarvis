@@ -1,0 +1,320 @@
+{
+  "graphql": "PrFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "web-app",
+        "number": 75
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_web_app_75",
+              "number": 75,
+              "title": "Show the export status on the dashboard",
+              "url": "https://github.com/acme/web-app/pull/75",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-12-06T15:02:11Z",
+              "updatedAt": "2026-12-06T15:02:11Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "7575757575757575757575757575757575757575",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 10,
+              "deletions": 2,
+              "headRefName": "teammate-b/change-75",
+              "isCrossRepository": true,
+              "headRepository": {
+                "nameWithOwner": "teammate-b/web-app"
+              },
+              "author": {
+                "__typename": "User",
+                "login": "teammate-b"
+              },
+              "body": "",
+              "closingIssuesReferences": {
+                "nodes": []
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-12-06T15:02:11Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "acme-demo",
+                      "id": "U_acme_demo"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-12-07T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "web-app",
+        "number": 76
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_web_app_76",
+              "number": 76,
+              "title": "Remove the old banner",
+              "url": "https://github.com/acme/web-app/pull/76",
+              "state": "CLOSED",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-12-06T10:00:00Z",
+              "updatedAt": "2026-12-06T10:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "7676767676767676767676767676767676767676",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 10,
+              "deletions": 2,
+              "headRefName": "teammate-a/change-76",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/web-app"
+              },
+              "author": {
+                "__typename": "User",
+                "login": "teammate-a"
+              },
+              "body": "",
+              "closingIssuesReferences": {
+                "nodes": []
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-12-06T10:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "acme-demo",
+                      "id": "U_acme_demo"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-12-07T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "web-app",
+        "number": 77
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_web_app_77",
+              "number": 77,
+              "title": "Rework the settings form",
+              "url": "https://github.com/acme/web-app/pull/77",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": true,
+              "createdAt": "2026-12-05T11:20:00Z",
+              "updatedAt": "2026-12-05T11:20:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "7777777777777777777777777777777777777777",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 10,
+              "deletions": 2,
+              "headRefName": "teammate-a/change-77",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/web-app"
+              },
+              "author": {
+                "__typename": "User",
+                "login": "teammate-a"
+              },
+              "body": "",
+              "closingIssuesReferences": {
+                "nodes": []
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-12-05T11:20:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "acme-demo",
+                      "id": "U_acme_demo"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-12-07T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

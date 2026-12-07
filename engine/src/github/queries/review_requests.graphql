@@ -1,0 +1,22 @@
+# One page of the open PRs that request the viewer's review, in every repository (the Review
+# desk). The search text is in the `query` variable, never in this text.
+query ReviewRequests($query: String!, $first: Int!, $after: String) {
+  search(type: ISSUE, query: $query, first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on PullRequest {
+        number
+        title
+        createdAt
+        repository { nameWithOwner }
+        headRefOid
+        baseRefName
+        isDraft
+        isCrossRepository
+        author { __typename login }
+      }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

@@ -107,6 +107,7 @@ pub(super) fn row(repo: &str, n: u32) -> Row {
         blockers: Vec::new(),
         labels: Vec::new(),
         unfinished: None,
+        review: None,
     }
 }
 

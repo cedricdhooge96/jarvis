@@ -1,0 +1,320 @@
+{
+  "graphql": "PrFacts",
+  "responses": [
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "number": 480
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_api_480",
+              "number": 480,
+              "title": "Bump lodash from 4.17.20 to 4.17.21",
+              "url": "https://github.com/acme/api/pull/480",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-12-07T09:10:39Z",
+              "updatedAt": "2026-12-07T09:10:39Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "4848484848484848484848484848484848484848",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 10,
+              "deletions": 2,
+              "headRefName": "dependabot/change-480",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/api"
+              },
+              "author": {
+                "__typename": "Bot",
+                "login": "dependabot"
+              },
+              "body": "",
+              "closingIssuesReferences": {
+                "nodes": []
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-12-07T09:10:39Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "acme-demo",
+                      "id": "U_acme_demo"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-12-07T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "number": 482
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_api_482",
+              "number": 482,
+              "title": "Add retry to the export job",
+              "url": "https://github.com/acme/api/pull/482",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-12-07T08:43:16Z",
+              "updatedAt": "2026-12-07T08:43:16Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 10,
+              "deletions": 2,
+              "headRefName": "teammate-a/change-482",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/api"
+              },
+              "author": {
+                "__typename": "User",
+                "login": "teammate-a"
+              },
+              "body": "",
+              "closingIssuesReferences": {
+                "nodes": []
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-12-07T08:43:16Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "acme-demo",
+                      "id": "U_acme_demo"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-12-07T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    },
+    {
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "number": 483
+      },
+      "body": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "id": "PR_acme_api_483",
+              "number": 483,
+              "title": "Log the export's size",
+              "url": "https://github.com/acme/api/pull/483",
+              "state": "OPEN",
+              "mergedAt": null,
+              "isDraft": false,
+              "createdAt": "2026-12-07T08:00:00Z",
+              "updatedAt": "2026-12-07T08:00:00Z",
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "BLOCKED",
+              "headRefOid": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+              "baseRefName": "main",
+              "changedFiles": 1,
+              "additions": 10,
+              "deletions": 2,
+              "headRefName": "teammate-a/change-483",
+              "isCrossRepository": false,
+              "headRepository": {
+                "nameWithOwner": "acme/api"
+              },
+              "author": {
+                "__typename": "User",
+                "login": "teammate-a"
+              },
+              "body": "",
+              "closingIssuesReferences": {
+                "nodes": []
+              },
+              "repository": {
+                "squashMergeAllowed": true,
+                "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": false
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "committedDate": "2026-12-07T08:00:00Z",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "build",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "latestReviews": {
+                "nodes": []
+              },
+              "reviewRequests": {
+                "nodes": [
+                  {
+                    "requestedReviewer": {
+                      "__typename": "User",
+                      "login": "reviewer-a",
+                      "id": "U_reviewer_a"
+                    }
+                  }
+                ]
+              },
+              "reviewThreads": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "comments": {
+                "nodes": []
+              }
+            }
+          },
+          "rateLimit": {
+            "cost": 1,
+            "limit": 5000,
+            "nodeCount": 100,
+            "remaining": 4999,
+            "resetAt": "2026-12-07T13:00:00Z",
+            "used": 1
+          }
+        }
+      }
+    }
+  ]
+}

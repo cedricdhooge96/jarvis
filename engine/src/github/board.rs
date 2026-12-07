@@ -7,6 +7,9 @@
 //! filter, a label, a search) goes in GraphQL `variables` or a REST query parameter, never in a
 //! query's text; `ReadIssues` is the one query with built text, and it adds numbers only.
 //!
+//! The Reviews source reads the review search (`reviews`, `ReviewRequests`): each PR that asks
+//! the user's review is a [`ScopeItem`] with its [`ReviewHit`], and no issue key.
+//!
 //! A read that fails for good is [`ReadError::Permanent`] (the start doc's `note`); a rate limit or an unreachable GitHub is [`ReadError::Wait`], to retry.
 //!
 //! On purpose:
@@ -24,6 +27,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use super::reviews::review_requests;
 use super::{
     GithubClient, GithubError, GraphqlData, GraphqlError, IssueData, WriteOutcome, issue_of,
     required, write_outcome,
@@ -49,7 +53,7 @@ const PROJECT_LIMIT: usize = 500;
 /// A repository scope reads at most this many issues (`gh issue list --limit 200`).
 const REPO_LIMIT: usize = 200;
 /// One page of a GraphQL connection or a REST list.
-const PAGE: usize = 100;
+pub(super) const PAGE: usize = 100;
 /// A REST list stops after this many pages, though each is full of pull requests.
 const REST_PAGES: u32 = 10;
 /// The issues one `ReadIssues` query asks for; a repository with more takes more queries.
@@ -131,6 +135,7 @@ impl ScopeItem {
             n: self.n,
             title: self.title.clone(),
             fields: self.fields.clone(),
+            review: self.review.clone(),
         }
     }
 
@@ -144,6 +149,18 @@ impl ScopeItem {
             repo: self.repo.clone()?,
             number: self.n?,
         })
+    }
+
+    /// The review search's PR `hit`, as the Item it makes.
+    pub(crate) fn review(hit: ReviewHit) -> Self {
+        Self {
+            item_id: None,
+            repo: Some(hit.repo.clone()),
+            n: Some(hit.n),
+            title: hit.title.clone(),
+            fields: BoardFields::default(),
+            review: Some(hit),
+        }
     }
 
     /// An issue's Item off a board.
@@ -225,9 +242,9 @@ pub async fn read_scope_as(
             })
             .collect::<Result<_, _>>()
             .map(off_board),
-        // The review search lands with Task 3c; until then the batch is refused before it
-        // reads (`workspace::reviews_batch_refusal`).
-        Source::Reviews {} => Ok(off_board(Vec::new())),
+        Source::Reviews {} => review_requests(client, &mut spent)
+            .await
+            .map(|hits| off_board(hits.into_iter().map(ScopeItem::review).collect())),
     }
 }
 

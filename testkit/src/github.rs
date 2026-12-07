@@ -18,6 +18,7 @@
 //! | `ReadRatingFacts` | `owner`, `name`, `number`, `withProject` | `repository { defaultBranchRef { name } issue { number url title body issueType { name } state comments(last: 100) { nodes { author { __typename login } body } } parent { number title body url } blockedBy(first: 20) { ... } closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { url state isDraft headRefName headRepository { nameWithOwner } number title body files(first: 100) { nodes { path additions deletions } } } } projectItems(first: 20) @include(if: $withProject) { nodes { project { id } fieldValues(first: 50) { ... } } } } }`: the default branch `main` and each linked PR's `headRepository` the issue's own repository unless the fixture gives one (a fork's, or `null`; Ruling R44), the blockers as `ReadIssues` selects them, each PR with its number (PR 42 of issue 19 with its title, body and files) and the field values as `ProjectItems` does; a bot author is `{__typename: Bot, login: github-actions}` (no `[bot]` suffix, as on GitHub); `withProject: false` answers without `projectItems`; issue 24 is `issue: null` with a `NOT_FOUND` entry in `errors` (the token cannot see it) |
 //! | `EpicTree` | `owner`, `name`, `number` | `repository.issue { number title state repository { nameWithOwner } subIssues(first: 50) { pageInfo { hasNextPage } nodes { ... } } }` (one level since issue #133); issue 200 has more than 50 sub-issues (`hasNextPage: true`) |
 //! | `PickIssues` | `query`, `first` | `search(type: ISSUE, query: $query, first: $first) { issueCount nodes { __typename ... on Issue { number title repository { nameWithOwner } labels { nodes { name } } assignees(first: 1) { nodes { login } } } } }` (user-flow P3 Task 8): computed over the served `ReadIssues` issues (a created one too) of the query's `repo:`, newest first: `is:open`, `assignee:@me` (the fake's viewer), `label:` and `milestone:` (quoted or one word) filter, every other word must be in the title; at most `first` nodes, `issueCount` all the matches |
+//! | `ReviewRequests` | `query`, `first`, `after` | `search(type: ISSUE, query: $query, first: $first, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { __typename ... on PullRequest { number title createdAt repository { nameWithOwner } headRefOid baseRefName isDraft isCrossRepository author { __typename login } } } }` (the Review desk): computed from the served PRs (`PrFacts`, `fixtures/github-reviews/`), as `PickIssues` is from the served issues: each open PR whose `reviewRequests` name the fake's viewer, newest `createdAt` first, a node's missing `title` or `author` `null`; a review by the viewer drops the request (`add_review`), so the PR leaves the search. The search text is not read; `fixtures/github/search-review-requests.graphql.json` is the real shape (Task 2 Step 4, made anonymous), the parser's golden case, and is never answered |
 //! | `SearchIssues` | `query`, `after` | `search(type: ISSUE) { issueCount pageInfo { hasNextPage endCursor } nodes { __typename ... on Issue { number title state url repository { nameWithOwner } } } }` |
 //! | `ProbeProject`, `ProbeIssues` | as `ProjectItems`, `ReadIssues` | the same fixtures' answers: the probe selects a subset of their data in the same shape (Ruling B-T10c), so a control, an edit or a `MoveStatus` shows in the probe too |
 //! | `MoveStatus` | `projectId`, `itemId`, `fieldId`, `optionId` | the mutation `updateProjectV2ItemFieldValue(input: {projectId, itemId, fieldId, value: {singleSelectOptionId: $optionId}}) { projectV2Item { id } }`: applied to the served `ProjectItems` pages, so the next read sees the new Status, and then recorded in [`FakeGithub::mutations`]. An unknown id is a `NOT_FOUND` error, and not recorded |
@@ -158,6 +159,18 @@ pub fn prs_fixtures_dir() -> PathBuf {
         .join("..")
         .join("fixtures")
         .join("github-prs")
+}
+
+/// The folder of the Review desk's PRs, `fixtures/github-reviews/`: the `PrFacts` nodes of
+/// `acme/api` and `acme/web-app` the review search (`ReviewRequests`) is computed from, apart
+/// from [`fixtures_dir`] so no other test's PR numbers move. Serve it with
+/// [`FakeGithub::serve_dir`].
+#[must_use]
+pub fn reviews_fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("fixtures")
+        .join("github-reviews")
 }
 
 /// One file of `fixtures/github/`, parsed: for tests that read a fixture the fake does not serve.

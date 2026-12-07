@@ -16,6 +16,11 @@
 //! never wake it; so is the `updatedAt` move of an issue it commented on (a Research
 //! report, [`PollWork::Comment`]).
 //!
+//! A Reviews batch's probe is its search (the Review desk): its reaction takes the probe's hits
+//! as the scope, reads no issue, and keeps the row of a PR one read missed. A review line one
+//! complete read does not list stays in the baseline for one more (`keep_missed_reviews`), and
+//! a read of the PR lines alone keeps the last search's lines.
+//!
 //! Between probes it does the work the Run hands it on its channel ([`PollWork`]: the read
 //! of a Research Item's issue comments, its report comment and its issues, the claim before a first start
 //! (spec §9.1: the assign, its viewer read once per Run, and the card's move to in progress),
@@ -82,6 +87,7 @@ use crate::domain::pr_facts::{PrFacts, PrRead, facts_of};
 use crate::domain::pr_merge::{self, MergeOrder, MergeOutcome, Recheck};
 use crate::domain::repo_setup::ResolvedSetup;
 use crate::domain::research;
+use crate::domain::review_items::ReviewHit;
 use crate::domain::{
     Begin, BoardChange, BoardContext, BoardEntry, BoardIds, BoardProbe, BoardRead, CallKind,
     GithubState, GoneAs, HoldMove, HoldOutcome, Issue, IssueKey, IssueState, ItemId, NoCardToMove,
@@ -988,6 +994,8 @@ impl Poll {
         probe.keep_pulls(&before, |item, number| {
             failed.contains(&(item.clone(), number))
         });
+        // No search ran: the review lines are the last search's, so none reads as gone.
+        probe.keep_reviews(&before);
         let moved = probe_diff(&before, &probe).pulls;
         self.queue_pulls(&followed, &moved);
         self.baseline = Some(probe);
@@ -2331,6 +2339,12 @@ impl Poll {
         let pulls: Vec<PrKey> = followed.values().cloned().collect();
         let probed = probe_with_pulls(&self.github, &self.scope, &held, &pulls).await?;
         let mut probe = probed.probe;
+        let hits = probed.reviews;
+        // Every baseline this tick makes holds a once-missed review line: only a second
+        // complete read in a row that does not list a PR puts it in the gone lines.
+        if let Some(baseline) = &self.baseline {
+            probe.keep_missed_reviews(baseline);
+        }
         if !probed.unread.is_empty() {
             for (repo, error) in &probed.unread {
                 tracing::warn!(
@@ -2372,7 +2386,7 @@ impl Poll {
             self.baseline = Some(probe);
             return Ok(WorkOutcome::Probed { at });
         }
-        let reaction = self.react(at.clone(), &diff, &probe).await;
+        let reaction = self.react(at.clone(), &diff, &probe, hits).await;
         // A reaction that went through, or that would fail again, read them: a wait keeps them.
         if !matches!(reaction, Err(ReadError::Wait(_))) {
             self.again.clear();
@@ -2432,8 +2446,13 @@ impl Poll {
         at: Timestamp,
         diff: &ProbeDiff,
         probe: &BoardProbe,
+        hits: Vec<ReviewHit>,
     ) -> Result<BoardChange, ReadError> {
-        let (mut items, board) = self.scope_items(diff, probe).await?;
+        let (mut items, board) = if matches!(self.scope, Source::Reviews {}) {
+            (review_scope(hits, &self.items, probe), None)
+        } else {
+            self.scope_items(diff, probe).await?
+        };
         let (issues, gone) = self.issues_after(diff, &items).await?;
         let rows = self.rows(&entries_of(&items, &issues));
         let hashes = self.hashes(&diff.changed, &rows, board.as_ref()).await?;
@@ -2642,6 +2661,29 @@ impl Poll {
     }
 }
 
+/// The Reviews batch's scope after a probe: its search's `hits`, and each PR of the last scope
+/// (`last`) whose line the probe kept though this search did not list it (missed once): its
+/// review item keeps its row until a second read in a row misses it.
+fn review_scope(hits: Vec<ReviewHit>, last: &[ScopeItem], probe: &BoardProbe) -> Vec<ScopeItem> {
+    let mut items: Vec<ScopeItem> = hits.into_iter().map(ScopeItem::review).collect();
+    let listed: BTreeSet<(RepoName, u32)> = items
+        .iter()
+        .filter_map(|item| item.review.as_ref())
+        .map(|hit| (hit.repo.clone(), hit.n))
+        .collect();
+    let missed = last.iter().filter(|item| {
+        item.review.as_ref().is_some_and(|hit| {
+            !listed.contains(&(hit.repo.clone(), hit.n))
+                && probe.0.contains_key(&ProbeKey::Review {
+                    item: ItemId::of_issue(&hit.repo, hit.n),
+                    number: hit.n,
+                })
+        })
+    });
+    items.extend(missed.cloned());
+    items
+}
+
 /// What a poll before the board read comes to next.
 enum BeforeTheBoard<T> {
     /// Its interval passed.
@@ -2811,10 +2853,11 @@ mod tests {
 
     use super::{
         AiReviewer, AskAgain, BeforeTheBoard, PollWork, ReviewWrites, WriteOutcome, card_of,
-        next_before_the_board, own_comments, read_again,
+        next_before_the_board, own_comments, read_again, review_scope,
     };
     use crate::domain::hold::HoldOutcome;
     use crate::domain::probe::ProbeDiff;
+    use crate::domain::probe_diff;
     use crate::domain::{BoardFields, ItemId};
     use crate::domain::{BoardProbe, IssueKey, RepoName, ReviewerId, ThreadId, Timestamp};
     use crate::github::ScopeItem;
@@ -2902,6 +2945,46 @@ mod tests {
             Err(HoldOutcome::NoSuchStatus),
             "a Setup that names no board moves no card"
         );
+    }
+
+    fn review_hit(n: u32) -> crate::domain::review_items::ReviewHit {
+        crate::domain::review_items::ReviewHit {
+            repo: RepoName::new("acme/api").unwrap(),
+            n,
+            title: format!("PR {n}"),
+            created_at: Timestamp::new("2026-12-07T08:00:00Z").unwrap(),
+            head: "4".repeat(40),
+            base: "main".to_owned(),
+            draft: false,
+            head_in_fork: Some(false),
+            author: "teammate-a".to_owned(),
+            author_is_bot: false,
+        }
+    }
+
+    /// A PR one search missed keeps its row while another PR comes on the same tick: only a
+    /// second miss in a row takes it out, as its line in the baseline says.
+    #[test]
+    fn a_missed_review_keeps_its_row_when_another_pr_comes() {
+        let last = vec![ScopeItem::review(review_hit(482))];
+        let mut listed = BoardProbe::default();
+        listed.review(&review_hit(482));
+        let mut probe = BoardProbe::default();
+        probe.review(&review_hit(490));
+        probe.keep_missed_reviews(&listed);
+        let diff = probe_diff(&listed, &probe);
+        assert_eq!(diff.reviews.added.len(), 1, "{diff:?}");
+
+        let items = review_scope(vec![review_hit(490)], &last, &probe);
+        let numbers: Vec<u32> = items.iter().filter_map(|item| item.n).collect();
+        assert_eq!(numbers, [490, 482]);
+
+        let mut second = BoardProbe::default();
+        second.review(&review_hit(490));
+        second.keep_missed_reviews(&probe);
+        let items = review_scope(vec![review_hit(490)], &items, &second);
+        let numbers: Vec<u32> = items.iter().filter_map(|item| item.n).collect();
+        assert_eq!(numbers, [490]);
     }
 
     fn scope_item(number: u32) -> ScopeItem {

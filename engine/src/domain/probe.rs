@@ -7,6 +7,13 @@
 //! change is its Item's. The line holds `updatedAt` on purpose: it moves
 //! on a body or a comment, and only a different text hash then rates the Item again.
 //!
+//! The review search (the Review desk) has one line per PR that requests the user's review,
+//! [`ProbeKey::Review`], its head and draft state, never an `updatedAt`. A line one complete read
+//! does not list stays in the baseline for one more ([`BoardProbe::keep_missed_reviews`]), so
+//! only a second miss in a row is in [`ReviewLines::gone`]: a lagging search index withdraws
+//! nothing. A PR that left the search after the user's verdict and comes back is a new request
+//! ([`listed_again`]).
+//!
 //! What a change commits is `rules`'; [`BoardChange`] is the poll's reaction, as data.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +26,7 @@ use super::ids::{ItemId, RepoName, Timestamp};
 use super::item::Item;
 use super::pr_facts::Mergeable;
 use super::rating::TextHash;
+use super::review_items::{RequestedReview, ReviewHit};
 
 /// The `next` of an Item whose issue closed and left the scope.
 pub(crate) const GONE_CLOSED: &str = "closed";
@@ -53,6 +61,14 @@ pub enum ProbeKey {
         /// Its PR's number.
         number: u32,
     },
+    /// The PR `number` the review search lists, for the review item `item` it makes. Its own
+    /// key, never an [`IssueKey`]: a PR's number read as an issue answers `NOT_FOUND`.
+    Review {
+        /// The review item.
+        item: ItemId,
+        /// The PR's number.
+        number: u32,
+    },
 }
 
 /// What a probe saw of one key.
@@ -62,6 +78,16 @@ pub struct ProbeLine {
     pub status: Option<String>,
     /// When the issue last changed, when the probe reads it.
     pub updated_at: Option<Timestamp>,
+    /// A review line the last complete read did not list, kept for one more read
+    /// ([`BoardProbe::keep_missed_reviews`]); no part of what the line says.
+    pub missed: bool,
+}
+
+impl ProbeLine {
+    /// Whether the two lines say the same: the miss mark aside.
+    fn says_the_same(&self, other: &Self) -> bool {
+        self.status == other.status && self.updated_at == other.updated_at
+    }
 }
 
 /// What one `ProbePulls` read saw of one followed PR: what moves when the PR's facts may have
@@ -92,8 +118,64 @@ pub struct BoardProbe(pub BTreeMap<ProbeKey, ProbeLine>);
 impl BoardProbe {
     /// Adds the line of the Item `key`.
     pub fn item(&mut self, key: IssueKey, status: Option<String>, updated_at: Option<Timestamp>) {
+        self.0.insert(
+            ProbeKey::Item(key),
+            ProbeLine {
+                status,
+                updated_at,
+                missed: false,
+            },
+        );
+    }
+
+    /// Adds the line of the review search's PR `hit`: its head and whether it is a draft. A
+    /// title, a comment or a time is no change of it (the search reads no `updatedAt`); a
+    /// push is, and a draft marked ready is, which gives the PR its row.
+    pub fn review(&mut self, hit: &ReviewHit) {
+        let draft = if hit.draft { "draft" } else { "ready" };
+        self.0.insert(
+            ProbeKey::Review {
+                item: ItemId::of_issue(&hit.repo, hit.n),
+                number: hit.n,
+            },
+            ProbeLine {
+                status: Some(format!("{} {draft}", hit.head)),
+                updated_at: None,
+                missed: false,
+            },
+        );
+    }
+
+    /// Keeps each review line of `last` (the baseline) that this complete read does not list
+    /// and `last` had listed, marked missed: only a second miss in a row lets it go. A
+    /// search's index can lag a moment; a request is withdrawn on two reads, never on one.
+    pub(crate) fn keep_missed_reviews(&mut self, last: &Self) {
+        let missed: Vec<(ProbeKey, ProbeLine)> = last
+            .0
+            .iter()
+            .filter(|(key, line)| {
+                matches!(key, ProbeKey::Review { .. }) && !line.missed && !self.0.contains_key(key)
+            })
+            .map(|(key, line)| {
+                let mut kept = line.clone();
+                kept.missed = true;
+                (key.clone(), kept)
+            })
+            .collect();
+        self.0.extend(missed);
+    }
+
+    /// Takes the review lines of `last` in place of this probe's: a read that does not
+    /// search (the PR lines alone) keeps what the last search saw.
+    pub(crate) fn keep_reviews(&mut self, last: &Self) {
         self.0
-            .insert(ProbeKey::Item(key), ProbeLine { status, updated_at });
+            .retain(|key, _| !matches!(key, ProbeKey::Review { .. }));
+        self.0.extend(
+            last.0
+                .iter()
+                .filter(|(key, _)| matches!(key, ProbeKey::Review { .. }))
+                .map(|(key, line)| (key.clone(), line.clone())),
+        );
     }
 
     /// Replaces the blocker lines of the held Item `item` with `blockers`, each with its state.
@@ -117,6 +199,7 @@ impl BoardProbe {
                 ProbeLine {
                     status: Some(status.to_owned()),
                     updated_at: None,
+                    missed: false,
                 },
             );
         }
@@ -166,6 +249,7 @@ impl BoardProbe {
                     line.head_oid
                 )),
                 updated_at: Some(line.updated_at.clone()),
+                missed: false,
             },
         );
     }
@@ -188,7 +272,15 @@ impl BoardProbe {
     fn items(&self) -> impl Iterator<Item = &IssueKey> {
         self.0.keys().filter_map(|key| match key {
             ProbeKey::Item(item) => Some(item),
-            ProbeKey::Blocker { .. } | ProbeKey::Pull { .. } => None,
+            ProbeKey::Blocker { .. } | ProbeKey::Pull { .. } | ProbeKey::Review { .. } => None,
+        })
+    }
+
+    /// The review items the probe saw.
+    fn reviews(&self) -> impl Iterator<Item = &ItemId> {
+        self.0.keys().filter_map(|key| match key {
+            ProbeKey::Review { item, .. } => Some(item),
+            ProbeKey::Item(_) | ProbeKey::Blocker { .. } | ProbeKey::Pull { .. } => None,
         })
     }
 }
@@ -205,6 +297,29 @@ pub struct ProbeDiff {
     /// The followed PRs whose line is new or differs (Plan 3A): each a facts read, never a
     /// change of the board. A line that went names nothing.
     pub pulls: Vec<(ItemId, u32)>,
+    /// The review search's lines that came, moved or went, by review item: kept apart from
+    /// the issues, which a change reads as issues.
+    pub reviews: ReviewLines,
+}
+
+/// What changed in the review search's lines between two probes, each review item once, in
+/// key order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewLines {
+    /// The PRs the search lists that the last probe did not.
+    pub added: Vec<ItemId>,
+    /// The PRs whose head or draft state moved.
+    pub changed: Vec<ItemId>,
+    /// The PRs two complete reads in a row did not list.
+    pub gone: Vec<ItemId>,
+}
+
+impl ReviewLines {
+    /// Whether no review line came, moved or went.
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.changed.is_empty() && self.gone.is_empty()
+    }
 }
 
 impl ProbeDiff {
@@ -235,7 +350,10 @@ impl ProbeDiff {
     /// (a pushed head reads that PR, it does not read the board again).
     #[must_use]
     pub(crate) fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.changed.is_empty() && self.gone.is_empty()
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.gone.is_empty()
+            && self.reviews.is_empty()
     }
 }
 
@@ -247,7 +365,10 @@ impl ProbeDiff {
 pub fn probe_diff(before: &BoardProbe, after: &BoardProbe) -> ProbeDiff {
     let was: BTreeSet<&IssueKey> = before.items().collect();
     let now: BTreeSet<&IssueKey> = after.items().collect();
-    let differs = |key: &ProbeKey| before.0.get(key) != after.0.get(key);
+    let differs = |key: &ProbeKey| match (before.0.get(key), after.0.get(key)) {
+        (Some(was), Some(now)) => !was.says_the_same(now),
+        (was, now) => was.is_some() || now.is_some(),
+    };
     let changed: BTreeSet<&IssueKey> = before
         .0
         .keys()
@@ -255,7 +376,7 @@ pub fn probe_diff(before: &BoardProbe, after: &BoardProbe) -> ProbeDiff {
         .filter(|key| differs(key))
         .filter_map(|key| match key {
             ProbeKey::Item(item) | ProbeKey::Blocker { item, .. } => Some(item),
-            ProbeKey::Pull { .. } => None,
+            ProbeKey::Pull { .. } | ProbeKey::Review { .. } => None,
         })
         .filter(|item| was.contains(item) && now.contains(item))
         .collect();
@@ -265,7 +386,7 @@ pub fn probe_diff(before: &BoardProbe, after: &BoardProbe) -> ProbeDiff {
         .filter(|key| differs(key))
         .filter_map(|key| match key {
             ProbeKey::Pull { item, number } => Some((item.clone(), *number)),
-            ProbeKey::Item(_) | ProbeKey::Blocker { .. } => None,
+            ProbeKey::Item(_) | ProbeKey::Blocker { .. } | ProbeKey::Review { .. } => None,
         })
         .collect();
     ProbeDiff {
@@ -273,7 +394,43 @@ pub fn probe_diff(before: &BoardProbe, after: &BoardProbe) -> ProbeDiff {
         changed: changed.into_iter().cloned().collect(),
         gone: was.difference(&now).map(|key| (*key).clone()).collect(),
         pulls,
+        reviews: review_lines(before, after),
     }
+}
+
+/// The review lines that came, moved or went from `before` to `after`. A missed line the
+/// poller kept is in both, so it went nowhere.
+fn review_lines(before: &BoardProbe, after: &BoardProbe) -> ReviewLines {
+    let was: BTreeSet<&ItemId> = before.reviews().collect();
+    let now: BTreeSet<&ItemId> = after.reviews().collect();
+    let changed = after
+        .0
+        .iter()
+        .filter_map(|(key, line)| match key {
+            ProbeKey::Review { item, .. } => before
+                .0
+                .get(key)
+                .filter(|was| !was.says_the_same(line))
+                .map(|_| item.clone()),
+            ProbeKey::Item(_) | ProbeKey::Blocker { .. } | ProbeKey::Pull { .. } => None,
+        })
+        .collect();
+    ReviewLines {
+        added: now.difference(&was).map(|item| (*item).clone()).collect(),
+        changed,
+        gone: was.difference(&now).map(|item| (*item).clone()).collect(),
+    }
+}
+
+/// The search lists the review item's PR (again). A PR that left the search after the user's
+/// verdict and is back was asked again: a new request, one round up. A listing that never went
+/// away, or a PR that left with no verdict, is the same request: comparing times would take a
+/// late search index after the verdict for a new request.
+pub(crate) fn listed_again(review: &mut RequestedReview) {
+    if review.unlisted && review.verdict.is_some() {
+        review.request = review.request.saturating_add(1);
+    }
+    review.unlisted = false;
 }
 
 /// A PR the Run follows: its repository and number, and its Item.
@@ -402,6 +559,7 @@ mod tests {
             changed: keys(&["acme/demo#22"]),
             gone: keys(&["acme/demo#9"]),
             pulls: Vec::new(),
+            reviews: super::ReviewLines::default(),
         };
         let scope = keys(&[
             "acme/demo#10",
@@ -791,5 +949,163 @@ mod tests {
             (key.repo.as_str(), key.number, &key.item),
             ("acme/demo", 120, &id)
         );
+    }
+
+    /// The review search's lines (the Review desk): the poller's count of a PR that left the
+    /// search, and what a return means.
+    mod reviews {
+        use super::super::{BoardProbe, ProbeKey, listed_again, probe_diff};
+        use crate::domain::review_items::{RequestedReview, ReviewHit, SentVerdict};
+        use crate::domain::review_write::ReviewEvent;
+        use crate::domain::{ItemId, RepoName, Timestamp};
+
+        const HEAD: &str = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
+
+        fn hit(head: &str) -> ReviewHit {
+            ReviewHit {
+                repo: RepoName::new("acme/api").unwrap(),
+                n: 482,
+                title: "Add retry to the export job".to_owned(),
+                created_at: Timestamp::new("2026-12-07T08:43:16Z").unwrap(),
+                head: head.to_owned(),
+                base: "main".to_owned(),
+                draft: false,
+                head_in_fork: Some(false),
+                author: "teammate-a".to_owned(),
+                author_is_bot: false,
+            }
+        }
+
+        fn listing(hits: &[ReviewHit]) -> BoardProbe {
+            let mut probe = BoardProbe::default();
+            for hit in hits {
+                probe.review(hit);
+            }
+            probe
+        }
+
+        /// One complete read as the poller takes it: what the last one listed and this one does
+        /// not stays for one more read.
+        fn read(last: &BoardProbe, hits: &[ReviewHit]) -> BoardProbe {
+            let mut probe = listing(hits);
+            probe.keep_missed_reviews(last);
+            probe
+        }
+
+        fn id() -> ItemId {
+            ItemId::new("acme-api-482").unwrap()
+        }
+
+        fn reviewed() -> RequestedReview {
+            let mut review = RequestedReview::of_hit(&hit(HEAD));
+            review.verdict = Some(SentVerdict {
+                event: ReviewEvent::Approve,
+                commit: HEAD.to_owned(),
+                at: Timestamp::new("2026-12-07T09:00:00Z").unwrap(),
+                on_github: false,
+            });
+            review
+        }
+
+        /// A search can miss a PR once (its index lags): only the second complete read in a
+        /// row that does not list it puts it in the diff's gone lines.
+        #[test]
+        fn a_review_line_is_gone_at_the_second_complete_read() {
+            let listed = listing(&[hit(HEAD)]);
+            let first = read(&listed, &[]);
+            let diff = probe_diff(&listed, &first);
+            assert!(diff.reviews.gone.is_empty(), "{diff:?}");
+            assert!(diff.is_empty(), "one miss is no change: {diff:?}");
+            assert!(first.0.contains_key(&ProbeKey::Review {
+                item: id(),
+                number: 482
+            }));
+
+            let second = read(&first, &[]);
+            let diff = probe_diff(&first, &second);
+            assert_eq!(diff.reviews.gone, [id()]);
+            assert!(!diff.is_empty());
+        }
+
+        /// A miss and a return is no new listing: the line never left the baseline.
+        #[test]
+        fn a_line_missed_once_and_back_is_no_change() {
+            let listed = listing(&[hit(HEAD)]);
+            let missed = read(&listed, &[]);
+            let back = read(&missed, &[hit(HEAD)]);
+            let diff = probe_diff(&missed, &back);
+            assert!(diff.is_empty(), "{diff:?}");
+        }
+
+        /// The line is the head and the draft state: a title, a comment or another time moves
+        /// nothing (the search reads no `updatedAt`); a push does.
+        #[test]
+        fn a_review_lines_updated_at_is_no_change() {
+            let listed = listing(&[hit(HEAD)]);
+            let line = &listed.0[&ProbeKey::Review {
+                item: id(),
+                number: 482,
+            }];
+            assert_eq!(line.updated_at, None);
+            let mut renamed = hit(HEAD);
+            renamed.title = "Add retry and backoff to the export job".to_owned();
+            renamed.created_at = Timestamp::new("2026-12-07T10:00:00Z").unwrap();
+            assert!(probe_diff(&listed, &read(&listed, &[renamed])).is_empty());
+
+            let pushed = hit("0000000000000000000000000000000000000009");
+            let diff = probe_diff(&listed, &read(&listed, &[pushed]));
+            assert_eq!(diff.reviews.changed, [id()]);
+            let mut ready = hit(HEAD);
+            ready.draft = true;
+            let diff = probe_diff(&listed, &read(&listed, &[ready]));
+            assert_eq!(diff.reviews.changed, [id()]);
+        }
+
+        /// The user's verdict drops the request and the PR leaves the search; a new request
+        /// brings it back: the return is a new request.
+        #[test]
+        fn a_return_after_the_verdict_is_a_new_request() {
+            let mut review = reviewed();
+            let listed = listing(&[hit(HEAD)]);
+            let missed = read(&listed, &[]);
+            let gone = read(&missed, &[]);
+            let diff = probe_diff(&missed, &gone);
+            assert_eq!(diff.reviews.gone, [id()]);
+            // What the rules mark on the item whose line went (Task 4).
+            review.unlisted = true;
+
+            let back = read(&gone, &[hit(HEAD)]);
+            let diff = probe_diff(&gone, &back);
+            assert_eq!(diff.reviews.added, [id()]);
+            listed_again(&mut review);
+
+            assert_eq!(review.request, 1);
+            assert!(!review.unlisted);
+        }
+
+        /// A search that lists the PR on after the verdict (a late index) asks nothing new:
+        /// the listing never went away.
+        #[test]
+        fn a_listing_that_never_went_away_is_no_new_request() {
+            let mut review = reviewed();
+            let listed = listing(&[hit(HEAD)]);
+            let again = read(&listed, &[hit(HEAD)]);
+            assert!(probe_diff(&listed, &again).is_empty());
+
+            listed_again(&mut review);
+
+            assert_eq!(review.request, 0);
+        }
+
+        /// A PR that left the search with no verdict of the user and came back is the same
+        /// request: nothing was answered.
+        #[test]
+        fn a_return_with_no_verdict_is_the_same_request() {
+            let mut review = RequestedReview::of_hit(&hit(HEAD));
+            review.unlisted = true;
+            listed_again(&mut review);
+            assert_eq!(review.request, 0);
+            assert!(!review.unlisted);
+        }
     }
 }

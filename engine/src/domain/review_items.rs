@@ -117,6 +117,42 @@ pub struct RequestedReview {
     pub unlisted: bool,
 }
 
+impl RequestedReview {
+    /// The request as the search found it: nothing read, nothing sent, the first round.
+    #[must_use]
+    pub(crate) fn of_hit(hit: &ReviewHit) -> Self {
+        Self {
+            author: hit.author.clone(),
+            author_is_bot: hit.author_is_bot,
+            created_at: hit.created_at.clone(),
+            head: hit.head.clone(),
+            base: hit.base.clone(),
+            draft: hit.draft,
+            head_in_fork: hit.head_in_fork,
+            request: 0,
+            started: None,
+            changes: None,
+            read: None,
+            lane_out_by_you: false,
+            verdict: None,
+            approved_head: None,
+            pending_send: None,
+            deep: None,
+            taken_over: None,
+            unlisted: false,
+        }
+    }
+
+    /// What a newer read (`newer`) says the PR is now: its head, base, draft and fork state.
+    /// Everything Jarvis read or the user sent stays, so a read of an older head stays one.
+    pub(crate) fn refresh(&mut self, newer: &Self) {
+        self.head.clone_from(&newer.head);
+        self.base.clone_from(&newer.base);
+        self.draft = newer.draft;
+        self.head_in_fork = newer.head_in_fork;
+    }
+}
+
 /// The Start that listed a review item: it ties the item to its review round.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -177,7 +177,7 @@ pub use item::{Class, Item, ItemNumber, SessionActivity, StartChoice};
 pub use merge::merge;
 pub use pr_merge::BranchDeletion;
 pub(crate) use probe::{BoardChange, GoneAs, ProbeDiff, PullLine, gone_as};
-pub use probe::{BoardProbe, PrKey, ProbeKey, probe_diff};
+pub use probe::{BoardProbe, PrKey, ProbeKey, ProbeLine, ReviewLines, probe_diff};
 pub(crate) use question::question_title;
 pub use question::{QaRun, QaRunResult, QaRunVerdict, QaTest};
 pub use question::{Question, StartRow, StartWait};

@@ -1,0 +1,219 @@
+//! The review search of the Review desk: the open PRs that request the user's review, in every
+//! repository, as [`ReviewHit`]s (`ReviewRequests`). The search text is a `variables` value.
+//!
+//! A search that did not read every page fails: an incomplete listing would read as PRs that
+//! left the search, and the poll counts a PR missing from two complete reads as a withdrawn
+//! request. A draft is kept here; the Class table gives it no row (`domain::board`).
+
+use serde::Deserialize;
+use serde_json::json;
+
+use super::GithubClient;
+use super::board::{Connection, PAGE, ReadError, Spent, first_error, graphql_as};
+use crate::domain::review_items::ReviewHit;
+use crate::domain::{Repository, Timestamp};
+
+const REVIEW_REQUESTS: &str = include_str!("queries/review_requests.graphql");
+
+/// The search text: every open PR, of a repository that is not archived, that asks the
+/// viewer (or one of the viewer's teams: GitHub resolves them, the engine does not know them).
+pub(crate) const REVIEW_SEARCH: &str = "is:pr is:open review-requested:@me archived:false";
+
+/// GitHub's search lists at most 1000 results: ten pages of [`PAGE`].
+const SEARCH_PAGES: usize = 10;
+
+/// GitHub's suffix of a bot's login in REST and on the web; GraphQL's `login` lacks it.
+const BOT_SUFFIX: &str = "[bot]";
+
+/// Every PR the review search lists, in GitHub's order; drafts too.
+///
+/// # Errors
+/// [`ReadError::Wait`] while GitHub is limited or unreachable, on any page;
+/// [`ReadError::Permanent`] when GitHub refuses the search, or it lists more than its 1000.
+pub(crate) async fn review_requests(
+    client: &GithubClient,
+    spent: &mut Spent,
+) -> Result<Vec<ReviewHit>, ReadError> {
+    let mut hits = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..SEARCH_PAGES {
+        let answer = graphql_as::<SearchData>(
+            client,
+            spent,
+            "ReviewRequests",
+            REVIEW_REQUESTS,
+            json!({ "query": REVIEW_SEARCH, "first": PAGE, "after": after }),
+        )
+        .await?;
+        let Some(data) = answer.data else {
+            return Err(ReadError::Permanent(first_error(&answer.errors, || {
+                "the review search answered nothing".to_owned()
+            })));
+        };
+        hits.extend(hits_of(data.search.nodes));
+        after = data.search.page_info.next();
+        if after.is_none() {
+            return Ok(hits);
+        }
+    }
+    Err(ReadError::Permanent(
+        "more PRs request your review than GitHub's search lists".to_owned(),
+    ))
+}
+
+/// The PRs of one page: a node that is no PR (an issue, one the token cannot see) is dropped.
+fn hits_of(nodes: Vec<Option<SearchNode>>) -> impl Iterator<Item = ReviewHit> {
+    nodes.into_iter().flatten().filter_map(|node| match node {
+        SearchNode::PullRequest(pr) => Some(pr.into_hit()),
+        SearchNode::Other => None,
+    })
+}
+
+#[derive(Deserialize)]
+struct SearchData {
+    search: Connection<Option<SearchNode>>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum SearchNode {
+    PullRequest(Box<SearchPr>),
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchPr {
+    number: u32,
+    #[serde(default)]
+    title: Option<String>,
+    created_at: Timestamp,
+    repository: Repository,
+    head_ref_oid: String,
+    base_ref_name: String,
+    is_draft: bool,
+    #[serde(default)]
+    is_cross_repository: Option<bool>,
+    #[serde(default)]
+    author: Option<Author>,
+}
+
+#[derive(Deserialize)]
+struct Author {
+    #[serde(rename = "__typename")]
+    typename: String,
+    login: String,
+}
+
+/// GitHub's login of a user whose account is gone.
+const GHOST: &str = "ghost";
+
+impl SearchPr {
+    fn into_hit(self) -> ReviewHit {
+        let is_bot = self
+            .author
+            .as_ref()
+            .is_some_and(|author| author.typename == "Bot");
+        let login = self
+            .author
+            .map_or_else(|| GHOST.to_owned(), |author| author.login);
+        // The suffix makes the login the one REST and the trusted-bot list name.
+        let author = if is_bot && !login.ends_with(BOT_SUFFIX) {
+            format!("{login}{BOT_SUFFIX}")
+        } else {
+            login
+        };
+        ReviewHit {
+            repo: self.repository.name_with_owner,
+            n: self.number,
+            title: self.title.unwrap_or_default(),
+            created_at: self.created_at,
+            head: self.head_ref_oid,
+            base: self.base_ref_name,
+            draft: self.is_draft,
+            head_in_fork: self.is_cross_repository,
+            author,
+            author_is_bot: is_bot,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::{SearchData, hits_of};
+    use crate::domain::review_items::ReviewHit;
+
+    const GOLDEN: &str =
+        include_str!("../../../fixtures/github/search-review-requests.graphql.json");
+
+    /// A hit's repository, number, author, bot, draft and fork state.
+    type Seen<'a> = (String, u32, &'a str, bool, bool, Option<bool>);
+
+    fn golden_hits() -> Vec<ReviewHit> {
+        let envelope: Value = serde_json::from_str(GOLDEN).unwrap();
+        let data: SearchData =
+            serde_json::from_value(envelope["responses"][0]["body"]["data"].clone()).unwrap();
+        hits_of(data.search.nodes).collect()
+    }
+
+    /// The shape GitHub answered (Task 2 Step 4, made anonymous): a bot's login gains `[bot]`,
+    /// an issue node is dropped, a draft and a fork's PR are kept with what they are.
+    #[test]
+    fn the_recorded_search_reads_as_hits() {
+        let hits = golden_hits();
+        let seen: Vec<Seen<'_>> = hits
+            .iter()
+            .map(|hit| {
+                (
+                    hit.repo.as_str().to_owned(),
+                    hit.n,
+                    hit.author.as_str(),
+                    hit.author_is_bot,
+                    hit.draft,
+                    hit.head_in_fork,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "acme/api".to_owned(),
+                    480,
+                    "dependabot[bot]",
+                    true,
+                    false,
+                    Some(false)
+                ),
+                (
+                    "acme/api".to_owned(),
+                    482,
+                    "teammate-a",
+                    false,
+                    false,
+                    Some(false)
+                ),
+                (
+                    "acme/web-app".to_owned(),
+                    75,
+                    "teammate-b",
+                    false,
+                    false,
+                    Some(true)
+                ),
+                (
+                    "acme/web-app".to_owned(),
+                    77,
+                    "teammate-a",
+                    false,
+                    true,
+                    Some(false)
+                ),
+            ]
+        );
+        assert!(hits.iter().all(|hit| hit.head.len() == 40));
+    }
+}

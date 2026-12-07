@@ -322,6 +322,14 @@ impl FlowId {
         "brainstorm",
     ];
 
+    /// Review request: the flow every review item takes (the Review desk). A valid id ahead of
+    /// its flow, which is not in [`Self::BUILT_IN`] until it lands: a stored review item must
+    /// read back, and no rule resolves it before then.
+    #[must_use]
+    pub fn review_request() -> Self {
+        Self(super::flow::REVIEW_REQUEST_FLOW.to_owned())
+    }
+
     /// Feature: the flow every Item takes until a proposal says otherwise.
     #[must_use]
     pub fn feature() -> Self {
@@ -384,7 +392,10 @@ fn minted_form(text: &str, letter: char) -> bool {
 }
 
 fn check_flow_id(text: &str) -> Result<(), IdError> {
-    if FlowId::BUILT_IN.contains(&text) || minted_form(text, 'f') {
+    if FlowId::BUILT_IN.contains(&text)
+        || text == super::flow::REVIEW_REQUEST_FLOW
+        || minted_form(text, 'f')
+    {
         Ok(())
     } else {
         Err(IdError::BadFlow(text.to_owned()))
