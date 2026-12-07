@@ -4,16 +4,25 @@
 //! A search that did not read every page fails: an incomplete listing would read as PRs that
 //! left the search, and the poll counts a PR missing from two complete reads as a withdrawn
 //! request. A draft is kept here; the Class table gives it no row (`domain::board`).
+//!
+//! One PR's read for a review item ([`pr_files`], [`pr_input`], `ReviewPrInput`): what the
+//! change facts and the quick read are made from. A commit is GitHub's signed one for its author
+//! only when GitHub says the signature is valid and GitHub made it: an author name or email is a
+//! field any person with push access sets. A label list longer than one page fails the read: a
+//! security label it did not hold must not read as none.
 
 use serde::Deserialize;
 use serde_json::json;
 
 use super::GithubClient;
-use super::board::{Connection, PAGE, ReadError, Spent, first_error, graphql_as};
+use super::board::{Connection, PAGE, ReadError, Spent, first_error, graphql_as, halves};
+use crate::domain::change_facts::{ChangeType, ChangedFile, PrCommit, PrFiles};
+use crate::domain::pr_facts::{CheckCounts, CommitNode, check_counts};
 use crate::domain::review_items::ReviewHit;
-use crate::domain::{Repository, Timestamp};
+use crate::domain::{CallKind, Nodes, RepoName, Repository, Timestamp};
 
 const REVIEW_REQUESTS: &str = include_str!("queries/review_requests.graphql");
+const REVIEW_PR_INPUT: &str = include_str!("queries/review_pr_input.graphql");
 
 /// The search text: every open PR, of a repository that is not archived, that asks the
 /// viewer (or one of the viewer's teams: GitHub resolves them, the engine does not know them).
@@ -30,7 +39,7 @@ const BOT_SUFFIX: &str = "[bot]";
 /// # Errors
 /// [`ReadError::Wait`] while GitHub is limited or unreachable, on any page;
 /// [`ReadError::Permanent`] when GitHub refuses the search, or it lists more than its 1000.
-pub(crate) async fn review_requests(
+pub(super) async fn review_requests(
     client: &GithubClient,
     spent: &mut Spent,
 ) -> Result<Vec<ReviewHit>, ReadError> {
@@ -159,6 +168,216 @@ impl SearchPr {
             head_in_fork: self.is_cross_repository,
             author,
             author_is_bot: is_bot,
+        }
+    }
+}
+
+/// What the quick read is given of a PR beyond its change facts' read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PrInputRead {
+    /// The files, the commits, the body and the labels, as [`pr_files`] reads them.
+    pub(crate) files: PrFiles,
+    /// The title.
+    pub(crate) title: String,
+    /// The head's checks.
+    pub(crate) checks: CheckCounts,
+}
+
+/// The change facts' read of `repo#number` (`ReviewPrInput`): its head, files, commits, body and
+/// labels. A read the user's Start or a reader's read asked for.
+///
+/// # Errors
+/// [`ReadError::Wait`] while GitHub is limited or unreachable; [`ReadError::Permanent`] when it
+/// answers no PR, refuses the query, or lists more labels than one page.
+pub(crate) async fn pr_files(
+    client: &GithubClient,
+    repo: &RepoName,
+    number: u32,
+) -> Result<PrFiles, ReadError> {
+    pr_input(client, repo, number).await.map(|read| read.files)
+}
+
+/// [`pr_files`] with the title and the head's checks: the quick read's input.
+///
+/// # Errors
+/// As [`pr_files`].
+pub(crate) async fn pr_input(
+    client: &GithubClient,
+    repo: &RepoName,
+    number: u32,
+) -> Result<PrInputRead, ReadError> {
+    let (owner, name) = halves(repo);
+    let answer = graphql_as::<InputData>(
+        client,
+        &mut Spent::new(CallKind::UserRead),
+        "ReviewPrInput",
+        REVIEW_PR_INPUT,
+        json!({ "owner": owner, "name": name, "number": number }),
+    )
+    .await?;
+    let pr = answer
+        .data
+        .and_then(|data| data.repository?.pull_request)
+        .ok_or_else(|| {
+            ReadError::Permanent(format!(
+                "{repo}#{number}: {}",
+                first_error(&answer.errors, || "not a PR this token can read".to_owned())
+            ))
+        })?;
+    pr.into_read()
+        .map_err(|reason| ReadError::Permanent(format!("{repo}#{number}: {reason}")))
+}
+
+#[derive(Deserialize)]
+struct InputData {
+    repository: Option<InputRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputRepository {
+    pull_request: Option<InputPr>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputPr {
+    head_ref_oid: String,
+    changed_files: u32,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    body: Option<String>,
+    labels: Paged<Label>,
+    files: Paged<WireFile>,
+    pr_commits: Paged<WireCommitNode>,
+    #[serde(default)]
+    commits: Nodes<CommitNode>,
+}
+
+/// A connection read with its one page's `hasNextPage`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Paged<T> {
+    page_info: HasNext,
+    #[serde(default = "Vec::new")]
+    nodes: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HasNext {
+    has_next_page: bool,
+}
+
+#[derive(Deserialize)]
+struct Label {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireFile {
+    path: String,
+    additions: u32,
+    deletions: u32,
+    change_type: String,
+}
+
+#[derive(Deserialize)]
+struct WireCommitNode {
+    commit: WireCommit,
+}
+
+#[derive(Deserialize)]
+struct WireCommit {
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    signature: Option<Signature>,
+    #[serde(default)]
+    author: Option<GitActor>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Signature {
+    is_valid: bool,
+    was_signed_by_git_hub: bool,
+}
+
+#[derive(Deserialize)]
+struct GitActor {
+    #[serde(default)]
+    user: Option<Viewer>,
+}
+
+impl InputPr {
+    fn into_read(self) -> Result<PrInputRead, String> {
+        if self.labels.page_info.has_next_page {
+            return Err("more labels than one page: the labels are not read whole".to_owned());
+        }
+        let checks = check_counts(self.commits.nodes.first().map(|node| &node.commit));
+        let files = PrFiles {
+            head: self.head_ref_oid,
+            changed_files: self.changed_files,
+            files: self
+                .files
+                .nodes
+                .into_iter()
+                .map(WireFile::into_file)
+                .collect(),
+            commits_complete: !self.pr_commits.page_info.has_next_page,
+            commits: self
+                .pr_commits
+                .nodes
+                .into_iter()
+                .map(|node| node.commit.into_commit())
+                .collect(),
+            body: self.body.unwrap_or_default(),
+            labels: self
+                .labels
+                .nodes
+                .into_iter()
+                .map(|label| label.name)
+                .collect(),
+        };
+        Ok(PrInputRead {
+            files,
+            title: self.title,
+            checks,
+        })
+    }
+}
+
+impl WireFile {
+    fn into_file(self) -> ChangedFile {
+        // A change type GitHub adds later reads as a rename: its kind is then "other", so an
+        // unknown word never admits a read by rule.
+        let change_type = serde_json::from_value(serde_json::Value::String(self.change_type))
+            .unwrap_or(ChangeType::Renamed);
+        ChangedFile {
+            path: self.path,
+            additions: self.additions,
+            deletions: self.deletions,
+            change_type,
+        }
+    }
+}
+
+impl WireCommit {
+    fn into_commit(self) -> PrCommit {
+        let author_login = self
+            .author
+            .and_then(|author| author.user)
+            .map(|user| user.login);
+        let signed_by_github = self
+            .signature
+            .is_some_and(|signature| signature.is_valid && signature.was_signed_by_git_hub);
+        PrCommit {
+            message: self.message,
+            signed_by_github_for: author_login.clone().filter(|_| signed_by_github),
+            author_login,
         }
     }
 }

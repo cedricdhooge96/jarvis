@@ -18,6 +18,7 @@
 //! [`QUICK_READ_BODY_CAP`], the file list at [`QUICK_READ_FILES_CAP`] paths, each cut said in
 //! the prompt.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -41,10 +42,6 @@ use super::{HudState, Item, Timestamp};
 
 /// The most unified diff a quick read is given, in bytes: a bigger diff is cut there, and the
 /// read says it is over the cap (the row is then never in the fast lane).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) const QUICK_READ_DIFF_CAP: usize = 120_000;
 
 /// The most of a PR's description a quick read is given, in bytes: a description is no code,
@@ -55,21 +52,12 @@ pub(crate) const QUICK_READ_BODY_CAP: usize = 8_000;
 pub(crate) const QUICK_READ_FILES_CAP: usize = 300;
 
 /// How long the quick read's call may run.
-#[expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")]
 pub(crate) const QUICK_READ_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// The quick read's cost cap.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) const QUICK_READ_BUDGET: UsdCap = UsdCap { cents: 50 };
 
 /// The quick read's cell when step V1 sets none: the rater's default cell.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 const QUICK_READ_DEFAULT: LadderStep = LadderStep::C2Medium;
 
 /// What the quick read of a cut diff says after its summary.
@@ -200,6 +188,39 @@ pub(crate) fn wants_a_read(item: &Item) -> bool {
     })
 }
 
+/// Each review item of `state` whose quick read the state still wants ([`wants_a_read`]), with
+/// its head: the executor drops a read that waited for a model place once its pair is gone, so
+/// a Skip, an end or a new head while it waits pays for no call.
+#[must_use]
+pub(crate) fn reads_wanted(state: &HudState) -> BTreeSet<(ItemId, String)> {
+    state
+        .items
+        .iter()
+        .filter(|(_, item)| wants_a_read(item))
+        .filter_map(|(id, item)| Some((id.clone(), item.requested_review.as_ref()?.head.clone())))
+        .collect()
+}
+
+/// Each review item of `state` that has not ended and whose change facts are not at its head,
+/// with that head: the change facts reads the state still wants
+/// (`rules::quick_read::with_change_reads` sends one for each).
+#[must_use]
+pub(crate) fn changes_wanted(state: &HudState) -> BTreeSet<(ItemId, String)> {
+    state
+        .items
+        .iter()
+        .filter(|(_, item)| !ended(item))
+        .filter_map(|(id, item)| {
+            let review = item.requested_review.as_ref()?;
+            let not_at_head = review
+                .changes
+                .as_ref()
+                .is_none_or(|changes| changes.head != review.head);
+            not_at_head.then(|| (id.clone(), review.head.clone()))
+        })
+        .collect()
+}
+
 /// The `next` of an opened review item whose quick read waits because no machine of its Tie
 /// that is up holds its clone.
 pub(crate) const WAITS_FOR_A_MACHINE: &str =
@@ -244,10 +265,6 @@ pub(crate) fn reading(state: &HudState, id: &ItemId) -> bool {
 /// [`quick_read_schema`], under [`QUICK_READ_BUDGET`]. It writes nothing, so the write guard
 /// lets it run.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) fn quick_read_call(model: &ModelChoice, bounds: &Bounds) -> AgentCall {
     let step = match model {
         ModelChoice::Cell { step } => *step,
@@ -266,10 +283,6 @@ pub(crate) fn quick_read_call(model: &ModelChoice, bounds: &Bounds) -> AgentCall
 /// The `--json-schema` of the quick read's answer: every key required, each choice a plain
 /// enum of strings (no `null`, no `anyOf`), `none` and an empty draft for "nothing".
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) fn quick_read_schema() -> String {
     json!({
         "type": "object",
@@ -290,10 +303,6 @@ pub(crate) fn quick_read_schema() -> String {
 
 /// What the quick read of one PR is given: as GitHub and the clone gave it, all of it data.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) struct PrInput {
     /// The PR's repository.
     pub repo: RepoName,
@@ -316,10 +325,6 @@ pub(crate) struct PrInput {
 /// `diff` cut at [`QUICK_READ_DIFF_CAP`] bytes, at the last line end before the cap (else at a
 /// character boundary), and whether it was cut.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) fn cut_diff(diff: &str) -> (&str, bool) {
     cut_at(diff, QUICK_READ_DIFF_CAP)
 }
@@ -346,10 +351,6 @@ fn cut_at(text: &str, cap: usize) -> (&str, bool) {
 ///
 /// # Errors
 /// [`TemplateError`] when the frame names a value it is not given (a bundled file's bug).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) fn quick_read_prompt(
     input: &PrInput,
     step: &StepSettings,
@@ -415,10 +416,6 @@ pub(crate) fn quick_read_prompt(
 ///
 /// # Errors
 /// Why the answer is no read: a key missing, a word not in its enum, an empty summary.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 pub(crate) fn read_of(
     answer: &Value,
     head: &str,

@@ -101,3 +101,33 @@ fn closing_the_reviews_batch_is_refused_while_a_taken_over_item_runs() {
         BatchState::Closed
     );
 }
+
+/// Review desk Task 9: a started review item's PR head ref pins the PR's objects in the clone,
+/// so the close that ends it deletes the ref; an item Start never opened fetched none.
+#[test]
+fn closing_the_reviews_batch_drops_a_started_items_pr_ref() {
+    let (mut state, inbox) = reviews_batch();
+    let review = state
+        .items
+        .get_mut(&item_id(REVIEW))
+        .unwrap()
+        .requested_review
+        .as_mut()
+        .unwrap();
+    review.started = Some(crate::domain::review_items::ReviewStart {
+        head: review.head.clone(),
+        request: 0,
+        card: QuestionId::new("reviews-b1-1").unwrap(),
+        at: Timestamp::new(NOW).unwrap(),
+        automatic: false,
+    });
+    let patch = taken_patch(&state, &inbox, &id(SETTINGS), &close());
+    assert_eq!(
+        patch.work,
+        [Work::DropPrRef {
+            item: item_id(REVIEW),
+            repo: RepoName::new("acme/api").unwrap(),
+            n: 482,
+        }]
+    );
+}

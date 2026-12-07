@@ -167,6 +167,7 @@ use crate::work::{
     RelayOrder, ResumeOrder, Runner, SetupBook, StartOrder, StopOrder, WorkCommand,
     checks::{ChecksOrder, OwnCommandOrder, own_command_setup},
     publish::{FetchOrder, PushOrder},
+    quick_read::{ChangesOrder, QuickReadOrder},
     reads_the_source,
     review::ReviewOrder,
     review::{FreshOrder, OwnReviewOrder},
@@ -248,6 +249,12 @@ struct LiveExecutor {
     /// The Items whose Worker's start the state still wants (`dispatch::starts_wanted`, final
     /// review I8): told before each start is sent, and after each commit.
     starts: watch::Sender<BTreeSet<ItemId>>,
+    /// The review items and heads whose quick read the state still wants
+    /// (`quick_read::reads_wanted`): told as the starts are.
+    quick_reads: watch::Sender<BTreeSet<(ItemId, String)>>,
+    /// The review items and heads whose change facts the state still wants read
+    /// (`quick_read::changes_wanted`): told as the starts are.
+    change_reads: watch::Sender<BTreeSet<(ItemId, String)>>,
 }
 
 /// What a new reader follows from the start, each the `watch` the actor tells.
@@ -355,6 +362,10 @@ impl Batches {
         let (serving_qa, qa_servers) = watch::channel(self.qa_servers(store.state()));
         let (wanting, starts) =
             watch::channel(crate::domain::dispatch::starts_wanted(store.state()));
+        let (wanting_reads, quick_reads) =
+            watch::channel(crate::domain::quick_read::reads_wanted(store.state()));
+        let (wanting_changes, change_reads) =
+            watch::channel(crate::domain::quick_read::changes_wanted(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
         let task = self.runner.executor(
             ExecutorStart {
@@ -367,6 +378,8 @@ impl Batches {
                 room_holds,
                 qa_servers,
                 starts,
+                quick_reads,
+                change_reads,
             },
             results.clone(),
             received,
@@ -386,6 +399,8 @@ impl Batches {
             room_holds: holding_room,
             qa_servers: serving_qa,
             starts: wanting,
+            quick_reads: wanting_reads,
+            change_reads: wanting_changes,
         });
     }
 
@@ -467,6 +482,7 @@ impl Batches {
                 &executor.starts,
                 crate::domain::dispatch::starts_wanted(state),
             );
+            tell_wanted_reads(executor, state);
         }
     }
 
@@ -606,6 +622,7 @@ impl Batches {
                     &executor.starts,
                     crate::domain::dispatch::starts_wanted(store.state()),
                 );
+                tell_wanted_reads(executor, store.state());
             }
             self.executor.as_ref().map(|executor| &executor.commands)
         } else {
@@ -1136,6 +1153,11 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
             }
             order.map(|order| WorkCommand::PlanReview(Box::new(order)))
         }
+        Work::QuickRead { item, head, host } => quick_read_order(store, &item, head, host)
+            .map(|order| WorkCommand::QuickRead(Box::new(order))),
+        Work::ReadChanges { item, head } => {
+            changes_order(store, &item, head).map(|order| WorkCommand::ReadChanges(Box::new(order)))
+        }
         other => {
             tracing::warn!(?other, "no Worker's work: not handed to the Worker side");
             None
@@ -1145,6 +1167,59 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
         tracing::warn!("a Worker's work names no Item or Worker the store holds: dropped");
     }
     order
+}
+
+/// Tells `executor` the Review desk's reads `state` still wants: a read sent before its commit
+/// told them would be dropped as unwanted.
+fn tell_wanted_reads(executor: &LiveExecutor, state: &HudState) {
+    tell_if_changed(
+        &executor.quick_reads,
+        crate::domain::quick_read::reads_wanted(state),
+    );
+    tell_if_changed(
+        &executor.change_reads,
+        crate::domain::quick_read::changes_wanted(state),
+    );
+}
+
+/// The [`QuickReadOrder`] of review item `item`'s quick read of `head` on `host`: its PR, its
+/// base, step V1's settings (its flow's, else the shipped prompt) and its call within the
+/// repository's bounds.
+fn quick_read_order(
+    store: &Store,
+    item: &ItemId,
+    head: String,
+    host: HostName,
+) -> Option<QuickReadOrder> {
+    let (state, inbox) = (store.state(), store.inbox());
+    let it = state.items.get(item)?;
+    let review = it.requested_review.as_ref()?;
+    let step = flow::of_item(state, inbox, it)
+        .settings(BuiltInStep::QuickRead)
+        .cloned()
+        .unwrap_or_else(|| prompt::shipped(PromptStep::QuickRead));
+    Some(QuickReadOrder::new(
+        item.clone(),
+        it.repo_name()?,
+        it.n.int()?,
+        head,
+        review.base.clone(),
+        host,
+        step,
+        &bounds_of(inbox, &it.repo),
+    ))
+}
+
+/// The [`ChangesOrder`] of review item `item`'s change facts read at `head`.
+fn changes_order(store: &Store, item: &ItemId, head: String) -> Option<ChangesOrder> {
+    let it = store.state().items.get(item)?;
+    it.requested_review.as_ref()?;
+    Some(ChangesOrder {
+        item: item.clone(),
+        repo: it.repo_name()?,
+        n: it.n.int()?,
+        head,
+    })
 }
 
 /// The [`QaServeOrder`] of a [`Work::ServeQa`] (bounded resources, Task 11): the dev server
@@ -5168,6 +5243,67 @@ mod tests {
         let (kept, handed) = worker_side(vec![check.clone()], true);
 
         assert_eq!((kept, handed), (Vec::new(), vec![check]));
+    }
+
+    /// Review desk Task 9: the change facts read and the quick read write nothing others see, so
+    /// both are handed under the guard, each as its order with what the store holds of the
+    /// review item: its PR, its base, step V1's read-only call.
+    #[test]
+    fn under_the_guard_the_review_desks_reads_are_handed_as_orders() {
+        use super::{WorkCommand, worker_order};
+        use crate::domain::HostName;
+        use crate::store::{Store, SystemClock};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = Store::open(dir.path(), std::sync::Arc::new(SystemClock)).unwrap();
+        let item: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        store
+            .apply_patch(&serde_json::json!({"items": {"acme-api-482": item}}))
+            .unwrap();
+        let id = ItemId::new("acme-api-482").unwrap();
+        let head = item["requestedReview"]["head"].as_str().unwrap().to_owned();
+        let host = HostName::new("box").unwrap();
+        let read = Work::QuickRead {
+            item: id.clone(),
+            head: head.clone(),
+            host: host.clone(),
+        };
+        let changes = Work::ReadChanges {
+            item: id.clone(),
+            head: head.clone(),
+        };
+
+        let (kept, handed) = worker_side(vec![read.clone(), changes.clone()], true);
+        assert_eq!(
+            (kept, handed),
+            (Vec::new(), vec![read.clone(), changes.clone()])
+        );
+
+        let Some(WorkCommand::QuickRead(order)) = worker_order(&store, read, true) else {
+            panic!("no quick read order");
+        };
+        assert_eq!(
+            (
+                order.repo.as_str(),
+                order.n,
+                order.head.as_str(),
+                order.base.as_str()
+            ),
+            ("acme/api", 482, head.as_str(), "main")
+        );
+        assert_eq!(order.host, host);
+        assert_eq!(
+            order.call.tools,
+            crate::domain::cli_agent::ToolPolicy::read_only()
+        );
+        assert!(order.call.schema.is_some());
+        let Some(WorkCommand::ReadChanges(order)) = worker_order(&store, changes, true) else {
+            panic!("no change facts order");
+        };
+        assert_eq!((order.repo.as_str(), order.n), ("acme/api", 482));
     }
 
     /// P3 Task 7 (the carry from Task 4a): an Item started on the second machine has every later

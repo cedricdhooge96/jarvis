@@ -1098,7 +1098,9 @@ impl FakeState {
                 let body = self.issue_comments(&variables);
                 self.read(body)
             }
-            pulls::PR_FACTS_OPERATION => self.pr_facts(&variables),
+            pulls::PR_FACTS_OPERATION | pulls::REVIEW_PR_INPUT_OPERATION => {
+                self.pr_facts(&variables)
+            }
             pulls::REVIEW_REQUESTS_OPERATION => {
                 let body = self.review_requests(&variables);
                 self.read(body)

@@ -15,8 +15,9 @@
 //! the GitHub writes of no source's board (`poll::PollWork::is_the_executors`: a merge, a review
 //! write, a reply, an issue's close, a branch's read and delete, an umbrella's children, a
 //! Research Item's issue comments) on a poll that probes nothing, the agents poll of every followed Worker
-//! (one list per host, its first a [`WorkOutcome::Reconciled`] every view decides) and the QA
-//! tunnels.
+//! (one list per host, its first a [`WorkOutcome::Reconciled`] every view decides), the QA
+//! tunnels, and the Review desk's reads (`work::quick_read`: a review item's change facts read and
+//! its quick read, one per item and head at a time, and the delete of its PR head ref at its end).
 //!
 //! New work waits for room first (bounded resources, [`room::RoomGate`]): a Worker's or an
 //! Agent's start, the checks, an own command, an automated QA run, a dev server's start and an
@@ -26,12 +27,15 @@
 //! for a model place ([`places::PlaceGate`]): a Worker's start or resume (its place kept until
 //! the agents poll reads the session idle or gone), the checks, an own command and an automated
 //! QA run take a build place (a QA server takes none: it is no build); the review, an own review, a fresh agent, the QA author, the plan
-//! reviewer, the design check, a setup read and an issue draft a model place. Their waits go to
+//! reviewer, the design check, a setup read, an issue draft and a quick read a model place. Their waits go to
 //! the actor the same way (BUILD PLACE, MODEL PLACE), in order through one channel. Running work
 //! is never stopped. A Worker's start runs only while the state still wants it
 //! (`ExecutorStart::starts`, `dispatch::starts_wanted`, final review I8): one a Skip, a Stop, a
 //! close or an end took back while it waited ends at once as `WorkerEvent::TakenBack`, nothing
-//! run, and its waits are cleared.
+//! run, and its waits are cleared. A quick read runs the same way only while the state still
+//! wants a read of its item at its head (`ExecutorStart::quick_reads`), and a change facts read
+//! only when it is wanted as it arrives (`ExecutorStart::change_reads`); one taken back sends
+//! nothing.
 //!
 //! Its results go to the actor under [`BatchId::workspace`]: `rules::views` decides an Item's
 //! on the view that holds the Item now, and a workspace's on the first open view. It sends no
@@ -49,8 +53,9 @@ use super::queue::{BigRepos, Rater, Waiter, Waiting};
 use super::{
     Authoring, BatchResults, Link, Machine, RaterBook, SetupBook, TrustWrites, WorkCommand, checks,
     clean_up, design_check, draft, ensure_dev_server, flow_file, instant_of, note_down, places,
-    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, resume, review, room, serve_work,
-    setup, setup_work, shots, start, start_worker, stop, tunnel, window_work, workers, write_trust,
+    plan_review, poll, publish, purge_logs, qa, qa_ready, qa_run, quick_read, resume, review, room,
+    serve_work, setup, setup_work, shots, start, start_worker, stop, tunnel, window_work, workers,
+    write_trust,
 };
 use crate::domain::hold::NewIssue;
 use crate::domain::qa::TunnelKey;
@@ -92,6 +97,13 @@ pub struct ExecutorStart {
     /// before each start is sent: a start that waited for room or a build place runs only while
     /// its Item is here (final review I8).
     pub starts: watch::Receiver<BTreeSet<ItemId>>,
+    /// The review items whose quick read the state still wants, with their heads
+    /// (`quick_read::reads_wanted`), told before each read is sent: a read that waited for its
+    /// model place runs only while its pair is here.
+    pub quick_reads: watch::Receiver<BTreeSet<(ItemId, String)>>,
+    /// The review items whose change facts the state still wants read, with their heads
+    /// (`quick_read::changes_wanted`), told before each read is sent.
+    pub change_reads: watch::Receiver<BTreeSet<(ItemId, String)>>,
 }
 
 /// The model call of no Item `waiter` names (a setup read, an issue draft, whose repository
@@ -187,6 +199,8 @@ pub(super) async fn run(
         room_holds,
         qa_servers: mut qa_wanted,
         starts: starts_wanted,
+        quick_reads: quick_wanted,
+        change_reads: changes_wanted,
     } = start;
     let (raters_now, raters) = watch::channel(raters);
     let sessions = results.clone();
@@ -295,8 +309,17 @@ pub(super) async fn run(
     // their servers' ports read again at each tick: once each listens (started by hand) it is
     // sent as up, and its Items go (Task 15 review).
     let mut down: BTreeMap<RepoName, Vec<String>> = BTreeMap::new();
-    // The stops of servers no open work uses any more (Ruling R24), and of QA servers.
+    // The stops of servers no open work uses any more (Ruling R24), and of QA servers; the
+    // deletes of the PR head refs of review items that ended.
     let mut releases: JoinSet<()> = JoinSet::new();
+    // The Review desk's reads: one per review item and head at a time. A quick read that waited
+    // for its model place and is no longer wanted ends with nothing (`None`).
+    let mut quick_reads: JoinSet<Option<(WorkOutcome, Vec<WorkOutcome>)>> = JoinSet::new();
+    let mut reading_quick: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    let mut quick_sent: Unanswered<(ItemId, String)> = Unanswered::default();
+    let mut change_reads: JoinSet<WorkOutcome> = JoinSet::new();
+    let mut reading_changes: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    let mut changes_sent: Unanswered<(ItemId, String)> = Unanswered::default();
     // The Items' QA servers' starts (bounded resources, Task 11), one per Item and commit at a
     // time: a second for one in flight is the same start.
     let mut qa_serves: JoinSet<WorkOutcome> = JoinSet::new();
@@ -700,6 +723,39 @@ pub(super) async fn run(
                         reviewing.insert(task.id(), call);
                     }
                 }
+                Some(WorkCommand::QuickRead(order)) => {
+                    let key = (order.item.clone(), order.head.clone());
+                    if fresh(&key, &reading_quick, &quick_sent, applied) {
+                        let reading = rater
+                            .reading
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clone();
+                        let (places, host, items) = (gate.clone(), order.host.clone(), vec![order.item.clone()]);
+                        let wanted = quick_wanted.clone();
+                        let waiting = key.clone();
+                        let read = quick_read::quick_read(rater.hosts.clone(), rater.github.clone(), reading, *order);
+                        let task = quick_reads.spawn(async move {
+                            let place = places.call(Some(&host), items.clone());
+                            let read = in_its_place(&waiting, wanted, place, read).await;
+                            if read.is_none() {
+                                tracing::info!(item = %waiting.0, "a quick read is no longer wanted: no call");
+                                places.clear(items);
+                            }
+                            read
+                        });
+                        reading_quick.insert(task.id(), key);
+                    }
+                }
+                Some(WorkCommand::ReadChanges(order)) => {
+                    let key = (order.item.clone(), order.head.clone());
+                    if fresh(&key, &reading_changes, &changes_sent, applied)
+                        && changes_wanted.borrow().contains(&key)
+                    {
+                        let task = change_reads.spawn(quick_read::read_changes(rater.github.clone(), *order));
+                        reading_changes.insert(task.id(), key);
+                    }
+                }
                 Some(WorkCommand::Raters(book)) => {
                     raters_now.send_replace(book);
                 }
@@ -718,10 +774,17 @@ pub(super) async fn run(
                         own_sent.answered(applied);
                         push_sent.answered(applied);
                         qa_serve_sent.answered(applied);
+                        quick_sent.answered(applied);
+                        changes_sent.answered(applied);
                     }
                     let (WorkCommand::Applied(work) | WorkCommand::Work(work)) = &command else {
                         continue;
                     };
+                    for piece in work {
+                        if let Work::DropPrRef { repo, n, .. } = piece {
+                            releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), repo.clone(), *n));
+                        }
+                    }
                     for job in poll::PollWork::of(work) {
                         // The writes' poll lives as long as this loop.
                         let _ = poll_work.send(job);
@@ -1197,6 +1260,52 @@ pub(super) async fn run(
                 }
                 own_sent.sent(key, link.sent());
             },
+            Some(joined) = quick_reads.join_next_with_id(), if !quick_reads.is_empty() => {
+                let (id, ran) = match joined {
+                    Ok((id, ran)) => (id, Some(ran)),
+                    Err(error) => {
+                        tracing::error!(%error, "a quick read ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, head)) = reading_quick.remove(&id) else { continue };
+                let (outcome, before) = match ran {
+                    Some(Some(ran)) => ran,
+                    // Taken back while it waited: the state holds what came instead.
+                    Some(None) => continue,
+                    None => {
+                        let stopped = Err("the quick read stopped".to_owned());
+                        (WorkOutcome::QuickRead { item: item.clone(), head: head.clone(), outcome: stopped }, Vec::new())
+                    }
+                };
+                for line in before {
+                    if !link.send(line).await {
+                        return;
+                    }
+                }
+                if !link.send(outcome).await {
+                    return;
+                }
+                quick_sent.sent((item, head), link.sent());
+            },
+            Some(joined) = change_reads.join_next_with_id(), if !change_reads.is_empty() => {
+                let (id, outcome) = match joined {
+                    Ok((id, outcome)) => (id, Some(outcome)),
+                    Err(error) => {
+                        tracing::error!(%error, "a change facts read ended without a result");
+                        (error.id(), None)
+                    }
+                };
+                let Some((item, head)) = reading_changes.remove(&id) else { continue };
+                let outcome = outcome.unwrap_or_else(|| WorkOutcome::ChangesRead {
+                    item: item.clone(),
+                    outcome: Err("the change facts read stopped".to_owned()),
+                });
+                if !link.send(outcome).await {
+                    return;
+                }
+                changes_sent.sent((item, head), link.sent());
+            },
             Some(joined) = review_runs.join_next_with_id(), if !review_runs.is_empty() => {
                 let (id, outcome, before) = match joined {
                     Ok((id, (outcome, before))) => (id, Some(outcome), before),
@@ -1445,13 +1554,38 @@ impl Starting {
     }
 }
 
+/// Whether a run of `key` is new: none runs (`running`) and no result of one waits for the
+/// actor's answer (`sent`, with `applied` answers in). The rules send a read again at each commit
+/// while its item waits for it.
+fn fresh<K: PartialEq>(
+    key: &K,
+    running: &HashMap<task::Id, K>,
+    sent: &Unanswered<K>,
+    applied: usize,
+) -> bool {
+    !running.values().any(|run| run == key) && !sent.holds(applied, |done| done == key)
+}
+
+/// `run` in the place `place` gives, while the state still wants `key` (`wanted`,
+/// `quick_read::reads_wanted`): none, and nothing run, once it no longer does. The place is held
+/// to `run`'s end.
+async fn in_its_place<K: Ord, P, T>(
+    key: &K,
+    wanted: watch::Receiver<BTreeSet<K>>,
+    place: impl std::future::Future<Output = P>,
+    run: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let _place = when_wanted(key, wanted, place).await?;
+    Some(run.await)
+}
+
 /// What a start of Item `item` waits on (`waits`: its machine's room, then a build place) gives,
 /// while the state still wants the start (`wanted`, `dispatch::starts_wanted`); none once it no
 /// longer does, at once (the waits dropped) or when they end (final review I8). An actor gone
 /// takes nothing back: the engine is ending.
-async fn when_wanted<P>(
-    item: &ItemId,
-    mut wanted: watch::Receiver<BTreeSet<ItemId>>,
+async fn when_wanted<K: Ord, P>(
+    item: &K,
+    mut wanted: watch::Receiver<BTreeSet<K>>,
     waits: impl std::future::Future<Output = P>,
 ) -> Option<P> {
     let taken_back = async {
@@ -1532,6 +1666,89 @@ mod tests {
         })
         .await;
         assert_eq!(late, None);
+    }
+
+    fn read_of(head: &str) -> (ItemId, String) {
+        (item("acme-api-482"), head.to_owned())
+    }
+
+    /// Review desk Task 9: the quick read holds one model place to its end. On a machine of one
+    /// model place a second read waits until the first ends, and a read whose pair the state no
+    /// longer wants gets none and runs nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_quick_read_holds_a_model_place() {
+        let host = HostName::new("box").unwrap();
+        let places = places::Places::default();
+        places.limits(Some(&host), 1, 1);
+        let key = read_of(&"a".repeat(40));
+        let (tell, wanted) = watch::channel(BTreeSet::from([key.clone()]));
+        let (end_first, first_ends) = tokio::sync::oneshot::channel::<()>();
+        let first = tokio::spawn({
+            let (places, host, key, wanted) =
+                (places.clone(), host.clone(), key.clone(), wanted.clone());
+            async move {
+                let place = places.call(Some(&host), |_| {});
+                in_its_place(&key, wanted, place, async { first_ends.await.ok() }).await
+            }
+        });
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let second = tokio::spawn({
+            let (places, host, key, wanted, ran) = (
+                places.clone(),
+                host.clone(),
+                key.clone(),
+                wanted.clone(),
+                Arc::clone(&ran),
+            );
+            async move {
+                tokio::task::yield_now().await;
+                let place = places.call(Some(&host), |_| {});
+                in_its_place(&key, wanted, place, async move {
+                    ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                })
+                .await
+            }
+        });
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!second.is_finished(), "the second read waits for the place");
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+        end_first.send(()).unwrap();
+        assert_eq!(first.await.unwrap(), Some(Some(())));
+        assert_eq!(second.await.unwrap(), Some(()));
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
+
+        tell.send_replace(BTreeSet::new());
+        let place = places.call(Some(&host), |_| {});
+        let dropped = in_its_place(&key, wanted, place, async { panic!("no call") }).await;
+        assert_eq!(dropped, None::<()>);
+    }
+
+    /// Review desk Task 9: a repeat read of the same item and head is dropped while one runs,
+    /// and while its result waits for the actor's answer; another head is a new read.
+    #[test]
+    fn a_repeat_read_of_one_head_is_dropped() {
+        let key = read_of(&"a".repeat(40));
+        let other = read_of(&"b".repeat(40));
+        let mut tasks: JoinSet<()> = JoinSet::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let id = runtime.block_on(async { tasks.spawn(async {}).id() });
+        let running = HashMap::from([(id, key.clone())]);
+        let mut sent = Unanswered::default();
+        assert!(!fresh(&key, &running, &sent, 0));
+        assert!(fresh(&other, &running, &sent, 0));
+
+        let none = HashMap::new();
+        sent.sent(key.clone(), 1);
+        assert!(
+            !fresh(&key, &none, &sent, 0),
+            "its result is not answered yet"
+        );
+        sent.answered(1);
+        assert!(fresh(&key, &none, &sent, 1));
     }
 
     /// Final review I5: a stop that ends with no result lands as a stop that failed, never as a

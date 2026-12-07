@@ -399,9 +399,14 @@ fn samples() -> Vec<Work> {
             head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
         },
         Work::QuickRead {
-            item,
+            item: item.clone(),
             head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
             host: crate::domain::HostName::new("Laptop").unwrap(),
+        },
+        Work::DropPrRef {
+            item,
+            repo: RepoName::new("acme/api").unwrap(),
+            n: 482,
         },
     ];
     samples
@@ -476,6 +481,7 @@ fn kind(work: &Work) -> &'static str {
         Work::RunOwnReview { .. } => "runOwnReview",
         Work::ReadChanges { .. } => "readChanges",
         Work::QuickRead { .. } => "quickRead",
+        Work::DropPrRef { .. } => "dropPrRef",
     }
 }
 
@@ -740,6 +746,7 @@ fn a_stop_passes_while_paused() {
             "purgeLog",
             "readFlowFile",
             "readChanges",
+            "dropPrRef",
         ],
         false,
     );
@@ -749,7 +756,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 64, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 65, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1528,8 +1535,8 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
     // #37's split, issue #67's automated QA run, issue #131's screenshots' push, issue
     // #152's start of CI, bounded resources' QA server (Task 11) and the Review desk's change
-    // facts and quick read.
-    const OWN_STEP_KINDS: [&str; 20] = [
+    // facts, quick read and PR ref's delete.
+    const OWN_STEP_KINDS: [&str; 21] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1550,6 +1557,7 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "stopQa",
         "readChanges",
         "quickRead",
+        "dropPrRef",
     ];
     filled_samples()
         .into_iter()

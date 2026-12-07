@@ -1250,10 +1250,13 @@ pub(super) fn take_batch_settings(
     let mut asked = Vec::new();
     let mut note = None;
     if *close {
-        if reviews {
-            skip_review_items(&mut next, batch, now);
-        }
+        let dropped = if reviews {
+            skip_review_items(&mut next, batch, now)
+        } else {
+            Vec::new()
+        };
         (next, work) = closed(&next, inbox, batch, &name, now, *drop_questions);
+        work.extend(dropped);
     } else if *start_again {
         match asked_again_after_not_now(&next, inbox, batch, ctx) {
             Ok((again, id)) => {
@@ -1295,9 +1298,11 @@ fn taken_over_runs(state: &HudState, batch: &BatchId) -> bool {
 
 /// `next` with each review item of the closing Reviews batch `batch` that has not ended
 /// skipped "batch closed" at `now`, and its Questions gone. It stays in the closed batch: a PR
-/// that requests the user's review is no loose work, and nothing is written to GitHub.
-fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) {
+/// that requests the user's review is no loose work, and nothing is written to GitHub. The
+/// work: the delete of each started item's PR head ref (`pr_ref::drop_work`).
+fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) -> Vec<Work> {
     let mut skipped = BTreeSet::new();
+    let mut work = Vec::new();
     for (id, item) in &mut next.items {
         if item.batch.as_ref() != Some(batch) || !is_review_item(item) || !leaves_on_close(item) {
             continue;
@@ -1310,10 +1315,12 @@ fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) {
             review.connect = None;
         }
         item.add_line(now, BATCH_CLOSED.to_owned());
+        work.extend(crate::domain::pr_ref::drop_work(id, item));
         skipped.insert(id.clone());
     }
     next.questions
         .retain(|_, question| question.item().is_none_or(|item| !skipped.contains(item)));
+    work
 }
 
 /// `state` with the done batch `done` closed at `now` (P3 Task 6). An Item a start card left out,

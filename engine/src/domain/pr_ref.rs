@@ -7,7 +7,11 @@
 //! `refs/remotes/origin/` a branch named `pr/<n>` would share its name. The diff names the oid,
 //! never a ref: a ref moves with a push, and a read must be of the head the quick read is
 //! stored for. A base that is no valid branch name (git's `check-ref-format` rules) gets no
-//! argv, so a name GitHub gave can never be read as an option or a second refspec.
+//! argv, so a name GitHub gave can never be read as an option or a second refspec. The ref
+//! pins the PR's objects from git's gc, so the item's end deletes it ([`drop_work`]).
+
+use super::rules::Work;
+use super::{Item, ItemId};
 
 /// The ref the PR's head is fetched into.
 #[must_use]
@@ -15,14 +19,24 @@ pub(crate) fn pr_head_ref(n: u32) -> String {
     format!("refs/jarvis/pr/{n}")
 }
 
+/// The delete of review item `id`'s PR head ref at its end ([`Work::DropPrRef`]); none for an
+/// item Start never opened, as only a quick read after Start fetches the ref, and for any other
+/// Item.
+#[must_use]
+pub(crate) fn drop_work(id: &ItemId, item: &Item) -> Option<Work> {
+    let review = item.requested_review.as_ref()?;
+    review.started.as_ref()?;
+    Some(Work::DropPrRef {
+        item: id.clone(),
+        repo: item.repo_name()?,
+        n: item.n.int()?,
+    })
+}
+
 /// The fetch, after `git`: the PR's head into [`pr_head_ref`] and its base `base` into
 /// `refs/remotes/origin/<base>`, both forced (a PR head is pushed over), with no tag and no
 /// submodule (a `.gitmodules` of the PR must not choose what is fetched); none for a `base` that
 /// is no valid branch name.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 #[must_use]
 pub(crate) fn fetch_argv(n: u32, base: &str) -> Option<Vec<String>> {
     is_branch_name(base).then(|| {
@@ -41,10 +55,6 @@ pub(crate) fn fetch_argv(n: u32, base: &str) -> Option<Vec<String>> {
 /// `head_oid` to `head_oid` (`A...B`), with no external diff or text conversion (a repository's
 /// `.gitattributes` must not run a program); none for a `head_oid` that is no full oid or a
 /// `base` that is no valid branch name.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
-)]
 #[must_use]
 pub(crate) fn diff_argv(base: &str, head_oid: &str) -> Option<Vec<String>> {
     let full_oid = head_oid.len() == 40 && head_oid.bytes().all(|byte| byte.is_ascii_hexdigit());

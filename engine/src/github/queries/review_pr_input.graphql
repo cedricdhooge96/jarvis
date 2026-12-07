@@ -1,0 +1,28 @@
+# One PR as a review item's change facts and quick read read it (the Review desk): its head,
+# GitHub's count of the changed files, its first 100 files with their change type, its first 100
+# commits with their message, GitHub's signature and the author's login, its body and labels,
+# and for the quick read its title and the head's checks. One query for both reads, so the facts
+# and the read's input never come from two shapes. Owner, name and number in `variables` only.
+query ReviewPrInput($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid changedFiles title body
+      labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
+      files(first: 100) { pageInfo { hasNextPage } nodes { path additions deletions changeType } }
+      prCommits: commits(first: 100) { pageInfo { hasNextPage } nodes { commit {
+        message
+        signature { isValid wasSignedByGitHub signer { login } }
+        author { user { login } }
+      } } }
+      commits(last: 1) { nodes { commit { committedDate
+        statusCheckRollup {
+        contexts(first: 100) { pageInfo { hasNextPage } nodes {
+          __typename
+          ... on CheckRun { name status conclusion databaseId detailsUrl checkSuite { app { slug } } }
+          ... on StatusContext { context state targetUrl }
+        } }
+      } } } }
+    }
+  }
+  rateLimit { cost remaining resetAt }
+}

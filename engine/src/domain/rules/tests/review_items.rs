@@ -1083,3 +1083,48 @@ fn the_merge_step_of_a_review_item_runs_only_on_your_approval_of_the_head() {
     review_mut(&mut state).approved_head = Some(OLDER.to_owned());
     assert_eq!(skipped(&state), why, "approved at an older head");
 }
+
+fn started(state: &mut HudState) {
+    let review = review_mut(state);
+    review.started = Some(crate::domain::review_items::ReviewStart {
+        head: review.head.clone(),
+        request: 0,
+        card: qid("reviews-b1-1"),
+        at: now(),
+        automatic: false,
+    });
+}
+
+fn drop_ref() -> Work {
+    Work::DropPrRef {
+        item: item_id(REVIEW),
+        repo: RepoName::new("acme/api").unwrap(),
+        n: 482,
+    }
+}
+
+/// Review desk Task 9: the end of a started review item (closed, merged, with or without
+/// "Keep worktrees after merge") deletes its PR head ref, which pins the PR's objects from
+/// git's gc; an item Start never opened fetched no ref and deletes none.
+#[test]
+fn an_ended_review_item_drops_its_pr_ref() {
+    let (mut state, inbox) = reviews_batch();
+    let closed = read_pr(&state, &inbox, read_of_case("closed without a merge")).unwrap();
+    assert!(!closed.work.contains(&drop_ref()), "{:?}", closed.work);
+
+    started(&mut state);
+    for case in ["closed without a merge", "merged"] {
+        let patch = read_pr(&state, &inbox, read_of_case(case)).unwrap();
+        assert!(patch.work.contains(&drop_ref()), "{case}: {:?}", patch.work);
+    }
+    let mut keeping = inbox.clone();
+    keeping.insert(
+        id("1793534400600-settings-keep"),
+        serde_json::from_value(json!({
+            "kind": "settings", "keepWorktrees": true, "at": NOW, "doneAt": NOW, "note": null
+        }))
+        .unwrap(),
+    );
+    let patch = read_pr(&state, &keeping, read_of_case("merged")).unwrap();
+    assert!(patch.work.contains(&drop_ref()), "kept: {:?}", patch.work);
+}

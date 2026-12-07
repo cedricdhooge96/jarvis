@@ -22,7 +22,8 @@
 //!   the clean up and purge; a dev server's check, a Setup read, the usage probe and wake, the
 //!   trust writes; the issue draft's call and its issue's create (`draft`, D12); a merge and the
 //!   other GitHub writes of no board; the agents poll and the QA tunnels; each machine's room
-//!   read, `room`, which holds new work while a floor is crossed).
+//!   read, `room`, which holds new work while a floor is crossed; a review item's change facts
+//!   read, quick read and PR head ref's delete, `quick_read`).
 //!
 //! Beside the tasks, a [`Runner`] reads what the user waits for in the HUD ([`Lookup`], D13:
 //! Pick issues and a source's preview), which the actor answers as a reply, with no commit. An
@@ -57,6 +58,7 @@ mod qa;
 mod qa_ready;
 mod qa_run;
 mod queue;
+pub mod quick_read;
 pub mod rate;
 pub mod repos;
 pub mod review;
@@ -250,9 +252,10 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::ReadFlowFile { .. }
         | Work::DraftIssue { .. }
         | Work::CreateIssue { .. }
-        // The Review desk's reads: the executor's (Task 9 performs them).
+        // The Review desk's reads and its ref's delete: the executor's.
         | Work::ReadChanges { .. }
         | Work::QuickRead { .. }
+        | Work::DropPrRef { .. }
         | Work::WakeAt { .. } => false,
     }
 }
@@ -476,6 +479,10 @@ pub enum WorkCommand {
     /// The plan reviewer's call on an Item's work plan ([`Work::ReviewPlan`]), sent as a start
     /// is.
     PlanReview(Box<PlanReviewOrder>),
+    /// A review item's quick read ([`Work::QuickRead`]), with what the store holds of it.
+    QuickRead(Box<quick_read::QuickReadOrder>),
+    /// A review item's change facts read ([`Work::ReadChanges`]), with its repository and PR.
+    ReadChanges(Box<quick_read::ChangesOrder>),
     /// The ratings' setup now, sent after a commit that changed step 2 of a repository's flows or took a
     /// `repoSettings` doc: the next rating of a repository reads it (a rating under way keeps
     /// the one it began with).

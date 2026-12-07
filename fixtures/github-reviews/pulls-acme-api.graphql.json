@@ -92,6 +92,62 @@
               },
               "comments": {
                 "nodes": []
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "name": "dependencies"
+                  },
+                  {
+                    "name": "javascript"
+                  }
+                ]
+              },
+              "files": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "path": "package-lock.json",
+                    "additions": 3,
+                    "deletions": 3,
+                    "changeType": "MODIFIED"
+                  },
+                  {
+                    "path": "package.json",
+                    "additions": 1,
+                    "deletions": 1,
+                    "changeType": "MODIFIED"
+                  }
+                ]
+              },
+              "prCommits": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "commit": {
+                      "message": "Bump lodash from 4.17.20 to 4.17.21\n\nBumps [lodash](https://github.com/lodash/lodash) from 4.17.20 to 4.17.21.\n\n---\nupdated-dependencies:\n- dependency-name: lodash\n  dependency-version: 4.17.21\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>",
+                      "signature": {
+                        "isValid": true,
+                        "wasSignedByGitHub": true,
+                        "signer": {
+                          "login": "web-flow"
+                        }
+                      },
+                      "author": {
+                        "user": {
+                          "login": "dependabot[bot]"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -197,6 +253,76 @@
               },
               "comments": {
                 "nodes": []
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "name": "export"
+                  }
+                ]
+              },
+              "files": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "path": "src/export.rs",
+                    "additions": 12,
+                    "deletions": 2,
+                    "changeType": "MODIFIED"
+                  },
+                  {
+                    "path": "tests/export.rs",
+                    "additions": 30,
+                    "deletions": 0,
+                    "changeType": "ADDED"
+                  }
+                ]
+              },
+              "prCommits": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "commit": {
+                      "message": "Add retry to the export job",
+                      "signature": {
+                        "isValid": true,
+                        "wasSignedByGitHub": false,
+                        "signer": {
+                          "login": "teammate-a"
+                        }
+                      },
+                      "author": {
+                        "user": {
+                          "login": "teammate-a"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "commit": {
+                      "message": "Apply suggestions from code review",
+                      "signature": {
+                        "isValid": true,
+                        "wasSignedByGitHub": true,
+                        "signer": {
+                          "login": "web-flow"
+                        }
+                      },
+                      "author": {
+                        "user": {
+                          "login": "teammate-a"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -302,6 +428,43 @@
               },
               "comments": {
                 "nodes": []
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "files": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "path": "src/export.rs",
+                    "additions": 4,
+                    "deletions": 1,
+                    "changeType": "MODIFIED"
+                  }
+                ]
+              },
+              "prCommits": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "commit": {
+                      "message": "Log the export's size",
+                      "signature": null,
+                      "author": {
+                        "user": {
+                          "login": "teammate-a"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },

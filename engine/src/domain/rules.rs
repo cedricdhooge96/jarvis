@@ -1355,6 +1355,17 @@ pub enum Work {
         /// The machine whose clone it reads.
         host: HostName,
     },
+    /// Delete the ref a review item's PR head was fetched into (`pr_ref::pr_head_ref`) from
+    /// every clone of its repository, once the item ended (its clean up): the ref pins the
+    /// PR's objects from git's gc. A local git call that writes nothing others see.
+    DropPrRef {
+        /// The review item.
+        item: ItemId,
+        /// Its repository.
+        repo: RepoName,
+        /// Its PR's number.
+        n: u32,
+    },
 }
 
 impl Work {
@@ -1415,7 +1426,8 @@ impl Work {
             | Self::HoldCard { item, .. }
             | Self::Reply { item, .. }
             | Self::ReadChanges { item, .. }
-            | Self::QuickRead { item, .. } => Some(item),
+            | Self::QuickRead { item, .. }
+            | Self::DropPrRef { item, .. } => Some(item),
             Self::Hold(order) => Some(&order.item),
             Self::Split(order) => Some(&order.item),
             Self::ReadRequest { .. }
@@ -1478,7 +1490,11 @@ impl Work {
             // A host's git call in the clone, as the push: handed with the Worker's work.
             | Self::FetchBase { .. }
             // Issue #131: a host's git calls in the worktree and a push, as the push.
-            | Self::PushShots { .. } => true,
+            | Self::PushShots { .. }
+            // The Review desk: the actor hands each with what the store holds of its item (the
+            // PR's number, its base, step V1's call), and the executor dedupes them.
+            | Self::ReadChanges { .. }
+            | Self::QuickRead { .. } => true,
             // A dev server is no `claude` call: it reaches no Worker, nor GitHub.
             Self::Rate { .. }
             | Self::ReadRequest { .. }
@@ -1526,9 +1542,8 @@ impl Work {
             | Self::DraftIssue { .. }
             // GitHub's: a write the client's guard holds.
             | Self::CreateIssue { .. }
-            // The Review desk: a GitHub read, and a read-only `-p` call in the clone.
-            | Self::ReadChanges { .. }
-            | Self::QuickRead { .. } => false,
+            // The Review desk: a local git call in each clone, which needs nothing of the store.
+            | Self::DropPrRef { .. } => false,
         }
     }
 
@@ -1621,7 +1636,9 @@ impl Work {
             | Self::CreateIssue { .. }
             // Reads: the quick read writes nothing, so it runs under the guard as without it.
             | Self::ReadChanges { .. }
-            | Self::QuickRead { .. } => false,
+            | Self::QuickRead { .. }
+            // It deletes only the ref a quick read run under the guard made too.
+            | Self::DropPrRef { .. } => false,
         }
     }
 }
@@ -4288,7 +4305,10 @@ fn ended_merge_clean_up(
     ctx: &WorkContext<'_>,
 ) -> Vec<Work> {
     if keeps_worktrees(inbox) {
-        return after_merge_clean_up((state, inbox), id, item, state.workspace.began_at(), ctx);
+        let mut work =
+            after_merge_clean_up((state, inbox), id, item, state.workspace.began_at(), ctx);
+        work.extend(super::pr_ref::drop_work(id, item));
+        return work;
     }
     skip_clean_up(state, id, item, ctx)
 }
@@ -4479,6 +4499,18 @@ fn merge_clean_up(
 /// each of its worktrees sent, so work that is not pushed asks Keep or Remove and the batch's
 /// report says truly what was left behind.
 pub(super) fn skip_clean_up(
+    state: &HudState,
+    id: &ItemId,
+    item: &mut Item,
+    ctx: &WorkContext<'_>,
+) -> Vec<Work> {
+    let mut work = skip_worktrees_clean_up(state, id, item, ctx);
+    work.extend(super::pr_ref::drop_work(id, item));
+    work
+}
+
+/// [`skip_clean_up`]'s worktrees and its Agent's stop.
+fn skip_worktrees_clean_up(
     state: &HudState,
     id: &ItemId,
     item: &mut Item,
@@ -10677,6 +10709,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::ReadRequest { .. }
         | Work::ReadChanges { .. }
         | Work::QuickRead { .. }
+        | Work::DropPrRef { .. }
         | Work::Trust { .. }
         | Work::CloneRepo { .. }
         | Work::TrustAtConnect { .. }
@@ -14276,6 +14309,7 @@ fn changed(
             Work::ReadRequest { .. }
             | Work::ReadChanges { .. }
             | Work::QuickRead { .. }
+            | Work::DropPrRef { .. }
             | Work::Trust { .. }
             | Work::CloneRepo { .. }
             | Work::TrustAtConnect { .. }

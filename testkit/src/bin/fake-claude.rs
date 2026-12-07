@@ -35,6 +35,9 @@
 //!   <repo>: …" is the setup call (user-flow P1 Task 3): see [`setup`];
 //! - `-p …` whose prompt's first line is "Draft a GitHub issue for the repository <repo> from
 //!   …" is the issue draft's call (user-flow P3 Task 8): see [`draft`].
+//! - `-p …` whose prompt's first line is "Read this pull request for a reviewer: <repo>#<n>."
+//!   is a review item's quick read (the Review desk, Task 9): see [`quick_read`]. It is
+//!   matched before the rating, the fallback of any other prompt.
 //!
 //! The `rate_limit_event` is claim 10's shape: `rate_limit_info` with `status`,
 //! `rateLimitType`, `overageStatus` and `unifiedWindows.{five_hour,seven_day}.{utilization,
@@ -181,6 +184,9 @@ fn print_call(args: &[String]) -> Result<ExitCode, String> {
     }
     if let Some((n, repo)) = qa_run_issue_of(&prompt) {
         return qa_run::run(args, &prompt, &n, &repo);
+    }
+    if let Some((n, repo)) = quick_read::pr_of(&prompt) {
+        return quick_read::answer(args, &prompt, &n, &repo);
     }
     match qa_issue_of(&prompt) {
         Some((n, repo)) => qa::author(args, &prompt, &n, &repo),
@@ -3127,5 +3133,87 @@ mod qa_run {
         });
         print_stream(&result.to_string());
         ExitCode::SUCCESS
+    }
+}
+
+/// A review item's quick read (the Review desk, Task 9): a prompt whose first line is "Read this
+/// pull request for a reviewer: <repo>#<n>. …" answers from
+/// `$FAKE_CLAUDE_FIXTURES/quick-read/<owner>-<name>-<n>.json` when it is there: `{mode?,
+/// answer?, delayMs?, windows?}`. The modes: `ok` (also with no file) `answer` as
+/// `structured_output`, or with none the read `{"summary": "The fake read of <repo>#<n>.",
+/// "risk": "low", "proposed": "comment", "draft": ""}`, exit 0; `error` an error result, exit 1;
+/// `budget` a rating's `budget` stop. The call is logged as a rating is, its end too.
+mod quick_read {
+    use std::path::Path;
+    use std::process::ExitCode;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::{
+        append, entry, fixture_in, now_ms, print_budget_stop, print_prelude, print_stream,
+        rate_limit_event,
+    };
+
+    /// The quick read's first line, up to its PR.
+    const LEAD: &str = "Read this pull request for a reviewer: ";
+
+    /// `<n>` and `<repo>` of the prompt's first line, "Read this pull request for a reviewer:
+    /// <repo>#<n>. …".
+    pub fn pr_of(prompt: &str) -> Option<(String, String)> {
+        let rest = prompt.lines().next()?.strip_prefix(LEAD)?;
+        let named = rest.split_whitespace().next()?.trim_end_matches('.');
+        let (repo, n) = named.rsplit_once('#')?;
+        Some((n.to_owned(), repo.to_owned()))
+    }
+
+    /// One quick read of `<repo>#<n>`.
+    pub fn answer(args: &[String], prompt: &str, n: &str, repo: &str) -> Result<ExitCode, String> {
+        let fixture = fixture_in("quick-read", repo, n)?;
+        let log = std::env::var_os("FAKE_CLAUDE_LOG");
+        if let Some(log) = &log {
+            append(Path::new(log), &entry(args, prompt))?;
+        }
+        print_prelude(args, rate_limit_event(&fixture).as_ref());
+        if let Some(delay) = fixture.get("delayMs").and_then(Value::as_u64) {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+        let read = fixture.get("answer").cloned().unwrap_or_else(|| {
+            json!({"summary": format!("The fake read of {repo}#{n}."), "risk": "low",
+                "proposed": "comment", "draft": ""})
+        });
+        let answered = match fixture.get("mode").and_then(Value::as_str).unwrap_or("ok") {
+            "ok" => {
+                let result = json!({
+                    "type": "result", "subtype": "success", "is_error": false,
+                    "result": "read", "session_id": "fake", "total_cost_usd": 0.04,
+                    "usage": {"input_tokens": 50, "output_tokens": 10},
+                    "permission_denials": [], "structured_output": read
+                });
+                print_stream(&result.to_string());
+                Ok(ExitCode::SUCCESS)
+            }
+            "error" => {
+                let failed = json!({
+                    "type": "result", "subtype": "error_during_execution", "is_error": true,
+                    "result": "the fake quick read failed", "session_id": "fake",
+                    "total_cost_usd": 0.0, "permission_denials": []
+                });
+                print_stream(&failed.to_string());
+                Ok(ExitCode::FAILURE)
+            }
+            "budget" => Ok(print_budget_stop()),
+            other => Err(format!(
+                "quick-read/{}-{n}.json: unknown mode {other:?}",
+                repo.replace('/', "-")
+            )),
+        };
+        if let Some(log) = &log {
+            append(
+                Path::new(log),
+                &json!({"pid": std::process::id(), "end": now_ms()}),
+            )?;
+        }
+        answered
     }
 }

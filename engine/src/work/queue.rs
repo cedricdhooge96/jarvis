@@ -173,6 +173,8 @@ impl RatingQueue {
             | WorkCommand::Push(_)
             | WorkCommand::FetchBase(_)
             | WorkCommand::PushShots(_)
+            | WorkCommand::QuickRead(_)
+            | WorkCommand::ReadChanges(_)
             | WorkCommand::DesignCheck(_)
             | WorkCommand::PlanReview(_)
             | WorkCommand::Follow(_)
@@ -270,6 +272,7 @@ impl RatingQueue {
                 | Work::ReadSetup { .. }
                 | Work::ReadChanges { .. }
                 | Work::QuickRead { .. }
+                | Work::DropPrRef { .. }
                 | Work::ReadFlowFile { .. }
                 | Work::DraftIssue { .. }
                 | Work::CreateIssue { .. } => {}

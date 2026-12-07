@@ -92,6 +92,43 @@
               },
               "comments": {
                 "nodes": []
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "files": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "path": "src/dashboard.tsx",
+                    "additions": 8,
+                    "deletions": 2,
+                    "changeType": "MODIFIED"
+                  }
+                ]
+              },
+              "prCommits": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "commit": {
+                      "message": "Show the export status on the dashboard",
+                      "signature": null,
+                      "author": {
+                        "user": {
+                          "login": "teammate-b"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -197,6 +234,43 @@
               },
               "comments": {
                 "nodes": []
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "files": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "path": "src/dashboard.tsx",
+                    "additions": 8,
+                    "deletions": 2,
+                    "changeType": "MODIFIED"
+                  }
+                ]
+              },
+              "prCommits": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "commit": {
+                      "message": "Remove the old banner",
+                      "signature": null,
+                      "author": {
+                        "user": {
+                          "login": "teammate-a"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },
@@ -302,6 +376,43 @@
               },
               "comments": {
                 "nodes": []
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "files": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "path": "src/dashboard.tsx",
+                    "additions": 8,
+                    "deletions": 2,
+                    "changeType": "MODIFIED"
+                  }
+                ]
+              },
+              "prCommits": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "commit": {
+                      "message": "Rework the settings form",
+                      "signature": null,
+                      "author": {
+                        "user": {
+                          "login": "teammate-a"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           },

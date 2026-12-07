@@ -121,7 +121,8 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::ReadAccess { .. }
         | Work::CleanUp { .. }
         | Work::FetchBase { .. }
-        | Work::PushShots { .. } => false,
+        | Work::PushShots { .. }
+        | Work::DropPrRef { .. } => false,
     }
 }
 

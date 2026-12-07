@@ -140,8 +140,9 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::ReadWindows { .. }
         | Work::WakeAt { .. }
         | Work::ReadFlowFile { .. }
-        // A review item's change facts: a GitHub read.
+        // A review item's change facts: a GitHub read; its ref's delete at its end, local.
         | Work::ReadChanges { .. }
+        | Work::DropPrRef { .. }
         | Work::PurgeLog { .. } => false,
     }
 }

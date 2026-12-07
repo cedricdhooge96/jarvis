@@ -44,6 +44,9 @@ use crate::github::IssueState;
 pub(super) const REVIEW_REQUESTS_OPERATION: &str = "ReviewRequests";
 /// The facts read of one PR, whose fixtures hold every fake PR.
 pub(super) const PR_FACTS_OPERATION: &str = "PrFacts";
+/// A review item's PR as the change facts read and the quick read read it (the Review desk):
+/// the same node as [`PR_FACTS_OPERATION`].
+pub(super) const REVIEW_PR_INPUT_OPERATION: &str = "ReviewPrInput";
 /// The PR lines of the probe, by alias.
 pub(super) const PROBE_PULLS_OPERATION: &str = "ProbePulls";
 /// An umbrella's sub-issues and the PRs that closed them.
@@ -682,8 +685,8 @@ impl FakeState {
         highest + 1
     }
 
-    /// `PrFacts`: the node with its computed `reviewDecision`, the fixture's cost spent; an
-    /// unserved PR `null` with a `NOT_FOUND` entry.
+    /// `PrFacts` and `ReviewPrInput`: the node with its computed `reviewDecision`, the fixture's
+    /// cost spent; an unserved PR `null` with a `NOT_FOUND` entry.
     pub(super) fn pr_facts(&mut self, variables: &Map<String, Value>) -> Answer {
         let repo = repo_of_variables(variables).unwrap_or_default();
         let number = variables

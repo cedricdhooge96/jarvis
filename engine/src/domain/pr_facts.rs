@@ -1034,6 +1034,12 @@ fn failing_of(check: &CheckNode) -> FailingCheck {
     }
 }
 
+/// The checks of `head` per bucket, as a PR's facts count them (the quick read's input).
+#[must_use]
+pub(crate) fn check_counts(head: Option<&Commit>) -> CheckCounts {
+    checks_of(head).counts
+}
+
 fn checks_of(head: Option<&Commit>) -> Checks {
     let (nodes, complete) = head
         .and_then(|commit| commit.status_check_rollup.as_ref())

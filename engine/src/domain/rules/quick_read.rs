@@ -19,7 +19,8 @@ use super::super::change_facts::{PrFiles, change_facts};
 use super::super::clean_up::ended;
 use super::super::dispatch::Places;
 use super::super::quick_read::{
-    QuickRead, ReadRisk, WAITS_FOR_A_MACHINE, by_rule, failed_read, read_of_head, wants_a_read,
+    QuickRead, ReadRisk, WAITS_FOR_A_MACHINE, by_rule, changes_wanted, failed_read, read_of_head,
+    wants_a_read,
 };
 use super::super::repo_setup::{SetupState, setup_of};
 use super::super::review_start::opened;
@@ -43,21 +44,9 @@ pub(crate) const CHANGES_NOT_READ: &str = "change facts not read: ";
 #[must_use]
 pub(super) fn with_change_reads(state: &HudState, mut patch: Patch) -> Patch {
     let after = patch.state.as_ref().unwrap_or(state);
-    let reads: Vec<Work> = after
-        .items
-        .iter()
-        .filter(|(_, item)| !ended(item))
-        .filter_map(|(id, item)| {
-            let review = item.requested_review.as_ref()?;
-            let read = review
-                .changes
-                .as_ref()
-                .is_none_or(|changes| changes.head != review.head);
-            read.then(|| Work::ReadChanges {
-                item: id.clone(),
-                head: review.head.clone(),
-            })
-        })
+    let reads: Vec<Work> = changes_wanted(after)
+        .into_iter()
+        .map(|(item, head)| Work::ReadChanges { item, head })
         .collect();
     for work in reads {
         if !patch.work.contains(&work) {
