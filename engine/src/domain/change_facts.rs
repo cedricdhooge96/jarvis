@@ -174,8 +174,8 @@ pub struct PrCommit {
     /// The whole message, its trailer included.
     pub message: String,
     /// The login GitHub signed the commit for: the author's GitHub login, set only when the
-    /// signature is valid and GitHub itself made it (`isValid`, `wasSignedByGitHub`); none for
-    /// any other commit.
+    /// signature is valid and GitHub itself made it (`isValid`, `wasSignedByGitHub`, signer
+    /// `web-flow`); none for any other commit.
     pub signed_by_github_for: Option<String>,
     /// The author's GitHub login, as GitHub links it; none when no user is linked.
     pub author_login: Option<String>,
