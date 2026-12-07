@@ -1677,10 +1677,16 @@ fn facts_of<'a>(
         changed_paths: item.changed_paths_at(at),
         plan_first: id.and_then(|id| super::planner::plan_command(inbox, id, item)),
         taken_over: taken_over(item),
-        // `review_items` owns the rule of an approval at the head; until it reads it here no
-        // review item counts as approved, so Follow and Merge skip rather than run unchecked.
-        approved: false,
+        approved: approved(item),
     }
+}
+
+/// Whether the user's approval of review item `item` holds at its PR's head as last read.
+fn approved(item: &Item) -> bool {
+    item.pr
+        .as_ref()
+        .and_then(|pr| pr.head.as_deref())
+        .is_some_and(|head| super::review_items::approved_at_head(item, head))
 }
 
 /// Whether the user took `item`'s PR over (a review item's take over).
@@ -1782,7 +1788,7 @@ pub fn preview_issue(
             .map(|changed| changed.paths.as_slice()),
         plan_first: item.and_then(|(id, item)| super::planner::plan_command(inbox, id, item)),
         taken_over: item.is_some_and(|(_, item)| taken_over(item)),
-        approved: false,
+        approved: item.is_some_and(|(_, item)| approved(item)),
     };
     preview(&resolved, format!("#{} {title}", key.number), &facts)
 }

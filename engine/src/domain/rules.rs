@@ -3799,11 +3799,13 @@ fn followed_pr_read(
                 ci_start::track_wait(was.pr.as_ref(), pr, facts, now);
             }
             let ci_did_not_start = zero_checks_read_twice(item, facts, no_checks_seen, now);
+            let review = crate::domain::review_items::is_review_item(item);
             let read = FollowedRead {
                 number,
                 facts,
-                // Where CI should run, zero checks never asks MERGE? "No checks ran.".
-                no_checks_seen: no_checks_seen && facts.ci_workflows.is_empty(),
+                // Where CI should run, zero checks never asks MERGE? "No checks ran.": the CI
+                // card asks instead. A review item gets no CI card, so its MERGE? says it.
+                no_checks_seen: no_checks_seen && (review || facts.ci_workflows.is_empty()),
             };
             let (mut followed, mut work, mut asked) = followed(next, inbox, id, &read, ctx)?;
             ci_waits(
@@ -4901,7 +4903,20 @@ fn followed(
     let item = next.items.get(id)?;
     let repo = item.repo_name()?;
     let flow = flow::of_item(&next, inbox, item);
-    let settings = flow.follow_settings();
+    let mut settings = flow.follow_settings();
+    // A review item of another batch holds a PR too: its view lacks it.
+    let whole = ctx.workspace.unwrap_or(&next);
+    settings.other_prs = crate::domain::review_items::other_prs(whole, item, &flow);
+    let review = item
+        .requested_review
+        .as_ref()
+        .map(|review| follow::ReviewFollow {
+            approved_head: review.approved_head.clone(),
+            taken_over: review.taken_over.is_some(),
+            // Change facts of an older head prove nothing of this one.
+            trusted_bot: crate::domain::review_items::is_trusted_bot(review)
+                && review.head == facts.head_oid,
+        });
     let began_at = next.workspace.began_at();
     // Past the first Yes a gate decides each Item (Ruling 3B-P4): a read of one a gate
     // holds, or left out, writes why and takes no step (its gates were written).
@@ -4953,6 +4968,7 @@ fn followed(
         fix_escalation_left,
         pr_text_checks: &setup.pr_text_checks.value,
         title_pattern: setup.pr_title_pattern.value.as_deref(),
+        review: review.as_ref(),
     };
     let step = follow::step(&context);
     // A fork's PR gets no fix (the engine cannot push it): one line says so (P1 Task 11).
@@ -5240,7 +5256,9 @@ fn ci_card_asked(
 ///   ([`ci_start::wait_of`]);
 /// - a wake at the end of the CI wait ([`ci_start::deadline`]) while the read commits anyway.
 ///
-/// Nothing goes past a gate that holds the Item.
+/// Nothing goes past a gate that holds the Item, and nothing for a review item: a close and
+/// reopen of a teammate's PR is a write the user never asked for, and a closed Dependabot PR
+/// may be dropped by the bot (Review desk Task 5).
 fn ci_waits(
     next: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -5250,7 +5268,11 @@ fn ci_waits(
     now: &Timestamp,
 ) {
     let held = start_card::held_by_the_gate(next, inbox, id).is_some();
-    let Some(item) = next.items.get(id) else {
+    let Some(item) = next
+        .items
+        .get(id)
+        .filter(|item| !crate::domain::review_items::is_review_item(item))
+    else {
         return;
     };
     let reopen_runs = !facts.ci_on_reopen.is_empty();

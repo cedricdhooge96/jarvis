@@ -13,16 +13,27 @@
 //! merged, closed, or the request withdrawn with no review of the user) and of what the user
 //! sent on GitHub ([`take_my_review`], the one writer of `approved_head`). A PR read is never an
 //! issue read: the work layer reads no issue and no rating facts of a review item.
+//!
+//! Task 5: Jarvis never pushes to a teammate's PR. [`other_prs`] is the one seam every path that
+//! starts a Worker or a merge on a PR reads; [`approved_at_head`] is the one rule of the user's
+//! approval at a head, which the follow, `mergePr` and the flow's Run when all read; and
+//! [`is_trusted_bot`] is the only way a PR may merge by itself.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::change_facts::ChangeFacts;
+use super::flow::ResolvedFlow;
 use super::pr_facts::{MyReview, PrFacts, PrRead, ReviewState};
 use super::question::QaVerdict;
 use super::quick_read::QuickRead;
+use super::repo_settings::OtherPrs;
 use super::review_write::{PendingSend, ReviewEvent, ReviewThread};
-use super::{Class, Item, QuestionId, RepoName, Timestamp};
+use super::{Class, HudState, Item, QuestionId, RepoName, Timestamp};
+
+/// The bots whose PRs may merge by themselves once the user approved the head. A login is
+/// matched with or without GitHub's `[bot]` suffix.
+pub(crate) const TRUSTED_BOTS: &[&str] = &["dependabot"];
 
 /// The `next` and history line of a review item whose request went with no review of the user.
 pub(crate) const WITHDRAWN: &str = "review request withdrawn";
@@ -289,6 +300,71 @@ fn is_zero(value: &u32) -> bool {
 #[must_use]
 pub(crate) fn is_review_item(item: &Item) -> bool {
     item.requested_review.is_some()
+}
+
+/// Whether the user's own approval of review item `item` holds at `head_oid` (a full oid): the
+/// one rule a merge of a review item needs. False for any other Item.
+#[must_use]
+pub(crate) fn approved_at_head(item: &Item, head_oid: &str) -> bool {
+    item.requested_review
+        .as_ref()
+        .and_then(|review| review.approved_head.as_deref())
+        .is_some_and(|approved| approved == head_oid)
+}
+
+/// Whether `review`'s PR is a trusted bot's: its author is a bot in [`TRUSTED_BOTS`] and the
+/// change facts, read at the PR's head, say GitHub signed every commit for the bot. An author
+/// field alone is not enough: any person with push access can add a commit under any name.
+#[must_use]
+pub(crate) fn is_trusted_bot(review: &RequestedReview) -> bool {
+    let login = review
+        .author
+        .strip_suffix("[bot]")
+        .unwrap_or(&review.author);
+    review.author_is_bot
+        && TRUSTED_BOTS.contains(&login)
+        && review
+            .changes
+            .as_ref()
+            .is_some_and(|changes| changes.head == review.head && changes.bot_commits_only)
+}
+
+/// Whether a live review item of `state` holds PR #`number` of `repo`: while one does, no other
+/// Item that follows that PR may push to it. `state` is the whole workspace, not one batch's
+/// view: the review item is in the Reviews batch, the other Item most likely elsewhere.
+#[must_use]
+pub(crate) fn held_pr(state: &HudState, repo: &RepoName, number: u32) -> bool {
+    state.items.values().any(|item| {
+        is_review_item(item)
+            && !matches!(item.class, Class::Done | Class::Skipped)
+            && item.repo_name().as_ref() == Some(repo)
+            && item.pr.as_ref().is_some_and(|pr| pr.number == number)
+    })
+}
+
+/// What the follow may do with `item`'s PR: the one seam every path that starts a Worker or a
+/// merge on a PR reads. A review item that is not taken over is `MergeOnly`, whatever `flow`
+/// says, as its follow is an allow list. Any other Item on a PR a review item holds is capped
+/// at `MergeOnly` too (a `ShowOnly` stays: a cap never loosens), so `state` is the whole
+/// workspace ([`held_pr`]). Else `flow`'s value.
+#[must_use]
+pub(crate) fn other_prs(state: &HudState, item: &Item, flow: &ResolvedFlow) -> OtherPrs {
+    let own = flow.other_prs();
+    if let Some(review) = &item.requested_review {
+        return if review.taken_over.is_some() {
+            own
+        } else {
+            OtherPrs::MergeOnly
+        };
+    }
+    let held = item
+        .repo_name()
+        .zip(item.pr.as_ref())
+        .is_some_and(|(repo, pr)| held_pr(state, &repo, pr.number));
+    match own {
+        OtherPrs::Follow if held => OtherPrs::MergeOnly,
+        other => other,
+    }
 }
 
 /// How a review item ends, as one read of its PR says.

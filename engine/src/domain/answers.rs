@@ -30,7 +30,7 @@ use super::commands::{
 use super::design;
 use super::dispatch::{DEV_SERVER_DOWN, Held, WAITS_FOR_ANSWER, held_for_a_while, start_port};
 use super::dispute;
-use super::flow::{self, SkipWhy, plan_rule_for};
+use super::flow::{SkipWhy, plan_rule_for};
 use super::flow_step::BuiltInStep;
 use super::follow;
 use super::guard::{self, NOTHING_SENT};
@@ -2686,7 +2686,9 @@ fn to_the_worker(
 ///   (final wave T4).
 ///   Past the first Yes, on an Item with a PR, a row a gate left out or still decides is taken
 ///   with `start_card::held_by_the_gate`'s line, and another's PR under `otherPRs` other than `follow`
-///   with `follow::no_new_worker`'s (final review M3): no Worker starts.
+///   with `follow::no_new_worker`'s (final review M3): no Worker starts. `otherPRs` is read
+///   through `review_items::other_prs`, so a review item's PR, or a PR a review item holds,
+///   never gets a Worker.
 /// - Neither: taken with [`NO_WORKER_NO_BRANCH`].
 ///
 /// Every take of a message that waited to start (for the gate or a dev server,
@@ -2878,10 +2880,8 @@ fn message_taken(
         }
         let began_at = state.workspace.began_at();
         // The Item's own flow, its copy once it started (D3, P4 Task 4).
-        let refused = follow::no_new_worker(
-            follow::is_own(it, began_at),
-            flow::of_item(state, inbox, it).other_prs(),
-        );
+        let other_prs = super::review_items::other_prs(ctx.workspace.unwrap_or(state), it, &flow);
+        let refused = follow::no_new_worker(follow::is_own(it, began_at), other_prs);
         if let Some(note) = refused {
             return only(note);
         }

@@ -21,6 +21,10 @@
 //! Issue #32: a red check the Setup names as on the PR's text (`prTextChecks`) is no code round:
 //! it sends the Worker a `pr-text:` message ([`Fix::PrText`], once per head, in no round limit),
 //! whose answer edits the PR (`rules`' `Work::EditPr`).
+//! Review desk Task 5: a review item's follow is an allow list ([`ReviewFollow`]): nothing
+//! before the user's approval of the head, then the merge step only (a taken-over PR also its
+//! checks and conflict fixes). A teammate's PR is never closed, edited, resolved, asked again or
+//! pushed to; only a trusted bot's approved head merges by itself.
 
 use std::collections::BTreeSet;
 
@@ -962,6 +966,29 @@ fn design_rounds(item: &Item) -> usize {
         .count()
 }
 
+/// What the follow of a review item reads beside its PR's facts (Review desk Task 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReviewFollow {
+    /// The full oid the user's approval holds at (`review_items::approved_at_head`'s fact).
+    pub approved_head: Option<String>,
+    /// The user took the PR over.
+    pub taken_over: bool,
+    /// The PR is a trusted bot's at this head (`review_items::is_trusted_bot`).
+    pub trusted_bot: bool,
+}
+
+impl ReviewFollow {
+    fn approved(&self, head_oid: &str) -> bool {
+        self.approved_head.as_deref() == Some(head_oid)
+    }
+
+    /// The only review item that merges with no MERGE?: a trusted bot's PR, not taken over, at
+    /// the head the user approved. A teammate's PR always asks, even on Automatic.
+    fn merges_by_itself(&self, head_oid: &str) -> bool {
+        self.trusted_bot && !self.taken_over && self.approved(head_oid)
+    }
+}
+
 /// What [`step`] reads.
 #[derive(Debug, Clone, Copy)]
 #[expect(
@@ -1011,6 +1038,8 @@ pub(crate) struct FollowContext<'a> {
     pub pr_text_checks: &'a [String],
     /// The Setup's PR title pattern (`prTitlePattern`), which a [`Fix::PrText`] names.
     pub title_pattern: Option<&'a str>,
+    /// The Item is a review item: its follow is [`review_item_step`]'s allow list.
+    pub review: Option<&'a ReviewFollow>,
 }
 
 /// What one read of an Item's open PR does now, the first rule that applies in the spec's
@@ -1061,6 +1090,9 @@ pub(crate) fn step(ctx: &FollowContext<'_>) -> Option<Step> {
     if !gate_passed || facts.draft || (!own && settings.other_prs == OtherPrs::ShowOnly) {
         return None;
     }
+    if let Some(review) = ctx.review {
+        return review_item_step(ctx, review);
+    }
     // A fork's branch is not `origin`'s: the engine cannot push a fix there (P1 Task 11), so no
     // Worker is paid for one ([`fork_wants_a_fix`] says so once).
     let fixes = facts.me.is_some()
@@ -1104,6 +1136,45 @@ pub(crate) fn step(ctx: &FollowContext<'_>) -> Option<Step> {
             }
         })
         .or_else(|| rerequest_step(item, facts, guarded))
+        .or_else(|| merge_step(ctx))
+}
+
+/// The follow of a review item, an allow list (Review desk Task 5): nothing at a head the user
+/// did not approve, unless the PR was taken over. A taken-over PR gets its checks fix, its
+/// conflict fix and the merge step; any other review item the merge step only. Never a review
+/// round, a thread resolved, a reviewer asked again, the PR text edited or a design check: each
+/// is a write on a teammate's PR the user did not ask for.
+fn review_item_step(ctx: &FollowContext<'_>, review: &ReviewFollow) -> Option<Step> {
+    let FollowContext {
+        item,
+        facts,
+        settings,
+        own,
+        guarded,
+        fix_escalation_left,
+        pr_text_checks,
+        title_pattern,
+        ..
+    } = *ctx;
+    if !review.taken_over && !review.approved(&facts.head_oid) {
+        return None;
+    }
+    let fixes = review.taken_over
+        && facts.me.is_some()
+        && !has_live_worker(item)
+        && may_fix(own, settings.other_prs)
+        && !facts.is_cross_repository;
+    let rounds = Rounds {
+        guarded,
+        fix_escalation_left,
+    };
+    let text = PrTextRule {
+        checks: pr_text_checks,
+        pattern: title_pattern,
+    };
+    let fix = |rule: &dyn Fn() -> Option<Step>| if fixes { rule() } else { None };
+    fix(&|| checks_step(item, facts, text, rounds))
+        .or_else(|| fix(&|| conflict_step(item, facts, rounds)))
         .or_else(|| merge_step(ctx))
 }
 
@@ -1241,7 +1312,13 @@ fn merge_step(ctx: &FollowContext<'_>) -> Option<Step> {
         }) => {
             // A head Jarvis's own conflict fix made is not merged unwatched, merge ask off or on
             // (issue #134): the ask is worded for it.
-            let plain = !merge_ask && !only_check && !no_checks;
+            // A review item merges unasked only where [`ReviewFollow::merges_by_itself`] holds.
+            let plain = !merge_ask
+                && !only_check
+                && !no_checks
+                && ctx
+                    .review
+                    .is_none_or(|review| review.merges_by_itself(&facts.head_oid));
             let after_fix = plain && after_conflict_fix(item, &facts.head, guarded);
             let ask = if after_fix {
                 MergeAsk::AfterConflictFix { nothing_tested }
@@ -1644,6 +1721,7 @@ mod tests {
             fix_escalation_left: false,
             pr_text_checks: &[],
             title_pattern: None,
+            review: None,
         }
     }
 
@@ -3850,6 +3928,226 @@ mod tests {
             Some(asks_merge()),
             "a design-`none` Item asks MERGE? under mergeOnly; a design Item is checked first \
              (`under_merge_only_a_design_item_is_checked_before_the_merge`)"
+        );
+    }
+
+    // Review desk Task 5: a review item's follow is an allow list.
+
+    /// The sample review item: a Dependabot bump the search found.
+    fn review_item() -> Item {
+        serde_json::from_str(include_str!(
+            "../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap()
+    }
+
+    /// The user's approval at `facts`' head, on a PR of a trusted bot or not.
+    fn approved_at(facts: &PrFacts, trusted_bot: bool) -> ReviewFollow {
+        ReviewFollow {
+            approved_head: Some(facts.head_oid.clone()),
+            taken_over: false,
+            trusted_bot,
+        }
+    }
+
+    /// No verdict of the user: nothing approved.
+    fn not_approved(trusted_bot: bool) -> ReviewFollow {
+        ReviewFollow {
+            approved_head: None,
+            taken_over: false,
+            trusted_bot,
+        }
+    }
+
+    /// A review item's follow as `rules` builds it: not its own PR, capped at `mergeOnly`, the
+    /// Merge step on Automatic (`merge_ask` off) unless a test says otherwise.
+    fn reviewing<'a>(
+        item: &'a Item,
+        facts: &'a PrFacts,
+        review: &'a ReviewFollow,
+    ) -> FollowContext<'a> {
+        FollowContext {
+            own: false,
+            settings: FollowSettings {
+                other_prs: OtherPrs::MergeOnly,
+                ..FollowSettings::defaults()
+            },
+            merge_ask: false,
+            review: Some(review),
+            ..context(item, facts)
+        }
+    }
+
+    /// Review Focus 3: a teammate's PR another reviewer approved, green, gets nothing from
+    /// the follow while the user has sent no approval.
+    #[test]
+    fn a_review_item_with_no_verdict_of_yours_gets_no_follow_step() {
+        let item = review_item();
+        let ready = facts("ready to merge");
+        for trusted_bot in [false, true] {
+            let review = not_approved(trusted_bot);
+            assert_eq!(step(&reviewing(&item, &ready, &review)), None);
+        }
+    }
+
+    #[test]
+    fn a_dependabot_pr_you_commented_on_never_merges() {
+        let item = review_item();
+        let ready = facts("ready to merge");
+        let review = not_approved(true);
+
+        assert_eq!(step(&reviewing(&item, &ready, &review)), None);
+    }
+
+    #[test]
+    fn a_teammate_pr_you_asked_changes_on_gets_no_merge_card() {
+        let item = review_item();
+        let changes = facts("one person's changes requested");
+        let review = not_approved(false);
+
+        assert_eq!(step(&reviewing(&item, &changes, &review)), None);
+    }
+
+    #[test]
+    fn a_new_head_after_your_approval_merges_nothing() {
+        let item = review_item();
+        let ready = facts("ready to merge");
+        let review = approved_at(&ready, true);
+        let pushed = at_head(&ready, "ffffffffffff");
+
+        assert_eq!(step(&reviewing(&item, &pushed, &review)), None);
+    }
+
+    #[test]
+    fn an_approved_teammate_pr_asks_merge_even_on_automatic() {
+        let item = review_item();
+        let ready = facts("ready to merge");
+        let review = approved_at(&ready, false);
+
+        assert_eq!(
+            step(&reviewing(&item, &ready, &review)),
+            Some(Step::Ask(MergeAsk::Confirm {
+                only_check: false,
+                no_checks: false,
+                nothing_tested: false,
+            }))
+        );
+    }
+
+    #[test]
+    fn an_approved_dependabot_pr_merges_on_automatic() {
+        let item = review_item();
+        let ready = facts("ready to merge");
+        let review = approved_at(&ready, true);
+
+        assert_eq!(
+            step(&reviewing(&item, &ready, &review)),
+            Some(Step::Merge {
+                head: ready.head_oid.clone(),
+                method: MergeMethod::Squash,
+            })
+        );
+        let ask_me = FollowContext {
+            merge_ask: true,
+            ..reviewing(&item, &ready, &review)
+        };
+        assert!(matches!(step(&ask_me), Some(Step::Ask(_))), "Ask me asks");
+    }
+
+    /// No checks ran on the head: MERGE? says so, even for a trusted bot on Automatic.
+    #[test]
+    fn an_approved_dependabot_pr_with_no_checks_asks_merge() {
+        let item = review_item();
+        let none = facts("no checks yet");
+        let review = approved_at(&none, true);
+        let twice = FollowContext {
+            no_checks_seen: true,
+            ..reviewing(&item, &none, &review)
+        };
+
+        assert!(
+            matches!(
+                step(&twice),
+                Some(Step::Ask(MergeAsk::Confirm {
+                    no_checks: true,
+                    ..
+                }))
+            ),
+            "{:?}",
+            step(&twice)
+        );
+    }
+
+    /// One commit GitHub did not sign for the bot makes it a person's PR: it asks MERGE?.
+    #[test]
+    fn a_dependabot_pr_with_a_persons_commit_asks_merge() {
+        let mut item = review_item();
+        let request = item.requested_review.as_mut().unwrap();
+        assert!(crate::domain::review_items::is_trusted_bot(request));
+        request.changes.as_mut().unwrap().bot_commits_only = false;
+        let trusted_bot = crate::domain::review_items::is_trusted_bot(request);
+        assert!(!trusted_bot);
+        let ready = facts("ready to merge");
+        let review = approved_at(&ready, trusted_bot);
+
+        assert!(matches!(
+            step(&reviewing(&item, &ready, &review)),
+            Some(Step::Ask(MergeAsk::Confirm { .. }))
+        ));
+    }
+
+    /// Changes another reviewer asked for send no fix round, even where the flow says
+    /// `otherPRs: follow`: a review item's follow is an allow list.
+    #[test]
+    fn a_review_item_gets_no_fix_round_under_follow() {
+        let item = review_item();
+        let changes = facts("one person's changes requested");
+        let review = approved_at(&changes, false);
+        let follow = FollowContext {
+            settings: FollowSettings::defaults(),
+            ..reviewing(&item, &changes, &review)
+        };
+
+        let step = step(&follow);
+        assert!(
+            !matches!(step, Some(Step::Fix(_) | Step::EscalatedFix { .. })),
+            "{step:?}"
+        );
+    }
+
+    #[test]
+    fn an_approved_review_item_resolves_no_thread() {
+        let item = review_item();
+        let replied = facts("a bot thread replied (resolvable)");
+        assert_ne!(replied.resolvable, Vec::<String>::new());
+        let review = approved_at(&replied, false);
+
+        let step = step(&reviewing(&item, &replied, &review));
+        assert!(!matches!(step, Some(Step::Resolve { .. })), "{step:?}");
+    }
+
+    #[test]
+    fn an_approved_review_item_asks_no_reviewer_again() {
+        let item = review_item();
+        let PrRead::Open(stale) = stale_beside_an_approval() else {
+            panic!("an open read");
+        };
+        assert_ne!(stale.approved_earlier, Vec::<String>::new());
+        let review = approved_at(&stale, false);
+
+        let step = step(&reviewing(&item, &stale, &review));
+        assert!(!matches!(step, Some(Step::Rerequest { .. })), "{step:?}");
+    }
+
+    /// An Item with no review follows its PR as before: a person's open thread is a fix.
+    #[test]
+    fn an_issue_items_follow_is_unchanged() {
+        let item = followed();
+        let open = facts("a person's open thread");
+
+        assert_eq!(
+            step(&context(&item, &open)),
+            Some(Step::Fix(Fix::Review { bots: false }))
         );
     }
 }

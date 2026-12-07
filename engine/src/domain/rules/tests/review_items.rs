@@ -1,12 +1,13 @@
 //! Review desk Task 4: a review item lives by its PR, not by the search. The rows lacking it
 //! end nothing; a second complete miss of the search reads its PR once, and each read of its PR
 //! decides: merged, closed, the request withdrawn, or a review the user sent on GitHub.
+//! Task 5: what the follow may do on a review PR is an allow list.
 
 use super::*;
 
-use crate::domain::item::Item;
-use crate::domain::pr_facts::PrRead;
+use crate::domain::item::{GateWord, Gates, Item};
 use crate::domain::pr_facts::examples::{read_of_case, read_of_edited_case};
+use crate::domain::pr_facts::{PrFacts, PrRead};
 use crate::domain::review_items::{REVIEWED_ON_GITHUB, RequestedReview, SentVerdict, WITHDRAWN};
 use crate::domain::review_write::ReviewEvent;
 
@@ -444,4 +445,337 @@ fn with_no_login_an_unlisted_item_is_not_withdrawn() {
 
     let next = patch.and_then(|patch| patch.state).unwrap_or(unlisted);
     assert_eq!(next.items[&item_id(REVIEW)].class, Class::InReview);
+}
+
+// Review desk Task 5: what the follow may do on a review PR, an allow list.
+
+const DEMO: &str = "acme-demo-15";
+
+/// `pr_reads`' acme-demo-15, admitted and followed on PR #31, made a review item of a trusted
+/// bot at the head of the shared cases. Its flow copy keeps `otherPRs: follow`, so each test
+/// shows the cap holds whatever the flow says.
+fn followed_review() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    let sample: Item = serde_json::from_str(include_str!(
+        "../../../../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    let mut review = sample.requested_review.unwrap();
+    review.head = HEAD.to_owned();
+    review.changes.as_mut().unwrap().head = HEAD.to_owned();
+    let item = state.items.get_mut(&item_id(DEMO)).unwrap();
+    item.requested_review = Some(review);
+    item.worker = None;
+    (state, inbox)
+}
+
+fn approve(state: &mut HudState) {
+    let item = state.items.get_mut(&item_id(DEMO)).unwrap();
+    item.requested_review.as_mut().unwrap().approved_head = Some(HEAD.to_owned());
+}
+
+/// "no checks yet" with the head's `pr.yml` run on a PR push and on a reopen: today's rules
+/// close and reopen such a PR to start CI.
+fn ci_did_not_start() -> PrFacts {
+    let mut facts = super::pr_reads::open_case("no checks yet");
+    facts.ci_workflows = vec!["pr.yml".to_owned()];
+    facts.ci_on_reopen = vec!["pr.yml".to_owned()];
+    facts
+}
+
+/// A GitHub write, or a Worker started or told, on a teammate's PR.
+fn writes_or_works(work: &Work) -> bool {
+    matches!(
+        work,
+        Work::StartCi { .. }
+            | Work::Resolve { .. }
+            | Work::RequestReviews { .. }
+            | Work::EditPr { .. }
+            | Work::Push { .. }
+            | Work::OpenPr { .. }
+            | Work::Dispatch { .. }
+            | Work::Resume { .. }
+            | Work::Stop { then: Some(_), .. }
+            | Work::Relay { .. }
+            | Work::Claim { .. }
+            | Work::MoveDone { .. }
+            | Work::MoveReview { .. }
+            | Work::CloseIssue { .. }
+            | Work::DeleteBranch { .. }
+            | Work::Reply { .. }
+    )
+}
+
+/// Each read of `facts` in turn on `state`: the state after the last, and every read's work
+/// and asked cards.
+fn read_each(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    reads: &[PrFacts],
+) -> (HudState, Vec<Work>, Vec<QuestionId>) {
+    let mut state = state.clone();
+    let (mut work, mut asked) = (Vec::new(), Vec::new());
+    for facts in reads {
+        if let Some(patch) = apply_at(&state, inbox, &super::pr_reads::open(facts.clone())) {
+            work.extend(patch.work);
+            asked.extend(patch.asked);
+            if let Some(next) = patch.state {
+                state = next;
+            }
+        }
+    }
+    (state, work, asked)
+}
+
+/// Review Focus 5: a review item has no issue to claim, and its merge closes none, moves no
+/// card and deletes no branch.
+#[test]
+fn a_review_item_never_claims_or_closes_an_issue() {
+    let (mut state, inbox) = reviews_batch();
+    review_mut(&mut state).approved_head = Some(HEAD.to_owned());
+    assert!(!crate::domain::claim::due(
+        &state.items[&item_id(REVIEW)],
+        None
+    ));
+
+    let patch = read_pr(&state, &inbox, read_of_case("merged")).unwrap();
+
+    assert!(!patch.work.iter().any(writes_or_works), "{:?}", patch.work);
+}
+
+/// The close and reopen that starts CI is a write on a teammate's PR (and may make Dependabot
+/// drop its PR): no review item gets it, before or after the user's approval.
+#[test]
+fn a_pr_read_of_a_review_item_sends_no_start_ci() {
+    let (state, inbox) = followed_review();
+    let facts = ci_did_not_start();
+
+    let (_, work, _) = read_each(&state, &inbox, &[facts.clone(), facts.clone()]);
+    assert!(!work.iter().any(writes_or_works), "{work:?}");
+
+    let mut approved = state.clone();
+    approve(&mut approved);
+    let (_, work, _) = read_each(&approved, &inbox, &[facts.clone(), facts]);
+    assert!(!work.iter().any(writes_or_works), "{work:?}");
+}
+
+/// The only card a review item gets from the follow is MERGE?: no CI card when CI did not
+/// start, and no end card when it is all that is left of its batch.
+#[test]
+fn a_review_item_gets_no_ci_card_and_no_end_card() {
+    let (state, inbox) = followed_review();
+    let facts = ci_did_not_start();
+    let late = in_context(&at("2026-11-01T12:06:00.000Z"), &[], |ctx| {
+        apply(
+            &read_each(&state, &inbox, &[facts.clone(), facts.clone()]).0,
+            &inbox,
+            &super::pr_reads::open(facts.clone()),
+            ctx,
+        )
+    })
+    .and_then(|patch| patch.state)
+    .unwrap_or_else(|| state.clone());
+    assert!(
+        !late
+            .questions
+            .keys()
+            .any(|id| id.as_str().starts_with("ci-")),
+        "{:?}",
+        late.questions.keys().collect::<Vec<_>>()
+    );
+
+    let (blocked, inbox) = blocked_last_of_its_batch(true);
+    let patch = any_commit(&blocked, &inbox);
+    assert_eq!(patch.asked, Vec::<QuestionId>::new());
+
+    // The same Item with no review is asked its end card: the case reaches the end pass.
+    let (blocked, inbox) = blocked_last_of_its_batch(false);
+    assert_eq!(any_commit(&blocked, &inbox).asked.len(), 1);
+}
+
+/// acme-demo-15 blocked, the last Item of its batch that has not ended (#16 merged), a review
+/// item or not.
+fn blocked_last_of_its_batch(review: bool) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = past_gate();
+    let merged = state.items.get_mut(&item_id("acme-demo-16")).unwrap();
+    merged.class = Class::Done;
+    merged.worker = None;
+    merged.pr = Some(crate::domain::item::Pr::opened(116));
+    merged.next = Some(String::new());
+    let it = state.items.get_mut(&item_id(DEMO)).unwrap();
+    it.class = Class::Blocked;
+    it.worker = None;
+    it.next = Some("blocked for a test".to_owned());
+    it.add_line(&at("2026-11-01T11:00:00.000Z"), "Worker blocked".to_owned());
+    if review {
+        let sample: Item = serde_json::from_str(include_str!(
+            "../../../../../fixtures/samples/item-review-request.json"
+        ))
+        .unwrap();
+        it.requested_review = sample.requested_review;
+    }
+    (state, inbox)
+}
+
+/// What any commit on `state` makes of it: the end pass runs on every commit.
+fn any_commit(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Patch {
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "settings", "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+    taken_patch(state, inbox, &id("1793534400900-settings-a"), &doc)
+}
+
+fn message_to(item: &str) -> (InboxId, InboxDoc) {
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "message", "item": item, "text": "Rebase it on main.", "attachments": [],
+        "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+    (id("1793534400500-message-m"), doc)
+}
+
+fn note_of_message(doc: &InboxDoc) -> Option<&str> {
+    match doc {
+        InboxDoc::Message { note, .. } | InboxDoc::Command { note, .. } => note.as_deref(),
+        _ => Some("another kind"),
+    }
+}
+
+#[test]
+fn a_message_to_a_review_item_starts_no_worker() {
+    let (mut state, inbox) = followed_review();
+    state
+        .items
+        .get_mut(&item_id(DEMO))
+        .unwrap()
+        .rating
+        .as_mut()
+        .unwrap()
+        .resume_branch = "fix/audit-15".to_owned();
+    let (message_id, message) = message_to(DEMO);
+
+    let patch = taken_patch(&state, &inbox, &message_id, &message);
+
+    assert_eq!(
+        note_of_message(&patch.inbox[&message_id]),
+        Some("no Worker on another's PR under mergeOnly")
+    );
+    assert!(!patch.work.iter().any(writes_or_works), "{:?}", patch.work);
+}
+
+/// A review item blocked as an escalation that waits for its branch: a `retry` would start a
+/// Worker on the PR's branch for any Item that may push there.
+fn waits_to_escalate() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = followed_review();
+    let item = state.items.get_mut(&item_id(DEMO)).unwrap();
+    let line = crate::domain::follow::no_branch_read(31);
+    item.class = Class::Blocked;
+    item.next = Some(line.clone());
+    item.add_line(&now(), line);
+    item.pr.as_mut().unwrap().head_ref = Some("gh-15".to_owned());
+    (state, inbox)
+}
+
+#[test]
+fn a_retry_on_a_review_item_starts_no_worker() {
+    let (state, inbox) = waits_to_escalate();
+    let (doc_id, retry) = command("retry", Some(DEMO));
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &retry);
+
+    assert!(!patch.work.iter().any(writes_or_works), "{:?}", patch.work);
+
+    let mut issue = state.clone();
+    issue
+        .items
+        .get_mut(&item_id(DEMO))
+        .unwrap()
+        .requested_review = None;
+    let patch = taken_patch(&issue, &inbox, &doc_id, &retry);
+    assert!(
+        patch.work.iter().any(writes_or_works),
+        "the same Item with no review starts: {:?}",
+        patch.work
+    );
+}
+
+#[test]
+fn an_escalation_on_a_review_item_starts_no_worker() {
+    let (state, inbox) = waits_to_escalate();
+
+    assert!(!crate::domain::commands::may_escalate(
+        &state,
+        &inbox,
+        &state.items[&item_id(DEMO)]
+    ));
+}
+
+/// The HUD's Merge on a review item binds a head only where the user's own approval holds:
+/// another reviewer's approval makes GitHub read the PR approved too.
+#[test]
+fn merge_now_on_a_review_item_needs_your_approval() {
+    let (mut state, inbox) = followed_review();
+    let pr = state
+        .items
+        .get_mut(&item_id(DEMO))
+        .unwrap()
+        .pr
+        .as_mut()
+        .unwrap();
+    pr.review = Some("APPROVED".to_owned());
+    pr.gates = Gates::Words([GateWord::Ok, GateWord::Ok, GateWord::Ok, GateWord::Na]);
+    pr.head = Some(HEAD.to_owned());
+    let (doc_id, merge) = command("mergePr", Some(DEMO));
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &merge);
+    assert_eq!(
+        note_of_message(&patch.inbox[&doc_id]),
+        Some(crate::domain::pr_actions::NOT_READY)
+    );
+    assert_eq!(patch.work, Vec::<Work>::new());
+
+    approve(&mut state);
+    let patch = taken_patch(&state, &inbox, &doc_id, &merge);
+    assert!(
+        patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ReadPr { .. })),
+        "{:?}",
+        patch.work
+    );
+}
+
+/// While a review item holds PR #31, an issue Item that follows the same PR is capped at
+/// `mergeOnly`: a person's open thread sends it no fix.
+#[test]
+fn an_issue_item_that_follows_a_review_items_pr_sends_no_fix() {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    let open = super::pr_reads::open_case("a person's open thread");
+    let (_, work, _) = read_each(&state, &inbox, std::slice::from_ref(&open));
+    assert!(
+        work.iter().any(writes_or_works),
+        "with no review item the fix goes: {work:?}"
+    );
+
+    let mut holder: Item = serde_json::from_str(include_str!(
+        "../../../../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    holder.repo = "acme/demo".to_owned();
+    holder.n = crate::domain::item::ItemNumber::Int(31);
+    holder.pr.as_mut().unwrap().number = 31;
+    // Loose: another view than the issue Item's batch, as the Reviews batch is.
+    holder.batch = None;
+    state.items.insert(item_id("acme-demo-31"), holder);
+
+    let (next, work, _) = read_each(&state, &inbox, &[open]);
+    assert!(!work.iter().any(writes_or_works), "{work:?}");
+    assert!(
+        !next.items[&item_id(DEMO)]
+            .history
+            .values()
+            .any(|line| line.starts_with("fix sent: ")),
+    );
 }

@@ -447,7 +447,8 @@ pub(super) fn held_line(
 
 /// Whether an escalation may start a new Worker for `item`: its PR, when it has one, takes a
 /// Worker's push now ([`follow::may_fix`]): its own, or another's under the current `otherPRs:
-/// follow`. With another value a `BLOCKED:` blocks the Item, and a `retry` starts nothing.
+/// follow` as `review_items::other_prs` reads it (a review item's PR is never another's to
+/// push to). With another value a `BLOCKED:` blocks the Item, and a `retry` starts nothing.
 pub(super) fn may_escalate(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -458,7 +459,7 @@ pub(super) fn may_escalate(
         || (item.repo_name().is_some()
             && follow::may_fix(
                 follow::is_own(item, began_at),
-                flow::of_item(state, inbox, item).other_prs(),
+                super::review_items::other_prs(state, item, &flow::of_item(state, inbox, item)),
             ))
 }
 
@@ -877,7 +878,9 @@ fn take_a_command(
                 Some(Err(note)) => return only(note),
                 None => {}
             }
-            if waits_to_escalate(item) && may_escalate(state, inbox, item) {
+            // The whole state: a review item of another batch may hold the PR.
+            if waits_to_escalate(item) && may_escalate(ctx.workspace.unwrap_or(state), inbox, item)
+            {
                 if before_the_yes {
                     return only(start_card::WAITS_FOR_A_GATE);
                 }

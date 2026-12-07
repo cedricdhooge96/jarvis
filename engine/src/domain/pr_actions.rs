@@ -23,6 +23,7 @@ use super::flow_step::BuiltInStep;
 use super::ids::{InboxId, ItemId, Timestamp};
 use super::inbox::InboxDoc;
 use super::item::{Class, GateWord, Gates, Item};
+use super::review_items;
 use super::rules::Work;
 
 /// The note of a `readPr` or `mergePr` on an Item with no PR.
@@ -65,8 +66,9 @@ pub(crate) fn merge_bound(item: &Item) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether `item`'s PR reads approved with its conflict (G1) and CI (G2) gates passed: the HUD
-/// offers Merge then, and the engine takes it only then.
+/// Whether `item`'s PR reads approved with its conflict (G1) and CI (G2) gates passed, and, for
+/// a review item, the user's own approval holds at its head: the HUD offers Merge then, and the
+/// engine takes it only then.
 #[must_use]
 pub(crate) fn may_merge(item: &Item) -> bool {
     let Some(pr) = item.pr.as_ref() else {
@@ -76,7 +78,14 @@ pub(crate) fn may_merge(item: &Item) -> bool {
         Gates::Words(words) => words[0] == GateWord::Ok && words[1] == GateWord::Ok,
         Gates::Legacy(_) => false,
     };
-    pr.review.as_deref() == Some("APPROVED") && gates_pass
+    // A review item's PR merges only on the user's own approval of its head: another
+    // reviewer's approval makes GitHub read APPROVED too.
+    let yours = !review_items::is_review_item(item)
+        || pr
+            .head
+            .as_deref()
+            .is_some_and(|head| review_items::approved_at_head(item, head));
+    pr.review.as_deref() == Some("APPROVED") && gates_pass && yours
 }
 
 /// A `readPr` on Item `id`: one read of its PR now, its line written on `next`.

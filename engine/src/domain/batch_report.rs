@@ -796,7 +796,10 @@ pub(crate) fn end_pass(
         let cards: Vec<(ItemId, Question)> = open_items
             .iter()
             .filter(|(id, item, _)| {
+                // A review item's PR is a teammate's: Retry or Merge without a reviewer would
+                // act on it, and the review's own cards ask what the user may do.
                 qualify.contains(*id)
+                    && !super::review_items::is_review_item(item)
                     && !has_an_open_end_card(next, inbox, id)
                     && !asked_since_its_last_line(next, id, item)
             })
