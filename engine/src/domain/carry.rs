@@ -432,6 +432,7 @@ fn review_listed_again(item: &mut Item, class: Class, next: Option<String>) {
     if let Some(review) = item.requested_review.as_mut() {
         review.started = None;
         review.listed_at = None;
+        review.connect = None;
     }
 }
 

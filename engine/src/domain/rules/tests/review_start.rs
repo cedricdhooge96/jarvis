@@ -13,12 +13,12 @@ use crate::domain::review_write::ReviewEvent;
 use crate::domain::start_card::GateStep;
 
 /// The head every review PR below was listed at.
-const HEAD: &str = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
+pub(super) const HEAD: &str = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
 /// A later push.
 const NEWER: &str = "9e8d7c6b5a49382716059f8e7d6c5b4a39281706";
 
 /// The review search's PR #`n` of `repo`, a teammate's, at [`HEAD`].
-fn hit(repo: &str, n: u32) -> ReviewHit {
+pub(super) fn hit(repo: &str, n: u32) -> ReviewHit {
     ReviewHit {
         repo: RepoName::new(repo).unwrap(),
         n,
@@ -34,7 +34,7 @@ fn hit(repo: &str, n: u32) -> ReviewHit {
 }
 
 /// The search's row of [`hit`], as the Class table makes it.
-fn review_row(repo: &str, n: u32) -> Row {
+pub(super) fn review_row(repo: &str, n: u32) -> Row {
     let found = hit(repo, n);
     let mut row = row(repo, n);
     row.key = None;
@@ -46,7 +46,7 @@ fn review_row(repo: &str, n: u32) -> Row {
 
 /// An open Reviews batch `b1`, begun with its repositories confirmed (or none connected), its
 /// first search not read yet.
-fn reviews_begun(connected: bool) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+pub(super) fn reviews_begun(connected: bool) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (mut state, inbox) = if connected {
         begin(&HudState::default(), START)
     } else {
@@ -58,7 +58,10 @@ fn reviews_begun(connected: bool) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
 }
 
 /// [`reviews_begun`] with its search `rows` read: the read's patch and the state after it.
-fn searched(rows: Vec<Row>, connected: bool) -> (Patch, HudState, BTreeMap<InboxId, InboxDoc>) {
+pub(super) fn searched(
+    rows: Vec<Row>,
+    connected: bool,
+) -> (Patch, HudState, BTreeMap<InboxId, InboxDoc>) {
     let (state, inbox) = reviews_begun(connected);
     let patch = apply_at(&state, &inbox, &result(START, board(rows))).unwrap();
     let after = patch.state.clone().unwrap();
@@ -66,7 +69,7 @@ fn searched(rows: Vec<Row>, connected: bool) -> (Patch, HudState, BTreeMap<Inbox
 }
 
 /// The Settled of `state`.
-fn settle(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Option<Patch> {
+pub(super) fn settle(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Option<Patch> {
     apply_at(state, inbox, &result(START, WorkOutcome::Settled))
 }
 
@@ -135,7 +138,7 @@ fn listed_too(state: &mut HudState, n: u32) {
     );
 }
 
-fn review_mut<'a>(
+pub(super) fn review_mut<'a>(
     state: &'a mut HudState,
     item: &str,
 ) -> &'a mut crate::domain::review_items::RequestedReview {

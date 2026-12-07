@@ -48,8 +48,8 @@ pub(crate) fn opened(item: &Item) -> bool {
     })
 }
 
-/// Whether `item` may connect its repository or wait for a clone: any Item but a review item
-/// Start has not opened. Task 6c reads the Setup of an opened one.
+/// Whether `item` counts for its repository's connect: any Item but a review item Start has not
+/// opened. An opened one's repository is connected by `review_connect::steps`.
 #[must_use]
 pub(crate) fn may_connect(item: &Item) -> bool {
     !is_review_item(item) || opened(item)

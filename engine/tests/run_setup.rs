@@ -1191,3 +1191,50 @@ fn a_rate_limits_end_reads_the_push_right_again() {
         .until(|frame| repo_view(frame, "acme/demo").is_some_and(|view| view["access"] == "write"));
     assert_eq!(repo_checks(&fake), 2, "the limited read and one read again");
 }
+
+/// Review desk Task 6c: a review item connects its repository only after Start. Before it, the
+/// Reviews start card asks and no repository is connected; Start connects acme/api (its clone
+/// is on the machine), reads its Setup and asks its setup card.
+#[test]
+fn a_review_item_connects_its_repository_only_after_start() {
+    let site = common::Site::new();
+    site.publishable();
+    let fake = common::fake();
+    common::serve_reviews(&site, &fake);
+    let mut engine = unconnected(&site, &fake);
+    let doc = json!({
+        "kind": "newBatch", "source": {"type": "reviews"}, "name": null, "newItems": "ask",
+        "at": "2026-11-01T12:00:00.000Z", "doneAt": null, "note": null});
+    engine.send(
+        &json!({"type": "inbox.add", "req": "s", "id": "1793534400000-newBatch-r", "doc": doc}),
+    );
+
+    let carded = engine.until(|frame| {
+        frame["state"]["questions"]
+            .as_object()
+            .is_some_and(|questions| {
+                questions
+                    .iter()
+                    .any(|(id, asked)| common::batch_gate(id) && asked["kind"] == "start")
+            })
+    });
+    assert!(
+        repo_view(&carded, "acme/api").is_none(),
+        "{}",
+        carded["repos"]
+    );
+    assert!(
+        carded["state"]["questions"]["setup-acme--api"].is_null(),
+        "no setup card before Start"
+    );
+
+    engine.yes(&carded, "1793534400300-answer-start");
+
+    let asked = engine.until(|frame| frame["state"]["questions"]["setup-acme--api"].is_object());
+    assert_eq!(
+        repo_view(&asked, "acme/api").map(|view| view["state"].clone()),
+        Some(json!("proposed")),
+        "{}",
+        asked["repos"]
+    );
+}

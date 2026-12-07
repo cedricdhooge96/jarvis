@@ -29,6 +29,7 @@ use super::pr_facts::{MyReview, PrFacts, PrRead, ReviewState};
 use super::question::QaVerdict;
 use super::quick_read::QuickRead;
 use super::repo_settings::OtherPrs;
+use super::review_connect::ConnectWait;
 use super::review_write::{PendingSend, ReviewEvent, ReviewThread};
 use super::{Class, HudState, Item, QuestionId, RepoName, Timestamp};
 
@@ -109,6 +110,12 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub listed_at: Option<ReviewListing>,
+    /// Engine-only: the step an opened item waits on before its repository can be read (the
+    /// clone, the Setup read, the setup card); none once the Setup is confirmed with a clone,
+    /// or before Start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub connect: Option<ConnectWait>,
     /// What GitHub says the PR changes, at a head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -164,6 +171,7 @@ impl RequestedReview {
             request: 0,
             started: None,
             listed_at: None,
+            connect: None,
             changes: None,
             read: None,
             lane_out_by_you: false,

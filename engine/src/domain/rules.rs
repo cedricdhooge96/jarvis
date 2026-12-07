@@ -2996,6 +2996,13 @@ fn dispatched(
             &ctx.places(),
         ));
     }
+    // Review desk Task 6c: an opened review item's repository, its clone before its Setup read.
+    patch.work.extend(crate::domain::review_connect::steps(
+        &mut next,
+        docs,
+        &ctx.places(),
+        ctx.wake.now,
+    ));
     let facts = DispatchFacts {
         parked: &parked,
         ports: ctx.ports,

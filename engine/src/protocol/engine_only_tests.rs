@@ -97,7 +97,14 @@ const CLEARED: &[(&str, &[&str])] = &[
     ("request", &["draftsFor"]),
     (
         "requestedReview",
-        &["request", "started", "listedAt", "pendingSend", "unlisted"],
+        &[
+            "request",
+            "started",
+            "listedAt",
+            "connect",
+            "pendingSend",
+            "unlisted",
+        ],
     ),
 ];
 
@@ -247,6 +254,7 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
         "createdAt": at, "head": "abc", "base": "main", "draft": false, "request": 2,
         "started": {"head": "abc", "request": 2, "card": "b1-3", "at": at, "automatic": false},
         "listedAt": {"head": "abc", "request": 2},
+        "connect": {"kind": "clone", "machine": "Laptop"},
         "pendingSend": {"head": "abc", "event": "approve", "body": "THE REVIEW BODY",
             "phase": "confirmed"},
         "unlisted": true}))?);

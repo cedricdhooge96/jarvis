@@ -99,6 +99,7 @@ pub mod repo_setup;
 pub(crate) mod request;
 pub mod research;
 pub mod review;
+pub(crate) mod review_connect;
 pub mod review_decisions;
 pub mod review_items;
 pub(crate) mod review_start;
