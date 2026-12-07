@@ -39,7 +39,9 @@
 //!   `dropQuestions` (issue #14) an Item that did not start stays in the closed batch instead,
 //!   and its open Questions go. A closed batch takes only `remove` (`batch_remove`): it, its
 //!   Items, their Questions, its cards and its docs leave the store, or the Remove is refused
-//!   while one of those Items keeps a worktree.
+//!   while one of those Items keeps a worktree. A Reviews batch's close (Review desk Task 3b)
+//!   ends each review item not taken over `skipped` "batch closed" in the closed batch, never
+//!   loose work, and is refused "a taken-over PR still runs" while a taken-over one runs.
 //! - The facts the batches share are read on the whole state (Ruling R11): each view's
 //!   `WorkContext` holds the whole state (`workspace`) and counts a Worker port an Item outside
 //!   the view holds as busy; a child merged in one focus (or a board change of a child row)
@@ -87,12 +89,13 @@ use super::super::item::{Class, has_live_worker};
 use super::super::probe::BoardChange;
 use super::super::repo_asks::{is_reviewer, is_trust};
 use super::super::request::read_of_a_known_item;
+use super::super::review_items::is_review_item;
 use super::super::setup_card;
 use super::super::split;
 use super::super::start_card::{
     CardFacts, GateStep, drop_open_cards, is_loose_card, is_rate_card, start_again, usage_note,
 };
-use super::super::workspace::BatchState;
+use super::super::workspace::{BatchState, Source};
 use super::pause::held_out;
 use super::{
     Begin, BoardCommit, BoardRead, NotResumed, Patch, Taking, Wake, Work, WorkContext, WorkOutcome,
@@ -1230,6 +1233,10 @@ pub(super) fn take_batch_settings(
             ..Patch::default()
         }));
     }
+    let reviews = open.source == Source::Reviews {};
+    if *close && reviews && taken_over_runs(state, batch) {
+        return noted(TAKEN_OVER_RUNS);
+    }
     let name = open.name.clone();
     let mut next = state.clone();
     let mut work = Vec::new();
@@ -1241,6 +1248,9 @@ pub(super) fn take_batch_settings(
     let mut asked = Vec::new();
     let mut note = None;
     if *close {
+        if reviews {
+            skip_review_items(&mut next, batch, now);
+        }
         (next, work) = closed(&next, inbox, batch, &name, now, *drop_questions);
     } else if *start_again {
         match asked_again_after_not_now(&next, inbox, batch, ctx) {
@@ -1258,6 +1268,47 @@ pub(super) fn take_batch_settings(
         asked,
         ..Patch::default()
     }))
+}
+
+/// The note of a Reviews batch's close while a taken-over review item has not ended: the
+/// close is refused, the safe default until the maintainer rules on what Close does to a PR
+/// Jarvis pushes to.
+pub(crate) const TAKEN_OVER_RUNS: &str = "a taken-over PR still runs";
+
+/// What a review item that a Reviews batch's close ended says: it was never the user's work,
+/// so it ends skipped rather than going on as loose work.
+pub(crate) const BATCH_CLOSED: &str = "batch closed";
+
+/// Whether a review item of `batch` that the user took over has not ended.
+fn taken_over_runs(state: &HudState, batch: &BatchId) -> bool {
+    state.items.values().any(|item| {
+        item.batch.as_ref() == Some(batch)
+            && item
+                .requested_review
+                .as_ref()
+                .is_some_and(|review| review.taken_over.is_some())
+            && leaves_on_close(item)
+    })
+}
+
+/// `next` with each review item of the closing Reviews batch `batch` that has not ended
+/// skipped "batch closed" at `now`, and its Questions gone. It stays in the closed batch: a PR
+/// that requests the user's review is no loose work, and nothing is written to GitHub.
+fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) {
+    let mut skipped = BTreeSet::new();
+    for (id, item) in &mut next.items {
+        if item.batch.as_ref() != Some(batch) || !is_review_item(item) || !leaves_on_close(item) {
+            continue;
+        }
+        item.class = Class::Skipped;
+        item.next = Some(BATCH_CLOSED.to_owned());
+        item.held_for_yes = false;
+        item.kept_from_batch = false;
+        item.add_line(now, BATCH_CLOSED.to_owned());
+        skipped.insert(id.clone());
+    }
+    next.questions
+        .retain(|_, question| question.item().is_none_or(|item| !skipped.contains(item)));
 }
 
 /// `state` with the done batch `done` closed at `now` (P3 Task 6). An Item a start card left out,

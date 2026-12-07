@@ -223,6 +223,7 @@ pub fn what_was_read(source: &Source) -> String {
         Source::Iteration { project, .. } => project.clone(),
         Source::View { project, view, .. } => format!("{project} view {view}"),
         Source::List { refs } => refs.join(" "),
+        Source::Reviews {} => "the PRs that request your review".to_owned(),
     }
 }
 
@@ -309,6 +310,13 @@ pub async fn preview(client: &GithubClient, source: &Source) -> Previewed {
                 })
         }
         Source::List { refs } => preview_list(refs),
+        Source::Reviews {} => read_scope_as(client, source, CallKind::UserRead)
+            .await
+            .map(|read| Preview {
+                understood: reviews_words(read.items.len()),
+                count: count_of(read.items.len()),
+                repo: None,
+            }),
     };
     previewed(source, read)
 }
@@ -339,7 +347,16 @@ fn malformed(source: &Source) -> bool {
         Source::Epic { reference } => reference_of(reference).is_err(),
         Source::List { refs } => preview_list(refs).is_err(),
         Source::Label { repo, .. } => RepoName::new(repo).is_err(),
-        Source::Iteration { .. } | Source::View { .. } => false,
+        Source::Iteration { .. } | Source::View { .. } | Source::Reviews {} => false,
+    }
+}
+
+/// The words of the Reviews source's preview: how many open PRs request the user's review.
+fn reviews_words(n: usize) -> String {
+    if n == 1 {
+        "1 PR requests your review".to_owned()
+    } else {
+        format!("{n} PRs request your review")
     }
 }
 

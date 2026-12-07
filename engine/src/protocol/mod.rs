@@ -3566,9 +3566,10 @@ mod tests {
         // `ReviewDraft`, `DeepQa`) and `TakeOver`), and `ReviewEvent`, `ReviewThread` and
         // `DiffSide`. The plan's later tasks that change an exported type replace this hash
         // in place, each with its line here, while protocol 50 has not left its branch.
+        // Task 3b: `Source`'s `reviews`, the Reviews batch.
         (
             50,
-            "b6d1b3202c3a5c3035eac1b3074cb131db6f7882c5b44141e532dd7730ac39d5",
+            "bd010ff64268c7d752eb02b0e1309d2688f83a86e15dd1bbeabf30394d1de44d",
         ),
     ];
 

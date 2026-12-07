@@ -272,12 +272,16 @@ impl UsageMarks {
 }
 
 /// Whether a batch of `source` ends by itself (spec §5.6): a hand-picked list and an epic do;
-/// an iteration, a label and a view can still grow, and say "all done for now" instead.
+/// an iteration, a label, a view and the Reviews batch can still grow, and say "all done for
+/// now" instead.
 #[must_use]
 pub fn ends_by_itself(source: &Source) -> bool {
     match source {
         Source::List { .. } | Source::Epic { .. } => true,
-        Source::Iteration { .. } | Source::Label { .. } | Source::View { .. } => false,
+        Source::Iteration { .. }
+        | Source::Label { .. }
+        | Source::View { .. }
+        | Source::Reviews {} => false,
     }
 }
 

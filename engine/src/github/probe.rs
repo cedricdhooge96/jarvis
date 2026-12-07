@@ -87,6 +87,8 @@ pub async fn probe_with_pulls(
                 probe.item(listed.key, listed.state.map(state_word), listed.updated_at);
             }
         }
+        // The review lines land with Task 3c's search.
+        Source::Reviews {} => {}
         Source::List { refs } => {
             let keys = refs
                 .iter()

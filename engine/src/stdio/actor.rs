@@ -2080,6 +2080,14 @@ impl Actor {
                 .or_else(|| {
                     crate::domain::repo_setup::new_empty_tie(&doc, self.store.inbox())
                         .map(|refusal| refusal.to_string())
+                })
+                // Review desk Task 3b: one Reviews batch at a time, fixed at `newItems: ask`.
+                .or_else(|| {
+                    crate::domain::reviews_batch_refusal(
+                        self.store.state(),
+                        self.store.inbox(),
+                        &doc,
+                    )
                 }) {
                     return self.reply(Some(req), Err(error_of(ErrorCode::Invalid, &reason)));
                 }

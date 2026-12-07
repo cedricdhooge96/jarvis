@@ -911,6 +911,9 @@ export class FixtureTransport implements Transport {
         const issues = counted(source.refs.length, "issue");
         return read(repo === null ? issues : `${issues} in ${repo}`, source.refs.length, repo);
       }
+      case "reviews":
+        // The fake serves no review search until the engine reads one (Review desk Task 3c).
+        return read("0 PRs request your review", 0);
     }
   }
 
@@ -1180,7 +1183,7 @@ export class FixtureTransport implements Transport {
         }
         const outcomes = this.#workOf(batch).map(([, item]) => outcomeOf(item, batch));
         const ended = outcomes.filter((outcome) => outcome !== null).length;
-        const grows = batch.source.type === "iteration" || batch.source.type === "label" || batch.source.type === "view";
+        const grows = ["iteration", "label", "view", "reviews"].includes(batch.source.type);
         const allDone = batch.state === "open" && grows && outcomes.length > 0 && ended === outcomes.length;
         return [[batch.id, { allDone, items: outcomes.length, ended, leftBlocked: outcomes.filter((outcome) => outcome === "blocked").length }]];
       }),
@@ -1756,6 +1759,8 @@ function sourceLabel(source: Source): string {
       return `${source.project} view ${source.view}`;
     case "list":
       return source.refs.length === 1 ? (source.refs[0] ?? "") : `${source.refs.length} issues`;
+    case "reviews":
+      return "Reviews";
   }
 }
 
@@ -1772,6 +1777,8 @@ function sourceMark(source: Source): string {
       return `V${source.view}`;
     case "list":
       return "LIST";
+    case "reviews":
+      return "R";
   }
 }
 

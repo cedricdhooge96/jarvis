@@ -278,5 +278,7 @@ export function sourceName(source: Source): string {
       return `view ${source.view} · ${assigneeWords(source.query)}`;
     case "list":
       return source.refs.length === 1 ? `issue ${numberOf(source.refs[0] ?? "")}` : `${source.refs.length} issues`;
+    case "reviews":
+      return "reviews";
   }
 }

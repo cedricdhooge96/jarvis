@@ -32,7 +32,7 @@ use jarvis_engine::host::Hosts;
 use jarvis_engine::protocol::PROTOCOL_VERSION;
 use jarvis_engine::serve::ServeError;
 use jarvis_engine::stdio::{Config, Sources};
-use jarvis_engine::store::{FixedClock, Store};
+use jarvis_engine::store::{FixedClock, Fixture, Store};
 use jarvis_engine::work::{
     BatchResults, BatchStart, BatchTask, ExecutorStart, RaterBook, RaterSetup, Runner, WorkCommand,
 };
@@ -148,7 +148,11 @@ struct Engine {
 
 impl Engine {
     async fn start() -> Self {
-        let dir = TempDir::new().unwrap();
+        Self::start_in(TempDir::new().unwrap()).await
+    }
+
+    /// [`Engine::start`] on the data folder `dir`, with what a test seeded there.
+    async fn start_in(dir: TempDir) -> Self {
         let clock = Arc::new(FixedClock(Timestamp::new(NOW).unwrap()));
         let store = Store::open(dir.path(), clock).unwrap();
         let (host_tx, host_events) = tokio::sync::mpsc::channel(8);
@@ -602,6 +606,55 @@ async fn a_board_unread_keeps_the_run_and_its_task() {
     assert_eq!(batch(&snapshot)["boardError"], "no such view");
     assert_eq!(listed(&snapshot, "1-start-a")["note"], Value::Null);
     assert!(!task_ended.load(Ordering::SeqCst), "the Run's task goes on");
+    engine.close().await;
+}
+
+/// A `newBatch` doc of the reviews source with its rule for new Items `new_items`.
+fn reviews_doc(new_items: &str) -> Value {
+    json!({"kind": "newBatch", "source": {"type": "reviews"}, "name": null,
+        "newItems": new_items, "at": "2026-11-01T12:01:00Z", "doneAt": null, "note": null})
+}
+
+/// A data folder whose store holds an open Reviews batch `b1`, as a Reviews batch that began
+/// before this engine (Task 6a lifts the refusal that keeps a new one from beginning now).
+fn with_an_open_reviews_batch() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let hud = serde_json::from_value(json!({"items": {}, "questions": {}, "workspace": {
+        "batches": {"b1": {
+            "id": "b1", "name": "Reviews", "mark": "R", "source": {"type": "reviews"},
+            "iteration": null, "state": "open", "newItems": "ask", "repos": [],
+            "beganAt": 1_793_534_400_000_u64
+        }}
+    }}))
+    .unwrap();
+    let fixture = Fixture {
+        now: Timestamp::new(NOW).unwrap(),
+        hud,
+        inbox: Vec::new(),
+    };
+    drop(Store::seed(dir.path(), fixture).unwrap());
+    dir
+}
+
+/// Review desk Task 3b: one Reviews batch at a time. With a Reviews batch open, a second
+/// `newBatch` of the reviews source is refused `invalid` with the open batch's reason (not the
+/// refusal every Reviews batch gets until Task 6a), and is not stored.
+#[tokio::test]
+async fn a_second_reviews_batch_is_refused_invalid() {
+    let mut engine = Engine::start_in(with_an_open_reviews_batch()).await;
+    assert_eq!(batch(&engine.snapshot)["source"]["type"], "reviews");
+
+    let reply = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviews-b", "doc": reviews_doc("ask")}))
+        .await;
+
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"]["code"], "invalid", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "a Reviews batch is open",
+        "{reply}"
+    );
+    assert_eq!(engine.stored_inbox().get("1-reviews-b"), None, "not stored");
     engine.close().await;
 }
 

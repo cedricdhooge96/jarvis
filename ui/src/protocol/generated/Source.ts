@@ -51,4 +51,4 @@ query?: string, } | { "type": "list",
 /**
  * Each `owner/repo#n`.
  */
-refs: Array<string>, };
+refs: Array<string>, } | { "type": "reviews", };

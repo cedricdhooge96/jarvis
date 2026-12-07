@@ -103,6 +103,8 @@ mod reconcile;
 mod results_and_commands;
 mod resume;
 mod review;
+/// Review desk Task 3b: the Reviews batch's close.
+mod reviews_batch;
 mod start_and_board;
 /// User-flow P3 Task 4a: a batch's start card.
 mod start_card;

@@ -225,6 +225,9 @@ pub async fn read_scope_as(
             })
             .collect::<Result<_, _>>()
             .map(off_board),
+        // The review search lands with Task 3c; until then the batch is refused before it
+        // reads (`workspace::reviews_batch_refusal`).
+        Source::Reviews {} => Ok(off_board(Vec::new())),
     }
 }
 
@@ -267,7 +270,10 @@ pub(super) async fn listed_issues(
                 }
             }
         }
-        Source::Iteration { .. } | Source::View { .. } | Source::List { .. } => Ok(Vec::new()),
+        Source::Iteration { .. }
+        | Source::View { .. }
+        | Source::List { .. }
+        | Source::Reviews {} => Ok(Vec::new()),
     }
 }
 

@@ -53,6 +53,8 @@ pub(crate) fn scope_errors(scope: &Source) -> Vec<String> {
         )
         .into_iter()
         .collect(),
+        // It names nothing: the review search finds the PRs that request the user's review.
+        Source::Reviews {} => Vec::new(),
     }
 }
 
@@ -77,11 +79,13 @@ pub(crate) fn scope_targets(scope: &Source) -> Vec<String> {
             }
             targets
         }
+        // Its repositories are known only once the review search reads them.
+        Source::Reviews {} => Vec::new(),
     }
 }
 
 /// The budget a source's probe spends (spec §2, "Which API per scope"): REST for a repository's
-/// issues by label or milestone, GraphQL for every other source.
+/// issues by label or milestone, GraphQL for every other source (the review search too).
 #[must_use]
 pub(crate) fn probe_resource(scope: &Source) -> Resource {
     match scope {
@@ -99,9 +103,12 @@ mod tests {
     use serde_json::Value;
 
     /// A case's scope as a [`Source`]: the cases are written in the previous `Scope`'s words, which
-    /// the store's migration reads the same way.
+    /// the store's migration reads the same way; a source the old `Scope` never had (`reviews`)
+    /// in its own.
     fn source(case: &Value) -> Result<Source, serde_json::Error> {
-        serde_json::from_value::<OldScope>(case.clone()).map(Source::from)
+        serde_json::from_value::<OldScope>(case.clone())
+            .map(Source::from)
+            .or_else(|_| serde_json::from_value::<Source>(case.clone()))
     }
 
     fn cases() -> Value {
@@ -142,8 +149,10 @@ mod tests {
         let search =
             scope(serde_json::json!({"type": "repo", "repo": "acme/api", "search": "is:open"}));
         let project = scope(serde_json::json!({"type": "project", "project": "acme/7"}));
+        let reviews = scope(serde_json::json!({"type": "reviews"}));
         assert_eq!(probe_resource(&label), Resource::Core);
         assert_eq!(probe_resource(&search), Resource::Graphql);
         assert_eq!(probe_resource(&project), Resource::Graphql);
+        assert_eq!(probe_resource(&reviews), Resource::Graphql);
     }
 }
