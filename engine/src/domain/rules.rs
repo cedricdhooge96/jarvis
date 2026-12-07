@@ -5267,6 +5267,45 @@ fn ci_card_asked(
     Some(card)
 }
 
+/// `patch`, a commit on `state` (the whole workspace), with no [`Work::Push`] onto a PR the
+/// user was asked to review (`review_items::on_a_pr_you_review`): such an Item is blocked with
+/// the stop's line instead. A fix round's checks can run for minutes and pass after the review
+/// request landed, with no PR read in between and no live Worker left to stop, so the read's
+/// stop alone does not keep the push off a teammate's PR. Every commit passes here
+/// (`pause::held_out`), whatever path made the push.
+pub(super) fn pushes_held_for_review(state: &HudState, patch: &mut Patch, now: &Timestamp) {
+    let after = patch.state.as_ref().unwrap_or(state);
+    let held: Vec<(ItemId, u32)> = patch
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            Work::Push { item, .. } => after.items.get(item).and_then(|it| {
+                it.pr
+                    .as_ref()
+                    .filter(|_| crate::domain::review_items::on_a_pr_you_review(after, it))
+                    .map(|pr| (item.clone(), pr.number))
+            }),
+            _ => None,
+        })
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    patch.work.retain(
+        |work| !matches!(work, Work::Push { item, .. } if held.iter().any(|(id, _)| id == item)),
+    );
+    let next = patch.state.get_or_insert_with(|| state.clone());
+    for (id, number) in held {
+        if let Some(item) = next.items.get_mut(&id) {
+            publish_block(
+                item,
+                &crate::domain::review_items::stopped_for_review(number),
+                now,
+            );
+        }
+    }
+}
+
 /// The live Worker of Item `id` (`item`) on PR #`number`, which the user was just asked to
 /// review, stopped with its line: a fix round's push would land on a teammate's PR.
 fn stopped_for_review(id: &ItemId, item: &mut Item, number: u32, now: &Timestamp) -> Option<Work> {

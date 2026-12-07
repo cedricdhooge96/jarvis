@@ -9165,3 +9165,44 @@ fn another_reviewers_row_keeps_the_wait_naming_a_reviewer() {
 
     assert_eq!(wait.text, "You name a reviewer");
 }
+
+/// A fix round's checks pass after a review item of another batch took hold of its PR (the
+/// request landed while the checks ran, with no PR read since): no push onto the teammate's
+/// PR, and the Item says why.
+#[test]
+fn a_fix_round_whose_checks_pass_after_a_review_request_pushes_nothing() {
+    let facts = with_threads(vec![open_thread(
+        "PRRT_1",
+        "src/list.rs",
+        40,
+        "reviewer-a",
+        "Sort first.",
+    )]);
+    let (sent, inbox) = round_sent(&facts);
+    let sent = with_rows(&sent, json!({"checks": ["npm test"]}));
+    let ended = turn_ended(
+        &sent,
+        &inbox,
+        &format!("Reply T1:\nSorted.\nFIXED: {FIXED_SHA}"),
+    );
+    let mut checking = ended.state.unwrap();
+    let pushes = |patch: &Patch| {
+        patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::Push { .. }))
+    };
+    let passed = apply_at(&checking, &inbox, &checks_passed_at(FIXED_SHA)).unwrap();
+    assert!(pushes(&passed), "with no review item it pushes");
+
+    super::review_items::hold_pr_31(&mut checking);
+    let passed = apply_at(&checking, &inbox, &checks_passed_at(FIXED_SHA)).unwrap();
+
+    assert!(!pushes(&passed), "{:?}", passed.work);
+    let after = passed.state.unwrap();
+    assert_eq!(item_of(&after).class, Class::Blocked);
+    assert_eq!(
+        item_of(&after).next.as_deref(),
+        Some(crate::domain::review_items::stopped_for_review(31).as_str())
+    );
+}

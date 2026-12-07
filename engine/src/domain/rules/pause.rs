@@ -305,6 +305,8 @@ pub(crate) fn held_out(
     // An Item not yet started on a flow this commit deletes goes back to the proposal (D3,
     // Ruling R40), before any start freezes a flow.
     super::super::flow::back_to_proposals(state, inbox, &mut patch.state, &patch.inbox, now);
+    // First, so no later router holds a push and frees it once the PR is the user's to review.
+    super::pushes_held_for_review(state, &mut patch, now);
     if let Some(after) = patch.state.as_mut() {
         let starts: Vec<&ItemId> = patch
             .work

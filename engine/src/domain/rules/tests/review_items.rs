@@ -811,7 +811,7 @@ fn an_issue_item_that_follows_a_review_items_pr_sends_no_fix() {
 
 /// A review item of PR #31 of acme/demo added to `state` in an open Reviews batch `b2`:
 /// another view than the issue Item's batch, so only the whole workspace shows it.
-fn hold_pr_31(state: &mut HudState) {
+pub(super) fn hold_pr_31(state: &mut HudState) {
     let reviews = crate::domain::BatchId::new("b2").unwrap();
     let mut batch = state.workspace.batches[&first_batch()].clone();
     batch.id = reviews.clone();
