@@ -30,6 +30,7 @@ use super::{
 };
 // The board ids are the Run's data too, so they live in the domain; the reads still name them.
 pub use crate::domain::BoardIds;
+use crate::domain::review_items::ReviewHit;
 use crate::domain::{
     BoardFields, BoardItem, CallKind, FieldValue, GithubState, Issue, IssueCard, IssueKey,
     IssueState, Nodes, RepoName, Repository, Source, Timestamp, project_entry, view_query,
@@ -116,6 +117,9 @@ pub struct ScopeItem {
     pub title: String,
     /// Its project fields; empty off a board.
     pub fields: BoardFields,
+    /// The review search's PR it is; none for every other scope's Item. Its `n` is then a
+    /// PR's number, so no issue key is made of it.
+    pub review: Option<ReviewHit>,
 }
 
 impl ScopeItem {
@@ -130,7 +134,12 @@ impl ScopeItem {
         }
     }
 
-    fn key(&self) -> Option<IssueKey> {
+    /// Its issue; none for a draft, a board's PR or a review search's PR, whose number is no
+    /// issue's (an issue read of it answers `NOT_FOUND`, which reads as gone).
+    pub(crate) fn key(&self) -> Option<IssueKey> {
+        if self.review.is_some() {
+            return None;
+        }
         Some(IssueKey {
             repo: self.repo.clone()?,
             number: self.n?,
@@ -145,6 +154,7 @@ impl ScopeItem {
             n: Some(n),
             title,
             fields: BoardFields::default(),
+            review: None,
         }
     }
 }
@@ -534,6 +544,7 @@ impl From<ProjectNode> for ScopeItem {
             n,
             title,
             fields: project_entry(&values),
+            review: None,
         }
     }
 }

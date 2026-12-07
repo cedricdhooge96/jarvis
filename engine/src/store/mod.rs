@@ -1,8 +1,8 @@
 //! The store: the Jarvis state in one JSON file, written atomically, plus the attachment bytes.
 //!
 //! `store.json` is `{schema, rev, hud, inbox, assets, hosts, gateway}`; the bytes of an
-//! attachment live in `assets/<id>`. An older file is read as schema 12 and written as schema
-//! 12 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
+//! attachment live in `assets/<id>`. An older file is read as schema 13 and written as schema
+//! 13 by the next commit: schema 1 (phase 1a, no `hosts`) gains the first start's hosts, schema 1
 //! and 2 lose their `chase` command docs, schema 1 to 3 gain the gateway, off and with no
 //! device, schema 1 to 4 gain `skills`, with no override, schema 1 to 5 lose their
 //! `profiles` (user-flow P1: each repository is set up again) and keep the Run's repositories
@@ -21,7 +21,8 @@
 //! schema 1 to 10 (user-flow P6) read each paired device as paired with a code and the gateway's
 //! "pair by itself" at its default (`migrate_p6`), and schema 1 to 11 (bounded resources) keep
 //! each record of the session logs as it was, with no `madeAt`, `keptAt`, `branch` or `stages`
-//! (`migrate_records`). Every change is one commit: the whole file is
+//! (`migrate_records`), and schema 1 to 12 (the Review desk) read with no review item
+//! (`migrate_reviews`). Every change is one commit: the whole file is
 //! rewritten through a temp file and a rename (see [`file`]), and the `rev` rises by one. The store is a plain
 //! value; the engine's actor owns it, so there is one writer and no lock. Beside it,
 //! `routing.jsonl` ([`routing_log`]) takes each commit's routing events, appended once the
@@ -77,7 +78,10 @@ pub use clock::{Clock, FixedClock, SystemClock};
 pub use fixture::Fixture;
 
 /// The file layout version `store.json` carries.
-const SCHEMA: u32 = 12;
+const SCHEMA: u32 = 13;
+/// The layout before the Review desk: no Item has a `requestedReview`. It is read, and written
+/// as [`SCHEMA`] by the next commit; every Item keeps what it held.
+const SCHEMA_BEFORE_REVIEWS: u32 = 12;
 /// The layout before the record of what Jarvis makes (bounded resources): each session-log
 /// record has no `madeAt`, `keptAt`, `branch` or `stages`. It is read, and written as
 /// [`SCHEMA`] by the next commit; a record keeps what it held, and none of the four is set.
@@ -1089,6 +1093,7 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
         Some(schema) if schema == u64::from(SCHEMA) => {
             return Err(typed.unwrap_or_else(|| "the store does not read".to_owned()));
         }
+        Some(schema) if schema == u64::from(SCHEMA_BEFORE_REVIEWS) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_RECORDS) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_REMOTE_HUD) => {}
         Some(schema) if schema == u64::from(SCHEMA_BEFORE_FIRST_LAUNCH) => {}
@@ -1139,6 +1144,7 @@ fn migrated(mut value: Value, typed: Option<String>, now: &Timestamp) -> Result<
     }
     migrate_p6(&mut file);
     migrate_records(&mut file);
+    migrate_reviews(&mut file);
     if before_p4 {
         flows_after_p4(&mut file.hud, &file.inbox);
     }
@@ -1201,13 +1207,23 @@ fn migrate_p6(file: &mut StoreFile) {
 /// Schema 11 to 12 (bounded resources, Task 2), on the typed file: each session-log record
 /// reads as it was, with no `madeAt`, `keptAt`, `branch` or `stages` (their serde defaults), so
 /// every record keeps its item, name, sessions, job ids, clean-up time and machine. It sets
-/// nothing: a record made before this build cannot say when it was made. The stamp of
-/// [`SCHEMA`] moves here from [`migrate_p6`], so the last step of every path writes it.
+/// nothing: a record made before this build cannot say when it was made.
 fn migrate_records(file: &mut StoreFile) {
-    file.schema = SCHEMA;
     tracing::info!(
         records = file.hud.session_logs.len(),
         "store.json read as schema 12: each record of what Jarvis made kept as it was"
+    );
+}
+
+/// Schema 12 to 13 (the Review desk, Task 3a), on the typed file: no Item of an older store is
+/// a review item, so each reads with no `requestedReview` (its serde default) and changes
+/// nothing. The stamp of [`SCHEMA`] moves here from [`migrate_records`], so the last step of
+/// every path writes it.
+fn migrate_reviews(file: &mut StoreFile) {
+    file.schema = SCHEMA;
+    tracing::info!(
+        items = file.hud.items.len(),
+        "store.json read as schema 13: no Item is a review item"
     );
 }
 
@@ -2001,7 +2017,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 12);
+        assert_eq!(saved["schema"], 13);
         assert_eq!(saved.get("profiles"), None, "{saved}");
         assert_eq!(saved["hud"].get("run"), None);
         assert_eq!(saved["inbox"], old["inbox"], "the inbox is kept");
@@ -2059,7 +2075,7 @@ mod tests {
 
         let saved = committed(dir.path());
 
-        assert_eq!(saved["schema"], 12);
+        assert_eq!(saved["schema"], 13);
         assert_eq!(saved.get("profiles"), None);
         assert!(
             saved.get("skills").is_none(),
@@ -2132,7 +2148,7 @@ mod tests {
             old["hud"]["items"]["acme-demo-101"]["worker"]
         );
         drop(store);
-        assert_eq!(committed(dir.path())["schema"], 12);
+        assert_eq!(committed(dir.path())["schema"], 13);
     }
 
     /// User-flow P2 Task 1: a stored `copilot` row (a `repoSetup` doc's, a proposal's) reads
@@ -2341,7 +2357,7 @@ mod tests {
         assert_eq!((begin.batch.as_str(), begin.resumed), ("run", true));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 12);
+        assert_eq!(saved["schema"], 13);
         assert_eq!(saved["hud"].get("run"), None);
         for key in [
             "maxRatings",
@@ -2681,7 +2697,7 @@ mod tests {
         assert!(hosts.iter().all(|host| host.settings.agents));
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 12);
+        assert_eq!(saved["schema"], 13);
         assert!(
             saved["hosts"]
                 .as_array()
@@ -2764,7 +2780,7 @@ mod tests {
         }
         drop(store);
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 12);
+        assert_eq!(saved["schema"], 13);
         assert_eq!(saved["gateway"]["devices"][0]["pairedBy"], "code");
         assert_eq!(saved["gateway"]["devices"][1]["pairedBy"], "code");
     }
@@ -2800,7 +2816,7 @@ mod tests {
     const SCHEMA_11_RECORDS: &str = include_str!("../../../fixtures/stores/schema-11-records.json");
 
     /// Bounded resources, Task 2: a schema-11 store opens, each record is as it was (the new
-    /// fields set to nothing), and the next commit writes schema 12 with the records as they were.
+    /// fields set to nothing), and the next commit writes the current schema with the records as they were.
     #[test]
     fn a_schema_11_store_opens_as_12_with_its_records() {
         let old: Value = serde_json::from_str(SCHEMA_11_RECORDS).unwrap();
@@ -2835,11 +2851,39 @@ mod tests {
         drop(store);
 
         let saved = committed(dir.path());
-        assert_eq!(saved["schema"], 12);
+        assert_eq!(saved["schema"], 13);
         assert_eq!(
             &saved["hud"]["sessionLogs"], stored,
             "the records are written as they were, with none of the new fields"
         );
+    }
+
+    /// A schema-12 `store.json` as the build before the Review desk wrote it: one Item on its
+    /// PR, with no `requestedReview`, and one record of what Jarvis made.
+    const SCHEMA_12_REVIEWS: &str = include_str!("../../../fixtures/stores/schema-12-reviews.json");
+
+    /// The Review desk, Task 3a: a schema-12 store opens with its Items as they were (no review
+    /// item among them) and its records, and the next commit writes schema 13 with both as
+    /// they were: the new field reads as its default and is not written.
+    #[test]
+    fn a_schema_12_store_opens_as_13() {
+        let old: Value = serde_json::from_str(SCHEMA_12_REVIEWS).unwrap();
+        assert_eq!(old["schema"], 12);
+        let (dir, store) = opened(&old);
+
+        let items = &store.state().items;
+        assert_eq!(items.len(), 1);
+        assert!(
+            items
+                .values()
+                .all(|item| item.requested_review.is_none() && item.issue_key().is_some())
+        );
+        drop(store);
+
+        let saved = committed(dir.path());
+        assert_eq!(saved["schema"], 13);
+        assert_eq!(saved["hud"]["items"], old["hud"]["items"]);
+        assert_eq!(saved["hud"]["sessionLogs"], old["hud"]["sessionLogs"]);
     }
 
     /// Issue #11: a store whose `repoSetup` doc holds a command with a long dash (typed before

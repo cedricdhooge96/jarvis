@@ -1,0 +1,278 @@
+//! The review item (the Review desk): an Item made from a PR that requests the user's review.
+//! It is keyed as every Item (`<owner>-<repo>-<n>`, the PR's number) and holds its review in
+//! [`RequestedReview`]. Its `n` is a PR's number, never an issue's: [`is_review_item`] is the
+//! one test every rule asks, and `Item::issue_key` answers none for it, so no issue read or
+//! write reaches a PR.
+//!
+//! Every head this module stores is the full oid: `Pr.head` keeps 12 characters, and an
+//! approval must name the exact commit it approves.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::change_facts::ChangeFacts;
+use super::question::QaVerdict;
+use super::quick_read::QuickRead;
+use super::review_write::{PendingSend, ReviewEvent, ReviewThread};
+use super::{Item, QuestionId, RepoName, Timestamp};
+
+/// One PR of the review search, as read: what makes or refreshes a review item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewHit {
+    /// The PR's repository.
+    pub repo: RepoName,
+    /// The PR's number.
+    pub n: u32,
+    /// The PR's title.
+    pub title: String,
+    /// When the PR was opened.
+    pub created_at: Timestamp,
+    /// The full oid of the PR's head.
+    pub head: String,
+    /// The branch the PR merges into.
+    pub base: String,
+    /// The PR is a draft.
+    pub draft: bool,
+    /// The head is in a fork; none when the read did not say. A head whose fork state is not
+    /// read runs no code.
+    pub head_in_fork: Option<bool>,
+    /// The author's login; a bot's ends in `[bot]`.
+    pub author: String,
+    /// GitHub says the author is a bot.
+    pub author_is_bot: bool,
+}
+
+/// The review of a review item: what the request is, what Jarvis read of it, and what the user
+/// sent. `Item.requestedReview`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts the plan fixes as fields of the wire and the store, not states of one machine"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RequestedReview {
+    /// The PR's author's login; a bot's ends in `[bot]`.
+    pub author: String,
+    /// GitHub says the author is a bot.
+    pub author_is_bot: bool,
+    /// When the PR was opened.
+    pub created_at: Timestamp,
+    /// The full oid of the PR's head as last read.
+    pub head: String,
+    /// The branch the PR merges into.
+    pub base: String,
+    /// The PR is a draft.
+    pub draft: bool,
+    /// The head is in a fork; none when not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub head_in_fork: Option<bool>,
+    /// Engine-only: the request's round, raised each time the PR comes back to the search after
+    /// a verdict of the user, so a new request is not taken for the old one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(skip)]
+    pub request: u32,
+    /// Engine-only: the Start that listed the item; none before any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub started: Option<ReviewStart>,
+    /// What GitHub says the PR changes, at a head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changes: Option<ChangeFacts>,
+    /// The quick read, at a head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read: Option<QuickRead>,
+    /// The user took the row out of the fast lane.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub lane_out_by_you: bool,
+    /// The user's newest review that GitHub holds; none before any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub verdict: Option<SentVerdict>,
+    /// The full oid the user's approval holds at, while the newest read shows it: a merge
+    /// needs it to be the PR's head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approved_head: Option<String>,
+    /// Engine-only: the review the user confirmed and the engine has not sent yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub pending_send: Option<PendingSend>,
+    /// The deep review, when the user asked for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deep: Option<DeepReview>,
+    /// The user took the PR over; only a trusted bot's PR may be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub taken_over: Option<TakeOver>,
+    /// Engine-only: the search no longer lists the PR (the poller put it in its gone lines).
+    /// The item stays: a review of the user drops the request, and the PR leaves the search.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub unlisted: bool,
+}
+
+/// The Start that listed a review item: it ties the item to its review round.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewStart {
+    /// The full oid of the head the Start listed: a later head is not started.
+    pub head: String,
+    /// The request's round it listed.
+    pub request: u32,
+    /// The start card that listed it.
+    pub card: QuestionId,
+    /// When it was started.
+    pub at: Timestamp,
+    /// The answered card said its repository's fast lane approves by itself: a later switch to
+    /// Automatic approves no row of an earlier Start.
+    pub automatic: bool,
+}
+
+/// A review of the user that GitHub holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SentVerdict {
+    /// What the review says.
+    pub event: ReviewEvent,
+    /// The full oid of the commit it is on.
+    pub commit: String,
+    /// When it was sent, or read.
+    pub at: Timestamp,
+    /// The user sent it on GitHub itself, not through Jarvis.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub on_github: bool,
+}
+
+/// Where a deep review stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DeepState {
+    /// Its reviewers run.
+    Running,
+    /// Its draft is ready.
+    Ready,
+    /// It failed.
+    Failed,
+}
+
+/// A deep review of a review item: the flow's reviewers on the PR's head in a worktree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DeepReview {
+    /// The full oid of the head it reviews: a later head makes its draft stale.
+    pub head: String,
+    /// Where it stands.
+    pub state: DeepState,
+    /// The review it drafted; none before it is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub draft: Option<ReviewDraft>,
+    /// Its QA run; none when the user ran none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub qa: Option<DeepQa>,
+    /// The worktree it reviews in.
+    pub worktree: String,
+}
+
+/// The review a deep review drafted, which waits for the user's press.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ReviewDraft {
+    /// What it found, in a few sentences.
+    pub summary: String,
+    /// Its line comments.
+    pub threads: Vec<ReviewThread>,
+    /// The answer it proposes from its findings: the card shows it while the draft is not
+    /// stale, as the quick read's proposal was made before the deep review.
+    pub proposed: ReviewEvent,
+}
+
+/// A deep review's QA run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DeepQa {
+    /// Each test's title and verdict.
+    pub verdicts: Vec<(String, QaVerdict)>,
+    /// Why the run failed; none when it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// The user took a trusted bot's PR over: a Worker may push to its branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TakeOver {
+    /// When the user took it over.
+    pub at: Timestamp,
+    /// The full oid of the head it was taken over at.
+    pub head: String,
+    /// The issue made for it; none when its flow makes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub issue: Option<u32>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Whether `item` is a review item: its `n` is a PR's number, and no issue path may read it.
+#[must_use]
+pub(crate) fn is_review_item(item: &Item) -> bool {
+    item.requested_review.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = include_str!("../../../fixtures/samples/item-review-request.json");
+
+    fn review_item() -> Item {
+        serde_json::from_str(SAMPLE).unwrap()
+    }
+
+    #[test]
+    fn a_review_item_has_no_issue_key() {
+        let item = review_item();
+        assert!(is_review_item(&item));
+        assert_eq!(item.issue_key(), None);
+    }
+
+    /// The same Item without its review is an issue's: the review alone takes the key away.
+    #[test]
+    fn the_same_item_without_its_review_has_its_issue_key() {
+        let mut item = review_item();
+        item.requested_review = None;
+        assert!(!is_review_item(&item));
+        assert_eq!(item.issue_key().map(|key| key.number), Some(482));
+    }
+
+    /// A review item's PR is still reachable, by its own key.
+    #[test]
+    fn a_review_item_keeps_its_pr_key() {
+        let item = review_item();
+        let id = super::super::ItemId::new("acme-api-482").unwrap();
+        assert_eq!(item.pr_key(&id).map(|key| key.number), Some(482));
+    }
+}

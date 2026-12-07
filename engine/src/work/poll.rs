@@ -2890,6 +2890,7 @@ mod tests {
             n: Some(16),
             title: String::new(),
             fields: crate::domain::BoardFields::default(),
+            review: None,
         };
 
         assert_eq!(
@@ -2910,6 +2911,7 @@ mod tests {
             n: Some(number),
             title: format!("Issue {number}"),
             fields: BoardFields::default(),
+            review: None,
         }
     }
 

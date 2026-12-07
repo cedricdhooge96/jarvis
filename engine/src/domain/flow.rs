@@ -2281,6 +2281,11 @@ pub(crate) fn kind_of_item(
     resolve_or_feature(&id, &layers_of(state, inbox, repo.as_ref())).kind
 }
 
+/// The id of the built-in Review request flow, which every review item takes (the Review
+/// desk). The id only: the flow itself, and its place in `FlowId::BUILT_IN`, come with its own
+/// task, so no rule resolves it before then.
+pub const REVIEW_REQUEST_FLOW: &str = "review-request";
+
 /// The history line of the user's RETRY on a blocked Item that held a copy of its flow (D3):
 /// the copy is taken again from the flow as its layers resolve it now.
 pub const FLOW_READ_AGAIN: &str = "the flow was read again";

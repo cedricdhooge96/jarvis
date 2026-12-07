@@ -95,6 +95,10 @@ const CLEARED: &[(&str, &[&str])] = &[
         ],
     ),
     ("request", &["draftsFor"]),
+    (
+        "requestedReview",
+        &["request", "started", "pendingSend", "unlisted"],
+    ),
 ];
 
 /// The engine-only keys the snapshot keeps (Rulings P5-R51, P5-R52), by the same objects.
@@ -124,6 +128,7 @@ fn objects<'a>(
         ("pr", &item["pr"]),
         ("item", item),
         ("request", request),
+        ("requestedReview", &item["requestedReview"]),
     ]))
 }
 
@@ -236,6 +241,14 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
     let tier = json!("c2/high");
     item.route = Some(of(json!({"rated": tier, "current": tier}))?);
     item.plan = Some(of(json!({"text": "THE PLAN TEXT"}))?);
+    // The review item's engine-only fields (the Review desk): the pending send holds the
+    // user's review text before it is sent.
+    item.requested_review = Some(of(json!({"author": "teammate-a", "authorIsBot": false,
+        "createdAt": at, "head": "abc", "base": "main", "draft": false, "request": 2,
+        "started": {"head": "abc", "request": 2, "card": "b1-3", "at": at, "automatic": false},
+        "pendingSend": {"head": "abc", "event": "approve", "body": "THE REVIEW BODY",
+            "phase": "confirmed"},
+        "unlisted": true}))?);
     fixture.inbox.push(of::<InboxEntry>(
         json!({"id": "1793353560000-request-ab12",
         "kind": "request", "type": "issue", "repo": null, "text": "THE REQUEST WORDS",

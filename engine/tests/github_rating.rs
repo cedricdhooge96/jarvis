@@ -251,6 +251,7 @@ async fn an_edit_moves_updated_at_and_changes_the_hash() {
         n: Some(101),
         title: "acme/demo#101".to_owned(),
         fields: jarvis_engine::domain::BoardFields::default(),
+        review: None,
     };
     let updated_at = |issues: &BTreeMap<IssueKey, Option<jarvis_engine::domain::Issue>>| {
         issues[&key(101)].as_ref().unwrap().updated_at.clone()

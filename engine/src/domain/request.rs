@@ -498,6 +498,7 @@ fn new_item(n: ItemNumber, repo: &RepoName, title: String, item_type: Option<Str
         parent: None,
         worker: None,
         pr: None,
+        requested_review: None,
         next: None,
         history: History::default(),
     }

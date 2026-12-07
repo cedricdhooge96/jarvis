@@ -1325,6 +1325,7 @@ pub(super) fn item_of(row: &Row) -> Item {
         parent: row.parent.as_ref().and_then(ParentIssue::item),
         worker: None,
         pr: None,
+        requested_review: None,
         next,
         history: History::default(),
     };

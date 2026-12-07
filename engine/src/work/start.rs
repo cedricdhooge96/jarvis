@@ -579,10 +579,7 @@ fn repos_of(items: &[ScopeItem], scope: &Source) -> BTreeSet<RepoName> {
 }
 
 pub(super) fn key_of(item: &ScopeItem) -> Option<IssueKey> {
-    Some(IssueKey {
-        repo: item.repo.clone()?,
-        number: item.n?,
-    })
+    item.key()
 }
 
 /// The issue `key` a request names, read (a read the user started, `CallKind::UserRead`) and
@@ -631,7 +628,39 @@ pub(super) async fn read_request(
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_GH, NO_LOGIN, wants_the_logins};
+    use super::{NO_GH, NO_LOGIN, key_of, wants_the_logins};
+    use crate::domain::review_items::ReviewHit;
+    use crate::domain::{BoardFields, RepoName, Timestamp};
+    use crate::github::ScopeItem;
+
+    /// A PR of the review search: its number is a PR's, so the work layer reads no issue of it.
+    #[test]
+    fn key_of_a_review_hit_is_none() {
+        let repo = RepoName::new("acme/api").unwrap();
+        let hit = ReviewHit {
+            repo: repo.clone(),
+            n: 482,
+            title: "Bump serde".to_owned(),
+            created_at: Timestamp::new("2026-12-06T08:12:00.000Z").unwrap(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            base: "main".to_owned(),
+            draft: false,
+            head_in_fork: Some(false),
+            author: "dependabot[bot]".to_owned(),
+            author_is_bot: true,
+        };
+        let mut item = ScopeItem {
+            item_id: None,
+            repo: Some(repo),
+            n: Some(482),
+            title: "Bump serde".to_owned(),
+            fields: BoardFields::default(),
+            review: Some(hit),
+        };
+        assert_eq!(key_of(&item), None);
+        item.review = None;
+        assert_eq!(key_of(&item).map(|key| key.number), Some(482));
+    }
 
     #[test]
     fn only_a_read_that_found_no_login_wants_the_logins_again() {

@@ -59,7 +59,9 @@ pub use relay::{EngineState, EngineStatus, RelayFrame, RelayPayload};
 pub use request::{REQUEST_TYPES, Request, unread_request};
 
 /// The protocol version the engine speaks; `ui/src/protocol/version.ts` holds the same number
-/// (49: bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
+/// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
+/// `ReviewEvent`); 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -86,7 +88,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// `BatchReport.noPr` and `Rating.noCode`).
 /// Any change to a UI–engine frame bumps it (Ruling RB-8): a remote tab can be older than its
 /// engine, and a test holds the generated bindings' hash beside the number.
-pub const PROTOCOL_VERSION: u32 = 49;
+pub const PROTOCOL_VERSION: u32 = 50;
 
 /// The running engine's version, its `Cargo.toml`'s, which every snapshot carries (spec S6).
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -322,6 +324,14 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.tokens = crate::domain::token_use::TokenUse::default();
     item.route = None;
     item.plan = None;
+    // A pending send holds the user's review text before it goes out, and the Start record
+    // ties the item to its card: neither is the HUD's, nor a paired device's.
+    if let Some(review) = item.requested_review.as_mut() {
+        review.request = 0;
+        review.started = None;
+        review.pending_send = None;
+        review.unlisted = false;
+    }
     if let Some(worker) = item.worker.as_mut() {
         worker.last_result = None;
         worker.resumed = false;
@@ -3220,7 +3230,8 @@ mod tests {
     /// replaced its hash and pinned it. From Task 4b on, row 5 is edited no more. Row 6 is the
     /// same case: the user-flow MVP's Task 12 added it and Part 2's final fix wave replaced it.
     /// Row 7 too: the user-flow P1's Task 1 adds it and its later tasks replace it. Row 49 too:
-    /// the bounded resources plan's Task 14 fix round replaced it (Ruling R18).
+    /// the bounded resources plan's Task 14 fix round replaced it (Ruling R18). Row 50 too: the
+    /// Review desk plan's Task 3a adds it and its later tasks replace it.
     const BINDINGS_BY_PROTOCOL: &[(u32, &str)] = &[
         (
             3,
@@ -3549,6 +3560,15 @@ mod tests {
         (
             49,
             "7193d9f3485faf60ef96e5ea06d939f4ffeab1dfa4e7fd15d641b7821595187f",
+        ),
+        // The Review desk, Task 3a: `Item.requestedReview` (`RequestedReview`, `QuickRead`
+        // (`ReadRisk`), `ChangeFacts` (`ChangeKind`), `SentVerdict`, `DeepReview` (`DeepState`,
+        // `ReviewDraft`, `DeepQa`) and `TakeOver`), and `ReviewEvent`, `ReviewThread` and
+        // `DiffSide`. The plan's later tasks that change an exported type replace this hash
+        // in place, each with its line here, while protocol 50 has not left its branch.
+        (
+            50,
+            "b6d1b3202c3a5c3035eac1b3074cb131db6f7882c5b44141e532dd7730ac39d5",
         ),
     ];
 
