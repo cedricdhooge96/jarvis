@@ -553,10 +553,41 @@ fn a_pr_read_of_a_review_item_sends_no_start_ci() {
     let (_, work, _) = read_each(&state, &inbox, &[facts.clone(), facts.clone()]);
     assert!(!work.iter().any(writes_or_works), "{work:?}");
 
-    let mut approved = state.clone();
-    approve(&mut approved);
-    let (_, work, _) = read_each(&approved, &inbox, &[facts.clone(), facts]);
+    // Each open read takes the user's own review again: the approval is in the facts.
+    let mine = with_your_approval(&facts);
+    let (next, work, asked) = read_each(&state, &inbox, &[mine.clone(), mine]);
+    assert_eq!(
+        next.items[&item_id(DEMO)]
+            .requested_review
+            .as_ref()
+            .unwrap()
+            .approved_head
+            .as_deref(),
+        Some(HEAD)
+    );
     assert!(!work.iter().any(writes_or_works), "{work:?}");
+    assert!(
+        !asked.iter().any(|id| id.as_str().starts_with("ci-")),
+        "{asked:?}"
+    );
+    // No CI card says it: MERGE? does, "No checks ran.".
+    let merge = asked
+        .iter()
+        .find(|id| id.as_str().starts_with("merge-"))
+        .expect("MERGE? asked");
+    let words = serde_json::to_string(&next.questions[merge]).unwrap();
+    assert!(words.contains("No checks ran"), "{words}");
+}
+
+/// `facts` with the user's (`dev-a`, the cases' login) approval at their head.
+fn with_your_approval(facts: &PrFacts) -> PrFacts {
+    let mut facts = facts.clone();
+    facts.my_review = Some(crate::domain::pr_facts::MyReview {
+        state: crate::domain::pr_facts::ReviewState::Approved,
+        commit: facts.head_oid.clone(),
+        submitted_at: Some(at(SUBMITTED)),
+    });
+    facts
 }
 
 /// The only card a review item gets from the follow is MERGE?: no CI card when CI did not
@@ -564,24 +595,21 @@ fn a_pr_read_of_a_review_item_sends_no_start_ci() {
 #[test]
 fn a_review_item_gets_no_ci_card_and_no_end_card() {
     let (state, inbox) = followed_review();
-    let facts = ci_did_not_start();
-    let late = in_context(&at("2026-11-01T12:06:00.000Z"), &[], |ctx| {
-        apply(
-            &read_each(&state, &inbox, &[facts.clone(), facts.clone()]).0,
-            &inbox,
-            &super::pr_reads::open(facts.clone()),
-            ctx,
-        )
-    })
-    .and_then(|patch| patch.state)
-    .unwrap_or_else(|| state.clone());
+    // No reopen runs a workflow: today's rules ask the CI card at the second read.
+    let mut facts = ci_did_not_start();
+    facts.ci_on_reopen.clear();
+    let (next, _, asked) = read_each(&state, &inbox, &[facts.clone(), facts]);
     assert!(
-        !late
+        !asked.iter().any(|id| id.as_str().starts_with("ci-")),
+        "{asked:?}"
+    );
+    assert!(
+        !next
             .questions
             .keys()
             .any(|id| id.as_str().starts_with("ci-")),
         "{:?}",
-        late.questions.keys().collect::<Vec<_>>()
+        next.questions.keys().collect::<Vec<_>>()
     );
 
     let (blocked, inbox) = blocked_last_of_its_batch(true);
@@ -759,16 +787,7 @@ fn an_issue_item_that_follows_a_review_items_pr_sends_no_fix() {
         "with no review item the fix goes: {work:?}"
     );
 
-    let mut holder: Item = serde_json::from_str(include_str!(
-        "../../../../../fixtures/samples/item-review-request.json"
-    ))
-    .unwrap();
-    holder.repo = "acme/demo".to_owned();
-    holder.n = crate::domain::item::ItemNumber::Int(31);
-    holder.pr.as_mut().unwrap().number = 31;
-    // Loose: another view than the issue Item's batch, as the Reviews batch is.
-    holder.batch = None;
-    state.items.insert(item_id("acme-demo-31"), holder);
+    hold_pr_31(&mut state);
 
     let (next, work, _) = read_each(&state, &inbox, &[open]);
     assert!(!work.iter().any(writes_or_works), "{work:?}");
@@ -777,5 +796,109 @@ fn an_issue_item_that_follows_a_review_items_pr_sends_no_fix() {
             .history
             .values()
             .any(|line| line.starts_with("fix sent: ")),
+    );
+}
+
+/// A review item of PR #31 of acme/demo added to `state`, loose: another view than the issue
+/// Item's batch, as the Reviews batch is.
+fn hold_pr_31(state: &mut HudState) {
+    let mut holder: Item = serde_json::from_str(include_str!(
+        "../../../../../fixtures/samples/item-review-request.json"
+    ))
+    .unwrap();
+    holder.repo = "acme/demo".to_owned();
+    holder.n = crate::domain::item::ItemNumber::Int(31);
+    holder.pr.as_mut().unwrap().number = 31;
+    holder.batch = None;
+    state.items.insert(item_id("acme-demo-31"), holder);
+}
+
+/// acme-demo-15 on PR #31 with the Merge step on Automatic (merge ask off).
+fn merge_ask_off() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, mut inbox) = super::pr_reads::in_review();
+    crate::domain::examples::set_flows(&mut inbox, "acme/demo", json!({"mergeAsk": false}));
+    state.items.get_mut(&item_id(DEMO)).unwrap().flow_run = None;
+    (state, inbox)
+}
+
+fn merges(work: &[Work]) -> bool {
+    work.iter().any(|work| matches!(work, Work::Merge { .. }))
+}
+
+/// While a review item holds PR #31, an issue Item on it asks MERGE? on Automatic too.
+#[test]
+fn an_issue_item_on_a_held_pr_asks_merge_on_automatic() {
+    let (mut state, inbox) = merge_ask_off();
+    let ready = super::pr_reads::open_case("ready to merge");
+    let (_, work, _) = read_each(&state, &inbox, std::slice::from_ref(&ready));
+    assert!(merges(&work), "with no review item it merges: {work:?}");
+
+    hold_pr_31(&mut state);
+    let (_, work, asked) = read_each(&state, &inbox, &[ready]);
+
+    assert!(!merges(&work), "{work:?}");
+    assert!(
+        asked.iter().any(|id| id.as_str().starts_with("merge-")),
+        "{asked:?}"
+    );
+}
+
+/// While a review item holds PR #31, an issue Item on it gets no close and reopen of the PR.
+#[test]
+fn an_issue_item_on_a_held_pr_starts_no_ci() {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    let facts = ci_did_not_start();
+    let (_, work, _) = read_each(&state, &inbox, &[facts.clone(), facts.clone()]);
+    assert!(
+        work.iter().any(|work| matches!(work, Work::StartCi { .. })),
+        "with no review item CI is started: {work:?}"
+    );
+
+    hold_pr_31(&mut state);
+    let (_, work, _) = read_each(&state, &inbox, &[facts.clone(), facts]);
+
+    assert!(!work.iter().any(writes_or_works), "{work:?}");
+}
+
+/// The HUD's Merge on an issue Item whose PR a review item holds needs the user's approval of
+/// the head, as on the review item itself.
+#[test]
+fn merge_now_on_a_held_pr_needs_your_approval() {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    let pr = state
+        .items
+        .get_mut(&item_id(DEMO))
+        .unwrap()
+        .pr
+        .as_mut()
+        .unwrap();
+    pr.review = Some("APPROVED".to_owned());
+    pr.gates = Gates::Words([GateWord::Ok, GateWord::Ok, GateWord::Ok, GateWord::Na]);
+    pr.head = Some(HEAD.to_owned());
+    hold_pr_31(&mut state);
+    let (doc_id, merge) = command("mergePr", Some(DEMO));
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &merge);
+    assert_eq!(
+        note_of_message(&patch.inbox[&doc_id]),
+        Some(crate::domain::pr_actions::NOT_READY)
+    );
+
+    state
+        .items
+        .get_mut(&item_id("acme-demo-31"))
+        .unwrap()
+        .requested_review
+        .as_mut()
+        .unwrap()
+        .approved_head = Some(HEAD.to_owned());
+    let patch = taken_patch(&state, &inbox, &doc_id, &merge);
+    assert!(
+        patch
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ReadPr { .. })),
+        "{:?}",
+        patch.work
     );
 }

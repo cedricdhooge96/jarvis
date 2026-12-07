@@ -6,7 +6,8 @@
 //!   failed read's line are the same.
 //! - [`take_merge`]: only on a PR GitHub reads approved whose conflict and CI gates pass (the
 //!   app's merge rule: all checks passed, no auto-merge), and only while the flow's Merge step is
-//!   on. It writes the line [`merge_asked`] at the PR's last read head and reads the PR again;
+//!   on. A review item's PR, and a PR a review item holds, also need the user's own approval of
+//!   the head (`review_items::approved_at_head`): another reviewer's makes GitHub read APPROVED. It writes the line [`merge_asked`] at the PR's last read head and reads the PR again;
 //!   that read's merge step takes the line as a "Merge now" bound to that head
 //!   ([`merge_bound`], beside the MERGE? card's own answer), so the merge goes out at that head
 //!   only, by the same rule as the card's "Merge now" (`pr_merge::readiness`). A new head since
@@ -109,14 +110,15 @@ pub(crate) fn take_read(
 }
 
 /// A `mergePr` on Item `id`: the line [`merge_asked`] at its PR's last read head, and one read
-/// of its PR, whose merge step merges at that head (see the module's doc).
+/// of its PR, whose merge step merges at that head (see the module's doc). `whole` is the whole
+/// workspace: a review item of another batch may hold the PR.
 ///
 /// # Errors
 ///
 /// [`NO_PR`], [`MERGE_IS_OFF`], [`NOT_READY`] (not `in-review`, not approved, a conflict or
 /// CI not passed) or [`HEAD_NOT_READ`].
 pub(crate) fn take_merge(
-    state: &HudState,
+    (state, whole): (&HudState, &HudState),
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     next: &mut HudState,
@@ -134,13 +136,11 @@ pub(crate) fn take_merge(
     if !matches!(item.class, Class::InReview | Class::CherryPick) || !may_merge(item) {
         return Err(NOT_READY);
     }
-    let head12: String = pr
-        .head
-        .as_deref()
-        .ok_or(HEAD_NOT_READ)?
-        .chars()
-        .take(12)
-        .collect();
+    let head = pr.head.as_deref().ok_or(HEAD_NOT_READ)?;
+    if review_items::held_without_your_approval(whole, item, head) {
+        return Err(NOT_READY);
+    }
+    let head12: String = head.chars().take(12).collect();
     let number = pr.number;
     if let Some(item) = next.items.get_mut(id) {
         item.add_line(now, merge_asked(&head12));

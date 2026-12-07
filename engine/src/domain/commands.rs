@@ -1159,7 +1159,13 @@ fn take_a_command(
             Err(note) => return only(note),
         },
         CommandType::MergePr => {
-            match super::pr_actions::take_merge(state, inbox, item_id, &mut next, now) {
+            match super::pr_actions::take_merge(
+                (state, ctx.workspace.unwrap_or(state)),
+                inbox,
+                item_id,
+                &mut next,
+                now,
+            ) {
                 Ok(work) => work,
                 Err(note) => return only(note),
             }

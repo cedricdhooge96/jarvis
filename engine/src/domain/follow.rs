@@ -969,8 +969,8 @@ fn design_rounds(item: &Item) -> usize {
 /// What the follow of a review item reads beside its PR's facts (Review desk Task 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReviewFollow {
-    /// The full oid the user's approval holds at (`review_items::approved_at_head`'s fact).
-    pub approved_head: Option<String>,
+    /// The user's approval holds at this read's head (`review_items::approved_at_head`).
+    pub approved: bool,
     /// The user took the PR over.
     pub taken_over: bool,
     /// The PR is a trusted bot's at this head (`review_items::is_trusted_bot`).
@@ -978,14 +978,10 @@ pub(crate) struct ReviewFollow {
 }
 
 impl ReviewFollow {
-    fn approved(&self, head_oid: &str) -> bool {
-        self.approved_head.as_deref() == Some(head_oid)
-    }
-
     /// The only review item that merges with no MERGE?: a trusted bot's PR, not taken over, at
     /// the head the user approved. A teammate's PR always asks, even on Automatic.
-    fn merges_by_itself(&self, head_oid: &str) -> bool {
-        self.trusted_bot && !self.taken_over && self.approved(head_oid)
+    fn merges_by_itself(&self) -> bool {
+        self.trusted_bot && !self.taken_over && self.approved
     }
 }
 
@@ -1156,7 +1152,7 @@ fn review_item_step(ctx: &FollowContext<'_>, review: &ReviewFollow) -> Option<St
         title_pattern,
         ..
     } = *ctx;
-    if !review.taken_over && !review.approved(&facts.head_oid) {
+    if !review.taken_over && !review.approved {
         return None;
     }
     let fixes = review.taken_over
@@ -1316,9 +1312,7 @@ fn merge_step(ctx: &FollowContext<'_>) -> Option<Step> {
             let plain = !merge_ask
                 && !only_check
                 && !no_checks
-                && ctx
-                    .review
-                    .is_none_or(|review| review.merges_by_itself(&facts.head_oid));
+                && ctx.review.is_none_or(ReviewFollow::merges_by_itself);
             let after_fix = plain && after_conflict_fix(item, &facts.head, guarded);
             let ask = if after_fix {
                 MergeAsk::AfterConflictFix { nothing_tested }
@@ -3943,8 +3937,10 @@ mod tests {
 
     /// The user's approval at `facts`' head, on a PR of a trusted bot or not.
     fn approved_at(facts: &PrFacts, trusted_bot: bool) -> ReviewFollow {
+        let mut item = review_item();
+        item.requested_review.as_mut().unwrap().approved_head = Some(facts.head_oid.clone());
         ReviewFollow {
-            approved_head: Some(facts.head_oid.clone()),
+            approved: crate::domain::review_items::approved_at_head(&item, &facts.head_oid),
             taken_over: false,
             trusted_bot,
         }
@@ -3953,7 +3949,7 @@ mod tests {
     /// No verdict of the user: nothing approved.
     fn not_approved(trusted_bot: bool) -> ReviewFollow {
         ReviewFollow {
-            approved_head: None,
+            approved: false,
             taken_over: false,
             trusted_bot,
         }
@@ -4010,10 +4006,15 @@ mod tests {
 
     #[test]
     fn a_new_head_after_your_approval_merges_nothing() {
-        let item = review_item();
+        let mut item = review_item();
         let ready = facts("ready to merge");
-        let review = approved_at(&ready, true);
+        item.requested_review.as_mut().unwrap().approved_head = Some(ready.head_oid.clone());
         let pushed = at_head(&ready, "ffffffffffff");
+        let review = ReviewFollow {
+            approved: crate::domain::review_items::approved_at_head(&item, &pushed.head_oid),
+            taken_over: false,
+            trusted_bot: true,
+        };
 
         assert_eq!(step(&reviewing(&item, &pushed, &review)), None);
     }

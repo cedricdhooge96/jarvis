@@ -3807,15 +3807,21 @@ fn followed_pr_read(
                 // card asks instead. A review item gets no CI card, so its MERGE? says it.
                 no_checks_seen: no_checks_seen && (review || facts.ci_workflows.is_empty()),
             };
+            // A close and reopen of a PR a review item follows is a write on a teammate's PR
+            // the user never asked for, and a closed Dependabot PR may be dropped by the bot.
+            let no_ci_start = review
+                || crate::domain::review_items::holds_pr_of(ctx.workspace.unwrap_or(state), item);
             let (mut followed, mut work, mut asked) = followed(next, inbox, id, &read, ctx)?;
-            ci_waits(
-                &mut followed,
-                inbox,
-                id,
-                (number, facts, ci_did_not_start),
-                (&mut work, &mut asked),
-                now,
-            );
+            if !no_ci_start {
+                ci_waits(
+                    &mut followed,
+                    inbox,
+                    id,
+                    (number, facts, ci_did_not_start),
+                    (&mut work, &mut asked),
+                    now,
+                );
+            }
             merge_step(&mut followed, inbox, id, (&facts.head, &work), now);
             // A read that changed only an open MERGE? card's facts is a commit too.
             if work.is_empty()
@@ -4907,11 +4913,13 @@ fn followed(
     // A review item of another batch holds a PR too: its view lacks it.
     let whole = ctx.workspace.unwrap_or(&next);
     settings.other_prs = crate::domain::review_items::other_prs(whole, item, &flow);
+    // While a review item holds the PR, its MERGE? asks on Automatic too.
+    let merge_ask = flow.merge_asks() || crate::domain::review_items::holds_pr_of(whole, item);
     let review = item
         .requested_review
         .as_ref()
         .map(|review| follow::ReviewFollow {
-            approved_head: review.approved_head.clone(),
+            approved: crate::domain::review_items::approved_at_head(item, &facts.head_oid),
             taken_over: review.taken_over.is_some(),
             // Change facts of an older head prove nothing of this one.
             trusted_bot: crate::domain::review_items::is_trusted_bot(review)
@@ -4956,7 +4964,7 @@ fn followed(
         gate_passed,
         designed,
         merge_method: flow.merge_method(),
-        merge_ask: flow.merge_asks(),
+        merge_ask,
         bound: bound.as_deref(),
         // A "Merge without a reviewer" newer than the cards asked on the head asks MERGE? again.
         asked: pr_merge::asked_on(&next, inbox, id, &facts.head)
@@ -5163,7 +5171,7 @@ fn followed(
                     method,
                     settings,
                     bound,
-                    merge_ask: flow.merge_asks(),
+                    merge_ask,
                     without_reviewer: next
                         .items
                         .get(id)
@@ -5256,9 +5264,8 @@ fn ci_card_asked(
 ///   ([`ci_start::wait_of`]);
 /// - a wake at the end of the CI wait ([`ci_start::deadline`]) while the read commits anyway.
 ///
-/// Nothing goes past a gate that holds the Item, and nothing for a review item: a close and
-/// reopen of a teammate's PR is a write the user never asked for, and a closed Dependabot PR
-/// may be dropped by the bot (Review desk Task 5).
+/// Nothing goes past a gate that holds the Item. Never called on a PR a review item follows
+/// (Review desk Task 5).
 fn ci_waits(
     next: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -5268,11 +5275,7 @@ fn ci_waits(
     now: &Timestamp,
 ) {
     let held = start_card::held_by_the_gate(next, inbox, id).is_some();
-    let Some(item) = next
-        .items
-        .get(id)
-        .filter(|item| !crate::domain::review_items::is_review_item(item))
-    else {
+    let Some(item) = next.items.get(id) else {
         return;
     };
     let reopen_runs = !facts.ci_on_reopen.is_empty();

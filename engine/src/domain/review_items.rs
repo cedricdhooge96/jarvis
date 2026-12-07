@@ -357,14 +357,41 @@ pub(crate) fn other_prs(state: &HudState, item: &Item, flow: &ResolvedFlow) -> O
             OtherPrs::MergeOnly
         };
     }
-    let held = item
-        .repo_name()
-        .zip(item.pr.as_ref())
-        .is_some_and(|(repo, pr)| held_pr(state, &repo, pr.number));
     match own {
-        OtherPrs::Follow if held => OtherPrs::MergeOnly,
+        OtherPrs::Follow if holds_pr_of(state, item) => OtherPrs::MergeOnly,
         other => other,
     }
+}
+
+/// Whether `item` is no review item and follows a PR a live review item of `state` (the whole
+/// workspace) holds: it gets no CI start, asks MERGE? on Automatic too, and merges from the HUD
+/// only on the user's approval of the head, as the review item would.
+#[must_use]
+pub(crate) fn holds_pr_of(state: &HudState, item: &Item) -> bool {
+    !is_review_item(item)
+        && item
+            .repo_name()
+            .zip(item.pr.as_ref())
+            .is_some_and(|(repo, pr)| held_pr(state, &repo, pr.number))
+}
+
+/// Whether the HUD's Merge on `item`, an Item that follows a PR a review item of `state` holds
+/// ([`holds_pr_of`]), lacks the user's approval of `head_oid`: no holder approved that head.
+#[must_use]
+pub(crate) fn held_without_your_approval(state: &HudState, item: &Item, head_oid: &str) -> bool {
+    let Some((repo, number)) = item
+        .repo_name()
+        .zip(item.pr.as_ref().map(|pr| pr.number))
+        .filter(|_| holds_pr_of(state, item))
+    else {
+        return false;
+    };
+    !state.items.values().any(|holder| {
+        is_review_item(holder)
+            && holder.repo_name().as_ref() == Some(&repo)
+            && holder.pr.as_ref().is_some_and(|pr| pr.number == number)
+            && approved_at_head(holder, head_oid)
+    })
 }
 
 /// How a review item ends, as one read of its PR says.

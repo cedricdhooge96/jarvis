@@ -26,7 +26,9 @@
 //!   `na`) has a third option, "Merge without a reviewer" (issue #141): it writes the line
 //!   `pr_merge::without_reviewer_line` on the head and reads the PR again, whose read asks the merge
 //!   card's question (MERGE? "You are the only check."); the line is no move of the Item, so the end
-//!   card is not asked again before it. Its answer is `answers::take_end_card`. The epic's own Item is the source, not work
+//!   card is not asked again before it. Its answer is `answers::take_end_card`. A review item is
+//!   never asked it (Review desk Task 5): its Retry and "Merge without a reviewer" would act on a
+//!   teammate's PR. The epic's own Item is the source, not work
 //!   (Ruling R41): it is left out of the counts and the rows, and holds the batch open only while
 //!   the app's close of it is due (every child merged or closed, no answer of the user on it). A batch whose Board commit landed ends while booting too (one whose Items had all
 //!   ended at its board read asks no start card).
