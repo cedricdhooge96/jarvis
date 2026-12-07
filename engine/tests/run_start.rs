@@ -697,7 +697,7 @@ fn source_of(scope: &Value) -> Value {
 }
 
 /// Review desk Task 4 (Review Focus 2): the start step's read of the Reviews batch (made in the
-/// store: every reviews `newBatch` is refused until Task 6a) makes the review item of
+/// store, `common::make_b1_the_reviews_batch`) makes the review item of
 /// acme/api#482 and reads no issue of it: its number is a PR's.
 #[test]
 fn the_start_step_reads_no_review_item_as_an_issue() {

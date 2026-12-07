@@ -30,6 +30,9 @@
 //! later (spec §7, whatever `newItems` says; the repository's `prGate` went in P4); its Start
 //! admits its rows but the left-out ones, its Not now leaves them all out ([`LEFT_OUT_ALL`]),
 //! and the batch goes on.
+//!
+//! The Reviews batch's card is `review_start`'s (Review desk Task 6a): [`gate`], [`later_gate`]
+//! and [`admission`] hand it over, its Not now sets no [`declined`], and [`refresh`] leaves it.
 
 use super::host::HostName;
 use std::collections::{BTreeMap, BTreeSet};
@@ -267,11 +270,13 @@ fn first_gate(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Option<u
 }
 
 /// Whether the batch's newest card was answered Not now before any Start: no card is asked
-/// again until the user asks it (Ruling 4a-1).
+/// again until the user asks it (Ruling 4a-1). Never the Reviews batch's.
 fn declined(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
-    run_gates(state, inbox)
-        .first()
-        .is_some_and(|(_, _, answer)| matches!(answer, Some(GateAnswer::No)))
+    // The Reviews batch: only a new row asks its card again (`review_start::card`).
+    !super::review_start::is_reviews(state)
+        && run_gates(state, inbox)
+            .first()
+            .is_some_and(|(_, _, answer)| matches!(answer, Some(GateAnswer::No)))
 }
 
 /// Where Item `id` stands with the cards (Ruling 3B-P4), in this order:
@@ -290,7 +295,9 @@ fn declined(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> bool {
 /// 7. any other Class is past the cards: they decide only the Items they start and the followed
 ///    PRs.
 ///
-/// An `umbrella` Item is admitted first, card or not: it starts no Worker (Ruling R37).
+/// An `umbrella` Item is admitted first, card or not: it starts no Worker (Ruling R37). A review
+/// item of the Reviews batch is admitted while Start opened it at its head, else it waits
+/// (`review_start::admission`): it is never left out.
 #[must_use]
 pub(crate) fn admission(
     state: &HudState,
@@ -303,6 +310,9 @@ pub(crate) fn admission(
     // An umbrella starts no Worker: no card names it, and none holds it (Ruling R37).
     if item.class == Class::Umbrella {
         return Admission::Admitted;
+    }
+    if let Some(admission) = super::review_start::admission(state, item) {
+        return admission;
     }
     if is_loose(state) {
         return loose_admission(item);
@@ -488,7 +498,7 @@ fn row(
     StartRow {
         item: id.clone(),
         title: item.title.clone(),
-        flow: item.flow.clone().unwrap_or_else(FlowId::feature),
+        flow: flow::named_flow(item),
         flows: flow_choices(state, inbox, item),
         tier,
         host,
@@ -506,6 +516,7 @@ fn row(
             .and_then(|answer| answer.clone().err())
             .and_then(|row| row.usage_above),
         assigned_to: item.assigned_to_others.clone(),
+        review: false,
     }
 }
 
@@ -562,6 +573,7 @@ fn rows(
                 waits: None,
                 usage_above: None,
                 assigned_to: Vec::new(),
+                review: false,
             }
         }));
     }
@@ -645,7 +657,10 @@ pub(crate) fn drop_open_cards(
 /// The cards `state` holds that a new card replaces: every one but this batch's answered ones
 /// (Ruling 3B-P6: an answered card decides its Items, and the first Start is what [`passed`]
 /// reads; an older batch's card, answered or not, goes).
-fn replaceable_gates(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Vec<QuestionId> {
+pub(super) fn replaceable_gates(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+) -> Vec<QuestionId> {
     state
         .questions
         .iter()
@@ -673,7 +688,7 @@ fn same_rows(left: &[StartRow], right: &[StartRow]) -> bool {
 /// refreshed in place (its id and `askedAt` stay). Otherwise a new `<batch>-<k>` `start`
 /// Question (its id from `next_question_id`) replaces the replaceable ones, which are deleted.
 /// Only an ask that replaces none raises `notify`. A state without a batch asks nothing.
-fn ask(
+pub(super) fn ask(
     state: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     rows: Vec<StartRow>,
@@ -743,6 +758,9 @@ pub(crate) fn gate(
     facts: &CardFacts<'_>,
     now: &Timestamp,
 ) -> GateStep {
+    if super::review_start::is_reviews(state) {
+        return super::review_start::card(state, inbox, now);
+    }
     if declined(state, inbox) {
         return GateStep::Kept;
     }
@@ -1001,6 +1019,9 @@ pub(crate) fn later_gate(
     facts: &CardFacts<'_>,
     now: &Timestamp,
 ) -> GateStep {
+    if super::review_start::is_reviews(state) {
+        return super::review_start::card(state, inbox, now);
+    }
     let Some(first) = first_gate(state, inbox) else {
         return GateStep::Kept;
     };
@@ -1065,6 +1086,10 @@ pub(crate) fn refresh(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     facts: &CardFacts<'_>,
 ) {
+    // The Reviews card's rows have no live facts; its Settled refreshes it.
+    if super::review_start::is_reviews(state) {
+        return;
+    }
     let open: Vec<QuestionId> = replaceable_gates(state, inbox)
         .into_iter()
         .filter(|id| !asked_before_the_batch(state, &state.questions[id]))

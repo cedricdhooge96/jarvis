@@ -485,8 +485,8 @@ pub fn change_review(site: &Site, fake: &FakeGithub, number: u64, change: impl F
 }
 
 /// The store's open batch `b1` made the Reviews batch, with no Item and no Question: served
-/// again, the engine resumes it and its read is the review search. A test makes it so because
-/// every reviews `newBatch` is refused until the Reviews start card lands (Task 6a; F10).
+/// again, the engine resumes it and its read is the review search. A test makes it so to start
+/// from a Reviews batch with no Item, card or answer of its own.
 pub fn make_b1_the_reviews_batch(site: &Site) {
     let path = site.path("data/store.json");
     let mut stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

@@ -103,6 +103,12 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub started: Option<ReviewStart>,
+    /// Engine-only: the head and request round the newest answered Reviews start card listed
+    /// the item at (its Start or its Not now); none before any. A row it does not name is a new
+    /// row, and only a new row asks a card again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub listed_at: Option<ReviewListing>,
     /// What GitHub says the PR changes, at a head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -157,6 +163,7 @@ impl RequestedReview {
             head_in_fork: hit.head_in_fork,
             request: 0,
             started: None,
+            listed_at: None,
             changes: None,
             read: None,
             lane_out_by_you: false,
@@ -194,6 +201,16 @@ pub struct ReviewStart {
     /// The answered card said its repository's fast lane approves by itself: a later switch to
     /// Automatic approves no row of an earlier Start.
     pub automatic: bool,
+}
+
+/// Where an answered Reviews start card listed a review item: its head and request round then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewListing {
+    /// The full oid of the head the card listed.
+    pub head: String,
+    /// The request's round the card listed.
+    pub request: u32,
 }
 
 /// A review of the user that GitHub holds.

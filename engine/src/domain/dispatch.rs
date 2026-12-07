@@ -1275,7 +1275,7 @@ pub(crate) fn clone_waits(
     let waiting: Vec<(ItemId, String)> = next
         .items
         .iter()
-        .filter(|(_, item)| waits_for_a_clone(item))
+        .filter(|(_, item)| waits_for_a_clone(item) && super::review_start::may_connect(item))
         .map(|(id, item)| (id.clone(), item.repo.clone()))
         .collect();
     let mut work: Vec<Work> = Vec::new();
@@ -1409,6 +1409,8 @@ fn to_dispatch(
             && item.tier.is_some()
             && !has_live_worker(item)
             && !facts.parked.contains(*id)
+            // Jarvis never pushes to a teammate's PR: a review item that is not taken over.
+            && super::review_start::may_start_a_worker(item)
             // A Research Item that reported waits on its REPORT card or its write; its `next`
             // says which (`domain::research`).
             && !(is_research(state, inbox, item) && has_report(item))

@@ -88,4 +88,9 @@ usageAbove?: number,
  * issue, whose claim asks before it adds the user. Absent when the user has it, or nobody
  * does.
  */
-assignedTo?: Array<string>, };
+assignedTo?: Array<string>, 
+/**
+ * A review item's row on the Reviews start card (Review desk Task 6a): Start reads its PR,
+ * it starts no Worker, so the HUD counts it as a read. Absent on every other row.
+ */
+review?: boolean, };

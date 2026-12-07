@@ -4297,8 +4297,8 @@ fn a_gates_yes_at_the_reserve_reads_its_prs_at_once() {
 }
 
 // Review desk Task 4: a review item lives by its PR, not by the search. The Reviews batch is
-// made in the store (`common::make_b1_the_reviews_batch`): every reviews `newBatch` is refused
-// until Task 6a. The fake's viewer is the stub `gh`'s login, so acme/api#482 asks the user.
+// made in the store (`common::make_b1_the_reviews_batch`), so it resumes with no start card
+// answered. The fake's viewer is the stub `gh`'s login, so acme/api#482 asks the user.
 
 /// The review item of acme/api#482.
 const REVIEW: &str = "acme-api-482";

@@ -30,6 +30,11 @@ botCommitsOnly: boolean,
  */
 major?: boolean, 
 /**
- * A bump's security fix; none when not a bump or not read.
+ * A bump's security fix; none when not a bump or not read. "No security fix" needs positive
+ * evidence (the maintainer's point 9(a), from Dependabot's real PRs): every commit is
+ * GitHub-signed for Dependabot and its message has an `update-type:
+ * version-update:semver-*` line, the body lacks the security footer "You can disable
+ * automated security fix PRs for this repo from the Security Alerts page.", and the PR has
+ * no security label. Anything else is a security fix, or unread.
  */
 security?: boolean, };

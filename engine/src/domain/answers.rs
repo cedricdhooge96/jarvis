@@ -58,6 +58,7 @@ use super::repo_setup::{self, AllowEntry};
 use super::request::{asked_by, continue_request};
 use super::research;
 use super::review;
+use super::review_start;
 use super::routing::{self, Route, Trigger};
 use super::rules::{
     BoardCommit, Patch, Taking, Work, WorkContext, ask_me, blocked_end, branch_card_answered,
@@ -2090,6 +2091,7 @@ fn take_gate(
     let now = ctx.wake.now;
     let only = |note: Option<&str>| noted(id, doc, now, note);
     let InboxDoc::Answer {
+        question,
         answer,
         clarify,
         left_out,
@@ -2106,6 +2108,21 @@ fn take_gate(
         return only(None);
     }
     let said = start_card::said(asked, answer);
+    // The Reviews start card (Review desk Task 6a): Start opens its rows but the left-out ones;
+    // Not now and a row left out leave the item for the next card, with no note.
+    if let (Some(said), true) = (said, review_start::is_reviews(state)) {
+        let mut working = state.clone();
+        let start = said == start_card::Said::Start;
+        review_start::answered(&mut working, (question, asked), start, left_out, now);
+        if let Some(batch) = working.workspace.live_mut() {
+            batch.state = BatchState::Open;
+        }
+        return Taking::Taken(Patch {
+            state: (working != *state).then_some(working),
+            inbox: taken(id, doc, now, None),
+            ..Patch::default()
+        });
+    }
     let listed = start_card::listed(asked).unwrap_or_default();
     let mut working = state.clone();
     // D14's chips are a start card's: an old gate's answer sets no `startOn` (its `rows` never

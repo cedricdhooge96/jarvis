@@ -2086,6 +2086,7 @@ impl Actor {
                     crate::domain::reviews_batch_refusal(
                         self.store.state(),
                         self.store.inbox(),
+                        &id,
                         &doc,
                     )
                 }) {

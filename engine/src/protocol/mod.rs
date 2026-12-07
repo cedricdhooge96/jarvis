@@ -324,11 +324,12 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.tokens = crate::domain::token_use::TokenUse::default();
     item.route = None;
     item.plan = None;
-    // A pending send holds the user's review text before it goes out, and the Start record
-    // ties the item to its card: neither is the HUD's, nor a paired device's.
+    // A pending send holds the user's review text before it goes out, and the Start record and
+    // the card's listing tie the item to its cards: none is the HUD's, nor a paired device's.
     if let Some(review) = item.requested_review.as_mut() {
         review.request = 0;
         review.started = None;
+        review.listed_at = None;
         review.pending_send = None;
         review.unlisted = false;
     }
@@ -3569,9 +3570,10 @@ mod tests {
         // Task 3b: `Source`'s `reviews`, the Reviews batch.
         // Task 7a: `FlowKind`'s `reviewRequest`, `BuiltInStep`'s `quickRead` and `sendReview`,
         // `RunWhen`'s `takenOver` and `approvedOrTakenOver`, the Review request flow.
+        // Task 6a: `StartRow.review`, and `ChangeFacts.security`'s evidence rule.
         (
             50,
-            "4b692b213a666f016de52ec9d5794b5f4cce2ba3a82047256011914b5c53770e",
+            "078eed40ffc2f7916a92b82e39b422f178de95ffcb8501f7ae88f9684628be6d",
         ),
     ];
 

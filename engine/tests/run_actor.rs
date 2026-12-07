@@ -617,7 +617,7 @@ fn reviews_doc(new_items: &str) -> Value {
 }
 
 /// A data folder whose store holds an open Reviews batch `b1`, as a Reviews batch that began
-/// before this engine (Task 6a lifts the refusal that keeps a new one from beginning now).
+/// before this engine.
 fn with_an_open_reviews_batch() -> TempDir {
     let dir = TempDir::new().unwrap();
     let hud = serde_json::from_value(json!({"items": {}, "questions": {}, "workspace": {
@@ -638,8 +638,8 @@ fn with_an_open_reviews_batch() -> TempDir {
 }
 
 /// Review desk Task 3b: one Reviews batch at a time. With a Reviews batch open, a second
-/// `newBatch` of the reviews source is refused `invalid` with the open batch's reason (not the
-/// refusal every Reviews batch gets until Task 6a), and is not stored.
+/// `newBatch` of the reviews source is refused `invalid` with the open batch's reason, and is not
+/// stored.
 #[tokio::test]
 async fn a_second_reviews_batch_is_refused_invalid() {
     let mut engine = Engine::start_in(with_an_open_reviews_batch()).await;
@@ -656,6 +656,28 @@ async fn a_second_reviews_batch_is_refused_invalid() {
         "{reply}"
     );
     assert_eq!(engine.stored_inbox().get("1-reviews-b"), None, "not stored");
+    engine.close().await;
+}
+
+/// Review desk Task 6a: a Reviews batch begins, and a resend of its accepted `newBatch` (the
+/// same id, the same submission) is the same doc, answered `ok` as any resend, not refused as a
+/// second Reviews batch.
+#[tokio::test]
+async fn a_resent_reviews_batch_is_answered_ok() {
+    let mut engine = Engine::start().await;
+    let first = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviews-a", "doc": reviews_doc("ask")}))
+        .await;
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(
+        batch(&engine.hello().await.clone())["source"]["type"],
+        "reviews"
+    );
+
+    let again = engine
+        .call(json!({"type": "inbox.add", "id": "1-reviews-a", "doc": reviews_doc("ask")}))
+        .await;
+    assert_eq!(again["ok"], true, "{again}");
     engine.close().await;
 }
 

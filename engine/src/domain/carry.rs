@@ -421,8 +421,8 @@ fn first_start_again(item: &mut Item, was: &Item, mode: CarryMode) -> bool {
 
 /// A review item that ended (a closed Reviews batch skipped it) and that a new batch's search
 /// lists: it takes its row's Class and `next`, no Worker and no end mark, and a first start
-/// again. Its review stays, the user's verdict too; the Start of the old batch does not: no
-/// read runs on it before the new batch's start card lists it.
+/// again. Its review stays, the user's verdict too; the Start of the old batch and its cards'
+/// listing do not: no read runs on it before the new batch's start card lists it.
 fn review_listed_again(item: &mut Item, class: Class, next: Option<String>) {
     item.class = class;
     item.next = next;
@@ -431,6 +431,7 @@ fn review_listed_again(item: &mut Item, class: Class, next: Option<String>) {
     forget_the_run(item);
     if let Some(review) = item.requested_review.as_mut() {
         review.started = None;
+        review.listed_at = None;
     }
 }
 

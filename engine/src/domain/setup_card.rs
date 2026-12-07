@@ -350,9 +350,11 @@ pub(crate) fn connected(
             .values()
             .any(|item| item.repo == repo.as_str() && super::dispatch::waits_for_a_clone(item))
     };
+    // No token before Start: a review item Start has not opened connects nothing.
     let wanted: BTreeSet<RepoName> = base
         .items
         .iter()
+        .filter(|(_, item)| super::review_start::may_connect(item))
         .filter_map(|(id, item)| {
             let repo = item.repo_name()?;
             let unread = base.repos.get(&repo).is_none_or(|entry| {
@@ -366,8 +368,12 @@ pub(crate) fn connected(
     }
     let mut next = base.clone();
     if at_board {
-        let in_the_run: BTreeSet<RepoName> =
-            next.items.values().filter_map(Item::repo_name).collect();
+        let in_the_run: BTreeSet<RepoName> = next
+            .items
+            .values()
+            .filter(|item| super::review_start::may_connect(item))
+            .filter_map(Item::repo_name)
+            .collect();
         let repos: Vec<RepoName> = next.repos.keys().cloned().collect();
         for repo in repos {
             // A repository a new Item reads again below asks its card when that read lands.

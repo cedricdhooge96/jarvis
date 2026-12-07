@@ -312,10 +312,13 @@ pub async fn preview(client: &GithubClient, source: &Source) -> Previewed {
         Source::List { refs } => preview_list(refs),
         Source::Reviews {} => read_scope_as(client, source, CallKind::UserRead)
             .await
-            .map(|read| Preview {
-                understood: reviews_words(read.items.len()),
-                count: count_of(read.items.len()),
-                repo: None,
+            .map(|read| {
+                let ready = ready_for_review(&read.items);
+                Preview {
+                    understood: reviews_words(ready),
+                    count: count_of(ready),
+                    repo: None,
+                }
             }),
     };
     previewed(source, read)
@@ -349,6 +352,15 @@ fn malformed(source: &Source) -> bool {
         Source::Label { repo, .. } => RepoName::new(repo).is_err(),
         Source::Iteration { .. } | Source::View { .. } | Source::Reviews {} => false,
     }
+}
+
+/// How many of the review search's `items` are no draft: a draft asks no review yet, so the
+/// Reviews batch lists none (`board::rows_of`), and its preview counts none.
+fn ready_for_review(items: &[super::board::ScopeItem]) -> usize {
+    items
+        .iter()
+        .filter(|item| !item.review.as_ref().is_some_and(|hit| hit.draft))
+        .count()
 }
 
 /// The words of the Reviews source's preview: how many open PRs request the user's review.
@@ -416,9 +428,31 @@ fn preview_list(refs: &[String]) -> Result<Preview, ReadError> {
 mod tests {
     use super::{
         PickFilter, Previewed, ReadError, counted, iteration_words, label_words, not_a_source,
-        pick_query, preview_list, previewed,
+        pick_query, preview_list, previewed, ready_for_review,
     };
     use crate::domain::{RepoName, Source};
+
+    /// The Reviews preview counts no draft PR: the batch would list none.
+    #[test]
+    fn the_reviews_preview_counts_no_draft() {
+        let hit = |n: u32, draft: bool| crate::domain::review_items::ReviewHit {
+            repo: RepoName::new("acme/api").unwrap(),
+            n,
+            title: format!("Change {n}"),
+            created_at: crate::domain::Timestamp::new("2026-12-07T09:00:00.000Z").unwrap(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            base: "main".to_owned(),
+            draft,
+            head_in_fork: Some(false),
+            author: "teammate-a".to_owned(),
+            author_is_bot: false,
+        };
+        let items = [
+            super::super::board::ScopeItem::review(hit(1, false)),
+            super::super::board::ScopeItem::review(hit(2, true)),
+        ];
+        assert_eq!(ready_for_review(&items), 1);
+    }
 
     #[test]
     fn issues_list_builds_the_search() {

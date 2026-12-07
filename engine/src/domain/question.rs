@@ -309,6 +309,10 @@ pub enum FileChange {
 }
 
 /// One row of a start card (board 4.4): an Item, how it would start, and where.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one row on the wire, each its own optional field, not states of one machine"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
@@ -366,6 +370,11 @@ pub struct StartRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub assigned_to: Vec<String>,
+    /// A review item's row on the Reviews start card (Review desk Task 6a): Start reads its PR,
+    /// it starts no Worker, so the HUD counts it as a read. Absent on every other row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub review: bool,
 }
 
 /// Why a start waits (Ruling R34, R43): a start card's row that does not start now

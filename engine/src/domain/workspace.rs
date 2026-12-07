@@ -248,22 +248,23 @@ pub(crate) const REVIEWS_BATCH_OPEN: &str = "a Reviews batch is open";
 pub(crate) const REVIEWS_ASK_FIRST: &str =
     "a Reviews batch asks before each new Item: newItems start is refused";
 
-/// The refusal of every `newBatch` doc of the reviews source until the rating, follow and setup
-/// guards of a review item land (Task 6a lifts it): no Reviews batch runs without them.
-pub(crate) const REVIEWS_NOT_READY: &str = "the Reviews batch is not ready";
-
-/// Why the inbox doc `doc` is refused for the Reviews batch, before it is stored (answered
-/// `invalid`): a `newBatch` of the reviews source while a Reviews batch is live in `state` or a
-/// `newBatch` of it waits in `inbox`; a `newBatch` or `batchSettings` doc that sets
-/// `newItems: start` on a Reviews batch; and, for now, any `newBatch` of the reviews source.
-/// None for every other doc.
+/// Why the inbox doc `doc` (id `id`) is refused for the Reviews batch, before it is stored
+/// (answered `invalid`): a `newBatch` of the reviews source while a Reviews batch is live in
+/// `state` or a `newBatch` of it waits in `inbox`; a `newBatch` or `batchSettings` doc that sets
+/// `newItems: start` on a Reviews batch. None for every other doc, and for an id `inbox` holds
+/// already: the store answers that one (a resend of the same submission is `ok`, its own batch
+/// open since it was taken; another submission is `exists`).
 #[must_use]
 pub(crate) fn reviews_batch_refusal(
     state: &super::HudState,
     inbox: &BTreeMap<super::InboxId, super::InboxDoc>,
+    id: &super::InboxId,
     doc: &super::InboxDoc,
 ) -> Option<String> {
     use super::InboxDoc;
+    if inbox.contains_key(id) {
+        return None;
+    }
     let refusal = match doc {
         InboxDoc::NewBatch {
             source: Source::Reviews {},
@@ -275,7 +276,7 @@ pub(crate) fn reviews_batch_refusal(
             } else if *new_items == NewItems::Start {
                 REVIEWS_ASK_FIRST
             } else {
-                REVIEWS_NOT_READY
+                return None;
             }
         }
         InboxDoc::BatchSettings {
@@ -711,8 +712,8 @@ fn is_zero(count: &u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Batch, BatchState, Iteration, OldScope, REVIEWS_ASK_FIRST, REVIEWS_BATCH_OPEN,
-        REVIEWS_NOT_READY, Source, Usage, Workspace, reviews_batch_refusal,
+        Batch, BatchState, Iteration, OldScope, REVIEWS_ASK_FIRST, REVIEWS_BATCH_OPEN, Source,
+        Usage, Workspace, reviews_batch_refusal,
     };
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
@@ -921,6 +922,11 @@ mod tests {
         .unwrap()
     }
 
+    /// The id of the doc each refusal reads; none of the inboxes below holds it unless named.
+    fn doc_id() -> crate::domain::InboxId {
+        crate::domain::InboxId::new("1796634000002-new-batch-c").unwrap()
+    }
+
     fn reviews() -> Value {
         json!({"type": "reviews"})
     }
@@ -945,7 +951,8 @@ mod tests {
         let none = crate::domain::HudState::default();
         let inbox = BTreeMap::new();
         assert_eq!(
-            reviews_batch_refusal(&none, &inbox, &new_batch(&reviews(), "start")).as_deref(),
+            reviews_batch_refusal(&none, &inbox, &doc_id(), &new_batch(&reviews(), "start"))
+                .as_deref(),
             Some(REVIEWS_ASK_FIRST)
         );
         let settings = |new_items: &str| -> crate::domain::InboxDoc {
@@ -957,13 +964,16 @@ mod tests {
         };
         let open = with_batch(&reviews(), "open");
         assert_eq!(
-            reviews_batch_refusal(&open, &inbox, &settings("start")).as_deref(),
+            reviews_batch_refusal(&open, &inbox, &doc_id(), &settings("start")).as_deref(),
             Some(REVIEWS_ASK_FIRST)
         );
-        assert_eq!(reviews_batch_refusal(&open, &inbox, &settings("ask")), None);
+        assert_eq!(
+            reviews_batch_refusal(&open, &inbox, &doc_id(), &settings("ask")),
+            None
+        );
         let iteration = with_batch(&json!({"type": "iteration", "project": "acme/6"}), "open");
         assert_eq!(
-            reviews_batch_refusal(&iteration, &inbox, &settings("start")),
+            reviews_batch_refusal(&iteration, &inbox, &doc_id(), &settings("start")),
             None
         );
     }
@@ -977,7 +987,8 @@ mod tests {
         let doc = new_batch(&reviews(), "ask");
         for state in ["booting", "open"] {
             assert_eq!(
-                reviews_batch_refusal(&with_batch(&reviews(), state), &inbox, &doc).as_deref(),
+                reviews_batch_refusal(&with_batch(&reviews(), state), &inbox, &doc_id(), &doc)
+                    .as_deref(),
                 Some(REVIEWS_BATCH_OPEN),
                 "{state}"
             );
@@ -987,29 +998,39 @@ mod tests {
             doc.clone(),
         )]);
         assert_eq!(
-            reviews_batch_refusal(&crate::domain::HudState::default(), &waiting, &doc).as_deref(),
+            reviews_batch_refusal(
+                &crate::domain::HudState::default(),
+                &waiting,
+                &doc_id(),
+                &doc
+            )
+            .as_deref(),
             Some(REVIEWS_BATCH_OPEN)
         );
         assert_eq!(
-            reviews_batch_refusal(&with_batch(&reviews(), "closed"), &inbox, &doc).as_deref(),
-            Some(REVIEWS_NOT_READY)
+            reviews_batch_refusal(&with_batch(&reviews(), "closed"), &inbox, &doc_id(), &doc),
+            None
         );
     }
 
-    /// Until the review item's start card, rating, follow and setup guards land (Task 6a), every
-    /// `newBatch` of the reviews source is refused; a batch of any other source is not.
+    /// Task 6a: a `newBatch` of the reviews source with no Reviews batch open is taken; a resend
+    /// of an id the inbox holds is the store's to answer (the same submission `ok`), never a
+    /// second Reviews batch.
     #[test]
-    fn a_reviews_batch_is_refused_until_its_start_card_lands() {
+    fn a_reviews_batch_begins_and_its_resend_is_not_refused() {
+        let doc = new_batch(&reviews(), "ask");
         let none = crate::domain::HudState::default();
-        let inbox = BTreeMap::new();
         assert_eq!(
-            reviews_batch_refusal(&none, &inbox, &new_batch(&reviews(), "ask")).as_deref(),
-            Some(REVIEWS_NOT_READY)
-        );
-        let epic = json!({"type": "epic", "ref": "acme/demo#100"});
-        assert_eq!(
-            reviews_batch_refusal(&none, &inbox, &new_batch(&epic, "start")),
+            reviews_batch_refusal(&none, &BTreeMap::new(), &doc_id(), &doc),
             None
+        );
+        let taken = BTreeMap::from([(doc_id(), doc.clone())]);
+        let open = with_batch(&reviews(), "open");
+        assert_eq!(reviews_batch_refusal(&open, &taken, &doc_id(), &doc), None);
+        let other = crate::domain::InboxId::new("1796634000001-new-batch-b").unwrap();
+        assert_eq!(
+            reviews_batch_refusal(&open, &taken, &other, &doc).as_deref(),
+            Some(REVIEWS_BATCH_OPEN)
         );
     }
 

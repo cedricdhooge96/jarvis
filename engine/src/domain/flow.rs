@@ -2343,7 +2343,8 @@ pub fn of_item(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, item: &Ite
 
 /// The flow `item` names: its own, else the one its kind of Item takes (Review request for a
 /// review item, which may take no other; Feature for any other Item).
-fn named_flow(item: &Item) -> FlowId {
+#[must_use]
+pub(crate) fn named_flow(item: &Item) -> FlowId {
     item.flow.clone().unwrap_or_else(|| {
         if super::review_items::is_review_item(item) {
             FlowId::review_request()
