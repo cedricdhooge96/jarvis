@@ -79,9 +79,10 @@ pub(crate) fn admission(state: &HudState, item: &Item) -> Option<Admission> {
 }
 
 /// Whether review item `item` of `batch` waits on the user for a card's row: open (no draft,
-/// not ended), not taken over, and never started, asked again (a new request round), or at a
+/// not ended), not taken over, and never started, asked again (a new request round), at a
 /// new head, unless the user's verdict asked for changes (§7.1: then the author's new request
-/// is what asks the user again, not a push alone).
+/// is what asks the user again, not a push alone), or its quick read of the head failed (the
+/// next card's Start is its retry, `quick_read::read_of_head`).
 fn wants_a_row(item: &Item, batch: &super::BatchId) -> bool {
     let Some(review) = item.requested_review.as_ref() else {
         return false;
@@ -93,7 +94,7 @@ fn wants_a_row(item: &Item, batch: &super::BatchId) -> bool {
             .verdict
             .as_ref()
             .is_some_and(|verdict| verdict.event == ReviewEvent::RequestChanges),
-        Some(_) => false,
+        Some(_) => super::quick_read::failed_at_head(review),
     };
     item.batch.as_ref() == Some(batch)
         && !review.draft

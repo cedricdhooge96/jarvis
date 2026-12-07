@@ -15,7 +15,7 @@ pub(super) fn api() -> RepoName {
     RepoName::new("acme/api").unwrap()
 }
 
-pub(super) fn machine(name: &str) -> Machine {
+fn machine(name: &str) -> Machine {
     Machine {
         name: HostName::new(name).unwrap(),
         agents_at_once: 1,
@@ -35,7 +35,7 @@ pub(super) fn clone_on(repo: &str, host: &str) -> CloneCandidate {
 }
 
 /// The machines every test below runs on: Laptop, then Desk, both ticked and up.
-pub(super) fn machines() -> Vec<Machine> {
+fn machines() -> Vec<Machine> {
     vec![machine("Laptop"), machine("Desk")]
 }
 

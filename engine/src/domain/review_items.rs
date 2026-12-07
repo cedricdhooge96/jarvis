@@ -344,17 +344,24 @@ pub(crate) fn approved_at_head(item: &Item, head_oid: &str) -> bool {
 /// a commit under any name, and facts of an older head prove nothing of this one.
 #[must_use]
 pub(crate) fn is_trusted_bot(review: &RequestedReview, head_oid: &str) -> bool {
-    let login = review
-        .author
-        .strip_suffix("[bot]")
-        .unwrap_or(&review.author);
-    review.author_is_bot
-        && TRUSTED_BOTS.contains(&login)
+    trusted_bot_login(review).is_some()
         && review.head == head_oid
         && review
             .changes
             .as_ref()
             .is_some_and(|changes| changes.head == head_oid && changes.bot_commits_only)
+}
+
+/// The trusted bot `review`'s PR is by, its login without `[bot]` (GitHub's GraphQL names the
+/// bot without it, REST with it): a bot of [`TRUSTED_BOTS`] that GitHub says is a bot. None for
+/// any other author. The one test of the author; the commits are the change facts'.
+#[must_use]
+pub(crate) fn trusted_bot_login(review: &RequestedReview) -> Option<&str> {
+    let login = review
+        .author
+        .strip_suffix("[bot]")
+        .unwrap_or(&review.author);
+    (review.author_is_bot && TRUSTED_BOTS.contains(&login)).then_some(login)
 }
 
 /// The live review items of `state` on PR #`number` of `repo`. `state` is the whole workspace,

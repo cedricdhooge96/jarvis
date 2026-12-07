@@ -10,8 +10,13 @@
 //! [`QUICK_READ_DIFF_CAP`] and the read then says so (`over_cap`), and a failed read stores its
 //! `error` and admits nothing. Only a read can take a row out of the fast lane.
 //!
-//! The call's items are `pub`, though only the work layer's quick read (Task 9) calls them: a
-//! public item of the library is never dead code, as in `routing`.
+//! A failed read stays at its head until the next Start: between two Starts it blocks every
+//! call (no paid loop), and its row waits for the next Reviews start card, whose Start counts a
+//! failed read made before it as absent ([`read_of_head`]) and pays for one new read.
+//!
+//! What the prompt is given is bounded: the diff at [`QUICK_READ_DIFF_CAP`], the description at
+//! [`QUICK_READ_BODY_CAP`], the file list at [`QUICK_READ_FILES_CAP`] paths, each cut said in
+//! the prompt.
 
 use std::time::Duration;
 
@@ -36,19 +41,39 @@ use super::{HudState, Item, Timestamp};
 
 /// The most unified diff a quick read is given, in bytes: a bigger diff is cut there, and the
 /// read says it is over the cap (the row is then never in the fast lane).
-pub const QUICK_READ_DIFF_CAP: usize = 120_000;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) const QUICK_READ_DIFF_CAP: usize = 120_000;
+
+/// The most of a PR's description a quick read is given, in bytes: a description is no code,
+/// and a long one would crowd out the diff.
+pub(crate) const QUICK_READ_BODY_CAP: usize = 8_000;
+
+/// The most changed paths a quick read lists one by one; the rest are counted ("and 12 more").
+pub(crate) const QUICK_READ_FILES_CAP: usize = 300;
 
 /// How long the quick read's call may run.
-pub const QUICK_READ_TIMEOUT: Duration = Duration::from_mins(5);
+#[expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")]
+pub(crate) const QUICK_READ_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// The quick read's cost cap.
-pub const QUICK_READ_BUDGET: UsdCap = UsdCap { cents: 50 };
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) const QUICK_READ_BUDGET: UsdCap = UsdCap { cents: 50 };
 
 /// The quick read's cell when step V1 sets none: the rater's default cell.
-pub const QUICK_READ_DEFAULT: LadderStep = LadderStep::C2Medium;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+const QUICK_READ_DEFAULT: LadderStep = LadderStep::C2Medium;
 
 /// What the quick read of a cut diff says after its summary.
-pub const OVER_THE_CAP: &str = "over the size cap: the read saw the diff cut at the cap";
+pub(crate) const OVER_THE_CAP: &str = "over the size cap: the read saw the diff cut at the cap";
 
 /// How much a PR could break, as the quick read judged it. Only a read can take a row out of
 /// the fast lane, never put one in, so a high word is never weighed against the facts.
@@ -143,28 +168,55 @@ fn admits_by_rule(review: &RequestedReview) -> bool {
     })
 }
 
+/// The read of `review`'s current head that counts now: none when there is none, or when it
+/// failed before the newest Start (that Start asked for a new read, the card's Retry).
+#[must_use]
+pub(crate) fn read_of_head(review: &RequestedReview) -> Option<&QuickRead> {
+    let read = review
+        .read
+        .as_ref()
+        .filter(|read| read.head == review.head)?;
+    let retried = read.error.is_some()
+        && review.started.as_ref().is_some_and(|start| {
+            start.head == review.head && read.at.epoch_millis() < start.at.epoch_millis()
+        });
+    (!retried).then_some(read)
+}
+
+/// Whether the read of `review`'s head that counts failed: its row waits for the next Reviews
+/// start card, whose Start reads it again.
+#[must_use]
+pub(crate) fn failed_at_head(review: &RequestedReview) -> bool {
+    read_of_head(review).is_some_and(|read| read.error.is_some())
+}
+
 /// Whether review item `item` waits for a model read: Start opened it at its head, it has not
-/// ended, no read of that head is stored (a failed one included: it asks its card, and a new
-/// read waits for the next Start), and its change facts admit no read by rule.
+/// ended, no read of that head counts ([`read_of_head`]: a failed one does until the next
+/// Start), and its change facts admit no read by rule.
 #[must_use]
 pub(crate) fn wants_a_read(item: &Item) -> bool {
     item.requested_review.as_ref().is_some_and(|review| {
-        opened(item)
-            && !ended(item)
-            && review
-                .read
-                .as_ref()
-                .is_none_or(|read| read.head != review.head)
-            && !admits_by_rule(review)
+        opened(item) && !ended(item) && read_of_head(review).is_none() && !admits_by_rule(review)
     })
 }
 
+/// The `next` of an opened review item whose quick read waits because no machine of its Tie
+/// that is up holds its clone.
+pub(crate) const WAITS_FOR_A_MACHINE: &str =
+    "the quick read waits for a machine of this repository that is up and holds the clone";
+
 /// Whether review item `id` of `state` is being read now (the HUD's `TODO · READING`), as
-/// `carry::rating_in_flight` says of a rating: it wants a read ([`wants_a_read`]), its
-/// repository is connected (`RequestedReview.connect` none after Start), and neither the pause
-/// nor the usage hold holds its read.
+/// `carry::rating_in_flight` says of a rating: it wants a read ([`wants_a_read`]), its change
+/// facts are read at its head, its repository is connected (`RequestedReview.connect` none
+/// after Start), a machine of its Tie that is up holds the clone (its `next` is not
+/// [`WAITS_FOR_A_MACHINE`]), and neither the pause nor the usage hold holds its read: exactly
+/// when the rules send the read.
 #[must_use]
-pub fn reading(state: &HudState, id: &ItemId) -> bool {
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the review item's view reads it (Task 11)")
+)]
+pub(crate) fn reading(state: &HudState, id: &ItemId) -> bool {
     let Some(item) = state.items.get(id) else {
         return false;
     };
@@ -176,10 +228,14 @@ pub fn reading(state: &HudState, id: &ItemId) -> bool {
             .as_ref()
             .is_some_and(|paused| paused.held.iter().any(its_read));
     wants_a_read(item)
-        && item
-            .requested_review
-            .as_ref()
-            .is_some_and(|review| review.connect.is_none())
+        && item.requested_review.as_ref().is_some_and(|review| {
+            review.connect.is_none()
+                && review
+                    .changes
+                    .as_ref()
+                    .is_some_and(|changes| changes.head == review.head)
+        })
+        && item.next.as_deref() != Some(WAITS_FOR_A_MACHINE)
         && !held
 }
 
@@ -188,7 +244,11 @@ pub fn reading(state: &HudState, id: &ItemId) -> bool {
 /// [`quick_read_schema`], under [`QUICK_READ_BUDGET`]. It writes nothing, so the write guard
 /// lets it run.
 #[must_use]
-pub fn quick_read_call(model: &ModelChoice, bounds: &Bounds) -> AgentCall {
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) fn quick_read_call(model: &ModelChoice, bounds: &Bounds) -> AgentCall {
     let step = match model {
         ModelChoice::Cell { step } => *step,
         ModelChoice::FromRating => QUICK_READ_DEFAULT,
@@ -206,7 +266,11 @@ pub fn quick_read_call(model: &ModelChoice, bounds: &Bounds) -> AgentCall {
 /// The `--json-schema` of the quick read's answer: every key required, each choice a plain
 /// enum of strings (no `null`, no `anyOf`), `none` and an empty draft for "nothing".
 #[must_use]
-pub fn quick_read_schema() -> String {
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) fn quick_read_schema() -> String {
     json!({
         "type": "object",
         "properties": {
@@ -226,7 +290,11 @@ pub fn quick_read_schema() -> String {
 
 /// What the quick read of one PR is given: as GitHub and the clone gave it, all of it data.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrInput {
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) struct PrInput {
     /// The PR's repository.
     pub repo: RepoName,
     /// The PR's number.
@@ -248,17 +316,27 @@ pub struct PrInput {
 /// `diff` cut at [`QUICK_READ_DIFF_CAP`] bytes, at the last line end before the cap (else at a
 /// character boundary), and whether it was cut.
 #[must_use]
-pub fn cut_diff(diff: &str) -> (&str, bool) {
-    if diff.len() <= QUICK_READ_DIFF_CAP {
-        return (diff, false);
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) fn cut_diff(diff: &str) -> (&str, bool) {
+    cut_at(diff, QUICK_READ_DIFF_CAP)
+}
+
+/// `text` cut at `cap` bytes, at the last line end before the cap (else at a character
+/// boundary), and whether it was cut.
+fn cut_at(text: &str, cap: usize) -> (&str, bool) {
+    if text.len() <= cap {
+        return (text, false);
     }
-    let mut end = QUICK_READ_DIFF_CAP;
-    while !diff.is_char_boundary(end) {
+    let mut end = cap;
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
-    let head = &diff[..end];
+    let head = &text[..end];
     let end = head.rfind('\n').map_or(end, |at| at + 1);
-    (&diff[..end], true)
+    (&text[..end], true)
 }
 
 /// The quick read's prompt (step V1's full prompt, `prompt::compose`): its first line `Read this
@@ -268,25 +346,36 @@ pub fn cut_diff(diff: &str) -> (&str, bool) {
 ///
 /// # Errors
 /// [`TemplateError`] when the frame names a value it is not given (a bundled file's bug).
-pub fn quick_read_prompt(
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) fn quick_read_prompt(
     input: &PrInput,
     step: &StepSettings,
     fence: &FenceId,
 ) -> Result<String, TemplateError> {
     use std::fmt::Write as _;
 
-    let mut data = format!(
-        "Title: {}\nDescription:\n{}\n",
-        input.title,
-        input.body.trim()
-    );
+    let (body, body_cut) = cut_at(input.body.trim(), QUICK_READ_BODY_CAP);
+    let mut data = format!("Title: {}\nDescription:\n{body}\n", input.title);
+    if body_cut {
+        let _ = writeln!(
+            data,
+            "[the description is cut at {QUICK_READ_BODY_CAP} bytes]"
+        );
+    }
     let _ = writeln!(data, "Files ({}):", input.files.len());
-    for file in &input.files {
+    for file in input.files.iter().take(QUICK_READ_FILES_CAP) {
         let _ = writeln!(
             data,
             "- {} (+{} -{}, {:?})",
             file.path, file.additions, file.deletions, file.change_type
         );
+    }
+    let more = input.files.len().saturating_sub(QUICK_READ_FILES_CAP);
+    if more > 0 {
+        let _ = writeln!(data, "- and {more} more");
     }
     let checks = input.checks;
     let _ = writeln!(
@@ -320,12 +409,17 @@ pub fn quick_read_prompt(
 }
 
 /// The quick read of `head` from the call's `answer` ([`quick_read_schema`]) at `now`; a read
-/// of a cut diff (`over_cap`) says so after its summary. The reason when the answer does not
+/// of a cut diff (`over_cap`) says so after its summary, and proposes a comment where the
+/// answer proposed an approval. The reason when the answer does not
 /// fit the schema.
 ///
 /// # Errors
 /// Why the answer is no read: a key missing, a word not in its enum, an empty summary.
-pub fn read_of(
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the work layer's quick read calls it (Task 9)")
+)]
+pub(crate) fn read_of(
     answer: &Value,
     head: &str,
     over_cap: bool,
@@ -356,6 +450,11 @@ pub fn read_of(
         other => return Err(format!("the answer's proposal is no review: {other}")),
     };
     let draft = text("draft")?;
+    // Code the read never saw is not approved: the most it may propose is a comment.
+    let proposed = match proposed {
+        Some(ReviewEvent::Approve) if over_cap => Some(ReviewEvent::Comment),
+        other => other,
+    };
     let summary = if over_cap {
         format!("{summary} ({OVER_THE_CAP}.)")
     } else {
@@ -377,7 +476,7 @@ pub fn read_of(
 /// The read stored for a quick read of `head` that failed for `reason` at `now`: it proposes
 /// nothing and admits nothing.
 #[must_use]
-pub fn failed_read(head: &str, reason: &str, now: &Timestamp) -> QuickRead {
+pub(crate) fn failed_read(head: &str, reason: &str, now: &Timestamp) -> QuickRead {
     QuickRead {
         head: head.to_owned(),
         summary: format!("The quick read failed: {reason}"),
@@ -663,7 +762,10 @@ mod tests {
     fn the_diff_is_taken_at_the_head_oid() {
         let head = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
         let argv = crate::domain::pr_ref::diff_argv("main", head).unwrap();
-        assert!(argv.contains(&format!("origin/main...{head}")), "{argv:?}");
+        assert!(
+            argv.contains(&format!("refs/remotes/origin/main...{head}")),
+            "{argv:?}"
+        );
         assert!(!argv.iter().any(|arg| arg.contains("pr/")), "{argv:?}");
         assert!(argv.contains(&"--no-ext-diff".to_owned()));
         assert!(argv.contains(&"--no-textconv".to_owned()));
@@ -741,5 +843,68 @@ mod tests {
         let review = by_rule.items[&id].requested_review.as_mut().unwrap();
         review.changes.as_mut().unwrap().security = Some(false);
         assert!(!reading(&by_rule, &id), "a read by rule");
+    }
+
+    // Fix round 1.
+
+    /// Code the read never saw is never approved.
+    #[test]
+    fn an_over_cap_read_never_proposes_an_approval() {
+        let mut approve = answer();
+        approve["proposed"] = json!("approve");
+        let cut = read_of(&approve, "h", true, &now()).unwrap();
+        assert_eq!(cut.proposed, Some(ReviewEvent::Comment));
+        let whole = read_of(&approve, "h", false, &now()).unwrap();
+        assert_eq!(whole.proposed, Some(ReviewEvent::Approve));
+    }
+
+    /// The description and the file list are cut too, each cut said.
+    #[test]
+    fn the_prompt_is_bounded() {
+        let mut input = input("+ retry\n");
+        input.body = "word ".repeat(QUICK_READ_BODY_CAP);
+        input.files = (0..QUICK_READ_FILES_CAP + 50)
+            .map(|k| ChangedFile {
+                path: format!("src/file{k}.rs"),
+                additions: 1,
+                deletions: 0,
+                change_type: ChangeType::Modified,
+            })
+            .collect();
+        let prompt = quick_read_prompt(&input, &v1(), &fence()).unwrap();
+        assert!(prompt.contains(&format!(
+            "[the description is cut at {QUICK_READ_BODY_CAP} bytes]"
+        )));
+        assert!(prompt.contains("- and 50 more"));
+        assert!(prompt.contains(&format!("src/file{}.rs", QUICK_READ_FILES_CAP - 1)));
+        assert!(!prompt.contains(&format!("src/file{QUICK_READ_FILES_CAP}.rs")));
+        assert!(prompt.len() < QUICK_READ_BODY_CAP + QUICK_READ_FILES_CAP * 64 + 8_000);
+    }
+
+    /// A read waits for its change facts at the head.
+    #[test]
+    fn reading_needs_the_change_facts_at_the_head() {
+        use crate::domain::review_items::ReviewStart;
+
+        let mut item: Item = serde_json::from_str(SAMPLE).unwrap();
+        let review = item.requested_review.as_mut().unwrap();
+        review.read = None;
+        review.changes.as_mut().unwrap().security = None;
+        review.started = Some(ReviewStart {
+            head: review.head.clone(),
+            request: review.request,
+            card: crate::domain::QuestionId::new("b3-1").unwrap(),
+            at: now(),
+            automatic: false,
+        });
+        let id = ItemId::new("acme-api-482").unwrap();
+        let mut state = HudState::default();
+        state.items.insert(id.clone(), item);
+        assert!(reading(&state, &id));
+        let review = state.items[&id].requested_review.as_mut().unwrap();
+        review.changes.as_mut().unwrap().head = "4".repeat(40);
+        assert!(!reading(&state, &id));
+        state.items[&id].requested_review.as_mut().unwrap().changes = None;
+        assert!(!reading(&state, &id));
     }
 }

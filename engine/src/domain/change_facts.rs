@@ -18,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::review_items::{RequestedReview, TRUSTED_BOTS};
+use super::review_items::{RequestedReview, trusted_bot_login};
 
 /// What kind of change a PR is, from its files and its bot's signed commits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -69,7 +69,7 @@ pub struct ChangeFacts {
 /// ([`is_lock_or_manifest`]). Some hold code that runs (scripts, build logic): only the rule that
 /// every commit is the trusted bot's makes them safe to read by rule. A `.github/workflows` file
 /// is not one: a workflow bump runs with the repository's secrets, so it gets a model read.
-pub const LOCK_AND_MANIFEST_FILES: &[&str] = &[
+pub(crate) const LOCK_AND_MANIFEST_FILES: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
     "package.json",
@@ -118,7 +118,7 @@ const TEST_FOLDERS: &[&str] = &["test", "tests", "__tests__", "spec", "specs"];
 
 /// The start of the line that ends a Dependabot security update's body ("… from the Security
 /// Alerts page."); a version update never has it (Task 2 Step 3, about 400 PRs).
-pub const SECURITY_FOOTER: &str = "You can disable automated security fix PRs for this repo";
+pub(crate) const SECURITY_FOOTER: &str = "You can disable automated security fix PRs for this repo";
 
 /// The key of a Dependabot commit trailer's line that names an update's kind.
 const UPDATE_TYPE: &str = "update-type:";
@@ -144,7 +144,7 @@ pub enum ChangeType {
 /// What one changed path is, for the change's kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum PathKind {
+pub(crate) enum PathKind {
     /// Documentation only.
     Docs,
     /// A test's source.
@@ -205,7 +205,7 @@ pub struct PrFiles {
 /// `.md`, `.mdx`, `.rst` and `.adoc` files outside any dot folder that no agent reads as its
 /// instructions; tests need a test folder or a test name, and a source extension.
 #[must_use]
-pub fn kind_of_path(path: &str, change_type: ChangeType) -> PathKind {
+pub(crate) fn kind_of_path(path: &str, change_type: ChangeType) -> PathKind {
     if matches!(change_type, ChangeType::Renamed | ChangeType::Copied) {
         return PathKind::Other;
     }
@@ -258,7 +258,7 @@ fn is_test_name(stem: &str) -> bool {
 /// that is not `review`'s admit nothing: every fact is unknown. Each fact holds only on what
 /// was read whole (see [`ChangeFacts`]).
 #[must_use]
-pub fn change_facts(review: &RequestedReview, files: &PrFiles) -> ChangeFacts {
+pub(crate) fn change_facts(review: &RequestedReview, files: &PrFiles) -> ChangeFacts {
     let lines = files.files.iter().fold(0_u32, |sum, file| {
         sum.saturating_add(file.additions)
             .saturating_add(file.deletions)
@@ -279,7 +279,7 @@ pub fn change_facts(review: &RequestedReview, files: &PrFiles) -> ChangeFacts {
         usize::try_from(files.changed_files).is_ok_and(|count| count == files.files.len());
     let bot_commits_only = files.commits_complete
         && !files.commits.is_empty()
-        && trusted_bot(review)
+        && trusted_bot_login(review)
             .is_some_and(|bot| files.commits.iter().all(|commit| is_the_bots(commit, bot)));
     let kind = if files_complete {
         kind_of_files(&files.files)
@@ -310,15 +310,6 @@ pub fn change_facts(review: &RequestedReview, files: &PrFiles) -> ChangeFacts {
         updates.map(|_| false)
     };
     facts
-}
-
-/// The trusted bot `review`'s PR is by, its login without `[bot]`; none for any other author.
-fn trusted_bot(review: &RequestedReview) -> Option<&str> {
-    let login = review
-        .author
-        .strip_suffix("[bot]")
-        .unwrap_or(&review.author);
-    (review.author_is_bot && TRUSTED_BOTS.contains(&login)).then_some(login)
 }
 
 /// Whether GitHub signed `commit` for `bot` and links its author to `bot` (each login with or

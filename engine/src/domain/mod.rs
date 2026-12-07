@@ -74,7 +74,7 @@ pub(crate) mod pr_actions;
 pub(crate) mod pr_branch;
 pub mod pr_facts;
 pub(crate) mod pr_merge;
-pub mod pr_ref;
+pub(crate) mod pr_ref;
 pub mod pr_template;
 pub(crate) mod probe;
 pub mod prompt;

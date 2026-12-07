@@ -1338,7 +1338,7 @@ pub enum Work {
         body: String,
     },
     /// Read a review item's change facts at its head (the Review desk): a GitHub read with no
-    /// token, sent by a reader's read before Start too (`rules::quick_read::change_reads`).
+    /// token, sent by a reader's read before Start too (`rules::quick_read::with_change_reads`).
     ReadChanges {
         /// The review item.
         item: ItemId,

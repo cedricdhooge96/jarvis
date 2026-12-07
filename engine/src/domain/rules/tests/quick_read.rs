@@ -13,6 +13,7 @@ use crate::domain::change_facts::{
 };
 use crate::domain::quick_read::{QuickRead, read_of, reading};
 use crate::domain::repo_setup::SetupProposal;
+use crate::domain::rules::in_context_on;
 use crate::domain::rules::quick_read::{READ_BY_RULE, READ_FAILED};
 
 /// A later push.
@@ -455,4 +456,131 @@ fn a_failed_read_is_stored_with_its_error() {
     ));
     assert_eq!(quick_reads(&patch.work), []);
     assert_eq!(quick_reads(&state_work(&after, &inbox)), []);
+}
+
+// Fix round 1.
+
+/// A later time, for a second Start.
+const LATER: &str = "2026-11-01T12:05:00.000Z";
+
+/// The open Reviews start cards of `state`.
+fn open_cards(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Vec<QuestionId> {
+    state
+        .questions
+        .iter()
+        .filter(|(id, question)| crate::domain::start_card::is_gate(id, question))
+        .filter(|(id, question)| !crate::domain::hold::answered(id, question, inbox))
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// The rows' Items of the card `card` of `state`.
+fn rows_of(state: &HudState, card: &QuestionId) -> Vec<String> {
+    let Question::Start { rows, .. } = &state.questions[card] else {
+        panic!("{:?}", state.questions[card]);
+    };
+    rows.iter().map(|row| row.item.to_string()).collect()
+}
+
+/// A failed read blocks every dispatch until the next Start; that card lists its row, and its
+/// Start pays for exactly one new read.
+#[test]
+fn a_failed_read_is_read_again_at_the_next_start() {
+    let (_, state, inbox) = started();
+    let failed = landed(HEAD, Err("hit the usage limit".to_owned()));
+    let mut state = applied_on(&state, &inbox, failed, &cloned()).state.unwrap();
+    for _ in 0..2 {
+        assert_eq!(quick_reads(&state_work(&state, &inbox)), [], "no paid loop");
+    }
+
+    // A new request asks the next card, over every row that waits on the user.
+    let mut item: crate::domain::Item = crate::domain::board::item_of(&review_row("acme/api", 2));
+    item.batch = Some(first_batch());
+    state.items.insert(item_id("acme-api-2"), item);
+    let patch = applied_on(&state, &inbox, WorkOutcome::Settled, &cloned());
+    let state = patch.state.unwrap();
+    let [card] = &open_cards(&state, &inbox)[..] else {
+        panic!("{:?}", open_cards(&state, &inbox));
+    };
+    assert!(
+        rows_of(&state, card).contains(&"acme-api-1".to_owned()),
+        "{:?}",
+        rows_of(&state, card)
+    );
+
+    let (_, doc) = answer_to(&state, card, "Start");
+    let doc_id = id("1793534700000-answer-again");
+    let mut docs = inbox.clone();
+    docs.insert(doc_id.clone(), doc.clone());
+    let taking = in_context_on(&at(LATER), &cloned(), &machines_up(true), |ctx| {
+        take(&state, &docs, &doc_id, &doc, ctx, BoardCommit::Landed)
+    });
+    let Some(Taking::Taken(patch)) = taking else {
+        panic!("{taking:?}");
+    };
+    assert_eq!(
+        quick_reads(&patch.work),
+        [(
+            "acme-api-1".to_owned(),
+            HEAD.to_owned(),
+            "Laptop".to_owned()
+        )],
+        "one new read, of the failed row only (#2 has no change facts yet)"
+    );
+    let after = patch.state.unwrap();
+    assert!(reading(&after, &item_id("acme-api-1")));
+}
+
+/// Laptop, ticked, up or down.
+fn machines_up(up: bool) -> Vec<crate::domain::Machine> {
+    vec![crate::domain::Machine {
+        name: crate::domain::HostName::new("Laptop").unwrap(),
+        agents_at_once: 1,
+        up,
+        ticked: true,
+        account: crate::domain::AccountFit::Same,
+        low: None,
+    }]
+}
+
+/// While no machine of the Tie that is up holds the clone, nothing is sent, the item is not
+/// reading and its `next` says what it waits for; the machine back up sends the read.
+#[test]
+fn a_read_with_no_machine_up_says_what_it_waits_for() {
+    use crate::domain::quick_read::WAITS_FOR_A_MACHINE;
+
+    let (_, state, inbox) = started();
+    let settle = |state: &HudState, up: bool| {
+        in_context_on(&now(), &cloned(), &machines_up(up), |ctx| {
+            apply(state, &inbox, &result(START, WorkOutcome::Settled), ctx)
+        })
+        .unwrap_or_default()
+    };
+
+    let down = settle(&state, false);
+    assert_eq!(quick_reads(&down.work), []);
+    let state = down.state.unwrap();
+    assert_eq!(
+        state.items[&item_id("acme-api-1")].next.as_deref(),
+        Some(WAITS_FOR_A_MACHINE)
+    );
+    assert!(!reading(&state, &item_id("acme-api-1")));
+
+    let up = settle(&state, true);
+    assert_eq!(quick_reads(&up.work).len(), 1);
+    let state = up.state.unwrap();
+    assert_ne!(
+        state.items[&item_id("acme-api-1")].next.as_deref(),
+        Some(WAITS_FOR_A_MACHINE)
+    );
+}
+
+/// Before its change facts are read at the head, an opened item is not reading: no read goes.
+#[test]
+fn an_item_waiting_for_its_change_facts_is_not_reading() {
+    let (mut state, inbox) = carded_on(vec![review_row("acme/api", 1)], true, &cloned());
+    review_mut(&mut state, "acme-api-1").changes = Some(code_facts(NEWER));
+    let (patch, _) = started_on(&state, &inbox, &cloned());
+    assert_eq!(quick_reads(&patch.work), []);
+    assert!(!reading(&patch.state.unwrap(), &item_id("acme-api-1")));
 }

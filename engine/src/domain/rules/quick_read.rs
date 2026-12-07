@@ -1,26 +1,29 @@
 //! The quick read's rules (the Review desk, step V1; `domain::quick_read`): when a review
 //! item's change facts are read, when its quick read goes out, and what each outcome stores.
 //!
-//! - [`with_change_reads`]: a reader's read (the Board read, a poll's change, a probe) sends a
-//!   [`Work::ReadChanges`] for each review item whose change facts are not at its head. It is a
-//!   GitHub read with no token, so it runs before Start too; one that failed is sent again at
-//!   the next probe, not at once.
+//! - [`with_change_reads`]: each reader's read (the Board read, a poll's change, a probe) sends
+//!   a [`Work::ReadChanges`] for each review item whose change facts are not at its head. It is
+//!   a GitHub read with no token, so it runs before Start too; one that failed is sent again at
+//!   the next reader's read, never by its own outcome.
 //! - [`reads`], in the dispatch: an item Start opened at its head stores its read by rule with
 //!   no work (no token), else gets one [`Work::QuickRead`] once its change facts are read at the
 //!   head, its repository is connected (`RequestedReview.connect` none after Start, a confirmed
-//!   Setup) and a machine of its Tie that is up holds its clone, which runs it. A read of the
-//!   head that is stored, failed or not, sends no call: a failed read asks its Review card, and
-//!   a moved head waits for the next Start (`review_start::opened`).
+//!   Setup) and a machine of its Tie that is up holds its clone, which runs it (while none does,
+//!   its `next` says so). A read of the head that counts sends no call: a failed one counts
+//!   until the next Start (`quick_read::read_of_head`), whose card lists it again, and a moved
+//!   head waits for the next Start (`review_start::opened`).
 //! - [`changes_read`] and [`landed`] store each outcome at the item's current head only; one of
 //!   an older head is dropped.
 
 use super::super::change_facts::{PrFiles, change_facts};
 use super::super::clean_up::ended;
 use super::super::dispatch::Places;
-use super::super::quick_read::{QuickRead, ReadRisk, by_rule, failed_read, wants_a_read};
+use super::super::quick_read::{
+    QuickRead, ReadRisk, WAITS_FOR_A_MACHINE, by_rule, failed_read, read_of_head, wants_a_read,
+};
 use super::super::repo_setup::{SetupState, setup_of};
 use super::super::review_start::opened;
-use super::super::{HudState, InboxDoc, InboxId, ItemId, RepoName, Timestamp};
+use super::super::{HostName, HudState, InboxDoc, InboxId, ItemId, RepoName, Timestamp};
 use super::{Patch, Work};
 
 use std::collections::BTreeMap;
@@ -65,71 +68,106 @@ pub(super) fn with_change_reads(state: &HudState, mut patch: Patch) -> Patch {
 }
 
 /// `next` with each opened review item's read by rule stored, and the quick reads to send (see
-/// the module head).
+/// the module head). An item whose read waits only for a machine of its Tie that is up and
+/// holds the clone says so in its `next` ([`WAITS_FOR_A_MACHINE`]), and the line goes once it
+/// no longer waits for one.
 pub(super) fn reads(
     next: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     places: &Places<'_>,
     now: &Timestamp,
 ) -> Vec<Work> {
-    let unread: Vec<ItemId> = next
+    let opened_now: Vec<ItemId> = next
         .items
         .iter()
-        .filter(|(_, item)| opened(item) && !ended(item) && !read_at_head(item))
+        .filter(|(_, item)| opened(item) && !ended(item))
         .map(|(id, _)| id.clone())
         .collect();
     let mut work = Vec::new();
-    for id in unread {
+    for id in opened_now {
+        let wait = match read_wanted(next, inbox, places, &id, now) {
+            Wanted::Nothing => None,
+            Wanted::Read { head, host } => {
+                work.push(Work::QuickRead {
+                    item: id.clone(),
+                    head,
+                    host,
+                });
+                None
+            }
+            Wanted::Machine => Some(WAITS_FOR_A_MACHINE.to_owned()),
+        };
         let Some(item) = next.items.get_mut(&id) else {
             continue;
         };
-        if let Some(read) = by_rule(item, now) {
-            if let Some(review) = item.requested_review.as_mut() {
-                review.read = Some(read);
-            }
-            item.add_line(now, READ_BY_RULE.to_owned());
-            continue;
-        }
-        let Some(item) = next.items.get(&id) else {
-            continue;
-        };
-        let Some(review) = item.requested_review.as_ref() else {
-            continue;
-        };
-        let facts_at_head = review
-            .changes
-            .as_ref()
-            .is_some_and(|changes| changes.head == review.head);
-        if !wants_a_read(item) || !facts_at_head || review.connect.is_some() {
-            continue;
-        }
-        let Ok(repo) = RepoName::new(&item.repo) else {
-            continue;
-        };
-        let confirmed = next
-            .repos
-            .get(&repo)
-            .is_some_and(|entry| entry.state == SetupState::Confirmed);
-        let tie = setup_of(next, inbox, repo.as_str()).machines.value;
-        if let Some(host) = places.tied_clone(repo.as_str(), &tie).filter(|_| confirmed) {
-            work.push(Work::QuickRead {
-                item: id.clone(),
-                head: review.head.clone(),
-                host,
-            });
+        if wait.is_some() {
+            item.next = wait;
+        } else if item.next.as_deref() == Some(WAITS_FOR_A_MACHINE) {
+            item.next = None;
         }
     }
     work
 }
 
-/// Whether `item` holds a quick read of its current head, failed or not.
-fn read_at_head(item: &super::super::Item) -> bool {
-    item.requested_review.as_ref().is_some_and(|review| {
-        review
-            .read
-            .as_ref()
-            .is_some_and(|read| read.head == review.head)
-    })
+/// What an opened review item needs for its quick read.
+enum Wanted {
+    /// No call: a read of its head counts, its read by rule was just stored, or it waits for
+    /// its change facts or its repository.
+    Nothing,
+    /// A [`Work::QuickRead`] of `head` on `host`.
+    Read { head: String, host: HostName },
+    /// Only a machine of its Tie that is up and holds the clone.
+    Machine,
+}
+
+/// What review item `id` of `next` needs for its quick read at `now`; its read by rule is
+/// stored in `next` with its line.
+fn read_wanted(
+    next: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    places: &Places<'_>,
+    id: &ItemId,
+    now: &Timestamp,
+) -> Wanted {
+    let Some(item) = next.items.get_mut(id) else {
+        return Wanted::Nothing;
+    };
+    let Some(review) = item.requested_review.as_ref() else {
+        return Wanted::Nothing;
+    };
+    if read_of_head(review).is_some() {
+        return Wanted::Nothing;
+    }
+    if let Some(read) = by_rule(item, now) {
+        if let Some(review) = item.requested_review.as_mut() {
+            review.read = Some(read);
+        }
+        item.add_line(now, READ_BY_RULE.to_owned());
+        return Wanted::Nothing;
+    }
+    let facts_at_head = review
+        .changes
+        .as_ref()
+        .is_some_and(|changes| changes.head == review.head);
+    if !wants_a_read(item) || !facts_at_head || review.connect.is_some() {
+        return Wanted::Nothing;
+    }
+    let head = review.head.clone();
+    let Ok(repo) = RepoName::new(&item.repo) else {
+        return Wanted::Nothing;
+    };
+    let confirmed = next
+        .repos
+        .get(&repo)
+        .is_some_and(|entry| entry.state == SetupState::Confirmed);
+    if !confirmed {
+        return Wanted::Nothing;
+    }
+    let tie = setup_of(next, inbox, repo.as_str()).machines.value;
+    match places.tied_clone(repo.as_str(), &tie) {
+        Some(host) => Wanted::Read { head, host },
+        None => Wanted::Machine,
+    }
 }
 
 /// What a change facts read of review item `id` commits on `state` at `now`: the facts of a
@@ -184,7 +222,7 @@ pub(super) fn landed(
 ) -> Option<Patch> {
     let item = state.items.get(id)?;
     let review = item.requested_review.as_ref()?;
-    if review.head != head || !opened(item) || ended(item) || read_at_head(item) {
+    if review.head != head || !opened(item) || ended(item) || read_of_head(review).is_some() {
         return None;
     }
     let (read, line) = match outcome {
