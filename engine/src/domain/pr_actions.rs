@@ -7,8 +7,9 @@
 //! - [`take_merge`]: only on a PR GitHub reads approved whose conflict and CI gates pass (the
 //!   app's merge rule: all checks passed, no auto-merge), and only while the flow's Merge step is
 //!   on. A review item's PR, and a PR a review item holds, also need the user's own approval of
-//!   the head (`review_items::approved_at_head`): another reviewer's makes GitHub read APPROVED. It writes the line [`merge_asked`] at the PR's last read head and reads the PR again;
-//!   that read's merge step takes the line as a "Merge now" bound to that head
+//!   the head (`review_items::merge_lacks_your_approval`): another reviewer's makes GitHub read
+//!   APPROVED. It writes the line [`merge_asked`] at the PR's last read head and reads the PR
+//!   again; that read's merge step takes the line as a "Merge now" bound to that head
 //!   ([`merge_bound`], beside the MERGE? card's own answer), so the merge goes out at that head
 //!   only, by the same rule as the card's "Merge now" (`pr_merge::readiness`). A new head since
 //!   the press merges nothing: the MERGE? card asks on it. The write guard, the pause and the
@@ -68,10 +69,11 @@ pub(crate) fn merge_bound(item: &Item) -> Option<String> {
 }
 
 /// Whether `item`'s PR reads approved with its conflict (G1) and CI (G2) gates passed, and, for
-/// a review item, the user's own approval holds at its head: the HUD offers Merge then, and the
+/// a review item or a PR a review item holds, the user's own approval holds at its head
+/// (`whole`, the whole workspace, shows the review items): the HUD offers Merge then, and the
 /// engine takes it only then.
 #[must_use]
-pub(crate) fn may_merge(item: &Item) -> bool {
+pub(crate) fn may_merge(whole: &HudState, item: &Item) -> bool {
     let Some(pr) = item.pr.as_ref() else {
         return false;
     };
@@ -79,13 +81,11 @@ pub(crate) fn may_merge(item: &Item) -> bool {
         Gates::Words(words) => words[0] == GateWord::Ok && words[1] == GateWord::Ok,
         Gates::Legacy(_) => false,
     };
-    // A review item's PR merges only on the user's own approval of its head: another
-    // reviewer's approval makes GitHub read APPROVED too.
-    let yours = !review_items::is_review_item(item)
-        || pr
-            .head
-            .as_deref()
-            .is_some_and(|head| review_items::approved_at_head(item, head));
+    let yours = pr
+        .head
+        .as_deref()
+        // A head not read yet is `take_merge`'s own refusal, which says so.
+        .is_none_or(|head| !review_items::merge_lacks_your_approval(whole, item, head));
     pr.review.as_deref() == Some("APPROVED") && gates_pass && yours
 }
 
@@ -133,14 +133,16 @@ pub(crate) fn take_merge(
     if off {
         return Err(MERGE_IS_OFF);
     }
-    if !matches!(item.class, Class::InReview | Class::CherryPick) || !may_merge(item) {
+    if !matches!(item.class, Class::InReview | Class::CherryPick) || !may_merge(whole, item) {
         return Err(NOT_READY);
     }
-    let head = pr.head.as_deref().ok_or(HEAD_NOT_READ)?;
-    if review_items::held_without_your_approval(whole, item, head) {
-        return Err(NOT_READY);
-    }
-    let head12: String = head.chars().take(12).collect();
+    let head12: String = pr
+        .head
+        .as_deref()
+        .ok_or(HEAD_NOT_READ)?
+        .chars()
+        .take(12)
+        .collect();
     let number = pr.number;
     if let Some(item) = next.items.get_mut(id) {
         item.add_line(now, merge_asked(&head12));
@@ -165,22 +167,22 @@ mod tests {
 
     #[test]
     fn an_approved_pr_with_no_conflict_and_green_checks_may_merge() {
-        assert!(may_merge(&approved()));
+        assert!(may_merge(&HudState::default(), &approved()));
     }
 
     #[test]
     fn a_pr_waiting_for_a_review_or_a_red_check_may_not_merge() {
         let mut waiting = approved();
         waiting.pr.as_mut().unwrap().review = Some("REVIEW_REQUIRED".to_owned());
-        assert!(!may_merge(&waiting));
+        assert!(!may_merge(&HudState::default(), &waiting));
         let mut red = approved();
         red.pr.as_mut().unwrap().gates =
             Gates::Words([GateWord::Ok, GateWord::Red, GateWord::Ok, GateWord::Na]);
-        assert!(!may_merge(&red));
+        assert!(!may_merge(&HudState::default(), &red));
         let mut conflict = approved();
         conflict.pr.as_mut().unwrap().gates =
             Gates::Words([GateWord::Conflict, GateWord::Ok, GateWord::Ok, GateWord::Na]);
-        assert!(!may_merge(&conflict));
+        assert!(!may_merge(&HudState::default(), &conflict));
     }
 
     #[test]

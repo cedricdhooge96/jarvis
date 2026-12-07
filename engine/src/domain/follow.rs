@@ -1036,6 +1036,9 @@ pub(crate) struct FollowContext<'a> {
     pub title_pattern: Option<&'a str>,
     /// The Item is a review item: its follow is [`review_item_step`]'s allow list.
     pub review: Option<&'a ReviewFollow>,
+    /// A review item holds this teammate's PR (`review_items::on_a_pr_you_review`): whether the
+    /// user approved its head. None for any other PR.
+    pub held_approved: Option<bool>,
 }
 
 /// What one read of an Item's open PR does now, the first rule that applies in the spec's
@@ -1111,8 +1114,14 @@ pub(crate) fn step(ctx: &FollowContext<'_>) -> Option<Step> {
         checks: pr_text_checks,
         pattern: title_pattern,
     };
+    // A PR the user was asked to review is a teammate's: no thread resolved, no reviewer asked.
+    let writes_on_it = ctx.held_approved.is_none();
     fix(review_step)
-        .or_else(|| resolve_step(item, facts, guarded))
+        .or_else(|| {
+            writes_on_it
+                .then(|| resolve_step(item, facts, guarded))
+                .flatten()
+        })
         .or_else(|| {
             fixes
                 .then(|| pr_text_step(item, facts, text, guarded))
@@ -1131,7 +1140,11 @@ pub(crate) fn step(ctx: &FollowContext<'_>) -> Option<Step> {
                 None
             }
         })
-        .or_else(|| rerequest_step(item, facts, guarded))
+        .or_else(|| {
+            writes_on_it
+                .then(|| rerequest_step(item, facts, guarded))
+                .flatten()
+        })
         .or_else(|| merge_step(ctx))
 }
 
@@ -1216,6 +1229,19 @@ pub(crate) fn no_new_worker(own: bool, other_prs: OtherPrs) -> Option<&'static s
     }
 }
 
+/// How ready the PR of `ctx` is at `design`. On a PR the user was asked to review
+/// ([`FollowContext::held_approved`]), the review item's MERGE? is the PR's one: this Item asks
+/// none, and merges only the head the HUD's Merge bound once the user approved it.
+fn readiness_of(ctx: &FollowContext<'_>, design: GateWord) -> Readiness {
+    let without_reviewer = pr_merge::waived_review(ctx.item, &ctx.facts.head);
+    let readiness =
+        pr_merge::readiness_with(ctx.facts, design, ctx.settings, ctx.bound, without_reviewer);
+    match (readiness, ctx.held_approved) {
+        (readiness @ Readiness::Ready, Some(true)) | (readiness, None) => readiness,
+        _ => Readiness::Wait,
+    }
+}
+
 /// The merge (Task 12), after every other rule: none while the Worker lives (its fix or QA
 /// round may change the head, Ruling 3A-P6), nor on a head whose merge was refused
 /// ([`pr_merge::refused_head`], until a `retry`). A head the rules read ready asks MERGE?
@@ -1286,8 +1312,7 @@ fn merge_step(ctx: &FollowContext<'_>) -> Option<Step> {
         }
     }
     let method = || pr_merge::method_of(merge_method, facts.merge_methods);
-    let without_reviewer = pr_merge::waived_review(item, &facts.head);
-    match pr_merge::readiness_with(facts, design, settings, bound, without_reviewer) {
+    match readiness_of(ctx, design) {
         Readiness::Ready => Some(match method() {
             Ok(method) => Step::Merge {
                 head: facts.head_oid.clone(),
@@ -1650,7 +1675,7 @@ mod tests {
         read_of_case, read_of_edited_case, stale_beside_an_approval,
     };
     use crate::domain::pr_facts::{
-        FailingCheck, KeptComment, MergeMethods, MergeStateStatus, OpenThread, PrRead,
+        FailingCheck, KeptComment, MergeMethods, MergeStateStatus, OpenThread, PrRead, ReviewState,
     };
 
     /// The HUD's Run report reads an Item's merges by these lines, from the shared
@@ -1716,6 +1741,7 @@ mod tests {
             pr_text_checks: &[],
             title_pattern: None,
             review: None,
+            held_approved: None,
         }
     }
 
@@ -3955,6 +3981,33 @@ mod tests {
         }
     }
 
+    /// `facts` with the user's own review `state` at their head.
+    fn with_your_review(facts: &PrFacts, state: ReviewState) -> PrFacts {
+        PrFacts {
+            my_review: Some(crate::domain::pr_facts::MyReview {
+                state,
+                commit: facts.head_oid.clone(),
+                submitted_at: Some(Timestamp::new("2026-11-02T12:00:00Z").unwrap()),
+            }),
+            ..facts.clone()
+        }
+    }
+
+    /// The read of `facts` taken into `item` as `rules` takes it (`take_my_review`), and the
+    /// follow's view of it.
+    fn as_read(item: &mut Item, facts: &PrFacts, trusted_bot: bool) -> ReviewFollow {
+        crate::domain::review_items::take_my_review(
+            item,
+            facts,
+            &Timestamp::new("2026-11-02T12:30:00Z").unwrap(),
+        );
+        ReviewFollow {
+            approved: crate::domain::review_items::approved_at_head(item, &facts.head_oid),
+            taken_over: false,
+            trusted_bot,
+        }
+    }
+
     /// A review item's follow as `rules` builds it: not its own PR, capped at `mergeOnly`, the
     /// Merge step on Automatic (`merge_ask` off) unless a test says otherwise.
     fn reviewing<'a>(
@@ -3988,18 +4041,21 @@ mod tests {
 
     #[test]
     fn a_dependabot_pr_you_commented_on_never_merges() {
-        let item = review_item();
-        let ready = facts("ready to merge");
-        let review = not_approved(true);
+        let mut item = review_item();
+        let ready = with_your_review(&facts("ready to merge"), ReviewState::Commented);
+        let review = as_read(&mut item, &ready, true);
 
         assert_eq!(step(&reviewing(&item, &ready, &review)), None);
     }
 
     #[test]
     fn a_teammate_pr_you_asked_changes_on_gets_no_merge_card() {
-        let item = review_item();
-        let changes = facts("one person's changes requested");
-        let review = not_approved(false);
+        let mut item = review_item();
+        let changes = with_your_review(
+            &facts("one person's changes requested"),
+            ReviewState::ChangesRequested,
+        );
+        let review = as_read(&mut item, &changes, false);
 
         assert_eq!(step(&reviewing(&item, &changes, &review)), None);
     }
@@ -4084,9 +4140,10 @@ mod tests {
     fn a_dependabot_pr_with_a_persons_commit_asks_merge() {
         let mut item = review_item();
         let request = item.requested_review.as_mut().unwrap();
-        assert!(crate::domain::review_items::is_trusted_bot(request));
+        let head = request.head.clone();
+        assert!(crate::domain::review_items::is_trusted_bot(request, &head));
         request.changes.as_mut().unwrap().bot_commits_only = false;
-        let trusted_bot = crate::domain::review_items::is_trusted_bot(request);
+        let trusted_bot = crate::domain::review_items::is_trusted_bot(request, &head);
         assert!(!trusted_bot);
         let ready = facts("ready to merge");
         let review = approved_at(&ready, trusted_bot);

@@ -797,11 +797,28 @@ fn an_issue_item_that_follows_a_review_items_pr_sends_no_fix() {
             .values()
             .any(|line| line.starts_with("fix sent: ")),
     );
+
+    // A teammate's push after an approval, and a bot thread replied: no stale reviewer asked
+    // again, no thread resolved on a teammate's PR.
+    let PrRead::Open(stale_read) = crate::domain::pr_facts::examples::stale_beside_an_approval()
+    else {
+        panic!("an open read");
+    };
+    let replied = super::pr_reads::open_case("a bot thread replied (resolvable)");
+    let (_, work, _) = read_each(&state, &inbox, &[*stale_read, replied]);
+    assert!(!work.iter().any(writes_or_works), "{work:?}");
 }
 
-/// A review item of PR #31 of acme/demo added to `state`, loose: another view than the issue
-/// Item's batch, as the Reviews batch is.
+/// A review item of PR #31 of acme/demo added to `state` in an open Reviews batch `b2`:
+/// another view than the issue Item's batch, so only the whole workspace shows it.
 fn hold_pr_31(state: &mut HudState) {
+    let reviews = crate::domain::BatchId::new("b2").unwrap();
+    let mut batch = state.workspace.batches[&first_batch()].clone();
+    batch.id = reviews.clone();
+    batch.name = "Reviews".to_owned();
+    batch.source = crate::domain::Source::Reviews {};
+    batch.state = BatchState::Open;
+    state.workspace.batches.insert(reviews.clone(), batch);
     let mut holder: Item = serde_json::from_str(include_str!(
         "../../../../../fixtures/samples/item-review-request.json"
     ))
@@ -809,7 +826,7 @@ fn hold_pr_31(state: &mut HudState) {
     holder.repo = "acme/demo".to_owned();
     holder.n = crate::domain::item::ItemNumber::Int(31);
     holder.pr.as_mut().unwrap().number = 31;
-    holder.batch = None;
+    holder.batch = Some(reviews);
     state.items.insert(item_id("acme-demo-31"), holder);
 }
 
@@ -825,22 +842,41 @@ fn merges(work: &[Work]) -> bool {
     work.iter().any(|work| matches!(work, Work::Merge { .. }))
 }
 
-/// While a review item holds PR #31, an issue Item on it asks MERGE? on Automatic too.
+/// While a review item holds PR #31, an issue Item on it neither merges on Automatic nor asks
+/// a MERGE? of its own: the one MERGE? of the PR is the review item's, after the user's
+/// approval of the head.
 #[test]
-fn an_issue_item_on_a_held_pr_asks_merge_on_automatic() {
+fn an_issue_item_on_a_held_pr_asks_no_merge_of_its_own() {
     let (mut state, inbox) = merge_ask_off();
     let ready = super::pr_reads::open_case("ready to merge");
     let (_, work, _) = read_each(&state, &inbox, std::slice::from_ref(&ready));
     assert!(merges(&work), "with no review item it merges: {work:?}");
 
     hold_pr_31(&mut state);
-    let (_, work, asked) = read_each(&state, &inbox, &[ready]);
+    for approved in [false, true] {
+        if approved {
+            holder_approves(&mut state);
+        }
+        let (_, work, asked) = read_each(&state, &inbox, std::slice::from_ref(&ready));
 
-    assert!(!merges(&work), "{work:?}");
-    assert!(
-        asked.iter().any(|id| id.as_str().starts_with("merge-")),
-        "{asked:?}"
-    );
+        assert!(!merges(&work), "{approved}: {work:?}");
+        assert!(
+            !asked.iter().any(|id| id.as_str().starts_with("merge-")),
+            "{approved}: {asked:?}"
+        );
+    }
+}
+
+/// The review item of PR #31 approves its head.
+fn holder_approves(state: &mut HudState) {
+    state
+        .items
+        .get_mut(&item_id("acme-demo-31"))
+        .unwrap()
+        .requested_review
+        .as_mut()
+        .unwrap()
+        .approved_head = Some(HEAD.to_owned());
 }
 
 /// While a review item holds PR #31, an issue Item on it gets no close and reopen of the PR.
@@ -901,4 +937,149 @@ fn merge_now_on_a_held_pr_needs_your_approval() {
         "{:?}",
         patch.work
     );
+}
+
+/// Two zero-check reads of a PR a review item holds: no close and reopen, no CI card, and the
+/// issue Item asks no MERGE? of its own; its line says CI did not start.
+#[test]
+fn a_held_pr_with_no_checks_starts_no_ci_and_asks_nothing_of_its_own() {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    hold_pr_31(&mut state);
+    let facts = ci_did_not_start();
+
+    let (next, work, asked) = read_each(&state, &inbox, &[facts.clone(), facts]);
+
+    assert!(!work.iter().any(writes_or_works), "{work:?}");
+    assert_eq!(asked, Vec::<QuestionId>::new());
+    assert!(
+        next.items[&item_id(DEMO)]
+            .history
+            .values()
+            .any(|line| line.starts_with("CI did not start on ")),
+    );
+}
+
+/// The Item's own PR is never held: a review request on it (a team's, say) leaves its CI start.
+#[test]
+fn an_items_own_pr_is_not_held() {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    state.items.get_mut(&item_id(DEMO)).unwrap().add_line(
+        &now(),
+        "PR #31 opened: https://github.com/acme/demo/pull/31".to_owned(),
+    );
+    hold_pr_31(&mut state);
+    let facts = ci_did_not_start();
+
+    let (_, work, _) = read_each(&state, &inbox, &[facts.clone(), facts]);
+
+    assert!(
+        work.iter().any(|work| matches!(work, Work::StartCi { .. })),
+        "{work:?}"
+    );
+}
+
+/// acme-demo-15 in a fix round on PR #31 whose Worker said `BLOCKED: tests are red`, its
+/// blocker being read.
+fn blocked_in_a_fix_round() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    let item = state.items.get_mut(&item_id(DEMO)).unwrap();
+    item.pr.as_mut().unwrap().head_ref = Some("gh-15".to_owned());
+    let worker = item.worker.as_mut().unwrap();
+    worker.state = WorkerState::Blocked;
+    worker.id = Some("fake-acme-demo-15".to_owned());
+    item.next = Some(crate::domain::hold::checking_blocker("tests are red"));
+    (state, inbox)
+}
+
+/// The blocker read failed: the `BLOCKED:` goes as a No would, to the escalation.
+fn blocker_unread() -> WorkResult {
+    result(
+        START,
+        WorkOutcome::Blockers {
+            item: item_id(DEMO),
+            source: crate::domain::hold::BlockerSource::DependsOn,
+            open: Err("GitHub did not answer".to_owned()),
+            open_in: None,
+            unreadable: None,
+        },
+    )
+}
+
+/// A review item of another batch holds PR #31: the issue Item's escalation in its fix round
+/// starts no Worker on the teammate's PR, though its batch's view lacks the review item.
+#[test]
+fn a_blocked_fix_round_on_a_pr_held_in_another_batch_escalates_nothing() {
+    let (mut state, inbox) = blocked_in_a_fix_round();
+    let patch = apply_at(&state, &inbox, &blocker_unread()).unwrap();
+    assert!(
+        patch.work.iter().any(writes_or_works),
+        "with no review item it escalates: {:?}",
+        patch.work
+    );
+
+    hold_pr_31(&mut state);
+    let patch = apply_at(&state, &inbox, &blocker_unread()).unwrap();
+
+    assert!(!patch.work.iter().any(writes_or_works), "{:?}", patch.work);
+}
+
+/// A review request on PR #31 stops the live fix-round Worker of another Item on it: nothing
+/// of Jarvis's pushes to a teammate's PR once the user is asked to review it.
+#[test]
+fn a_review_request_stops_the_fix_round_worker_on_its_pr() {
+    let (mut state, inbox) = super::pr_reads::in_review();
+    let worker = state
+        .items
+        .get_mut(&item_id(DEMO))
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.state = WorkerState::Working;
+    worker.id = Some("fake-acme-demo-15".to_owned());
+    hold_pr_31(&mut state);
+
+    let (next, work, _) = read_each(
+        &state,
+        &inbox,
+        &[super::pr_reads::open_case("ready to merge")],
+    );
+
+    assert!(
+        work.iter()
+            .any(|work| matches!(work, Work::Stop { then: None, .. })),
+        "{work:?}"
+    );
+    assert!(
+        next.items[&item_id(DEMO)]
+            .history
+            .values()
+            .any(|line| line.contains("requests your review")),
+    );
+}
+
+/// The Review request flow's Merge step runs on the user's approval of the head only
+/// (`StepFacts.approved`, `review_items::approved_at_head`).
+#[test]
+fn the_merge_step_of_a_review_item_runs_only_on_your_approval_of_the_head() {
+    use crate::domain::flow::{self, SkipWhy};
+    use crate::domain::flow_step::BuiltInStep;
+    let (mut state, inbox) = reviews_batch();
+    let id = item_id(REVIEW);
+    state.items.get_mut(&id).unwrap().pr.as_mut().unwrap().head = Some(HEAD.to_owned());
+    let skipped = |state: &HudState| {
+        let item = &state.items[&id];
+        flow::step_verdict(state, &inbox, (Some(&id), item), BuiltInStep::Merge, None)
+            .skipped()
+            .cloned()
+    };
+    let why = Some(SkipWhy::RunsWhen(
+        "you approved the head or took the PR over".to_owned(),
+    ));
+
+    assert_eq!(skipped(&state), why, "no approval");
+    review_mut(&mut state).approved_head = Some(HEAD.to_owned());
+    assert_eq!(skipped(&state), None, "approved at the head");
+    review_mut(&mut state).approved_head = Some(OLDER.to_owned());
+    assert_eq!(skipped(&state), why, "approved at an older head");
 }

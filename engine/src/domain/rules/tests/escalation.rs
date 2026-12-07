@@ -250,7 +250,7 @@ fn under_the_write_guard_an_escalation_is_a_would_start_line() {
         &mut next,
         (Trigger::Blocked, "the migration conflicts"),
         &now(),
-        true,
+        (true, &state),
     );
 
     assert!(ended.work.is_empty(), "{:?}", ended.work);
@@ -302,7 +302,7 @@ fn a_cherry_picks_blocked_before_its_pr_counts_on_its_own_route() {
         &mut next,
         (Trigger::Blocked, "the pick conflicts"),
         &now(),
-        false,
+        (false, &state),
     );
 
     let (_, then) = stop_of(&ended);
@@ -517,7 +517,7 @@ fn a_deny_block_after_a_fail_names_its_own_reason_on_retry() {
         &mut next,
         (Trigger::Blocked, "the check needs left-pad"),
         &now(),
-        false,
+        (false, &resumed),
     );
     assert_eq!(
         route_of(&next).failed_for(),

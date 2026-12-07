@@ -504,7 +504,7 @@ fn a_guarded_escalation_keeps_the_open_qa_question() {
         &mut next,
         (crate::domain::routing::Trigger::Blocked, "tests are red"),
         &now(),
-        true,
+        (true, &asked),
     );
 
     assert_eq!(work.work, Vec::<Work>::new());

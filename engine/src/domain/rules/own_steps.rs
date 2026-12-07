@@ -643,7 +643,7 @@ fn escalation(
         next,
         (super::super::routing::Trigger::RoundLimit, &reason),
         now,
-        ctx.write_guard,
+        (ctx.write_guard, ctx.workspace.unwrap_or(state)),
     );
     let own = next
         .items

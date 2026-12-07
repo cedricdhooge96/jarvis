@@ -18,5 +18,6 @@ query ReviewRequests($query: String!, $first: Int!, $after: String) {
       }
     }
   }
+  viewer { login }
   rateLimit { cost remaining resetAt }
 }

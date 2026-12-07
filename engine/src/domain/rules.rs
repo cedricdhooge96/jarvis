@@ -3214,9 +3214,14 @@ pub(crate) fn apply_in_view(
             clones,
             again,
         } => reconciled(state, inbox, host, rows, clones, *again, now),
-        WorkOutcome::Worker { item, event } => {
-            worker_event(state, inbox, item, event, now, ctx.write_guard)
-        }
+        WorkOutcome::Worker { item, event } => worker_event(
+            state,
+            inbox,
+            item,
+            event,
+            now,
+            (ctx.write_guard, ctx.workspace.unwrap_or(state)),
+        ),
         WorkOutcome::DevServer { repo, outcome } => Some(dev_served(state, repo, outcome, now)),
         WorkOutcome::Qa {
             item,
@@ -3408,9 +3413,13 @@ pub(crate) fn apply_in_view(
                 research::issues_found(state, item, found, now)
             }
         }
-        read @ WorkOutcome::Blockers { .. } => {
-            blockers_of(state, inbox, read, now, ctx.write_guard)
-        }
+        read @ WorkOutcome::Blockers { .. } => blockers_of(
+            state,
+            inbox,
+            read,
+            now,
+            (ctx.write_guard, ctx.workspace.unwrap_or(state)),
+        ),
         WorkOutcome::Held { item, writes } => {
             held(state, inbox, item, writes, now, ctx.write_guard)
         }
@@ -3799,19 +3808,26 @@ fn followed_pr_read(
                 ci_start::track_wait(was.pr.as_ref(), pr, facts, now);
             }
             let ci_did_not_start = zero_checks_read_twice(item, facts, no_checks_seen, now);
-            let review = crate::domain::review_items::is_review_item(item);
+            // A close and reopen of a PR a review item follows is a write on a teammate's PR
+            // the user never asked for, and a closed Dependabot PR may be dropped by the bot.
+            let you_review = crate::domain::review_items::on_a_pr_you_review(
+                ctx.workspace.unwrap_or(state),
+                item,
+            );
+            let no_ci_start = crate::domain::review_items::is_review_item(item) || you_review;
+            // Nothing of Jarvis's pushes to a PR the user was asked to review.
+            let stopped = you_review
+                .then(|| stopped_for_review(id, item, number, now))
+                .flatten();
             let read = FollowedRead {
                 number,
                 facts,
                 // Where CI should run, zero checks never asks MERGE? "No checks ran.": the CI
-                // card asks instead. A review item gets no CI card, so its MERGE? says it.
-                no_checks_seen: no_checks_seen && (review || facts.ci_workflows.is_empty()),
+                // card asks instead. With no CI card, its MERGE? says it.
+                no_checks_seen: no_checks_seen && (no_ci_start || facts.ci_workflows.is_empty()),
             };
-            // A close and reopen of a PR a review item follows is a write on a teammate's PR
-            // the user never asked for, and a closed Dependabot PR may be dropped by the bot.
-            let no_ci_start = review
-                || crate::domain::review_items::holds_pr_of(ctx.workspace.unwrap_or(state), item);
             let (mut followed, mut work, mut asked) = followed(next, inbox, id, &read, ctx)?;
+            work.extend(stopped);
             if !no_ci_start {
                 ci_waits(
                     &mut followed,
@@ -4913,17 +4929,16 @@ fn followed(
     // A review item of another batch holds a PR too: its view lacks it.
     let whole = ctx.workspace.unwrap_or(&next);
     settings.other_prs = crate::domain::review_items::other_prs(whole, item, &flow);
-    // While a review item holds the PR, its MERGE? asks on Automatic too.
-    let merge_ask = flow.merge_asks() || crate::domain::review_items::holds_pr_of(whole, item);
+    let held_approved = crate::domain::review_items::on_a_pr_you_review(whole, item).then(|| {
+        !crate::domain::review_items::merge_lacks_your_approval(whole, item, &facts.head_oid)
+    });
     let review = item
         .requested_review
         .as_ref()
         .map(|review| follow::ReviewFollow {
             approved: crate::domain::review_items::approved_at_head(item, &facts.head_oid),
             taken_over: review.taken_over.is_some(),
-            // Change facts of an older head prove nothing of this one.
-            trusted_bot: crate::domain::review_items::is_trusted_bot(review)
-                && review.head == facts.head_oid,
+            trusted_bot: crate::domain::review_items::is_trusted_bot(review, &facts.head_oid),
         });
     let began_at = next.workspace.began_at();
     // Past the first Yes a gate decides each Item (Ruling 3B-P4): a read of one a gate
@@ -4964,7 +4979,7 @@ fn followed(
         gate_passed,
         designed,
         merge_method: flow.merge_method(),
-        merge_ask,
+        merge_ask: flow.merge_asks(),
         bound: bound.as_deref(),
         // A "Merge without a reviewer" newer than the cards asked on the head asks MERGE? again.
         asked: pr_merge::asked_on(&next, inbox, id, &facts.head)
@@ -4977,6 +4992,7 @@ fn followed(
         pr_text_checks: &setup.pr_text_checks.value,
         title_pattern: setup.pr_title_pattern.value.as_deref(),
         review: review.as_ref(),
+        held_approved,
     };
     let step = follow::step(&context);
     // A fork's PR gets no fix (the engine cannot push it): one line says so (P1 Task 11).
@@ -5171,7 +5187,7 @@ fn followed(
                     method,
                     settings,
                     bound,
-                    merge_ask,
+                    merge_ask: flow.merge_asks(),
                     without_reviewer: next
                         .items
                         .get(id)
@@ -5249,6 +5265,14 @@ fn ci_card_asked(
     let (card, question) = pr_merge::ci_card(id, (number, &facts.head), cause, now)?;
     next.questions.insert(card.clone(), question);
     Some(card)
+}
+
+/// The live Worker of Item `id` (`item`) on PR #`number`, which the user was just asked to
+/// review, stopped with its line: a fix round's push would land on a teammate's PR.
+fn stopped_for_review(id: &ItemId, item: &mut Item, number: u32, now: &Timestamp) -> Option<Work> {
+    let stop = stop_live(id, item)?;
+    item.add_line(now, crate::domain::review_items::stopped_for_review(number));
+    Some(stop)
 }
 
 /// What an open read of Item `id`'s PR #`number` with `facts` does about CI on `next` (issue
@@ -6905,7 +6929,7 @@ fn blockers_of(
     inbox: &BTreeMap<InboxId, InboxDoc>,
     read: &WorkOutcome,
     now: &Timestamp,
-    guarded: bool,
+    ends: (bool, &HudState),
 ) -> Option<Patch> {
     let WorkOutcome::Blockers {
         item,
@@ -6929,7 +6953,7 @@ fn blockers_of(
         item,
         found.as_ref().map_err(|why| why.as_str()),
         now,
-        guarded,
+        ends,
     )
 }
 
@@ -6950,7 +6974,7 @@ fn blockers_read(
     id: &ItemId,
     found: Result<&Blockers, &str>,
     now: &Timestamp,
-    guarded: bool,
+    (guarded, whole): (bool, &HudState),
 ) -> Option<Patch> {
     let was = state.items.get(id)?;
     if matches!(was.class, Class::Done | Class::Skipped) {
@@ -6984,7 +7008,7 @@ fn blockers_read(
             &mut next,
             (Trigger::Blocked, &reason),
             now,
-            guarded,
+            (guarded, whole),
         );
         return Some(Patch {
             state: Some(next),
@@ -7042,7 +7066,8 @@ fn blockers_read(
 /// It blocks the Item with the reason, its Worker `failed` (its turn ended: nothing live is
 /// left to follow, count or stop), with no step: right after the user's Deny
 /// (`worker.blocked_after_deny`, Ruling 2B-U7), on a PR that takes no Worker's push now
-/// (`commands::may_escalate`), and for a Worker adopted with no rating (no route, call 29).
+/// (`commands::may_escalate`, read on `whole`, the whole workspace: a review item of another
+/// batch may hold the PR), and for a Worker adopted with no rating (no route, call 29).
 /// An Item with a PR takes its PR's one fix escalation (`Route::fix_failed`), else blocks.
 /// Any other asks the route ([`Route::failed`]): one ESCALATE step under the ceiling is the
 /// escalation (`commands::escalate` under `restart_room`, the Item's open `qa` Questions
@@ -7056,7 +7081,7 @@ pub(super) fn blocked_end(
     next: &mut HudState,
     (trigger, reason): (Trigger, &str),
     now: &Timestamp,
-    guarded: bool,
+    (guarded, whole): (bool, &HudState),
 ) -> Patch {
     let mut patch = Patch::default();
     let when = plan_rule_for(state, inbox, id);
@@ -7084,7 +7109,8 @@ pub(super) fn blocked_end(
         item.route = Some(Route::new(rated, &bounds));
     }
     // Another's PR under `showOnly` or `mergeOnly` takes no new Worker's push.
-    let steps = !after_deny && may_escalate(state, inbox, item);
+    // The whole workspace: a review item of another batch may hold the PR.
+    let steps = !after_deny && may_escalate(whole, inbox, item);
     let pr = item.pr.as_ref().map(|pr| u64::from(pr.number));
     let step = match item.route.as_mut().filter(|_| steps) {
         None => None,
@@ -8932,7 +8958,7 @@ fn qa_served(
                 &mut next,
                 (Trigger::Blocked, &reason),
                 now,
-                ctx.write_guard,
+                (ctx.write_guard, ctx.workspace.unwrap_or(state)),
             );
             patch.state = Some(next);
             Some(patch)
@@ -9222,7 +9248,7 @@ fn checks_failed(
         &mut next,
         (Trigger::RoundLimit, &reason),
         now,
-        ctx.write_guard,
+        (ctx.write_guard, ctx.workspace.unwrap_or(state)),
     );
     patch.state = Some(next);
     Some(patch)
@@ -9755,7 +9781,7 @@ fn review_failed(
         &mut next,
         (Trigger::RoundLimit, &reason),
         now,
-        ctx.write_guard,
+        (ctx.write_guard, ctx.workspace.unwrap_or(state)),
     );
     // Only an escalation that starts (or that the guard holds) writes its line: a block (at the
     // ceiling too) leaves the Item `blocked`.
@@ -10140,16 +10166,20 @@ fn reconciled(
 /// an Item with a PR, and for a relay's resume, the Worker is kept `failed` instead
 /// ([`kept_failed`], final review C1 and I4). `StopFailed` with work after it: the same.
 /// `guarded`: the write guard is on (U18), so a row's escalation is held as a "would start"
-/// line and a `QA:` line asks no author.
+/// line and a `QA:` line asks no author; `whole`: the whole workspace ([`WorkerFacts::whole`]).
 fn worker_event(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     id: &ItemId,
     event: &WorkerEvent,
     now: &Timestamp,
-    guarded: bool,
+    (guarded, whole): (bool, &HudState),
 ) -> Option<Patch> {
-    let read = WorkerFacts { now, guarded };
+    let read = WorkerFacts {
+        now,
+        whole,
+        guarded,
+    };
     // A start a close took back (Ruling I-8) whose result lands after it (the one executor
     // performs it to its end, R18) on an Item held for the user's Yes (R12) changes nothing:
     // the Item keeps no Worker and its mark, so its start card's Start adopts that row.
@@ -11001,6 +11031,9 @@ fn owns_row(worker: &Worker, row: &AgentRow) -> bool {
 #[derive(Clone, Copy)]
 struct WorkerFacts<'a> {
     now: &'a Timestamp,
+    /// The whole workspace while the rules run on one view: a review item of another batch may
+    /// hold the Item's PR (`commands::may_escalate`).
+    whole: &'a HudState,
     /// The write guard is on (U18): an escalation is held as a "would start" line, and a
     /// `QA:` line asks no author ([`guard::QA_HELD`]).
     guarded: bool,
@@ -11018,6 +11051,8 @@ struct WorkerRead<'a> {
     now: &'a Timestamp,
     /// The write guard is on (U18).
     guarded: bool,
+    /// As [`WorkerFacts::whole`].
+    whole: &'a HudState,
 }
 
 impl<'a> WorkerRead<'a> {
@@ -11048,6 +11083,7 @@ impl<'a> WorkerRead<'a> {
             worker,
             now: facts.now,
             guarded: facts.guarded,
+            whole: facts.whole,
         })
     }
 }
@@ -11084,6 +11120,7 @@ impl<'a> WorkerRead<'a> {
             worker,
             now: facts.now,
             guarded: facts.guarded,
+            whole: facts.whole,
         })
     }
 }
@@ -11963,7 +12000,7 @@ impl WorkerRead<'_> {
                 &mut next,
                 (Trigger::Blocked, &shown),
                 now,
-                self.guarded,
+                (self.guarded, self.whole),
             );
             return Some(self.failed_patch(next, hash, asked, ended));
         };
@@ -12719,7 +12756,7 @@ impl WorkerRead<'_> {
             &mut next,
             (Trigger::OverTime, &reason),
             self.now,
-            self.guarded,
+            (self.guarded, self.whole),
         );
         let mut work = ended.work;
         let stops = work.iter().any(|work| matches!(work, Work::Stop { .. }));
@@ -12769,7 +12806,7 @@ impl WorkerRead<'_> {
                 &mut next,
                 (Trigger::Stalled, &line),
                 self.now,
-                self.guarded,
+                (self.guarded, self.whole),
             );
             return Some(self.failed_patch(next, hash, Vec::new(), ended));
         }

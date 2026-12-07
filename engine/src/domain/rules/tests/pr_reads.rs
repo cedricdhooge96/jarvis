@@ -5630,7 +5630,7 @@ fn blocked_ended(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> (HudS
         &mut next,
         (crate::domain::routing::Trigger::Blocked, "tests are red"),
         &now(),
-        false,
+        (false, state),
     );
     (next, work.work)
 }

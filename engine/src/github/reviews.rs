@@ -50,7 +50,8 @@ pub(crate) async fn review_requests(
                 "the review search answered nothing".to_owned()
             })));
         };
-        hits.extend(hits_of(data.search.nodes));
+        let viewer = data.viewer.map(|viewer| viewer.login);
+        hits.extend(hits_of(data.search.nodes, viewer.as_deref()));
         after = data.search.page_info.next();
         if after.is_none() {
             return Ok(hits);
@@ -61,17 +62,40 @@ pub(crate) async fn review_requests(
     ))
 }
 
-/// The PRs of one page: a node that is no PR (an issue, one the token cannot see) is dropped.
-fn hits_of(nodes: Vec<Option<SearchNode>>) -> impl Iterator<Item = ReviewHit> {
-    nodes.into_iter().flatten().filter_map(|node| match node {
-        SearchNode::PullRequest(pr) => Some(pr.into_hit()),
-        SearchNode::Other => None,
-    })
+/// The PRs of one page: a node that is no PR (an issue, one the token cannot see) is dropped,
+/// and so is a PR of `viewer`'s own. A team's request can list it, but no author reviews their
+/// PR, and a review item on it would cap the follow of the Item that opened it.
+fn hits_of(
+    nodes: Vec<Option<SearchNode>>,
+    viewer: Option<&str>,
+) -> impl Iterator<Item = ReviewHit> + '_ {
+    nodes
+        .into_iter()
+        .flatten()
+        .filter_map(move |node| match node {
+            SearchNode::PullRequest(pr) => {
+                let by_viewer = viewer.is_some_and(|viewer| {
+                    pr.author
+                        .as_ref()
+                        .is_some_and(|author| author.login == viewer)
+                });
+                (!by_viewer).then(|| pr.into_hit())
+            }
+            SearchNode::Other => None,
+        })
 }
 
 #[derive(Deserialize)]
 struct SearchData {
     search: Connection<Option<SearchNode>>,
+    /// Absent from the recorded golden answer, which predates the field.
+    #[serde(default)]
+    viewer: Option<Viewer>,
+}
+
+#[derive(Deserialize)]
+struct Viewer {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -156,7 +180,7 @@ mod tests {
         let envelope: Value = serde_json::from_str(GOLDEN).unwrap();
         let data: SearchData =
             serde_json::from_value(envelope["responses"][0]["body"]["data"].clone()).unwrap();
-        hits_of(data.search.nodes).collect()
+        hits_of(data.search.nodes, None).collect()
     }
 
     /// The shape GitHub answered (Task 2 Step 4, made anonymous): a bot's login gains `[bot]`,
@@ -215,5 +239,19 @@ mod tests {
             ]
         );
         assert!(hits.iter().all(|hit| hit.head.len() == 40));
+    }
+
+    /// A team request can list the user's own PR: the user cannot review it, so it is no hit.
+    #[test]
+    fn a_pr_of_the_viewer_is_no_hit() {
+        let envelope: Value = serde_json::from_str(GOLDEN).unwrap();
+        let data: SearchData =
+            serde_json::from_value(envelope["responses"][0]["body"]["data"].clone()).unwrap();
+
+        let numbers: Vec<u32> = hits_of(data.search.nodes, Some("teammate-a"))
+            .map(|hit| hit.n)
+            .collect();
+
+        assert_eq!(numbers, [480, 75]);
     }
 }

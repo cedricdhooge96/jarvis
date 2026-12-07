@@ -996,7 +996,7 @@ fn take_proposal(
                 &mut next,
                 (Trigger::Blocked, &reason),
                 now,
-                guarded,
+                (guarded, ctx.workspace.unwrap_or(state)),
             ),
             None => Patch::default(),
         };

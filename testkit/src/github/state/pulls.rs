@@ -734,7 +734,7 @@ impl FakeState {
     /// from the served issues. A PR is listed while it is open and its `reviewRequests` name the
     /// fake's viewer (a review by the viewer drops the request, as on GitHub); newest
     /// `createdAt` first. The search text is not read. Paged on `first` and `after` (a cursor
-    /// is the index of the next node); `issueCount` counts every match.
+    /// is the index of the next node); `issueCount` counts every match; `viewer` is the fake's.
     pub(super) fn review_requests(&self, variables: &Map<String, Value>) -> Value {
         let first = variables
             .get("first")
@@ -774,11 +774,14 @@ impl FakeState {
         let count = found.len();
         let nodes: Vec<Value> = found.into_iter().skip(from).take(first).collect();
         let next = from + nodes.len();
-        json!({ "data": { "search": {
-            "issueCount": count,
-            "pageInfo": { "hasNextPage": next < count, "endCursor": next.to_string() },
-            "nodes": nodes,
-        } } })
+        json!({ "data": {
+            "search": {
+                "issueCount": count,
+                "pageInfo": { "hasNextPage": next < count, "endCursor": next.to_string() },
+                "nodes": nodes,
+            },
+            "viewer": { "login": super::VIEWER },
+        } })
     }
 
     /// `UmbrellaChildren`: the umbrella's sub-issues, each with its state and the PRs that
