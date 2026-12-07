@@ -2,7 +2,7 @@
 
 Status: Draft, 2026-12-07. Brainstormed with the maintainer; waiting for the maintainer's approval.
 Updated on 2026-12-07 (Task 0 of the plan) with the plan's accepted changes: §5.1, §5.7, §5.9,
-§5.15 and §9, and without the share of one teammate in §1 and §4.
+§5.13, §5.15 and §9, and without the share of one teammate in §1, §4 and §8.5.
 Corrected on 2026-12-07 after a facts review and a consistency review against the code at
 commit 37ed1e4. Updated on 2026-12-07 with the maintainer's answers to four questions: a
 repository that Jarvis does not know, the deep review, TAKE OVER, and the Verdict step on
@@ -457,7 +457,7 @@ all the rules.
   summary, edits or drops each inline comment, and then sends it as REQUEST CHANGES, COMMENT or
   APPROVE.
   - The proposed answer is gold (call): REQUEST CHANGES when a finding is of a severity that
-    the step blocks on (`ReviewSetup::blocks`), else COMMENT, else APPROVE when there is no
+    the step blocks on (the Feature flow's step 9 "blocks on" option), else COMMENT, else APPROVE when there is no
     finding.
   - The review goes to GitHub tied to the commit that was reviewed (`commitOID`), as the
     approvals of §5.5. The send follows the Verdict step's "Automatic or Ask me", but a draft
@@ -632,7 +632,7 @@ all the rules.
   rule.
 - The follow's `OtherPrs::MergeOnly` behaviour, for a review item that was not taken over.
 - The repository's machine Tie, and its confirmed Setup as the gate of a review read.
-- For the deep review (§5.7): the step-9 reviewers of the Setup's `review` row and their run
+- For the deep review (§5.7): the reviewers of the Feature flow's step 9 and their run
   (`work::review::run_review`, `review::merge`), the Checks step's run (`work/checks.rs`), the
   QA server (`Work::ServeQa`) and the automated QA run (`work/qa_run.rs`), the planner's way to
   make a worktree (`plan_base::add_argv`), the agent's session lock that stops any push, and
