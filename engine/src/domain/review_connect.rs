@@ -5,35 +5,43 @@
 //! For each repository with an opened review item, in this order:
 //!
 //! 1. **The clone** on the Tie's machine (`dispatch::clone_hold`, the board Items' own rule):
-//!    the Setup read needs a clone to read, and one without it asks a failed card.
-//! 2. **The Setup read**: the repository connected (or its failed read read again) through
-//!    `setup_card`, which owns the entry; one read per repository.
+//!    the Setup read needs a clone to read, and one without it asks a failed card. The
+//!    repository is connected unread first, as a board Item's is (P5-R38), so Settings' Try
+//!    again and the Tie editor reach it and the landed clone reads it
+//!    (`setup_card::clone_landed`). The item's `next` says what the clone waits for, in the
+//!    board Item's words.
+//! 2. **The Setup read**: the repository's read again through `setup_card`, which owns the
+//!    entry; one read per repository.
 //! 3. **The setup card**, which `setup_card::setup_read` asks once per repository.
 //! 4. **The user's confirm**: the card's Looks right or a `repoSetup` doc. The entry is the
 //!    truth, not [`ConnectWait`]: a confirm in Settings clears the wait as Looks right does.
 //!
+//! `RequestedReview.connect` is none only for an item Start has not opened (or that ended), or
+//! one whose repository has a confirmed Setup and a clone: Task 8's quick read reads that.
 //! Each step is derived again at every dispatch ([`steps`]), so an outcome (a clone found, a
-//! read landed, an answer) moves `RequestedReview.connect` on with no outcome of its own. The
-//! clone is sent again at each dispatch while it is missing, as `dispatch::clone_waits` sends
-//! a board Item's: the actor starts a clone once, and an engine restart then still clones.
+//! read landed, an answer) moves it on with no outcome of its own. The clone is sent again at
+//! each dispatch while it is missing, as `dispatch::clone_waits` sends a board Item's: the actor
+//! starts a clone once, and an engine restart then still clones.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use super::clean_up::ended;
-use super::dispatch::{Held, Places, clone_hold};
+use super::dispatch::{Held, Places, clone_hold, is_clone_line};
 use super::repo_setup::{SetupState, setup_of};
 use super::review_items::is_review_item;
 use super::review_start::opened;
 use super::rules::Work;
 use super::setup_card;
-use super::{HostName, HudState, InboxDoc, InboxId, Item, RepoName, Timestamp};
+use super::{HostName, HudState, InboxDoc, InboxId, Item, ItemId, RepoName, Timestamp};
 
 /// The step an opened review item waits on before its repository can be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ConnectWait {
+    /// A machine of its Tie that is up and ticked, to clone it on.
+    Machine,
     /// Its clone on the Tie's machine.
     Clone {
         /// The machine the clone goes to.
@@ -45,14 +53,11 @@ pub enum ConnectWait {
     SetupCard,
 }
 
-/// Where one repository stands for its opened review items.
-enum Step {
-    /// It waits on `wait`, with the work that moves it on, if any.
-    Waits(ConnectWait, Vec<Work>),
-    /// A confirmed Setup and a clone: nothing to wait on.
-    Connected,
-    /// No machine may clone it, or no task reads now: each item keeps what it waited on.
-    Stays,
+impl ConnectWait {
+    /// Whether the repository has no clone yet: its Setup is not read.
+    fn before_the_clone(&self) -> bool {
+        matches!(self, Self::Machine | Self::Clone { .. })
+    }
 }
 
 /// Whether `item` may connect its repository by itself, as a board Item's first sight does: any
@@ -62,16 +67,39 @@ pub(crate) fn connects_by_itself(item: &Item) -> bool {
     !is_review_item(item)
 }
 
-/// Whether the Board commit must not read `repo`'s Setup again: every Item of it is a review
-/// item that Start has not opened at its head (a push after Start, say). No token before Start.
+/// Whether `repo`'s Setup must not be read now, on the Items of `view` and of the rest of
+/// `whole` (the workspace; none when `view` is it): an opened review item of it still waits
+/// for its clone, or every Item of it is a review item that Start has not opened at its head (a
+/// push after Start, say: no token before a new Start). An Item of another batch that needs the
+/// repository reads it.
 #[must_use]
-pub(crate) fn read_held(state: &HudState, repo: &RepoName) -> bool {
-    let mut items = state
+pub(crate) fn read_held(view: &HudState, whole: Option<&HudState>, repo: &RepoName) -> bool {
+    let others = whole.into_iter().flat_map(|whole| {
+        whole
+            .items
+            .iter()
+            .filter(|(id, _)| !view.items.contains_key(*id))
+    });
+    let items: Vec<&Item> = view
         .items
-        .values()
+        .iter()
+        .chain(others)
+        .map(|(_, item)| item)
         .filter(|item| item.repo == repo.as_str())
-        .peekable();
-    items.peek().is_some() && items.all(|item| is_review_item(item) && !waits_to_connect(item))
+        .collect();
+    let waits_for_its_clone = items.iter().any(|item| {
+        waits_to_connect(item)
+            && item
+                .requested_review
+                .as_ref()
+                .and_then(|review| review.connect.as_ref())
+                .is_some_and(ConnectWait::before_the_clone)
+    });
+    let none_opened = !items.is_empty()
+        && items
+            .iter()
+            .all(|item| is_review_item(item) && !waits_to_connect(item));
+    waits_for_its_clone || none_opened
 }
 
 /// `next` with each opened review item's `connect` moved to its repository's step, and the
@@ -91,28 +119,35 @@ pub(crate) fn steps(
         };
         if waits {
             repos.extend(RepoName::new(&item.repo).ok());
-        } else if review.connect.is_some() {
-            review.connect = None;
+            continue;
+        }
+        review.connect = None;
+        // Its clone line would ask the clone again (`dispatch::clone_writes`).
+        if item.next.as_deref().is_some_and(is_clone_line) {
+            item.next = None;
         }
     }
     let mut work = Vec::new();
     for repo in repos {
-        let wait = match step(next, inbox, places, &repo, now) {
-            Step::Waits(wait, more) => {
-                work.extend(more);
-                Some(wait)
-            }
-            Step::Connected => None,
-            Step::Stays => continue,
-        };
-        for item in next
+        let (wait, line, more) = step(next, inbox, places, &repo, now);
+        work.extend(more);
+        let items: Vec<ItemId> = next
             .items
-            .values_mut()
-            .filter(|item| item.repo == repo.as_str() && waits_to_connect(item))
-        {
-            if let Some(review) = item.requested_review.as_mut()
-                && review.connect != wait
-            {
+            .iter()
+            .filter(|(_, item)| item.repo == repo.as_str() && waits_to_connect(item))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in items {
+            let Some(item) = next.items.get_mut(&id) else {
+                continue;
+            };
+            match &line {
+                Some(line) => item.next = Some(line.clone()),
+                // The clone's line goes with its wait; a review item's other lines stay.
+                None if item.next.as_deref().is_some_and(is_clone_line) => item.next = None,
+                None => {}
+            }
+            if let Some(review) = item.requested_review.as_mut() {
                 review.connect.clone_from(&wait);
             }
         }
@@ -126,49 +161,59 @@ fn waits_to_connect(item: &Item) -> bool {
     opened(item) && !ended(item)
 }
 
-/// `repo`'s step for its opened review items, its entry in `next` connected or read again when
-/// the step is the Setup read.
+/// `repo`'s step for its opened review items: the wait (none: connected), the clone hold's
+/// `next` line while the clone waits, and the work. Its entry in `next` is connected, or read
+/// again, as the step needs.
 fn step(
     next: &mut HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     places: &Places<'_>,
     repo: &RepoName,
     now: &Timestamp,
-) -> Step {
+) -> (Option<ConnectWait>, Option<String>, Vec<Work>) {
     let tie = setup_of(next, inbox, repo.as_str()).machines.value;
-    match clone_hold(places, repo.as_str(), &tie) {
-        Some(Held::Cloning(machine)) => {
-            let clone = Work::CloneRepo {
-                repo: repo.clone(),
-                host: machine.clone(),
-            };
-            return Step::Waits(ConnectWait::Clone { machine }, vec![clone]);
-        }
-        // Try again in Settings clones it again (P5-R39): nothing to send meanwhile.
-        Some(Held::CloneFailed(machine, _)) => {
-            return Step::Waits(ConnectWait::Clone { machine }, Vec::new());
-        }
-        Some(_) => return Step::Stays,
-        None => {}
+    if let Some(held) = clone_hold(places, repo.as_str(), &tie) {
+        let mut work = if next.repos.contains_key(repo) {
+            Vec::new()
+        } else {
+            setup_card::connect_one(next, repo.clone(), now, false)
+        };
+        let wait = match &held {
+            Held::Cloning(machine) => {
+                work.push(Work::CloneRepo {
+                    repo: repo.clone(),
+                    host: machine.clone(),
+                });
+                ConnectWait::Clone {
+                    machine: machine.clone(),
+                }
+            }
+            // Try again in Settings clones it again (P5-R39): nothing to send meanwhile.
+            Held::CloneFailed(machine, _) => ConnectWait::Clone {
+                machine: machine.clone(),
+            },
+            _ => ConnectWait::Machine,
+        };
+        return (Some(wait), Some(held.next()), work);
     }
     let card_open = setup_card::card_of(next, repo).is_some();
     let reads = setup_card::a_task_reads(next);
-    match next.repos.get_mut(repo) {
-        Some(entry) if entry.state == SetupState::Confirmed => Step::Connected,
-        Some(entry) if entry.state == SetupState::Reading => {
-            Step::Waits(ConnectWait::Setup, Vec::new())
-        }
+    let (wait, work) = match next.repos.get_mut(repo) {
+        Some(entry) if entry.state == SetupState::Confirmed => (None, Vec::new()),
+        Some(entry) if entry.state == SetupState::Reading => (Some(ConnectWait::Setup), Vec::new()),
         Some(entry) if entry.state == SetupState::Proposed || card_open => {
-            Step::Waits(ConnectWait::SetupCard, Vec::new())
+            (Some(ConnectWait::SetupCard), Vec::new())
         }
-        _ if !reads => Step::Stays,
+        // The next Board commit reads it, as it reads a board Item's.
+        _ if !reads => (Some(ConnectWait::Setup), Vec::new()),
         Some(entry) => {
             let read = setup_card::read_again(entry, repo.clone());
-            Step::Waits(ConnectWait::Setup, vec![read])
+            (Some(ConnectWait::Setup), vec![read])
         }
         None => {
             let work = setup_card::connect_one(next, repo.clone(), now, true);
-            Step::Waits(ConnectWait::Setup, work)
+            (Some(ConnectWait::Setup), work)
         }
-    }
+    };
+    (wait, None, work)
 }

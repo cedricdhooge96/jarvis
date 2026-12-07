@@ -110,9 +110,9 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub listed_at: Option<ReviewListing>,
-    /// Engine-only: the step an opened item waits on before its repository can be read (the
-    /// clone, the Setup read, the setup card); none once the Setup is confirmed with a clone,
-    /// or before Start.
+    /// Engine-only: the step an opened item waits on before its repository can be read (a
+    /// machine to clone on, the clone, the Setup read, the setup card); none only before Start
+    /// (or once ended) and once the Setup is confirmed with a clone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub connect: Option<ConnectWait>,

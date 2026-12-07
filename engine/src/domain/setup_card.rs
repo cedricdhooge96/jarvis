@@ -343,21 +343,21 @@ pub(crate) fn connected(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     mut patch: Patch,
-    now: &Timestamp,
-    at_board: bool,
+    (now, at_board): (&Timestamp, bool),
+    whole: Option<&HudState>,
 ) -> Patch {
     let base = patch.state.as_ref().unwrap_or(state);
     // P5-R38: a repository whose Items wait for its clone (no machine holds one) is not read
     // before the clone lands: the read finds no clone and asks a failed card (Task 17 review
     // I1); the landed clone reads it (`clone_landed`).
-    // No token before Start: a repository whose only Items are review items Start has not
-    // opened at their head is not read again either (`review_connect::read_held`).
+    // No token before Start, and no read before a review item's clone: decided on the whole
+    // workspace, so an issue batch's Item of the repository still reads it.
     let may_read = |repo: &RepoName| {
         !base
             .items
             .values()
             .any(|item| item.repo == repo.as_str() && super::dispatch::waits_for_a_clone(item))
-            && !super::review_connect::read_held(base, repo)
+            && !super::review_connect::read_held(base, whole, repo)
     };
     // A review item's repository is connected after Start, its clone first
     // (`review_connect::steps`).
@@ -1256,8 +1256,8 @@ mod tests {
                 state: Some(state),
                 ..Patch::default()
             },
-            &now(),
-            false,
+            (&now(), false),
+            None,
         );
         let next = patch.state.unwrap();
         assert!(!next.repos[&demo()].by_setup_doc);
@@ -1288,8 +1288,8 @@ mod tests {
                 state: Some(state),
                 ..Patch::default()
             },
-            &now(),
-            false,
+            (&now(), false),
+            None,
         );
         assert!(patch.work.contains(&Work::ReadAccess { repo: demo() }));
         assert_eq!(trusts(&patch.work), Vec::<&str>::new());
@@ -1314,8 +1314,8 @@ mod tests {
                 state: Some(state),
                 ..Patch::default()
             },
-            &now(),
-            false,
+            (&now(), false),
+            None,
         );
         assert_eq!(patch.work, vec![Work::ReadAccess { repo: demo() }]);
         let next = patch.state.unwrap();

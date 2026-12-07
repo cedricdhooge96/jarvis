@@ -5,6 +5,7 @@
 use super::review_start::{review_mut, review_row, searched};
 use super::*;
 
+use crate::domain::dispatch::{FailedClone, PortFacts};
 use crate::domain::repo_setup::{SetupProposal, SetupState};
 use crate::domain::review_connect::ConnectWait;
 use crate::domain::rules::{clones_found, in_context_on};
@@ -107,6 +108,38 @@ fn connect_of(state: &HudState, item: &str) -> Option<ConnectWait> {
         .clone()
 }
 
+fn next_of<'a>(state: &'a HudState, item: &str) -> Option<&'a str> {
+    state.items[&item_id(item)].next.as_deref()
+}
+
+/// `outcome` applied to `state` on [`machines`], acme/api's clone on Laptop failed for
+/// `reason`.
+fn applied_failing(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    outcome: WorkOutcome,
+    reason: &str,
+) -> Patch {
+    let failed = [FailedClone {
+        repo: api(),
+        host: HostName::new("Laptop").unwrap(),
+        reason: reason.to_owned(),
+    }];
+    let machines = machines();
+    let ctx = WorkContext {
+        wake: Wake { now: &now() },
+        clones: &[],
+        write_guard: false,
+        ports: &PortFacts::default(),
+        windows: None,
+        workspace: None,
+        machines: &machines,
+        failed_clones: &failed,
+        idle_sessions: &[],
+    };
+    apply(state, inbox, &result(START, outcome), &ctx).unwrap_or_default()
+}
+
 fn clones_of(work: &[Work]) -> Vec<(&str, &str)> {
     work.iter()
         .filter_map(|work| match work {
@@ -139,15 +172,18 @@ fn start_clones_then_reads_the_setup_then_asks_the_setup_card() {
         "no read before the clone"
     );
     let state = patch.state.unwrap();
-    assert!(
-        !state.repos.contains_key(&api()),
-        "not connected before the clone"
-    );
+    // Connected unread, as a board Item's repository is: Try again and the Tie reach it.
+    assert_eq!(state.repos[&api()].state, SetupState::Unset);
+    assert_eq!(state.repos[&api()].failed, None);
     assert_eq!(
         connect_of(&state, "acme-api-1"),
         Some(ConnectWait::Clone {
             machine: HostName::new("Laptop").unwrap()
         })
+    );
+    assert_eq!(
+        next_of(&state, "acme-api-1"),
+        Some("waits for its clone on Laptop")
     );
 
     // The clone lands: the actor settles every task.
@@ -158,6 +194,7 @@ fn start_clones_then_reads_the_setup_then_asks_the_setup_card() {
     let state = patch.state.unwrap();
     assert_eq!(state.repos[&api()].state, SetupState::Reading);
     assert_eq!(connect_of(&state, "acme-api-1"), Some(ConnectWait::Setup));
+    assert_eq!(next_of(&state, "acme-api-1"), None, "the clone's line goes");
 
     let read = WorkOutcome::SetupRead {
         repo: api(),
@@ -181,6 +218,21 @@ fn start_clones_then_reads_the_setup_then_asks_the_setup_card() {
     let state = patch.state.unwrap();
     assert_eq!(state.repos[&api()].state, SetupState::Confirmed);
     assert_eq!(connect_of(&state, "acme-api-1"), None);
+}
+
+/// A confirmed Setup and a clone clear a wait the item held: a confirm made in Settings while
+/// the card waited.
+#[test]
+fn a_confirm_in_settings_clears_the_card_wait() {
+    let cloned = [clone_on("acme/api", "Laptop")];
+    let (state, inbox) = carded_on(vec![review_row("acme/api", 1)], true, &cloned);
+    let (patch, inbox) = started_on(&state, &inbox, &cloned);
+    let mut state = patch.state.unwrap();
+    review_mut(&mut state, "acme-api-1").connect = Some(ConnectWait::SetupCard);
+
+    let patch = applied_on(&state, &inbox, WorkOutcome::Settled, &cloned);
+
+    assert_eq!(connect_of(&patch.state.unwrap(), "acme-api-1"), None);
 }
 
 /// A repository with a confirmed Setup and a clone skips all of it.
@@ -271,20 +323,28 @@ fn the_setup_card_asks_once_per_repository() {
     assert!(later.asked.is_empty(), "{:?}", later.asked);
 }
 
-/// A clone a scan found reads no review item again through the issue path.
+/// A clone a scan found reads no review item again through the issue path: the settle after
+/// it reads the Setup, and nothing classifies the item.
 #[test]
 fn no_classify_again_for_a_review_item() {
     let (state, inbox) = carded_on(vec![review_row("acme/api", 1)], false, &[]);
-    let (patch, _) = started_on(&state, &inbox, &[]);
+    let (patch, inbox) = started_on(&state, &inbox, &[]);
     let state = patch.state.unwrap();
+    let cloned = [clone_on("acme/api", "Laptop")];
 
-    let found = clones_found(
-        &state,
-        BoardCommit::Landed,
-        &[clone_on("acme/api", "Laptop")],
-    );
+    let found = clones_found(&state, BoardCommit::Landed, &cloned);
+    let settled = applied_on(&state, &inbox, WorkOutcome::Settled, &cloned);
 
     assert_eq!(found, Vec::<Work>::new());
+    assert_eq!(reads_of(&settled.work), ["acme/api"]);
+    assert!(
+        !settled
+            .work
+            .iter()
+            .any(|work| matches!(work, Work::ClassifyAgain { .. })),
+        "{:?}",
+        settled.work
+    );
 }
 
 /// An item whose head moved after Start is no longer opened: nothing connects for it.
@@ -306,8 +366,17 @@ fn nothing_connects_for_an_item_whose_head_moved() {
     assert_eq!(reads_of(&patch.work), Vec::<&str>::new());
     assert_eq!(clones_of(&patch.work), Vec::<(&str, &str)>::new());
     let state = patch.state.unwrap_or(state);
-    assert!(!state.repos.contains_key(&api()));
+    assert_eq!(
+        state.repos[&api()].state,
+        SetupState::Unset,
+        "connected at Start, never read"
+    );
     assert_eq!(connect_of(&state, "acme-api-1"), None);
+    assert!(
+        !next_of(&state, "acme-api-1").is_some_and(crate::domain::dispatch::is_clone_line),
+        "no clone line to ask the clone again: {:?}",
+        next_of(&state, "acme-api-1")
+    );
 }
 
 /// A Board commit reads no Setup again for a repository whose only item's head moved after
@@ -322,8 +391,180 @@ fn the_board_reads_no_setup_again_for_an_item_no_longer_opened() {
     review_mut(&mut state, "acme-api-1").head =
         "9e8d7c6b5a49382716059f8e7d6c5b4a39281706".to_owned();
 
-    let at_board =
-        crate::domain::setup_card::connected(&state, &inbox, Patch::default(), &now(), true);
+    let at_board = crate::domain::setup_card::connected(
+        &state,
+        &inbox,
+        Patch::default(),
+        (&now(), true),
+        None,
+    );
 
     assert_eq!(reads_of(&at_board.work), Vec::<&str>::new());
+}
+
+/// An opened item whose Tie names only a machine that is gone waits for a machine: `connect` is
+/// not none (none reads as connected), and no clone or read goes out.
+#[test]
+fn an_item_whose_tied_machine_is_gone_waits_for_a_machine() {
+    let (state, mut inbox) = carded_on(vec![review_row("acme/api", 1)], false, &[]);
+    let tie: InboxDoc = serde_json::from_value(json!({
+        "kind": "repoSetup", "repo": "acme/api",
+        "rows": {"machines": {"kind": "order", "machines": ["Gone"]}},
+        "at": "2026-11-01T09:00:00.000Z", "doneAt": "2026-11-01T09:00:01.000Z", "note": null
+    }))
+    .unwrap();
+    inbox.insert(id("1793534400000-repoSetup-t"), tie);
+
+    let (patch, _) = started_on(&state, &inbox, &[]);
+
+    assert_eq!(clones_of(&patch.work), Vec::<(&str, &str)>::new());
+    assert_eq!(reads_of(&patch.work), Vec::<&str>::new());
+    let state = patch.state.unwrap();
+    assert_eq!(connect_of(&state, "acme-api-1"), Some(ConnectWait::Machine));
+    assert_eq!(
+        next_of(&state, "acme-api-1"),
+        Some("waits for its clone: no machine of this repository is up")
+    );
+}
+
+/// A failed clone says why on the item and sends nothing; the repository is connected, so
+/// Settings' Try again reaches it, and the clone that then lands reads the Setup.
+#[test]
+fn a_failed_clone_says_why_and_try_again_reads_the_setup() {
+    let (state, inbox) = carded_on(vec![review_row("acme/api", 1)], false, &[]);
+    let (patch, inbox) = started_on(&state, &inbox, &[]);
+    let state = patch.state.unwrap();
+
+    let failed = applied_failing(
+        &state,
+        &inbox,
+        WorkOutcome::Settled,
+        "fatal: repository not found",
+    );
+
+    assert_eq!(clones_of(&failed.work), Vec::<(&str, &str)>::new());
+    let state = failed.state.unwrap_or(state);
+    assert_eq!(
+        next_of(&state, "acme-api-1"),
+        Some("clone failed on Laptop: fatal: repository not found")
+    );
+    assert!(
+        state.repos.contains_key(&api()),
+        "Try again needs a connected repository"
+    );
+
+    // Try again cloned it: the actor's landing reads the Setup of the unread entry.
+    let landed = crate::domain::setup_card::clone_landed(&state, &api(), true).unwrap();
+    assert_eq!(reads_of(&landed.work), ["acme/api"]);
+    let state = landed.state.unwrap();
+    let settled = applied_on(
+        &state,
+        &inbox,
+        WorkOutcome::Settled,
+        &[clone_on("acme/api", "Laptop")],
+    );
+    let state = settled.state.unwrap();
+    assert_eq!(connect_of(&state, "acme-api-1"), Some(ConnectWait::Setup));
+    assert_eq!(next_of(&state, "acme-api-1"), None);
+}
+
+/// A Board commit reads the Setup of a repository an issue batch's Item needs, even when the
+/// Reviews view holds only an unopened review item of it.
+#[test]
+fn another_batchs_item_of_the_repository_still_reads_it() {
+    let (state, inbox) = carded_on(vec![review_row("acme/api", 1)], false, &[]);
+    let (patch, inbox) = started_on(&state, &inbox, &[clone_on("acme/api", "Laptop")]);
+    let mut view = patch.state.unwrap();
+    assert_eq!(view.repos[&api()].state, SetupState::Reading);
+    review_mut(&mut view, "acme-api-1").head =
+        "9e8d7c6b5a49382716059f8e7d6c5b4a39281706".to_owned();
+    let mut whole = view.clone();
+    let mut issue = crate::domain::board::item_of(&row("acme/api", 5));
+    issue.batch = Some(BatchId::new("b2").unwrap());
+    whole.items.insert(item_id("acme-api-5"), issue);
+
+    let at_board = crate::domain::setup_card::connected(
+        &view,
+        &inbox,
+        Patch::default(),
+        (&now(), true),
+        Some(&whole),
+    );
+
+    assert_eq!(reads_of(&at_board.work), ["acme/api"]);
+}
+
+/// A Setup read that failed asks the card on the defaults: the item waits for its answer.
+#[test]
+fn a_failed_setup_read_waits_for_the_card() {
+    let cloned = [clone_on("acme/api", "Laptop")];
+    let (state, inbox) = carded_on(vec![review_row("acme/api", 1)], false, &cloned);
+    let (patch, inbox) = started_on(&state, &inbox, &cloned);
+    let state = patch.state.unwrap();
+
+    let read = WorkOutcome::SetupRead {
+        repo: api(),
+        outcome: Err("no clone".to_owned()),
+    };
+    let patch = applied_on(&state, &inbox, read, &cloned);
+
+    assert_eq!(patch.asked, [qid("setup-acme--api")]);
+    assert_eq!(
+        reads_of(&patch.work),
+        Vec::<&str>::new(),
+        "the card asks; no read again"
+    );
+    assert_eq!(
+        connect_of(&patch.state.unwrap(), "acme-api-1"),
+        Some(ConnectWait::SetupCard)
+    );
+}
+
+/// A setup card a new batch dropped is asked again at the Board commit for an opened review
+/// item's repository.
+#[test]
+fn a_dropped_setup_card_is_asked_again_at_the_board() {
+    let cloned = [clone_on("acme/api", "Laptop")];
+    let (state, inbox) = carded_on(vec![review_row("acme/api", 1)], false, &cloned);
+    let (patch, inbox) = started_on(&state, &inbox, &cloned);
+    let state = patch.state.unwrap();
+    let read = WorkOutcome::SetupRead {
+        repo: api(),
+        outcome: Ok(SetupProposal::default()),
+    };
+    let mut state = applied_on(&state, &inbox, read, &cloned).state.unwrap();
+    state.questions.remove(&qid("setup-acme--api"));
+
+    let at_board = crate::domain::setup_card::connected(
+        &state,
+        &inbox,
+        Patch::default(),
+        (&now(), true),
+        None,
+    );
+
+    assert_eq!(at_board.asked, [qid("setup-acme--api")]);
+}
+
+/// The Reviews batch's Close ends an item skipped: its connect step goes with it.
+#[test]
+fn the_reviews_batch_close_clears_the_connect_step() {
+    let (state, inbox) = carded_on(vec![review_row("acme/api", 1)], false, &[]);
+    let (patch, inbox) = started_on(&state, &inbox, &[]);
+    let state = patch.state.unwrap();
+    assert!(connect_of(&state, "acme-api-1").is_some());
+    let close: InboxDoc = serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
+        "close": true, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+
+    let (patch, _) = taken_on(
+        &state,
+        &inbox,
+        (&id("1793534400500-batch-settings-a"), &close),
+        &[],
+    );
+
+    assert_eq!(connect_of(&patch.state.unwrap(), "acme-api-1"), None);
 }

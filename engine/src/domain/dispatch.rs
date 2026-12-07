@@ -245,9 +245,14 @@ fn is_accounts_line(line: &str) -> bool {
 /// Whether `line` is the `next` of an Item held by its machines' tick, the accounts or its
 /// Tie ([`Held::Unticked`], [`Held::Accounts`], [`Held::NoTiedMachine`], [`Held::Cloning`]).
 fn is_machine_line(line: &str) -> bool {
-    is_unticked_line(line)
-        || is_accounts_line(line)
-        || line == NO_TIED_MACHINE_UP
+    is_unticked_line(line) || is_accounts_line(line) || is_clone_line(line)
+}
+
+/// Whether `line` is the `next` [`clone_hold`]'s holds write ([`Held::NoTiedMachine`],
+/// [`Held::NoMachineToClone`], [`Held::Cloning`], [`Held::CloneFailed`]).
+#[must_use]
+pub(crate) fn is_clone_line(line: &str) -> bool {
+    line == NO_TIED_MACHINE_UP
         || line.starts_with(WAITS_FOR_A_CLONE)
         || line.starts_with(CLONE_FAILED_ON)
 }
@@ -1275,7 +1280,9 @@ pub(crate) fn clone_waits(
     let waiting: Vec<(ItemId, String)> = next
         .items
         .iter()
-        .filter(|(_, item)| waits_for_a_clone(item) && super::review_start::may_connect(item))
+        .filter(|(_, item)| {
+            waits_for_a_clone(item) && super::review_connect::connects_by_itself(item)
+        })
         .map(|(id, item)| (id.clone(), item.repo.clone()))
         .collect();
     let mut work: Vec<Work> = Vec::new();

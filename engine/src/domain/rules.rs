@@ -2612,7 +2612,7 @@ pub(crate) fn take_in_view(
         }
         Taking::Taken(patch) => {
             let patch = if setup_card::a_task_reads(state) {
-                setup_card::connected(state, inbox, patch, now, false)
+                setup_card::connected(state, inbox, patch, (now, false), ctx.workspace)
             } else {
                 patch
             };
@@ -2996,13 +2996,12 @@ fn dispatched(
             &ctx.places(),
         ));
     }
-    // Review desk Task 6c: an opened review item's repository, its clone before its Setup read.
-    patch.work.extend(crate::domain::review_connect::steps(
-        &mut next,
-        docs,
-        &ctx.places(),
-        ctx.wake.now,
-    ));
+    // A review item connects nothing before Start, and its Setup read needs the clone first.
+    for work in crate::domain::review_connect::steps(&mut next, docs, &ctx.places(), ctx.wake.now) {
+        if !patch.work.contains(&work) {
+            patch.work.push(work);
+        }
+    }
     let facts = DispatchFacts {
         parked: &parked,
         ports: ctx.ports,
@@ -3104,9 +3103,12 @@ fn dispatched(
         }
         // Review I2: an Item that waits for its clone asks for it at each dispatch (the actor
         // clones once; a clone that failed waits for Try again).
-        patch
-            .work
-            .extend(crate::domain::dispatch::clone_writes(&next));
+        // A review item's clone went out with its connect step already (`review_connect`).
+        for clone in crate::domain::dispatch::clone_writes(&next) {
+            if !patch.work.contains(&clone) {
+                patch.work.push(clone);
+            }
+        }
     }
     // Before the Yes, an answer can make an Item wait for the gate (a route's Generate, D23);
     // a booting Run's Settled writes it with the gate.
@@ -3524,7 +3526,7 @@ pub(crate) fn apply_in_view(
     let at_board = matches!(result.outcome, WorkOutcome::Board(_));
     let awaits_its_board = run.board_awaited || !run.boarded;
     let patch = if at_board || !awaits_its_board {
-        setup_card::connected(state, inbox, patch, now, at_board)
+        setup_card::connected(state, inbox, patch, (now, at_board), ctx.workspace)
     } else {
         patch
     };

@@ -1304,6 +1304,9 @@ fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) {
         item.next = Some(BATCH_CLOSED.to_owned());
         item.held_for_yes = false;
         item.kept_from_batch = false;
+        if let Some(review) = item.requested_review.as_mut() {
+            review.connect = None;
+        }
         item.add_line(now, BATCH_CLOSED.to_owned());
         skipped.insert(id.clone());
     }
