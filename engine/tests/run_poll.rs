@@ -4490,3 +4490,35 @@ fn a_review_sent_on_github_keeps_the_item_as_its_verdict() {
     assert_eq!(item(&taken, REVIEW)["class"], "in-review");
     assert!(history(&taken, REVIEW).contains(&"reviewed on GitHub".to_owned()));
 }
+
+/// Fix round 1: the request was taken back while the engine was down. The resumed read does
+/// not list the PR and counts as one miss; one more complete read without it withdraws it.
+#[test]
+fn a_request_withdrawn_while_down_is_withdrawn_after_one_more_read() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    common::change_review(&site, &fake, 482, request_dropped);
+
+    let mut engine = in_process::serve(&site, &fake);
+    let ended = engine.until(|frame| item(frame, REVIEW)["class"] == "skipped");
+
+    assert_eq!(item(&ended, REVIEW)["next"], "review request withdrawn");
+}
+
+/// The maintainer's point 5, end to end: a PR back to draft has no row, but the search still
+/// lists it, so two complete reads unlist nothing and its request round stays.
+#[test]
+fn a_pr_back_to_draft_is_never_unlisted() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+
+    common::change_review(&site, &fake, 482, |node| node["isDraft"] = json!(true));
+    let from = fake.requests().len();
+    until_searches(&fake, from, 3);
+
+    let review = stored_review(&site);
+    assert!(review.get("unlisted").is_none(), "{review}");
+    assert!(review.get("request").is_none(), "{review}");
+    assert_eq!(item(&engine.current(), REVIEW)["class"], "in-review");
+}

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::change_facts::ChangeFacts;
-use super::pr_facts::{PrFacts, PrRead, ReviewState};
+use super::pr_facts::{MyReview, PrFacts, PrRead, ReviewState};
 use super::question::QaVerdict;
 use super::quick_read::QuickRead;
 use super::review_write::{PendingSend, ReviewEvent, ReviewThread};
@@ -312,10 +312,12 @@ pub(crate) fn review_end(item: &Item, read: &PrRead) -> Option<ReviewEnd> {
     match read {
         PrRead::Merged { .. } => Some(ReviewEnd::Merged),
         PrRead::Closed => Some(ReviewEnd::Closed),
-        PrRead::Open(facts) => {
-            (review.unlisted && facts.my_review.is_none() && review.verdict.is_none())
-                .then_some(ReviewEnd::Withdrawn)
-        }
+        // With no login the read cannot tell the user's review: it withdraws nothing.
+        PrRead::Open(facts) => (review.unlisted
+            && facts.me.is_some()
+            && facts.my_review.is_none()
+            && review.verdict.is_none())
+        .then_some(ReviewEnd::Withdrawn),
     }
 }
 
@@ -332,8 +334,9 @@ pub(crate) fn unlist(item: &mut Item) -> bool {
 }
 
 /// Takes the user's own latest review in `facts` into review item `item`: a submitted review
-/// with no verdict yet, or on another commit than the verdict's, becomes the verdict (sent on
-/// GitHub, its line written); a pending one is none. `approved_head` holds only an approval of
+/// with no verdict yet, or one that says another thing than the verdict and is newer
+/// ([`replaces`]), becomes the verdict (sent on GitHub at its submit time, its line written); a
+/// pending one is none. `approved_head` holds only an approval of
 /// the head this read saw: a dismissed approval, or one of an older commit, clears it. The one
 /// writer of `approved_head`, so a merge never stands on an approval GitHub no longer shows.
 pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) {
@@ -341,18 +344,18 @@ pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) 
         return;
     };
     let mine = facts.my_review.as_ref();
-    let sent = mine.and_then(|mine| Some((event_of(mine.state)?, &mine.commit)));
+    let sent = mine.and_then(|mine| Some((event_of(mine.state)?, mine)));
     let took = match sent {
-        Some((event, commit))
+        Some((event, mine))
             if review
                 .verdict
                 .as_ref()
-                .is_none_or(|verdict| verdict.commit != *commit) =>
+                .is_none_or(|verdict| replaces(verdict, event, mine)) =>
         {
             review.verdict = Some(SentVerdict {
                 event,
-                commit: commit.clone(),
-                at: now.clone(),
+                commit: mine.commit.clone(),
+                at: mine.submitted_at.clone().unwrap_or_else(|| now.clone()),
                 on_github: true,
             });
             true
@@ -365,6 +368,18 @@ pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) 
     if took {
         item.add_line(now, REVIEWED_ON_GITHUB.to_owned());
     }
+}
+
+/// Whether the user's review `mine` (saying `event`) replaces `verdict`: it says another event or
+/// is on another commit, and it was submitted after the verdict. A lagging read that still shows
+/// an older review never undoes a newer verdict, nor writes a false "reviewed on GitHub" line.
+fn replaces(verdict: &SentVerdict, event: ReviewEvent, mine: &MyReview) -> bool {
+    let other = verdict.event != event || verdict.commit != mine.commit;
+    let newer = mine
+        .submitted_at
+        .as_ref()
+        .is_some_and(|submitted| *submitted > verdict.at);
+    other && newer
 }
 
 /// The verdict a submitted review of the user says; none for one that is pending or dismissed.

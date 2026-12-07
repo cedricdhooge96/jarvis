@@ -22,7 +22,9 @@
 //! a read of the PR lines alone keeps the last search's lines. A review item is read as a PR,
 //! never as an issue: no issue read and no rating facts read reach it (its `key_of` is none), and
 //! a review line gone from the search is the change's `unlisted`, never a `gone_as`, which reads
-//! issues.
+//! issues. A resumed batch's first baseline holds each stored review item its read did not list
+//! as missed once (`Begin::reviews`), so a request taken back while the engine was down goes at
+//! one more complete read.
 //!
 //! Between probes it does the work the Run hands it on its channel ([`PollWork`]: the read
 //! of a Research Item's issue comments, its report comment and its issues, the claim before a first start
@@ -145,6 +147,10 @@ pub(super) struct Poll {
     pub(super) rated: Rated,
     /// The last probe; none before the baseline.
     pub(super) baseline: Option<BoardProbe>,
+    /// The stored review items the resumed read did not list: the baseline holds each as missed
+    /// once (`BoardProbe::missed_review`), so a request taken back while the engine was down
+    /// is gone at one more complete read.
+    missed_at_start: Vec<(ItemId, u32)>,
     /// The cards reported "would move" under the write guard, each with the Status the board
     /// showed then: while it shows that Status still, the card is neither moved nor reported
     /// again; once it shows another, the card is forgotten and its Status counts (Ruling
@@ -826,6 +832,7 @@ impl Poll {
         parked: watch::Receiver<BTreeSet<ItemId>>,
         setups: watch::Receiver<SetupBook>,
     ) -> Self {
+        let missed_at_start = unlisted_at_start(begin, &seen.items);
         let mut poll = Self {
             github,
             hosts,
@@ -841,6 +848,7 @@ impl Poll {
             parked,
             rated: Arc::new(Mutex::new(begin.rated.keys().cloned().collect())),
             baseline: None,
+            missed_at_start,
             guarded: guarded_by(&read.holds, &read.rows),
             work: None,
             commented: BTreeSet::new(),
@@ -888,6 +896,7 @@ impl Poll {
             parked,
             rated: Arc::new(Mutex::new(begin.rated.keys().cloned().collect())),
             baseline: None,
+            missed_at_start: Vec::new(),
             guarded: BTreeMap::new(),
             work: None,
             commented: BTreeSet::new(),
@@ -931,6 +940,7 @@ impl Poll {
             parked,
             rated: Arc::default(),
             baseline: None,
+            missed_at_start: Vec::new(),
             guarded: BTreeMap::new(),
             work: Some(work),
             commented: BTreeSet::new(),
@@ -971,6 +981,7 @@ impl Poll {
         self.held = read.held;
         self.guarded = read.guarded;
         self.baseline = None;
+        self.missed_at_start = read.missed_at_start;
         self.landing_awaited = false;
     }
 
@@ -2343,6 +2354,11 @@ impl Poll {
         let probed = probe_with_pulls(&self.github, &self.scope, &held, &pulls).await?;
         let mut probe = probed.probe;
         let hits = probed.reviews;
+        if self.baseline.is_none() {
+            for (item, number) in std::mem::take(&mut self.missed_at_start) {
+                probe.missed_review(item, number);
+            }
+        }
         // Every baseline this tick makes holds a once-missed review line: only a second
         // complete read in a row that does not list a PR puts it in the gone lines.
         if let Some(baseline) = &self.baseline {
@@ -2663,6 +2679,22 @@ impl Poll {
             .filter_map(|row| row.key.clone())
             .collect()
     }
+}
+
+/// The review items of the resumed `begin` that its read (`listed`, the scope as read) does not
+/// list. A draft PR is listed, so it is not among them.
+fn unlisted_at_start(begin: &Begin, listed: &[ScopeItem]) -> Vec<(ItemId, u32)> {
+    let listed: BTreeSet<ItemId> = listed
+        .iter()
+        .filter_map(|item| item.review.as_ref())
+        .map(|hit| ItemId::of_issue(&hit.repo, hit.n))
+        .collect();
+    begin
+        .reviews
+        .iter()
+        .filter(|(item, _)| !listed.contains(item))
+        .cloned()
+        .collect()
 }
 
 /// The Reviews batch's scope after a probe: its search's `hits`, and each PR of the last scope

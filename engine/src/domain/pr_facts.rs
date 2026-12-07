@@ -394,14 +394,16 @@ pub struct Review {
     pub body: String,
 }
 
-/// The user's own latest review of a PR, as read: its state (a `Pending` or `Dismissed` one too)
-/// and the full oid it is on.
+/// The user's own latest review of a PR, as read: its state (a `Pending` or `Dismissed` one too),
+/// the full oid it is on and when it was submitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyReview {
     /// What it says.
     pub state: ReviewState,
     /// The full oid of the commit it reviewed.
     pub commit: String,
+    /// When it was submitted; none while pending.
+    pub submitted_at: Option<Timestamp>,
 }
 
 /// A commit by its oid.
@@ -1595,6 +1597,7 @@ fn my_review_of(node: &PullRequestNode, me: Option<&str>) -> Option<MyReview> {
     Some(MyReview {
         state: review.state,
         commit: review.commit.as_ref()?.oid.clone(),
+        submitted_at: review.submitted_at.clone(),
     })
 }
 

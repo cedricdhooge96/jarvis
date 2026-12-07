@@ -2503,6 +2503,10 @@ pub struct Begin {
     /// the Run carries it as it is (Task 12). Empty for a new Run, and for a Run resumed before its
     /// Board commit, whose board drops what it does not name.
     pub watched: Vec<IssueKey>,
+    /// The review items of the resumed batch that have not ended, each with its PR's number: one
+    /// the resumed read does not list counts as missed once, so a request taken back while the
+    /// engine was down is withdrawn at one more complete read. Empty for a new batch.
+    pub reviews: Vec<(ItemId, u32)>,
 }
 
 /// Why the store's batch is not resumed after a restart.
@@ -2770,6 +2774,7 @@ fn take_doc(
                     rated,
                     resumed: false,
                     watched: Vec::new(),
+                    reviews: Vec::new(),
                 },
             })
         }
@@ -13038,12 +13043,26 @@ pub(crate) fn resume(state: &HudState) -> Result<Begin, NotResumed> {
     } else {
         Vec::new()
     };
+    let reviews = if run.boarded {
+        state
+            .items
+            .iter()
+            .filter(|(_, item)| {
+                crate::domain::review_items::is_review_item(item)
+                    && !matches!(item.class, Class::Done | Class::Skipped)
+            })
+            .filter_map(|(id, item)| Some((id.clone(), item.pr.as_ref()?.number)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Begin {
         batch: run.id.clone(),
         scope: run.source.clone(),
         rated: rated_hashes(state),
         resumed: run.boarded,
         watched,
+        reviews,
     })
 }
 

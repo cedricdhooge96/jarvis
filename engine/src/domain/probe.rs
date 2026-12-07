@@ -167,6 +167,19 @@ impl BoardProbe {
         self.0.extend(missed);
     }
 
+    /// Adds a review line marked missed for review item `item` (PR `number`) when this read
+    /// does not list it: the stored item a resumed read lacks counts as missed once, so one
+    /// more complete miss puts it in the gone lines.
+    pub(crate) fn missed_review(&mut self, item: ItemId, number: u32) {
+        self.0
+            .entry(ProbeKey::Review { item, number })
+            .or_insert(ProbeLine {
+                status: None,
+                updated_at: None,
+                missed: true,
+            });
+    }
+
     /// Takes the review lines of `last` in place of this probe's: a read that does not
     /// search (the PR lines alone) keeps what the last search saw.
     pub(crate) fn keep_reviews(&mut self, last: &Self) {

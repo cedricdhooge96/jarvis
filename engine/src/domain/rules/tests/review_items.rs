@@ -81,6 +81,14 @@ fn read_pr(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, read: PrRead) 
 /// An open read with the user's (`dev-a`, the case's login) own latest review `state` on
 /// `commit` (none: no review of theirs).
 fn read_with_mine(state: Option<&str>, commit: &str) -> PrRead {
+    read_with_mine_at(state, commit, SUBMITTED)
+}
+
+/// When [`read_with_mine`]'s review was submitted: an hour before [`NOW`].
+const SUBMITTED: &str = "2026-11-01T11:00:00.000Z";
+
+/// [`read_with_mine`] with the review submitted at `submitted`.
+fn read_with_mine_at(state: Option<&str>, commit: &str, submitted: &str) -> PrRead {
     read_of_edited_case("ready to merge", |pr| {
         if let Some(state) = state {
             pr["latestReviews"]["nodes"]
@@ -88,7 +96,7 @@ fn read_with_mine(state: Option<&str>, commit: &str) -> PrRead {
                 .unwrap()
                 .push(json!({
                     "state": state,
-                    "submittedAt": "2026-11-01T11:00:00Z",
+                    "submittedAt": submitted,
                     "author": {"login": "dev-a", "__typename": "User", "id": "U_dev_a"},
                     "commit": {"oid": commit},
                 }));
@@ -275,7 +283,7 @@ fn a_review_sent_on_github_is_taken_as_the_verdict() {
         Some(SentVerdict {
             event: ReviewEvent::Approve,
             commit: HEAD.to_owned(),
-            at: now(),
+            at: at(SUBMITTED),
             on_github: true,
         })
     );
@@ -290,12 +298,8 @@ fn a_review_sent_on_github_is_taken_as_the_verdict() {
     // A newer review on another commit replaces it.
     let mut newer = again.clone();
     review_mut(&mut newer).verdict.as_mut().unwrap().commit = OLDER.to_owned();
-    let patch = read_pr(
-        &newer,
-        &inbox,
-        read_with_mine(Some("CHANGES_REQUESTED"), HEAD),
-    )
-    .unwrap();
+    let later = read_with_mine_at(Some("CHANGES_REQUESTED"), HEAD, NOW);
+    let patch = read_pr(&newer, &inbox, later).unwrap();
     let review = review_of(patch.state.as_ref().unwrap()).clone();
     assert_eq!(
         review
@@ -378,4 +382,66 @@ fn a_review_item_is_never_rated() {
         &[],
         &item_id(REVIEW)
     ));
+}
+
+/// Fix round 1: a newer review on the same commit with another event is the verdict too: the
+/// user commented, then approved on GitHub.
+#[test]
+fn a_later_approval_on_the_same_commit_replaces_a_comment() {
+    let (mut state, inbox) = reviews_batch();
+    review_mut(&mut state).verdict = Some(SentVerdict {
+        event: ReviewEvent::Comment,
+        commit: HEAD.to_owned(),
+        at: at(SUBMITTED),
+        on_github: true,
+    });
+
+    let read = read_with_mine_at(Some("APPROVED"), HEAD, NOW);
+    let patch = read_pr(&state, &inbox, read).unwrap();
+
+    let verdict = review_of(patch.state.as_ref().unwrap())
+        .verdict
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (verdict.event, verdict.commit),
+        (ReviewEvent::Approve, HEAD.to_owned())
+    );
+}
+
+/// Fix round 1: a review older than the verdict (a lagging read) never replaces it, and writes
+/// no "reviewed on GitHub" line.
+#[test]
+fn an_older_review_than_the_verdict_keeps_it() {
+    let (mut state, inbox) = reviews_batch();
+    let sent = SentVerdict {
+        event: ReviewEvent::RequestChanges,
+        commit: HEAD.to_owned(),
+        at: now(),
+        on_github: false,
+    };
+    review_mut(&mut state).verdict = Some(sent.clone());
+
+    let patch = read_pr(&state, &inbox, read_with_mine(Some("COMMENTED"), OLDER));
+
+    let next = patch.and_then(|patch| patch.state).unwrap_or(state);
+    assert_eq!(review_of(&next).verdict, Some(sent));
+    assert_eq!(lines_of(&next, REVIEW, REVIEWED_ON_GITHUB), 0);
+}
+
+/// Fix round 1: a read with no login cannot tell the user's review: an unlisted item is not
+/// withdrawn on it (fail closed).
+#[test]
+fn with_no_login_an_unlisted_item_is_not_withdrawn() {
+    let (state, inbox) = reviews_batch();
+    let unlisted = changed(&state, &inbox, left_the_rows(true)).state.unwrap();
+    let PrRead::Open(mut facts) = read_with_mine(None, HEAD) else {
+        panic!("an open read");
+    };
+    facts.me = None;
+
+    let patch = read_pr(&unlisted, &inbox, PrRead::Open(facts));
+
+    let next = patch.and_then(|patch| patch.state).unwrap_or(unlisted);
+    assert_eq!(next.items[&item_id(REVIEW)].class, Class::InReview);
 }
