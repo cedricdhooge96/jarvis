@@ -290,6 +290,7 @@ pub(super) fn change(rows: Vec<Row>) -> BoardChange {
         gone: BTreeMap::new(),
         holds: Vec::new(),
         changed: std::collections::BTreeSet::new(),
+        unlisted: std::collections::BTreeSet::new(),
     }
 }
 

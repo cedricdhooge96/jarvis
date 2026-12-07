@@ -11,8 +11,10 @@
 //! [`ProbeKey::Review`], its head and draft state, never an `updatedAt`. A line one complete read
 //! does not list stays in the baseline for one more ([`BoardProbe::keep_missed_reviews`]), so
 //! only a second miss in a row is in [`ReviewLines::gone`]: a lagging search index withdraws
-//! nothing. A PR that left the search after the user's verdict and comes back is a new request
-//! ([`listed_again`]).
+//! nothing. Those gone lines are the change's `unlisted` ([`BoardChange::unlisted`]): a review
+//! item is read as a PR, never through [`gone_as`], which reads issues. A draft PR is still
+//! listed, so a PR back to draft is never gone. A PR that left the search after the user's
+//! verdict and comes back is a new request ([`listed_again`]).
 //!
 //! What a change commits is `rules`'; [`BoardChange`] is the poll's reaction, as data.
 
@@ -527,6 +529,10 @@ pub struct BoardChange {
     /// The Items whose probe line changed (the diff's `changed`): a failed rating is paid
     /// again only for one of these (Ruling B-T10g).
     pub changed: BTreeSet<ItemId>,
+    /// The review items whose PR the review search no longer lists (the review lines' `gone`:
+    /// a second complete read in a row missed it). A draft PR has no row but is still listed,
+    /// so it is not here.
+    pub unlisted: BTreeSet<ItemId>,
 }
 
 #[cfg(test)]
@@ -1059,6 +1065,25 @@ mod tests {
             drafted.draft = true;
             let diff = probe_diff(&listed, &read(&listed, &[drafted]));
             assert_eq!(diff.reviews.changed, [id()]);
+        }
+
+        /// The maintainer's point 5: a PR back to draft loses its row, but the search still
+        /// lists it, so no read puts it in the gone lines and its item is never unlisted.
+        #[test]
+        fn a_pr_back_to_draft_is_never_gone() {
+            let listed = listing(&[hit(HEAD)]);
+            let mut drafted = hit(HEAD);
+            drafted.draft = true;
+            let first = read(&listed, std::slice::from_ref(&drafted));
+            let second = read(&first, std::slice::from_ref(&drafted));
+            assert_eq!(
+                probe_diff(&listed, &first).reviews.gone,
+                Vec::<ItemId>::new()
+            );
+            assert_eq!(
+                probe_diff(&first, &second).reviews.gone,
+                Vec::<ItemId>::new()
+            );
         }
 
         /// The user's verdict drops the request and the PR leaves the search; a new request

@@ -103,6 +103,8 @@ mod reconcile;
 mod results_and_commands;
 mod resume;
 mod review;
+/// Review desk Task 4: a review item lives by its PR, not by the search.
+mod review_items;
 /// Review desk Task 3b: the Reviews batch's close.
 mod reviews_batch;
 mod start_and_board;

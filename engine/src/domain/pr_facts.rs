@@ -33,6 +33,10 @@
 //! reads with zero checks tell "CI did not start" from "no CI"; `PrFacts::ci_on_reopen` names
 //! those of them a reopen runs, so Jarvis starts CI by a close and reopen only where it helps
 //! (`domain::ci_start`).
+//!
+//! The Review desk: the user's own latest review of the PR (`PrFacts::my_review`, [`MyReview`]),
+//! read from the same latest reviews by the token's login, is what a review item takes as its
+//! verdict and its approved head (`review_items::take_my_review`).
 
 use std::collections::BTreeMap;
 
@@ -388,6 +392,16 @@ pub struct Review {
     /// before the field.
     #[serde(default)]
     pub body: String,
+}
+
+/// The user's own latest review of a PR, as read: its state (a `Pending` or `Dismissed` one too)
+/// and the full oid it is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MyReview {
+    /// What it says.
+    pub state: ReviewState,
+    /// The full oid of the commit it reviewed.
+    pub commit: String,
 }
 
 /// A commit by its oid.
@@ -759,6 +773,9 @@ pub struct PrFacts {
     /// and then the follow sends no fix (Global Constraints: `NO_LOGIN`).
     #[serde(skip)]
     pub me: Option<String>,
+    /// The user's own latest review (the Review desk); none with no review of `me`, or no login.
+    #[serde(skip)]
+    pub my_review: Option<MyReview>,
     /// The branch the PR goes onto: a conflict round merges it in (P1 Task 11).
     #[serde(skip)]
     pub base: String,
@@ -1561,7 +1578,24 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         failing_checks: checks.failing,
         last_comments: threads.last_comments,
         bots_not_reviewed: bots_not_reviewed(node),
+        my_review: my_review_of(node, me),
     }
+}
+
+/// The latest review of `me` on the PR. A review GitHub names no commit of reads as none: a
+/// verdict and an approval must name the exact commit they hold at.
+fn my_review_of(node: &PullRequestNode, me: Option<&str>) -> Option<MyReview> {
+    let me = me?;
+    let review = node.latest_reviews.nodes.iter().find(|review| {
+        review
+            .author
+            .as_ref()
+            .is_some_and(|author| author.login == me)
+    })?;
+    Some(MyReview {
+        state: review.state,
+        commit: review.commit.as_ref()?.oid.clone(),
+    })
 }
 
 /// The bots' `COMMENTED` reviews with a text that opened no thread (fact F5: a bot that could
@@ -1972,6 +2006,10 @@ mod tests {
                 "headRepo": facts.head_repo.as_ref().map(RepoName::as_str),
                 "newestReviewAt": facts.newest_review_at,
                 "reviewByBotsOnly": facts.review_by_bots_only,
+                "myReview": facts.my_review.as_ref().map(|mine| json!({
+                    "state": format!("{:?}", mine.state),
+                    "commit": mine.commit,
+                })),
             }),
             PrRead::Merged { merged_at, closes } => {
                 json!({"closes": keys(closes), "mergedAt": merged_at})

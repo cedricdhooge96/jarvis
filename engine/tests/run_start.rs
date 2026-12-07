@@ -695,3 +695,38 @@ fn source_of(scope: &Value) -> Value {
     }
     source
 }
+
+/// Review desk Task 4 (Review Focus 2): the start step's read of the Reviews batch (made in the
+/// store: every reviews `newBatch` is refused until Task 6a) makes the review item of
+/// acme/api#482 and reads no issue of it: its number is a PR's.
+#[test]
+fn the_start_step_reads_no_review_item_as_an_issue() {
+    let site = Site::new();
+    let fake = fake();
+    common::serve_reviews(&site, &fake);
+    let mut engine = in_process::serve(&site, &fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    drop(engine);
+    common::make_b1_the_reviews_batch(&site);
+    let from = fake.requests().len();
+
+    let mut engine = in_process::serve(&site, &fake);
+    let read = engine.until(|frame| common::item(frame, "acme-api-482")["class"] == "in-review");
+
+    assert_eq!(common::item(&read, "acme-api-482")["batch"], "b1");
+    let asked = |operation: &str| {
+        fake.requests()
+            .iter()
+            .skip(from)
+            .any(|request| common::asks_for(request, operation, 482))
+    };
+    assert!(!asked("ReadIssues"), "no issue read");
+    assert!(!asked("ReadRatingFacts"), "no rating facts read");
+    assert!(
+        fake.requests()[..from]
+            .iter()
+            .any(|request| common::asks_for(request, "ReadIssues", 17)),
+        "the board's batch before read its issues so"
+    );
+}

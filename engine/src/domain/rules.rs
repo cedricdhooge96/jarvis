@@ -3676,11 +3676,9 @@ pub(crate) fn pr_reads(state: &HudState) -> Vec<Work> {
 /// its head with zero checks writes its line, and where CI did not start Jarvis starts it once
 /// or asks the CI card ([`zero_checks_read_twice`], [`ci_waits`], issue #152), which also asks an
 /// approved PR that waited on CI for over an hour; a `Closed` read while Jarvis's start of CI
-/// goes is its own close, dropped ([`ci_start_goes`]).
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per PR read, each a call or the lines it writes"
-)]
+/// goes is its own close, dropped ([`ci_start_goes`]). A review item's read goes through its own
+/// rule first (`review_items::read`, the Review desk): the user's review on GitHub taken, and its
+/// end by its PR; the follow reads what stays.
 fn pr_read(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
@@ -3734,6 +3732,36 @@ fn pr_read(
             });
         }
     };
+    match review_items::read((state, inbox), id, read, ctx) {
+        review_items::ReviewRead::Ends(patch) => Some(patch),
+        review_items::ReviewRead::Took(taken) => {
+            match followed_pr_read(&taken, inbox, id, number, read, ctx) {
+                Some(mut patch) => {
+                    patch.state.get_or_insert(taken);
+                    Some(patch)
+                }
+                None => Some(Patch {
+                    state: Some(taken),
+                    ..Patch::default()
+                }),
+            }
+        }
+        review_items::ReviewRead::Goes => followed_pr_read(state, inbox, id, number, read, ctx),
+    }
+}
+
+/// [`pr_read`] of a read that came: the follow's part, after a review item's own.
+fn followed_pr_read(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+    number: u32,
+    read: &PrRead,
+    ctx: &WorkContext<'_>,
+) -> Option<Patch> {
+    let now = ctx.wake.now;
+    let was = state.items.get(id)?;
+    let began_at = state.workspace.began_at();
     if let PrRead::Merged { closes, .. } = read {
         return merged_read(state, inbox, id, number, closes, ctx);
     }
@@ -13093,7 +13121,13 @@ fn boarded(
                 item.next = Some(BOARD_READ_RETRY.to_owned());
             }
         }
-        (stops, ended) = end_gone(state, inbox, &mut first, &read.gone, ctx);
+        (stops, ended) = end_gone(
+            state,
+            inbox,
+            &mut first,
+            (&read.gone, &BTreeSet::new()),
+            ctx,
+        );
         (CarryMode::Live, first)
     } else {
         let first = carry(
@@ -14012,7 +14046,13 @@ fn changed(
     keep_what_the_run_wrote(state, inbox, &mut next, &change.rows);
     said_the_board_read(state, &mut next, &change.rows, now);
     follow_rows(state, &mut next, &change.rows, now);
-    let (stops, ended) = end_gone(state, inbox, &mut next, &change.gone, ctx);
+    let (stops, ended) = end_gone(
+        state,
+        inbox,
+        &mut next,
+        (&change.gone, &change.unlisted),
+        ctx,
+    );
     // An umbrella needs no start card (Ruling R37): its children are read at each change.
     let umbrellas = umbrella_reads(
         &next,
@@ -14346,7 +14386,7 @@ fn end_gone(
     state: &HudState,
     inbox: &BTreeMap<InboxId, InboxDoc>,
     next: &mut HudState,
-    gone: &BTreeMap<ItemId, GoneAs>,
+    (gone, unlisted): (&BTreeMap<ItemId, GoneAs>, &BTreeSet<ItemId>),
     ctx: &WorkContext<'_>,
 ) -> (Vec<Work>, BTreeMap<InboxId, InboxDoc>) {
     let now = ctx.wake.now;
@@ -14358,6 +14398,12 @@ fn end_gone(
             continue;
         }
         let mut item = was.clone();
+        // A review item lives by its PR: its PR's read ends it, never the search's rows.
+        if crate::domain::review_items::is_review_item(was) {
+            work.extend(review_items::left_the_search(id, &mut item, unlisted));
+            next.items.insert(id.clone(), item);
+            continue;
+        }
         // A merged issue leaves a `repo` or `list` probe (Ruling 3A-P3, as
         // `carry::awaits_merge_read` keeps a `done` row): an Item with a PR the Run reads keeps
         // its Class, PR and Worker, and the PR read decides.
@@ -14977,6 +15023,7 @@ pub(crate) mod if_fails;
 pub(crate) mod own_steps;
 pub(crate) mod pause;
 pub(crate) mod qa_decision;
+mod review_items;
 pub(crate) mod splits;
 #[cfg(test)]
 mod tests;

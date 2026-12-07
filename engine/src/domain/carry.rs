@@ -856,9 +856,12 @@ pub(crate) fn to_rate(state: &HudState, parked: &BTreeSet<ItemId>) -> Vec<Work> 
 }
 
 /// Whether `item` is one [`to_rate`] rates, the parked set aside: `todo`, `resume` or
-/// `in-review`, with no `tier`, no live Worker, and not waiting for its clone (P5-R38).
+/// `in-review`, with no `tier`, no live Worker, not waiting for its clone (P5-R38), and no
+/// review item.
 fn wants_a_rating(item: &Item) -> bool {
-    item.class.takes_a_rating()
+    // No token before Start: a review item is never rated (the Review desk's anti-goal 6).
+    !super::review_items::is_review_item(item)
+        && item.class.takes_a_rating()
         && item.tier.is_none()
         && !has_live_worker(item)
         // P5-R38: a rating needs the clone; the Item waits for it first.

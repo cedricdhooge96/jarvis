@@ -6,15 +6,29 @@
 //!
 //! Every head this module stores is the full oid: `Pr.head` keeps 12 characters, and an
 //! approval must name the exact commit it approves.
+//!
+//! A review item lives by its PR, not by the search (Task 4). The search's rows lacking it end
+//! nothing: the poller's second complete miss in a row marks it `unlisted` ([`unlist`]) and the
+//! rules read its PR once. Each read of its PR is the one source of its ends ([`review_end`]:
+//! merged, closed, or the request withdrawn with no review of the user) and of what the user
+//! sent on GitHub ([`take_my_review`], the one writer of `approved_head`). A PR read is never an
+//! issue read: the work layer reads no issue and no rating facts of a review item.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::change_facts::ChangeFacts;
+use super::pr_facts::{PrFacts, PrRead, ReviewState};
 use super::question::QaVerdict;
 use super::quick_read::QuickRead;
 use super::review_write::{PendingSend, ReviewEvent, ReviewThread};
-use super::{Item, QuestionId, RepoName, Timestamp};
+use super::{Class, Item, QuestionId, RepoName, Timestamp};
+
+/// The `next` and history line of a review item whose request went with no review of the user.
+pub(crate) const WITHDRAWN: &str = "review request withdrawn";
+
+/// The history line of a review the user sent on GitHub itself, taken as the item's verdict.
+pub(crate) const REVIEWED_ON_GITHUB: &str = "reviewed on GitHub";
 
 /// One PR of the review search, as read: what makes or refreshes a review item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,6 +289,92 @@ fn is_zero(value: &u32) -> bool {
 #[must_use]
 pub(crate) fn is_review_item(item: &Item) -> bool {
     item.requested_review.is_some()
+}
+
+/// How a review item ends, as one read of its PR says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReviewEnd {
+    /// The PR merged.
+    Merged,
+    /// The PR closed without a merge.
+    Closed,
+    /// The search no longer lists the PR, and the user never reviewed it: the request was
+    /// taken back.
+    Withdrawn,
+}
+
+/// How review item `item` ends at this `read` of its PR; none while it stays (also for an
+/// Item that is no review item). Read after [`take_my_review`], so a review the user sent on
+/// GitHub is a verdict by then and keeps the item.
+#[must_use]
+pub(crate) fn review_end(item: &Item, read: &PrRead) -> Option<ReviewEnd> {
+    let review = item.requested_review.as_ref()?;
+    match read {
+        PrRead::Merged { .. } => Some(ReviewEnd::Merged),
+        PrRead::Closed => Some(ReviewEnd::Closed),
+        PrRead::Open(facts) => {
+            (review.unlisted && facts.my_review.is_none() && review.verdict.is_none())
+                .then_some(ReviewEnd::Withdrawn)
+        }
+    }
+}
+
+/// Marks review item `item` as no longer listed by the search; true when that is new, so its
+/// PR is read once. An ended item is left as it is: nothing reads its PR any more.
+pub(crate) fn unlist(item: &mut Item) -> bool {
+    if matches!(item.class, Class::Done | Class::Skipped) {
+        return false;
+    }
+    let Some(review) = item.requested_review.as_mut() else {
+        return false;
+    };
+    !std::mem::replace(&mut review.unlisted, true)
+}
+
+/// Takes the user's own latest review in `facts` into review item `item`: a submitted review
+/// with no verdict yet, or on another commit than the verdict's, becomes the verdict (sent on
+/// GitHub, its line written); a pending one is none. `approved_head` holds only an approval of
+/// the head this read saw: a dismissed approval, or one of an older commit, clears it. The one
+/// writer of `approved_head`, so a merge never stands on an approval GitHub no longer shows.
+pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) {
+    let Some(review) = item.requested_review.as_mut() else {
+        return;
+    };
+    let mine = facts.my_review.as_ref();
+    let sent = mine.and_then(|mine| Some((event_of(mine.state)?, &mine.commit)));
+    let took = match sent {
+        Some((event, commit))
+            if review
+                .verdict
+                .as_ref()
+                .is_none_or(|verdict| verdict.commit != *commit) =>
+        {
+            review.verdict = Some(SentVerdict {
+                event,
+                commit: commit.clone(),
+                at: now.clone(),
+                on_github: true,
+            });
+            true
+        }
+        _ => false,
+    };
+    review.approved_head = mine
+        .filter(|mine| mine.state == ReviewState::Approved && mine.commit == facts.head_oid)
+        .map(|mine| mine.commit.clone());
+    if took {
+        item.add_line(now, REVIEWED_ON_GITHUB.to_owned());
+    }
+}
+
+/// The verdict a submitted review of the user says; none for one that is pending or dismissed.
+fn event_of(state: ReviewState) -> Option<ReviewEvent> {
+    match state {
+        ReviewState::Approved => Some(ReviewEvent::Approve),
+        ReviewState::ChangesRequested => Some(ReviewEvent::RequestChanges),
+        ReviewState::Commented => Some(ReviewEvent::Comment),
+        ReviewState::Pending | ReviewState::Dismissed => None,
+    }
 }
 
 #[cfg(test)]

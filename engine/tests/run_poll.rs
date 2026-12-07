@@ -4295,3 +4295,198 @@ fn a_gates_yes_at_the_reserve_reads_its_prs_at_once() {
     });
     assert_eq!(pulls_probes(&fake), 0, "no probe went out");
 }
+
+// Review desk Task 4: a review item lives by its PR, not by the search. The Reviews batch is
+// made in the store (`common::make_b1_the_reviews_batch`): every reviews `newBatch` is refused
+// until Task 6a. The fake's viewer is the stub `gh`'s login, so acme/api#482 asks the user.
+
+/// The review item of acme/api#482.
+const REVIEW: &str = "acme-api-482";
+
+/// The engine served again on a store whose batch `b1` is the Reviews batch, once the review
+/// item of acme/api#482 is in it, and the fake's request count then. The probes keep the
+/// fake's own pace (no early reset): seconds apart, so a test can act between two reads.
+fn reviews_served(site: &Site) -> (Engine, FakeGithub, usize) {
+    let fake = common::fake();
+    common::serve_reviews(site, &fake);
+    let mut engine = in_process::serve(site, &fake);
+    engine.start(START_ID);
+    engine.settled(START_ID);
+    drop(engine);
+    common::make_b1_the_reviews_batch(site);
+    let from = fake.requests().len();
+    let mut engine = in_process::serve(site, &fake);
+    engine.until(|frame| item(frame, REVIEW)["class"] == "in-review");
+    (engine, fake, from)
+}
+
+/// The review searches the fake answered since its request `from`.
+fn searches_since(fake: &FakeGithub, from: usize) -> usize {
+    fake.requests()
+        .iter()
+        .skip(from)
+        .filter(|request| {
+            request
+                .body
+                .as_ref()
+                .is_some_and(|body| body["operationName"] == "ReviewRequests")
+        })
+        .count()
+}
+
+/// Waits until the fake answered `searches` more review searches than at its request `from`,
+/// and a moment for the last one's answer to land.
+fn until_searches(fake: &FakeGithub, from: usize, searches: usize) {
+    let deadline = Instant::now() + WAIT;
+    while searches_since(fake, from) < searches {
+        assert!(
+            Instant::now() < deadline,
+            "timed out at {searches} searches"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    thread::sleep(Duration::from_millis(300));
+}
+
+/// Whether any request since `from` is `operation` about #482.
+fn asked_for_482(fake: &FakeGithub, from: usize, operation: &str) -> bool {
+    fake.requests()
+        .iter()
+        .skip(from)
+        .any(|request| common::asks_for(request, operation, 482))
+}
+
+/// The review item's engine-only review as the store holds it.
+fn stored_review(site: &Site) -> Value {
+    stored(site)["hud"]["items"][REVIEW]["requestedReview"].clone()
+}
+
+/// The search no longer asks the viewer for #482.
+fn request_dropped(node: &mut Value) {
+    node["reviewRequests"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|request| request["requestedReviewer"]["login"] != common::ME);
+}
+
+/// Review Focus 2: a review item's number is a PR's. The poll, its reactions and its PR reads
+/// read no issue of acme/api#482.
+#[test]
+fn the_poll_reads_no_review_item_as_an_issue() {
+    let site = Site::new();
+    let (engine, fake, from) = reviews_served(&site);
+    let now = fake.requests().len();
+    // A push moves the search's line: the poll reacts to a change of the review item.
+    common::change_review(&site, &fake, 482, |node| {
+        node["headRefOid"] = json!("4828282828282828282828282828282828282828");
+    });
+    until_searches(&fake, now, 3);
+
+    assert!(!asked_for_482(&fake, from, "ReadIssues"), "no issue read");
+    assert!(asked_for_482(&fake, from, "PrFacts"), "read as a PR");
+    drop(engine);
+}
+
+/// No token before Start (F10): a review item is never rated, so no rating facts of it are read.
+#[test]
+fn no_rating_facts_read_for_a_review_item() {
+    let site = Site::new();
+    let (mut engine, fake, from) = reviews_served(&site);
+    until_searches(&fake, from, 3);
+
+    assert!(!asked_for_482(&fake, from, "ReadRatingFacts"));
+    assert!(
+        item(&engine.current(), REVIEW)["tier"].is_null(),
+        "not rated"
+    );
+}
+
+/// A search can miss a PR once (its index lags): the item stays as it was, not unlisted and
+/// its PR not read for it, and the PR listed again is the same request.
+#[test]
+fn one_missing_read_withdraws_nothing() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+    let from = fake.requests().len();
+    until_searches(&fake, from, 1);
+
+    let before = fake.requests().len();
+    common::change_review(&site, &fake, 482, request_dropped);
+    until_searches(&fake, before, 1);
+    let recorded = testkit::github::reviews_fixtures_dir().join("pulls-acme-api.graphql.json");
+    fs::copy(&recorded, site.path("pulls-acme-api.graphql.json")).unwrap();
+    fake.serve_file(&site.path("pulls-acme-api.graphql.json"))
+        .unwrap();
+    let back = fake.requests().len();
+    until_searches(&fake, back, 2);
+
+    let now = engine.current();
+    assert_eq!(item(&now, REVIEW)["class"], "in-review");
+    assert!(
+        !history(&now, REVIEW).contains(&"review request withdrawn".to_owned()),
+        "{:?}",
+        history(&now, REVIEW)
+    );
+    let review = stored_review(&site);
+    assert!(review.get("unlisted").is_none(), "{review}");
+    assert!(review.get("request").is_none(), "{review}");
+}
+
+/// A read that fails is no miss: after one complete read that did not list the PR, failed
+/// searches withdraw nothing and unlist nothing.
+#[test]
+fn an_incomplete_read_withdraws_nothing() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+    let from = fake.requests().len();
+    until_searches(&fake, from, 1);
+
+    let before = fake.requests().len();
+    common::change_review(&site, &fake, 482, request_dropped);
+    until_searches(&fake, before, 1);
+    fake.fail_on("ReviewRequests", 422, r#"{"message": "Validation Failed"}"#);
+    let failing = fake.requests().len();
+    until_searches(&fake, failing, 2);
+
+    let now = engine.current();
+    assert_eq!(item(&now, REVIEW)["class"], "in-review");
+    assert!(
+        !history(&now, REVIEW).contains(&"review request withdrawn".to_owned()),
+        "{:?}",
+        history(&now, REVIEW)
+    );
+    assert!(stored_review(&site).get("unlisted").is_none());
+}
+
+/// The other side of the two above: two complete reads in a row that do not list the PR read
+/// it once, and with no review of the user on it the request was withdrawn.
+#[test]
+fn a_request_gone_for_two_reads_is_withdrawn() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+
+    common::change_review(&site, &fake, 482, request_dropped);
+    let ended = engine.until(|frame| item(frame, REVIEW)["class"] == "skipped");
+
+    assert_eq!(item(&ended, REVIEW)["next"], "review request withdrawn");
+    assert_eq!(fake.mutations(), Vec::<Value>::new(), "no write");
+}
+
+/// The user reviewed on GitHub: the review drops the request and the PR leaves the search. The
+/// PR read takes that review as the verdict, its approved head too, and the item stays.
+#[test]
+fn a_review_sent_on_github_keeps_the_item_as_its_verdict() {
+    let site = Site::new();
+    let (mut engine, fake, _) = reviews_served(&site);
+
+    fake.add_review("acme/api", 482, common::ME, "APPROVED")
+        .unwrap();
+    let taken =
+        engine.until(|frame| item(frame, REVIEW)["requestedReview"]["verdict"]["onGithub"] == true);
+
+    let review = &item(&taken, REVIEW)["requestedReview"];
+    assert_eq!(review["verdict"]["event"], "approve");
+    assert_eq!(review["approvedHead"], review["head"]);
+    assert_eq!(item(&taken, REVIEW)["class"], "in-review");
+    assert!(history(&taken, REVIEW).contains(&"reviewed on GitHub".to_owned()));
+}

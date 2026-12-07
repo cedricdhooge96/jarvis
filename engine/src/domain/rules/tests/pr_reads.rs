@@ -4798,7 +4798,7 @@ fn a_cherry_pick_item_whose_issue_left_the_probe_stays() {
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
     let (work, _) = in_agents_context(|ctx| {
-        crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx)
+        crate::domain::rules::end_gone(&state, &inbox, &mut next, (&gone, &BTreeSet::new()), ctx)
     });
 
     assert_eq!(work, Vec::<Work>::new());
@@ -4819,7 +4819,9 @@ fn a_blocked_cherry_pick_whose_issue_left_the_probe_stays() {
     };
     let gone = BTreeMap::from([(item_id("acme-demo-15"), GoneAs::Done)]);
 
-    in_agents_context(|ctx| crate::domain::rules::end_gone(&state, &inbox, &mut next, &gone, ctx));
+    in_agents_context(|ctx| {
+        crate::domain::rules::end_gone(&state, &inbox, &mut next, (&gone, &BTreeSet::new()), ctx)
+    });
 
     let kept = item_of(&next);
     assert_eq!(kept.class, Class::Blocked);

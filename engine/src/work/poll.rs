@@ -19,7 +19,10 @@
 //! A Reviews batch's probe is its search (the Review desk): its reaction takes the probe's hits
 //! as the scope, reads no issue, and keeps the row of a PR one read missed. A review line one
 //! complete read does not list stays in the baseline for one more (`keep_missed_reviews`), and
-//! a read of the PR lines alone keeps the last search's lines.
+//! a read of the PR lines alone keeps the last search's lines. A review item is read as a PR,
+//! never as an issue: no issue read and no rating facts read reach it (its `key_of` is none), and
+//! a review line gone from the search is the change's `unlisted`, never a `gone_as`, which reads
+//! issues.
 //!
 //! Between probes it does the work the Run hands it on its channel ([`PollWork`]: the read
 //! of a Research Item's issue comments, its report comment and its issues, the claim before a first start
@@ -2519,6 +2522,7 @@ impl Poll {
                 .iter()
                 .map(|key| ItemId::of_issue(&key.repo, key.number))
                 .collect(),
+            unlisted: diff.reviews.gone.iter().cloned().collect(),
         })
     }
 
