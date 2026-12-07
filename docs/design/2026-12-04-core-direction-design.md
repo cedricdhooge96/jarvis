@@ -57,6 +57,9 @@ more explanation so that the person learns.
    - **QA,** mostly automated. It is the last look at what was built.
    - **The merge.** It can be automatic when your rules are met.
 
+   > **Replaced in part (2026-12-07).** For a review item, the Review decision is a sixth
+   > moment. See `2026-12-07-review-desk-design.md` §6.
+
    Everything else about an item, Jarvis handles and reports. Some cards belong to a batch, a
    repository or a machine, not to an item (§5 P4): the sprint's START card (user, approved
    on 2026-12-04), consent for a repository, and the resource card.
@@ -469,11 +472,18 @@ It never stores the status itself.
   - Design.
   - QA.
   - Merge.
+
+  > **Replaced in part (2026-12-07).** Review is a sixth card kind, for review items only. See
+  > `2026-12-07-review-desk-design.md` §6.
+
 - **Per batch, repository or machine, there are three more (call):**
   - **START,** for a sprint or another set that Jarvis picked (P3).
   - **Consent,** for a repository that only an issue connected, or a setup row that AI
     proposed (below).
   - **The resource card** (PR).
+
+  > **Replaced in part (2026-12-07).** The confirm card of the batch approval is a fourth
+  > batch-level kind. See `2026-12-07-review-desk-design.md` §6.
 
 **The feed (user, mock "What happened").** It shows everything else, with an undo where an
 undo makes sense.
@@ -573,6 +583,10 @@ Each setting's default stays today's behaviour until the purpose is proven (§8.
   - a PR that someone else opened.
 
   Each of them turns the item back into a Merge card that lists it.
+
+  > **Replaced in part (2026-12-07).** The last condition does not hold for a known dependency
+  > bot's PR, and only with the Merge step on Automatic in the repository's review-request
+  > flow. A teammate's PR still never counts as met. See `2026-12-07-review-desk-design.md` §6.
 
 ### P6. The voice setting, and any project out of the box
 

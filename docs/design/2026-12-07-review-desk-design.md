@@ -1,6 +1,8 @@
 # The Review desk: PRs that wait for your review, read by AI, approved in a fast lane
 
 Status: Draft, 2026-12-07. Brainstormed with the maintainer; waiting for the maintainer's approval.
+Updated on 2026-12-07 (Task 0 of the plan) with the plan's accepted changes: §5.1, §5.7, §5.9,
+§5.15 and §9, and without the share of one teammate in §1 and §4.
 Corrected on 2026-12-07 after a facts review and a consistency review against the code at
 commit 37ed1e4. Updated on 2026-12-07 with the maintainer's answers to four questions: a
 repository that Jarvis does not know, the deep review, TAKE OVER, and the Verdict step on
@@ -36,7 +38,6 @@ work. The evidence comes from their GitHub history (read on 2026-12-07):
   (1,338). The record does not say what the other 3 are.
 - **81 % are approvals with no text.**
 - **305 are approvals of bot PRs.** The user also merged 278 bot PRs.
-- **755 of the 1,036 reviews of people's PRs are for one teammate.**
 - **About 16 reviews a day** on the days the user reviews, mostly in morning batches. One
   morning held 52 reviews in 27 minutes.
 - **About 18 deep reviews in 3.5 months:** long reviews with findings, checks and inline
@@ -151,8 +152,7 @@ reuse, morning speed, safety, token cost, fit with the decisions).
 2. **The Review desk (score 48).** A second page beside the hive, built for the morning batch:
    a dense list grouped by risk, ticked low-risk rows, one press approves them, single-letter
    keys, a diff panel, and a DESK tile in the hive.
-   - For: the fastest morning; a read kept per head commit; a sort by author fits the one
-     teammate with 73 % of the people reviews.
+   - For: the fastest morning; a read kept per head commit.
    - Against: a second page and a route; a hive tile that is not an item; a phone swipe that
      writes; a wrong "low" from the model is approved unseen.
 3. **The review round (score 53).** A round card starts a mode that takes over the screen: a
@@ -277,9 +277,12 @@ second version (this design) takes most of their fixes.
     (`engine/src/domain/repo_setup.rs:791-800`, `rules.rs:2983-2986`). A confirmed Setup gates a
     start, not a rating (`engine/src/domain/dispatch.rs:1457`).
   - So for a review item, the rule changes (call): its repository connects only after Start on
-    the Reviews start card, so no token goes before the press (anti-goal 6). The setup card
-    comes before the repository's first read, once per new repository. Its rows stay TODO until
-    the user confirms the Setup, and no clone is made before that.
+    the Reviews start card, so no token goes before the press (anti-goal 6). The Setup read
+    needs a clone, so the order is: Start, the clone on the tied machine, the Setup read, the
+    setup card, the user's confirm, the quick read. Nothing runs before Start. The setup card
+    comes once per new repository. Its rows stay TODO until the user confirms the Setup, and
+    no quick read runs before that. (Changed in Task 0 of the plan: an earlier text said that no
+    clone is made before the confirm. The Setup read cannot run without a clone.)
 - **Trade-off (call):** the chip alone reads nothing, so a morning costs one more press than
   "open the chip and the reads start". In return, the trigger is one fact that the engine sees.
 
@@ -421,10 +424,12 @@ all the rules.
 - **What it runs (user):** the repository's existing step-9 reviewers on the PR's head commit,
   then the repository's checks. The dev server and a QA run start only when the user asks for
   QA (call: a "Run QA" press on the draft, not a setting).
-  - The reviewers are the Setup's `review` row (`ReviewSetup::runs`,
-    `engine/src/domain/review.rs:175`): the Claude reviewer (one read-only `claude -p`) and the
-    command reviewers (codex, gemini or a typed command). A PR bot such as Copilot does not run:
-    it acts on GitHub by itself.
+  - The reviewers are the repository's Feature flow's step 9, with its layered options
+    (reviewers, blocks on). Protocol 10 moved the Setup's `review` row into the flows. The
+    reviewers are the Claude reviewer (one read-only `claude -p`) and the command reviewers
+    (codex, gemini or a typed command). A PR bot such as Copilot does not run: it acts on
+    GitHub by itself. The Review request flow has no step 9, so the deep review reads the
+    options of the Feature flow. (Changed in Task 0 of the plan.)
   - The run is today's `work::review::run_review` (`engine/src/work/review.rs:124`) with its
     prompt, its findings (`FINDING` lines, `review::merge`), its retries and its cost cap.
   - The checks are today's Checks step run (`engine/src/work/checks.rs`, `checks::commands_for`).
@@ -509,14 +514,16 @@ all the rules.
 
 ### 5.9 The hive
 
-- **A review item has no hive cell (call).** The Reviews chip, the start card and the desk rows
-  carry it. This is a new rule for an open batch: today only items of a closed batch have no
-  cell.
-- **A taken-over bot PR becomes a hive item to follow up (user).** It leaves the Reviews batch
-  and becomes a loose item (call: this move is new). The loose-item start card and its gate do
-  not fire for it: it has started already. Its cell uses the existing words, for example
-  WORKING · FIXING (`ui/src/model/cell.ts:124`). The Reviews report still counts it as taken
-  over, from the item history.
+- **A review item has no hive cell (call), except a taken-over item (below).** The Reviews
+  chip, the start card and the desk rows carry it. This is a new rule for an open batch: today
+  only items of a closed batch have no cell.
+- **A taken-over bot PR becomes a hive item to follow up (user).** It stays in the Reviews
+  batch and gets a hive cell (call, changed in Task 0 of the plan: an earlier text moved it out
+  as a loose item). The cell shows in the hive under All, and under the Reviews chip the item is
+  a desk row with the cell's words. Staying in the batch keeps its round, its report count and
+  its reads with no new move and no loose reader for a PR. Its cell uses the existing words,
+  for example WORKING · FIXING (`ui/src/model/cell.ts:124`). The Reviews report counts it as
+  taken over, from the item history.
 - **The words of a review item (call),** shown on the desk rows:
   - TODO before the read, and TODO · READING during it, as a rating reads TODO · RATING… today
     (`cell.ts:258`). The sub-word READING is new.
@@ -592,7 +599,7 @@ all the rules.
 - **An item ends (call)** when its PR merges or closes, or when the review request is
   withdrawn before the user reviewed (§7.1), or when the user skips it. A team request that
   another member met before the user reviewed is a withdrawn request for this rule. A
-  taken-over item ends as any loose item ends.
+  taken-over item ends when its PR merges or closes, as a followed PR does.
 - **A round (call)** is the time from a start card's Start to the moment when no review item of
   that start waits on the user. Items that wait on others do not hold it open.
 - **The round summary (call)** is the report of the Reviews batch, for example "14 approved,
@@ -654,10 +661,10 @@ all the rules.
   item that left the search (§7.1).
 - The round: its end rule, the new outcomes, the report at the end of a round, and counts per
   round (§5.13).
-- A move that takes a taken-over item out of its batch, as a loose item.
-- For a review item, the repository connects only after Start, the setup card comes before
-  its first read, and no read and no clone run before the Setup is confirmed. No Setup proof
-  for a repository the user only reviews (§5.1).
+- A hive cell for a taken-over item that stays in the Reviews batch (§5.9).
+- For a review item, the repository connects only after Start: the clone, the Setup read and
+  the setup card come after Start and before the first quick read, and no quick read runs
+  before the Setup is confirmed. No Setup proof for a repository the user only reviews (§5.1).
 - The deep review (§5.7): its press on the Review card and its work order on a review item; a
   worktree at the head of a PR that Jarvis does not own; a diff against the PR's base branch;
   a run of the reviewers whose findings go into a draft, not into a fix round; the draft kept
@@ -757,7 +764,7 @@ The maintainer accepted these five proposals:
 4. **The wording in §6 stands:** three earlier rules and one goal are replaced, for the fast lane,
    for known dependency bots' PRs and for review items only.
 5. **Before the repository goes public,** §1 drops the share of one teammate. The other figures
-   stay.
+   stay. (Done in Task 0 of the plan: §1 and §4 no longer give the share.)
 
 No question is open.
 
@@ -771,6 +778,12 @@ No question is open.
   test-only diff (§7.6).
 - How often the source polls GitHub, within the existing poll of a growing batch.
 - The exact words of each line and card, within the voice setting (core direction P6).
-- The order of the plan's tasks, beyond: the source and items first, then the reads, then the
-  Review card, then the deep review, then the fast lane and its confirm, then take over and the
-  bot merge rule.
+- The order of the plan's tasks. The plan (`docs/plans/2026-12-07-review-desk-plan.md`) sets
+  it, with two changes from this design's first order (Task 0 of the plan):
+  - The source and items come first, and the Review request flow kind comes right after the
+    source, so the later tasks run on the right flow.
+  - The fast lane and its confirm come before the deep review, because the lane is the daily
+    use and the deep review is rare (about 18 in 3.5 months). Then come take over and the bot
+    merge rule. The safe half of the bot merge rule (a teammate's PR never merges by itself,
+    and no fix, push or CI start on a review item that was not taken over) lands before any
+    approval can be sent.
