@@ -1128,3 +1128,48 @@ fn an_ended_review_item_drops_its_pr_ref() {
     let patch = read_pr(&state, &keeping, read_of_case("merged")).unwrap();
     assert!(patch.work.contains(&drop_ref()), "kept: {:?}", patch.work);
 }
+
+/// Task 9 fix round 1: a taken-over item's merge goes through the merge's follow-up (Task 18),
+/// not the review item's end: its clean up deletes the PR ref too, with "Keep worktrees after
+/// merge" on or off.
+#[test]
+fn a_taken_over_items_merge_clean_up_drops_its_pr_ref() {
+    let (mut state, inbox) = reviews_batch();
+    started(&mut state);
+    review_mut(&mut state).taken_over = Some(crate::domain::review_items::TakeOver {
+        at: now(),
+        head: HEAD.to_owned(),
+        issue: None,
+    });
+    let mut keeping = inbox.clone();
+    keeping.insert(
+        id("1793534400600-settings-keep"),
+        serde_json::from_value(json!({
+            "kind": "settings", "keepWorktrees": true, "at": NOW, "doneAt": NOW, "note": null
+        }))
+        .unwrap(),
+    );
+    let at = now();
+    let ctx = WorkContext {
+        wake: Wake { now: &at },
+        clones: &[],
+        write_guard: false,
+        ports: &crate::domain::dispatch::PortFacts::default(),
+        windows: None,
+        workspace: None,
+        machines: &[],
+        failed_clones: &[],
+        idle_sessions: &[],
+    };
+    for docs in [&inbox, &keeping] {
+        let mut item = state.items[&item_id(REVIEW)].clone();
+        let work = super::super::after_merge_clean_up(
+            (&state, docs),
+            &item_id(REVIEW),
+            &mut item,
+            None,
+            &ctx,
+        );
+        assert!(work.contains(&drop_ref()), "{work:?}");
+    }
+}

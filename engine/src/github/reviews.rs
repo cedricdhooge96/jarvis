@@ -304,7 +304,13 @@ struct WireCommit {
 struct Signature {
     is_valid: bool,
     was_signed_by_git_hub: bool,
+    #[serde(default)]
+    signer: Option<Viewer>,
 }
+
+/// The account GitHub signs with for a commit it made for its author (a bot's commit, a commit
+/// in the web page).
+const WEB_FLOW: &str = "web-flow";
 
 #[derive(Deserialize)]
 struct GitActor {
@@ -371,9 +377,14 @@ impl WireCommit {
             .author
             .and_then(|author| author.user)
             .map(|user| user.login);
-        let signed_by_github = self
-            .signature
-            .is_some_and(|signature| signature.is_valid && signature.was_signed_by_git_hub);
+        // Fail closed: a signature GitHub made with any other key is no GitHub signature.
+        let signed_by_github = self.signature.is_some_and(|signature| {
+            signature.is_valid
+                && signature.was_signed_by_git_hub
+                && signature
+                    .signer
+                    .is_some_and(|signer| signer.login == WEB_FLOW)
+        });
         PrCommit {
             message: self.message,
             signed_by_github_for: author_login.clone().filter(|_| signed_by_github),
@@ -472,5 +483,82 @@ mod tests {
             .collect();
 
         assert_eq!(numbers, [480, 75]);
+    }
+
+    // Task 9 fix round 1: the change facts read fails closed.
+
+    use super::{InputPr, PrInputRead};
+
+    /// A PR node of `ReviewPrInput` with one commit of `signature`, `labels_next` its labels'
+    /// `hasNextPage`, and one file of `change_type`.
+    fn input(
+        signature: &Value,
+        labels_next: bool,
+        change_type: &str,
+    ) -> Result<PrInputRead, String> {
+        let node = serde_json::json!({
+            "headRefOid": "48".repeat(20), "changedFiles": 1, "title": "Bump", "body": "",
+            "labels": {"pageInfo": {"hasNextPage": labels_next}, "nodes": [{"name": "dependencies"}]},
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                {"path": "package.json", "additions": 1, "deletions": 1, "changeType": change_type}
+            ]},
+            "prCommits": {"pageInfo": {"hasNextPage": false}, "nodes": [{"commit": {
+                "message": "Bump", "signature": signature,
+                "author": {"user": {"login": "dependabot[bot]"}}
+            }}]},
+            "commits": {"nodes": []}
+        });
+        serde_json::from_value::<InputPr>(node).unwrap().into_read()
+    }
+
+    fn signed_for(signature: &Value) -> Option<String> {
+        input(signature, false, "MODIFIED").unwrap().files.commits[0]
+            .signed_by_github_for
+            .clone()
+    }
+
+    #[test]
+    fn only_a_valid_web_flow_signature_is_signed_by_github() {
+        let signature = |valid: bool, by_github: bool, signer: Value| serde_json::json!({"isValid": valid, "wasSignedByGitHub": by_github, "signer": signer});
+        let web_flow = serde_json::json!({"login": "web-flow"});
+        assert_eq!(
+            signed_for(&signature(true, true, web_flow.clone())).as_deref(),
+            Some("dependabot[bot]")
+        );
+        assert_eq!(
+            signed_for(&signature(false, true, web_flow)),
+            None,
+            "not valid"
+        );
+        assert_eq!(
+            signed_for(&signature(
+                true,
+                true,
+                serde_json::json!({"login": "teammate-a"})
+            )),
+            None,
+            "another signer"
+        );
+        assert_eq!(
+            signed_for(&signature(true, true, Value::Null)),
+            None,
+            "no signer"
+        );
+        assert_eq!(signed_for(&Value::Null), None, "no signature");
+    }
+
+    #[test]
+    fn a_second_page_of_labels_is_an_error() {
+        let read = input(&Value::Null, true, "MODIFIED");
+        assert!(read.unwrap_err().starts_with("more labels than one page"));
+    }
+
+    #[test]
+    fn an_unknown_change_type_reads_as_a_rename() {
+        let read = input(&Value::Null, false, "TELEPORTED").unwrap();
+        assert_eq!(
+            read.files.files[0].change_type,
+            crate::domain::change_facts::ChangeType::Renamed
+        );
     }
 }

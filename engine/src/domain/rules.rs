@@ -4305,10 +4305,7 @@ fn ended_merge_clean_up(
     ctx: &WorkContext<'_>,
 ) -> Vec<Work> {
     if keeps_worktrees(inbox) {
-        let mut work =
-            after_merge_clean_up((state, inbox), id, item, state.workspace.began_at(), ctx);
-        work.extend(super::pr_ref::drop_work(id, item));
-        return work;
+        return after_merge_clean_up((state, inbox), id, item, state.workspace.began_at(), ctx);
     }
     skip_clean_up(state, id, item, ctx)
 }
@@ -4466,7 +4463,11 @@ fn after_merge_clean_up(
     } else {
         idle_session_stop(id, item)
     };
-    stop_live(id, item).or(idle).into_iter().collect()
+    let mut work: Vec<Work> = stop_live(id, item).or(idle).into_iter().collect();
+    // The end of every item passes here or through `merge_clean_up`: a review item's PR ref
+    // goes with it.
+    work.extend(super::pr_ref::drop_work(id, item));
+    work
 }
 
 /// The clean up after Item `id`'s last merge (spec §5.6: its PR's, or its cherry-pick PR's),
@@ -4491,7 +4492,11 @@ fn merge_clean_up(
         .filter(|work| !begun(item, work))
         .collect();
     let stop = stop_live(id, item);
-    clean_up_after(item, clean, others, stop, live, began_at, ctx)
+    let mut work = clean_up_after(item, clean, others, stop, live, began_at, ctx);
+    // The end of every item passes here or through `after_merge_clean_up`'s kept worktrees: a
+    // review item's PR ref goes with it.
+    work.extend(super::pr_ref::drop_work(id, item));
+    work
 }
 
 /// The clean up of a skipped Item `id` (P3 Task 6, P2's gap "no clean up for a skipped Item"),
@@ -4499,18 +4504,6 @@ fn merge_clean_up(
 /// each of its worktrees sent, so work that is not pushed asks Keep or Remove and the batch's
 /// report says truly what was left behind.
 pub(super) fn skip_clean_up(
-    state: &HudState,
-    id: &ItemId,
-    item: &mut Item,
-    ctx: &WorkContext<'_>,
-) -> Vec<Work> {
-    let mut work = skip_worktrees_clean_up(state, id, item, ctx);
-    work.extend(super::pr_ref::drop_work(id, item));
-    work
-}
-
-/// [`skip_clean_up`]'s worktrees and its Agent's stop.
-fn skip_worktrees_clean_up(
     state: &HudState,
     id: &ItemId,
     item: &mut Item,

@@ -362,8 +362,11 @@ impl Batches {
         let (serving_qa, qa_servers) = watch::channel(self.qa_servers(store.state()));
         let (wanting, starts) =
             watch::channel(crate::domain::dispatch::starts_wanted(store.state()));
-        let (wanting_reads, quick_reads) =
-            watch::channel(crate::domain::quick_read::reads_wanted(store.state()));
+        let (wanting_reads, quick_reads) = watch::channel(crate::domain::quick_read::reads_wanted(
+            store.state(),
+            store.inbox(),
+            &store.now(),
+        ));
         let (wanting_changes, change_reads) =
             watch::channel(crate::domain::quick_read::changes_wanted(store.state()));
         let (commands, received) = mpsc::unbounded_channel();
@@ -482,7 +485,7 @@ impl Batches {
                 &executor.starts,
                 crate::domain::dispatch::starts_wanted(state),
             );
-            tell_wanted_reads(executor, state);
+            tell_wanted_reads(executor, store);
         }
     }
 
@@ -622,7 +625,7 @@ impl Batches {
                     &executor.starts,
                     crate::domain::dispatch::starts_wanted(store.state()),
                 );
-                tell_wanted_reads(executor, store.state());
+                tell_wanted_reads(executor, store);
             }
             self.executor.as_ref().map(|executor| &executor.commands)
         } else {
@@ -1169,16 +1172,16 @@ fn worker_order(store: &Store, work: Work, write_guard: bool) -> Option<WorkComm
     order
 }
 
-/// Tells `executor` the Review desk's reads `state` still wants: a read sent before its commit
+/// Tells `executor` the Review desk's reads `store` still wants: a read sent before its commit
 /// told them would be dropped as unwanted.
-fn tell_wanted_reads(executor: &LiveExecutor, state: &HudState) {
+fn tell_wanted_reads(executor: &LiveExecutor, store: &Store) {
     tell_if_changed(
         &executor.quick_reads,
-        crate::domain::quick_read::reads_wanted(state),
+        crate::domain::quick_read::reads_wanted(store.state(), store.inbox(), &store.now()),
     );
     tell_if_changed(
         &executor.change_reads,
-        crate::domain::quick_read::changes_wanted(state),
+        crate::domain::quick_read::changes_wanted(store.state()),
     );
 }
 

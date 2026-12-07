@@ -14,17 +14,25 @@
 //! read-only `claude -p` in the clone. It writes nothing others see, so it runs under
 //! `--write-guard` as without it.
 //!
-//! Two tries; a stop at the cost cap ends it at once (a second try would pay again for the same
-//! answer). A helper that goes during a try is no try: the same try runs again once the host is
-//! back, at most [`HOST_LOSSES`] times. The executor holds one model place for it and drops a
-//! read the state no longer wants before it pays.
+//! It pays for at most [`PAID_CALLS`] calls in all: a second after a failed answer or a helper
+//! that went during the call, and a stop at the cost cap ends it at once (a second call would pay
+//! again for the same answer). A helper that goes before the call (the fetch, the diff) costs
+//! nothing: the read runs again once the host is back, at most [`HOST_LOSSES`] times. The
+//! executor holds one model place for it; the read checks that the state still wants it
+//! ([`StillWanted`]) once GitHub answered, while it waits for its machine, and before each call,
+//! and ends with nothing sent once it does not. The fetches of one clone run one at a time
+//! ([`FetchLocks`]): two at once race for git's lock of `refs/remotes/origin/<base>`.
 //!
 //! [`Work::ReadChanges`]: crate::domain::Work::ReadChanges
 //! [`Work::QuickRead`]: crate::domain::Work::QuickRead
 //! [`Work::DropPrRef`]: crate::domain::Work::DropPrRef
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+use tokio::sync::watch;
 
 use serde_json::Value;
 
@@ -47,11 +55,14 @@ use crate::github::reviews::{PrInputRead, pr_files, pr_input};
 use crate::host::protocol::Exec;
 use crate::host::{HostClient, HostTokens, RatingHost};
 
-/// How many tries the read has: the first, and one more after a failure that cost little.
-const TRIES: usize = 2;
+/// How many paid calls one read makes at most, the reruns after a host that went included.
+const PAID_CALLS: usize = 2;
 
-/// How often the host may go during one try before it counts as failed.
+/// How often the host may go before the call (the fetch, the diff) before the read fails.
 const HOST_LOSSES: usize = 3;
+
+/// The reason of a read whose last call lost its host.
+const HOST_WENT: &str = "the host went during the quick read's call";
 
 /// How long the fetch of the PR's head and base may take: a first fetch of a big base is slow.
 const FETCH_TIMEOUT: Duration = Duration::from_mins(3);
@@ -127,6 +138,71 @@ impl QuickReadOrder {
     }
 }
 
+/// Whether the state still wants a read of one review item at one head, as the actor last told
+/// (`quick_read::reads_wanted`).
+#[derive(Debug, Clone)]
+pub struct StillWanted {
+    key: (ItemId, String),
+    wanted: watch::Receiver<BTreeSet<(ItemId, String)>>,
+}
+
+impl StillWanted {
+    /// The read of `item` at `head`, wanted while `wanted` holds the pair.
+    #[must_use]
+    pub fn new(
+        item: ItemId,
+        head: String,
+        wanted: watch::Receiver<BTreeSet<(ItemId, String)>>,
+    ) -> Self {
+        Self {
+            key: (item, head),
+            wanted,
+        }
+    }
+
+    fn now(&self) -> bool {
+        self.wanted.borrow().contains(&self.key)
+    }
+
+    /// Ends once the pair is no longer wanted; never while the actor that tells it is gone
+    /// (the engine is ending).
+    async fn gone(&mut self) {
+        let key = self.key.clone();
+        if self
+            .wanted
+            .wait_for(|wanted| !wanted.contains(&key))
+            .await
+            .is_err()
+        {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// One lock per machine and clone, held by a quick read's fetch and a PR ref's delete: two
+/// fetches at once in one clone race for git's lock of `refs/remotes/origin/<base>`, and one
+/// fails. The executor owns one for the engine's life.
+#[derive(Debug, Clone, Default)]
+pub struct FetchLocks(Arc<Mutex<HashMap<(HostName, PathBuf), CloneLock>>>);
+
+/// The lock of one clone on one machine.
+type CloneLock = Arc<tokio::sync::Mutex<()>>;
+
+impl FetchLocks {
+    /// Holds the lock of `clone` on `host` until the guard drops.
+    pub async fn lock(&self, host: &HostName, clone: &Path) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(
+                locks
+                    .entry((host.clone(), clone.to_path_buf()))
+                    .or_default(),
+            )
+        };
+        lock.lock_owned().await
+    }
+}
+
 /// One change facts read ([`crate::domain::Work::ReadChanges`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangesOrder {
@@ -154,16 +230,18 @@ pub async fn read_changes(github: GithubClient, order: ChangesOrder) -> WorkOutc
     }
 }
 
-/// The quick read of `order` (see the module's doc): one [`WorkOutcome::QuickRead`], and before
-/// it the routing line of a `c4` call lowered (`reading`, the newest usage reading: from 60 % of
-/// the week a call on `c4` runs on `c3`) and the `workspace.usage` its last call's stream
-/// carried.
+/// The quick read of `order` (see the module's doc): one [`WorkOutcome::QuickRead`], none when
+/// the state stopped wanting it before a call (`wanted`); beside it the routing line of a `c4`
+/// call lowered (`reading`, the newest usage reading: from 60 % of the week a call on `c4` runs
+/// on `c3`) and the `workspace.usage` its last call's stream carried. Its fetch holds the clone's
+/// lock in `fetches`.
 pub async fn quick_read(
     hosts: HostTokens,
     github: GithubClient,
     reading: Option<UsageReading>,
+    (fetches, mut wanted): (FetchLocks, StillWanted),
     order: QuickReadOrder,
-) -> (WorkOutcome, Vec<WorkOutcome>) {
+) -> (Option<WorkOutcome>, Vec<WorkOutcome>) {
     let (call, lowered) = routing::call_for_window(order.call.clone(), reading.as_ref());
     let mut before: Vec<WorkOutcome> = lowered
         .map(|(from, to)| WorkOutcome::WindowLowered {
@@ -174,19 +252,36 @@ pub async fn quick_read(
         .into_iter()
         .collect();
     let (outcome, agent) = match read_input(&github, &order).await {
-        Ok(read) => ask(hosts, &order, read, &call).await,
-        Err(reason) => (Err(reason), None),
+        Ok(read) => {
+            let on = On {
+                order: &order,
+                fetches: &fetches,
+            };
+            ask(hosts, on, &mut wanted, read, &call).await
+        }
+        Err(reason) => (Some(Err(reason)), None),
+    };
+    before.extend(agent);
+    let Some(outcome) = outcome else {
+        tracing::info!(item = %order.item, "the quick read is no longer wanted: nothing sent");
+        return (None, before);
     };
     if let Err(reason) = &outcome {
         tracing::info!(item = %order.item, reason, "the quick read failed");
     }
-    before.extend(agent);
     let outcome = WorkOutcome::QuickRead {
         item: order.item,
         head: order.head,
         outcome,
     };
-    (outcome, before)
+    (Some(outcome), before)
+}
+
+/// What a read runs on: its order, and the clones' fetch locks.
+#[derive(Clone, Copy)]
+struct On<'a> {
+    order: &'a QuickReadOrder,
+    fetches: &'a FetchLocks,
 }
 
 /// The PR as GitHub lists it at the order's head; [`HEAD_MOVED`] when its head is another.
@@ -215,99 +310,105 @@ enum Step<T> {
     Failed(String),
 }
 
-/// The tries on the order's machine, waited for while it is down; beside what they came to,
-/// the `workspace.usage` of the last call whose stream carried the windows.
+/// The calls on the order's machine, waited for while it is down; beside what they came to
+/// (none: the state no longer wants the read), the `workspace.usage` of the last call whose
+/// stream carried the windows.
 async fn ask(
     mut hosts: HostTokens,
-    order: &QuickReadOrder,
+    on: On<'_>,
+    wanted: &mut StillWanted,
     read: PrInputRead,
     call: &AgentCall,
-) -> (Result<QuickRead, String>, Option<WorkOutcome>) {
+) -> (Option<Result<QuickRead, String>>, Option<WorkOutcome>) {
+    let order = on.order;
     let mut seen = None;
     let mut diff: Option<(String, bool)> = None;
-    let mut refused: Option<String> = None;
-    for _ in 0..TRIES {
-        let mut losses = 0;
-        let reason = loop {
-            let ready = match ready(&mut hosts, order).await {
-                Ok(ready) => ready,
-                Err(reason) => return (Err(reason), seen),
-            };
-            if diff.is_none() {
-                match read_diff(&ready, order).await {
-                    Step::Done(read) => diff = Some(read),
-                    Step::Failed(reason) => return (Err(reason), seen),
-                    Step::Lost => {
-                        losses += 1;
-                        if losses == HOST_LOSSES {
-                            break lost_line();
-                        }
-                        continue;
-                    }
+    let mut losses = 0;
+    let mut paid = 0;
+    loop {
+        if !wanted.now() {
+            return (None, seen);
+        }
+        let ready = tokio::select! {
+            ready = ready(&mut hosts, order) => ready,
+            () = wanted.gone() => return (None, seen),
+        };
+        let ready = match ready {
+            Ok(ready) => ready,
+            Err(reason) => return (Some(Err(reason)), seen),
+        };
+        let (text, cut) = match diff.clone() {
+            Some(read) => read,
+            None => match read_diff(&ready, on).await {
+                Step::Done(read) => {
+                    diff = Some(read.clone());
+                    read
                 }
-            }
-            let Some((text, cut)) = &diff else {
-                continue;
-            };
-            let fence = match fence_id() {
-                Ok(fence) => fence,
-                Err(reason) => return (Err(reason), seen),
-            };
-            let input = PrInput {
-                repo: order.repo.clone(),
-                n: order.n,
-                title: read.title.clone(),
-                body: read.files.body.clone(),
-                files: read.files.files.clone(),
-                checks: read.checks,
-                diff: Some(text.clone()),
-                cut: *cut,
-            };
-            let prompt = match quick_read_prompt(&input, &order.step, &fence) {
-                Ok(prompt) => prompt,
-                Err(error) => return (Err(format!("the prompt did not fill: {error}")), seen),
-            };
-            let print = PrintCall {
-                cwd: ready.clone.clone(),
-                call: call.clone(),
-                tools: ready.tools.clone(),
-                prompt,
-                timeout: QUICK_READ_TIMEOUT,
-                lock: None,
-                spent_on: Some((order.item.clone(), BuiltInStep::QuickRead)),
-            };
-            let (result, agent) = run_print(&ready.client, &print).await;
-            // Every arm: a stream cut short keeps the windows that arrived.
-            seen = seen_after(agent, seen);
-            match result {
-                Ok(result) if result.stopped_at_cost_cap() => {
-                    tracing::info!(item = %order.item, cost_usd = result.cost_usd, "the quick read stopped at its cost cap");
-                    return (Err(COST_CAP_STOP.to_owned()), seen);
-                }
-                Ok(result) => match read_of_result(order, result, *cut) {
-                    Ok(read) => return (Ok(read), seen),
-                    Err(reason) => break reason,
-                },
-                Err(PrintFailure::Refused(reason)) => break reason,
-                Err(PrintFailure::TimedOut) => {
-                    break format!(
-                        "the quick read ran past its {} timeout",
-                        duration_words(QUICK_READ_TIMEOUT)
-                    );
-                }
-                Err(PrintFailure::HostLost) => {
+                Step::Failed(reason) => return (Some(Err(reason)), seen),
+                Step::Lost => {
                     losses += 1;
                     if losses == HOST_LOSSES {
-                        break lost_line();
+                        return (Some(Err(lost_line())), seen);
                     }
-                    tracing::info!(item = %order.item, losses, "the host went during the quick read: it runs again");
+                    continue;
                 }
-            }
+            },
         };
-        tracing::info!(item = %order.item, reason, "a quick read try failed");
-        refused = Some(reason);
+        if !wanted.now() {
+            return (None, seen);
+        }
+        let fence = match fence_id() {
+            Ok(fence) => fence,
+            Err(reason) => return (Some(Err(reason)), seen),
+        };
+        let input = PrInput {
+            repo: order.repo.clone(),
+            n: order.n,
+            title: read.title.clone(),
+            body: read.files.body.clone(),
+            files: read.files.files.clone(),
+            checks: read.checks,
+            diff: Some(text),
+            cut,
+        };
+        let prompt = match quick_read_prompt(&input, &order.step, &fence) {
+            Ok(prompt) => prompt,
+            Err(error) => return (Some(Err(format!("the prompt did not fill: {error}"))), seen),
+        };
+        let print = PrintCall {
+            cwd: ready.clone.clone(),
+            call: call.clone(),
+            tools: ready.tools.clone(),
+            prompt,
+            timeout: QUICK_READ_TIMEOUT,
+            lock: None,
+            spent_on: Some((order.item.clone(), BuiltInStep::QuickRead)),
+        };
+        paid += 1;
+        let (result, agent) = run_print(&ready.client, &print).await;
+        // Every arm: a stream cut short keeps the windows that arrived.
+        seen = seen_after(agent, seen);
+        let reason = match result {
+            Ok(result) if result.stopped_at_cost_cap() => {
+                tracing::info!(item = %order.item, cost_usd = result.cost_usd, "the quick read stopped at its cost cap");
+                return (Some(Err(COST_CAP_STOP.to_owned())), seen);
+            }
+            Ok(result) => match read_of_result(order, result, cut) {
+                Ok(read) => return (Some(Ok(read)), seen),
+                Err(reason) => reason,
+            },
+            Err(PrintFailure::Refused(reason)) => reason,
+            Err(PrintFailure::TimedOut) => format!(
+                "the quick read ran past its {} timeout",
+                duration_words(QUICK_READ_TIMEOUT)
+            ),
+            Err(PrintFailure::HostLost) => HOST_WENT.to_owned(),
+        };
+        tracing::info!(item = %order.item, reason, paid, "a quick read call gave no read");
+        if paid == PAID_CALLS {
+            return (Some(Err(reason)), seen);
+        }
     }
-    (Err(refused.unwrap_or_default()), seen)
 }
 
 fn lost_line() -> String {
@@ -366,7 +467,8 @@ async fn ready(hosts: &mut HostTokens, order: &QuickReadOrder) -> Result<Ready, 
 
 /// The PR's diff at the order's head in `ready`'s clone, cut at the cap, and whether it was
 /// cut: the fetch, the check that the fetched head is the order's, then the diff.
-async fn read_diff(ready: &Ready, order: &QuickReadOrder) -> Step<(String, bool)> {
+async fn read_diff(ready: &Ready, on: On<'_>) -> Step<(String, bool)> {
+    let order = on.order;
     let (Some(fetch), Some(diff)) = (
         fetch_argv(order.n, &order.base),
         diff_argv(&order.base, &order.head),
@@ -390,7 +492,10 @@ async fn read_diff(ready: &Ready, order: &QuickReadOrder) -> Step<(String, bool)
     };
     let mut argv = hardened_git(ready.tools.gh.as_deref().filter(|_| is_https(&url)), &hooks);
     argv.extend(fetch);
-    match run(ready, argv, FETCH_TIMEOUT, SMALL_OUTPUT).await {
+    let fetching = on.fetches.lock(&order.host, &ready.clone).await;
+    let fetched = run(ready, argv, FETCH_TIMEOUT, SMALL_OUTPUT).await;
+    drop(fetching);
+    match fetched {
         Step::Done(_) => {}
         Step::Lost => return Step::Lost,
         Step::Failed(reason) => {
@@ -470,7 +575,7 @@ fn owned(words: &[&str]) -> Vec<String> {
 /// each machine that is up (the item ended: the ref would keep the PR's objects from gc). A
 /// machine that is down keeps its ref until a later end of the same PR's item; a delete of a
 /// ref that is not there does nothing.
-pub async fn drop_pr_ref(hosts: HostTokens, repo: RepoName, n: u32) {
+pub async fn drop_pr_ref(hosts: HostTokens, fetches: FetchLocks, repo: RepoName, n: u32) {
     for (host, _) in hosts.settings() {
         if !hosts.clones_on(&host).contains_key(&repo) {
             continue;
@@ -491,7 +596,10 @@ pub async fn drop_pr_ref(hosts: HostTokens, repo: RepoName, n: u32) {
         };
         let hooks = crate::domain::path_on(&ready.tools.home, NO_HOOKS);
         let argv = owned(&["git", "update-ref", "-d", &pr_head_ref(n)]);
-        match git(&ready, argv, &hooks).await {
+        let deleting = fetches.lock(&host, &ready.clone).await;
+        let deleted = git(&ready, argv, &hooks).await;
+        drop(deleting);
+        match deleted {
             Step::Done(_) => tracing::info!(%repo, n, %host, "the PR head's ref is deleted"),
             Step::Lost => tracing::info!(%repo, n, %host, "the host went during the ref's delete"),
             Step::Failed(reason) => {

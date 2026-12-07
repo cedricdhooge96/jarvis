@@ -12,6 +12,7 @@
     reason = "clippy.toml allows unwrap inside #[test] fns only, not in the helpers they share"
 )]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,13 +29,14 @@ use jarvis_engine::domain::{
 };
 use jarvis_engine::host::{Hosts, HostsOptions};
 use jarvis_engine::work::quick_read::{
-    COST_CAP_STOP, ChangesOrder, HEAD_MOVED, QuickReadOrder, drop_pr_ref, quick_read, read_changes,
+    COST_CAP_STOP, ChangesOrder, FetchLocks, HEAD_MOVED, QuickReadOrder, StillWanted, drop_pr_ref,
+    quick_read, read_changes,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use testkit::github::FakeGithub;
 use testkit::proc::{git, script};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 #[expect(
     dead_code,
@@ -136,8 +138,13 @@ impl Site {
     /// The PR's head: a commit on `main` that writes `files`, pushed to the bare repository's
     /// `refs/pull/482/head`; its oid.
     fn push_pr_head(&self, files: &[(&str, &str)]) -> String {
+        self.push_head_of(PR, files)
+    }
+
+    /// [`Site::push_pr_head`] of PR #`n`.
+    fn push_head_of(&self, n: u32, files: &[(&str, &str)]) -> String {
         let work = self.path("work");
-        git(&work, &["checkout", "-q", "-B", "pr", "main"]);
+        git(&work, &["checkout", "-q", "-B", &format!("pr-{n}"), "main"]);
         for (path, text) in files {
             let path = work.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -153,7 +160,7 @@ impl Site {
                 "-q",
                 "-f",
                 bare.to_str().unwrap(),
-                &format!("HEAD:refs/pull/{PR}/head"),
+                &format!("HEAD:refs/pull/{n}/head"),
             ],
         );
         git(&work, &["rev-parse", "HEAD"]).trim().to_owned()
@@ -202,6 +209,11 @@ impl Site {
 
     /// The fake GitHub serving the review PRs, #482's head `head`.
     fn github(&self, head: &str) -> FakeGithub {
+        self.github_with(&[(PR, head)])
+    }
+
+    /// The fake GitHub serving the review PRs, each acme/api PR of `heads` at its head.
+    fn github_with(&self, heads: &[(u32, &str)]) -> FakeGithub {
         let fake = FakeGithub::start().unwrap();
         for name in [
             "pulls-acme-api.graphql.json",
@@ -212,7 +224,9 @@ impl Site {
             )
             .unwrap();
             for response in served["responses"].as_array_mut().unwrap() {
-                if response["variables"]["number"] == PR && name.contains("acme-api") {
+                let number = response["variables"]["number"].clone();
+                let head = heads.iter().find(|(n, _)| number == *n);
+                if let Some((_, head)) = head.filter(|_| name.contains("acme-api")) {
                     response["body"]["data"]["repository"]["pullRequest"]["headRefOid"] =
                         json!(head);
                 }
@@ -271,13 +285,49 @@ async fn read_with(
     fake: &FakeGithub,
     order: QuickReadOrder,
 ) -> (Result<QuickRead, String>, Vec<WorkOutcome>) {
-    let head = order.head.clone();
+    let (_wanting, wanted) = wanted(&order);
+    let (outcome, before) = read_while(hosts, fake, &FetchLocks::default(), order, wanted).await;
+    (
+        outcome.expect("a read still wanted sends its outcome"),
+        before,
+    )
+}
+
+/// A wanted set that holds `order`'s item and head, and the read's view of it.
+fn wanted(order: &QuickReadOrder) -> (watch::Sender<BTreeSet<(ItemId, String)>>, StillWanted) {
+    let key = (order.item.clone(), order.head.clone());
+    let (tell, wanted) = watch::channel(BTreeSet::from([key]));
+    (
+        tell,
+        StillWanted::new(order.item.clone(), order.head.clone(), wanted),
+    )
+}
+
+/// The quick read of `order` while `wanted` holds it, bounded by [`WAIT`]: none when it ended
+/// with nothing sent.
+async fn read_while(
+    hosts: &Hosts,
+    fake: &FakeGithub,
+    fetches: &FetchLocks,
+    order: QuickReadOrder,
+    wanted: StillWanted,
+) -> (Option<Result<QuickRead, String>>, Vec<WorkOutcome>) {
+    let (n, head) = (order.n, order.head.clone());
     let (outcome, before) = tokio::time::timeout(
         WAIT,
-        quick_read(hosts.tokens(), github_client::client(fake), None, order),
+        quick_read(
+            hosts.tokens(),
+            github_client::client(fake),
+            None,
+            (fetches.clone(), wanted),
+            order,
+        ),
     )
     .await
     .expect("the quick read ends");
+    let Some(outcome) = outcome else {
+        return (None, before);
+    };
     let WorkOutcome::QuickRead {
         item: read_item,
         head: read_head,
@@ -286,8 +336,11 @@ async fn read_with(
     else {
         panic!("no quick read: {outcome:?}");
     };
-    assert_eq!((read_item, read_head), (item(), head));
-    (outcome, before)
+    assert_eq!(
+        (read_item, read_head),
+        (ItemId::new(format!("acme-api-{n}")).unwrap(), head)
+    );
+    (Some(outcome), before)
 }
 
 /// Where the data fence of `prompt` opens and closes: the data sentence before it names the
@@ -369,16 +422,16 @@ async fn a_cost_cap_stop_ends_at_once() {
     assert_eq!(site.calls().len(), 1, "one call, no second try");
 }
 
-/// A helper that goes during every call is no try: the same try runs again on the host that
-/// came back, at most three times, and each of the two tries ends so.
+/// A helper that goes during a call is no answer: the read runs again on the host that came
+/// back, but it pays for at most two calls in all, the reruns included.
 #[tokio::test]
-async fn a_lost_host_is_tried_three_times() {
+async fn a_lost_host_is_tried_again_within_two_paid_calls() {
     let site = Site::new();
     site.quick_read_as(&json!({"delayMs": 30_000}));
     let head = site.push_pr_head(&[("src/export.rs", "fn retry() {}\n")]);
     let hosts = site.hosts().await;
     let stop_each = async {
-        for call in 1..=6 {
+        for call in 1..=2 {
             logged(&site, call).await;
             let pid = fs::read_to_string(site.path("helper.pid")).unwrap();
             assert!(
@@ -395,9 +448,9 @@ async fn a_lost_host_is_tried_three_times() {
 
     assert_eq!(
         outcome,
-        Err("the host was lost 3 times during the quick read".to_owned())
+        Err("the host went during the quick read's call".to_owned())
     );
-    assert_eq!(site.calls().len(), 6, "three calls per try, two tries");
+    assert_eq!(site.calls().len(), 2, "two paid calls in all");
 }
 
 /// Waits until the fake logged `count` calls.
@@ -462,10 +515,11 @@ async fn a_head_that_moved_before_the_fetch_reads_nothing() {
     assert!(site.calls().is_empty(), "{:?}", site.calls());
 }
 
-/// A read by rule calls no model: the change facts read of Dependabot's bump is a GitHub read
-/// alone, and the fake `claude` logs nothing.
+/// The change facts read of Dependabot's bump is a GitHub read alone: the fake `claude` logs
+/// nothing, and each of its commits is signed by GitHub for the bot. That the rules then store a
+/// read by rule and send no quick read is `rules::tests::quick_read::a_read_by_rule_sends_no_call`.
 #[tokio::test]
-async fn a_read_by_rule_calls_no_claude() {
+async fn the_change_facts_read_calls_no_claude() {
     let site = Site::new();
     let fake = site.github(&"4a".repeat(20));
 
@@ -584,10 +638,94 @@ async fn an_ended_items_clean_up_removes_its_pr_ref() {
     assert!(refs().contains("refs/jarvis/pr/482"), "{}", refs());
 
     for _ in 0..2 {
-        tokio::time::timeout(WAIT, drop_pr_ref(hosts.tokens(), repo(), PR))
-            .await
-            .expect("the delete ends");
+        tokio::time::timeout(
+            WAIT,
+            drop_pr_ref(hosts.tokens(), FetchLocks::default(), repo(), PR),
+        )
+        .await
+        .expect("the delete ends");
     }
 
     assert_eq!(refs(), "");
+}
+
+/// Task 9 fix round 1: a read waits for its machine with no limit, so the state may stop
+/// wanting it meanwhile (a Skip, an end, a Pause): it then ends with nothing sent, and claude is
+/// never called.
+#[tokio::test]
+async fn a_read_no_longer_wanted_while_its_machine_is_down_calls_no_claude() {
+    let site = Site::new();
+    let head = site.push_pr_head(&[("src/export.rs", "fn retry() {}\n")]);
+    let hosts = site.hosts().await;
+    // The machine goes and does not come back: its helper no longer starts.
+    script(&site.path("helper"), "#!/bin/sh\nexit 1\n");
+    let pid = fs::read_to_string(site.path("helper.pid")).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", pid.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fake = site.github(&head);
+    let order = order(&head);
+    let (tell, wanted) = wanted(&order);
+    let ended = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tell.send_replace(BTreeSet::new());
+    };
+
+    let fetches = FetchLocks::default();
+    let ((outcome, _), ()) =
+        tokio::join!(read_while(&hosts, &fake, &fetches, order, wanted), ended);
+
+    assert_eq!(outcome, None, "nothing sent");
+    assert!(site.calls().is_empty(), "{:?}", site.calls());
+}
+
+/// Task 9 fix round 1: two reads in one clone fetch `refs/remotes/origin/main` both; git's ref
+/// lock would fail one, so the fetches of one clone run one at a time (here after a third
+/// holder of the clone's lock), and both reads land.
+#[tokio::test]
+async fn two_reads_of_one_repository_both_land() {
+    let site = Site::new();
+    let first = site.push_head_of(482, &[("src/export.rs", "fn retry() {}\n")]);
+    let second = site.push_head_of(483, &[("src/size.rs", "fn size() {}\n")]);
+    let hosts = site.hosts().await;
+    let fake = site.github_with(&[(482, &first), (483, &second)]);
+    let fetches = FetchLocks::default();
+    let order_of = |n: u32, head: &str| {
+        QuickReadOrder::new(
+            ItemId::new(format!("acme-api-{n}")).unwrap(),
+            repo(),
+            n,
+            head.to_owned(),
+            "main".to_owned(),
+            this_pc(),
+            shipped(PromptStep::QuickRead),
+            &Bounds::capped(LadderStep::C1Medium, LadderStep::C4High),
+        )
+    };
+    let (one, two) = (order_of(482, &first), order_of(483, &second));
+    let ((_keep_one, wanted_one), (_keep_two, wanted_two)) = (wanted(&one), wanted(&two));
+    // Another fetch of the clone holds its lock: no read fetches, so none reaches claude, until
+    // it ends.
+    let held = fetches
+        .lock(&this_pc(), &site.clone_dir().canonicalize().unwrap())
+        .await;
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(site.calls().is_empty(), "a read fetched past the lock");
+        drop(held);
+    };
+
+    let ((a, _), (b, _), ()) = tokio::join!(
+        read_while(&hosts, &fake, &fetches, one, wanted_one),
+        read_while(&hosts, &fake, &fetches, two, wanted_two),
+        release
+    );
+
+    assert!(a.unwrap().is_ok());
+    assert!(b.unwrap().is_ok());
+    assert_eq!(site.calls().len(), 2);
 }

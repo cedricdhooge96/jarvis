@@ -18,7 +18,7 @@
 //! [`QUICK_READ_BODY_CAP`], the file list at [`QUICK_READ_FILES_CAP`] paths, each cut said in
 //! the prompt.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,7 @@ use super::change_facts::{ChangeKind, ChangedFile};
 use super::clean_up::ended;
 use super::cli_agent::{AgentCall, ToolPolicy, UsdCap};
 use super::flow::{ModelChoice, StepSettings};
+use super::flow_step::BuiltInStep;
 use super::ids::{ItemId, RepoName};
 use super::pr_facts::CheckCounts;
 use super::prompt::{self, Frame, PromptStep};
@@ -38,7 +39,7 @@ use super::review_write::ReviewEvent;
 use super::routing::{self, Bounds, FenceId, LadderStep};
 use super::rules::Work;
 use super::template::TemplateError;
-use super::{HudState, Item, Timestamp};
+use super::{HudState, InboxDoc, InboxId, Item, Timestamp};
 
 /// The most unified diff a quick read is given, in bytes: a bigger diff is cut there, and the
 /// read says it is over the cap (the row is then never in the fast lane).
@@ -189,10 +190,21 @@ pub(crate) fn wants_a_read(item: &Item) -> bool {
 }
 
 /// Each review item of `state` whose quick read the state still wants ([`wants_a_read`]), with
-/// its head: the executor drops a read that waited for a model place once its pair is gone, so
-/// a Skip, an end or a new head while it waits pays for no call.
+/// its head, at `now`: none while the workspace is paused, and none while a usage hold or the
+/// token budget would hold a quick read (`rules::usage_hold::holds_step`). The executor drops a
+/// read that waits once its pair is gone, so a Skip, an end, a new head, a Pause or a hold
+/// while it waits pays for no call.
 #[must_use]
-pub(crate) fn reads_wanted(state: &HudState) -> BTreeSet<(ItemId, String)> {
+pub(crate) fn reads_wanted(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    now: &Timestamp,
+) -> BTreeSet<(ItemId, String)> {
+    let held = state.workspace.paused.is_some()
+        || super::rules::usage_hold::holds_step(state, inbox, BuiltInStep::QuickRead, now);
+    if held {
+        return BTreeSet::new();
+    }
     state
         .items
         .iter()
@@ -840,6 +852,58 @@ mod tests {
         let review = by_rule.items[&id].requested_review.as_mut().unwrap();
         review.changes.as_mut().unwrap().security = Some(false);
         assert!(!reading(&by_rule, &id), "a read by rule");
+    }
+
+    /// Task 9 fix round 1: the executor runs a waiting read only while the state still wants
+    /// it, so the pause and a usage hold (here the limit, which holds whatever the rule says)
+    /// take every read back.
+    #[test]
+    fn no_read_is_wanted_while_paused_or_held() {
+        use crate::domain::review_items::ReviewStart;
+
+        let mut item: Item = serde_json::from_str(SAMPLE).unwrap();
+        let review = item.requested_review.as_mut().unwrap();
+        review.read = None;
+        review.changes.as_mut().unwrap().security = None;
+        review.started = Some(ReviewStart {
+            head: review.head.clone(),
+            request: review.request,
+            card: crate::domain::QuestionId::new("b3-1").unwrap(),
+            at: now(),
+            automatic: false,
+        });
+        let head = review.head.clone();
+        let id = ItemId::new("acme-api-482").unwrap();
+        let mut state = HudState::default();
+        state.items.insert(id.clone(), item);
+        let inbox = std::collections::BTreeMap::new();
+        assert_eq!(
+            reads_wanted(&state, &inbox, &now()),
+            BTreeSet::from([(id, head)])
+        );
+
+        let mut paused = state.clone();
+        paused.workspace.paused = Some(crate::domain::workspace::Paused {
+            at: now(),
+            held: Vec::new(),
+            before: std::collections::BTreeMap::new(),
+        });
+        assert!(reads_wanted(&paused, &inbox, &now()).is_empty(), "paused");
+
+        let mut limited = state;
+        limited.workspace.usage = Some(
+            serde_json::from_value(json!({
+                "model": "Opus", "modelId": "claude-opus", "effort": null,
+                "fiveHour": {"usedPercentage": 100, "resetsAt": "2026-12-07T12:00:00.000Z"},
+                "sevenDay": {"usedPercentage": 22, "resetsAt": "2026-12-09T10:00:00.000Z"},
+                "at": "2026-12-07T10:00:00.000Z"
+            }))
+            .unwrap(),
+        );
+        assert!(
+            reads_wanted(&limited, &inbox, &now()).is_empty(),
+            "at the limit"
+        );
     }
 
     // Fix round 1.

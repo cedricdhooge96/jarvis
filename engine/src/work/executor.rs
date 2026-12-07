@@ -314,8 +314,13 @@ pub(super) async fn run(
     let mut releases: JoinSet<()> = JoinSet::new();
     // The Review desk's reads: one per review item and head at a time. A quick read that waited
     // for its model place and is no longer wanted ends with nothing (`None`).
-    let mut quick_reads: JoinSet<Option<(WorkOutcome, Vec<WorkOutcome>)>> = JoinSet::new();
+    let mut quick_reads: JoinSet<Option<(Option<WorkOutcome>, Vec<WorkOutcome>)>> = JoinSet::new();
     let mut reading_quick: HashMap<task::Id, (ItemId, String)> = HashMap::new();
+    // One fetch at a time in each clone; a PR ref's delete takes the same lock.
+    let fetch_locks = quick_read::FetchLocks::default();
+    // The PR refs' deletes of items whose read still runs: each goes once that read ended, or
+    // its fetch would write the ref again.
+    let mut drops_after_read: Vec<(ItemId, RepoName, u32)> = Vec::new();
     let mut quick_sent: Unanswered<(ItemId, String)> = Unanswered::default();
     let mut change_reads: JoinSet<WorkOutcome> = JoinSet::new();
     let mut reading_changes: HashMap<task::Id, (ItemId, String)> = HashMap::new();
@@ -734,7 +739,14 @@ pub(super) async fn run(
                         let (places, host, items) = (gate.clone(), order.host.clone(), vec![order.item.clone()]);
                         let wanted = quick_wanted.clone();
                         let waiting = key.clone();
-                        let read = quick_read::quick_read(rater.hosts.clone(), rater.github.clone(), reading, *order);
+                        let still = quick_read::StillWanted::new(key.0.clone(), key.1.clone(), quick_wanted.clone());
+                        let read = quick_read::quick_read(
+                            rater.hosts.clone(),
+                            rater.github.clone(),
+                            reading,
+                            (fetch_locks.clone(), still),
+                            *order,
+                        );
                         let task = quick_reads.spawn(async move {
                             let place = places.call(Some(&host), items.clone());
                             let read = in_its_place(&waiting, wanted, place, read).await;
@@ -781,8 +793,12 @@ pub(super) async fn run(
                         continue;
                     };
                     for piece in work {
-                        if let Work::DropPrRef { repo, n, .. } = piece {
-                            releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), repo.clone(), *n));
+                        if let Work::DropPrRef { item, repo, n } = piece {
+                            if reading_quick.values().any(|(reading, _)| reading == item) {
+                                drops_after_read.push((item.clone(), repo.clone(), *n));
+                            } else {
+                                releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), fetch_locks.clone(), repo.clone(), *n));
+                            }
                         }
                     }
                     for job in poll::PollWork::of(work) {
@@ -1269,13 +1285,16 @@ pub(super) async fn run(
                     }
                 };
                 let Some((item, head)) = reading_quick.remove(&id) else { continue };
+                for (repo, n) in drops_now(&mut drops_after_read, &item, &reading_quick) {
+                    releases.spawn(quick_read::drop_pr_ref(rater.hosts.clone(), fetch_locks.clone(), repo, n));
+                }
                 let (outcome, before) = match ran {
                     Some(Some(ran)) => ran,
                     // Taken back while it waited: the state holds what came instead.
                     Some(None) => continue,
                     None => {
                         let stopped = Err("the quick read stopped".to_owned());
-                        (WorkOutcome::QuickRead { item: item.clone(), head: head.clone(), outcome: stopped }, Vec::new())
+                        (Some(WorkOutcome::QuickRead { item: item.clone(), head: head.clone(), outcome: stopped }), Vec::new())
                     }
                 };
                 for line in before {
@@ -1283,6 +1302,8 @@ pub(super) async fn run(
                         return;
                     }
                 }
+                // No longer wanted after its place: nothing to answer.
+                let Some(outcome) = outcome else { continue };
                 if !link.send(outcome).await {
                     return;
                 }
@@ -1554,6 +1575,23 @@ impl Starting {
     }
 }
 
+/// The PR refs' deletes of `drops` that waited for a read of `item`, taken out, once no read of
+/// `item` runs any more (`reading`): a read of another head may have begun meanwhile.
+fn drops_now(
+    drops: &mut Vec<(ItemId, RepoName, u32)>,
+    item: &ItemId,
+    reading: &HashMap<task::Id, (ItemId, String)>,
+) -> Vec<(RepoName, u32)> {
+    if reading.values().any(|(running, _)| running == item) {
+        return Vec::new();
+    }
+    let (now, later): (Vec<_>, Vec<_>) = std::mem::take(drops)
+        .into_iter()
+        .partition(|(of, _, _)| of == item);
+    *drops = later;
+    now.into_iter().map(|(_, repo, n)| (repo, n)).collect()
+}
+
 /// Whether a run of `key` is new: none runs (`running`) and no result of one waits for the
 /// actor's answer (`sent`, with `applied` answers in). The rules send a read again at each commit
 /// while its item waits for it.
@@ -1749,6 +1787,170 @@ mod tests {
         );
         sent.answered(1);
         assert!(fresh(&key, &none, &sent, 1));
+    }
+
+    /// Task 9 fix round 1: through the executor's loop, on a machine of one model place, two
+    /// quick reads of different items run one after the other, and a repeat of one (the rules
+    /// send a read again at each commit while it waits) spawns nothing. No machine holds the
+    /// clone here, so each read ends at its machine with a failed read once GitHub answered; the
+    /// first read's GitHub answer is slowed, so it holds the place meanwhile.
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scenario through the executor's loop: its setup, the sends and the checks"
+    )]
+    async fn two_quick_reads_share_one_model_place_and_a_repeat_runs_nothing() {
+        use crate::domain::prompt::{PromptStep, shipped};
+        use crate::domain::routing::{Bounds, LadderStep};
+        use crate::github::{GithubOptions, Token, TokenFuture, TokenSource, Url};
+
+        struct Fixed;
+        impl TokenSource for Fixed {
+            fn token(&self) -> TokenFuture<'_> {
+                Box::pin(async { Ok(Token::new("gho_fake")) })
+            }
+        }
+
+        let fake = testkit::github::FakeGithub::start().unwrap();
+        let skipped = fake
+            .serve_dir(&testkit::github::reviews_fixtures_dir())
+            .unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        fake.delay_next_on("ReviewPrInput", 482, std::time::Duration::from_millis(800));
+        let github = GithubClient::new(
+            Url::parse(fake.url()).unwrap(),
+            Arc::new(Fixed),
+            Arc::new(crate::store::SystemClock),
+            GithubOptions::default(),
+        );
+        let (events, _events) = mpsc::channel(8);
+        let hosts = crate::host::Hosts::with_options(
+            Vec::new(),
+            events,
+            crate::host::HostsOptions::default(),
+        );
+        let host = HostName::new("box").unwrap();
+        let machine = Machine::default();
+        machine.places.limits(Some(&host), 1, 1);
+        let head_of = |n: u32| {
+            format!("{n}")
+                .repeat(40)
+                .chars()
+                .take(40)
+                .collect::<String>()
+        };
+        let order = |n: u32| {
+            let item = ItemId::new(format!("acme-api-{n}")).unwrap();
+            quick_read::QuickReadOrder::new(
+                item,
+                RepoName::new("acme/api").unwrap(),
+                n,
+                head_of(n),
+                "main".to_owned(),
+                host.clone(),
+                shipped(PromptStep::QuickRead),
+                &Bounds::capped(LadderStep::C1Medium, LadderStep::C4High),
+            )
+        };
+        let wanted: BTreeSet<(ItemId, String)> = [482, 483]
+            .into_iter()
+            .map(|n| (ItemId::new(format!("acme-api-{n}")).unwrap(), head_of(n)))
+            .collect();
+        let start = ExecutorStart {
+            workers: watch::channel(Vec::new()).1,
+            tunnels: watch::channel(BTreeSet::new()).1,
+            setups: watch::channel(SetupBook::default()).1,
+            raters: RaterBook::default(),
+            write_guard: false,
+            repos: watch::channel(BTreeSet::new()).1,
+            room_holds: watch::channel(BTreeSet::new()).1,
+            qa_servers: watch::channel(BTreeSet::new()).1,
+            starts: watch::channel(BTreeSet::new()).1,
+            quick_reads: watch::channel(wanted).1,
+            change_reads: watch::channel(BTreeSet::new()).1,
+        };
+        let (results, mut heard) = crate::stdio::HeardWaits::new();
+        let (commands, received) = mpsc::unbounded_channel();
+        let executor = tokio::spawn(run(
+            github,
+            hosts.tokens(),
+            machine,
+            start,
+            results,
+            received,
+        ));
+        for n in [482, 482, 483, 482] {
+            commands
+                .send(WorkCommand::QuickRead(Box::new(order(n))))
+                .unwrap();
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let asked = |fake: &testkit::github::FakeGithub| -> Vec<u64> {
+            fake.requests()
+                .iter()
+                .filter_map(|request| request.body.as_ref())
+                .filter(|body| body["operationName"] == "ReviewPrInput")
+                .filter_map(|body| body["variables"]["number"].as_u64())
+                .collect()
+        };
+        // The fake records a delayed request as it answers it.
+        assert!(!asked(&fake).contains(&483), "483 waits for the place");
+        let (waits, _) = heard.heard();
+        assert!(
+            waits.contains(&(
+                ItemId::new("acme-api-483").unwrap(),
+                Some(crate::domain::StartWait::CallPlace)
+            )),
+            "{waits:?}"
+        );
+
+        let mut outcomes = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while outcomes.len() < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                outcomes.extend(heard.heard().1);
+            }
+        })
+        .await
+        .expect("both reads end");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        outcomes.extend(heard.heard().1);
+        let read: Vec<&ItemId> = outcomes
+            .iter()
+            .filter_map(|outcome| match outcome {
+                WorkOutcome::QuickRead { item, .. } => Some(item),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read.len(), 2, "one outcome each: {outcomes:?}");
+        assert_eq!(asked(&fake), [482, 483], "the repeats ran nothing");
+        executor.abort();
+    }
+
+    /// Task 9 fix round 1: a PR ref's delete that came while a read of its item ran goes once
+    /// no read of that item runs, and only then: the read's fetch would write the ref again.
+    #[test]
+    fn a_ref_delete_waits_for_the_items_read() {
+        let repo = RepoName::new("acme/api").unwrap();
+        let mut drops = vec![
+            (item("acme-api-482"), repo.clone(), 482),
+            (item("acme-api-483"), repo.clone(), 483),
+        ];
+        let mut tasks: JoinSet<()> = JoinSet::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let id = runtime.block_on(async { tasks.spawn(async {}).id() });
+        let reading = HashMap::from([(id, read_of(&"b".repeat(40)))]);
+
+        assert_eq!(drops_now(&mut drops, &item("acme-api-482"), &reading), []);
+        assert_eq!(drops.len(), 2);
+        assert_eq!(
+            drops_now(&mut drops, &item("acme-api-482"), &HashMap::new()),
+            [(repo.clone(), 482)]
+        );
+        assert_eq!(drops, [(item("acme-api-483"), repo, 483)]);
     }
 
     /// Final review I5: a stop that ends with no result lands as a stop that failed, never as a

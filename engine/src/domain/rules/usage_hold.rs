@@ -302,10 +302,20 @@ fn budget_hold(
     work: &Work,
     now: &Timestamp,
 ) -> Option<(u8, Timestamp)> {
+    step_budget_hold(state, rules, opens_step(work)?, now)
+}
+
+/// [`budget_hold`] of a call that opens `step`.
+fn step_budget_hold(
+    state: &HudState,
+    rules: UsageRules,
+    step: BuiltInStep,
+    now: &Timestamp,
+) -> Option<(u8, Timestamp)> {
     if rules.off() {
         return None;
     }
-    let threshold = token_budget::hold_threshold(state, opens_step(work)?)?;
+    let threshold = token_budget::hold_threshold(state, step)?;
     let window = state.workspace.usage.as_ref()?.five_hour.as_ref()?;
     (window.resets_at.epoch_millis() > now.epoch_millis()
         && window
@@ -313,6 +323,21 @@ fn budget_hold(
             .as_f64()
             .is_some_and(|percent| percent > f64::from(threshold)))
     .then(|| (threshold, window.resets_at.clone()))
+}
+
+/// Whether a hold applies now to a one-shot call that opens `step` in `state` at `now`, its
+/// rules `inbox`'s: the rule's or the limit's ([`call_hold`]), or the token budget's
+/// ([`budget_hold`]). The executor reads it so a call that waited for its place runs only while
+/// [`held_for_usage`] would still send it.
+#[must_use]
+pub(crate) fn holds_step(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    step: BuiltInStep,
+    now: &Timestamp,
+) -> bool {
+    let rules = UsageRules::of_inbox(inbox);
+    call_hold(state, rules, now).is_some() || step_budget_hold(state, rules, step, now).is_some()
 }
 
 /// `patch`, a commit on `state` whose inbox is `inbox` (the patch's own docs over it, so a
