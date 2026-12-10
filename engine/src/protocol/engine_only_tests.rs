@@ -103,6 +103,7 @@ const CLEARED: &[(&str, &[&str])] = &[
             "listedAt",
             "connect",
             "pendingSend",
+            "unsent",
             "unlisted",
         ],
     ),
@@ -257,6 +258,8 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
         "connect": {"kind": "clone", "machine": "Laptop"},
         "pendingSend": {"head": "abc", "event": "approve", "body": "THE REVIEW BODY",
             "phase": "confirmed"},
+        "unsent": {"head": "abc", "event": "comment", "body": "THE LOST REVIEW BODY",
+            "phase": "sending"},
         "unlisted": true}))?);
     fixture.inbox.push(of::<InboxEntry>(
         json!({"id": "1793353560000-request-ab12",

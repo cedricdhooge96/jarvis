@@ -10,6 +10,11 @@
 //!   a merge made on GitHub, closed is skipped "closed", a withdrawn request is skipped
 //!   [`WITHDRAWN`], each cleaned up and its Questions gone. A taken-over PR's merge takes the
 //!   follow's merged path.
+//! - The review send (Task 10): an open read first decides a pending send
+//!   (`review_write::at_read`: the head checked, then [`Work::SubmitReview`], or a lost send
+//!   decided from the user's review), before the user's review is taken; an end clears it.
+//!   [`review_sent`] takes what the send came to; [`sends_lost_at_restart`] marks the sends an
+//!   engine restart cut off, at the resumed Board commit.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,15 +27,17 @@ use super::super::probe::GONE_CLOSED;
 use super::super::review_items::{
     ReviewEnd, WITHDRAWN, is_review_item, review_end, take_my_review, unlist,
 };
-use super::super::{Class, HudState};
+use super::super::review_write::{self, ReviewEvent, SendError, SendOutcome};
+use super::super::{Class, HudState, Timestamp};
 use super::{Patch, Work, WorkContext, merged_line_only, skip_clean_up};
 
 /// What [`read`] made of a PR read.
 pub(super) enum ReviewRead {
     /// Not a review item, or the read changed nothing of its review: the follow reads it.
     Goes,
-    /// The user's review was taken and the item stays: the follow reads it on this state.
-    Took(HudState),
+    /// The user's review was taken, or a pending send moved on, and the item stays: the follow
+    /// reads it on this state, and the work (a review send) goes beside the follow's.
+    Took(HudState, Vec<Work>),
     /// The item ended.
     Ends(Patch),
 }
@@ -67,19 +74,27 @@ pub(super) fn read(
     let Some(item) = next.items.get_mut(id) else {
         return ReviewRead::Goes;
     };
+    let mut sends = Vec::new();
     if let PrRead::Open(facts) = read {
+        sends.extend(review_write::at_read(id, item, facts, now));
         take_my_review(item, facts, now);
     }
     let taken_over = item
         .requested_review
         .as_ref()
         .is_some_and(|review| review.taken_over.is_some());
-    let work = match review_end(item, read) {
+    let ends = review_end(item, read);
+    if ends.is_some()
+        && let Some(review) = item.requested_review.as_mut()
+    {
+        review.pending_send = None;
+    }
+    let work = match ends {
         None => {
             return if next == *state {
                 ReviewRead::Goes
             } else {
-                ReviewRead::Took(next)
+                ReviewRead::Took(next, sends)
             };
         }
         // A taken-over PR is Jarvis's work on the bot's branch: its merge's follow-up is the
@@ -115,4 +130,45 @@ fn skipped(
     item.class = Class::Skipped;
     item.next = Some(next.to_owned());
     work
+}
+
+/// Each review item's send in flight in `next`, the resumed Board commit's state, made `Lost`
+/// (`review_write::lost_at_restart`): its outcome died with the engine, so the resumed read of
+/// its PR decides. One the pause of `state` holds has not left and stays.
+pub(super) fn sends_lost_at_restart(state: &HudState, next: &mut HudState) {
+    for (id, item) in &mut next.items {
+        review_write::lost_at_restart(item, send_held(state, id));
+    }
+}
+
+/// Whether the pause holds a review send of item `id`: it has not left yet.
+fn send_held(state: &HudState, id: &ItemId) -> bool {
+    state.workspace.paused.as_ref().is_some_and(|paused| {
+        paused
+            .held
+            .iter()
+            .any(|work| matches!(work, Work::SubmitReview { item, .. } if item == id))
+    })
+}
+
+/// What the send of review item `id`'s review (`event` at `commit`) came to (`result`), as
+/// `review_write::sent` says; nothing for an Item that is gone or no review item.
+pub(super) fn review_sent(
+    state: &HudState,
+    id: &ItemId,
+    (commit, event): (&str, ReviewEvent),
+    result: &Result<SendOutcome, SendError>,
+    now: &Timestamp,
+) -> Option<super::Patch> {
+    if !state.items.get(id).is_some_and(is_review_item) {
+        return None;
+    }
+    let mut next = state.clone();
+    let item = next.items.get_mut(id)?;
+    let work = review_write::sent(id, item, (commit, event), result, now);
+    Some(Patch {
+        state: Some(next),
+        work,
+        ..Patch::default()
+    })
 }

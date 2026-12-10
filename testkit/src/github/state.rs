@@ -55,6 +55,10 @@ const PICK_ISSUES_OPERATION: &str = "PickIssues";
 /// The login of the token the fake serves (the stub `gh`'s): the author of an applied comment.
 pub(super) const VIEWER: &str = "acme-demo";
 
+/// The body of an answer lost after its request applied: what a proxy in front of GitHub
+/// answers when GitHub's own answer does not reach it.
+const LOST_ANSWER: &str = "<html><body><h1>502 Bad Gateway</h1></body></html>";
+
 /// The fixtures that answer `operation`: the probe's queries select a subset of the board
 /// read's and the issue read's data, in the same shape, so one copy of the board answers
 /// both, and a control, an edit or a `MoveStatus` reaches the probe too (Ruling B-T10c).
@@ -384,6 +388,9 @@ enum Override {
         retry_after: Option<u64>,
     },
     Status(u16, String),
+    /// The request is answered as usual (a write applies), then the answer is replaced by
+    /// GitHub's HTML `502`: a lost answer after the request left.
+    AnswerLost,
 }
 
 struct Served {
@@ -645,6 +652,11 @@ impl FakeState {
             .push_back((operation, Override::Status(status, body)));
     }
 
+    pub(super) fn lose_next_answer_on(&mut self, operation: String) {
+        self.overrides_on
+            .push_back((operation, Override::AnswerLost));
+    }
+
     pub(super) fn delay_next_on(&mut self, operation: String, number: u64, delay: Duration) {
         self.delays_on.push((operation, number, delay));
     }
@@ -878,6 +890,14 @@ impl FakeState {
                 answer
             }
             Some(Override::Status(status, body)) => Answer::raw(status, body),
+            Some(Override::AnswerLost) => {
+                let _applied = if resource == Resource::Graphql {
+                    self.graphql(incoming)
+                } else {
+                    self.rest(incoming)
+                };
+                Answer::raw(502, LOST_ANSWER.to_owned())
+            }
             None if resource == Resource::Graphql && incoming.method == Method::POST => {
                 self.graphql(incoming)
             }
@@ -1052,6 +1072,7 @@ impl FakeState {
             | pulls::CLOSE_PULL_REQUEST_OPERATION
             | pulls::REOPEN_PULL_REQUEST_OPERATION
             | pulls::ADD_PROJECT_ITEM_OPERATION
+            | pulls::ADD_PULL_REQUEST_REVIEW_OPERATION
             | split::ADD_SUB_ISSUE_OPERATION
             | split::SET_ITERATION_OPERATION => {
                 self.budget_mut(Resource::Graphql).spend(1);
@@ -1150,6 +1171,7 @@ impl FakeState {
                 self.set_pull_open(variables, "reopenPullRequest")
             }
             pulls::ADD_PROJECT_ITEM_OPERATION => self.add_project_item(variables),
+            pulls::ADD_PULL_REQUEST_REVIEW_OPERATION => self.add_pull_request_review(variables),
             split::ADD_SUB_ISSUE_OPERATION => self.add_sub_issue(variables),
             split::SET_ITERATION_OPERATION => self.set_iteration(variables),
             _ => self.close_issue(variables),

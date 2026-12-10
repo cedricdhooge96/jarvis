@@ -62,7 +62,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
 /// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
-/// `pendingSend` and `unlisted` left out of every frame, and the Reviews start card's `StartRow.review`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `pendingSend`, `unsent` and `unlisted` left out of every frame, and the Reviews start card's `StartRow.review`; 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -325,7 +325,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
     item.tokens = crate::domain::token_use::TokenUse::default();
     item.route = None;
     item.plan = None;
-    // A pending send holds the user's review text before it goes out, and the Start record and
+    // A pending send (and an unsent one) holds the user's review text, and the Start record and
     // the card's listing tie the item to its cards, and the connect step is the rules' own
     // sequencing: none is the HUD's, nor a paired device's.
     if let Some(review) = item.requested_review.as_mut() {
@@ -334,6 +334,7 @@ fn scrub_item(item: &mut crate::domain::Item) {
         review.listed_at = None;
         review.connect = None;
         review.pending_send = None;
+        review.unsent = None;
         review.unlisted = false;
     }
     if let Some(worker) = item.worker.as_mut() {

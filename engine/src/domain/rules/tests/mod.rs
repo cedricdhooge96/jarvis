@@ -111,6 +111,8 @@ mod review_connect;
 mod review_items;
 /// Review desk Task 6a: the Reviews start card.
 mod review_start;
+/// Review desk Task 10: the review write, sent once at the commit Jarvis read.
+mod review_write;
 /// Review desk Task 3b: the Reviews batch's close.
 mod reviews_batch;
 mod start_and_board;

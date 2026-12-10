@@ -404,9 +404,18 @@ fn samples() -> Vec<Work> {
             host: crate::domain::HostName::new("Laptop").unwrap(),
         },
         Work::DropPrRef {
-            item,
+            item: item.clone(),
             repo: RepoName::new("acme/api").unwrap(),
             n: 482,
+        },
+        Work::SubmitReview {
+            item,
+            key: pr_key(),
+            pr: PrNodeId::new("PR_acme_demo_31"),
+            commit: "3131313131313131313131313131313131313131".to_owned(),
+            event: crate::domain::review_write::ReviewEvent::Approve,
+            body: "Looks right.".to_owned(),
+            threads: Vec::new(),
         },
     ];
     samples
@@ -482,6 +491,7 @@ fn kind(work: &Work) -> &'static str {
         Work::ReadChanges { .. } => "readChanges",
         Work::QuickRead { .. } => "quickRead",
         Work::DropPrRef { .. } => "dropPrRef",
+        Work::SubmitReview { .. } => "submitReview",
     }
 }
 
@@ -664,6 +674,7 @@ fn a_write_to_the_code_host_waits_while_paused() {
             "push",
             "openPr",
             "startCi",
+            "submitReview",
             "merge",
             "claim",
             "moveDone",
@@ -756,7 +767,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 65, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 66, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1535,8 +1546,8 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
     // #37's split, issue #67's automated QA run, issue #131's screenshots' push, issue
     // #152's start of CI, bounded resources' QA server (Task 11) and the Review desk's change
-    // facts, quick read and PR ref's delete.
-    const OWN_STEP_KINDS: [&str; 21] = [
+    // facts, quick read, PR ref's delete and review send.
+    const OWN_STEP_KINDS: [&str; 22] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1558,6 +1569,7 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "readChanges",
         "quickRead",
         "dropPrRef",
+        "submitReview",
     ];
     filled_samples()
         .into_iter()

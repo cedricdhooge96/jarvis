@@ -267,6 +267,7 @@ impl RatingQueue {
                 | Work::OpenPr { .. }
                 | Work::EditPr { .. }
                 | Work::StartCi { .. }
+                | Work::SubmitReview { .. }
                 | Work::ReadBranch { .. }
                 | Work::DeleteBranch { .. }
                 | Work::ReadSetup { .. }

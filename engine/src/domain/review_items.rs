@@ -30,7 +30,7 @@ use super::question::QaVerdict;
 use super::quick_read::QuickRead;
 use super::repo_settings::OtherPrs;
 use super::review_connect::ConnectWait;
-use super::review_write::{PendingSend, ReviewEvent, ReviewThread};
+use super::review_write::{PendingSend, ReviewEvent, ReviewThread, event_of};
 use super::{Class, HudState, Item, QuestionId, RepoName, Timestamp};
 
 /// The bots whose PRs may merge by themselves once the user approved the head. A login is
@@ -141,6 +141,11 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub pending_send: Option<PendingSend>,
+    /// Engine-only: a send whose answer was lost and that the next complete read found no
+    /// review of. It holds the user's text, so the card that asks again starts from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub unsent: Option<PendingSend>,
     /// The deep review, when the user asked for one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -178,6 +183,7 @@ impl RequestedReview {
             verdict: None,
             approved_head: None,
             pending_send: None,
+            unsent: None,
             deep: None,
             taken_over: None,
             unlisted: false,
@@ -494,8 +500,8 @@ pub(crate) fn unlist(item: &mut Item) -> bool {
 /// with no verdict yet, or one that says another thing than the verdict and is newer
 /// ([`replaces`]), becomes the verdict (sent on GitHub at its submit time, its line written); a
 /// pending one is none. `approved_head` holds only an approval of
-/// the head this read saw: a dismissed approval, or one of an older commit, clears it. The one
-/// writer of `approved_head`, so a merge never stands on an approval GitHub no longer shows.
+/// the head this read saw: a dismissed approval, or one of an older commit, clears it. It runs
+/// at every read, so a merge never stands on an approval GitHub no longer shows.
 pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) {
     let Some(review) = item.requested_review.as_mut() else {
         return;
@@ -537,16 +543,6 @@ fn replaces(verdict: &SentVerdict, event: ReviewEvent, mine: &MyReview) -> bool 
         .as_ref()
         .is_some_and(|submitted| *submitted > verdict.at);
     other && newer
-}
-
-/// The verdict a submitted review of the user says; none for one that is pending or dismissed.
-fn event_of(state: ReviewState) -> Option<ReviewEvent> {
-    match state {
-        ReviewState::Approved => Some(ReviewEvent::Approve),
-        ReviewState::ChangesRequested => Some(ReviewEvent::RequestChanges),
-        ReviewState::Commented => Some(ReviewEvent::Comment),
-        ReviewState::Pending | ReviewState::Dismissed => None,
-    }
 }
 
 #[cfg(test)]

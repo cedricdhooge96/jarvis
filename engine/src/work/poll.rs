@@ -67,6 +67,9 @@
 //!
 //! Issue #152: CI that did not start on a followed PR's head started by a close and reopen of the
 //! PR ([`PollWork::StartCi`], `writes::start_ci`), one [`WorkOutcome::CiStarted`].
+//!
+//! The Review desk, Task 10: a review item's review sent once ([`PollWork::SubmitReview`],
+//! `writes::submit_review`), one [`WorkOutcome::ReviewSent`].
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -93,6 +96,7 @@ use crate::domain::pr_merge::{self, MergeOrder, MergeOutcome, Recheck};
 use crate::domain::repo_setup::ResolvedSetup;
 use crate::domain::research;
 use crate::domain::review_items::ReviewHit;
+use crate::domain::review_write::{ReviewEvent, ReviewThread};
 use crate::domain::{
     Begin, BoardChange, BoardContext, BoardEntry, BoardIds, BoardProbe, BoardRead, CallKind,
     GithubState, GoneAs, HoldMove, HoldOutcome, Issue, IssueKey, IssueState, ItemId, NoCardToMove,
@@ -487,6 +491,23 @@ pub(super) enum PollWork {
         /// The head CI did not start on (12 characters).
         head: String,
     },
+    /// A review item's review sent at the commit the rules read ([`Work::SubmitReview`]).
+    SubmitReview {
+        /// The review item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's node id.
+        pr: PrNodeId,
+        /// The full oid the review is for.
+        commit: String,
+        /// What the review says.
+        event: ReviewEvent,
+        /// Its text.
+        body: String,
+        /// Its line comments.
+        threads: Vec<ReviewThread>,
+    },
     /// The branch of an Item's first push git refused read ([`Work::ReadBranch`], P2 Task 9).
     ReadBranch {
         /// The Item.
@@ -676,6 +697,23 @@ impl PollWork {
                     pr: pr.clone(),
                     head: head.clone(),
                 }),
+                Work::SubmitReview {
+                    item,
+                    key,
+                    pr,
+                    commit,
+                    event,
+                    body,
+                    threads,
+                } => Some(Self::SubmitReview {
+                    item: item.clone(),
+                    key: key.clone(),
+                    pr: pr.clone(),
+                    commit: commit.clone(),
+                    event: *event,
+                    body: body.clone(),
+                    threads: threads.clone(),
+                }),
                 branch @ (Work::ReadBranch { .. } | Work::DeleteBranch { .. }) => {
                     Self::branch_job(branch)
                 }
@@ -734,6 +772,7 @@ impl PollWork {
                 | WorkOutcome::PrOpened { .. }
                 | WorkOutcome::PrEdited { .. }
                 | WorkOutcome::CiStarted { .. }
+                | WorkOutcome::ReviewSent { .. }
                 | WorkOutcome::BranchRead { .. }
                 | WorkOutcome::BranchDeleted { .. }
         )
@@ -1317,6 +1356,33 @@ impl Poll {
                     number,
                     head,
                     outcome,
+                }
+            }
+            PollWork::SubmitReview {
+                item,
+                key,
+                pr,
+                commit,
+                event,
+                body,
+                threads,
+            } => {
+                let result = writes::submit_review(
+                    &self.github,
+                    &key,
+                    &pr,
+                    (&commit, event),
+                    (&body, &threads),
+                )
+                .await;
+                if let Err(error) = &result {
+                    tracing::warn!(%item, number = key.number, ?error, "the review was not sent");
+                }
+                WorkOutcome::ReviewSent {
+                    item,
+                    commit,
+                    event,
+                    result,
                 }
             }
             job @ (PollWork::ReadBranch { .. } | PollWork::DeleteBranch { .. }) => {

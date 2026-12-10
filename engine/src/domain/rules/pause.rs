@@ -115,7 +115,9 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::FetchBase { .. }
         | Work::PushShots { .. }
         // A review item's quick read: a paid call.
-        | Work::QuickRead { .. } => true,
+        | Work::QuickRead { .. }
+        // A review others see: every review write waits for Resume.
+        | Work::SubmitReview { .. } => true,
         Work::Relay { .. }
         // Issue #84: the QA readiness check is a read.
         | Work::CheckQaReady { .. }

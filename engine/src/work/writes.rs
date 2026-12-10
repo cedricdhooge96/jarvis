@@ -7,21 +7,25 @@
 //! `rules`'. Plan 3A Task 10: the follow's thread resolves, the AI reviewer asked again
 //! and the stale re-request. Spec §9.1: the claim's assign ([`assign`]). User-flow P1 Task 11: a
 //! fix round's reply on a review thread ([`reply`]). Issue #152: CI that did not start started
-//! by a close and reopen of the PR ([`start_ci`]).
+//! by a close and reopen of the PR ([`start_ci`]). The Review desk, Task 10: a review item's
+//! review, sent once ([`submit_review`]).
 
 use std::collections::BTreeMap;
 
-use super::patiently;
+use super::{patiently, wait_out};
 use crate::domain::IssueNodeId;
 use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::follow::{AskAgain, NO_BOT_ID};
 use crate::domain::hold::NewIssue;
 use crate::domain::pr_merge::{MergeOrder, MergeOutcome};
+use crate::domain::review_write::{ReviewEvent, ReviewThread, SendError, SendOutcome};
 use crate::domain::umbrella;
-use crate::domain::{CallKind, IssueKey, Opened, PrNodeId, ReviewerId, ThreadId, WriteOutcome};
+use crate::domain::{
+    CallKind, IssueKey, Opened, PrKey, PrNodeId, ReviewerId, ThreadId, WriteOutcome,
+};
 use crate::github::pr::{
-    close_issue, close_pull_request, merge_pull_request, reopen_pull_request, reply_to_thread,
-    request_reviews, resolve_thread,
+    ReviewNotSent, add_pull_request_review, close_issue, close_pull_request, merge_pull_request,
+    probe_pulls, reopen_pull_request, reply_to_thread, request_reviews, resolve_thread,
 };
 use crate::github::{
     GithubClient, IssueNode, add_assignees, add_comment, by_repo, create_issue, issue_comments,
@@ -293,4 +297,52 @@ pub(super) async fn start_ci(github: &GithubClient, pr: &PrNodeId) -> Result<Wri
         .map_err(|reason| {
             format!("the PR is closed and did not reopen: {reason}; reopen it on GitHub")
         })
+}
+
+/// Sends a review item's review of PR `key` (node id `pr`) saying `event` with `body` and its
+/// `threads` at `commit`: the PR's head read first (`ProbePulls`, a read: under the guard too,
+/// sat out while GitHub holds it back), then `AddPullRequestReview` tried once. A wait before
+/// that request left (a rate limit) is sat out and the head read again; a refusal is GitHub's
+/// words; an answer lost after the request left is [`SendError::Lost`] and nothing more is
+/// sent: the next PR read decides.
+///
+/// An Approve whose `commit` is not the head this read finds is never sent
+/// ([`SendError::HeadMoved`]). Task 2 Step 1 measured that GitHub accepts a review with an
+/// older `commitOID` and stores it at that older commit; whether such a stale approval counts
+/// for the newer head was not measured, so the send fails closed rather than leave an approval
+/// of code the user did not read.
+///
+/// # Errors
+/// As [`SendError`] says.
+pub async fn submit_review(
+    github: &GithubClient,
+    key: &PrKey,
+    pr: &PrNodeId,
+    (commit, event): (&str, ReviewEvent),
+    (body, threads): (&str, &[ReviewThread]),
+) -> Result<SendOutcome, SendError> {
+    let numbers = [key.number];
+    loop {
+        let lines = patiently(github, None, || {
+            probe_pulls(github, &key.repo, &numbers, CallKind::UserRead)
+        })
+        .await
+        .map_err(SendError::Refused)?;
+        let head = lines.get(&key.number).map(|line| line.head_oid.as_str());
+        let Some(head) = head else {
+            return Err(SendError::Refused(format!(
+                "{}#{} does not read",
+                key.repo, key.number
+            )));
+        };
+        if event == ReviewEvent::Approve && head != commit {
+            return Err(SendError::HeadMoved);
+        }
+        match add_pull_request_review(github, pr, commit, event, (body, threads)).await {
+            Ok(outcome) => return Ok(outcome),
+            Err(ReviewNotSent::Wait(state)) => wait_out(github, &state).await,
+            Err(ReviewNotSent::Refused(reason)) => return Err(SendError::Refused(reason)),
+            Err(ReviewNotSent::Lost(reason)) => return Err(SendError::Lost(reason)),
+        }
+    }
 }

@@ -31,6 +31,11 @@
 //! - A fix round's answers (user-flow P1 Task 11, facts F5, F11): `AddPullRequestReviewThreadReply`
 //!   (the viewer's comment added to the thread, its last) and a GitHub Actions job's log (`GET
 //!   /repos/<o>/<r>/actions/jobs/<id>/logs`: a `302` to the fake's own path, then the text).
+//! - A review item's review (the Review desk, Task 10): `AddPullRequestReview`, the viewer's
+//!   review put on `latestReviews` at its `commitOID`, as GitHub stores a stale one (Task 2
+//!   Step 1). A thread on a line the fake does not know fails the whole review, as GitHub's
+//!   "Line could not be resolved" does (Task 2 Step 2): the fake knows a file of the node's
+//!   `files` from line 1 to its `additions`.
 
 use serde_json::{Map, Value, json};
 
@@ -81,6 +86,11 @@ pub(super) const CLOSE_PULL_REQUEST_OPERATION: &str = "ClosePullRequest";
 pub(super) const REOPEN_PULL_REQUEST_OPERATION: &str = "ReopenPullRequest";
 /// An issue or a PR added to a project (issue #32).
 pub(super) const ADD_PROJECT_ITEM_OPERATION: &str = "AddProjectItem";
+/// A review of a PR sent (the Review desk, Task 10).
+pub(super) const ADD_PULL_REQUEST_REVIEW_OPERATION: &str = "AddPullRequestReview";
+
+/// GitHub's words for a review thread on a line outside the diff (Task 2 Step 2).
+const LINE_NOT_RESOLVED: &str = "Line could not be resolved";
 
 /// Fills a `ReadRatingFacts` answer `body` with the repository facts the rating read asks
 /// beside the issue (Ruling R44): `repository.defaultBranchRef` ([`DEFAULT_BRANCH`]) and each
@@ -1064,10 +1074,28 @@ impl FakeState {
         if !REVIEW_STATES.contains(&state) {
             return Err(ScenarioError::BadValue(state.to_owned()));
         }
+        self.put_review(repo, number, login, state, None, "")
+            .map(|_| ())
+    }
+
+    /// `login`'s review `state` with `body` on `repo#number` at `commit` (the head when none):
+    /// its `latestReviews` entry and its request dropped. The review's `submittedAt` stamp.
+    fn put_review(
+        &mut self,
+        repo: &str,
+        number: u32,
+        login: &str,
+        state: &str,
+        commit: Option<&str>,
+        body: &str,
+    ) -> Result<String, ScenarioError> {
         let author = self.actor(login);
         let stamp = self.stamp();
         let node = self.pull_or_refused(repo, number)?;
-        let head = node.get("headRefOid").cloned().unwrap_or(Value::Null);
+        let head = commit.map_or_else(
+            || node.get("headRefOid").cloned().unwrap_or(Value::Null),
+            |commit| json!(commit),
+        );
         node.insert("updatedAt".to_owned(), json!(stamp));
         let by_login = |entry: &Value, pointer: &str| {
             entry.pointer(pointer).and_then(Value::as_str) == Some(login)
@@ -1091,7 +1119,7 @@ impl FakeState {
                     "submittedAt": stamp,
                     "author": author,
                     "commit": { "oid": head },
-                    "body": "",
+                    "body": body,
                 }));
             }
         }
@@ -1102,7 +1130,64 @@ impl FakeState {
         {
             requests.retain(|request| !by_login(request, "/requestedReviewer/login"));
         }
-        Ok(())
+        Ok(stamp)
+    }
+
+    /// `addPullRequestReview`: the viewer's review put on the PR at `commitOID` (the head when
+    /// none) and GitHub's answer; a thread on a line the PR's `files` do not hold refuses the
+    /// whole review, and an id no PR has is a `NOT_FOUND` error (neither recorded).
+    pub(super) fn add_pull_request_review(
+        &mut self,
+        variables: &Map<String, Value>,
+    ) -> Result<Value, Value> {
+        const FIELD: &str = "addPullRequestReview";
+        let id = text(variables, "pullRequestId");
+        let Some((repo, number)) = self.pull_of_id(id) else {
+            return Err(not_found_at(FIELD, id));
+        };
+        let state = match text(variables, "event") {
+            "APPROVE" => "APPROVED",
+            "REQUEST_CHANGES" => "CHANGES_REQUESTED",
+            "COMMENT" => "COMMENTED",
+            other => return Err(unprocessable_at(FIELD, &format!("no event {other}"))),
+        };
+        let node = self
+            .pull_mut(&repo, number)
+            .ok_or_else(|| not_found_at(FIELD, id))?;
+        let threads = variables
+            .get("threads")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if !threads.iter().all(|thread| knows_line(node, thread)) {
+            return Err(unprocessable_at(FIELD, LINE_NOT_RESOLVED));
+        }
+        let commit = variables
+            .get("commitOID")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let number = u32::try_from(number).map_err(|_| not_found_at(FIELD, id))?;
+        let stamp = self
+            .put_review(
+                &repo,
+                number,
+                super::VIEWER,
+                state,
+                commit.as_deref(),
+                text(variables, "body"),
+            )
+            .map_err(|_| not_found_at(FIELD, id))?;
+        let oid = commit.map_or_else(
+            || {
+                self.pull_mut(&repo, u64::from(number))
+                    .and_then(|node| node.get("headRefOid").cloned())
+                    .unwrap_or(Value::Null)
+            },
+            Value::String,
+        );
+        Ok(json!({ "data": { FIELD: { "pullRequestReview": {
+            "state": state, "submittedAt": stamp, "commit": { "oid": oid },
+        } } } }))
     }
 
     /// [`super::super::FakeGithub::add_thread`]: the new thread's id.
@@ -1536,6 +1621,35 @@ fn not_a_pull(path: &[&str], number: u64) -> Value {
         "type": "NOT_FOUND",
         "path": path,
         "message": format!("Could not resolve to a PullRequest with the number of {number}."),
+    })
+}
+
+/// Whether the PR `node`'s diff holds `thread`'s line: one of its `files` by `path`, from
+/// line 1 to that file's `additions`.
+fn knows_line(node: &Map<String, Value>, thread: &Value) -> bool {
+    let Some(line) = thread.get("line").and_then(Value::as_u64) else {
+        return false;
+    };
+    let path = thread.get("path").and_then(Value::as_str);
+    node.get("files")
+        .and_then(|files| files.get("nodes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|file| {
+            file.get("path").and_then(Value::as_str) == path
+                && file
+                    .get("additions")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|additions| (1..=additions).contains(&line))
+        })
+}
+
+/// GitHub's `UNPROCESSABLE` refusal of the mutation `field`.
+fn unprocessable_at(field: &str, message: &str) -> Value {
+    json!({
+        "data": { field: null },
+        "errors": [{ "type": "UNPROCESSABLE", "path": [field], "message": message }],
     })
 }
 

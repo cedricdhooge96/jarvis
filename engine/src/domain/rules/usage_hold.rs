@@ -99,6 +99,7 @@ pub(crate) fn one_shot_call(work: &Work) -> bool {
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
         | Work::StartCi { .. }
+        | Work::SubmitReview { .. }
         | Work::Merge { .. }
         | Work::Claim { .. }
         | Work::MoveDone { .. }

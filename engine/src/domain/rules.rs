@@ -214,6 +214,7 @@ use super::repo_settings::{ConflictWay, bounds_of, settings_of};
 use super::repo_setup::{ResolvedSetup, SetupProposal, setup_of};
 use super::request::{RequestNumber, request_read, take_add_work, take_request};
 use super::review::{self, ReviewRecord, ReviewResult, ReviewStatus};
+use super::review_write::{ReviewEvent, ReviewThread, SendError, SendOutcome};
 use super::routing::{self, FailStep, Route, RoutingEvent, RoutingLine, Trigger};
 use super::scope::scope_errors;
 use super::setup_card;
@@ -1238,6 +1239,26 @@ pub enum Work {
         /// The head CI did not start on (12 characters).
         head: String,
     },
+    /// Send review item `item`'s review on its PR (`key`, node id `pr`) at `commit`, the full
+    /// oid the rules' read found (the Review desk, `review_write::at_read`): the poll's task
+    /// reads the head again and sends `AddPullRequestReview` once, never again on a failure
+    /// (held under the write guard), then [`WorkOutcome::ReviewSent`].
+    SubmitReview {
+        /// The review item.
+        item: ItemId,
+        /// Its PR.
+        key: PrKey,
+        /// The PR's node id, from the read.
+        pr: PrNodeId,
+        /// The full oid the review is for.
+        commit: String,
+        /// What the review says.
+        event: ReviewEvent,
+        /// Its text.
+        body: String,
+        /// Its line comments.
+        threads: Vec<ReviewThread>,
+    },
     /// Push the screenshots Item `item`'s PR text names (issue #131, `domain::shots`) to the
     /// orphan branch `assets/pr-<n>` of its PR (`key`), from its Worker's worktree's
     /// `shots::SHOTS_DIR`, on the clone's host with the host user's credentials and no hook, as
@@ -1418,6 +1439,7 @@ impl Work {
             | Self::OpenPr { item, .. }
             | Self::EditPr { item, .. }
             | Self::StartCi { item, .. }
+            | Self::SubmitReview { item, .. }
             | Self::ReadBranch { item, .. }
             | Self::DeleteBranch { item, .. }
             | Self::FetchBase { item, .. }
@@ -1533,6 +1555,7 @@ impl Work {
             | Self::OpenPr { .. }
             | Self::EditPr { .. }
             | Self::StartCi { .. }
+            | Self::SubmitReview { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             // A read-only `-p` call in the clone: no Worker's.
@@ -1599,6 +1622,7 @@ impl Work {
             | Self::OpenPr { .. }
             | Self::EditPr { .. }
             | Self::StartCi { .. }
+            | Self::SubmitReview { .. }
             | Self::ReadBranch { .. }
             | Self::DeleteBranch { .. }
             | Self::Rate { .. }
@@ -1933,6 +1957,17 @@ pub enum WorkOutcome {
         head: String,
         /// What came of the close and reopen, or GitHub's words.
         outcome: Result<WriteOutcome, String>,
+    },
+    /// What a [`Work::SubmitReview`] came to (the Review desk).
+    ReviewSent {
+        /// The review item.
+        item: ItemId,
+        /// The full oid the review was for.
+        commit: String,
+        /// What the review says.
+        event: ReviewEvent,
+        /// What GitHub did, or why it was not sent.
+        result: Result<SendOutcome, SendError>,
     },
     /// What a [`Work::EditPr`] came to (issue #32).
     PrEdited {
@@ -3443,6 +3478,12 @@ pub(crate) fn apply_in_view(
             head,
             outcome,
         } => ci_started(state, item, (*number, head), outcome, now),
+        WorkOutcome::ReviewSent {
+            item,
+            commit,
+            event,
+            result,
+        } => review_items::review_sent(state, item, (commit, *event), result, now),
         WorkOutcome::ShotsPushed {
             item,
             key,
@@ -3842,14 +3883,16 @@ fn pr_read(
     };
     match review_items::read((state, inbox), id, read, ctx) {
         review_items::ReviewRead::Ends(patch) => Some(patch),
-        review_items::ReviewRead::Took(taken) => {
+        review_items::ReviewRead::Took(taken, sends) => {
             match followed_pr_read(&taken, inbox, id, number, read, ctx) {
                 Some(mut patch) => {
                     patch.state.get_or_insert(taken);
+                    patch.work.extend(sends);
                     Some(patch)
                 }
                 None => Some(Patch {
                     state: Some(taken),
+                    work: sends,
                     ..Patch::default()
                 }),
             }
@@ -10756,6 +10799,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
         | Work::StartCi { .. }
+        | Work::SubmitReview { .. }
         | Work::ReadBranch { .. }
         | Work::DeleteBranch { .. }
         | Work::ReadSetup { .. }
@@ -13353,6 +13397,8 @@ fn boarded(
             (&read.gone, &BTreeSet::new()),
             ctx,
         );
+        // The Review desk: a review send cut off by the restart is decided by the read below.
+        review_items::sends_lost_at_restart(state, &mut first);
         (CarryMode::Live, first)
     } else {
         let first = carry(
@@ -14359,6 +14405,7 @@ fn changed(
             | Work::OpenPr { .. }
             | Work::EditPr { .. }
             | Work::StartCi { .. }
+            | Work::SubmitReview { .. }
             | Work::ReadBranch { .. }
             | Work::DeleteBranch { .. }
             | Work::ReadSetup { .. }

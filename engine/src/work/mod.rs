@@ -112,6 +112,7 @@ pub(crate) use workers::{
     CleanUpOrder, PurgeOrder, QaServeOrder, QueuedDoc, RelayOrder, ResumeOrder, StartOrder,
     Started, StopOrder,
 };
+pub use writes::submit_review;
 
 use queue::{Next, Rater, RatingQueue, Waiter, Waiting};
 
@@ -204,6 +205,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         | Work::OpenPr { .. }
         | Work::EditPr { .. }
         | Work::StartCi { .. }
+        | Work::SubmitReview { .. }
         | Work::ReadDepends { .. }
         | Work::ReadBlocker { .. }
         | Work::HoldCard { .. }

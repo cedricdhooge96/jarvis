@@ -46,13 +46,14 @@
 //! | `RequestReviewsByLogin` | `pullRequestId`, `userLogins`, `botLogins`, `union` | the mutation `requestReviewsByLogin(input) { pullRequest { id } }` (fact F15): each login's actor (a served one, else a new `User` `U_<login>` or `Bot` `BOT_<login>`, `-` read as `_`) added to `reviewRequests` once (the list replaced without `union`) |
 //! | `AddPullRequestReviewThreadReply` | `threadId`, `body` | the mutation `addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId, body}) { comment { id url } }` (fact F5, user-flow P1 Task 11): the comment, by the fake's viewer `acme-demo`, added to the thread's `comments` and made its `lastComment`, the PR's `updatedAt` moved; an id no served thread has is a `NOT_FOUND` error |
 //! | `RefOf` | `owner`, `name`, `qualifiedName`, `branch` | `repository { deleteBranchOnMerge defaultBranchRef { name } ref(qualifiedName: $qualifiedName) { id target { oid ... on Commit { committedDate } } } pullRequests(baseRefName: $branch, states: OPEN, first: 1) { nodes { number } } }` (user-flow P2 Task 9): `deleteBranchOnMerge` false until [`FakeGithub::set_delete_branch_on_merge`], the default branch `main`, the first open served PR whose `baseRefName` is `branch`; the ref (id `REF_<owner>_<name>_<branch>`) a [`FakeGithub::set_branch`] put, else the head of a served PR of that repository (its `headRefOid`, its last commit's `committedDate`), `null` once deleted or for any other; a repository not served `repository: null` with a `NOT_FOUND` entry |
+//! | `AddPullRequestReview` | `pullRequestId`, `commitOID`, `event`, `body`, `threads` | the mutation `addPullRequestReview(input) { pullRequestReview { state submittedAt commit { oid } } }` (the Review desk, Task 10): the viewer's review (`APPROVE` is `APPROVED`, `REQUEST_CHANGES` `CHANGES_REQUESTED`, `COMMENT` `COMMENTED`) put on the PR's `latestReviews` at `commitOID` (the head when absent: GitHub stores a stale one at that older commit, Task 2 Step 1), the viewer's request dropped; a thread (`path`, `line`) on a line outside the node's `files` (line 1 to the file's `additions`) refuses the whole review with `{type: UNPROCESSABLE, message: "Line could not be resolved"}` (Task 2 Step 2), and an id no PR has is a `NOT_FOUND` error, neither recorded; [`FakeGithub::lose_next_answer_on`] applies it and loses its answer |
 //! | `DeleteRef` | `refId` | the mutation `deleteRef(input: {refId}) { clientMutationId }`: the ref deleted, so `RefOf` reads `null`; an id no ref has is a `NOT_FOUND` error |
 //! | `ViewerId` | none | `viewer { id login }`: the fake's viewer, `{ id: "U_acme-demo", login: "acme-demo" }` |
 //! | `RateLimit` | none | `rateLimit { cost limit nodeCount remaining resetAt used }` from the live budget |
 //!
 //! Every query's `data.rateLimit` is the live budget after the call (`cost` is the fixture's
 //! `rateLimit.cost`, else 1); a mutation's `data` has none, as on GitHub (`rateLimit` is on
-//! `Query`). Each mutation (`MoveStatus`, `AddComment`, `LinkBlocker`, `AddAssignees`, `CreateIssue`, the seven PR writes and `DeleteRef`) is
+//! `Query`). Each mutation (`MoveStatus`, `AddComment`, `LinkBlocker`, `AddAssignees`, `CreateIssue`, the seven PR writes, `AddPullRequestReview` and `DeleteRef`) is
 //! recorded in [`FakeGithub::mutations`] once applied; one naming an id that does not resolve
 //! answers a `NOT_FOUND` error and is not recorded. The fake does not filter on `query`: `ProjectItems` answers the recorded board
 //! whatever the filter, and the test reads the sent filter from [`FakeGithub::requests`].
@@ -898,6 +899,12 @@ impl FakeGithub {
     pub fn next_status_on(&self, operation: &str, status: u16, body: impl Into<String>) {
         self.lock()
             .next_status_on(operation.to_owned(), status, body.into());
+    }
+
+    /// The next request of the GraphQL `operation` is applied as usual (a mutation is
+    /// recorded) and its answer lost: GitHub's HTML `502` comes back in its place, once.
+    pub fn lose_next_answer_on(&self, operation: &str) {
+        self.lock().lose_next_answer_on(operation.to_owned());
     }
 
     /// The next request of the GraphQL `operation` whose `number` variable is `number` is

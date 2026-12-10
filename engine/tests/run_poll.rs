@@ -4522,3 +4522,122 @@ fn a_pr_back_to_draft_is_never_unlisted() {
     assert!(review.get("request").is_none(), "{review}");
     assert_eq!(item(&engine.current(), REVIEW)["class"], "in-review");
 }
+
+// Review desk Task 10: the review write end to end. The Review card comes with Task 11, so the
+// user's confirmed send is put in the store, as an answer would leave it, and the engine served
+// again: its resumed read of #482 sends the review once at the head it read.
+
+/// The head of acme/api#482 as the review fixtures serve it.
+const REVIEW_HEAD: &str = "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a";
+
+/// The review item's confirmed send of an approval at [`REVIEW_HEAD`], put in the store.
+fn confirm_an_approval(site: &Site) {
+    put_send(site, "confirmed");
+}
+
+/// The review item's send of an approval at [`REVIEW_HEAD`] in `phase`, put in the store.
+fn put_send(site: &Site, phase: &str) {
+    let path = site.path("data/store.json");
+    let mut store = stored(site);
+    store["hud"]["items"][REVIEW]["requestedReview"]["pendingSend"] = json!({
+        "head": REVIEW_HEAD, "event": "approve", "body": "Looks right.", "phase": phase,
+    });
+    fs::write(&path, store.to_string()).unwrap();
+}
+
+/// Waits until the store holds no pending send of the review item.
+fn until_no_pending_send(site: &Site) {
+    let deadline = Instant::now() + WAIT;
+    while stored_review(site).get("pendingSend").is_some() {
+        assert!(Instant::now() < deadline, "timed out with a pending send");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The `AddPullRequestReview` requests the fake received.
+fn review_sends(fake: &FakeGithub) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|request| {
+            request
+                .body
+                .as_ref()
+                .is_some_and(|body| body["operationName"] == "AddPullRequestReview")
+        })
+        .count()
+}
+
+/// A confirmed approval goes out once at the head the read found, and GitHub's answer is the
+/// item's verdict: sent by Jarvis, its approval of the head held.
+#[test]
+fn a_submitted_review_records_its_verdict() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    confirm_an_approval(&site);
+
+    let mut engine = in_process::serve(&site, &fake);
+    let sent = engine.until(|frame| !item(frame, REVIEW)["requestedReview"]["verdict"].is_null());
+
+    let review = &item(&sent, REVIEW)["requestedReview"];
+    assert_eq!(review["verdict"]["event"], "approve");
+    assert_eq!(review["verdict"]["commit"], REVIEW_HEAD);
+    assert!(review["verdict"].get("onGithub").is_none(), "{review}");
+    assert_eq!(review["approvedHead"], REVIEW_HEAD);
+    assert!(history(&sent, REVIEW).contains(&"approved PR #482 at 4a4a4a4a4a4a".to_owned()));
+    let applied = fake.mutations();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0]["variables"]["commitOID"], REVIEW_HEAD);
+    until_no_pending_send(&site);
+}
+
+/// Under the write guard a confirmed review is a "would" line, once per head and event, and
+/// no verdict: a second confirm of the same head writes no second line.
+#[test]
+fn a_guarded_review_is_a_would_line_once_per_head() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    let would = "would approve PR #482 at 4a4a4a4a4a4a".to_owned();
+
+    for _ in 0..2 {
+        confirm_an_approval(&site);
+        let engine = in_process::serve_with(&site, &fake, true);
+        until_no_pending_send(&site);
+        drop(engine);
+    }
+
+    let lines: Vec<String> = stored(&site)["hud"]["items"][REVIEW]["history"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|line| line.as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        lines.iter().filter(|line| **line == would).count(),
+        1,
+        "{lines:?}"
+    );
+    assert!(stored_review(&site).get("verdict").is_none());
+    assert_eq!(review_sends(&fake), 0);
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
+}
+
+/// The engine stopped while a send went: the resumed read decides it, and sends nothing. GitHub
+/// shows no review, so the user's text stays for the card that asks again.
+#[test]
+fn a_send_in_flight_at_a_restart_is_decided_by_the_resumed_read() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    put_send(&site, "sending");
+
+    let engine = in_process::serve(&site, &fake);
+    until_no_pending_send(&site);
+    drop(engine);
+
+    let review = stored_review(&site);
+    assert_eq!(review["unsent"]["body"], "Looks right.", "{review}");
+    assert!(review.get("verdict").is_none());
+    assert_eq!(review_sends(&fake), 0);
+}
