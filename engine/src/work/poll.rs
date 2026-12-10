@@ -91,7 +91,7 @@ use crate::domain::hold::{
     self, BlockedLine, BlockerSource, HoldFound, HoldOrder, HoldWrites, IssueRef, NewIssue,
     open_blockers,
 };
-use crate::domain::pr_facts::{PrFacts, PrRead, facts_of};
+use crate::domain::pr_facts::{PrFacts, PrRead, facts_of, fetched_at};
 use crate::domain::pr_merge::{self, MergeOrder, MergeOutcome, Recheck};
 use crate::domain::repo_setup::ResolvedSetup;
 use crate::domain::research;
@@ -507,6 +507,8 @@ pub(super) enum PollWork {
         body: String,
         /// Its line comments.
         threads: Vec<ReviewThread>,
+        /// A deep review's draft ([`Work::SubmitReview`]).
+        draft: bool,
     },
     /// The branch of an Item's first push git refused read ([`Work::ReadBranch`], P2 Task 9).
     ReadBranch {
@@ -705,6 +707,7 @@ impl PollWork {
                     event,
                     body,
                     threads,
+                    draft,
                 } => Some(Self::SubmitReview {
                     item: item.clone(),
                     key: key.clone(),
@@ -713,6 +716,7 @@ impl PollWork {
                     event: *event,
                     body: body.clone(),
                     threads: threads.clone(),
+                    draft: *draft,
                 }),
                 branch @ (Work::ReadBranch { .. } | Work::DeleteBranch { .. }) => {
                     Self::branch_job(branch)
@@ -1366,12 +1370,13 @@ impl Poll {
                 event,
                 body,
                 threads,
+                draft,
             } => {
                 let result = writes::submit_review(
                     &self.github,
                     &key,
                     &pr,
-                    (&commit, event),
+                    (&commit, event, draft),
                     (&body, &threads),
                 )
                 .await;
@@ -1663,11 +1668,12 @@ impl Poll {
         } in users
         {
             let me = Some(self.me.as_str()).filter(|me| !me.is_empty());
+            let asked = self.github.now();
             let mut read = patiently(&self.github, None, || {
                 read_pr(&self.github, &key.repo, key.number, CallKind::UserRead)
             })
             .await
-            .map(|node| facts_of(&node, me));
+            .map(|node| fetched_at(facts_of(&node, me), asked));
             if logs && let Ok(PrRead::Open(facts)) = &mut read {
                 self.read_logs(&key.repo, facts).await;
             }
@@ -1704,8 +1710,9 @@ impl Poll {
             };
             let (item, key) = (&due.item, &due.key);
             let me = Some(self.me.as_str()).filter(|me| !me.is_empty());
+            let asked = self.github.now();
             let read = match read_pr(&self.github, &key.repo, key.number, CallKind::Probe).await {
-                Ok(node) => Ok(facts_of(&node, me)),
+                Ok(node) => Ok(fetched_at(facts_of(&node, me), asked)),
                 Err(ReadError::Permanent(reason)) => {
                     tracing::warn!(%item, number = key.number, reason, "a PR's facts did not read");
                     Err(reason)

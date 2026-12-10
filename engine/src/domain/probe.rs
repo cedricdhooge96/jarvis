@@ -1020,7 +1020,7 @@ mod tests {
             review.verdict = Some(SentVerdict {
                 event: ReviewEvent::Approve,
                 commit: HEAD.to_owned(),
-                at: Timestamp::new("2026-12-07T09:00:00Z").unwrap(),
+                at: Some(Timestamp::new("2026-12-07T09:00:00Z").unwrap()),
                 on_github: false,
             });
             review

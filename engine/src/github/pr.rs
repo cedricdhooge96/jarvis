@@ -38,8 +38,8 @@ use super::board::{
     AliasedRead, NullRepository, Spent, failed, first_error, graphql_as, halves, read_aliased,
 };
 use super::{
-    GithubClient, GithubError, GraphqlData, IssueData, Mutation, ReadError, WriteOutcome, issue_of,
-    sent, write_outcome,
+    GithubClient, GithubError, GraphqlData, IssueData, Mutation, MutationError, ReadError,
+    WriteOutcome, issue_of, sent, write_outcome,
 };
 use crate::domain::design_check::ContentsRead;
 use crate::domain::pr_facts::{MergeMethod, Mergeable, PullRequestNode, ReviewState};
@@ -1000,13 +1000,19 @@ pub async fn delete_branch(
 /// a review is not safe to send twice, so only a request that never left may be tried again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewNotSent {
-    /// It never left: GitHub holds the calls back (a rate limit) or there is no token.
+    /// It never left: the client held it back (its budget or reserve) or there is no token.
+    /// A limit GitHub answered to the request itself is not this: the request had left.
     Wait(GithubState),
     /// GitHub answered and refused it, with its first error: nothing was posted.
     Refused(String),
-    /// It left and no answer that reads came back: GitHub may hold the review.
+    /// It left and no answer that says what GitHub did came back (a limit, a 5xx, an error
+    /// that does not say it refused): GitHub may hold the review.
     Lost(String),
 }
+
+/// The GraphQL error types that say GitHub refused a mutation and applied nothing. Any other
+/// error, or one with no type, does not say so.
+const REFUSING_TYPES: [&str; 3] = ["UNPROCESSABLE", "FORBIDDEN", "NOT_FOUND"];
 
 /// Sends a review of the PR `pr` saying `event`, with `body` and its line `threads`, at the
 /// commit `commit` (`AddPullRequestReview`, every value a variable). Under the write guard
@@ -1043,22 +1049,20 @@ pub async fn add_pull_request_review(
         "threads": threads,
     });
     let answer = match client
-        .mutate::<_, serde_json::Value>("AddPullRequestReview", ADD_PULL_REQUEST_REVIEW, variables)
+        .mutate_once::<_, serde_json::Value>(
+            "AddPullRequestReview",
+            ADD_PULL_REQUEST_REVIEW,
+            variables,
+        )
         .await
     {
         Ok(Mutation::Guarded) => return Ok(SendOutcome::Guarded),
         Ok(Mutation::Sent(answer)) => answer,
-        Err(error @ (GithubError::Unreachable { .. } | GithubError::Shape(_))) => {
-            return Err(ReviewNotSent::Lost(error.to_string()));
-        }
-        Err(error @ GithubError::Refused { .. }) => {
+        Err(MutationError::Sent(error @ GithubError::Refused { .. })) => {
             return Err(ReviewNotSent::Refused(error.to_string()));
         }
-        Err(
-            error @ (GithubError::Limited { .. }
-            | GithubError::Reserved { .. }
-            | GithubError::NoToken(_)),
-        ) => {
+        Err(MutationError::Sent(error)) => return Err(ReviewNotSent::Lost(error.to_string())),
+        Err(MutationError::NotSent(error)) => {
             return Err(match failed(client, error) {
                 ReadError::Wait(state) => ReviewNotSent::Wait(state),
                 ReadError::Permanent(reason) => ReviewNotSent::Refused(reason),
@@ -1071,9 +1075,18 @@ pub async fn add_pull_request_review(
         .map(|data| &data["addPullRequestReview"]["pullRequestReview"])
         .filter(|review| !review.is_null());
     let Some(review) = review else {
-        return Err(ReviewNotSent::Refused(first_error(&answer.errors, || {
-            format!("{pr} got no review")
-        })));
+        let refused = answer.errors.first().is_some_and(|error| {
+            error
+                .kind
+                .as_deref()
+                .is_some_and(|kind| REFUSING_TYPES.contains(&kind))
+        });
+        let reason = first_error(&answer.errors, || format!("{pr} got no review"));
+        return Err(if refused {
+            ReviewNotSent::Refused(reason)
+        } else {
+            ReviewNotSent::Lost(reason)
+        });
     };
     let state = serde_json::from_value::<ReviewState>(review["state"].clone()).ok();
     let commit = review["commit"]["oid"].as_str();

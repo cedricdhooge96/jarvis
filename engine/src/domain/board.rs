@@ -2676,7 +2676,7 @@ mod tests {
                 review.verdict = Some(SentVerdict {
                     event: ReviewEvent::Comment,
                     commit: HEAD.to_owned(),
-                    at: at.clone(),
+                    at: Some(at.clone()),
                     on_github: false,
                 });
                 review.request = 1;

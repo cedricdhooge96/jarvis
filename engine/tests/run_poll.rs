@@ -4530,18 +4530,22 @@ fn a_pr_back_to_draft_is_never_unlisted() {
 /// The head of acme/api#482 as the review fixtures serve it.
 const REVIEW_HEAD: &str = "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a";
 
-/// The review item's confirmed send of an approval at [`REVIEW_HEAD`], put in the store.
-fn confirm_an_approval(site: &Site) {
-    put_send(site, "confirmed");
+/// The review item's send of an approval at [`REVIEW_HEAD`], confirmed by an engine whose
+/// write guard is `guarded`, put in the store.
+fn confirm_an_approval(site: &Site, guarded: bool) {
+    put_send(site, &json!({ "phase": "confirmed", "guarded": guarded }));
 }
 
-/// The review item's send of an approval at [`REVIEW_HEAD`] in `phase`, put in the store.
-fn put_send(site: &Site, phase: &str) {
+/// The review item's send of an approval at [`REVIEW_HEAD`] with the fields of `phase` (its
+/// `phase` and the rest), put in the store.
+fn put_send(site: &Site, phase: &Value) {
     let path = site.path("data/store.json");
     let mut store = stored(site);
-    store["hud"]["items"][REVIEW]["requestedReview"]["pendingSend"] = json!({
-        "head": REVIEW_HEAD, "event": "approve", "body": "Looks right.", "phase": phase,
-    });
+    let mut send = json!({ "head": REVIEW_HEAD, "event": "approve", "body": "Looks right." });
+    send.as_object_mut()
+        .unwrap()
+        .extend(phase.as_object().unwrap().clone());
+    store["hud"]["items"][REVIEW]["requestedReview"]["pendingSend"] = send;
     fs::write(&path, store.to_string()).unwrap();
 }
 
@@ -4574,7 +4578,7 @@ fn a_submitted_review_records_its_verdict() {
     let site = Site::new();
     let (engine, fake, _) = reviews_served(&site);
     drop(engine);
-    confirm_an_approval(&site);
+    confirm_an_approval(&site, false);
 
     let mut engine = in_process::serve(&site, &fake);
     let sent = engine.until(|frame| !item(frame, REVIEW)["requestedReview"]["verdict"].is_null());
@@ -4601,7 +4605,7 @@ fn a_guarded_review_is_a_would_line_once_per_head() {
     let would = "would approve PR #482 at 4a4a4a4a4a4a".to_owned();
 
     for _ in 0..2 {
-        confirm_an_approval(&site);
+        confirm_an_approval(&site, true);
         let engine = in_process::serve_with(&site, &fake, true);
         until_no_pending_send(&site);
         drop(engine);
@@ -4624,13 +4628,17 @@ fn a_guarded_review_is_a_would_line_once_per_head() {
 }
 
 /// The engine stopped while a send went: the resumed read decides it, and sends nothing. GitHub
-/// shows no review, so the user's text stays for the card that asks again.
+/// shows no review, so the user's text stays in `unsent`.
 #[test]
 fn a_send_in_flight_at_a_restart_is_decided_by_the_resumed_read() {
     let site = Site::new();
     let (engine, fake, _) = reviews_served(&site);
     drop(engine);
-    put_send(&site, "sending");
+    // It left long before this run: the resumed read is settled enough to say "not sent".
+    put_send(
+        &site,
+        &json!({ "phase": "sending", "leftAt": "2026-01-01T00:00:00.000Z" }),
+    );
 
     let engine = in_process::serve(&site, &fake);
     until_no_pending_send(&site);
@@ -4640,4 +4648,24 @@ fn a_send_in_flight_at_a_restart_is_decided_by_the_resumed_read() {
     assert_eq!(review["unsent"]["body"], "Looks right.", "{review}");
     assert!(review.get("verdict").is_none());
     assert_eq!(review_sends(&fake), 0);
+}
+
+/// A guarded engine stored a confirmed send; the next engine runs without the guard: the
+/// confirm was only a "would", so nothing is sent and the text stays.
+#[test]
+fn a_send_confirmed_under_the_guard_is_not_sent_by_an_unguarded_engine() {
+    let site = Site::new();
+    let (engine, fake, _) = reviews_served(&site);
+    drop(engine);
+    confirm_an_approval(&site, true);
+
+    let engine = in_process::serve(&site, &fake);
+    until_no_pending_send(&site);
+    drop(engine);
+
+    let review = stored_review(&site);
+    assert_eq!(review["unsent"]["body"], "Looks right.", "{review}");
+    assert!(review.get("verdict").is_none());
+    assert_eq!(review_sends(&fake), 0);
+    assert_eq!(fake.mutations(), Vec::<Value>::new());
 }

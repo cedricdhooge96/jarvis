@@ -2747,7 +2747,7 @@ async fn send_review(
         client,
         &review_key(),
         &review_pr(),
-        (commit, event),
+        (commit, event, false),
         ("Looks right.", threads),
     )
     .await
@@ -2910,32 +2910,53 @@ async fn a_review_whose_answer_was_lost_is_not_sent_again() {
     assert_eq!(fake.mutations().len(), 1, "GitHub holds it");
 }
 
-/// A rate limit before the request left is a wait, and the head is read again after it.
+/// GitHub answered the mutation itself with a rate limit: the request left, and GitHub may
+/// have applied it before it limited the answer, so the send is lost and never tried again.
 #[tokio::test]
-async fn the_head_is_read_again_after_a_rate_limit_wait() {
+async fn a_limit_answered_to_the_review_is_lost_and_sent_once() {
     let fake = reviews_fake();
     let client = client(&fake);
     fake.next_secondary_limit_on("AddPullRequestReview", Some(1));
 
-    let sent_after = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[])
-        .await
-        .unwrap();
+    let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[]).await;
 
-    assert!(
-        matches!(sent_after, SendOutcome::Sent { .. }),
-        "{sent_after:?}"
-    );
-    assert_eq!(sent(&fake, "ProbePulls"), 2, "the head read again");
-    assert_eq!(sent(&fake, "AddPullRequestReview"), 2);
-    assert_eq!(fake.mutations().len(), 1);
+    assert!(matches!(lost, Err(SendError::Lost(_))), "{lost:?}");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 1, "one try");
 }
 
-/// The mutation alone, at a rate limit: the request did not leave, so it is a wait.
+/// A 429 answered to the mutation alone is lost too: only a limit the client refused before
+/// sending is a wait.
 #[tokio::test]
-async fn a_limited_review_did_not_leave() {
+async fn a_limit_answered_to_the_mutation_is_lost() {
     let fake = reviews_fake();
     let client = client(&fake);
-    fake.next_secondary_limit_on("AddPullRequestReview", Some(1));
+    fake.next_status_on(
+        "AddPullRequestReview",
+        429,
+        r#"{"message": "You have exceeded a secondary rate limit."}"#,
+    );
+
+    let lost = add_pull_request_review(
+        &client,
+        &review_pr(),
+        REVIEW_HEAD,
+        ReviewEvent::Approve,
+        ("", &[]),
+    )
+    .await;
+
+    assert!(matches!(lost, Err(ReviewNotSent::Lost(_))), "{lost:?}");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 1);
+}
+
+/// The client's own budget refuses the mutation before it leaves: a wait, and nothing reached
+/// GitHub.
+#[tokio::test]
+async fn a_review_the_budget_held_back_did_not_leave() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.set_remaining(FakeResource::Graphql, 0);
+    let _limited = rate_limit(&client, CallKind::UserRead).await;
 
     let waited = add_pull_request_review(
         &client,
@@ -2947,4 +2968,76 @@ async fn a_limited_review_did_not_leave() {
     .await;
 
     assert!(matches!(waited, Err(ReviewNotSent::Wait(_))), "{waited:?}");
+    assert_eq!(sent(&fake, "AddPullRequestReview"), 0);
+}
+
+/// GitHub answered no review and an error with no type (or a type that does not say it
+/// refused): it may hold the review, so the send is lost, not refused.
+#[tokio::test]
+async fn a_null_review_with_an_untyped_error_is_lost() {
+    for errors in [
+        json!([{"message": "Something went wrong"}]),
+        json!([{"type": "INTERNAL", "message": "Something went wrong"}]),
+    ] {
+        let fake = reviews_fake();
+        let client = client(&fake);
+        fake.next_status_on(
+            "AddPullRequestReview",
+            200,
+            json!({"data": {"addPullRequestReview": null}, "errors": errors}).to_string(),
+        );
+
+        let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Comment), &[]).await;
+
+        assert!(
+            matches!(lost, Err(SendError::Lost(_))),
+            "{errors}: {lost:?}"
+        );
+    }
+}
+
+/// A null review with a refusing type is GitHub's refusal: its words.
+#[tokio::test]
+async fn a_null_review_with_a_refusing_type_is_refused() {
+    for kind in ["UNPROCESSABLE", "FORBIDDEN", "NOT_FOUND"] {
+        let fake = reviews_fake();
+        let client = client(&fake);
+        fake.next_status_on(
+            "AddPullRequestReview",
+            200,
+            json!({"data": {"addPullRequestReview": null},
+                "errors": [{"type": kind, "message": "No."}]})
+            .to_string(),
+        );
+
+        let refused = send_review(&client, (REVIEW_HEAD, ReviewEvent::Comment), &[]).await;
+
+        assert_eq!(refused, Err(SendError::Refused("No.".to_owned())), "{kind}");
+    }
+}
+
+/// A Comment of a head that moved is not sent either: only a deep review's draft goes at the
+/// commit it reviewed.
+#[tokio::test]
+async fn a_comment_on_a_moved_head_is_refused_unless_drafted() {
+    let fake = reviews_fake();
+    let client = client(&fake);
+    fake.push_head("acme/api", 482, &"5b".repeat(20)).unwrap();
+
+    let refused = send_review(&client, (REVIEW_HEAD, ReviewEvent::Comment), &[]).await;
+    let drafted = submit_review(
+        &client,
+        &review_key(),
+        &review_pr(),
+        (REVIEW_HEAD, ReviewEvent::Comment, true),
+        ("The draft.", &[]),
+    )
+    .await;
+
+    assert_eq!(refused, Err(SendError::HeadMoved));
+    assert!(
+        matches!(drafted, Ok(SendOutcome::Sent { .. })),
+        "{drafted:?}"
+    );
+    assert_eq!(fake.mutations().len(), 1);
 }

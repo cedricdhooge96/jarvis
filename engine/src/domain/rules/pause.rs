@@ -39,6 +39,7 @@ use super::super::item::{Class, Item, has_live_worker};
 use super::super::plan_review::REVISE_LEAD;
 use super::super::planner::PLAN_SHORTEN;
 use super::super::question::{QaRun, Question};
+use super::super::review_write::SendPhase;
 use super::super::worker_tools::TOOLS_LEAD;
 use super::super::workspace::Paused;
 use super::{Patch, Taking, Work, noted, taken};
@@ -586,8 +587,14 @@ pub(crate) fn take_resume(
 }
 
 /// Whether held `work` is a start of an Item whose batch a restart resumed and whose Board
-/// commit is awaited (`batch.boardAwaited`): that commit hands it out (`orphans`), once.
+/// commit is awaited (`batch.boardAwaited`): that commit hands it out (`orphans`), once. A held
+/// review send waits for that commit too, and is dropped: that commit makes its send `Lost`
+/// (`sends_lost_at_restart`, the pause gone), so one handed out now could go while a read
+/// decides it was never sent.
 fn awaits_its_board(state: &HudState, work: &Work) -> bool {
+    if matches!(work, Work::SubmitReview { .. }) {
+        return state.workspace.board_awaited();
+    }
     starts(work)
         && work
             .item()
@@ -598,7 +605,8 @@ fn awaits_its_board(state: &HudState, work: &Work) -> bool {
 }
 
 /// Whether held `work` still goes out at Resume in `state`: work of no Item does; an Item's
-/// while the state holds it and it is not skipped, and a Worker's pending work, and the claim
+/// while the state holds it and it is not skipped (a review send while the item's send in
+/// flight is that one), and a Worker's pending work, and the claim
 /// handed out beside its first start, only while its Worker lives (a start a close took back,
 /// or a Worker stopped, starts and claims nothing; a held stop then goes bare, [`bare_stop`]).
 pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
@@ -615,6 +623,19 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
             state.questions.get(question),
             Some(Question::Qa { automated: Some(QaRun::Running { at: since }), .. }) if since == at
         )
+    {
+        return false;
+    }
+    // A review send goes only while the item still holds that very send in flight: an ended
+    // review, or one a later read decided, sends nothing.
+    if let Work::SubmitReview { commit, event, .. } = work
+        && !item
+            .requested_review
+            .as_ref()
+            .and_then(|review| review.pending_send.as_ref())
+            .is_some_and(|send| {
+                send.phase == SendPhase::Sending && send.head == *commit && send.event == *event
+            })
     {
         return false;
     }

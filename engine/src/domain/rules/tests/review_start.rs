@@ -173,7 +173,7 @@ fn started_with(event: ReviewEvent) -> HudState {
     review.verdict = Some(SentVerdict {
         event,
         commit: HEAD.to_owned(),
-        at: now(),
+        at: Some(now()),
         on_github: false,
     });
     state
@@ -703,7 +703,7 @@ fn a_push_joins_the_open_card_in_place() {
     review.verdict = Some(SentVerdict {
         event: ReviewEvent::Comment,
         commit: HEAD.to_owned(),
-        at: now(),
+        at: Some(now()),
         on_github: false,
     });
     review.head = NEWER.to_owned();

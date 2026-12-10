@@ -1241,8 +1241,9 @@ pub enum Work {
     },
     /// Send review item `item`'s review on its PR (`key`, node id `pr`) at `commit`, the full
     /// oid the rules' read found (the Review desk, `review_write::at_read`): the poll's task
-    /// reads the head again and sends `AddPullRequestReview` once, never again on a failure
-    /// (held under the write guard), then [`WorkOutcome::ReviewSent`].
+    /// reads the head again and sends `AddPullRequestReview` once, never again on a failure,
+    /// then [`WorkOutcome::ReviewSent`]. Under the write guard it sends nothing and answers
+    /// `Guarded`, which writes the "would" line.
     SubmitReview {
         /// The review item.
         item: ItemId,
@@ -1258,6 +1259,9 @@ pub enum Work {
         body: String,
         /// Its line comments.
         threads: Vec<ReviewThread>,
+        /// A deep review's draft: its Comment or Request changes goes at the reviewed `commit`
+        /// after the head moved; any other review goes only at the head.
+        draft: bool,
     },
     /// Push the screenshots Item `item`'s PR text names (issue #131, `domain::shots`) to the
     /// orphan branch `assets/pr-<n>` of its PR (`key`), from its Worker's worktree's

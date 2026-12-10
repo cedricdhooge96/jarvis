@@ -92,6 +92,9 @@ pub(super) const ADD_PULL_REQUEST_REVIEW_OPERATION: &str = "AddPullRequestReview
 /// GitHub's words for a review thread on a line outside the diff (Task 2 Step 2).
 const LINE_NOT_RESOLVED: &str = "Line could not be resolved";
 
+/// GitHub's words for an approval of one's own PR (Task 2 Step 1, measured).
+const OWN_APPROVAL: &str = "Review Can not approve your own pull request";
+
 /// Fills a `ReadRatingFacts` answer `body` with the repository facts the rating read asks
 /// beside the issue (Ruling R44): `repository.defaultBranchRef` ([`DEFAULT_BRANCH`]) and each
 /// linked PR's `headRepository`, the issue's own repository. A value the fixture gives stands:
@@ -1051,6 +1054,10 @@ impl FakeState {
     ) -> Result<(), ScenarioError> {
         let stamp = self.stamp();
         let node = self.pull_or_refused(repo, number)?;
+        let former = node
+            .get("headRefOid")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         node.insert("headRefOid".to_owned(), json!(oid));
         node.insert("updatedAt".to_owned(), json!(stamp));
         if let Some(commit) = node
@@ -1059,6 +1066,12 @@ impl FakeState {
             .and_then(Value::as_object_mut)
         {
             commit.insert("committedDate".to_owned(), json!(stamp));
+        }
+        if let Some(former) = former {
+            self.former_heads
+                .entry((repo.to_owned(), u64::from(number)))
+                .or_default()
+                .insert(former);
         }
         Ok(())
     }
@@ -1134,8 +1147,9 @@ impl FakeState {
     }
 
     /// `addPullRequestReview`: the viewer's review put on the PR at `commitOID` (the head when
-    /// none) and GitHub's answer; a thread on a line the PR's `files` do not hold refuses the
-    /// whole review, and an id no PR has is a `NOT_FOUND` error (neither recorded).
+    /// none) and GitHub's answer. Refused, and not recorded: an id no PR has (`NOT_FOUND`), a
+    /// thread on a line the PR's `files` do not hold, an approval of the viewer's own PR (Task 2
+    /// Step 1's words), and a `commitOID` that is neither the head nor an earlier head.
     pub(super) fn add_pull_request_review(
         &mut self,
         variables: &Map<String, Value>,
@@ -1162,10 +1176,37 @@ impl FakeState {
         if !threads.iter().all(|thread| knows_line(node, thread)) {
             return Err(unprocessable_at(FIELD, LINE_NOT_RESOLVED));
         }
+        let authored = node
+            .get("author")
+            .and_then(|author| author.get("login"))
+            .and_then(Value::as_str)
+            == Some(super::VIEWER);
+        if state == "APPROVED" && authored {
+            return Err(unprocessable_at(FIELD, OWN_APPROVAL));
+        }
+        let head = node
+            .get("headRefOid")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let commit = variables
             .get("commitOID")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let of_the_pr = |oid: &str| {
+            head.as_deref() == Some(oid)
+                || self
+                    .former_heads
+                    .get(&(repo.clone(), number))
+                    .is_some_and(|heads| heads.contains(oid))
+        };
+        if commit.as_deref().is_some_and(|oid| !of_the_pr(oid)) {
+            // GitHub's words for a commit outside the PR were not measured: the type is what
+            // the engine reads.
+            return Err(unprocessable_at(
+                FIELD,
+                "the commit is not a commit of the PR",
+            ));
+        }
         let number = u32::try_from(number).map_err(|_| not_found_at(FIELD, id))?;
         let stamp = self
             .put_review(

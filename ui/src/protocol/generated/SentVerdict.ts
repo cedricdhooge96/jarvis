@@ -15,9 +15,10 @@ event: ReviewEvent,
  */
 commit: string, 
 /**
- * When it was sent, or read.
+ * GitHub's `submittedAt`; none when GitHub did not say. Never the engine's own clock: a
+ * later read's review is ordered against this one, which only GitHub's times can do.
  */
-at: Timestamp, 
+at?: Timestamp, 
 /**
  * The user sent it on GitHub itself, not through Jarvis.
  */

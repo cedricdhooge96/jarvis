@@ -778,6 +778,11 @@ pub struct PrFacts {
     /// The user's own latest review (the Review desk); none with no review of `me`, or no login.
     #[serde(skip)]
     pub my_review: Option<MyReview>,
+    /// When the work layer asked GitHub for this read (its clock, before the call); none from
+    /// a read nobody stamped. A lost review send is decided "not found" only from a read
+    /// fetched long enough after the send left: an earlier one may not show it yet.
+    #[serde(skip)]
+    pub fetched_at: Option<Timestamp>,
     /// The branch the PR goes onto: a conflict round merges it in (P1 Task 11).
     #[serde(skip)]
     pub base: String,
@@ -959,6 +964,15 @@ fn unique(list: impl IntoIterator<Item = String>) -> Vec<String> {
         }
     }
     seen
+}
+
+/// `read` stamped with when it was fetched ([`PrFacts::fetched_at`]).
+#[must_use]
+pub(crate) fn fetched_at(mut read: PrRead, at: Timestamp) -> PrRead {
+    if let PrRead::Open(facts) = &mut read {
+        facts.fetched_at = Some(at);
+    }
+    read
 }
 
 /// The facts of one pull request; `me` is the token's login (none: no thread reads as answered,
@@ -1587,6 +1601,7 @@ fn open_facts(node: &PullRequestNode, me: Option<&str>) -> PrFacts {
         last_comments: threads.last_comments,
         bots_not_reviewed: bots_not_reviewed(node),
         my_review: my_review_of(node, me),
+        fetched_at: None,
     }
 }
 

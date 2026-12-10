@@ -121,7 +121,7 @@ fn a_reviewed_pr_that_left_the_search_stays() {
     review_mut(&mut state).verdict = Some(SentVerdict {
         event: ReviewEvent::Approve,
         commit: HEAD.to_owned(),
-        at: now(),
+        at: Some(now()),
         on_github: false,
     });
 
@@ -258,7 +258,7 @@ fn a_request_after_your_verdict_is_not_withdrawn() {
     review_mut(&mut state).verdict = Some(SentVerdict {
         event: ReviewEvent::RequestChanges,
         commit: OLDER.to_owned(),
-        at: now(),
+        at: Some(now()),
         on_github: false,
     });
     let unlisted = changed(&state, &inbox, left_the_rows(true)).state.unwrap();
@@ -284,7 +284,7 @@ fn a_review_sent_on_github_is_taken_as_the_verdict() {
         Some(SentVerdict {
             event: ReviewEvent::Approve,
             commit: HEAD.to_owned(),
-            at: at(SUBMITTED),
+            at: Some(at(SUBMITTED)),
             on_github: true,
         })
     );
@@ -393,7 +393,7 @@ fn a_later_approval_on_the_same_commit_replaces_a_comment() {
     review_mut(&mut state).verdict = Some(SentVerdict {
         event: ReviewEvent::Comment,
         commit: HEAD.to_owned(),
-        at: at(SUBMITTED),
+        at: Some(at(SUBMITTED)),
         on_github: true,
     });
 
@@ -418,7 +418,7 @@ fn an_older_review_than_the_verdict_keeps_it() {
     let sent = SentVerdict {
         event: ReviewEvent::RequestChanges,
         commit: HEAD.to_owned(),
-        at: now(),
+        at: Some(now()),
         on_github: false,
     };
     review_mut(&mut state).verdict = Some(sent.clone());

@@ -306,11 +306,12 @@ pub(super) async fn start_ci(github: &GithubClient, pr: &PrNodeId) -> Result<Wri
 /// words; an answer lost after the request left is [`SendError::Lost`] and nothing more is
 /// sent: the next PR read decides.
 ///
-/// An Approve whose `commit` is not the head this read finds is never sent
-/// ([`SendError::HeadMoved`]). Task 2 Step 1 measured that GitHub accepts a review with an
-/// older `commitOID` and stores it at that older commit; whether such a stale approval counts
-/// for the newer head was not measured, so the send fails closed rather than leave an approval
-/// of code the user did not read.
+/// A review whose `commit` is not the head this read finds is never sent
+/// ([`SendError::HeadMoved`]), as `review_write::at_read` rules: only a deep review's `draft`
+/// Comment or Request changes goes at the commit it reviewed. Task 2 Step 1 measured that
+/// GitHub accepts a review with an older `commitOID` and stores it at that older commit;
+/// whether such a stale approval counts for the newer head was not measured, so the send fails
+/// closed rather than leave an approval of code the user did not read.
 ///
 /// # Errors
 /// As [`SendError`] says.
@@ -318,7 +319,7 @@ pub async fn submit_review(
     github: &GithubClient,
     key: &PrKey,
     pr: &PrNodeId,
-    (commit, event): (&str, ReviewEvent),
+    (commit, event, draft): (&str, ReviewEvent, bool),
     (body, threads): (&str, &[ReviewThread]),
 ) -> Result<SendOutcome, SendError> {
     let numbers = [key.number];
@@ -335,7 +336,8 @@ pub async fn submit_review(
                 key.repo, key.number
             )));
         };
-        if event == ReviewEvent::Approve && head != commit {
+        let drafted = draft && event != ReviewEvent::Approve;
+        if head != commit && !drafted {
             return Err(SendError::HeadMoved);
         }
         match add_pull_request_review(github, pr, commit, event, (body, threads)).await {

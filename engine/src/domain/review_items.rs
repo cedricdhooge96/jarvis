@@ -141,8 +141,9 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub pending_send: Option<PendingSend>,
-    /// Engine-only: a send whose answer was lost and that the next complete read found no
-    /// review of. It holds the user's text, so the card that asks again starts from it.
+    /// Engine-only: a confirmed send that was not sent (refused, a moved head, another write
+    /// guard, or lost with no review GitHub took). It holds the user's text; nothing sends it
+    /// by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub unsent: Option<PendingSend>,
@@ -236,8 +237,11 @@ pub struct SentVerdict {
     pub event: ReviewEvent,
     /// The full oid of the commit it is on.
     pub commit: String,
-    /// When it was sent, or read.
-    pub at: Timestamp,
+    /// GitHub's `submittedAt`; none when GitHub did not say. Never the engine's own clock: a
+    /// later read's review is ordered against this one, which only GitHub's times can do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub at: Option<Timestamp>,
     /// The user sent it on GitHub itself, not through Jarvis.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
@@ -518,7 +522,7 @@ pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) 
             review.verdict = Some(SentVerdict {
                 event,
                 commit: mine.commit.clone(),
-                at: mine.submitted_at.clone().unwrap_or_else(|| now.clone()),
+                at: mine.submitted_at.clone(),
                 on_github: true,
             });
             true
@@ -536,12 +540,15 @@ pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) 
 /// Whether the user's review `mine` (saying `event`) replaces `verdict`: it says another event or
 /// is on another commit, and it was submitted after the verdict. A lagging read that still shows
 /// an older review never undoes a newer verdict, nor writes a false "reviewed on GitHub" line.
+/// A verdict GitHub gave no time cannot be ordered, so any review of another thing with a time
+/// replaces it: the local clock is no stand-in for GitHub's, and the read after shows the newest.
 fn replaces(verdict: &SentVerdict, event: ReviewEvent, mine: &MyReview) -> bool {
     let other = verdict.event != event || verdict.commit != mine.commit;
-    let newer = mine
-        .submitted_at
-        .as_ref()
-        .is_some_and(|submitted| *submitted > verdict.at);
+    let newer = match (&mine.submitted_at, &verdict.at) {
+        (Some(submitted), Some(at)) => submitted > at,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
     other && newer
 }
 

@@ -3575,9 +3575,10 @@ mod tests {
         // Task 7a: `FlowKind`'s `reviewRequest`, `BuiltInStep`'s `quickRead` and `sendReview`,
         // `RunWhen`'s `takenOver` and `approvedOrTakenOver`, the Review request flow.
         // Task 6a: `StartRow.review`, and `ChangeFacts.security`'s evidence rule.
+        // Task 10 fix round 1: `SentVerdict.at` optional, GitHub's time or none.
         (
             50,
-            "078eed40ffc2f7916a92b82e39b422f178de95ffcb8501f7ae88f9684628be6d",
+            "bedc35801a7fa20ab485843cd8261c5070aa4ca89d5d965aef35fcb01d3fb0bb",
         ),
     ];
 

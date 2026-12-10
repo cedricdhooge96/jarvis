@@ -433,6 +433,9 @@ pub(super) struct FakeState {
     /// Delays armed for the next request of one GraphQL operation whose `number` variable is
     /// this ([`super::FakeGithub::delay_next_on`]), in order.
     delays_on: Vec<(String, u64, Duration)>,
+    /// Each PR's heads before a control pushed a new one, by repository and number: a review
+    /// may still name one (a deep review's draft), and only the PR's own commits take one.
+    pub(super) former_heads: BTreeMap<(String, u64), BTreeSet<String>>,
 }
 
 /// An issue a `createIssue` made: its repository, number, body and `createdAt` (Unix seconds).
@@ -466,6 +469,7 @@ impl FakeState {
             viewer_repos: None,
             permissions: BTreeMap::new(),
             delays_on: Vec::new(),
+            former_heads: BTreeMap::new(),
         }
     }
 

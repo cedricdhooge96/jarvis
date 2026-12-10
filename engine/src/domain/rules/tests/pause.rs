@@ -416,6 +416,7 @@ fn samples() -> Vec<Work> {
             event: crate::domain::review_write::ReviewEvent::Approve,
             body: "Looks right.".to_owned(),
             threads: Vec::new(),
+            draft: false,
         },
     ];
     samples

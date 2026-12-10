@@ -33,7 +33,9 @@ pub use board::{
     read_issues, read_issues_of, read_scope, read_scope_as,
 };
 pub(crate) use client::GraphqlError;
-pub use client::{GITHUB_API, GithubClient, GithubOptions, GraphqlData, Mutation, RestReply};
+pub use client::{
+    GITHUB_API, GithubClient, GithubOptions, GraphqlData, Mutation, MutationError, RestReply,
+};
 pub(crate) use issue::{
     Carded, CreateRefusal, IssueNode, Viewer, WriteOutcome, add_assignees, add_comment,
     add_issue_to_project, add_sub_issue, card_iteration, create_assigned_issue, create_issue,

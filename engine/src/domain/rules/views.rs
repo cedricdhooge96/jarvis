@@ -782,6 +782,9 @@ pub(crate) fn apply_with(
         patch
             .work
             .extend(super::ci_wakes(base, inbox, ctx.wake.now));
+        patch
+            .work
+            .extend(super::review_items::lost_wakes(base, ctx.wake.now));
     }
     // A step that failed takes its If it fails (P4 Task 4, D11) before the end pass reads it.
     let patch = super::if_fails::applied(state, inbox, patch, ctx);

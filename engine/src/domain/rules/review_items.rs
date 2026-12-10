@@ -12,9 +12,10 @@
 //!   follow's merged path.
 //! - The review send (Task 10): an open read first decides a pending send
 //!   (`review_write::at_read`: the head checked, then [`Work::SubmitReview`], or a lost send
-//!   decided from the user's review), before the user's review is taken; an end clears it.
-//!   [`review_sent`] takes what the send came to; [`sends_lost_at_restart`] marks the sends an
-//!   engine restart cut off, at the resumed Board commit.
+//!   decided from the user's review), before the user's review is taken; an end clears it,
+//!   a taken-over PR's merge too. [`review_sent`] takes what the send came to;
+//!   [`sends_lost_at_restart`] marks the sends an engine restart cut off, at the resumed Board
+//!   commit; [`lost_wakes`] reads a lost send's PR again once a read can decide it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -76,7 +77,7 @@ pub(super) fn read(
     };
     let mut sends = Vec::new();
     if let PrRead::Open(facts) = read {
-        sends.extend(review_write::at_read(id, item, facts, now));
+        sends.extend(review_write::at_read(id, item, facts, now, ctx.write_guard));
         take_my_review(item, facts, now);
     }
     let taken_over = item
@@ -89,17 +90,18 @@ pub(super) fn read(
     {
         review.pending_send = None;
     }
-    let work = match ends {
-        None => {
-            return if next == *state {
-                ReviewRead::Goes
-            } else {
-                ReviewRead::Took(next, sends)
-            };
+    let kept = |next: HudState, sends: Vec<Work>| {
+        if next == *state && sends.is_empty() {
+            ReviewRead::Goes
+        } else {
+            ReviewRead::Took(next, sends)
         }
+    };
+    let work = match ends {
+        None => return kept(next, sends),
         // A taken-over PR is Jarvis's work on the bot's branch: its merge's follow-up is the
-        // follow's (Task 18).
-        Some(ReviewEnd::Merged) if taken_over => return ReviewRead::Goes,
+        // follow's (Task 18), on the state that cleared its pending send.
+        Some(ReviewEnd::Merged) if taken_over => return kept(next, sends),
         // Never the follow-up: a teammate's PR gets no card move, close or branch delete.
         Some(ReviewEnd::Merged) => {
             merged_line_only((state, inbox), (id, item), follow::MERGED_ON_GITHUB, ctx)
@@ -139,6 +141,30 @@ pub(super) fn sends_lost_at_restart(state: &HudState, next: &mut HudState) {
     for (id, item) in &mut next.items {
         review_write::lost_at_restart(item, send_held(state, id));
     }
+}
+
+/// At a wake at `now`: a read of each review item's PR whose lost send a read can now decide
+/// (`review_write::lost_settles_at`), and a wake at the next such time.
+pub(crate) fn lost_wakes(state: &HudState, now: &Timestamp) -> Vec<Work> {
+    let mut work = Vec::new();
+    let mut next_wake: Option<i64> = None;
+    for (id, item) in &state.items {
+        let Some(at) = review_write::lost_settles_at(item) else {
+            continue;
+        };
+        if at > now.epoch_millis() {
+            next_wake = Some(next_wake.map_or(at, |was| was.min(at)));
+        } else if let Some(key) = item.pr_key(id) {
+            work.push(Work::ReadPr {
+                item: id.clone(),
+                key,
+            });
+        }
+    }
+    work.extend(next_wake.map(|at| Work::WakeAt {
+        at: Timestamp::from_epoch_millis(at),
+    }));
+    work
 }
 
 /// Whether the pause holds a review send of item `id`: it has not left yet.
