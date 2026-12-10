@@ -23,7 +23,7 @@ use super::clean_up::ended;
 use super::fast_lane::in_lane;
 use super::pr_facts::PrFacts;
 use super::quick_read::read_of_head;
-use super::review_items::is_trusted_bot;
+use super::review_items::{is_trusted_bot, take_my_review};
 use super::review_start::opened;
 use super::review_write::{self, PendingSend, ReviewEvent, ReviewThread, SendPhase};
 use super::rules::Work;
@@ -281,6 +281,31 @@ pub(crate) fn answered(item: &mut Item, head: &str) {
     {
         start.answered = true;
     }
+}
+
+/// Takes the user's own review on GitHub from the read `facts` at `now` (`take_my_review`); a
+/// new one on an item Start opened answers its round, so no card asks it again and the lane
+/// does not approve over it. Whether it took a new one. The rules' read and the lane's
+/// re-check of a send (`lane_approval`) both read a review through it, so they agree.
+pub(crate) fn take_review_on_github(item: &mut Item, facts: &PrFacts, now: &Timestamp) -> bool {
+    let before = item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.verdict.clone());
+    take_my_review(item, facts, now);
+    let Some(review) = item.requested_review.as_ref() else {
+        return false;
+    };
+    let new_on_github = opened(item)
+        && review
+            .verdict
+            .as_ref()
+            .is_some_and(|verdict| verdict.on_github && Some(verdict) != before.as_ref());
+    if new_on_github {
+        let head = review.head.clone();
+        answered(item, &head);
+    }
+    new_on_github
 }
 
 /// Why the `reviewAnswer` doc `doc` (id `id`) is refused before it is stored, in `state` and

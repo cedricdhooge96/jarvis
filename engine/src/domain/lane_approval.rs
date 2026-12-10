@@ -37,7 +37,7 @@ use super::fast_lane::{Lane, approves_by_itself, lane, step_is_automatic};
 use super::flow_step::BuiltInStep;
 use super::pr_facts::PrFacts;
 use super::review_card;
-use super::review_items::{is_trusted_bot, take_my_review};
+use super::review_items::is_trusted_bot;
 use super::review_write::{
     self, HEAD_MOVED, PendingSend, ReviewEvent, SendError, SendOutcome, SendPhase,
 };
@@ -413,6 +413,15 @@ fn ended(item: &mut Item, head: &str, end: LaneEnd) {
     }
 }
 
+/// `item` with no outcome of an earlier lane approval: a new round can list the same head, and
+/// an approval that ends with no outcome (the item ended while it went) must read as not
+/// approved, never as the earlier round's end.
+fn forget_outcome(item: &mut Item) {
+    if let Some(review) = item.requested_review.as_mut() {
+        review.lane_outcome = None;
+    }
+}
+
 /// `item`'s lane approval of `head` not sent, with its `line`.
 fn not_approved(item: &mut Item, head: &str, line: String, now: &Timestamp) {
     if let Some(review) = item.requested_review.as_mut() {
@@ -470,6 +479,7 @@ pub(crate) fn confirm(
             ended(item, &row.head, LaneEnd::NotApproved);
             continue;
         }
+        forget_outcome(item);
         work.extend(review_write::ask_send(
             &row.item,
             item,
@@ -516,6 +526,7 @@ pub(crate) fn automatic(
         if let Some(start) = review.started.as_mut() {
             start.automatic = false;
         }
+        forget_outcome(item);
         work.extend(review_write::ask_send(
             &id,
             item,
@@ -540,22 +551,9 @@ fn lane_send_of(item: &Item) -> Option<&PendingSend> {
 /// the lane is judged on this copy.
 fn with_this_read(item: &Item, facts: &PrFacts, now: &Timestamp) -> Item {
     let mut read = item.clone();
-    let before = read
-        .requested_review
-        .as_ref()
-        .and_then(|review| review.verdict.clone());
-    take_my_review(&mut read, facts, now);
-    let Some(review) = read.requested_review.as_mut() else {
-        return read;
-    };
-    review.draft = facts.draft;
-    let new_on_github = review
-        .verdict
-        .as_ref()
-        .is_some_and(|verdict| verdict.on_github && Some(verdict) != before.as_ref());
-    if new_on_github {
-        let head = review.head.clone();
-        review_card::answered(&mut read, &head);
+    review_card::take_review_on_github(&mut read, facts, now);
+    if let Some(review) = read.requested_review.as_mut() {
+        review.draft = facts.draft;
     }
     read
 }
@@ -603,9 +601,12 @@ pub(crate) fn after_read(
                 verdict.event == ReviewEvent::Approve && verdict.commit == send.head
             });
         let moved = send.phase == SendPhase::Confirmed && send.guarded == guarded;
+        // A `Lost` send with no time it left was cut off before its request: a restart while
+        // the pause held it. It never went, so it was not refused.
+        let never_left = send.phase == SendPhase::Lost && send.left_at.is_none();
         let end = if found {
             LaneEnd::Approved
-        } else if moved {
+        } else if moved || never_left {
             LaneEnd::NotApproved
         } else {
             LaneEnd::Failed
@@ -683,13 +684,6 @@ pub(crate) fn at_resume(
             not_approved(item, &head, line, now);
         }
     }
-}
-
-/// Whether a held review send of `item` may go at Resume as far as the lane goes: a lane
-/// approval only while its row is still in the lane.
-#[must_use]
-pub(crate) fn still_in_the_lane(item: &Item) -> bool {
-    lane_send_of(item).is_none() || lane(item) == Some(Lane::In)
 }
 
 /// How a row of a confirmed card stands.

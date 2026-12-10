@@ -642,10 +642,5 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
     {
         return false;
     }
-    if matches!(work, Work::SubmitReview { .. })
-        && !crate::domain::lane_approval::still_in_the_lane(item)
-    {
-        return false;
-    }
     item.class != Class::Skipped && (!needs_its_worker || has_live_worker(item))
 }

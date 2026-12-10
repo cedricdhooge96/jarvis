@@ -1210,3 +1210,62 @@ fn a_confirmed_card_in_flight_stays_at_the_next_approve_n() {
     assert_eq!(patch.asked, [qid("b1-approve-2")]);
     assert!(next.questions.contains_key(&card()), "{:?}", next.questions);
 }
+
+// Task 15 fix round 2.
+
+/// An earlier round's approval at the same head ends nothing of a new Confirm: the PR closed
+/// while this one was on its way, so the card counts it not approved.
+#[test]
+fn an_older_outcome_at_the_same_head_is_not_this_confirms() {
+    let (mut state, inbox) = desk(&[("acme/api", 482, false)]);
+    review_mut(&mut state, API).lane_outcome = Some(crate::domain::lane_approval::LaneOutcome {
+        head: HEAD.to_owned(),
+        end: crate::domain::lane_approval::LaneEnd::Approved,
+    });
+    let (_, confirmed, inbox) = confirmed(&state, &inbox);
+
+    let closed = read_pr(&confirmed, &inbox, API, PrRead::Closed);
+
+    let next = closed.state.unwrap();
+    assert_eq!(facts_of(&next).result.as_deref(), Some("1 not approved"));
+}
+
+/// A restart while the pause held the approval: Resume before the Board commit drops the held
+/// send, and that commit makes it `Lost` with no time it left. It never left, so the read that
+/// finds no review counts it not approved, not failed.
+#[test]
+fn a_lane_send_cut_off_by_a_restart_while_paused_is_not_approved() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (mut held, inbox) = held_by_the_pause(state, &inbox);
+    held.workspace.paused = None;
+    let item = held.items.get_mut(&item_id(API)).unwrap();
+    lost_at_restart(
+        item,
+        false,
+        &Timestamp::new("2026-11-01T10:00:00.000Z").unwrap(),
+    );
+    let send = review_of(&held, API).pending_send.as_ref().unwrap();
+    assert_eq!((send.phase, send.left_at.as_ref()), (SendPhase::Lost, None));
+
+    let (_, next) = read_green(&held, &inbox, API);
+
+    assert_eq!(review_of(&next, API).pending_send, None);
+    assert_eq!(facts_of(&next).result.as_deref(), Some("1 not approved"));
+}
+
+/// A read that finds the PR back in draft approves nothing.
+#[test]
+fn a_read_of_a_draft_approves_nothing() {
+    let (state, inbox) = desk(&[("acme/api", 482, false)]);
+    let (_, confirmed, inbox) = confirmed(&state, &inbox);
+
+    let read = read_pr(
+        &confirmed,
+        &inbox,
+        API,
+        read_of(HEAD, |pr| pr["isDraft"] = json!(true)),
+    );
+
+    assert_eq!(approvals(&read.work), [] as [(&str, &str); 0]);
+    assert_eq!(review_of(&read.state.unwrap(), API).pending_send, None);
+}
