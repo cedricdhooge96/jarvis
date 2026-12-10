@@ -2791,7 +2791,7 @@ async fn an_approval_carries_the_commit_it_read() {
         .await
         .unwrap();
 
-    let SendOutcome::Sent { commit, at } = sent else {
+    let SendOutcome::Sent { commit, at, .. } = sent else {
         panic!("{sent:?}")
     };
     assert_eq!(commit, REVIEW_HEAD);
@@ -2905,7 +2905,7 @@ async fn a_review_whose_answer_was_lost_is_not_sent_again() {
 
     let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[]).await;
 
-    assert!(matches!(lost, Err(SendError::Lost(_))), "{lost:?}");
+    assert!(matches!(lost, Err(SendError::Lost { .. })), "{lost:?}");
     assert_eq!(sent(&fake, "AddPullRequestReview"), 1, "one try");
     assert_eq!(fake.mutations().len(), 1, "GitHub holds it");
 }
@@ -2920,7 +2920,7 @@ async fn a_limit_answered_to_the_review_is_lost_and_sent_once() {
 
     let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Approve), &[]).await;
 
-    assert!(matches!(lost, Err(SendError::Lost(_))), "{lost:?}");
+    assert!(matches!(lost, Err(SendError::Lost { .. })), "{lost:?}");
     assert_eq!(sent(&fake, "AddPullRequestReview"), 1, "one try");
 }
 
@@ -2945,7 +2945,7 @@ async fn a_limit_answered_to_the_mutation_is_lost() {
     )
     .await;
 
-    assert!(matches!(lost, Err(ReviewNotSent::Lost(_))), "{lost:?}");
+    assert!(matches!(lost, Err(ReviewNotSent::Lost { .. })), "{lost:?}");
     assert_eq!(sent(&fake, "AddPullRequestReview"), 1);
 }
 
@@ -2990,7 +2990,7 @@ async fn a_null_review_with_an_untyped_error_is_lost() {
         let lost = send_review(&client, (REVIEW_HEAD, ReviewEvent::Comment), &[]).await;
 
         assert!(
-            matches!(lost, Err(SendError::Lost(_))),
+            matches!(lost, Err(SendError::Lost { .. })),
             "{errors}: {lost:?}"
         );
     }

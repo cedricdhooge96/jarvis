@@ -166,6 +166,15 @@ impl MutationError {
     }
 }
 
+/// What [`GithubClient::mutate_once`] came to, and when its request left.
+#[derive(Debug)]
+pub struct Attempt<T> {
+    /// The answer, or why there is none.
+    pub result: Result<T, MutationError>,
+    /// The client's clock as the request was handed to the network; none when it never was.
+    pub left_at: Option<Timestamp>,
+}
+
 /// The engine's one GitHub client. Cheap to clone: the clones share the budgets, the lanes and
 /// the state.
 #[derive(Clone)]
@@ -379,18 +388,20 @@ impl GithubClient {
         variables: V,
         kind: CallKind,
     ) -> Result<GraphqlData<R>, GithubError> {
-        self.graphql_once(operation, query, variables, kind)
+        self.graphql_once(operation, query, variables, kind, &mut None)
             .await
             .map_err(MutationError::into_error)
     }
 
-    /// [`GithubClient::graphql`], its error split by whether the request left.
+    /// [`GithubClient::graphql`], its error split by whether the request left, and `left` set
+    /// to the client's clock as the request is handed to the network.
     async fn graphql_once<V: Serialize, R: DeserializeOwned>(
         &self,
         operation: &'static str,
         query: &str,
         variables: V,
         kind: CallKind,
+        left: &mut Option<Timestamp>,
     ) -> Result<GraphqlData<R>, MutationError> {
         debug_assert!(
             kind == CallKind::Mutation
@@ -414,6 +425,7 @@ impl GithubClient {
         let cost = self.shared().costs.get(operation).copied().unwrap_or(1);
         let data = self
             .attempt(
+                left,
                 Resource::Graphql,
                 kind,
                 cost,
@@ -640,19 +652,33 @@ impl GithubClient {
     ) -> Result<Mutation<R>, GithubError> {
         self.mutate_once(operation, query, variables)
             .await
+            .result
             .map_err(MutationError::into_error)
     }
 
     /// [`GithubClient::mutate`] for a write that is not safe to send twice: its error says
-    /// whether the request left ([`MutationError`]).
-    ///
-    /// # Errors
-    /// See [`MutationError`].
+    /// whether the request left ([`MutationError`]), and when it left, if it did. That time is
+    /// taken after every wait (the account, the back-off): a write held back for hours left
+    /// only then.
     pub async fn mutate_once<V: Serialize, R: DeserializeOwned>(
         &self,
         operation: &'static str,
         query: &'static str,
         variables: V,
+    ) -> Attempt<Mutation<R>> {
+        let mut left_at = None;
+        let result = self
+            .mutation_once(operation, query, variables, &mut left_at)
+            .await;
+        Attempt { result, left_at }
+    }
+
+    async fn mutation_once<V: Serialize, R: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &'static str,
+        variables: V,
+        left: &mut Option<Timestamp>,
     ) -> Result<Mutation<R>, MutationError> {
         if self.inner.options.write_guard {
             let variables = serde_json::to_string(&variables)
@@ -665,7 +691,7 @@ impl GithubClient {
             tracing::info!(operation, %line, "a GitHub write waits for one account");
         }
         self.inner.tokens.one_account().await;
-        self.graphql_once(operation, query, variables, CallKind::Mutation)
+        self.graphql_once(operation, query, variables, CallKind::Mutation, left)
             .await
             .map(Mutation::Sent)
     }
@@ -681,15 +707,17 @@ impl GithubClient {
         build: impl Fn(&reqwest::Client, &Token) -> RequestBuilder,
         read: impl FnOnce(&Raw, &Timestamp) -> Result<T, Classified>,
     ) -> Result<T, GithubError> {
-        self.attempt(resource, kind, cost, build, read)
+        self.attempt(&mut None, resource, kind, cost, build, read)
             .await
             .map_err(MutationError::into_error)
     }
 
     /// [`GithubClient::call`], its error split by whether the request was handed to the
-    /// network: everything before `send` never reached GitHub.
+    /// network: everything before `send` never reached GitHub. `left` is set to the client's
+    /// clock right before `send`.
     async fn attempt<T>(
         &self,
+        left: &mut Option<Timestamp>,
         resource: Resource,
         kind: CallKind,
         cost: u32,
@@ -727,6 +755,7 @@ impl GithubClient {
                 return Err(MutationError::NotSent(error));
             }
         };
+        *left = Some(self.inner.clock.now());
         let raw = match self.send(build(&http, &token)).await {
             Ok(raw) => raw,
             Err(failed) => {

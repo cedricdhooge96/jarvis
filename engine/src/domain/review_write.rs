@@ -126,10 +126,20 @@ pub struct PendingSend {
     /// "would", so an engine without the guard never sends it by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guarded: bool,
-    /// When the one try left (the move to `Sending`): a lost send is decided only from a review
-    /// GitHub took after it, and only from a read fetched well after it ([`LOST_SETTLE_MS`]).
+    /// When the send moved to `Sending`: the earliest its request can have left. Only an engine
+    /// restart's `Lost` send, whose outcome never came, is bounded by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sending_at: Option<Timestamp>,
+    /// When its request left, as the work layer stamped it right before sending (after the
+    /// pause, the account and the rate-limit waits): a lost answer's send is decided only from
+    /// a review GitHub took after it, and only from a read fetched well after it
+    /// ([`LOST_SETTLE_MS`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_at: Option<Timestamp>,
+    /// When the send became `Lost`: an engine restart's lost send has no time it left, and its
+    /// request left before this, so a read waits [`LOST_SETTLE_MS`] after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_at: Option<Timestamp>,
 }
 
 /// What a review send came to on GitHub.
@@ -141,6 +151,8 @@ pub enum SendOutcome {
         commit: String,
         /// GitHub's `submittedAt`; none when the answer did not carry it.
         at: Option<Timestamp>,
+        /// The engine's clock as the request left.
+        left_at: Timestamp,
     },
     /// The write guard logged it and sent nothing.
     Guarded,
@@ -154,7 +166,13 @@ pub enum SendError {
     /// GitHub refused the review (or its head read failed for good): its words.
     Refused(String),
     /// The request left and its answer did not come back: GitHub may hold the review.
-    Lost(String),
+    Lost {
+        /// Why.
+        reason: String,
+        /// The engine's clock as the request left, after every wait: what bounds the user's
+        /// review that can be this send's, and when a read may say it is not there.
+        left_at: Timestamp,
+    },
 }
 
 /// The tense of a review's history line.
@@ -245,7 +263,9 @@ pub(crate) fn ask_send(
     }
     send.phase = SendPhase::Confirmed;
     send.guarded = guarded;
+    send.sending_at = None;
     send.left_at = None;
+    send.lost_at = None;
     review.pending_send = Some(send);
     review.unsent = None;
     vec![Work::ReadPr {
@@ -259,7 +279,7 @@ pub(crate) fn ask_send(
 ///
 /// - `Confirmed`: confirmed under another write guard, it is not sent; at the read head (or,
 ///   for a deep review's Comment or Request changes, at the commit it reviewed) it becomes
-///   [`Work::SubmitReview`] with the read's node id, its phase `Sending`, `left_at` now and its
+///   [`Work::SubmitReview`] with the read's node id, its phase `Sending`, `sending_at` now and its
 ///   line; a moved head is not sent. A send not sent keeps its text in `unsent`.
 /// - `Sending`: its outcome is still to come; the read decides nothing.
 /// - `Lost` (an answer lost, or an engine restart while it went): unless the read has no
@@ -285,7 +305,7 @@ pub(crate) fn at_read(
             let drafted = send.draft && send.event != ReviewEvent::Approve;
             if at_head || drafted {
                 send.phase = SendPhase::Sending;
-                send.left_at = Some(now.clone());
+                send.sending_at = Some(now.clone());
                 let work = Work::SubmitReview {
                     item: id.clone(),
                     key: key.clone(),
@@ -351,13 +371,18 @@ enum LostRead {
 }
 
 /// What `facts` say of the lost `send`. Its review is the user's latest at the send's commit,
-/// saying its event, that GitHub submitted no earlier than the send left less
-/// [`CLOCK_TOLERANCE_MS`]: an older review of the same head and event is the user's own, not
-/// this send's. "Not found" needs a read fetched [`LOST_SETTLE_MS`] after the send left; a send
-/// with no time it left (stored before it had one) has nothing to wait for, and no review is
-/// ever taken as its.
+/// saying its event, that GitHub submitted no earlier than the request left (`left_at`, else
+/// for a restart's send the earliest it can have: `sending_at`) less [`CLOCK_TOLERANCE_MS`]: an
+/// older review of the same head and event is the user's own, not this send's. "Not found"
+/// needs a read fetched [`LOST_SETTLE_MS`] after the request left (else after it became
+/// `Lost`, the latest it can have left). A send with neither time (stored before it had one)
+/// has nothing to wait for, and no review is ever taken as its.
 fn lost_read(send: &PendingSend, facts: &PrFacts) -> LostRead {
-    let left = send.left_at.as_ref().map(Timestamp::epoch_millis);
+    let left = send
+        .left_at
+        .as_ref()
+        .or(send.sending_at.as_ref())
+        .map(Timestamp::epoch_millis);
     let found = facts.my_review.as_ref().filter(|mine| {
         mine.commit == send.head
             && event_of(mine.state) == Some(send.event)
@@ -373,10 +398,9 @@ fn lost_read(send: &PendingSend, facts: &PrFacts) -> LostRead {
             at,
         };
     }
-    let Some(left) = left else {
+    let Some(settled) = settles_at(send) else {
         return LostRead::NotFound;
     };
-    let settled = left + LOST_SETTLE_MS;
     if facts
         .fetched_at
         .as_ref()
@@ -396,24 +420,30 @@ fn lost_read(send: &PendingSend, facts: &PrFacts) -> LostRead {
 pub(crate) fn lost_settles_at(item: &Item) -> Option<i64> {
     let send = item.requested_review.as_ref()?.pending_send.as_ref()?;
     (send.phase == SendPhase::Lost)
-        .then(|| {
-            send.left_at
-                .as_ref()
-                .map(|left| left.epoch_millis() + LOST_SETTLE_MS)
-        })
+        .then(|| settles_at(send))
         .flatten()
+}
+
+/// When a read may say lost `send` is not there: [`LOST_SETTLE_MS`] after the latest its
+/// request can have left.
+fn settles_at(send: &PendingSend) -> Option<i64> {
+    send.left_at
+        .as_ref()
+        .or(send.lost_at.as_ref())
+        .map(|left| left.epoch_millis() + LOST_SETTLE_MS)
 }
 
 /// Marks review item `item`'s send in flight `Lost` at an engine restart: its outcome died with
 /// the engine, so the resumed read decides. A send the pause holds (`held`) has not left, and
-/// stays `Sending` until Resume hands it out.
-pub(crate) fn lost_at_restart(item: &mut Item, held: bool) {
+/// stays `Sending` until Resume hands it out. `now` is the latest its request can have left.
+pub(crate) fn lost_at_restart(item: &mut Item, held: bool, now: &Timestamp) {
     let send = item
         .requested_review
         .as_mut()
         .and_then(|review| review.pending_send.as_mut());
     if let Some(send) = send.filter(|send| send.phase == SendPhase::Sending && !held) {
         send.phase = SendPhase::Lost;
+        send.lost_at = Some(now.clone());
     }
 }
 
@@ -452,7 +482,7 @@ pub(crate) fn sent(
         }
         Err(SendError::HeadMoved) => moved_line(event).to_owned(),
         Err(SendError::Refused(reason)) => not_sent(reason),
-        Err(SendError::Lost(_)) => SEND_LOST.to_owned(),
+        Err(SendError::Lost { .. }) => SEND_LOST.to_owned(),
     };
     if !matched {
         item.add_line(now, line);
@@ -461,7 +491,9 @@ pub(crate) fn sent(
     let mut lines = vec![line];
     let mut work = Vec::new();
     match result {
-        Ok(SendOutcome::Sent { commit: put_on, at }) => {
+        Ok(SendOutcome::Sent {
+            commit: put_on, at, ..
+        }) => {
             review.pending_send = None;
             review.unsent = None;
             review.verdict = Some(SentVerdict {
@@ -486,9 +518,11 @@ pub(crate) fn sent(
         Err(SendError::HeadMoved | SendError::Refused(_)) => {
             review.unsent = review.pending_send.take();
         }
-        Err(SendError::Lost(_)) => {
+        Err(SendError::Lost { left_at, .. }) => {
             if let Some(send) = review.pending_send.as_mut() {
                 send.phase = SendPhase::Lost;
+                send.left_at = Some(left_at.clone());
+                send.lost_at = Some(now.clone());
             }
             work.push(Work::ReadPr {
                 item: id.clone(),
@@ -559,7 +593,9 @@ mod tests {
             lane: false,
             draft: false,
             guarded: false,
-            left_at: (phase != SendPhase::Confirmed).then(left),
+            sending_at: (phase != SendPhase::Confirmed).then(left),
+            left_at: (phase == SendPhase::Lost).then(left),
+            lost_at: (phase == SendPhase::Lost).then(left),
         }
     }
 
@@ -661,7 +697,7 @@ mod tests {
     fn a_send_in_flight_at_a_restart_is_not_sent_again() {
         for mine in [None, Some(("COMMENTED", HEAD)), Some(("APPROVED", MOVED))] {
             let mut item = with_send(send(ReviewEvent::Approve, SendPhase::Sending));
-            lost_at_restart(&mut item, false);
+            lost_at_restart(&mut item, false, &now());
             assert_eq!(pending(&item).unwrap().phase, SendPhase::Lost);
 
             let work = at_read(&id(), &mut item, &settled(mine), &now(), false);
@@ -692,6 +728,7 @@ mod tests {
             Ok(SendOutcome::Sent {
                 commit: HEAD.to_owned(),
                 at: None,
+                left_at: now(),
             }),
             Ok(SendOutcome::Guarded),
             Err(SendError::HeadMoved),
@@ -712,7 +749,10 @@ mod tests {
         }
 
         let mut item = with_send(send(ReviewEvent::Approve, SendPhase::Sending));
-        let lost = Err(SendError::Lost("GitHub is unreachable".to_owned()));
+        let lost = Err(SendError::Lost {
+            reason: "GitHub is unreachable".to_owned(),
+            left_at: left(),
+        });
         let reads = sent(
             &id(),
             &mut item,
@@ -770,7 +810,7 @@ mod tests {
     fn a_held_send_is_not_lost_at_a_restart() {
         let mut item = with_send(send(ReviewEvent::Approve, SendPhase::Sending));
 
-        lost_at_restart(&mut item, true);
+        lost_at_restart(&mut item, true, &now());
 
         assert_eq!(pending(&item).unwrap().phase, SendPhase::Sending);
     }
@@ -828,29 +868,71 @@ mod tests {
         }
     }
 
-    /// The move to `Sending` stamps when the send left.
+    /// A lost answer's send keeps the moment its request left, as the work layer stamped it,
+    /// not the read that moved it to `Sending`.
     #[test]
-    fn a_send_that_goes_stamps_when_it_left() {
+    fn a_lost_send_keeps_the_moment_its_request_left() {
         let mut item = with_send(send(ReviewEvent::Approve, SendPhase::Confirmed));
-
         at_read(&id(), &mut item, &facts(None), &now(), false);
+        assert_eq!(pending(&item).unwrap().left_at, None, "not left yet");
+        let request_left = Timestamp::new("2026-12-10T13:00:00.000Z").unwrap();
 
-        assert_eq!(pending(&item).unwrap().left_at, Some(now()));
+        sent(
+            &id(),
+            &mut item,
+            (HEAD, ReviewEvent::Approve),
+            &Err(SendError::Lost {
+                reason: "a 502".to_owned(),
+                left_at: request_left.clone(),
+            }),
+            &now(),
+        );
+
+        assert_eq!(pending(&item).unwrap().left_at, Some(request_left));
     }
 
-    /// The user's own review of the same head and event, from before the lost send left, is
-    /// not that send's: it is no verdict of Jarvis's send.
+    /// A send the pause held longer than [`LOST_SETTLE_MS`], then its answer lost: the first
+    /// read that finds nothing is early for the moment the request left, so it decides
+    /// nothing, and a review the user made by hand during the hold is not the send's.
     #[test]
-    fn an_older_review_of_the_same_head_does_not_count_for_a_lost_send() {
-        let mut lost = send(ReviewEvent::Comment, SendPhase::Lost);
-        lost.left_at = Some(Timestamp::new("2026-12-10T10:30:00.000Z").unwrap());
-        let mut item = with_send(lost);
-        let read = fetched(facts(Some(("COMMENTED", HEAD))), "2026-12-10T10:32:00.000Z");
+    fn a_long_held_send_whose_answer_was_lost_is_not_decided_by_the_first_read() {
+        let mut item = with_send(send(ReviewEvent::Approve, SendPhase::Confirmed));
+        at_read(&id(), &mut item, &facts(None), &now(), false);
+        let request_left = Timestamp::new("2026-12-10T13:00:00.000Z").unwrap();
+        sent(
+            &id(),
+            &mut item,
+            (HEAD, ReviewEvent::Approve),
+            &Err(SendError::Lost {
+                reason: "a 502".to_owned(),
+                left_at: request_left,
+            }),
+            &now(),
+        );
+        let first = fetched(facts(None), "2026-12-10T13:00:20.000Z");
 
-        at_read(&id(), &mut item, &read, &now(), false);
+        let work = at_read(&id(), &mut item, &first, &now(), false);
 
+        assert!(matches!(work, Some(Work::WakeAt { .. })), "{work:?}");
+        assert_eq!(pending(&item).unwrap().phase, SendPhase::Lost);
+        // The user's own approval of this head, made at 09:59 during the hold.
+        let by_hand = fetched(facts(Some(("APPROVED", HEAD))), "2026-12-10T13:02:00.000Z");
+        at_read(&id(), &mut item, &by_hand, &now(), false);
         assert_eq!(item.requested_review.as_ref().unwrap().verdict, None);
         assert!(item.newest_line_is(LOST_NOT_FOUND));
+    }
+
+    /// An engine restart's lost send waits for a read [`LOST_SETTLE_MS`] after the restart.
+    #[test]
+    fn a_restarts_lost_send_settles_after_the_restart() {
+        let mut item = with_send(send(ReviewEvent::Approve, SendPhase::Sending));
+        let restart = Timestamp::new("2026-12-10T12:00:00.000Z").unwrap();
+        lost_at_restart(&mut item, false, &restart);
+
+        let early = fetched(facts(None), "2026-12-10T12:00:30.000Z");
+        let work = at_read(&id(), &mut item, &early, &now(), false);
+
+        assert!(matches!(work, Some(Work::WakeAt { .. })), "{work:?}");
     }
 
     /// A read fetched soon after the lost send left may not show the review yet: it decides
@@ -924,6 +1006,7 @@ mod tests {
             &Ok(SendOutcome::Sent {
                 commit: HEAD.to_owned(),
                 at: None,
+                left_at: now(),
             }),
             &now(),
         );
@@ -980,6 +1063,7 @@ mod tests {
                 &Ok(SendOutcome::Sent {
                     commit: HEAD.to_owned(),
                     at: None,
+                    left_at: now(),
                 }),
                 &now(),
             );

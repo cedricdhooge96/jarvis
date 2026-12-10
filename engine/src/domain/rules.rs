@@ -13402,7 +13402,7 @@ fn boarded(
             ctx,
         );
         // The Review desk: a review send cut off by the restart is decided by the read below.
-        review_items::sends_lost_at_restart(state, &mut first);
+        review_items::sends_lost_at_restart(state, &mut first, ctx.wake.now);
         (CarryMode::Live, first)
     } else {
         let first = carry(

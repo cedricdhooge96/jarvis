@@ -538,18 +538,18 @@ pub(crate) fn take_my_review(item: &mut Item, facts: &PrFacts, now: &Timestamp) 
 }
 
 /// Whether the user's review `mine` (saying `event`) replaces `verdict`: it says another event or
-/// is on another commit, and it was submitted after the verdict. A lagging read that still shows
-/// an older review never undoes a newer verdict, nor writes a false "reviewed on GitHub" line.
-/// A verdict GitHub gave no time cannot be ordered, so any review of another thing with a time
-/// replaces it: the local clock is no stand-in for GitHub's, and the read after shows the newest.
+/// is on another commit, and GitHub's times say it was submitted after the verdict. A lagging
+/// read that still shows an older review never undoes a newer verdict, nor writes a false
+/// "reviewed on GitHub" line; when either time is missing the order cannot be told, and the
+/// verdict stays (the local clock is no stand-in for GitHub's).
 fn replaces(verdict: &SentVerdict, event: ReviewEvent, mine: &MyReview) -> bool {
     let other = verdict.event != event || verdict.commit != mine.commit;
-    let newer = match (&mine.submitted_at, &verdict.at) {
-        (Some(submitted), Some(at)) => submitted > at,
-        (Some(_), None) => true,
-        (None, _) => false,
-    };
-    other && newer
+    other
+        && mine
+            .submitted_at
+            .as_ref()
+            .zip(verdict.at.as_ref())
+            .is_some_and(|(submitted, at)| submitted > at)
 }
 
 #[cfg(test)]

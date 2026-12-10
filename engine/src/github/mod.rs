@@ -34,7 +34,8 @@ pub use board::{
 };
 pub(crate) use client::GraphqlError;
 pub use client::{
-    GITHUB_API, GithubClient, GithubOptions, GraphqlData, Mutation, MutationError, RestReply,
+    Attempt, GITHUB_API, GithubClient, GithubOptions, GraphqlData, Mutation, MutationError,
+    RestReply,
 };
 pub(crate) use issue::{
     Carded, CreateRefusal, IssueNode, Viewer, WriteOutcome, add_assignees, add_comment,

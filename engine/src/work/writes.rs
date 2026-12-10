@@ -344,7 +344,9 @@ pub async fn submit_review(
             Ok(outcome) => return Ok(outcome),
             Err(ReviewNotSent::Wait(state)) => wait_out(github, &state).await,
             Err(ReviewNotSent::Refused(reason)) => return Err(SendError::Refused(reason)),
-            Err(ReviewNotSent::Lost(reason)) => return Err(SendError::Lost(reason)),
+            Err(ReviewNotSent::Lost { reason, left_at }) => {
+                return Err(SendError::Lost { reason, left_at });
+            }
         }
     }
 }

@@ -1007,7 +1007,12 @@ pub enum ReviewNotSent {
     Refused(String),
     /// It left and no answer that says what GitHub did came back (a limit, a 5xx, an error
     /// that does not say it refused): GitHub may hold the review.
-    Lost(String),
+    Lost {
+        /// Why.
+        reason: String,
+        /// The client's clock as the request left.
+        left_at: Timestamp,
+    },
 }
 
 /// The GraphQL error types that say GitHub refused a mutation and applied nothing. Any other
@@ -1048,20 +1053,27 @@ pub async fn add_pull_request_review(
         "body": body,
         "threads": threads,
     });
-    let answer = match client
+    let attempt = client
         .mutate_once::<_, serde_json::Value>(
             "AddPullRequestReview",
             ADD_PULL_REQUEST_REVIEW,
             variables,
         )
-        .await
-    {
+        .await;
+    // A request that left always carries its time; were it missing, now is later than the
+    // request left, so a lost send would only wait longer before a read decides it.
+    let left_at = attempt.left_at.unwrap_or_else(|| client.now());
+    let lost = |reason: String| ReviewNotSent::Lost {
+        reason,
+        left_at: left_at.clone(),
+    };
+    let answer = match attempt.result {
         Ok(Mutation::Guarded) => return Ok(SendOutcome::Guarded),
         Ok(Mutation::Sent(answer)) => answer,
         Err(MutationError::Sent(error @ GithubError::Refused { .. })) => {
             return Err(ReviewNotSent::Refused(error.to_string()));
         }
-        Err(MutationError::Sent(error)) => return Err(ReviewNotSent::Lost(error.to_string())),
+        Err(MutationError::Sent(error)) => return Err(lost(error.to_string())),
         Err(MutationError::NotSent(error)) => {
             return Err(match failed(client, error) {
                 ReadError::Wait(state) => ReviewNotSent::Wait(state),
@@ -1085,7 +1097,7 @@ pub async fn add_pull_request_review(
         return Err(if refused {
             ReviewNotSent::Refused(reason)
         } else {
-            ReviewNotSent::Lost(reason)
+            lost(reason)
         });
     };
     let state = serde_json::from_value::<ReviewState>(review["state"].clone()).ok();
@@ -1094,8 +1106,9 @@ pub async fn add_pull_request_review(
         (Some(took), Some(commit)) if took == event => Ok(SendOutcome::Sent {
             commit: commit.to_owned(),
             at: serde_json::from_value(review["submittedAt"].clone()).ok(),
+            left_at,
         }),
-        _ => Err(ReviewNotSent::Lost(format!(
+        _ => Err(lost(format!(
             "GitHub's answer does not say the review was taken: {review}"
         ))),
     }

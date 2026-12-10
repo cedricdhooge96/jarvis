@@ -430,6 +430,26 @@ fn an_older_review_than_the_verdict_keeps_it() {
     assert_eq!(lines_of(&next, REVIEW, REVIEWED_ON_GITHUB), 0);
 }
 
+/// Task 10 fix round 2: a verdict GitHub gave no time cannot be ordered against a review of
+/// another thing, so it stays: no "reviewed on GitHub" line either.
+#[test]
+fn a_verdict_with_no_time_is_kept_when_the_order_cannot_be_told() {
+    let (mut state, inbox) = reviews_batch();
+    let sent = SentVerdict {
+        event: ReviewEvent::RequestChanges,
+        commit: HEAD.to_owned(),
+        at: None,
+        on_github: false,
+    };
+    review_mut(&mut state).verdict = Some(sent.clone());
+
+    let patch = read_pr(&state, &inbox, read_with_mine(Some("COMMENTED"), OLDER));
+
+    let next = patch.and_then(|patch| patch.state).unwrap_or(state);
+    assert_eq!(review_of(&next).verdict, Some(sent));
+    assert_eq!(lines_of(&next, REVIEW, REVIEWED_ON_GITHUB), 0);
+}
+
 /// Fix round 1: a read with no login cannot tell the user's review: an unlisted item is not
 /// withdrawn on it (fail closed).
 #[test]

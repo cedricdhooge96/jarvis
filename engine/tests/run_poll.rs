@@ -4627,17 +4627,19 @@ fn a_guarded_review_is_a_would_line_once_per_head() {
     assert_eq!(fake.mutations(), Vec::<Value>::new());
 }
 
-/// The engine stopped while a send went: the resumed read decides it, and sends nothing. GitHub
-/// shows no review, so the user's text stays in `unsent`.
+/// The engine stopped after a send's answer was lost: the next run's read decides it, and sends
+/// nothing. GitHub shows no review, so the user's text stays in `unsent`. (A send cut off in
+/// `Sending` waits a minute after the restart for its read: the domain tests hold that.)
 #[test]
-fn a_send_in_flight_at_a_restart_is_decided_by_the_resumed_read() {
+fn a_lost_send_is_decided_by_the_next_runs_read() {
     let site = Site::new();
     let (engine, fake, _) = reviews_served(&site);
     drop(engine);
-    // It left long before this run: the resumed read is settled enough to say "not sent".
+    // Its request left long before this run: the read is settled enough to say "not sent".
     put_send(
         &site,
-        &json!({ "phase": "sending", "leftAt": "2026-01-01T00:00:00.000Z" }),
+        &json!({ "phase": "lost", "leftAt": "2026-01-01T00:00:00.000Z",
+            "lostAt": "2026-01-01T00:00:01.000Z" }),
     );
 
     let engine = in_process::serve(&site, &fake);

@@ -47,7 +47,9 @@ fn send(event: ReviewEvent, phase: SendPhase) -> PendingSend {
         lane: false,
         draft: false,
         guarded: false,
-        left_at: (phase != SendPhase::Confirmed).then(left),
+        sending_at: (phase != SendPhase::Confirmed).then(left),
+        left_at: (phase == SendPhase::Lost).then(left),
+        lost_at: (phase == SendPhase::Lost).then(left),
     }
 }
 
@@ -240,6 +242,7 @@ fn a_dismissed_approval_of_yours_merges_nothing() {
         Ok(SendOutcome::Sent {
             commit: HEAD.to_owned(),
             at: Some(Timestamp::new("2026-11-01T11:00:00.000Z").unwrap()),
+            left_at: now(),
         }),
     )
     .state
@@ -264,6 +267,7 @@ fn an_approval_that_landed_after_a_push_is_told_and_merges_nothing() {
         Ok(SendOutcome::Sent {
             commit: OLDER.to_owned(),
             at: None,
+            left_at: now(),
         }),
     );
 

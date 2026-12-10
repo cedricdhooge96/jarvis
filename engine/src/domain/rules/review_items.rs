@@ -136,10 +136,10 @@ fn skipped(
 
 /// Each review item's send in flight in `next`, the resumed Board commit's state, made `Lost`
 /// (`review_write::lost_at_restart`): its outcome died with the engine, so the resumed read of
-/// its PR decides. One the pause of `state` holds has not left and stays.
-pub(super) fn sends_lost_at_restart(state: &HudState, next: &mut HudState) {
+/// its PR decides. One the pause of `state` holds has not left and stays. `now` is the commit's.
+pub(super) fn sends_lost_at_restart(state: &HudState, next: &mut HudState, now: &Timestamp) {
     for (id, item) in &mut next.items {
-        review_write::lost_at_restart(item, send_held(state, id));
+        review_write::lost_at_restart(item, send_held(state, id), now);
     }
 }
 
