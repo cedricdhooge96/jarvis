@@ -158,6 +158,7 @@ impl Site {
             sha: sha.to_owned(),
             setup,
             base: None,
+            until: None,
         };
         let outcome = tokio::time::timeout(WAIT, run_checks(hosts.tokens(), order))
             .await

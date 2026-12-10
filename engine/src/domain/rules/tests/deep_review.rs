@@ -934,3 +934,45 @@ fn a_deep_review_is_wanted_while_it_runs_on_an_open_item() {
         .unwrap();
     assert_eq!(crate::domain::deep_review::wanted(&after), BTreeSet::new());
 }
+
+/// Whether each clean up of the deep worktree in `work` is forced.
+fn deep_clean_up_forces(work: &[Work]) -> Vec<bool> {
+    work.iter()
+        .filter_map(|work| match work {
+            Work::CleanUp { name, force, .. } if name.as_str() == "gh-482-deep" => Some(*force),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Task 17b fix round 2: a deep worktree is removed with no judge on every end: a deep review
+/// never writes, so it holds nothing of the user's, and the judge's `git status` in a fork's
+/// tree would run the user's clean filter and read each symlink checked out as a file as a
+/// change, asking a KEEP card for nothing.
+#[test]
+fn a_deep_worktree_is_cleaned_up_with_no_judge_on_every_end() {
+    let (state, inbox) = asked(&[claude()]);
+    let ready = landed(&state, &inbox, HEAD, Ok(run_of(Vec::new())))
+        .state
+        .unwrap();
+    assert_eq!(
+        deep_clean_up_forces(&read_pr(&ready, &inbox, PrRead::Closed).work),
+        [true]
+    );
+
+    let ended = read_pr(&state, &inbox, PrRead::Closed).state.unwrap();
+    assert_eq!(
+        deep_clean_up_forces(&landed(&ended, &inbox, HEAD, Ok(run_of(Vec::new()))).work),
+        [true]
+    );
+
+    let close: InboxDoc = serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
+        "close": true, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+    assert_eq!(
+        deep_clean_up_forces(&taken_patch(&ready, &inbox, &id(SETTINGS), &close).work),
+        [true]
+    );
+}

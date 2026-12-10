@@ -941,8 +941,13 @@ pub(crate) fn head_of(item: &Item, name: &WorkerName) -> String {
 /// the card's Remove: no live job id (its rows are the record's, [`session_ids`]), sent at
 /// once (nothing of it runs). Judged against [`head_of`], or the clone's `HEAD` for an Item
 /// that never had a PR (a Research or Brainstorm Item's, [`no_pr_clean_ups`]; its `retry` too).
+/// A deep review's worktree is always forced: a deep review never writes, so there is nothing
+/// to judge, and the judge's `git status` in a fork's tree would run the user's clean filter on
+/// the fork's files and read each symlink checked out as a plain file as a change (a KEEP card
+/// for nothing).
 #[must_use]
 pub(crate) fn other_work(id: &ItemId, item: &Item, name: WorkerName, force: bool) -> Work {
+    let force = force || super::deep_review::worktree(item).as_ref() == Some(&name);
     let base = if item.pr.is_none() && item.cherry_pick_of.is_none() {
         Base::CloneHead
     } else {

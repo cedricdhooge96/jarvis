@@ -551,6 +551,15 @@ pub fn command_argv(preset: CommandPreset, argv: &[String]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
+/// What a reviewed change is for: the reviewer reads the number its task line names as this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewSubject {
+    /// A Worker's change for an issue (step 9, an own review step).
+    Issue,
+    /// A review item's pull request (its deep review).
+    PullRequest,
+}
+
 /// What the reviewer prompt is filled with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReviewInput<'a> {
@@ -582,9 +591,8 @@ pub(crate) struct ReviewInput<'a> {
     pub step: &'a StepSettings,
     /// This call's fence id: the run side draws one per try.
     pub fence: &'a FenceId,
-    /// The change is a pull request's (a review item's deep review), not an issue's Worker's:
-    /// the task line names the pull request, so the reviewer reads `n` as a PR's number.
-    pub pull_request: bool,
+    /// What the change is for.
+    pub subject: ReviewSubject,
 }
 
 /// The "Done when" sentences of a rating's summary `tldr` (D21), joined; none when it has none.
@@ -716,10 +724,9 @@ pub(crate) fn review_prompt(input: &ReviewInput<'_>) -> Result<String, TemplateE
         sha12(input.base),
         sha12(input.sha),
     );
-    let subject = if input.pull_request {
-        format!("pull request #{}", input.n)
-    } else {
-        format!("GitHub issue #{}", input.n)
+    let subject = match input.subject {
+        ReviewSubject::Issue => format!("GitHub issue #{}", input.n),
+        ReviewSubject::PullRequest => format!("pull request #{}", input.n),
     };
     let frame = Frame::of(PromptStep::Review)
         .with("subject", subject)
@@ -1607,7 +1614,7 @@ mod tests {
                 ..crate::domain::prompt::shipped(crate::domain::prompt::PromptStep::Review)
             },
             fence: &fence,
-            pull_request: false,
+            subject: ReviewSubject::Issue,
         })
         .unwrap();
 
@@ -1645,7 +1652,7 @@ mod tests {
             rulings: "",
             step: &step,
             fence: &fence,
-            pull_request: false,
+            subject: ReviewSubject::Issue,
         };
         let note = "Changed, but left out of the diff below (lock files; Read one if it matters):\n- Cargo.lock: 4 added, 4 deleted\n";
 
@@ -1918,7 +1925,7 @@ mod tests {
             rulings: "",
             step: &step,
             fence: &fence,
-            pull_request: true,
+            subject: ReviewSubject::PullRequest,
         })
         .unwrap();
 

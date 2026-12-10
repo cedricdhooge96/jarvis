@@ -985,7 +985,7 @@ pub(super) async fn run(
                         if !still.now() {
                             return (deep_review::stopped(order.item, order.head), Vec::new());
                         }
-                        deep_review::run_deep_review(hosts, reading, (fetches, gates, still), host, *order).await
+                        deep_review::run_deep_review(hosts, reading, (fetches, gates, still), (host, until), *order).await
                     });
                     running_deep.insert(task.id(), key);
                 }

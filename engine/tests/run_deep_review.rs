@@ -295,7 +295,7 @@ impl Site {
                 hosts.tokens(),
                 None,
                 (FetchLocks::default(), places, still),
-                this_pc(),
+                (this_pc(), tokio::time::Instant::now() + WAIT),
                 order,
             ),
         )
@@ -864,4 +864,45 @@ async fn a_fork_heads_symlink_is_a_file_that_names_its_target() {
     let secret = site.worktree().join("secret");
     assert!(fs::symlink_metadata(&secret).unwrap().file_type().is_file());
     assert_eq!(fs::read_to_string(&secret).unwrap(), "/etc/hostname");
+}
+
+/// A fork's deep review after one of the repository's own head, on the same worktree, at a head
+/// that keeps the same symlink: a checkout over the earlier tree would leave the unchanged link
+/// a symlink, so the fork's goes into a worktree made afresh, where it is a plain file.
+#[tokio::test]
+async fn a_fork_review_after_a_same_repository_one_makes_its_worktree_afresh() {
+    let site = Site::new();
+    site.answers(&json!({"answers": [{"findings": []}, {"findings": []}]}));
+    let work = site.path("work");
+    git(&work, &["checkout", "-q", "main"]);
+    std::os::unix::fs::symlink("/etc/hostname", work.join("secret")).unwrap();
+    let first = site.push_head("main", &[("src/export.rs", "fn retry() {}\n")]);
+    let hosts = site.hosts().await;
+    site.run(
+        &hosts,
+        TestPlaces::on(&site),
+        order(&first, "main", &claude_only(), true),
+    )
+    .await
+    .unwrap();
+    let secret = site.worktree().join("secret");
+    assert!(
+        fs::symlink_metadata(&secret)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let second = site.push_head("pr", &[("src/size.rs", "fn size() {}\n")]);
+
+    site.run(
+        &hosts,
+        TestPlaces::on(&site),
+        order(&second, "main", &claude_only(), false),
+    )
+    .await
+    .unwrap();
+
+    assert!(fs::symlink_metadata(&secret).unwrap().file_type().is_file());
+    let at = git(&site.worktree(), &["rev-parse", "HEAD"]);
+    assert_eq!(at.trim(), second);
 }

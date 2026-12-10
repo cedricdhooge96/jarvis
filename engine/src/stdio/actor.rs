@@ -127,7 +127,7 @@ use crate::domain::remote_edit::{self, RemoteChange, WhatRuns};
 use crate::domain::repo_settings::{bounds_of, raises_a_bound, with_desktop_values};
 use crate::domain::repo_setup::{newest_setup_docs, setup_of, ties_without};
 use crate::domain::request::lost_add_work_reads;
-use crate::domain::review::{self, ReviewResult};
+use crate::domain::review::{self, ReviewResult, ReviewSubject};
 use crate::domain::review_decisions;
 use crate::domain::rules::{
     self, Begin, BoardCommit, NotResumed, Patch, Taking, Wake, Work, WorkContext, WorkOutcome,
@@ -1202,8 +1202,8 @@ fn review_desk_order(store: &Store, work: Work) -> Option<WorkCommand> {
     }
 }
 
-/// Tells `executor` the Review desk's reads and deep reviews `store` still wants: one sent before its commit
-/// told them would be dropped as unwanted.
+/// Tells `executor` the Review desk's reads and deep reviews `store` still wants: one sent
+/// before its commit told them would be dropped as unwanted.
 fn tell_wanted_reads(executor: &LiveExecutor, store: &Store) {
     tell_if_changed(
         &executor.quick_reads,
@@ -1355,6 +1355,7 @@ fn checks_order(store: &Store, item: &ItemId, sha: String) -> Option<ChecksOrder
         repo,
         sha,
         base: None,
+        until: None,
     })
 }
 
@@ -1494,6 +1495,8 @@ fn review_order(
         decisions: review_decisions::of_item(state, inbox, item),
         repo,
         base: None,
+        subject: ReviewSubject::Issue,
+        until: None,
     })
 }
 

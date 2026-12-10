@@ -23,8 +23,8 @@
 //!    worktree and has read-only tools (`CliAgent::argv`, `ToolPolicy::read_only`).
 //!
 //! The machine is the executor's choice, made with the rules' own rule before the run
-//! (`Places::tied_clone`); this module runs on the one it is given, and waits for it while it is
-//! down no longer than the checks wait (`checks::HOST_WAIT`). After each place it checks that the
+//! (`Places::tied_clone`); this module runs on the one it is given, and every wait for it while
+//! it is down ends at the one deadline the executor set for the whole run. After each place it checks that the
 //! state still wants it ([`StillWanted`]): one no longer wanted ends [`stopped`] with no call.
 //!
 //! [`Work::DeepReview`]: crate::domain::Work::DeepReview
@@ -39,7 +39,7 @@ use crate::domain::checks::ChecksResult;
 use crate::domain::deep_review::{DeepChecks, DeepRun};
 use crate::domain::flow::StepSettings;
 use crate::domain::repo_setup::{MachineTie, ResolvedSetup};
-use crate::domain::review::{ReviewerRun, ReviewerSpec, merge};
+use crate::domain::review::{ReviewSubject, ReviewerRun, ReviewerSpec, merge};
 use crate::domain::routing::{Bounds, UsageReading};
 use crate::domain::worker::WorkerName;
 use crate::domain::{HostName, ItemId, RepoName, WorkOutcome};
@@ -104,7 +104,7 @@ pub async fn run_deep_review<P: DeepPlaces>(
     hosts: HostTokens,
     reading: Option<UsageReading>,
     (fetches, places, wanted): (FetchLocks, P, StillWanted),
-    host: HostName,
+    (host, until): (HostName, tokio::time::Instant),
     order: DeepReviewOrder,
 ) -> (WorkOutcome, Vec<WorkOutcome>) {
     let mut before = Vec::new();
@@ -113,6 +113,7 @@ pub async fn run_deep_review<P: DeepPlaces>(
         places: &places,
         wanted: &wanted,
         host: &host,
+        until,
     };
     let Some(outcome) = run(hosts, reading, on, &order, &mut before).await else {
         tracing::info!(item = %order.item, head = order.head, "the deep review is no longer wanted: it stops");
@@ -151,6 +152,8 @@ struct On<'a, P> {
     places: &'a P,
     wanted: &'a StillWanted,
     host: &'a HostName,
+    /// When every wait for the host ends: one bound over the whole run, not one per wait.
+    until: tokio::time::Instant,
 }
 
 /// The run; none when the state stopped wanting it before a place's work: a place can be long
@@ -170,7 +173,7 @@ async fn run<P: DeepPlaces>(
         if !on.wanted.now() {
             return None;
         }
-        match reviewed(hosts.clone(), reading, on.host, order, before).await {
+        match reviewed(hosts.clone(), reading, (on.host, on.until), order, before).await {
             Ok(findings) => findings,
             Err(reason) => return Some(Err(reason)),
         }
@@ -180,7 +183,7 @@ async fn run<P: DeepPlaces>(
         if !on.wanted.now() {
             return None;
         }
-        checked(hosts, on.host, order).await
+        checked(hosts, (on.host, on.until), order).await
     } else {
         DeepChecks::HeadInFork
     };
@@ -194,9 +197,9 @@ async fn worktree<P>(
     on: &On<'_, P>,
     order: &DeepReviewOrder,
 ) -> Result<(), String> {
-    fetch(hosts, on.fetches, on.host, order).await?;
+    fetch(hosts, on.fetches, (on.host, on.until), order).await?;
     let mut waiting = hosts.clone();
-    let ready = checks::ready(&mut waiting, &order.repo, Some(on.host)).await?;
+    let ready = checks::ready_until(&mut waiting, &order.repo, Some(on.host), on.until).await?;
     plan_base::for_review(&ready, &order.worker, &order.head, !order.runs_code)
         .await
         .map_err(|reason| format!("the worktree was not made at the head: {reason}"))?;
@@ -207,13 +210,11 @@ async fn worktree<P>(
 async fn fetch(
     hosts: &HostTokens,
     fetches: &FetchLocks,
-    host: &HostName,
+    (host, until): (&HostName, tokio::time::Instant),
     order: &DeepReviewOrder,
 ) -> Result<(), String> {
     let mut hosts = hosts.clone();
     for _ in 0..HOST_LOSSES {
-        // Bounded as the checks' wait: a deep review that waits with no end stays running.
-        let until = tokio::time::Instant::now() + checks::HOST_WAIT;
         let ready = quick_read::ready_on(&mut hosts, &order.repo, host, Some(until)).await?;
         let at = (order.n, order.base.as_str(), order.head.as_str());
         match quick_read::fetch_at_head(&ready, fetches, host, at).await {
@@ -234,7 +235,7 @@ async fn fetch(
 async fn reviewed(
     hosts: HostTokens,
     reading: Option<UsageReading>,
-    host: &HostName,
+    (host, until): (&HostName, tokio::time::Instant),
     order: &DeepReviewOrder,
     before: &mut Vec<WorkOutcome>,
 ) -> Result<Vec<crate::domain::review::Finding>, String> {
@@ -255,6 +256,8 @@ async fn reviewed(
         decisions: Vec::new(),
         host: Some(host.clone()),
         base: Some(order.base.clone()),
+        subject: ReviewSubject::PullRequest,
+        until: Some(until),
     };
     let (outcome, lines) = review::run_review(hosts, reading, review).await;
     before.extend(lines);
@@ -279,7 +282,11 @@ async fn reviewed(
 }
 
 /// The install and the Checks at the order's head on `host`, in its worktree.
-async fn checked(hosts: HostTokens, host: &HostName, order: &DeepReviewOrder) -> DeepChecks {
+async fn checked(
+    hosts: HostTokens,
+    (host, until): (&HostName, tokio::time::Instant),
+    order: &DeepReviewOrder,
+) -> DeepChecks {
     let checks = ChecksOrder {
         item: order.item.clone(),
         repo: order.repo.clone(),
@@ -288,6 +295,7 @@ async fn checked(hosts: HostTokens, host: &HostName, order: &DeepReviewOrder) ->
         setup: order.setup.clone(),
         host: Some(host.clone()),
         base: Some(order.base.clone()),
+        until: Some(until),
     };
     let WorkOutcome::ChecksRan { result, .. } = checks::run_checks(hosts, checks).await else {
         return DeepChecks::Failed("the checks sent no result".to_owned());

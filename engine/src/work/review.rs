@@ -54,9 +54,9 @@ use crate::domain::own_step::{
     FRESH_TIMEOUT, FreshInput, FreshVerdict, fresh_call, fresh_prompt, parse_fresh,
 };
 use crate::domain::review::{
-    Finding, MAX_ANSWER_BYTES, NotRun, REVIEW_TIMEOUT, ReviewInput, ReviewResult, ReviewerRun,
-    ReviewerSpec, claude_tier, command_argv, diff_pathspec, left_out_note, left_out_pathspec,
-    parse_findings, parse_structured, review_call, review_prompt,
+    Finding, MAX_ANSWER_BYTES, NotRun, REVIEW_TIMEOUT, ReviewInput, ReviewResult, ReviewSubject,
+    ReviewerRun, ReviewerSpec, claude_tier, command_argv, diff_pathspec, left_out_note,
+    left_out_pathspec, parse_findings, parse_structured, review_call, review_prompt,
 };
 use crate::domain::review_decisions::{Decision, reviewer_data};
 use crate::domain::routing::{self, Bounds, Tier, UsageReading};
@@ -120,6 +120,10 @@ pub struct ReviewOrder {
     /// The branch a PR merges into (a review item's deep review): the diff starts at the merge
     /// base with its fetched `origin/<base>` only. None: the first of [`BASES`] that reads.
     pub base: Option<String>,
+    /// What the change is for: the reviewer's task line names it.
+    pub subject: ReviewSubject,
+    /// When the wait for the clone's host ends; none: [`HOST_WAIT`] from the run's start.
+    pub until: Option<tokio::time::Instant>,
 }
 
 /// Runs the review of `order` (see the module's doc): one [`WorkOutcome::Reviewed`], and before
@@ -225,7 +229,10 @@ async fn run(
 ) -> (ReviewResult, Option<Vec<Waiver>>) {
     let mut losses = 0;
     let (ready, mut change, waivers) = loop {
-        let ready = match ready(&mut hosts, &order.repo, order.host.as_ref()).await {
+        let until = order
+            .until
+            .unwrap_or_else(|| tokio::time::Instant::now() + HOST_WAIT);
+        let ready = match ready(&mut hosts, &order.repo, order.host.as_ref(), until).await {
             Ok(ready) => ready,
             Err(reason) => return (none_ran(order, &reason), None),
         };
@@ -319,14 +326,14 @@ async fn waivers_at(
     Ok(held)
 }
 
-/// The host of `repo`'s clone once it is up, waiting at most [`HOST_WAIT`] while it is down;
-/// why not when it stays down, cannot run a session, holds no clone, or the hosts stopped.
+/// The host of `repo`'s clone once it is up, waiting until `until` while it is down; why not
+/// when it stays down, cannot run a session, holds no clone, or the hosts stopped.
 async fn ready(
     hosts: &mut HostTokens,
     repo: &RepoName,
     host: Option<&HostName>,
+    until: tokio::time::Instant,
 ) -> Result<Ready, String> {
-    let until = tokio::time::Instant::now() + HOST_WAIT;
     loop {
         match hosts.rating_host_on(repo, host) {
             RatingHost::Ready {
@@ -629,8 +636,7 @@ fn prompt_of(order: &ReviewOrder, change: &Change) -> Result<String, String> {
         rulings: &change.rulings,
         step: &order.step,
         fence: &fence,
-        // Only a PR's review has a base of its own: a Worker's change merges into the default branch.
-        pull_request: order.base.is_some(),
+        subject: order.subject,
     })
     .map_err(|error| format!("the reviewer prompt did not fill: {error}"))
 }
@@ -891,7 +897,8 @@ async fn fresh_try(
 ) -> FreshTry {
     let mut losses = 0;
     loop {
-        let ready = match ready(hosts, &order.repo, order.host.as_ref()).await {
+        let until = tokio::time::Instant::now() + HOST_WAIT;
+        let ready = match ready(hosts, &order.repo, order.host.as_ref(), until).await {
             Ok(ready) => ready,
             Err(reason) => return FreshTry::Stop(reason),
         };

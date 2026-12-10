@@ -163,6 +163,7 @@ impl Site {
                 sha: self.head(),
                 setup: own_command_setup(setup, Command::parse(command).unwrap()),
                 base: None,
+                until: None,
             },
         };
         let outcome = tokio::time::timeout(WAIT, run_own_command(hosts.tokens(), order))

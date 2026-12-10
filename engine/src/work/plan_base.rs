@@ -252,7 +252,6 @@ async fn run(ready: &Ready, cwd: &Path, argv: Vec<String>) -> Result<String, Str
     run_in(ready, cwd, argv, BTreeMap::new()).await
 }
 
-/// [`run`] with `env` set over the helper's environment.
 async fn run_in(
     ready: &Ready,
     cwd: &Path,

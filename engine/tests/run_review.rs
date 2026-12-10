@@ -23,7 +23,7 @@ use jarvis_engine::domain::dispute::Waiver;
 use jarvis_engine::domain::prompt::{PromptStep, shipped};
 use jarvis_engine::domain::repo_settings::RepoSettings;
 use jarvis_engine::domain::review::{
-    CommandPreset, Finding, ReviewResult, ReviewerRun, ReviewerSpec, Severity,
+    CommandPreset, Finding, ReviewResult, ReviewSubject, ReviewerRun, ReviewerSpec, Severity,
 };
 use jarvis_engine::domain::review_decisions::{Decision, Source};
 use jarvis_engine::domain::worker::WorkerName;
@@ -212,6 +212,8 @@ impl Site {
             waivers,
             decisions,
             base: None,
+            subject: ReviewSubject::Issue,
+            until: None,
         };
         let (outcome, _) = tokio::time::timeout(WAIT, run_review(hosts.tokens(), None, order))
             .await
