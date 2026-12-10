@@ -152,6 +152,9 @@ pub enum CommandType {
     /// Take a review item out of the fast lane (the Review desk, Task 13,
     /// `fast_lane::take_out`): "Not in the lane", from any device. No undo in version 1.
     OutOfLane,
+    /// Run a deep review of a review item (the Review desk, Task 17a, `deep_review::take`):
+    /// the Review card's Deep review, from any device. Its draft waits on the card.
+    DeepReview,
 }
 
 /// What a `request` doc carries.
@@ -1178,7 +1181,8 @@ impl InboxDoc {
                     | CommandType::RestartQaServer
                     | CommandType::ReadPr
                     | CommandType::MergePr
-                    | CommandType::OutOfLane,
+                    | CommandType::OutOfLane
+                    | CommandType::DeepReview,
                 item: None,
                 ..
             } => Err(InboxDocError::CommandItem("this command names an Item")),

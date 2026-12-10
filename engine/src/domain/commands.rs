@@ -1178,6 +1178,12 @@ fn take_a_command(
             // The row's card comes from the read of its PR that the dispatch asks for.
             Vec::new()
         }
+        CommandType::DeepReview => {
+            match super::deep_review::take((state, inbox), item_id, &mut next, now, guarded) {
+                Ok(work) => work,
+                Err(note) => return only(note),
+            }
+        }
         CommandType::Pause
         | CommandType::Resume
         | CommandType::StopAgent

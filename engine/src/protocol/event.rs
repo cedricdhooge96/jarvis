@@ -179,7 +179,7 @@ pub struct ReviewItemView {
     #[ts(optional)]
     pub waits_for: Option<String>,
     /// Its deep review's draft is of an older head than the PR's now
-    /// (`review_card::draft_stale`): the card says so, and the draft goes at the commit it
+    /// (`deep_review::stale`): the card says so, and the draft goes at the commit it
     /// reviewed.
     pub draft_stale: bool,
     /// Its head is in a fork, or the read did not say: it runs no code of the PR (no Run QA).

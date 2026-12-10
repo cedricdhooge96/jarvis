@@ -117,6 +117,8 @@ pub(crate) fn held_while_paused(work: &Work) -> bool {
         | Work::PushShots { .. }
         // A review item's quick read: a paid call.
         | Work::QuickRead { .. }
+        // A deep review: paid calls, a worktree, and code run on the machine.
+        | Work::DeepReview { .. }
         // A review others see: every review write waits for Resume.
         | Work::SubmitReview { .. } => true,
         Work::Relay { .. }
@@ -197,6 +199,7 @@ pub(super) fn the_step_that_waits(work: &Work) -> Option<&'static str> {
         Work::DesignCheck { .. } => "checks the design",
         Work::Rate { .. } => "rates",
         Work::QuickRead { .. } => "reads the PR",
+        Work::DeepReview { .. } => "runs the deep review",
         Work::Push { .. } => "pushes the branch",
         Work::OpenPr { .. } => "opens the PR",
         Work::Merge { .. } => "merges",
@@ -626,6 +629,13 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
             state.questions.get(question),
             Some(Question::Qa { automated: Some(QaRun::Running { at: since }), .. }) if since == at
         )
+    {
+        return false;
+    }
+    // A deep review goes only while the item still waits for that very run: one ended, or a
+    // newer press, runs nothing.
+    if let Work::DeepReview { head, .. } = work
+        && !super::super::deep_review::runs_at(item, head)
     {
         return false;
     }

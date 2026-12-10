@@ -87,6 +87,8 @@ mod claim;
 mod clean_up;
 /// Ruling I-8: the close of a batch takes back each start in flight.
 mod close_mid_start;
+/// Review desk Task 17a: the deep review on demand and its draft.
+mod deep_review;
 mod died_in_work;
 /// Bounded resources Task 3: every end of an Item cleans up.
 mod end_paths;

@@ -636,6 +636,7 @@ fn decider(outcome: &WorkOutcome) -> Decider<'_> {
         WorkOutcome::Rated { item, .. }
         | WorkOutcome::ChangesRead { item, .. }
         | WorkOutcome::QuickRead { item, .. }
+        | WorkOutcome::DeepReviewed { item, .. }
         | WorkOutcome::Worker { item, .. }
         | WorkOutcome::Reviewed { item, .. }
         | WorkOutcome::ChecksRan { item, .. }
@@ -1256,7 +1257,7 @@ pub(super) fn take_batch_settings(
     let mut note = None;
     if *close {
         let dropped = if reviews {
-            skip_review_items(&mut next, batch, now)
+            skip_review_items(&mut next, batch, now, ctx.write_guard)
         } else {
             Vec::new()
         };
@@ -1304,13 +1305,28 @@ fn taken_over_runs(state: &HudState, batch: &BatchId) -> bool {
 /// `next` with each review item of the closing Reviews batch `batch` that has not ended
 /// skipped "batch closed" at `now`, and its Questions gone. It stays in the closed batch: a PR
 /// that requests the user's review is no loose work, and nothing is written to GitHub. The
-/// work: the delete of each started item's PR head ref (`pr_ref::drop_work`).
-fn skip_review_items(next: &mut HudState, batch: &BatchId, now: &Timestamp) -> Vec<Work> {
+/// work: the delete of each started item's PR head ref (`pr_ref::drop_work`), and the clean up
+/// of each worktree the record names for it (a deep review's, `clean_up::others_of`), none
+/// under the write guard (`guarded`).
+fn skip_review_items(
+    next: &mut HudState,
+    batch: &BatchId,
+    now: &Timestamp,
+    guarded: bool,
+) -> Vec<Work> {
     let mut skipped = BTreeSet::new();
     let mut work = Vec::new();
+    let before = next.clone();
     for (id, item) in &mut next.items {
         if item.batch.as_ref() != Some(batch) || !is_review_item(item) || !leaves_on_close(item) {
             continue;
+        }
+        if !guarded {
+            work.extend(
+                crate::domain::clean_up::others_of(&before, id, item)
+                    .into_iter()
+                    .map(|name| crate::domain::clean_up::other_work(id, item, name, false)),
+            );
         }
         item.class = Class::Skipped;
         item.next = Some(BATCH_CLOSED.to_owned());

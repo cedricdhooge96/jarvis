@@ -34,6 +34,7 @@ pub mod clean_up;
 pub mod cli_agent;
 pub(crate) mod clone_folder;
 mod commands;
+pub mod deep_review;
 pub(crate) mod design;
 pub mod design_check;
 pub(crate) mod dispatch;

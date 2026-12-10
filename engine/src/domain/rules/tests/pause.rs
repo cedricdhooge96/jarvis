@@ -408,6 +408,13 @@ fn samples() -> Vec<Work> {
             repo: RepoName::new("acme/api").unwrap(),
             n: 482,
         },
+        Work::DeepReview {
+            item: item.clone(),
+            head: "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5".to_owned(),
+            worker: crate::domain::worker::WorkerName::new("gh-482-deep").unwrap(),
+            reviewers: Vec::new(),
+            runs_code: true,
+        },
         Work::SubmitReview {
             item,
             key: pr_key(),
@@ -491,6 +498,7 @@ fn kind(work: &Work) -> &'static str {
         Work::RunOwnReview { .. } => "runOwnReview",
         Work::ReadChanges { .. } => "readChanges",
         Work::QuickRead { .. } => "quickRead",
+        Work::DeepReview { .. } => "deepReview",
         Work::DropPrRef { .. } => "dropPrRef",
         Work::SubmitReview { .. } => "submitReview",
     }
@@ -584,6 +592,7 @@ fn a_steps_next_work_waits_while_paused() {
             "readSetup",
             "draftIssue",
             "quickRead",
+            "deepReview",
         ],
         true,
     );
@@ -768,7 +777,7 @@ fn a_stop_passes_while_paused() {
 fn every_work_kind_is_in_the_table_and_round_trips_through_the_store() {
     let samples = samples();
     let kinds: BTreeSet<&str> = samples.iter().map(kind).collect();
-    assert_eq!(kinds.len(), 66, "one sample of each kind: {kinds:?}");
+    assert_eq!(kinds.len(), 67, "one sample of each kind: {kinds:?}");
     for work in samples {
         let stored = serde_json::to_value(&work).unwrap();
         let read: Work = serde_json::from_value(stored.clone()).unwrap();
@@ -1547,8 +1556,8 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
     // connect (which the pause never holds), issue #42's umbrella move to review and issue
     // #37's split, issue #67's automated QA run, issue #131's screenshots' push, issue
     // #152's start of CI, bounded resources' QA server (Task 11) and the Review desk's change
-    // facts, quick read, PR ref's delete and review send.
-    const OWN_STEP_KINDS: [&str; 22] = [
+    // facts, quick read, PR ref's delete, review send and deep review.
+    const OWN_STEP_KINDS: [&str; 23] = [
         "runOwnCommand",
         "askFreshAgent",
         "runOwnReview",
@@ -1571,6 +1580,7 @@ fn pinned_samples(draft: bool) -> Vec<Work> {
         "quickRead",
         "dropPrRef",
         "submitReview",
+        "deepReview",
     ];
     filled_samples()
         .into_iter()

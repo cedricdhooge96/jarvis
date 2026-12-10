@@ -22,7 +22,7 @@ reading: boolean,
 waitsFor?: string, 
 /**
  * Its deep review's draft is of an older head than the PR's now
- * (`review_card::draft_stale`): the card says so, and the draft goes at the commit it
+ * (`deep_review::stale`): the card says so, and the draft goes at the commit it
  * reviewed.
  */
 draftStale: boolean, 

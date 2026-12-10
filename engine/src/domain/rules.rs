@@ -1380,6 +1380,23 @@ pub enum Work {
         /// The machine whose clone it reads.
         host: HostName,
     },
+    /// The deep review of review item `item` at `head` (a full oid; the Review desk, Task 17a,
+    /// `deep_review::take`): `reviewers` on the PR's head in the worktree `worker`
+    /// (`gh-<n>-deep`), then, only when `runs_code`, the install and the Checks; then
+    /// [`WorkOutcome::DeepReviewed`]. The domain decided `reviewers` and `runs_code`: the work
+    /// layer runs exactly them.
+    DeepReview {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it reviews.
+        head: String,
+        /// Its worktree's name.
+        worker: WorkerName,
+        /// The reviewers that run, in order.
+        reviewers: Vec<super::review::ReviewerSpec>,
+        /// Whether the head may run code: the install and the Checks.
+        runs_code: bool,
+    },
     /// Delete the ref a review item's PR head was fetched into (`pr_ref::pr_head_ref`) from
     /// every clone of its repository, once the item ended (its clean up): the ref pins the
     /// PR's objects from git's gc. A local git call that writes nothing others see.
@@ -1453,6 +1470,7 @@ impl Work {
             | Self::Reply { item, .. }
             | Self::ReadChanges { item, .. }
             | Self::QuickRead { item, .. }
+            | Self::DeepReview { item, .. }
             | Self::DropPrRef { item, .. } => Some(item),
             Self::Hold(order) => Some(&order.item),
             Self::Split(order) => Some(&order.item),
@@ -1520,7 +1538,9 @@ impl Work {
             // The Review desk: the actor hands each with what the store holds of its item (the
             // PR's number, its base, step V1's call), and the executor dedupes them.
             | Self::ReadChanges { .. }
-            | Self::QuickRead { .. } => true,
+            | Self::QuickRead { .. }
+            // Task 17a: a worktree on the clone's machine and its reviewers' calls, as the review.
+            | Self::DeepReview { .. } => true,
             // A dev server is no `claude` call: it reaches no Worker, nor GitHub.
             Self::Rate { .. }
             | Self::ReadRequest { .. }
@@ -1605,7 +1625,9 @@ impl Work {
             | Self::AskFreshAgent { .. }
             | Self::RunOwnReview { .. }
             // The draft's paid call: no rule hands it out under the guard.
-            | Self::DraftIssue { .. } => true,
+            | Self::DraftIssue { .. }
+            // Its rule writes "would run a deep review" instead.
+            | Self::DeepReview { .. } => true,
             Self::DesignCheck { .. }
             // Issue #84: the QA readiness check is a read.
             | Self::CheckQaReady { .. }
@@ -1733,6 +1755,16 @@ pub enum WorkOutcome {
         head: String,
         /// The read, or why there is none.
         outcome: Result<super::quick_read::QuickRead, String>,
+    },
+    /// A review item's deep review ended ([`Work::DeepReview`]): what it found at `head`, or why
+    /// it found nothing.
+    DeepReviewed {
+        /// The review item.
+        item: ItemId,
+        /// The full oid of the head it reviewed.
+        head: String,
+        /// Its findings and checks, or why it failed.
+        outcome: Result<super::deep_review::DeepRun, String>,
     },
     /// A QA tunnel's `ssh` ended while it was wanted (spec §4.8): `reason` is a line on the Items
     /// it serves, once per Question round, and QA can still be answered.
@@ -3318,6 +3350,17 @@ pub(crate) fn apply_in_view(
             head,
             outcome,
         } => quick_read::landed(state, item, head, outcome, now),
+        WorkOutcome::DeepReviewed {
+            item,
+            head,
+            outcome,
+        } => super::deep_review::landed((state, inbox), item, head, outcome, now).map(
+            |(next, work)| Patch {
+                state: Some(next),
+                work,
+                ..Patch::default()
+            },
+        ),
         WorkOutcome::TunnelFailed { key, reason } => {
             qa::tunnel_failed_on(state, inbox, key, reason, now).map(|next| Patch {
                 state: Some(next),
@@ -10787,6 +10830,7 @@ fn stopped_then(state: &HudState, id: &ItemId, then: Option<&Work>) -> Option<Pa
         | Work::ReadRequest { .. }
         | Work::ReadChanges { .. }
         | Work::QuickRead { .. }
+        | Work::DeepReview { .. }
         | Work::DropPrRef { .. }
         | Work::Trust { .. }
         | Work::CloneRepo { .. }
@@ -14390,6 +14434,7 @@ fn changed(
             Work::ReadRequest { .. }
             | Work::ReadChanges { .. }
             | Work::QuickRead { .. }
+            | Work::DeepReview { .. }
             | Work::DropPrRef { .. }
             | Work::Trust { .. }
             | Work::CloneRepo { .. }

@@ -62,7 +62,7 @@ pub use request::{REQUEST_TYPES, Request, unread_request};
 /// (50: the Review desk, the review item: `Item.requestedReview` (`RequestedReview`, its
 /// `QuickRead`, `ChangeFacts`, `SentVerdict`, `DeepReview` and `TakeOver`, and
 /// `ReviewEvent`), its engine-only `request`, `started`, `listedAt`, `connect` (Task 6c),
-/// `pendingSend`, `unsent`, `unlisted`, `checks` and `laneOutcome` left out of every frame, and the Reviews start card's `StartRow.review`; the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
+/// `pendingSend`, `unsent`, `unlisted`, `checks` and `laneOutcome` left out of every frame, and the Reviews start card's `StartRow.review`; the Review card, `Question`'s `review` answered by a `reviewAnswer` doc, and `ItemView.review`; the fast lane, `ItemView.review.lane` (`LaneView`, `LaneHold`) and the `outOfLane` command; the deep review's `deepReview` command; APPROVE n, the `batchSettings` doc's `approveLane` and its confirm card's `choice` `lane` (`LaneFacts`, `LaneRow`); 49 was bounded resources, a machine's room and its floors: `StartWait` `disk` and `memory`, the
 /// HUD's DISK FULL and LOW MEMORY, and `HostView.room` (`RoomView`, its floor `RoomLow`), the
 /// sweep's `resources` and the model calls' `callHolds`; 48 was issue #154, the report's "Done by hand": `BatchReport.byHand`, each step a person did outside the flow (`ByHand`, `HandStep`); 47 was issue #128, the PR Item's actions: the commands `readPr` and `mergePr`, and
 /// `ItemView.prRead`, the newest read of its PR (its time and error); 46 was issue #96, the report's tokens: `BatchReport.tokens`, `ReportRow.tokens` and `steps`
@@ -1096,7 +1096,7 @@ fn review_view(
         opened: crate::domain::review_start::opened(item),
         reading: crate::domain::quick_read::reading(state, id),
         waits_for: crate::domain::review_card::waits_for(item).map(str::to_owned),
-        draft_stale: crate::domain::review_card::draft_stale(item),
+        draft_stale: crate::domain::deep_review::stale(item),
         head_in_fork: review.head_in_fork != Some(false),
         lane,
     })
@@ -3747,9 +3747,10 @@ mod tests {
         // `outOfLane`.
         // Task 15: `Question` `choice`'s `lane` (`LaneFacts`, `LaneRow`), `InboxDoc`
         // `batchSettings`' `approveLane`, and the lane view's docs; fix round 1: `LaneView.sending`.
+        // Task 17a: `CommandType`'s `deepReview`, and `ReviewItemView.draftStale`'s doc.
         (
             50,
-            "b5f1eac8be8bfbdfdb3e363c1ceedafb1d6decce8f87210943224bb50217a6dd",
+            "e68a473af9806f8db51f05ea7a52c9af32413353c267765f1a525b4df0a66fd1",
         ),
     ];
 

@@ -257,6 +257,7 @@ pub fn reads_the_source(work: &Work) -> bool {
         // The Review desk's reads and its ref's delete: the executor's.
         | Work::ReadChanges { .. }
         | Work::QuickRead { .. }
+        | Work::DeepReview { .. }
         | Work::DropPrRef { .. }
         | Work::WakeAt { .. } => false,
     }

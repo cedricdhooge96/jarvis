@@ -451,7 +451,7 @@ fn a_moved_head_keeps_the_card_of_an_item_with_a_draft() {
 
     let next = patch.state.unwrap();
     assert_eq!(review_cards(&next), [&card()]);
-    assert!(crate::domain::review_card::draft_stale(
+    assert!(crate::domain::deep_review::stale(
         &next.items[&item_id(REVIEW)]
     ));
     let (answer, inbox) = answered(&next, &inbox, "comment", Some(BODY));

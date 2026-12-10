@@ -273,6 +273,7 @@ impl RatingQueue {
                 | Work::ReadSetup { .. }
                 | Work::ReadChanges { .. }
                 | Work::QuickRead { .. }
+                | Work::DeepReview { .. }
                 | Work::DropPrRef { .. }
                 | Work::ReadFlowFile { .. }
                 | Work::DraftIssue { .. }

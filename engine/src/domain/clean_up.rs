@@ -1,7 +1,8 @@
 //! The clean up after the merge (spec §5.6 "Clean up", §10 rule 7): once an Item's PR merged,
 //! Jarvis removes each of its worktrees, their local branches and the stopped session, but
 //! never work that is not pushed without asking. The worktrees (P1 Task 16): the Worker's, and
-//! beside it ([`others_of`]) each Agent's (`gh-<n>-plan`, `-design`, `-cause`) and, after a
+//! beside it ([`others_of`]) each Agent's (`gh-<n>-plan`, `-design`, `-cause`), a review item's
+//! deep review's (`gh-<n>-deep`, judged against the commit it reviewed) and, after a
 //! cherry-pick PR's merge, the first Worker's, as the session logs' record names them; each is
 //! judged against its own head ([`head_of`]) and has its own lines and card.
 //!
@@ -892,6 +893,9 @@ pub(crate) fn others_of(state: &HudState, id: &ItemId, item: &Item) -> Vec<Worke
         .as_ref()
         .filter(|worker| worker.start_unconfirmed)
         .and_then(|worker| WorkerName::of_item_as(item, worker.role));
+    // A running deep review may not have made its worktree yet: its outcome cleans it up
+    // (`deep_review::landed`), so no clean up runs before the worktree exists.
+    let deep = super::deep_review::running_worktree(item);
     state
         .session_logs
         .iter()
@@ -901,6 +905,7 @@ pub(crate) fn others_of(state: &HudState, id: &ItemId, item: &Item) -> Vec<Worke
             Some(name) != own.as_ref()
                 && Some(name) != live.as_ref()
                 && Some(name) != unconfirmed.as_ref()
+                && Some(name) != deep.as_ref()
         })
         .collect()
 }
@@ -908,9 +913,21 @@ pub(crate) fn others_of(state: &HudState, id: &ItemId, item: &Item) -> Vec<Worke
 /// The head the worktree `name` of `item` is judged against: the merged PR's last pushed head,
 /// and on a cherry-pick, for any worktree but the cherry-pick Worker's own, the head of the PR
 /// whose merge started it (`item.mergedHead`: the first Worker and the Agents worked for that
-/// PR); `""` when it is not known (then nothing is judged pushed).
+/// PR); for a deep review's worktree the commit it reviewed; `""` when it is not known (then
+/// nothing is judged pushed).
 #[must_use]
 pub(crate) fn head_of(item: &Item, name: &WorkerName) -> String {
+    // A deep review's worktree holds the commit it reviewed, never the PR's newer head: judged
+    // against that, a push after it would read as work that is not pushed and ask Keep or Remove
+    // of a worktree Jarvis never wrote in.
+    if let Some(deep) = item
+        .requested_review
+        .as_ref()
+        .and_then(|review| review.deep.as_ref())
+        .filter(|deep| deep.worktree == name.as_str())
+    {
+        return deep.head.clone();
+    }
     let own = WorkerName::of_item_as(item, None);
     let head = if item.cherry_pick_of.is_some() && Some(name) != own.as_ref() {
         item.merged_head.clone()

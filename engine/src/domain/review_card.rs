@@ -245,16 +245,6 @@ pub(crate) fn waits_for(item: &Item) -> Option<&str> {
     .then_some(review.author.as_str())
 }
 
-/// Whether review item `item` holds a deep review's draft of an older head than the PR's now:
-/// its card stays, and the draft can still be sent at the commit it reviewed.
-#[must_use]
-pub(crate) fn draft_stale(item: &Item) -> bool {
-    item.requested_review
-        .as_ref()
-        .and_then(|review| review.deep.as_ref())
-        .is_some_and(|deep| draft_holds(item, &deep.head))
-}
-
 /// Whether a deep review's draft of review item `item` keeps its card of `head` open after a
 /// push: the draft is of that very commit, and the PR's head is another. A draft of some other
 /// older commit holds no card: what the card shows is not what the draft reviewed.
