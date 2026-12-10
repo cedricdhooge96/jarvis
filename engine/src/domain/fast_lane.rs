@@ -91,8 +91,9 @@ pub(crate) enum Lane {
     In,
     /// In ONE AT A TIME with its reason, and its card.
     Held(LaneHold),
-    /// In ONE AT A TIME with no reason: its quick read is still to come, or the user's earlier
-    /// change request or comment, whose card says it.
+    /// In ONE AT A TIME with no reason: its quick read is still to come, or the row is the
+    /// user's own (an earlier change request or comment, a draft, taken over, its round
+    /// answered, or a review still sending or not sent), which its card or its state says.
     Out,
 }
 
