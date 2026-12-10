@@ -1,22 +1,29 @@
 //! The fast lane (the Review desk, Task 13; design §5.4): which review items the desk puts in
 //! FAST LANE, where APPROVE n approves them, and which go to ONE AT A TIME with their reason.
 //!
-//! [`lane`] is the one decision: the Review card (`review_card::due`, no card for a lane row),
-//! and the snapshot's `ItemView.review.lane` ask it, and the lane's send (Task 15) is to ask it
-//! again. It reads only what the item stores, so a view and a card can never disagree: the change facts, the checks of the
-//! newest PR read ([`HeadChecks`], stored at each open read), the quick read and the user's
-//! choice.
+//! [`lane`] is the one decision: the Review card (`review_card::due`: a lane row gets no card)
+//! and the snapshot's `ItemView.review.lane` both ask it, so the two never disagree. It reads
+//! only what the item stores: the change facts, the checks of the newest PR read
+//! ([`HeadChecks`]), the quick read and the user's choice. Those checks are as fresh as the last
+//! read of the PR; the review send itself is bound to the head Jarvis read through its
+//! `commitOID`, so a push after the read approves nothing.
 //!
 //! Facts put a row in; the quick read and the user only take one out (design §5.4, Review
-//! Focus 7). Every fact that was not read holds the row (fail closed). The holds are checked in
-//! this order, and the first that holds is the reason: an earlier verdict of the user (out with
-//! no reason: its card is the reason); the change facts, its fork state and its size; its
-//! checks; the user's take out; then the quick read.
+//! Focus 7). Every fact that was not read holds the row (fail closed). The first that applies
+//! decides:
+//! - an ended row is on no part of the desk;
+//! - a row whose card or send is the user's own business is out with no reason: an earlier
+//!   change request or comment, a draft, a PR taken over, an answered round, a send in flight
+//!   or not sent;
+//! - the user's take out, so a row they took out always says so;
+//! - the change facts, the fork state and the size; then the checks;
+//! - the quick read: none at the head yet is out with no reason; else it may hold.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::change_facts::ChangeKind;
+use super::clean_up::ended;
 use super::flow::{Decides, layers_of_repo, resolve};
 use super::flow_step::BuiltInStep;
 use super::pr_facts::{CheckCounts, PrFacts};
@@ -132,29 +139,28 @@ impl HeadChecks {
 }
 
 /// Where review item `item` stands with the lane (see the module head); none for an Item that
-/// is no review item, and for one no Start opened at its head: such a row is on no part of the
-/// desk.
+/// is no review item, one no Start opened at its head, and one that ended: such a row is on no
+/// part of the desk.
 #[must_use]
 pub(crate) fn lane(item: &Item) -> Option<Lane> {
-    let review = item.requested_review.as_ref().filter(|_| opened(item))?;
-    let asked_before = review.verdict.as_ref().is_some_and(|verdict| {
-        matches!(
-            verdict.event,
-            ReviewEvent::RequestChanges | ReviewEvent::Comment
-        )
-    });
-    if asked_before {
+    let review = item
+        .requested_review
+        .as_ref()
+        .filter(|_| opened(item) && !ended(item))?;
+    if waits_on_its_card(review) {
         return Some(Lane::Out);
     }
-    let hold = facts_hold(review)
-        .or_else(|| {
-            let green = review
-                .checks
-                .as_ref()
-                .is_some_and(|checks| checks.head == review.head && checks.green());
-            (!green).then_some(LaneHold::ChecksNotGreen)
-        })
-        .or_else(|| review.lane_out_by_you.then_some(LaneHold::TakenOutByYou));
+    let green = || {
+        review
+            .checks
+            .as_ref()
+            .is_some_and(|checks| checks.head == review.head && checks.green())
+    };
+    let hold = review
+        .lane_out_by_you
+        .then_some(LaneHold::TakenOutByYou)
+        .or_else(|| facts_hold(review))
+        .or_else(|| (!green()).then_some(LaneHold::ChecksNotGreen));
     if let Some(hold) = hold {
         return Some(Lane::Held(hold));
     }
@@ -171,6 +177,26 @@ pub(crate) fn lane(item: &Item) -> Option<Lane> {
         None
     };
     Some(hold.map_or(Lane::In, Lane::Held))
+}
+
+/// Whether `review`'s row stands outside the lane whatever its facts say, with no reason of the
+/// closed list: the user's own change request or comment, a draft, a PR taken over, a round
+/// the user answered, or a send of theirs in flight or not sent. Approving such a row would
+/// override what the user said or sent, and its card (or its send) is the reason it shows.
+fn waits_on_its_card(review: &RequestedReview) -> bool {
+    let asked_before = review.verdict.as_ref().is_some_and(|verdict| {
+        matches!(
+            verdict.event,
+            ReviewEvent::RequestChanges | ReviewEvent::Comment
+        )
+    });
+    let answered = review.started.as_ref().is_some_and(|start| start.answered);
+    asked_before
+        || review.draft
+        || review.taken_over.is_some()
+        || answered
+        || review.pending_send.is_some()
+        || review.unsent.is_some()
 }
 
 /// What the change facts of `review`'s head, its fork state and its size hold the row for;
@@ -213,6 +239,9 @@ pub(crate) fn in_lane(item: &Item) -> bool {
     lane(item) == Some(Lane::In)
 }
 
+/// The note of an `outOfLane` command on a row the user took out before.
+pub(crate) const ALREADY_OUT: &str = "already out of the lane: nothing changed";
+
 /// Why an `outOfLane` command on an Item that is no review item Start opened is noted.
 pub(crate) const NOT_ON_THE_DESK: &str = "this PR is on no part of the Review desk";
 
@@ -223,7 +252,9 @@ pub(crate) fn take_out(item: &mut Item) -> Result<(), &'static str> {
         return Err(NOT_ON_THE_DESK);
     }
     let review = item.requested_review.as_mut().ok_or(NOT_ON_THE_DESK)?;
-    review.lane_out_by_you = true;
+    if std::mem::replace(&mut review.lane_out_by_you, true) {
+        return Err(ALREADY_OUT);
+    }
     Ok(())
 }
 
@@ -259,9 +290,14 @@ pub(crate) fn approves_by_itself(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::change_facts::ChangeFacts;
+    use crate::domain::Class;
+    use crate::domain::change_facts::{
+        ChangeFacts, ChangeType, ChangedFile, PrCommit, PrFiles, change_facts,
+    };
     use crate::domain::quick_read::{QuickRead, failed_read};
+    use crate::domain::review_items::TakeOver;
     use crate::domain::review_items::{ReviewStart, SentVerdict};
+    use crate::domain::review_write::{PendingSend, SendPhase};
     use crate::domain::{QuestionId, Timestamp};
 
     const HEAD: &str = "3f1c9a526f1e4b0e9d540a6b6d1e7c01a2b3c4d5";
@@ -438,7 +474,32 @@ mod tests {
     #[test]
     fn a_major_bump_is_held() {
         let mut item = bump();
-        changes(&mut item).major = Some(true);
+        let message = "Bump serde from 1.0.215 to 2.0.0\n\n---\nupdated-dependencies:\n\
+                       - dependency-name: serde\n  dependency-type: direct:production\n  \
+                       update-type: version-update:semver-major\n...\n\n\
+                       Signed-off-by: dependabot[bot] <support@github.com>\n";
+        let file = |path: &str| ChangedFile {
+            path: path.to_owned(),
+            additions: 5,
+            deletions: 2,
+            change_type: ChangeType::Modified,
+        };
+        let read = PrFiles {
+            head: HEAD.to_owned(),
+            changed_files: 2,
+            files: vec![file("Cargo.toml"), file("Cargo.lock")],
+            commits: vec![PrCommit {
+                message: message.to_owned(),
+                signed_by_github_for: Some("dependabot[bot]".to_owned()),
+                author_login: Some("dependabot[bot]".to_owned()),
+            }],
+            commits_complete: true,
+            body: "Bumps serde from 1.0.215 to 2.0.0.".to_owned(),
+            labels: Vec::new(),
+        };
+        let facts = change_facts(review(&mut item), &read);
+        assert_eq!(facts.major, Some(true));
+        review(&mut item).changes = Some(facts);
 
         assert_eq!(lane(&item), Some(Lane::Held(LaneHold::MajorBump)));
     }
@@ -534,6 +595,73 @@ mod tests {
     }
 
     #[test]
+    fn an_ended_row_is_on_no_part_of_the_desk() {
+        for class in [Class::Done, Class::Skipped] {
+            let mut item = bump();
+            item.class = class;
+            assert_eq!(lane(&item), None, "{class:?}");
+        }
+        let mut item = bump();
+        item.left_blocked = true;
+        assert_eq!(lane(&item), None);
+    }
+
+    #[test]
+    fn a_draft_row_is_not_in_the_lane() {
+        let mut item = bump();
+        review(&mut item).draft = true;
+
+        assert_eq!(lane(&item), Some(Lane::Out));
+    }
+
+    #[test]
+    fn a_taken_over_row_is_not_in_the_lane() {
+        let mut item = bump();
+        review(&mut item).taken_over = Some(TakeOver {
+            at: at(),
+            head: HEAD.to_owned(),
+            issue: None,
+        });
+
+        assert_eq!(lane(&item), Some(Lane::Out));
+    }
+
+    fn send() -> PendingSend {
+        PendingSend {
+            head: HEAD.to_owned(),
+            event: ReviewEvent::RequestChanges,
+            body: "The lock file drops a checksum.".to_owned(),
+            threads: Vec::new(),
+            phase: SendPhase::Confirmed,
+            lane: false,
+            draft: false,
+            guarded: false,
+            sending_at: None,
+            left_at: None,
+            lost_at: None,
+        }
+    }
+
+    #[test]
+    fn a_row_with_a_send_in_flight_is_not_in_the_lane() {
+        let mut item = bump();
+        review(&mut item).pending_send = Some(send());
+        assert_eq!(lane(&item), Some(Lane::Out));
+
+        let mut item = bump();
+        review(&mut item).unsent = Some(send());
+        assert_eq!(lane(&item), Some(Lane::Out));
+    }
+
+    #[test]
+    fn a_row_whose_round_is_answered_is_not_in_the_lane() {
+        let mut item = bump();
+        review(&mut item).started.as_mut().unwrap().answered = true;
+
+        assert_eq!(lane(&item), Some(Lane::Out));
+    }
+
+    #[test]
     fn a_pr_you_asked_changes_on_never_enters_the_lane() {
         for event in [ReviewEvent::RequestChanges, ReviewEvent::Comment] {
             let mut item = bump();
@@ -598,6 +726,26 @@ mod tests {
         review(&mut item).lane_out_by_you = true;
 
         assert_eq!(lane(&item), Some(Lane::Held(LaneHold::TakenOutByYou)));
+    }
+
+    /// The user's own choice is the reason the row shows, whatever else holds it.
+    #[test]
+    fn taken_out_by_you_is_the_reason_over_the_facts() {
+        let mut item = bump();
+        review(&mut item).lane_out_by_you = true;
+        changes(&mut item).major = Some(true);
+        review(&mut item).checks = None;
+
+        assert_eq!(lane(&item), Some(Lane::Held(LaneHold::TakenOutByYou)));
+    }
+
+    #[test]
+    fn taking_a_row_out_twice_changes_nothing() {
+        let mut item = bump();
+        assert_eq!(take_out(&mut item), Ok(()));
+
+        assert_eq!(take_out(&mut item), Err(ALREADY_OUT));
+        assert!(review(&mut item).lane_out_by_you);
     }
 
     #[test]

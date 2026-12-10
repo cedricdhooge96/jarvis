@@ -1940,10 +1940,11 @@ mod tests {
         use crate::domain::pr_facts::CheckCounts;
         use crate::domain::review_items::ReviewStart;
 
+        type Edit = fn(&mut crate::domain::review_items::RequestedReview);
         let dir = TempDir::new()?;
         let store = Store::seed(dir.path(), fixture("working")?)?;
         let mut snapshot = store.snapshot();
-        let mut lane_row = |repo: &str, n: u32| -> Result<ItemId, Box<dyn Error>> {
+        let mut lane_row = |repo: &str, n: u32, edit: Edit| -> Result<ItemId, Box<dyn Error>> {
             let mut item: crate::domain::Item = serde_json::from_str(include_str!(
                 "../../../fixtures/samples/item-review-request.json"
             ))?;
@@ -1966,21 +1967,27 @@ mod tests {
                 },
                 truncated: false,
             });
+            edit(review);
             let id = ItemId::new(format!("{}-{n}", repo.replace('/', "-")))?;
             snapshot.state.items.insert(id.clone(), item);
             Ok(id)
         };
-        let api = lane_row("acme/api", 482)?;
-        let web = lane_row("acme/web-app", 77)?;
-        let unopened = lane_row("acme/engine-core", 9)?;
-        if let Some(review) = snapshot
-            .state
-            .items
-            .get_mut(&unopened)
-            .and_then(|item| item.requested_review.as_mut())
-        {
-            review.started = None;
-        }
+        let api = lane_row("acme/api", 482, |_| {})?;
+        let web = lane_row("acme/web-app", 77, |_| {})?;
+        let unopened = lane_row("acme/engine-core", 9, |review| review.started = None)?;
+        let held = lane_row("acme/web-app", 78, |review| {
+            if let Some(checks) = review.checks.as_mut() {
+                checks.counts.pending = 1;
+            }
+        })?;
+        let asked_changes = lane_row("acme/web-app", 79, |review| {
+            review.verdict = Some(crate::domain::review_items::SentVerdict {
+                event: crate::domain::review_write::ReviewEvent::RequestChanges,
+                commit: review.head.clone(),
+                at: None,
+                on_github: false,
+            });
+        })?;
         let automatic: InboxDoc = serde_json::from_value(json!({
             "kind": "flows", "repo": "acme/api",
             "layer": {"flows": {"review-request": {"steps": {
@@ -2010,6 +2017,14 @@ mod tests {
             wire,
             json!({"inLane": true, "approvesByItself": true}),
             "{wire}"
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&held).ok_or("the held row has no lane")?)?,
+            json!({"inLane": false, "hold": "checksNotGreen", "approvesByItself": false})
+        );
+        assert_eq!(
+            serde_json::to_value(lane(&asked_changes).ok_or("the row has no lane")?)?,
+            json!({"inLane": false, "approvesByItself": false})
         );
         assert_eq!(
             serde_json::to_value(LaneHold::NotABumpOrDocsOrTests)?,

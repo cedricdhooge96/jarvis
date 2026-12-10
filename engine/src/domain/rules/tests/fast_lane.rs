@@ -10,6 +10,7 @@ use crate::domain::pr_facts::examples::read_of_edited_case;
 use crate::domain::pr_facts::{PrRead, fetched_at};
 use crate::domain::review_card::card_id;
 use crate::domain::review_items::{RequestedReview, ReviewStart};
+use crate::domain::review_write::{PendingSend, ReviewEvent, SendPhase};
 
 const REVIEW: &str = "acme-api-482";
 /// The head of the shared case "ready to merge" (its checks passed), which every read below is
@@ -189,4 +190,103 @@ fn out_of_lane_of_a_row_start_did_not_open_is_noted() {
         Some(crate::domain::fast_lane::NOT_ON_THE_DESK)
     );
     assert!(!review_of(patch.state.as_ref().unwrap_or(&state)).lane_out_by_you);
+}
+
+/// A Request changes the user confirmed whose send was not sent: the round is answered, the
+/// text kept.
+fn unsent(state: &mut HudState) {
+    let review = state
+        .items
+        .get_mut(&item_id(REVIEW))
+        .unwrap()
+        .requested_review
+        .as_mut()
+        .unwrap();
+    review.started.as_mut().unwrap().answered = true;
+    review.unsent = Some(PendingSend {
+        head: HEAD.to_owned(),
+        event: ReviewEvent::RequestChanges,
+        body: "The lock file drops a checksum.".to_owned(),
+        threads: Vec::new(),
+        phase: SendPhase::Confirmed,
+        lane: false,
+        draft: false,
+        guarded: false,
+        sending_at: None,
+        left_at: None,
+        lost_at: None,
+    });
+}
+
+/// The user's unsent text always comes back on a card: green checks put no such row in the
+/// lane, where nothing would ask it again and the PR could be approved by itself.
+#[test]
+fn an_unsent_row_read_green_is_asked_its_card_with_its_text() {
+    let (mut state, inbox) = opened_by("dependabot[bot]");
+    unsent(&mut state);
+
+    let patch = read_pr(&state, &inbox, read_with(|_| {}));
+
+    assert_eq!(patch.asked, [card()]);
+    let next = patch.state.unwrap();
+    assert!(matches!(
+        &next.questions[&card()],
+        Question::Review {
+            unsent: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(lane_of(&next), Some(Lane::Out));
+}
+
+/// An open card with the user's unsent text stays when a read finds the checks green.
+#[test]
+fn an_open_unsent_card_stays_on_a_green_read() {
+    let (mut state, inbox) = opened_by("dependabot[bot]");
+    unsent(&mut state);
+    let carded = read_pr(&state, &inbox, read_with(running_checks));
+    assert_eq!(carded.asked, [card()]);
+
+    let green = read_pr(&carded.state.unwrap(), &inbox, read_with(|_| {}));
+
+    let next = green.state.unwrap();
+    assert!(next.questions.contains_key(&card()), "{:?}", next.questions);
+}
+
+/// A lane row whose next read finds a failed check leaves the lane and is asked its card.
+#[test]
+fn a_lane_row_whose_checks_turn_red_is_asked_its_card() {
+    let (state, inbox) = opened_by("dependabot[bot]");
+    let in_lane = read_pr(&state, &inbox, read_with(|_| {})).state.unwrap();
+    assert_eq!(lane_of(&in_lane), Some(Lane::In));
+
+    let red = read_pr(
+        &in_lane,
+        &inbox,
+        read_with(|pr| {
+            pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] =
+                json!("FAILURE");
+        }),
+    );
+
+    assert_eq!(red.asked, [card()]);
+    assert_eq!(
+        lane_of(&red.state.unwrap()),
+        Some(Lane::Held(LaneHold::ChecksNotGreen))
+    );
+}
+
+/// A second "Not in the lane" is noted and changes nothing.
+#[test]
+fn out_of_lane_twice_is_noted() {
+    let (state, inbox) = opened_by("dependabot[bot]");
+    let (doc_id, doc) = command("outOfLane", Some(REVIEW));
+    let out = taken_patch(&state, &inbox, &doc_id, &doc).state.unwrap();
+
+    let again = taken_patch(&out, &inbox, &doc_id, &doc);
+
+    assert_eq!(
+        note_of_any(&again.inbox[&doc_id]),
+        Some(crate::domain::fast_lane::ALREADY_OUT)
+    );
 }
