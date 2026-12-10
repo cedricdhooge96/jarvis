@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::change_facts::ChangeFacts;
+use super::fast_lane::HeadChecks;
 use super::flow::ResolvedFlow;
 use super::pr_facts::{MyReview, PrFacts, PrRead, ReviewState};
 use super::question::QaVerdict;
@@ -124,6 +125,11 @@ pub struct RequestedReview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub read: Option<QuickRead>,
+    /// Engine-only: the checks of the newest open read of the PR, at the head it found: the
+    /// fast lane's check fact (`fast_lane::lane`), so the card and the view read no PR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub checks: Option<HeadChecks>,
     /// The user took the row out of the fast lane.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
@@ -181,6 +187,7 @@ impl RequestedReview {
             connect: None,
             changes: None,
             read: None,
+            checks: None,
             lane_out_by_you: false,
             verdict: None,
             approved_head: None,

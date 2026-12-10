@@ -9,13 +9,15 @@
 //!   asks the card. Only the change asks: an item that stays due is not read again and again.
 //! - [`close_moved`], in the dispatch: a push closes the open card, and the item waits for the
 //!   next start card; a card of an item with a deep review's draft stays (its draft is stale
-//!   and can still be sent at the commit it reviewed).
+//!   and can still be sent at the commit it reviewed). A row a later read puts in the fast lane
+//!   loses its card too, unless the card carries the user's unsent text.
 //! - [`take_answer`]: a `reviewAnswer` doc, as `review_card::take` says.
 
 use std::collections::BTreeMap;
 
 use super::super::answers::{SUPERSEDED, answers};
 use super::super::clean_up::ended;
+use super::super::fast_lane::in_lane;
 use super::super::pr_facts::PrFacts;
 use super::super::review_card::{
     self, ANSWERED_ALREADY, CARD_NOT_OPEN, answer_fault, card, card_id, due, is_card, open_card,
@@ -84,7 +86,10 @@ pub(super) fn close_moved(next: &mut HudState, inbox: &BTreeMap<InboxId, InboxDo
         .filter(|(qid, question)| is_card(qid, question))
         .filter(|(qid, question)| !super::super::hold::answered(qid, question, inbox))
         .filter(|(_, question)| {
-            let Question::Review { item, head, .. } = question else {
+            let Question::Review {
+                item, head, unsent, ..
+            } = question
+            else {
                 return false;
             };
             next.items.get(item).is_none_or(|item| {
@@ -92,7 +97,10 @@ pub(super) fn close_moved(next: &mut HudState, inbox: &BTreeMap<InboxId, InboxDo
                     .requested_review
                     .as_ref()
                     .is_none_or(|review| review.head != *head);
-                ended(item) || (moved && !review_card::draft_holds(item, head))
+                // A row a later read put in the lane is approved there; a card that carries the
+                // user's unsent text stays, so that text is never lost.
+                let to_the_lane = unsent.is_none() && in_lane(item);
+                ended(item) || (moved && !review_card::draft_holds(item, head)) || to_the_lane
             })
         })
         .map(|(qid, _)| qid.clone())

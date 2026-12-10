@@ -149,6 +149,9 @@ pub enum CommandType {
     /// Merge the Item's approved PR with its checks passed, at the head Jarvis last read (issue
     /// #128, `pr_actions::take_merge`): the merge rule of the MERGE? card's "Merge now".
     MergePr,
+    /// Take a review item out of the fast lane (the Review desk, Task 13,
+    /// `fast_lane::take_out`): "Not in the lane", from any device. No undo in version 1.
+    OutOfLane,
 }
 
 /// What a `request` doc carries.
@@ -1169,7 +1172,8 @@ impl InboxDoc {
                     | CommandType::CheckQaServer
                     | CommandType::RestartQaServer
                     | CommandType::ReadPr
-                    | CommandType::MergePr,
+                    | CommandType::MergePr
+                    | CommandType::OutOfLane,
                 item: None,
                 ..
             } => Err(InboxDocError::CommandItem("this command names an Item")),

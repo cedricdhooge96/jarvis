@@ -7,6 +7,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::domain::batch_report::BatchReport;
+use crate::domain::fast_lane::LaneHold;
 use crate::domain::flow::{MyDefaultsView, RepoFlows};
 use crate::domain::remote_edit::RemoteChange;
 use crate::domain::repo_setup::{AllowEntry, RepoAccess, ResolvedSetup, SetupState};
@@ -183,6 +184,29 @@ pub struct ReviewItemView {
     pub draft_stale: bool,
     /// Its head is in a fork, or the read did not say: it runs no code of the PR (no Run QA).
     pub head_in_fork: bool,
+    /// Where it stands with the fast lane (`fast_lane::lane`); absent for a row Start did not
+    /// open at its head, which is on no part of the desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lane: Option<LaneView>,
+}
+
+/// Where a review item Start opened stands with the fast lane (the Review desk, Task 13): FAST
+/// LANE, or ONE AT A TIME with its reason or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct LaneView {
+    /// It is in the fast lane: APPROVE n approves it, and it has no Review card.
+    pub in_lane: bool,
+    /// Why it is not, from the design's closed list; absent in the lane, and for a row with no
+    /// reason (its quick read is still to come, or the user's earlier change request or
+    /// comment, whose card says it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hold: Option<LaneHold>,
+    /// APPROVE n approves it with no confirm card (`fast_lane::approves_by_itself`).
+    pub approves_by_itself: bool,
 }
 
 /// The newest read of an Item's PR (issue #128): the HUD shows its time and its error.

@@ -105,6 +105,7 @@ const CLEARED: &[(&str, &[&str])] = &[
             "pendingSend",
             "unsent",
             "unlisted",
+            "checks",
         ],
     ),
 ];
@@ -261,7 +262,9 @@ fn filled() -> Result<Fixture, Box<dyn Error>> {
             "phase": "confirmed"},
         "unsent": {"head": "abc", "event": "comment", "body": "THE LOST REVIEW BODY",
             "phase": "sending"},
-        "unlisted": true}))?);
+        "unlisted": true,
+        "checks": {"head": "abc", "counts": {"pass": 2, "fail": 0, "pending": 0, "skipping": 0,
+            "cancel": 0}}}))?);
     fixture.inbox.push(of::<InboxEntry>(
         json!({"id": "1793353560000-request-ab12",
         "kind": "request", "type": "issue", "repo": null, "text": "THE REQUEST WORDS",

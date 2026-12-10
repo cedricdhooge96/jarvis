@@ -41,6 +41,7 @@ pub mod dispute;
 pub(crate) mod epic;
 #[cfg(test)]
 pub(crate) mod examples;
+pub mod fast_lane;
 pub(crate) mod fix_round;
 pub mod flow;
 pub mod flow_file;

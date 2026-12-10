@@ -1170,6 +1170,14 @@ fn take_a_command(
                 Err(note) => return only(note),
             }
         }
+        CommandType::OutOfLane => {
+            let item = next.items.get_mut(item_id)?;
+            if let Err(note) = super::fast_lane::take_out(item) {
+                return only(note);
+            }
+            // The row's card comes from the read of its PR that the dispatch asks for.
+            Vec::new()
+        }
         CommandType::Pause
         | CommandType::Resume
         | CommandType::StopAgent

@@ -355,7 +355,10 @@ all the rules.
   cannot be ticked by hand: it goes to part 2 with its reason, and the user answers its card.
 - **The hold reasons are a closed list:** "not a bump and not docs or tests only", "checks not
   green", "major-version bump", "security fix", "over the size cap", "the read says risk is not
-  low", "taken out by you".
+  low", "the read failed", "taken out by you". A failed quick read holds the row as "the read
+  failed" (the maintainer's ruling, 2026-12-10).
+- **A bump has a size cap too:** a bump over 3 000 changed lines (additions plus deletions) holds
+  as "over the size cap" (the maintainer's ruling, 2026-12-10).
 - **Dropped:** a "public interface" rule. Without a path list per repository it is a model
   judgement. A later version may reuse core direction §8.7's row "no file under the given
   paths".
@@ -775,7 +778,8 @@ No question is open.
 - The schema of the quick read, its prompt, its model and its cost cap.
 - The list of lock-file and manifest names for the read by rule, and how a bump kind is read.
 - The value of the diff cap for the quick read, and of the size cap for a docs-only or
-  test-only diff (§7.6).
+  test-only diff (§7.6). The bump's size cap is 3 000 changed lines, and a failed read's hold
+  reason is "the read failed" (the maintainer's rulings, 2026-12-10; §5.4).
 - How often the source polls GitHub, within the existing poll of a growing batch.
 - The exact words of each line and card, within the voice setting (core direction P6).
 - The order of the plan's tasks. The plan (`docs/plans/2026-12-07-review-desk-plan.md`) sets

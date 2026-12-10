@@ -474,6 +474,19 @@ mod tests {
         Ok(())
     }
 
+    /// Review desk Task 13 (design §5.3): the phone's "Not in the lane" is the desktop's.
+    #[test]
+    fn a_remote_device_may_take_a_row_out_of_the_lane() -> TestResult {
+        let out = inbox_add(
+            "r-1",
+            include_str!("../../../fixtures/samples/inbox-command-out-of-lane.json"),
+        )?;
+        for source in ALL {
+            assert_eq!(admit(&out, source), Ok(()), "{source:?}");
+        }
+        Ok(())
+    }
+
     /// User-flow P3 Task 5 (spec §5.7): a remote device may pause, resume and stop one agent.
     #[test]
     fn a_remote_device_may_pause_resume_and_stop_an_agent() -> TestResult {

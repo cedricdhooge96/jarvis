@@ -5,8 +5,9 @@
 //!   item (the quick read and what it proposes, the text of a send that was not sent). A card
 //!   is never rewritten in place: a newer fact asks a new card.
 //! - [`due`] says when an item needs one: Start opened it at its head, a quick read of that head
-//!   counts (a failed one too: the card proposes nothing then), nothing of it is in flight, and
-//!   the user has not answered the round, unless a send of it was not sent. Then the text the
+//!   counts (a failed one too: the card proposes nothing then), nothing of it is in flight, the
+//!   user has not answered the round, unless a send of it was not sent, and it is not in the
+//!   fast lane (`fast_lane::lane`: APPROVE n approves a lane row, with no card). Then the text the
 //!   user wrote comes back on the new card, so it is never lost.
 //! - [`answer_refusal`] is the actor's check before a `reviewAnswer` doc is stored, and
 //!   [`take`] what a taken answer does: a send goes through `review_write::ask_send`, so the
@@ -19,6 +20,7 @@ use ts_rs::TS;
 
 use super::answers::answers;
 use super::clean_up::ended;
+use super::fast_lane::in_lane;
 use super::pr_facts::PrFacts;
 use super::quick_read::read_of_head;
 use super::review_items::is_trusted_bot;
@@ -185,8 +187,8 @@ pub(crate) fn is_card(id: &QuestionId, question: &Question) -> bool {
     matches!(question, Question::Review { .. }) && id.as_str().starts_with("review-")
 }
 
-/// Whether review item `item` needs a Review card (see the module head). Not taken over and no
-/// draft PR: those get no card.
+/// Whether review item `item` needs a Review card (see the module head). Not taken over, no
+/// draft PR and not in the fast lane (`fast_lane::lane`): those get no card.
 #[must_use]
 pub(crate) fn due(item: &Item) -> bool {
     let Some(review) = item.requested_review.as_ref() else {
@@ -200,6 +202,7 @@ pub(crate) fn due(item: &Item) -> bool {
         && read_of_head(review).is_some()
         && review.pending_send.is_none()
         && (!answered || review.unsent.is_some())
+        && !in_lane(item)
 }
 
 /// The Review card of item `id` in `state` that waits on the user: asked, and no taken answer

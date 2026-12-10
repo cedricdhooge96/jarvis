@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::fast_lane::HeadChecks;
 use super::super::follow;
 use super::super::ids::{InboxId, ItemId, QuestionId};
 use super::super::inbox::InboxDoc;
@@ -81,6 +82,10 @@ pub(super) fn read(
     let mut sends = Vec::new();
     let mut on_github = false;
     if let PrRead::Open(facts) = read {
+        // Before the card's ask: the lane reads these checks, and a lane row gets no card.
+        if let Some(review) = item.requested_review.as_mut() {
+            review.checks = Some(HeadChecks::of(facts));
+        }
         sends.extend(review_write::at_read(id, item, facts, now, ctx.write_guard));
         let before = item
             .requested_review
