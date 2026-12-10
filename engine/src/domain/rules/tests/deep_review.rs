@@ -6,7 +6,10 @@ use super::*;
 
 use crate::domain::ai_reviewer::AiReviewer;
 use crate::domain::clean_up::Base;
-use crate::domain::deep_review::{DeepChecks, DeepRun, FORK_LINE, WOULD_RUN};
+use crate::domain::deep_review::{
+    DeepChecks, DeepRun, ENDED_FIRST, FORK_LINE, NOT_RUN_ENDED, RESTARTED, UNREAD_FORK_LINE,
+    WOULD_RUN,
+};
 use crate::domain::item::Item;
 use crate::domain::pr_facts::PrRead;
 use crate::domain::review::{CommandPreset, Finding, ReviewerSpec, Severity};
@@ -440,7 +443,8 @@ fn closing_the_reviews_batch_cleans_up_the_deep_worktree() {
     assert_eq!(deep_clean_ups(&patch.work), [Base::PrHead(HEAD.to_owned())]);
 }
 
-/// The pause and the usage hold hold a deep review, each with its words in the item's `next`.
+/// The pause and the usage hold hold a deep review, each with its words in the item's `next`,
+/// and each hands it out once at its release.
 #[test]
 fn the_pause_and_the_usage_hold_hold_a_deep_review() {
     let (mut state, inbox) = opened(&[claude()]);
@@ -456,6 +460,15 @@ fn the_pause_and_the_usage_hold_hold_a_deep_review() {
         paused.items[&item_id(REVIEW)].next.as_deref(),
         Some("paused: runs the deep review after Resume")
     );
+    let resumed = resume(&paused, &inbox);
+    assert_eq!(deep_reviews(&resumed.work).len(), 1);
+    let again = crate::domain::rules::held_out(
+        resumed.state.as_ref().unwrap(),
+        &inbox,
+        &now(),
+        Patch::default(),
+    );
+    assert_eq!(deep_reviews(&again.work), [], "once");
 
     let (state, inbox) = opened(&[claude()]);
     let state = with_reading(state, Some(97), None, NOW);
@@ -467,8 +480,241 @@ fn the_pause_and_the_usage_hold_hold_a_deep_review() {
         held.items[&item_id(REVIEW)].next.as_deref(),
         Some("usage above 95 %: runs the deep review when usage drops")
     );
+    let freed = crate::domain::rules::held_out(&held, &inbox, &at(RESETS), Patch::default());
+    assert_eq!(deep_reviews(&freed.work).len(), 1);
+    let again = crate::domain::rules::held_out(
+        freed.state.as_ref().unwrap_or(&held),
+        &inbox,
+        &at(RESETS),
+        Patch::default(),
+    );
+    assert_eq!(deep_reviews(&again.work), [], "once");
 }
 
+/// What Resume commits on `state`.
+fn resume(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Patch {
+    let (doc_id, doc) = command("resume", None);
+    taken_patch(state, inbox, &doc_id, &doc)
+}
+
+/// The state with #482's deep review held by the pause.
+fn held_by_the_pause() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
+    let (mut state, inbox) = opened(&[claude()]);
+    state.workspace.paused = Some(serde_json::from_value(json!({"at": NOW})).unwrap());
+    (ask(&state, &inbox).state.unwrap(), inbox)
+}
+
+/// A held deep review of an item that ended Done before Resume runs nothing, and fails with
+/// its line so a later press is not refused for ever.
+#[test]
+fn a_held_deep_review_of_an_item_done_before_resume_runs_nothing() {
+    let (mut state, inbox) = held_by_the_pause();
+    state.items.get_mut(&item_id(REVIEW)).unwrap().class = Class::Done;
+
+    let patch = resume(&state, &inbox);
+
+    assert_eq!(deep_reviews(&patch.work), []);
+    let next = patch.state.unwrap();
+    assert_eq!(
+        review_of(&next).deep.as_ref().unwrap().state,
+        DeepState::Failed
+    );
+    assert_eq!(lines_of(&next, REVIEW, NOT_RUN_ENDED), 1);
+}
+
+/// A skip drops the held deep review, and the deep review fails with its line.
+#[test]
+fn a_skip_drops_a_held_deep_review_and_fails_it() {
+    let (state, inbox) = held_by_the_pause();
+    let (doc_id, doc) = command("skip", Some(REVIEW));
+
+    let patch = taken_patch(&state, &inbox, &doc_id, &doc);
+
+    assert_eq!(deep_reviews(&patch.work), []);
+    let next = patch.state.unwrap();
+    assert_eq!(
+        review_of(&next).deep.as_ref().unwrap().state,
+        DeepState::Failed
+    );
+    assert_eq!(lines_of(&next, REVIEW, NOT_RUN_ENDED), 1);
+    let resumed = resume(&next, &inbox);
+    assert_eq!(deep_reviews(&resumed.work), []);
+}
+
+/// An engine restart while a deep review runs: its outcome will never come. It fails with
+/// its line, a new press runs, and an ended item's worktree is cleaned up at once.
+#[test]
+fn a_restart_fails_a_running_deep_review() {
+    let (state, inbox) = asked(&[claude()]);
+
+    let patch = apply_at(&state, &inbox, &result(START, resumed_board(Vec::new()))).unwrap();
+
+    let next = patch.state.unwrap();
+    assert_eq!(
+        review_of(&next).deep.as_ref().unwrap().state,
+        DeepState::Failed
+    );
+    assert_eq!(lines_of(&next, REVIEW, RESTARTED), 1);
+    assert_eq!(deep_reviews(&ask(&next, &inbox).work).len(), 1);
+
+    let (mut state, inbox) = asked(&[claude()]);
+    state.items.get_mut(&item_id(REVIEW)).unwrap().class = Class::Skipped;
+    let patch = apply_at(&state, &inbox, &result(START, resumed_board(Vec::new()))).unwrap();
+    assert_eq!(deep_clean_ups(&patch.work), [Base::PrHead(HEAD.to_owned())]);
+}
+
+/// A restart while the pause holds the deep review: it has not left, and goes at Resume.
+#[test]
+fn a_restart_keeps_a_held_deep_review() {
+    let (state, inbox) = held_by_the_pause();
+
+    let patch = apply_at(&state, &inbox, &result(START, resumed_board(Vec::new()))).unwrap();
+
+    let next = patch.state.unwrap_or(state);
+    assert_eq!(
+        review_of(&next).deep.as_ref().unwrap().state,
+        DeepState::Running
+    );
+    assert_eq!(deep_reviews(&resume(&next, &inbox).work).len(), 1);
+}
+
+/// The Reviews batch closed while the deep review ran: the outcome still lands, and cleans
+/// up the worktree against the reviewed head.
+#[test]
+fn an_outcome_after_the_reviews_batch_closed_cleans_up_the_deep_worktree() {
+    let (state, inbox) = asked(&[claude()]);
+    let closed = taken_patch(&state, &inbox, &id(SETTINGS), &close_doc())
+        .state
+        .unwrap();
+    assert_eq!(
+        closed.workspace.batches[&first_batch()].state,
+        BatchState::Closed
+    );
+
+    let patch = landed(&closed, &inbox, HEAD, Ok(run_of(three_findings())));
+
+    assert_eq!(deep_clean_ups(&patch.work), [Base::PrHead(HEAD.to_owned())]);
+    let next = patch.state.unwrap();
+    assert_eq!(lines_of(&next, REVIEW, ENDED_FIRST), 1);
+}
+
+/// A closed Reviews batch is not removed while a deep review of it runs: the late outcome
+/// must still find its item to clean up the worktree.
+#[test]
+fn a_closed_reviews_batch_is_not_removed_while_a_deep_review_runs() {
+    let (state, inbox) = asked(&[claude()]);
+    let closed = taken_patch(&state, &inbox, &id(SETTINGS), &close_doc())
+        .state
+        .unwrap();
+    let remove: InboxDoc = serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
+        "close": false, "remove": true, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap();
+
+    let patch = taken_patch(
+        &closed,
+        &inbox,
+        &id("1793534400600-batch-settings-r"),
+        &remove,
+    );
+
+    let InboxDoc::BatchSettings { note, .. } = &patch.inbox[&id("1793534400600-batch-settings-r")]
+    else {
+        panic!("{:?}", patch.inbox)
+    };
+    assert_eq!(
+        note.as_deref(),
+        Some("#482 keeps a worktree: clean it up first")
+    );
+    assert!(
+        patch
+            .state
+            .is_none_or(|next| next.items.contains_key(&item_id(REVIEW)))
+    );
+}
+
+fn close_doc() -> InboxDoc {
+    serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
+        "close": true, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap()
+}
+
+/// A head whose fork state was not read says so in the draft, whatever the outcome says of
+/// the checks: such a head runs no code.
+#[test]
+fn an_unread_fork_states_summary_says_no_checks_ran() {
+    let (mut state, inbox) = opened(&[claude()]);
+    review_mut(&mut state).head_in_fork = None;
+    let running = ask(&state, &inbox).state.unwrap();
+
+    let patch = landed(&running, &inbox, HEAD, Ok(run_of(Vec::new())));
+
+    let draft = review_of(patch.state.as_ref().unwrap())
+        .deep
+        .clone()
+        .unwrap()
+        .draft
+        .unwrap();
+    assert!(
+        draft.summary.contains(UNREAD_FORK_LINE),
+        "{}",
+        draft.summary
+    );
+    assert!(!draft.summary.contains("passed"), "{}", draft.summary);
+}
+
+/// A teammate's PR #482 at [`HEAD`]: out of the lane, so its read asks its Review card.
+fn carded() -> (HudState, BTreeMap<InboxId, InboxDoc>, QuestionId) {
+    let (mut state, inbox) = opened(&[claude()]);
+    let review = review_mut(&mut state);
+    review.author = "teammate-a".to_owned();
+    review.author_is_bot = false;
+    review.changes.as_mut().unwrap().bot_commits_only = false;
+    let read = read_pr(&state, &inbox, read_at(HEAD));
+    let card = crate::domain::review_card::card_id(&item_id(REVIEW), HEAD);
+    assert_eq!(read.asked, std::slice::from_ref(&card));
+    (read.state.unwrap(), inbox, card)
+}
+
+fn read_at(head: &str) -> PrRead {
+    crate::domain::pr_facts::examples::read_of_edited_case("ready to merge", |pr| {
+        pr["headRefOid"] = json!(head);
+    })
+}
+
+/// "Deep review again" on a stale draft replaces the draft that held the old card open: the
+/// next read closes that card, as its draft is gone.
+#[test]
+fn a_stale_press_closes_the_old_card() {
+    let (state, inbox, old_card) = carded();
+    let ready = landed(
+        &ask(&state, &inbox).state.unwrap(),
+        &inbox,
+        HEAD,
+        Ok(run_of(three_findings())),
+    )
+    .state
+    .unwrap();
+    let mut pushed = ready;
+    review_mut(&mut pushed).head = NEWER.to_owned();
+    let kept = read_pr(&pushed, &inbox, read_at(NEWER))
+        .state
+        .unwrap_or(pushed);
+    assert!(kept.questions.contains_key(&old_card), "the draft holds it");
+
+    let again = ask(&kept, &inbox).state.unwrap();
+    let read = read_pr(&again, &inbox, read_at(NEWER));
+
+    let next = read.state.unwrap_or(again);
+    assert!(
+        !next.questions.contains_key(&old_card),
+        "{:?}",
+        next.questions
+    );
+}
 /// Under the write guard no deep review runs: a "would" line, and nothing stored.
 #[test]
 fn the_write_guard_runs_no_deep_review() {

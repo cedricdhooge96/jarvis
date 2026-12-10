@@ -1097,7 +1097,7 @@ fn review_view(
         reading: crate::domain::quick_read::reading(state, id),
         waits_for: crate::domain::review_card::waits_for(item).map(str::to_owned),
         draft_stale: crate::domain::deep_review::stale(item),
-        head_in_fork: review.head_in_fork != Some(false),
+        head_in_fork: !crate::domain::deep_review::runs_code(item),
         lane,
     })
 }
@@ -1929,6 +1929,56 @@ mod tests {
                 .item_views
                 .values()
                 .all(|view| view.batch_mark.is_none())
+        );
+        Ok(())
+    }
+
+    /// Review desk Task 17a: `draftStale` is the domain's rule on the wire: false while the
+    /// deep review's draft is of the head, true once the head moved past it.
+    #[test]
+    fn the_view_says_whether_the_deep_draft_is_stale() -> TestResult {
+        use crate::domain::review_items::{DeepReview, DeepState, ReviewDraft};
+        use crate::domain::review_write::ReviewEvent;
+
+        let dir = TempDir::new()?;
+        let store = Store::seed(dir.path(), fixture("working")?)?;
+        let mut snapshot = store.snapshot();
+        let mut row = |n: u32, moved: bool| -> Result<ItemId, Box<dyn Error>> {
+            let mut item: crate::domain::Item = serde_json::from_str(include_str!(
+                "../../../fixtures/samples/item-review-request.json"
+            ))?;
+            item.n = crate::domain::ItemNumber::Int(n);
+            let review = item.requested_review.as_mut().ok_or("no review")?;
+            review.deep = Some(DeepReview {
+                head: review.head.clone(),
+                state: DeepState::Ready,
+                draft: Some(ReviewDraft {
+                    summary: "No findings.".to_owned(),
+                    threads: Vec::new(),
+                    proposed: ReviewEvent::Approve,
+                }),
+                qa: None,
+                worktree: format!("gh-{n}-deep"),
+            });
+            if moved {
+                review.head = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d".to_owned();
+            }
+            let id = ItemId::new(format!("acme-api-{n}"))?;
+            snapshot.state.items.insert(id.clone(), item);
+            Ok(id)
+        };
+        let at_head = row(482, false)?;
+        let moved = row(483, true)?;
+
+        let wire = serde_json::to_value(to_wire(snapshot, &Live::default()))?;
+
+        assert_eq!(
+            wire["itemViews"][at_head.as_str()]["review"]["draftStale"],
+            json!(false)
+        );
+        assert_eq!(
+            wire["itemViews"][moved.as_str()]["review"]["draftStale"],
+            json!(true)
         );
         Ok(())
     }

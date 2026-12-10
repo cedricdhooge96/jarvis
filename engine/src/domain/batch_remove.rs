@@ -70,7 +70,10 @@ pub(crate) fn refusal(state: &HudState, batch: &BatchId) -> Option<String> {
 /// R7 of bounded resources) does not hold the Remove: it stays, and `clean_up::leftovers` still
 /// lists it.
 fn keeps_a_worktree(state: &HudState, id: &ItemId, item: &Item) -> bool {
+    // A running deep review may still make its worktree: its outcome must find the item to
+    // clean it up.
     has_live_worker(item)
+        || super::deep_review::runs(item)
         || state.session_logs.iter().any(|record| {
             record.item == *id
                 && record.cleaned_at.is_none()

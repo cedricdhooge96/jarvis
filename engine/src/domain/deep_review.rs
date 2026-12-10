@@ -47,8 +47,21 @@ pub(crate) const WOULD_RUN: &str = "would run a deep review";
 /// The draft's summary line of a head in a fork: what did not run on it.
 pub(crate) const FORK_LINE: &str = "Head in a fork: no install, no checks, no QA ran.";
 
+/// The draft's summary line of a head whose fork state was not read: it ran no code either.
+pub(crate) const UNREAD_FORK_LINE: &str =
+    "Head's fork state not read: no install, no checks, no QA ran.";
+
 /// The lead of the line of a deep review that failed.
 pub(crate) const FAILED: &str = "deep review failed: ";
+
+/// The line of a deep review whose engine restarted while it ran: its outcome died with it.
+pub(crate) const RESTARTED: &str = "deep review failed: the engine restarted";
+
+/// The line of a held deep review dropped because its item ended before it ran.
+pub(crate) const NOT_RUN_ENDED: &str = "deep review failed: the PR ended before it ran";
+
+/// The line of a deep review whose outcome came after its item ended.
+pub(crate) const ENDED_FIRST: &str = "deep review ended after the PR ended: nothing drafted";
 
 /// What the checks of a deep review came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +130,54 @@ fn running(item: &Item) -> Option<&DeepReview> {
         .as_ref()
         .and_then(|review| review.deep.as_ref())
         .filter(|deep| deep.state == DeepState::Running)
+}
+
+/// `state` with the deep review of the held `work` failed, with its line, when that run still
+/// waits on its item: the hold dropped it because the item ended, and a deep review left
+/// running with no outcome to come would refuse every later press and keep its worktree from
+/// the clean up. Any other work changes nothing.
+pub(crate) fn not_run(state: &mut HudState, work: &Work, now: &Timestamp) {
+    let Work::DeepReview { item, head, .. } = work else {
+        return;
+    };
+    if let Some(item) = state.items.get_mut(item).filter(|item| runs_at(item, head)) {
+        fail(item, NOT_RUN_ENDED, now);
+    }
+}
+
+/// Item `id`'s running deep review after an engine restart (`item` the resumed commit's;
+/// `held`: the pause or the usage hold still holds its work, which has not left): its outcome
+/// died with the engine, so it fails with [`RESTARTED`], and an ended item's worktree, which
+/// the end left to that outcome, is cleaned up now. None under the write guard (`guarded`),
+/// as no clean up runs there.
+pub(crate) fn lost_at_restart(
+    id: &ItemId,
+    item: &mut Item,
+    held: bool,
+    guarded: bool,
+    now: &Timestamp,
+) -> Option<Work> {
+    if held || !runs(item) {
+        return None;
+    }
+    fail(item, RESTARTED, now);
+    if !ended(item) || guarded {
+        return None;
+    }
+    let name = worktree(item)?;
+    Some(clean_up::other_work(id, item, name, false))
+}
+
+/// `item`'s deep review failed at `now`, with `line`.
+fn fail(item: &mut Item, line: &str, now: &Timestamp) {
+    if let Some(deep) = item
+        .requested_review
+        .as_mut()
+        .and_then(|review| review.deep.as_mut())
+    {
+        deep.state = DeepState::Failed;
+    }
+    item.add_line(now, line.to_owned());
 }
 
 /// The worktree of `item`'s deep review while it runs; none otherwise.
@@ -209,13 +270,15 @@ fn findings_words(count: usize) -> String {
     }
 }
 
-/// The feed line of a deep review of PR #`number` that found `count` findings.
+/// The feed line of a deep review of PR #`number` that found `count` findings; none with no
+/// number, which would name no PR.
 #[must_use]
-pub(crate) fn feed_line(number: u32, count: usize) -> String {
-    format!(
+pub(crate) fn feed_line(number: Option<u32>, count: usize) -> Option<String> {
+    let number = number?;
+    Some(format!(
         "Deep review of PR #{number}: {}. The draft waits on the Review card.",
         findings_words(count)
-    )
+    ))
 }
 
 /// The `deepReview` command on review item `id` of `state` (see the module head), into `next`
@@ -292,12 +355,15 @@ pub(crate) fn landed(
         .review()
         .blocks_on;
     let number = item.n.int();
+    // The domain's fork rule, not the outcome's word: what ran is what the order allowed.
+    let fork = item
+        .requested_review
+        .as_ref()
+        .map(|review| review.head_in_fork);
     let mut next = state.clone();
     let item = next.items.get_mut(id)?;
-    let was_ended = ended(item);
-    let deep = item.requested_review.as_mut()?.deep.as_mut()?;
-    if was_ended {
-        deep.state = DeepState::Failed;
+    if ended(item) {
+        fail(item, ENDED_FIRST, now);
         let item = next.items.get(id)?;
         let work = worktree(item)
             .map(|name| clean_up::other_work(id, item, name, false))
@@ -305,30 +371,36 @@ pub(crate) fn landed(
             .collect();
         return Some((next, work));
     }
+    let deep = item.requested_review.as_mut()?.deep.as_mut()?;
     let line = match outcome {
         Ok(run) => {
             let mut draft = draft_of(&run.findings, &blocks);
             draft.summary.push('\n');
-            draft.summary.push_str(&checks_line(&run.checks));
+            draft
+                .summary
+                .push_str(&checks_line(&run.checks, fork.flatten()));
             deep.draft = Some(draft);
             deep.state = DeepState::Ready;
-            feed_line(number.unwrap_or_default(), run.findings.len())
+            feed_line(number, run.findings.len())
         }
         Err(reason) => {
             deep.state = DeepState::Failed;
-            format!("{FAILED}{reason}")
+            Some(format!("{FAILED}{reason}"))
         }
     };
-    item.add_line(now, line);
+    if let Some(line) = line {
+        item.add_line(now, line);
+    }
     Some((next, Vec::new()))
 }
 
-/// The draft's summary line of the checks' result.
-fn checks_line(checks: &DeepChecks) -> String {
-    match checks {
-        DeepChecks::HeadInFork => FORK_LINE.to_owned(),
-        DeepChecks::Passed => "The install and the checks passed.".to_owned(),
-        DeepChecks::Failed(reason) => format!("The checks failed: {reason}"),
+/// The draft's summary line of the checks' result on a head whose fork state is `fork`.
+fn checks_line(checks: &DeepChecks, fork: Option<bool>) -> String {
+    match (fork, checks) {
+        (None, _) => UNREAD_FORK_LINE.to_owned(),
+        (Some(true), _) | (_, DeepChecks::HeadInFork) => FORK_LINE.to_owned(),
+        (Some(false), DeepChecks::Passed) => "The install and the checks passed.".to_owned(),
+        (Some(false), DeepChecks::Failed(reason)) => format!("The checks failed: {reason}"),
     }
 }
 
@@ -395,13 +467,14 @@ mod tests {
         );
     }
 
+    /// A PR number that was not read names no PR: no "#0" in the feed.
     #[test]
-    fn a_head_whose_fork_state_is_not_read_runs_no_code() {
-        let mut item = review_item();
-        for (fork, runs) in [(None, false), (Some(true), false), (Some(false), true)] {
-            item.requested_review.as_mut().unwrap().head_in_fork = fork;
-            assert_eq!(runs_code(&item), runs, "{fork:?}");
-        }
+    fn the_feed_line_needs_the_prs_number() {
+        assert_eq!(feed_line(None, 3), None);
+        assert_eq!(
+            feed_line(Some(482), 1).as_deref(),
+            Some("Deep review of PR #482: 1 finding. The draft waits on the Review card.")
+        );
     }
 
     #[test]

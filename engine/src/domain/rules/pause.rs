@@ -481,21 +481,27 @@ pub(super) fn hold_in(
 /// agent, ends the step that waited. The stops of the held work go all the same, bare (no work
 /// after them, [`bare_stop`]): the row they stop still runs.
 #[must_use]
-pub(crate) fn drop_held(state: &mut HudState, id: &ItemId) -> Vec<Work> {
+pub(crate) fn drop_held(state: &mut HudState, id: &ItemId, now: &Timestamp) -> Vec<Work> {
     // Its Ask me card goes too, with the work it holds (P4 Task 4).
     let asked = super::ask_me::drop_ask(state, id);
     // The usage hold's calls of the Item go too (final review I2): none carries a stop.
     let usage = &mut state.workspace.usage_held;
-    usage.held.retain(|work| work.item() != Some(id));
-    usage.before.remove(id);
-    let Some(paused) = state.workspace.paused.as_mut() else {
-        return asked;
-    };
-    let (dropped, kept): (Vec<Work>, Vec<Work>) = std::mem::take(&mut paused.held)
+    let (mut dropped, kept): (Vec<Work>, Vec<Work>) = std::mem::take(&mut usage.held)
         .into_iter()
         .partition(|work| work.item() == Some(id));
-    paused.held = kept;
-    paused.before.remove(id);
+    usage.held = kept;
+    usage.before.remove(id);
+    if let Some(paused) = state.workspace.paused.as_mut() {
+        let (held, kept): (Vec<Work>, Vec<Work>) = std::mem::take(&mut paused.held)
+            .into_iter()
+            .partition(|work| work.item() == Some(id));
+        paused.held = kept;
+        paused.before.remove(id);
+        dropped.extend(held);
+    }
+    for work in &dropped {
+        super::super::deep_review::not_run(state, work, now);
+    }
     let mut stops = asked;
     for stop in dropped.iter().filter_map(bare_stop) {
         if !stops.contains(&stop) {
@@ -584,6 +590,14 @@ pub(crate) fn take_resume(
             }
         })
         .collect();
+    let unwanted: Vec<&Work> = paused
+        .held
+        .iter()
+        .filter(|work| !still_wanted(&next, work))
+        .collect();
+    for work in unwanted {
+        crate::domain::deep_review::not_run(&mut next, work, taken_at);
+    }
     Taking::Taken(Patch {
         state: Some(next),
         inbox: taken(id, doc, taken_at, None),
@@ -635,7 +649,7 @@ pub(super) fn still_wanted(state: &HudState, work: &Work) -> bool {
     // A deep review goes only while the item still waits for that very run: one ended, or a
     // newer press, runs nothing.
     if let Work::DeepReview { head, .. } = work
-        && !super::super::deep_review::runs_at(item, head)
+        && (!super::super::deep_review::runs_at(item, head) || super::super::clean_up::ended(item))
     {
         return false;
     }

@@ -182,7 +182,8 @@ pub(crate) fn lane(item: &Item) -> Option<Lane> {
 
 /// Whether `review`'s row stands outside the lane whatever its facts say, with no reason of the
 /// closed list: the user's own change request or comment, a draft, a PR taken over, a round
-/// the user answered, or a send of theirs in flight or not sent. Approving such a row would
+/// the user answered, a send of theirs in flight or not sent, or their deep review running or
+/// with a draft at the head. Approving such a row would
 /// override what the user said or sent, and its card (or its send) is the reason it shows. The
 /// lane's own approval in flight (`PendingSend.lane`) is not the user's: its row stays in the
 /// lane, so the re-check at its read (`lane_approval::after_read`) judges the facts, and the
@@ -201,6 +202,17 @@ fn the_users_own_row(review: &RequestedReview) -> bool {
         || answered
         || review.pending_send.as_ref().is_some_and(|send| !send.lane)
         || review.unsent.is_some()
+        || deep_review_holds(review)
+}
+
+/// Whether the user's deep review holds `review`'s row out of the lane: one that runs, or its
+/// draft at the head. The user asked for a closer look; an approval by the lane would answer
+/// before the draft they wait for.
+fn deep_review_holds(review: &RequestedReview) -> bool {
+    review.deep.as_ref().is_some_and(|deep| {
+        deep.state == super::review_items::DeepState::Running
+            || (deep.draft.is_some() && deep.head == review.head)
+    })
 }
 
 /// What the change facts of `review`'s head, its fork state and its size hold the row for;

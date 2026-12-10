@@ -755,7 +755,12 @@ pub(crate) fn apply_with(
                     // Item with no Worker left (bounded resources, Task 3).
                     None if item.worker.is_some()
                         || follows_a_merge(outcome)
-                        || matches!(outcome, WorkOutcome::CleanedUp { .. }) =>
+                        // A deep review's outcome on an ended item sends its worktree's clean
+                        // up, which the end left to it.
+                        || matches!(
+                            outcome,
+                            WorkOutcome::CleanedUp { .. } | WorkOutcome::DeepReviewed { .. }
+                        ) =>
                     {
                         (Focus::Loose, Some(id))
                     }

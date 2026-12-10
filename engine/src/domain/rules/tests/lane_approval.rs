@@ -1269,3 +1269,63 @@ fn a_read_of_a_draft_approves_nothing() {
     assert_eq!(approvals(&read.work), [] as [(&str, &str); 0]);
     assert_eq!(review_of(&read.state.unwrap(), API).pending_send, None);
 }
+
+// Task 17a fix round 1: the user's deep review takes a row out of the lane.
+
+/// `item`'s deep review, running at [`HEAD`] or (`ready`) with a draft there.
+fn with_deep(state: &mut HudState, item: &str, ready: bool) {
+    use crate::domain::review_items::{DeepReview, DeepState, ReviewDraft};
+    review_mut(state, item).deep = Some(DeepReview {
+        head: HEAD.to_owned(),
+        state: if ready {
+            DeepState::Ready
+        } else {
+            DeepState::Running
+        },
+        draft: ready.then(|| ReviewDraft {
+            summary: "1 finding, 1 of them blocking.".to_owned(),
+            threads: Vec::new(),
+            proposed: ReviewEvent::RequestChanges,
+        }),
+        qa: None,
+        worktree: "gh-482-deep".to_owned(),
+    });
+}
+
+#[test]
+fn on_automatic_a_row_whose_deep_review_runs_is_not_approved() {
+    let (mut state, inbox) = automatic_desk();
+    with_deep(&mut state, API, false);
+
+    let landed = read_ends(&state, &inbox, API, Ok(low_read(HEAD)));
+
+    let next = landed.state.unwrap_or(state);
+    assert_eq!(review_of(&next, API).pending_send, None);
+    let (read, _) = read_green(&next, &inbox, API);
+    assert_eq!(approvals(&read.work), [] as [(&str, &str); 0]);
+}
+
+#[test]
+fn approve_n_leaves_out_a_row_whose_deep_review_runs() {
+    let (mut state, inbox) = two_rows();
+    with_deep(&mut state, API, false);
+
+    let (_, next, _) = approve_lane(&state, &inbox);
+
+    let rows: Vec<&str> = facts_of(&next)
+        .rows
+        .iter()
+        .map(|row| row.item.as_str())
+        .collect();
+    assert_eq!(rows, [WEB]);
+}
+
+#[test]
+fn a_lane_row_with_a_deep_draft_at_its_head_gets_its_card() {
+    let (mut state, inbox) = desk(&[("acme/api", 482, false)]);
+    with_deep(&mut state, API, true);
+
+    let (read, _) = read_green(&state, &inbox, API);
+
+    assert_eq!(read.asked, [card_id(&item_id(API), HEAD)]);
+}

@@ -420,10 +420,12 @@ pub(crate) fn held_for_usage(
     }
     passing.extend(wake.map(|at| Work::WakeAt { at }));
     patch.work = passing;
-    let released: Vec<Work> = released
+    let (released, unwanted): (Vec<Work>, Vec<Work>) = released
         .into_iter()
-        .filter(|work| still_wanted(&next, work))
-        .collect();
+        .partition(|work| still_wanted(&next, work));
+    for work in &unwanted {
+        crate::domain::deep_review::not_run(&mut next, work, now);
+    }
     patch.work.splice(0..0, released);
     if next != *state {
         patch.state = Some(next);
