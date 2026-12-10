@@ -863,7 +863,17 @@ async fn a_second_answer_to_a_review_card_sends_nothing() {
         .await;
 
     assert_eq!(second["error"]["code"], "invalid", "{second}");
+    assert_eq!(
+        second["error"]["message"], "this Review card is answered already",
+        "{second}"
+    );
     assert_eq!(engine.stored_inbox().get("2-reviewAnswer-b"), None);
     assert_eq!(resent["ok"], true, "{resent}");
+    // The seeded batch has no reader to hand work to; the stored send is what would go out.
+    let send = &stored(engine.dir.path())["hud"]["items"]["acme-api-482"]["requestedReview"]["pendingSend"];
+    assert_eq!(
+        send["event"], "approve",
+        "the first answer's send alone: {send}"
+    );
     engine.close().await;
 }

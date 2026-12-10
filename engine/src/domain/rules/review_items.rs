@@ -29,6 +29,7 @@ use super::super::review_card;
 use super::super::review_items::{
     ReviewEnd, WITHDRAWN, is_review_item, review_end, take_my_review, unlist,
 };
+use super::super::review_start;
 use super::super::review_write::{self, ReviewEvent, SendError, SendOutcome};
 use super::super::{Class, HudState, Timestamp};
 use super::{Patch, Work, WorkContext, merged_line_only, skip_clean_up};
@@ -78,6 +79,7 @@ pub(super) fn read(
         return ReviewRead::Goes;
     };
     let mut sends = Vec::new();
+    let mut on_github = false;
     if let PrRead::Open(facts) = read {
         sends.extend(review_write::at_read(id, item, facts, now, ctx.write_guard));
         let before = item
@@ -85,14 +87,20 @@ pub(super) fn read(
             .as_ref()
             .and_then(|review| review.verdict.clone());
         take_my_review(item, facts, now);
-        let on_github = item
-            .requested_review
-            .as_ref()
-            .and_then(|review| review.verdict.as_ref())
-            .is_some_and(|verdict| verdict.on_github && Some(verdict) != before.as_ref());
+        on_github = review_start::opened(item)
+            && item
+                .requested_review
+                .as_ref()
+                .and_then(|review| review.verdict.as_ref())
+                .is_some_and(|verdict| verdict.on_github && Some(verdict) != before.as_ref());
         // A review the user sent on GitHub itself answers the round: no card asks it again.
         if on_github {
-            review_card::answered(item);
+            let head = item
+                .requested_review
+                .as_ref()
+                .map(|review| review.head.clone())
+                .unwrap_or_default();
+            review_card::answered(item, &head);
         }
     }
     let taken_over = item
@@ -115,6 +123,9 @@ pub(super) fn read(
     };
     let work = match ends {
         None => {
+            if on_github {
+                super::review_card::close_answered_on_github(&mut next, inbox, id);
+            }
             let asked = match read {
                 PrRead::Open(facts) => {
                     super::review_card::ask_at_read(&mut next, inbox, id, facts, now)

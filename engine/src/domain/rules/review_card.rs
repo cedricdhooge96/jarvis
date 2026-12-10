@@ -75,7 +75,8 @@ pub(super) fn card_reads(
 }
 
 /// `next` with each open Review card closed whose head is no longer its item's (and no deep
-/// review's draft holds it, `review_card::draft_stale`), or whose item ended or is gone.
+/// review's draft of that head holds it, `review_card::draft_holds`), or whose item ended or is
+/// gone.
 pub(super) fn close_moved(next: &mut HudState, inbox: &BTreeMap<InboxId, InboxDoc>) {
     let closed: Vec<QuestionId> = next
         .questions
@@ -91,7 +92,7 @@ pub(super) fn close_moved(next: &mut HudState, inbox: &BTreeMap<InboxId, InboxDo
                     .requested_review
                     .as_ref()
                     .is_none_or(|review| review.head != *head);
-                ended(item) || (moved && !review_card::draft_stale(item))
+                ended(item) || (moved && !review_card::draft_holds(item, head))
             })
         })
         .map(|(qid, _)| qid.clone())
@@ -99,6 +100,29 @@ pub(super) fn close_moved(next: &mut HudState, inbox: &BTreeMap<InboxId, InboxDo
     for qid in closed {
         next.questions.remove(&qid);
     }
+}
+
+/// `next` with review item `id`'s open Review card closed, as the user's review on GitHub
+/// answered its round: answering the card too would send a second review. A card that carries
+/// the text of a send that was not sent stays, so that text is never lost.
+pub(super) fn close_answered_on_github(
+    next: &mut HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    id: &ItemId,
+) {
+    next.questions.retain(|qid, question| {
+        let open = is_card(qid, question)
+            && question.item() == Some(id)
+            && !super::super::hold::answered(qid, question, inbox);
+        !open
+            || matches!(
+                question,
+                Question::Review {
+                    unsent: Some(_),
+                    ..
+                }
+            )
+    });
 }
 
 /// What taking the `reviewAnswer` doc `id` does on `state`: an answer to a card that is gone,
@@ -142,7 +166,10 @@ pub(super) fn take_answer(
     let Some(item) = state.items.get(&item_id).filter(|item| !ended(item)) else {
         return only(CARD_NOT_OPEN);
     };
-    if let Some(fault) = answer_fault(item, *answer, body.as_deref()) {
+    let Question::Review { head, .. } = asked else {
+        return only(CARD_NOT_OPEN);
+    };
+    if let Some(fault) = answer_fault(item, (head, *answer), body.as_deref()) {
         return only(fault);
     }
     let mut next = state.clone();

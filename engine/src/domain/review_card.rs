@@ -40,6 +40,12 @@ pub(crate) const NEEDS_TEXT: &str = "a change request or a comment needs its tex
 /// reviews on the PR.
 pub(crate) const SEND_PENDING: &str = "a review of this PR is being sent";
 
+/// Why an Approve on a card of an older head (one a deep review's draft kept after a push) is
+/// refused: GitHub's approval is of the head, and the review write sends an Approve only at the
+/// head it reads, so it would never go.
+pub(crate) const APPROVE_AT_OLD_HEAD: &str =
+    "an approval goes only at the PR's head: this card is of an older commit";
+
 /// An answer of the Review card: one of the three review events, or take over. On the wire one
 /// word ([`ReviewAnswerWord`]), so the HUD compares no nested shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +220,9 @@ pub(crate) fn open_card<'a>(
 /// Whose move review item `item` waits on after the user asked for changes: the author's,
 /// until the author asks for a review again (a new request round). None for any other item, and
 /// while a card of the round is due.
+///
+/// The verdict records no round, so the round is the one Start opened and the user answered: a
+/// change request of an earlier round says nothing once Start opened a new one.
 #[must_use]
 pub(crate) fn waits_for(item: &Item) -> Option<&str> {
     let review = item.requested_review.as_ref()?;
@@ -221,32 +230,51 @@ pub(crate) fn waits_for(item: &Item) -> Option<&str> {
         .verdict
         .as_ref()
         .is_some_and(|verdict| verdict.event == ReviewEvent::RequestChanges);
-    let same_round = review
+    let answered_this_round = review
         .started
         .as_ref()
-        .is_some_and(|start| start.request == review.request);
-    (asked_for_changes && same_round && !ended(item) && review.pending_send.is_none() && !due(item))
-        .then_some(review.author.as_str())
+        .is_some_and(|start| start.request == review.request && start.answered);
+    (asked_for_changes
+        && answered_this_round
+        && !ended(item)
+        && review.pending_send.is_none()
+        && !due(item))
+    .then_some(review.author.as_str())
 }
 
 /// Whether review item `item` holds a deep review's draft of an older head than the PR's now:
 /// its card stays, and the draft can still be sent at the commit it reviewed.
 #[must_use]
 pub(crate) fn draft_stale(item: &Item) -> bool {
+    item.requested_review
+        .as_ref()
+        .and_then(|review| review.deep.as_ref())
+        .is_some_and(|deep| draft_holds(item, &deep.head))
+}
+
+/// Whether a deep review's draft of review item `item` keeps its card of `head` open after a
+/// push: the draft is of that very commit, and the PR's head is another. A draft of some other
+/// older commit holds no card: what the card shows is not what the draft reviewed.
+#[must_use]
+pub(crate) fn draft_holds(item: &Item, head: &str) -> bool {
     item.requested_review.as_ref().is_some_and(|review| {
-        review
-            .deep
-            .as_ref()
-            .is_some_and(|deep| deep.draft.is_some() && deep.head != review.head)
+        review.head != head
+            && review
+                .deep
+                .as_ref()
+                .is_some_and(|deep| deep.draft.is_some() && deep.head == head)
     })
 }
 
-/// Marks the round of review item `item` answered: the user's review counts for it.
-pub(crate) fn answered(item: &mut Item) {
+/// Marks the round of review item `item` answered when Start opened it at `head`: the user's
+/// review of that commit counts for it. A review of an older commit (a stale draft's card
+/// answered after a new Start) leaves the new round to its own card.
+pub(crate) fn answered(item: &mut Item, head: &str) {
     if let Some(start) = item
         .requested_review
         .as_mut()
         .and_then(|review| review.started.as_mut())
+        .filter(|start| start.head == head)
     {
         start.answered = true;
     }
@@ -296,19 +324,28 @@ pub(crate) fn answer_refusal(
     if ended(item) {
         return Some(CARD_NOT_OPEN.to_owned());
     }
-    answer_fault(item, *answer, body.as_deref()).map(str::to_owned)
+    let Question::Review { head, .. } = asked else {
+        return Some(CARD_NOT_OPEN.to_owned());
+    };
+    answer_fault(item, (head, *answer), body.as_deref()).map(str::to_owned)
 }
 
-/// What is wrong with `answer` (with `body`) to a Review card of review item `item`: a Request
-/// changes or a Comment with no text, a take over the PR may not have, or any answer while a
-/// send of the item is pending. None when the answer may be taken.
+/// What is wrong with `answer` (with `body`) to a Review card of `head` of review item `item`:
+/// a Request changes or a Comment with no text, an Approve of an older head than the PR's, a
+/// take over the PR may not have, or any answer while a send of the item is pending. None when
+/// the answer may be taken.
 #[must_use]
 pub(crate) fn answer_fault(
     item: &Item,
-    answer: ReviewAnswer,
+    (head, answer): (&str, ReviewAnswer),
     body: Option<&str>,
 ) -> Option<&'static str> {
+    let at_head = item
+        .requested_review
+        .as_ref()
+        .is_some_and(|review| review.head == head);
     let fault = match answer {
+        ReviewAnswer::Send(ReviewEvent::Approve) if !at_head => Some(APPROVE_AT_OLD_HEAD),
         ReviewAnswer::Send(ReviewEvent::RequestChanges | ReviewEvent::Comment)
             if body.is_none_or(|body| body.trim().is_empty()) =>
         {
@@ -348,7 +385,7 @@ pub(crate) fn take(
     else {
         return Vec::new();
     };
-    answered(item);
+    answered(item, head);
     let Some(review) = item.requested_review.as_mut() else {
         return Vec::new();
     };

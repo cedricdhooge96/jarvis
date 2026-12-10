@@ -10,7 +10,10 @@ use crate::domain::item::Item;
 use crate::domain::pr_facts::examples::read_of_edited_case;
 use crate::domain::pr_facts::{PrRead, fetched_at};
 use crate::domain::quick_read::{QuickRead, failed_read};
-use crate::domain::review_card::{UnsentReview, card_id, waits_for};
+use crate::domain::review_card::{
+    ANSWERED_ALREADY, APPROVE_AT_OLD_HEAD, UnsentReview, answer_refusal, card_id, open_card,
+    waits_for,
+};
 use crate::domain::review_items::{
     DeepReview, DeepState, RequestedReview, ReviewDraft, ReviewStart, SentVerdict,
 };
@@ -22,6 +25,15 @@ const HEAD: &str = "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0";
 /// A later push.
 const NEWER: &str = "9e8d7c6b5a49382716059f8e7d6c5b4a39281706";
 const BODY: &str = "The export drops the last row.";
+/// A commit older than [`HEAD`].
+const OLDER: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c";
+/// Clocks after [`NOW`], so a card asked again is a new ask, as in a real engine.
+const LATER: &str = "2026-11-01T12:05:00.000Z";
+const LATEST: &str = "2026-11-01T12:06:00.000Z";
+
+fn at(text: &str) -> Timestamp {
+    Timestamp::new(text).unwrap()
+}
 
 fn card() -> QuestionId {
     card_id(&item_id(REVIEW), HEAD)
@@ -100,6 +112,11 @@ fn review_mut(state: &mut HudState) -> &mut RequestedReview {
 
 /// A read of #482 at `head`, fetched now, with the user's own review `mine` (state, commit).
 fn read_at_head(head: &str, mine: Option<(&str, &str)>) -> PrRead {
+    read_fetched(head, mine, &now())
+}
+
+/// [`read_at_head`] fetched at `fetched`: the engine takes a read newer than the last one only.
+fn read_fetched(head: &str, mine: Option<(&str, &str)>, fetched: &Timestamp) -> PrRead {
     let read = read_of_edited_case("ready to merge", |pr| {
         pr["headRefOid"] = json!(head);
         if let Some((state, commit)) = mine {
@@ -113,7 +130,7 @@ fn read_at_head(head: &str, mine: Option<(&str, &str)>) -> PrRead {
                 }));
         }
     });
-    fetched_at(read, now())
+    fetched_at(read, fetched.clone())
 }
 
 /// What one read `read` of #482 commits; a read that changes nothing is an empty patch.
@@ -126,12 +143,53 @@ fn read_pr(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>, read: PrRead) 
     apply_at(state, inbox, &result(START, outcome)).unwrap_or_default()
 }
 
+/// [`read_pr`] at the clock `at`.
+fn read_pr_at(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    read: PrRead,
+    at: &Timestamp,
+) -> Patch {
+    let outcome = WorkOutcome::PrRead {
+        item: item_id(REVIEW),
+        number: 482,
+        read: Ok(read),
+    };
+    in_context(at, &[], |ctx| {
+        apply(state, inbox, &result(START, outcome), ctx)
+    })
+    .unwrap_or_default()
+}
+
 /// The state with its card asked by a read at [`HEAD`].
 fn carded() -> (HudState, BTreeMap<InboxId, InboxDoc>) {
-    let (state, inbox) = read_and_opened();
+    carded_from(read_and_opened())
+}
+
+/// `(state, inbox)` with its card asked by a read at [`HEAD`].
+fn carded_from(
+    (state, inbox): (HudState, BTreeMap<InboxId, InboxDoc>),
+) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let patch = read_pr(&state, &inbox, read_at_head(HEAD, None));
     assert_eq!(patch.asked, [card()]);
     (patch.state.unwrap(), inbox)
+}
+
+/// The doc `doc` (id `doc_id`) taken at the clock `at`.
+fn taken_at(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    (doc_id, doc): (&InboxId, &InboxDoc),
+    at: &Timestamp,
+) -> Patch {
+    let mut inbox = inbox.clone();
+    inbox.insert(doc_id.clone(), doc.clone());
+    match in_context(at, &[], |ctx| {
+        take(state, &inbox, doc_id, doc, ctx, BoardCommit::Landed)
+    }) {
+        Some(Taking::Taken(patch)) => patch,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// The `reviewAnswer` doc `answer` to the card `qid` of `state`, with `body`.
@@ -220,7 +278,15 @@ fn writes_on_github(work: &Work) -> bool {
 
 /// `event` answered on the card (with [`BODY`]), read, and sent at [`HEAD`]: the state after.
 fn sent(event: &str, sent: ReviewEvent) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
-    let (state, inbox) = carded();
+    sent_from(carded(), event, sent)
+}
+
+/// [`sent`] from the carded `(state, inbox)`.
+fn sent_from(
+    (state, inbox): (HudState, BTreeMap<InboxId, InboxDoc>),
+    event: &str,
+    sent: ReviewEvent,
+) -> (HudState, BTreeMap<InboxId, InboxDoc>) {
     let (patch, inbox) = answered(&state, &inbox, event, Some(BODY));
     let read = read_pr(&patch.state.unwrap(), &inbox, read_at_head(HEAD, None));
     assert_eq!(submits(&read.work), [(HEAD.to_owned(), sent)]);
@@ -358,13 +424,10 @@ fn a_moved_head_closes_the_open_card() {
     );
 }
 
-/// A deep review's draft keeps its card after a push: the draft is marked stale, and it can
-/// still be sent.
-#[test]
-fn a_moved_head_keeps_the_card_of_an_item_with_a_draft() {
-    let (mut state, inbox) = carded();
-    review_mut(&mut state).deep = Some(DeepReview {
-        head: HEAD.to_owned(),
+/// A deep review whose draft is of `head`.
+fn deep_at(head: &str) -> DeepReview {
+    DeepReview {
+        head: head.to_owned(),
         state: DeepState::Ready,
         draft: Some(ReviewDraft {
             summary: "One finding.".to_owned(),
@@ -373,7 +436,15 @@ fn a_moved_head_keeps_the_card_of_an_item_with_a_draft() {
         }),
         qa: None,
         worktree: "gh-482-deep".to_owned(),
-    });
+    }
+}
+
+/// A deep review's draft keeps its card after a push: the draft is marked stale, and it can
+/// still be sent.
+#[test]
+fn a_moved_head_keeps_the_card_of_an_item_with_a_draft() {
+    let (mut state, inbox) = carded();
+    review_mut(&mut state).deep = Some(deep_at(HEAD));
     pushed(&mut state);
 
     let patch = apply_at(&state, &inbox, &result(START, WorkOutcome::Settled)).unwrap();
@@ -593,18 +664,203 @@ fn a_send_the_guard_held_asks_the_card_again() {
     assert_eq!(unsent_on(&patch.state.unwrap()), Some(the_text()));
 }
 
-/// Answering the card asked again clears the text that was not sent.
+/// The card asked again later (the same id, a new `askedAt`) is open: a new answer to it, under
+/// its own doc id, is no second answer. It is taken: the text that was not sent is cleared and a
+/// new send is asked.
 #[test]
-fn answering_the_card_again_clears_unsent() {
+fn a_card_asked_again_later_takes_a_new_answer() {
     let (state, inbox) = answered_with(SendPhase::Lost);
-    let again = read_pr(&state, &inbox, read_at_head(HEAD, None))
-        .state
-        .unwrap();
-    assert!(review_of(&again).unsent.is_some());
+    let again = read_pr_at(&state, &inbox, read_at_head(HEAD, None), &at(LATER));
+    assert_eq!(again.asked, [card()]);
+    let again = again.state.unwrap();
+    assert!(
+        open_card(&again, &inbox, &item_id(REVIEW)).is_some(),
+        "the card asked again is open"
+    );
+    let asked = &again.questions[&card()];
+    let doc: InboxDoc = serde_json::from_value(json!({
+        "kind": "reviewAnswer", "question": card().as_str(), "questionAskedAt": asked.asked_at(),
+        "answer": "comment", "body": "Only a note now.", "threads": [], "at": LATEST,
+        "doneAt": null, "note": null
+    }))
+    .unwrap();
+    let doc_id = id("1793534400400-reviewAnswer-m");
+    assert_eq!(answer_refusal(&again, &inbox, &doc_id, &doc), None);
 
-    let (patch, _) = answered(&again, &inbox, "comment", Some("Only a note now."));
+    let patch = taken_at(&again, &inbox, (&doc_id, &doc), &at(LATEST));
 
-    assert_eq!(review_of(&patch.state.unwrap()).unsent, None);
+    assert_eq!(
+        serde_json::to_value(&patch.inbox[&doc_id]).unwrap()["note"],
+        json!(null),
+        "taken, not {ANSWERED_ALREADY:?}"
+    );
+    let next = patch.state.unwrap();
+    assert_eq!(review_of(&next).unsent, None);
+    assert_eq!(
+        review_of(&next)
+            .pending_send
+            .as_ref()
+            .map(|send| send.event),
+        Some(ReviewEvent::Comment)
+    );
+    assert!(reads_its_pr(&patch.work), "{:?}", patch.work);
+}
+
+/// A failed read keeps an item a start-card row, but not once the user answered the round: a
+/// Start of that row (on a start card asked before the answer) asks no second card of it.
+#[test]
+fn a_start_again_on_an_answered_round_asks_no_card() {
+    let (state, inbox) = reviewed(true, Some(failed_read(HEAD, "the call timed out", &now())));
+    let settled = apply_at(&state, &inbox, &result(START, WorkOutcome::Settled)).unwrap();
+    let state = settled.state.unwrap();
+    let start_card = settled
+        .asked
+        .iter()
+        .find(|qid| matches!(state.questions[*qid], Question::Start { .. }))
+        .cloned()
+        .expect("the failed read's row asks a start card");
+    let (state, inbox) = sent_from(carded_from((state, inbox)), "comment", ReviewEvent::Comment);
+    let (_, doc) = answer_to(&state, &start_card, "Start");
+    let doc_id = id("1793534400500-answer-s");
+
+    let started = taken_patch(&state, &inbox, &doc_id, &doc);
+    let state = started.state.unwrap_or(state);
+    let mut inbox = inbox;
+    inbox.insert(doc_id, doc);
+    inbox.extend(started.inbox);
+    // A Start of a failed read retries the read: its landing is where a card would come.
+    let landed = WorkOutcome::QuickRead {
+        item: item_id(REVIEW),
+        head: HEAD.to_owned(),
+        outcome: Ok(read_at(HEAD, ReviewEvent::Approve)),
+    };
+    let state = apply_at(&state, &inbox, &result(START, landed))
+        .and_then(|patch| patch.state)
+        .unwrap_or(state);
+    let read = read_pr_at(
+        &state,
+        &inbox,
+        read_fetched(HEAD, None, &at(LATER)),
+        &at(LATER),
+    );
+
+    assert!(read.asked.is_empty(), "{:?}", read.asked);
+    assert!(
+        !crate::domain::review_start::rows(&state)
+            .iter()
+            .any(|row| row.item.as_str() == REVIEW),
+        "an answered round is no row"
+    );
+}
+
+/// The user's review on GitHub while the card is open answers the round: the card goes, so
+/// answering it cannot send a second review.
+#[test]
+fn a_review_on_github_closes_the_open_card() {
+    let (state, inbox) = carded();
+
+    let patch = read_pr(
+        &state,
+        &inbox,
+        read_at_head(HEAD, Some(("COMMENTED", HEAD))),
+    );
+
+    let next = patch.state.unwrap();
+    assert!(review_cards(&next).is_empty(), "{:?}", review_cards(&next));
+}
+
+/// A send not sent because the head moved asks no card at once: no Start opened the new head.
+/// The item is a row of the next start card, and its card after that Start starts from the
+/// text.
+#[test]
+fn a_send_not_sent_for_a_moved_head_comes_back_on_the_next_starts_card() {
+    let (state, inbox) = carded();
+    let (patch, inbox) = answered(&state, &inbox, "requestChanges", Some(BODY));
+    let mut state = patch.state.unwrap();
+    pushed(&mut state);
+
+    let moved = read_pr(&state, &inbox, read_at_head(NEWER, None));
+
+    assert!(moved.asked.is_empty(), "{:?}", moved.asked);
+    assert!(submits(&moved.work).is_empty(), "{:?}", moved.work);
+    let mut state = moved.state.unwrap();
+    assert_eq!(
+        review_of(&state).unsent.as_ref().map(UnsentReview::from),
+        Some(the_text())
+    );
+    assert!(
+        crate::domain::review_start::rows(&state)
+            .iter()
+            .any(|row| row.item.as_str() == REVIEW)
+    );
+    started_again(&mut state);
+    let newer = card_id(&item_id(REVIEW), NEWER);
+    let asked = read_pr(&state, &inbox, read_at_head(NEWER, None));
+    assert_eq!(asked.asked, std::slice::from_ref(&newer));
+    let Question::Review { unsent, .. } = &asked.state.unwrap().questions[&newer] else {
+        panic!("a review card");
+    };
+    assert_eq!(unsent.clone(), Some(the_text()));
+}
+
+/// A stale draft's card answered after a new Start sends at its own commit, and leaves the new
+/// round unanswered: that round's own card is still to come.
+#[test]
+fn a_stale_cards_answer_leaves_the_new_round_unanswered() {
+    let (mut state, inbox) = carded();
+    review_mut(&mut state).deep = Some(deep_at(HEAD));
+    pushed(&mut state);
+    started_again(&mut state);
+
+    let (patch, _) = answered(&state, &inbox, "comment", Some(BODY));
+
+    let next = patch.state.unwrap();
+    let review = review_of(&next);
+    assert!(!review.started.as_ref().unwrap().answered);
+    assert_eq!(
+        review.pending_send.as_ref().map(|send| send.head.as_str()),
+        Some(HEAD)
+    );
+}
+
+/// An Approve on a card of an older head is refused by name: the review write approves only at
+/// the head it reads, so it would never go.
+#[test]
+fn an_approve_on_a_stale_card_is_refused() {
+    let (mut state, inbox) = carded();
+    review_mut(&mut state).deep = Some(deep_at(HEAD));
+    pushed(&mut state);
+    let (doc_id, doc) = review_answer(&state, &card(), "approve", None);
+
+    assert_eq!(
+        answer_refusal(&state, &inbox, &doc_id, &doc).as_deref(),
+        Some(APPROVE_AT_OLD_HEAD)
+    );
+}
+
+/// A draft of another older commit than the card's holds no card: a push closes it.
+#[test]
+fn a_draft_of_another_head_holds_no_card() {
+    let (mut state, inbox) = carded();
+    review_mut(&mut state).deep = Some(deep_at(OLDER));
+    pushed(&mut state);
+
+    let patch = apply_at(&state, &inbox, &result(START, WorkOutcome::Settled)).unwrap();
+
+    let next = patch.state.unwrap();
+    assert!(review_cards(&next).is_empty(), "{:?}", review_cards(&next));
+}
+
+/// A change request of an earlier round waits for no one once Start opened the new request's
+/// round, also while that round's quick read runs.
+#[test]
+fn a_change_request_of_an_earlier_round_waits_for_no_one_after_a_new_start() {
+    let (mut state, _) = sent("requestChanges", ReviewEvent::RequestChanges);
+    review_mut(&mut state).request = 1;
+    started_again(&mut state);
+    review_mut(&mut state).read = None;
+
+    assert_eq!(waits_for(&state.items[&item_id(REVIEW)]), None);
 }
 
 /// A review the user sent on GitHub itself answers the round: no card comes.
