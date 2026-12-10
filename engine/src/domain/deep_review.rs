@@ -15,6 +15,11 @@
 //!   deep review runs, the end leaves it out: the worktree may not exist yet, and a clean up
 //!   that ran before the run made it would leave it behind. The run's outcome on an ended item
 //!   sends that clean up instead.
+//! - A deep review whose outcome will never come fails, so a later press runs and the clean up
+//!   takes its worktree again: one whose held work a hold dropped because its item ended
+//!   ([`not_run`]), and one an engine restart cut off ([`lost`], once at the engine's start).
+//!   A running deep review or its draft or failure at the head keeps the row out of the fast
+//!   lane (`fast_lane`): the user asked for a closer look.
 
 use std::collections::BTreeMap;
 
@@ -145,27 +150,57 @@ pub(crate) fn not_run(state: &mut HudState, work: &Work, now: &Timestamp) {
     }
 }
 
-/// Item `id`'s running deep review after an engine restart (`item` the resumed commit's;
-/// `held`: the pause or the usage hold still holds its work, which has not left): its outcome
-/// died with the engine, so it fails with [`RESTARTED`], and an ended item's worktree, which
-/// the end left to that outcome, is cleaned up now. None under the write guard (`guarded`),
-/// as no clean up runs there.
-pub(crate) fn lost_at_restart(
-    id: &ItemId,
-    item: &mut Item,
-    held: bool,
-    guarded: bool,
-    now: &Timestamp,
-) -> Option<Work> {
-    if held || !runs(item) {
-        return None;
+/// What the engine's start commits for each deep review a restart cut off: its outcome died
+/// with the engine, so a running one whose work the pause or the usage hold does not still hold
+/// fails with [`RESTARTED`], and an ended item's worktree, which the end left to that outcome,
+/// is cleaned up now. It runs once, at the start, over every item: a closed batch is never
+/// resumed, so no Board commit would reach its items. An item at the clean up step of a live
+/// batch is left to that batch's resumed Board commit, which sends its clean ups again. The
+/// pause holds the clean ups, as every commit's work.
+#[must_use]
+pub(crate) fn lost(
+    state: &HudState,
+    inbox: &BTreeMap<InboxId, InboxDoc>,
+    ctx: &super::rules::WorkContext<'_>,
+) -> super::rules::Patch {
+    let now = ctx.wake.now;
+    let mut next = state.clone();
+    let mut work = Vec::new();
+    for (id, item) in &mut next.items {
+        if held(state, id) || !runs(item) {
+            continue;
+        }
+        fail(item, RESTARTED, now);
+        let resent_by_its_board = item.step == Some(super::flow_step::FlowStep::CleanUp)
+            && item
+                .batch
+                .as_ref()
+                .and_then(|batch| state.workspace.batches.get(batch))
+                .is_some_and(super::Batch::is_live);
+        if ended(item) && !ctx.write_guard && !resent_by_its_board {
+            work.extend(worktree(item).map(|name| clean_up::other_work(id, item, name, false)));
+        }
     }
-    fail(item, RESTARTED, now);
-    if !ended(item) || guarded {
-        return None;
-    }
-    let name = worktree(item)?;
-    Some(clean_up::other_work(id, item, name, false))
+    let patch = super::rules::Patch {
+        state: (next != *state).then_some(next),
+        work,
+        ..super::rules::Patch::default()
+    };
+    super::rules::held_out(state, inbox, now, patch)
+}
+
+/// Whether the pause or the usage hold holds a deep review of item `id`: it has not left yet.
+fn held(state: &HudState, id: &ItemId) -> bool {
+    let paused = state
+        .workspace
+        .paused
+        .as_ref()
+        .map(|paused| paused.held.as_slice())
+        .unwrap_or_default();
+    paused
+        .iter()
+        .chain(&state.workspace.usage_held.held)
+        .any(|work| matches!(work, Work::DeepReview { item, .. } if item == id))
 }
 
 /// `item`'s deep review failed at `now`, with `line`.

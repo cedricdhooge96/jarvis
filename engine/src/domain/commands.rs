@@ -1024,7 +1024,7 @@ fn take_a_command(
         }
         CommandType::Skip => {
             // The pause's held work of it goes with it (P3 Task 5); a held stop still stops.
-            let held_stops = pause::drop_held(&mut next, item_id, now);
+            let held_stops = pause::drop_held(&mut next, item_id, now, true);
             let item = next.items.get_mut(item_id)?;
             // Its worktrees are cleaned up as a merged Item's are (P3 Task 6), its live Worker
             // stopped first.
@@ -1302,7 +1302,7 @@ fn stop_the_agent(
         return only(STARTING);
     }
     let mut next = state.clone();
-    let held_stops = pause::drop_held(&mut next, item_id, now);
+    let held_stops = pause::drop_held(&mut next, item_id, now, false);
     let Some(item) = next.items.get_mut(item_id) else {
         return only(NO_SUCH_ITEM);
     };

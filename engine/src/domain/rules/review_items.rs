@@ -162,44 +162,13 @@ fn skipped(
     work
 }
 
-/// What an engine restart cut off of each review item in `next`, the resumed Board commit's
-/// state, and the clean ups that follows: a send in flight made `Lost`
-/// (`review_write::lost_at_restart`), which the resumed read of its PR decides; a running deep
-/// review failed (`deep_review::lost_at_restart`), whose ended item's worktree is cleaned up
-/// now. What the pause or the usage hold of `state` holds has not left and stays. `now` is the
-/// commit's; `guarded` the write guard.
-pub(super) fn lost_at_restart(
-    state: &HudState,
-    next: &mut HudState,
-    now: &Timestamp,
-    guarded: bool,
-) -> Vec<Work> {
-    let mut work = Vec::new();
+/// Each review item's send in flight in `next`, the resumed Board commit's state, made `Lost`
+/// (`review_write::lost_at_restart`): its outcome died with the engine, so the resumed read of
+/// its PR decides. One the pause of `state` holds has not left and stays. `now` is the commit's.
+pub(super) fn sends_lost_at_restart(state: &HudState, next: &mut HudState, now: &Timestamp) {
     for (id, item) in &mut next.items {
         review_write::lost_at_restart(item, send_held(state, id), now);
-        work.extend(crate::domain::deep_review::lost_at_restart(
-            id,
-            item,
-            deep_held(state, id),
-            guarded,
-            now,
-        ));
     }
-    work
-}
-
-/// Whether the pause or the usage hold holds a deep review of item `id`: it has not left yet.
-fn deep_held(state: &HudState, id: &ItemId) -> bool {
-    let paused = state
-        .workspace
-        .paused
-        .as_ref()
-        .map(|paused| paused.held.as_slice())
-        .unwrap_or_default();
-    paused
-        .iter()
-        .chain(&state.workspace.usage_held.held)
-        .any(|work| matches!(work, Work::DeepReview { item, .. } if item == id))
 }
 
 /// At a wake at `now`: a read of each review item's PR whose lost send a read can now decide

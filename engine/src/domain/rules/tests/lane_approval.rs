@@ -1329,3 +1329,20 @@ fn a_lane_row_with_a_deep_draft_at_its_head_gets_its_card() {
 
     assert_eq!(read.asked, [card_id(&item_id(API), HEAD)]);
 }
+
+/// A failed deep review at the head keeps the row out: the user asked for a closer look, and
+/// a failure answers nothing.
+#[test]
+fn on_automatic_a_row_whose_deep_review_failed_is_not_approved() {
+    let (mut state, inbox) = automatic_desk();
+    with_deep(&mut state, API, false);
+    review_mut(&mut state, API).deep.as_mut().unwrap().state =
+        crate::domain::review_items::DeepState::Failed;
+
+    let landed = read_ends(&state, &inbox, API, Ok(low_read(HEAD)));
+
+    let next = landed.state.unwrap_or(state);
+    assert_eq!(review_of(&next, API).pending_send, None);
+    let (read, _) = read_green(&next, &inbox, API);
+    assert_eq!(approvals(&read.work), [] as [(&str, &str); 0]);
+}

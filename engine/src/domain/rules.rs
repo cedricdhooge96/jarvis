@@ -13465,7 +13465,6 @@ fn boarded(
     let parked = parked(state, inbox);
     let stops;
     let mut ended = BTreeMap::new();
-    let mut lost = Vec::new();
     let (mode, mut first) = if read.resumed {
         // The same Run read again after a restart (D13): what it wrote and asked stays, as
         // at a poll's change. Nothing says which line changed while the engine was down, so
@@ -13486,9 +13485,8 @@ fn boarded(
             (&read.gone, &BTreeSet::new()),
             ctx,
         );
-        // The Review desk: a review send cut off by the restart is decided by the read below; a
-        // deep review cut off fails, and an ended item's worktree is cleaned up.
-        lost = review_items::lost_at_restart(state, &mut first, ctx.wake.now, ctx.write_guard);
+        // The Review desk: a review send cut off by the restart is decided by the read below.
+        review_items::sends_lost_at_restart(state, &mut first, ctx.wake.now);
         (CarryMode::Live, first)
     } else {
         let first = carry(
@@ -13581,7 +13579,6 @@ fn boarded(
         work.extend(claims_again(&first, ctx.write_guard));
         // A clean up the engine died in: each whose line never landed and whose card is not open.
         work.extend(clean_ups_again(&first, inbox, ctx.write_guard));
-        work.extend(lost);
     }
     // The card moves the Items it works on missed (issue #44), at a resumed and a new Board
     // commit alike.

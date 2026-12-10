@@ -3986,6 +3986,21 @@ impl Actor {
             );
             self.batches.tell_work(lost.work, &self.store);
         }
+        // A deep review the restart cut off fails, in every batch, closed ones too, which no
+        // Board commit resumes; an ended item's worktree is cleaned up.
+        let deep = self.in_context(|ctx| {
+            crate::domain::deep_review::lost(self.store.state(), self.store.inbox(), ctx)
+        });
+        if deep != Patch::default() {
+            let work = deep.work.clone();
+            tracing::info!(
+                clean_ups = work.len(),
+                "deep reviews the restart cut off fail"
+            );
+            if self.commit(deep) && !work.is_empty() {
+                self.batches.tell_work(work, &self.store);
+            }
+        }
         // An issue draft whose call or create the restart lost (D12): its call is sent again,
         // its create never (the draft is asked again).
         let drafts =

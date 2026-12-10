@@ -541,13 +541,20 @@ fn a_skip_drops_a_held_deep_review_and_fails_it() {
     assert_eq!(deep_reviews(&resumed.work), []);
 }
 
+/// What the engine's start commits for the deep reviews a restart cut off.
+fn restarted(state: &HudState, inbox: &BTreeMap<InboxId, InboxDoc>) -> Patch {
+    in_context(&now(), &[], |ctx| {
+        crate::domain::deep_review::lost(state, inbox, ctx)
+    })
+}
+
 /// An engine restart while a deep review runs: its outcome will never come. It fails with
 /// its line, a new press runs, and an ended item's worktree is cleaned up at once.
 #[test]
 fn a_restart_fails_a_running_deep_review() {
     let (state, inbox) = asked(&[claude()]);
 
-    let patch = apply_at(&state, &inbox, &result(START, resumed_board(Vec::new()))).unwrap();
+    let patch = restarted(&state, &inbox);
 
     let next = patch.state.unwrap();
     assert_eq!(
@@ -555,12 +562,59 @@ fn a_restart_fails_a_running_deep_review() {
         DeepState::Failed
     );
     assert_eq!(lines_of(&next, REVIEW, RESTARTED), 1);
+    assert_eq!(deep_clean_ups(&patch.work), []);
     assert_eq!(deep_reviews(&ask(&next, &inbox).work).len(), 1);
 
     let (mut state, inbox) = asked(&[claude()]);
     state.items.get_mut(&item_id(REVIEW)).unwrap().class = Class::Skipped;
-    let patch = apply_at(&state, &inbox, &result(START, resumed_board(Vec::new()))).unwrap();
+    let patch = restarted(&state, &inbox);
     assert_eq!(deep_clean_ups(&patch.work), [Base::PrHead(HEAD.to_owned())]);
+}
+
+/// A closed batch is never resumed: the engine's start still fails its deep review and
+/// cleans up the worktree, so its Remove is no longer refused.
+#[test]
+fn a_restart_fails_a_deep_review_of_a_closed_batch() {
+    let (state, inbox) = asked(&[claude()]);
+    let closed = taken_patch(&state, &inbox, &id(SETTINGS), &close_doc())
+        .state
+        .unwrap();
+
+    let patch = restarted(&closed, &inbox);
+
+    assert_eq!(deep_clean_ups(&patch.work), [Base::PrHead(HEAD.to_owned())]);
+    let next = patch.state.unwrap();
+    assert_eq!(
+        review_of(&next).deep.as_ref().unwrap().state,
+        DeepState::Failed
+    );
+    let removed = taken_patch(&next, &inbox, &id(REMOVE_ID), &remove_doc());
+    let InboxDoc::BatchSettings { note, .. } = &removed.inbox[&id(REMOVE_ID)] else {
+        panic!("{:?}", removed.inbox)
+    };
+    assert_eq!(note.as_deref(), None);
+}
+
+/// A skip at the clean up step, then a restart: the resumed Board commit sends the deep
+/// worktree's clean up again, so the engine's start does not send it a second time.
+#[test]
+fn a_restart_cleans_up_the_deep_worktree_once() {
+    let (state, inbox) = asked(&[claude()]);
+    let (doc_id, doc) = command("skip", Some(REVIEW));
+    let mut skipped = taken_patch(&state, &inbox, &doc_id, &doc).state.unwrap();
+    skipped.items.get_mut(&item_id(REVIEW)).unwrap().step =
+        Some(crate::domain::flow_step::FlowStep::CleanUp);
+
+    let lost = restarted(&skipped, &inbox);
+    let after = lost.state.clone().unwrap_or(skipped);
+    let board =
+        apply_at(&after, &inbox, &result(START, resumed_board(Vec::new()))).unwrap_or_default();
+
+    let sent: Vec<Base> = deep_clean_ups(&lost.work)
+        .into_iter()
+        .chain(deep_clean_ups(&board.work))
+        .collect();
+    assert_eq!(sent, [Base::PrHead(HEAD.to_owned())]);
 }
 
 /// A restart while the pause holds the deep review: it has not left, and goes at Resume.
@@ -568,7 +622,7 @@ fn a_restart_fails_a_running_deep_review() {
 fn a_restart_keeps_a_held_deep_review() {
     let (state, inbox) = held_by_the_pause();
 
-    let patch = apply_at(&state, &inbox, &result(START, resumed_board(Vec::new()))).unwrap();
+    let patch = restarted(&state, &inbox);
 
     let next = patch.state.unwrap_or(state);
     assert_eq!(
@@ -576,6 +630,35 @@ fn a_restart_keeps_a_held_deep_review() {
         DeepState::Running
     );
     assert_eq!(deep_reviews(&resume(&next, &inbox).work).len(), 1);
+}
+
+/// Stop the agent stops the agent, not the deep review: a held deep review stays held and
+/// running, and goes at Resume.
+#[test]
+fn stopping_the_agent_keeps_a_held_deep_review() {
+    let (mut state, _) = held_by_the_pause();
+
+    let stops = crate::domain::rules::pause::drop_held(&mut state, &item_id(REVIEW), &now(), false);
+
+    assert_eq!(stops, []);
+    assert_eq!(
+        deep_reviews(&state.workspace.paused.as_ref().unwrap().held).len(),
+        1
+    );
+    assert_eq!(
+        review_of(&state).deep.as_ref().unwrap().state,
+        DeepState::Running
+    );
+}
+
+const REMOVE_ID: &str = "1793534400600-batch-settings-r";
+
+fn remove_doc() -> InboxDoc {
+    serde_json::from_value(json!({
+        "kind": "batchSettings", "batch": "b1", "newItems": null,
+        "close": false, "remove": true, "at": NOW, "doneAt": null, "note": null
+    }))
+    .unwrap()
 }
 
 /// The Reviews batch closed while the deep review ran: the outcome still lands, and cleans

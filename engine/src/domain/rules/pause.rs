@@ -26,7 +26,8 @@
 //!   Board commit a restart awaits (that commit's `orphans` sends it, I4); a `resume` while not
 //!   paused is taken with [`NOT_PAUSED`].
 //! - Stop the agent (`stopAgent`, board 6.6) is `commands`': it drops the Item's held work
-//!   ([`drop_held`], the usage hold's and its Ask me card's too) and the Worker's open cards.
+//!   ([`drop_held`], the usage hold's and its Ask me card's too, but a deep review's) and the
+//!   Worker's open cards.
 
 use std::collections::BTreeMap;
 
@@ -479,22 +480,29 @@ pub(super) fn hold_in(
 
 /// `state` with Item `id`'s held work dropped and its kept `next` forgotten: a skip, or Stop the
 /// agent, ends the step that waited. The stops of the held work go all the same, bare (no work
-/// after them, [`bare_stop`]): the row they stop still runs.
+/// after them, [`bare_stop`]): the row they stop still runs. A held deep review goes only when
+/// the Item `ends` (a skip), and fails then (`deep_review::not_run`).
 #[must_use]
-pub(crate) fn drop_held(state: &mut HudState, id: &ItemId, now: &Timestamp) -> Vec<Work> {
+pub(crate) fn drop_held(
+    state: &mut HudState,
+    id: &ItemId,
+    now: &Timestamp,
+    ends: bool,
+) -> Vec<Work> {
+    // A deep review is no step of the agent: Stop the agent keeps it held, only an end drops it.
+    let goes =
+        |work: &Work| work.item() == Some(id) && (ends || !matches!(work, Work::DeepReview { .. }));
     // Its Ask me card goes too, with the work it holds (P4 Task 4).
     let asked = super::ask_me::drop_ask(state, id);
     // The usage hold's calls of the Item go too (final review I2): none carries a stop.
     let usage = &mut state.workspace.usage_held;
-    let (mut dropped, kept): (Vec<Work>, Vec<Work>) = std::mem::take(&mut usage.held)
-        .into_iter()
-        .partition(|work| work.item() == Some(id));
+    let (mut dropped, kept): (Vec<Work>, Vec<Work>) =
+        std::mem::take(&mut usage.held).into_iter().partition(goes);
     usage.held = kept;
     usage.before.remove(id);
     if let Some(paused) = state.workspace.paused.as_mut() {
-        let (held, kept): (Vec<Work>, Vec<Work>) = std::mem::take(&mut paused.held)
-            .into_iter()
-            .partition(|work| work.item() == Some(id));
+        let (held, kept): (Vec<Work>, Vec<Work>) =
+            std::mem::take(&mut paused.held).into_iter().partition(goes);
         paused.held = kept;
         paused.before.remove(id);
         dropped.extend(held);
